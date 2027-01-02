@@ -1721,6 +1721,7 @@ export function PullRequestDetailPanel({
     (!detail.commentsTruncated || detail.currentApprovers !== undefined)
       ? latestPullRequestReviewOutcomes(detail)
       : null;
+  const commitCount = detail?.commitCount ?? detail?.commits.length ?? 0;
   const approvalCount =
     reviewOutcomes?.filter((entry) => entry.outcome === "approved" && !entry.stale).length ?? 0;
   // Without full verdict history, an existing approval would read as missing or a stale one as current.
@@ -2302,20 +2303,16 @@ export function PullRequestDetailPanel({
                       activityError
                         ? gt`Commits unavailable`
                         : gt`${plural(
-                            { count: detail.commits.length },
+                            { count: commitCount },
                             {
-                              one: part`${{ formatted: formatCount(detail.commits.length) }} commit`,
-                              other: part`${{ formatted: formatCount(detail.commits.length) }} commits`,
+                              one: part`${{ formatted: formatCount(commitCount) }} commit`,
+                              other: part`${{ formatted: formatCount(commitCount) }} commits`,
                             },
                           )}`
                     }
                   >
                     <GitCommitHorizontalIcon aria-hidden className="size-3" />
-                    {activityError
-                      ? "-"
-                      : activityPending
-                        ? "…"
-                        : formatCount(detail.commits.length)}
+                    {activityError ? "-" : activityPending ? "…" : formatCount(commitCount)}
                   </span>
                   {detail.reviewDecision ? (
                     <PullRequestReviewDecisionGlyph decision={detail.reviewDecision} labeled />

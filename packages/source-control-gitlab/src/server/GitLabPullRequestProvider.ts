@@ -525,7 +525,7 @@ export const make = Effect.gen(function* () {
       Effect.all(
         [
           recoverRead(cli.listNotes(input), { comments: [], truncated: true }),
-          recoverRead(cli.listCommits(input), []),
+          recoverRead(cli.listCommits(input), { commits: [] }),
           recoverRead(cli.listDiscussions(input), {
             threads: [],
             diffRefsByThreadId: new Map(),
@@ -556,7 +556,13 @@ export const make = Effect.gen(function* () {
       ).pipe(
         Effect.mapError(fail("getChangeRequestActivity")),
         Effect.map(
-          ([notes, commits, discussions, awards, detail]): ProviderChangeRequestActivity => {
+          ([
+            notes,
+            { commits, total: commitCount },
+            discussions,
+            awards,
+            detail,
+          ]): ProviderChangeRequestActivity => {
             const noteUrl = (id: string) => (detail === null ? null : `${detail.url}#note_${id}`);
             // GitLab returns commits newest first and decodeCommitsJson reverses them.
             const sameHead =
@@ -632,6 +638,7 @@ export const make = Effect.gen(function* () {
                   : [],
               ),
               commits,
+              ...(commitCount === undefined ? {} : { commitCount }),
             };
           },
         ),

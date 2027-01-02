@@ -202,7 +202,7 @@ function TimelineComment({
 }
 
 export function pullRequestTimelineRows(
-  activity: PullRequestActivity,
+  activity: PullRequestActivity & { readonly commitsTruncated: boolean },
   params: PullRequestParams,
   navigation: Pick<NavigationProp<ReactNavigation.RootParamList>, "navigate" | "dispatch">,
   actions: CommentActions,
@@ -331,7 +331,7 @@ export function pullRequestTimelineRows(
     })),
   ];
   const events = orderByTime(unordered, (event) => event.date, newestFirst);
-  if (activity.commentsTruncated || activity.reviewThreadsTruncated)
+  if (activity.commentsTruncated || activity.reviewThreadsTruncated || activity.commitsTruncated)
     events.push({
       key: "truncated",
       date: "",

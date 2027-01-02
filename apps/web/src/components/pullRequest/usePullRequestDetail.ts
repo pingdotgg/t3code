@@ -238,6 +238,7 @@ export function usePullRequestDetail(
             ? {}
             : { overviewThreads: activity.overviewThreads }),
           commits: activity?.commits ?? [],
+          ...(activity?.commitCount === undefined ? {} : { commitCount: activity.commitCount }),
           reactions: activity?.reactions ?? [],
         };
   // Keep the shown detail through refreshes that only restamp it, so the panel's tree can skip

@@ -41,6 +41,7 @@ import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 
 import * as GitLabCli from "./GitLabCli.ts";
+import { splitPagedResponse } from "./GitLabIssueTracker.ts";
 import {
   AWARD_EMOJI_GRAPHQL_QUERY,
   PIPELINE_STAGES_GRAPHQL_QUERY,
@@ -515,7 +516,10 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly host?: string | undefined;
       readonly repository: string;
       readonly number: number;
-    }) => Effect.Effect<ReadonlyArray<PullRequestCommit>, GitLabPullRequestCliError>;
+    }) => Effect.Effect<
+      { readonly commits: ReadonlyArray<PullRequestCommit>; readonly total?: number },
+      GitLabPullRequestCliError
+    >;
 
     readonly getMergeRequestDiff: (input: {
       readonly cwd: string;
@@ -1114,6 +1118,7 @@ export const make = Effect.gen(function* () {
     readonly method?: string;
     readonly stdin?: string;
     readonly headers?: ReadonlyArray<string>;
+    readonly includeHeaders?: boolean;
     readonly maxOutputBytes?: number;
     readonly timeoutMs?: number;
   }) =>
@@ -1123,6 +1128,7 @@ export const make = Effect.gen(function* () {
       args: [
         "api",
         input.path,
+        ...(input.includeHeaders === true ? ["--include"] : []),
         ...(input.method === undefined ? [] : ["--method", input.method]),
         // glab --input keeps payloads out of argv/logs but omits GitLab's required Content-Type.
         ...(input.stdin === undefined
@@ -2669,11 +2675,16 @@ export const make = Effect.gen(function* () {
             ["with_stats", "true"],
           ],
         )}`,
+        includeHeaders: true,
       }).pipe(
         Effect.flatMap((result) => {
-          const decoded = decodeCommitsJson(result.stdout.trim());
+          const { body, total } = splitPagedResponse(result.stdout);
+          const decoded = decodeCommitsJson(body.trim());
           return Result.isSuccess(decoded)
-            ? Effect.succeed(decoded.success)
+            ? Effect.succeed({
+                commits: decoded.success,
+                ...(total === undefined ? {} : { total }),
+              })
             : Effect.fail(
                 new GitLabMergeRequestReadError({
                   command: "glab",

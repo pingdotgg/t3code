@@ -96,6 +96,27 @@ it("mounts only the timeline rows near the viewport of a huge pull request", asy
   expect(mounted).toBeLessThan(COMMITS / 10);
 });
 
+it("says older commits are left out where the oldest event is", async () => {
+  const timeline = (commitCount: number) => (
+    <div style={{ height: 600 }}>
+      <PullRequestTimelineTab
+        scrollerRef={() => {}}
+        detail={{ ...detail, commitCount }}
+        environmentId={EnvironmentId.make("environment")}
+        reference={detail}
+        order="oldest"
+        onOpenCommit={() => {}}
+        onRefresh={() => {}}
+      />
+    </div>
+  );
+  await using screen = await render(timeline(COMMITS + 1));
+  const notice = screen.getByText("More activity is available on the provider.");
+  await expect.element(notice).toBeVisible();
+  await screen.rerender(timeline(COMMITS));
+  await expect.element(notice).not.toBeInTheDocument();
+});
+
 it.each(["review", "issue-comment", "resolved-reply"] as const)(
   "reveals a linked %s below the virtual viewport",
   async (kind) => {

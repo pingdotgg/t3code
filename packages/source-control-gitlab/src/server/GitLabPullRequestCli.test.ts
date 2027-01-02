@@ -1079,6 +1079,25 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect("reads how many commits a merge request has beyond the page it lists", () =>
+    Effect.gen(function* () {
+      const row = { id: "a".repeat(40), title: "One", committed_date: "2026-07-01T00:00:00Z" };
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            `HTTP/2.0 200 OK\r\nX-Next-Page: 2\r\nX-Total: 250\r\n\r\n${JSON.stringify([row])}`,
+          ),
+        ),
+      );
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+      const read = yield* cli.listCommits({ cwd: "/w", repository: "acme/web", number: 7 });
+
+      expect(read).toMatchObject({ commits: [{ oid: row.id }], total: 250 });
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+    }),
+  );
+
   it.effect("walks the notes until GitLab answers with a short page", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(Effect.succeed(output(notes(100, 1))));

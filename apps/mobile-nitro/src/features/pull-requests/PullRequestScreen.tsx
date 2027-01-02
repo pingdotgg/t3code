@@ -1122,7 +1122,11 @@ export function PullRequestScreen() {
           key: "empty",
           data: { message: m(msg("No activity matches these filters.")) },
         });
-      if (filtered.activity.commentsTruncated || filtered.activity.reviewThreadsTruncated)
+      if (
+        filtered.activity.commentsTruncated ||
+        filtered.activity.reviewThreadsTruncated ||
+        filtered.activity.commitsTruncated
+      )
         items.push({
           type: "note",
           key: "truncated",

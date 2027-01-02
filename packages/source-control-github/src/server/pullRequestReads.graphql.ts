@@ -870,6 +870,8 @@ export interface PullRequestActivityFieldsCommitsNodesPullRequestCommit extends 
 
 /** The connection type for PullRequestCommit. */
 export const PullRequestActivityFieldsCommitsPullRequestCommitConnection = Schema.Struct({
+  /** Identifies the total count of items in the connection. */
+  totalCount: Shared.Int,
   /** A list of nodes. */
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestActivityFieldsCommitsNodesPullRequestCommit)))
 })
@@ -2084,7 +2086,7 @@ export const PullRequestActivity = GraphQL.query("PullRequestActivity", {
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "PullRequestActivityFields", " reviews(first:100 after:$", "reviewsAfter", ")@include(if:$", "withReviews", "){pageInfo{hasNextPage endCursor}nodes{id body state isMinimized submittedAt lastEditedAt url author{__typename login avatarUrl...on User{name}}}}}}"] }
     ],
     fragments: [
-      { name: "PullRequestActivityFields", body: ["on PullRequest{author@include(if:$", "head", "){__typename login avatarUrl...on User{name}}commits(last:100)@include(if:$", "head", "){nodes{commit{id oid messageHeadline committedDate parents{totalCount}authors(first:3){nodes{name avatarUrl user{login}}}}}}comments(first:100 after:$", "commentsAfter", ")@include(if:$", "withComments", "){pageInfo{hasNextPage endCursor}nodes{id body createdAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}}"] }
+      { name: "PullRequestActivityFields", body: ["on PullRequest{author@include(if:$", "head", "){__typename login avatarUrl...on User{name}}commits(last:100)@include(if:$", "head", "){totalCount nodes{commit{id oid messageHeadline committedDate parents{totalCount}authors(first:3){nodes{name avatarUrl user{login}}}}}}comments(first:100 after:$", "commentsAfter", ")@include(if:$", "withComments", "){pageInfo{hasNextPage endCursor}nodes{id body createdAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}}"] }
     ]
   },
   variables: {
@@ -2170,7 +2172,7 @@ export const PullRequestActivityLegacy = GraphQL.query("PullRequestActivityLegac
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "PullRequestActivityFields", " reviews(first:100 after:$", "reviewsAfter", ")@include(if:$", "withReviews", "){pageInfo{hasNextPage endCursor}nodes{id body state submittedAt lastEditedAt url author{__typename login avatarUrl...on User{name}}}}}}"] }
     ],
     fragments: [
-      { name: "PullRequestActivityFields", body: ["on PullRequest{author@include(if:$", "head", "){__typename login avatarUrl...on User{name}}commits(last:100)@include(if:$", "head", "){nodes{commit{id oid messageHeadline committedDate parents{totalCount}authors(first:3){nodes{name avatarUrl user{login}}}}}}comments(first:100 after:$", "commentsAfter", ")@include(if:$", "withComments", "){pageInfo{hasNextPage endCursor}nodes{id body createdAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}}"] }
+      { name: "PullRequestActivityFields", body: ["on PullRequest{author@include(if:$", "head", "){__typename login avatarUrl...on User{name}}commits(last:100)@include(if:$", "head", "){totalCount nodes{commit{id oid messageHeadline committedDate parents{totalCount}authors(first:3){nodes{name avatarUrl user{login}}}}}}comments(first:100 after:$", "commentsAfter", ")@include(if:$", "withComments", "){pageInfo{hasNextPage endCursor}nodes{id body createdAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}}"] }
     ]
   },
   variables: {

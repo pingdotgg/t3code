@@ -46,6 +46,11 @@ export function matchesPullRequestCommentFilter(
   );
 }
 
+/** Whether the host has older commits than the listed ones. */
+export const pullRequestCommitsTruncated = (
+  activity: Pick<PullRequestActivity, "commits" | "commitCount">,
+) => (activity.commitCount ?? 0) > activity.commits.length;
+
 export function filterPullRequestActivity(
   activity: PullRequestActivity,
   filter: ActivityFilter,
@@ -81,6 +86,7 @@ export function filterPullRequestActivity(
     commits: filter.kind === "comments" ? [] : activity.commits,
     commentsTruncated: filter.kind !== "commits" && activity.commentsTruncated,
     reviewThreadsTruncated: filter.kind !== "commits" && activity.reviewThreadsTruncated,
+    commitsTruncated: filter.kind !== "comments" && pullRequestCommitsTruncated(activity),
   };
   const hiddenCount =
     activity.comments.filter((comment) => !allDiscussionIds.has(comment.id)).length -

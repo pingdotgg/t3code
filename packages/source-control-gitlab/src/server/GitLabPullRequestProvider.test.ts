@@ -676,7 +676,7 @@ describe("optional activity reads", () => {
         diffRefs: currentRefs,
       }),
     listNotes: () => Effect.succeed({ comments: [comment], truncated: false }),
-    listCommits: () => Effect.succeed([commit]),
+    listCommits: () => Effect.succeed({ commits: [commit] }),
     listDiscussions: () =>
       Effect.succeed({
         threads: [],
@@ -752,7 +752,7 @@ describe("optional activity reads", () => {
           Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
             ...reads,
             listNotes: () => Effect.succeed({ comments: approvals, truncated }),
-            listCommits: () => Effect.succeed(commits),
+            listCommits: () => Effect.succeed({ commits }),
           }),
         ),
       );

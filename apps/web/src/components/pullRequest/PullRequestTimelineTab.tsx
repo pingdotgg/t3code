@@ -69,6 +69,7 @@ import {
   pullRequestReviewFreshness,
 } from "@t3tools/client-runtime/pull-request-reviewers";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import { pullRequestCommitsTruncated } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import {
   PullRequestActorAvatar,
@@ -1140,6 +1141,14 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
     );
   }
 
+  const oldestEnd = pullRequestCommitsTruncated(detail) ? (
+    <p className="py-4 text-xs text-muted-foreground">
+      <T>More activity is available on the provider.</T>
+    </p>
+  ) : (
+    <div className="h-5" />
+  );
+
   // Virtualized: a large pull request has thousands of events, and mounting every one stalls
   // the page. The connector line is drawn by the content container, behind the rows.
   return (
@@ -1168,11 +1177,13 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
           <p role="status" className="py-4 text-xs text-muted-foreground">
             <T>The linked item is not in the loaded activity.</T>
           </p>
-        ) : (
+        ) : order === "newest" ? (
           <div className="h-5" />
+        ) : (
+          oldestEnd
         )
       }
-      ListFooterComponent={<div className="h-5" />}
+      ListFooterComponent={order === "newest" ? oldestEnd : <div className="h-5" />}
     />
   );
 });

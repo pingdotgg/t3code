@@ -41,6 +41,21 @@ const activity: PullRequestActivity = {
 };
 
 describe("mobile activity filters", () => {
+  it("says older commits are left out only where commits are shown", () => {
+    const cut = (kind: "all" | "comments" | "commits", commitCount?: number) =>
+      filterPullRequestActivity(
+        { ...activity, ...(commitCount === undefined ? {} : { commitCount }) },
+        { ...DEFAULT_ACTIVITY_FILTER, kind },
+      ).activity.commitsTruncated;
+    expect([cut("all", 250), cut("commits", 250), cut("comments", 250)]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    // The whole list, and a server too old to send the total.
+    expect([cut("all", 1), cut("all")]).toEqual([false, false]);
+  });
+
   it("keeps bot verdicts and GitLab withdrawals under the default filters", () => {
     const history: PullRequestActivity = {
       ...activity,

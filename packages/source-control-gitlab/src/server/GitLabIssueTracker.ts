@@ -125,18 +125,22 @@ function commentsCursor(notesNext: string | null, awardsNext: string | null): st
  * short page when it hides notes the viewer may not see, so only `X-Next-Page` says whether more
  * exists; without headers a full page is taken as the sign.
  */
-function splitPagedResponse(raw: string): {
+export function splitPagedResponse(raw: string): {
   readonly body: string;
   readonly nextPage: number | null | undefined;
+  /** Every row of the listing, which GitLab leaves out of very long ones. */
+  readonly total?: number;
 } {
   if (!raw.startsWith("HTTP/")) return { body: raw, nextPage: undefined };
   const end = /\r?\n\r?\n/.exec(raw);
   const headers = end === null ? raw : raw.slice(0, end.index);
   const body = end === null ? "" : raw.slice(end.index + end[0].length);
+  const total = /^x-total:[ \t]*(\d+)/im.exec(headers)?.[1];
   const next = /^x-next-page:[ \t]*([1-9]\d{0,6})?[ \t]*\r?$/im.exec(headers);
   return {
     body,
     nextPage: next === null ? undefined : next[1] === undefined ? null : Number(next[1]),
+    ...(total === undefined ? {} : { total: Number(total) }),
   };
 }
 

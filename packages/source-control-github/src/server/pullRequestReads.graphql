@@ -670,6 +670,7 @@ fragment PullRequestActivityFields on PullRequest {
   # `last` rather than `first`: a pull request with more than a hundred commits keeps the
   # newest ones, which is what a reader scoping a diff wants.
   commits(last: 100) @include(if: $head) {
+    totalCount
     nodes {
       commit {
         id
