@@ -13,6 +13,10 @@ across competing initializers.
   children and spawns. Only same-origin threads may be changed. No project, settings, schedule
   or link changes. Skip setup and layout commands. Refuse launches requiring a layout.
   Even Full access needs [layout approval](04_environment-auth.md#non-standard-principals).
+- A captain's takeover of a linked thread never moves the thread. It is two records, one on each
+  machine, joined by a `claimId`. [One attempt](../../apps/server/src/peer/CaptainClaims.ts): a
+  failed takeover is undone once and reported, with no retries or recovery. The thread's user can
+  always release it with the captain's machine off or unlinked.
 - Keep thread relay read-only. Only Full access can mint client pairing on the target.
   Enforce it there. Keep pairing human-triggered and check every delegated scope for new links.
 
