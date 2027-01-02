@@ -1,5 +1,6 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
-import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
+import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff";
 import { type M, mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -149,6 +150,11 @@ function recordedText(value: string | undefined) {
   return { text: truncated ? value.slice(0, -suffix.length) : value, truncated };
 }
 
+function quotePatchHeaderPath(path: string): string {
+  const quoted = quoteGitPatchPath(path);
+  return quoted.startsWith('"') ? quoted : `"${quoted}"`;
+}
+
 type ToolCallDiffItem = Pick<FileChange, "diffStr" | "fileName" | "changes" | "oldStr" | "newStr"> &
   Partial<Pick<FileChange, "status" | "operation">>;
 
@@ -188,6 +194,8 @@ function buildToolCallDiff(
   const after = recordedText(item.newStr ?? (operation === "add" ? emptyContent : undefined));
   const truncated = diff.truncated || before.truncated || after.truncated;
   const change = item.changes?.[0];
+  const oldPath = change?.oldPath ?? item.fileName;
+  const newPath = change?.path ?? item.fileName;
   const recordedPatch =
     !diff.text?.trim() &&
     !truncated &&
@@ -196,15 +204,10 @@ function buildToolCallDiff(
     before.text !== undefined &&
     after.text !== undefined &&
     before.text !== after.text
-      ? structuredPatch(
-          change?.oldPath ?? item.fileName,
-          change?.path ?? item.fileName,
-          before.text,
-          after.text,
-          undefined,
-          undefined,
-          { context: 3, maxEditLength: 1_000 },
-        )
+      ? structuredPatch(oldPath, newPath, before.text, after.text, undefined, undefined, {
+          context: 3,
+          maxEditLength: 1_000,
+        })
       : undefined;
   // A cut inside a later file's header leaves a section without a hunk, which parses as a nameless file.
   let diffText = diff.text;
@@ -218,7 +221,7 @@ function buildToolCallDiff(
   }
   const patch =
     recordedPatch && recordedPatch.hunks.length > 0
-      ? formatPatch(recordedPatch, FILE_HEADERS_ONLY)
+      ? `--- ${quotePatchHeaderPath(oldPath)}\n+++ ${quotePatchHeaderPath(newPath)}\n${formatPatch(recordedPatch, OMIT_HEADERS)}`
       : toolCallPatch(
           { ...item, ...(diffText === undefined ? {} : { diffStr: diffText }) },
           resolve,
