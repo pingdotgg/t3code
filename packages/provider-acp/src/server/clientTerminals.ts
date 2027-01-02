@@ -129,7 +129,7 @@ export interface AcpClientTerminals {
     sessionId: string,
     terminalId: string,
   ) => AcpTerminalOutputSnapshot | undefined;
-  readonly readCommandLine: (terminalId: string) => string | undefined;
+  readonly readCommandLine: (sessionId: string, terminalId: string) => string | undefined;
   readonly disposeAll: Effect.Effect<void>;
 }
 
@@ -230,13 +230,18 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
     }
   };
 
+  const findTerminal = (sessionId: string, terminalId: string) => {
+    const terminal = terminals.get(terminalId);
+    return terminal?.sessionId === sessionId ? terminal : undefined;
+  };
+
   const requireTerminal = (
     sessionId: string,
     terminalId: string,
     operation: string,
   ): Effect.Effect<ManagedAcpTerminal, EffectAcpErrors.AcpRequestError> => {
-    const terminal = terminals.get(terminalId);
-    if (terminal === undefined || terminal.sessionId !== sessionId || terminal.released) {
+    const terminal = findTerminal(sessionId, terminalId);
+    if (terminal === undefined || terminal.released) {
       return Effect.fail(
         terminalRequestError(`ACP ${operation} received an unknown terminal ID '${terminalId}'.`),
       );
@@ -416,8 +421,8 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
     );
 
   const readOutputSnapshot: AcpClientTerminals["readOutputSnapshot"] = (sessionId, terminalId) => {
-    const terminal = terminals.get(terminalId);
-    if (terminal === undefined || terminal.sessionId !== sessionId) return undefined;
+    const terminal = findTerminal(sessionId, terminalId);
+    if (terminal === undefined) return undefined;
     return {
       output: readOutput(terminal.buffer),
       truncated: terminal.buffer.truncated,
@@ -425,8 +430,8 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
     };
   };
 
-  const readCommandLine: AcpClientTerminals["readCommandLine"] = (terminalId) =>
-    terminals.get(terminalId)?.commandLine;
+  const readCommandLine: AcpClientTerminals["readCommandLine"] = (sessionId, terminalId) =>
+    findTerminal(sessionId, terminalId)?.commandLine;
 
   const disposeAll: AcpClientTerminals["disposeAll"] = Effect.uninterruptible(
     Effect.suspend(() =>
