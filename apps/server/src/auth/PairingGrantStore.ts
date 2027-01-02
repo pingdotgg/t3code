@@ -395,9 +395,7 @@ const make = Effect.gen(function* () {
   const connectDevices = yield* AuthConnectDevices.AuthConnectDeviceRepository;
   // A device that committed and revealed shows a code over this host's tunnel key and both
   // nonces; a device that never committed (an older app) shows the device-only code.
-  const hostKeyPin = TlsIdentity.pinForKey(
-    yield* TlsIdentity.loadPrivateKey(yield* ServerSecretStore.ServerSecretStore),
-  );
+  const hostKeyPin = yield* TlsIdentity.loadPin(yield* ServerSecretStore.ServerSecretStore);
   const codeFor = (row: AuthPairingLinks.AuthPairingLinkRecord & { proofKeyThumbprint: string }) =>
     row.connectApprovalHostNonce !== null && row.connectApprovalDeviceNonce !== null
       ? connectApprovalCode(

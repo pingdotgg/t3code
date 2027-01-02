@@ -7,9 +7,12 @@ import * as NodeNet from "node:net";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- `tls.TLSSocket` wraps a Node duplex.
 import * as NodeStream from "node:stream";
 import * as NodeTls from "node:tls";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
 import * as Schema from "effect/Schema";
+import * as ScopedCache from "effect/ScopedCache";
 import * as Socket from "effect/socket/Socket";
 import * as WS from "ws";
 
@@ -204,4 +207,26 @@ export const makeForwarder = Effect.fn("E2eeTunnel.makeForwarder")(function* (in
   local.protocol = "http:";
   local.host = `127.0.0.1:${port}`;
   return { port, httpBaseUrl: local.toString() };
+});
+
+interface TunnelTarget {
+  readonly httpBaseUrl: string;
+  readonly pin: string;
+}
+
+/**
+ * One forwarder per host origin and pin, open until the scope closes. Concurrent callers share
+ * the one that opens, and a failure is not kept. `prepare` runs before each new one.
+ */
+export const makeForwarders = Effect.fn("E2eeTunnel.makeForwarders")(function* <E = never>(
+  prepare: (target: TunnelTarget) => Effect.Effect<void, E> = () => Effect.void,
+) {
+  const cache = yield* ScopedCache.makeWith({
+    capacity: Number.POSITIVE_INFINITY,
+    lookup: (target: TunnelTarget) => Effect.andThen(prepare(target), makeForwarder(target)),
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+  });
+  // Keys compare by value.
+  return ({ httpBaseUrl, pin }: TunnelTarget) =>
+    ScopedCache.get(cache, { httpBaseUrl: new URL(httpBaseUrl).origin, pin });
 });

@@ -125,8 +125,8 @@ const pairingCreateCommand = Command.make("create", {
             ...(Option.isSome(flags.ttl) ? { ttl: flags.ttl.value } : {}),
             ...(Option.isSome(flags.label) ? { label: flags.label.value } : {}),
           });
-          const e2eeTunnelPin = TlsIdentity.pinForKey(
-            yield* TlsIdentity.loadPrivateKey(yield* ServerSecretStore.ServerSecretStore),
+          const e2eeTunnelPin = yield* TlsIdentity.loadPin(
+            yield* ServerSecretStore.ServerSecretStore,
           );
           const output = formatIssuedPairingCredential(issued, {
             json: flags.json,

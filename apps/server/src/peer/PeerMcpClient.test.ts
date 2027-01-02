@@ -1,9 +1,10 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no EC key generation.
-import * as NodeCrypto from "node:crypto";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { expect, it } from "@effect/vitest";
+import { spkiPin } from "@t3tools/shared/e2eeTunnel";
 import * as Context from "effect/Context";
+import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -428,10 +429,11 @@ const serveTunnelledPeer = Effect.gen(function* () {
     probe: McpToolAccess.reads(() => Effect.succeed({ modes: "tunnelled" })),
     hold: McpToolAccess.reads(() => Effect.succeed({ modes: "" })),
   });
-  const hostKey = NodeCrypto.generateKeyPairSync("ml-dsa-65").privateKey;
-  const otherPin = TlsIdentity.pinForKey(NodeCrypto.generateKeyPairSync("ml-dsa-65").privateKey);
+  const signature = yield* Signature.Signature;
+  const { privateKey } = yield* signature.generateKeyPair(Signature.mlDsa65);
+  const otherPin = spkiPin(new Uint8Array(32));
   const box = descriptorOf("environment-box", "Box");
-  const identity = yield* TlsIdentity.fromPrivateKey(hostKey);
+  const identity = yield* TlsIdentity.fromPrivateKey(privateKey);
   const serveHostKey = HttpRouter.middleware<{ provides: TlsIdentity.TlsIdentity }>()(
     Effect.succeed((httpEffect) =>
       Effect.provideService(httpEffect, TlsIdentity.TlsIdentity, identity),
@@ -458,15 +460,15 @@ const serveTunnelledPeer = Effect.gen(function* () {
   const client = Context.get(context, PeerMcpClient.PeerMcpClient);
   const isPublic = (url: string) =>
     url.startsWith("/.well-known/t3/environment") || url.startsWith("/api/e2e/tunnel");
-  return { b, box, hostKey, otherPin, plain, links, client, isPublic };
-});
+  return { b, box, hostPin: identity.pin, otherPin, plain, links, client, isPublic };
+}).pipe(Effect.provide(NodeCrypto.layer));
 
 it.effect(
   "reaches a peer that has a tunnel key only through its tunnel, and never past a wrong key",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { b, box, hostKey, otherPin, plain, links, client, isPublic } =
+        const { b, box, hostPin, otherPin, plain, links, client, isPublic } =
           yield* serveTunnelledPeer;
         // The tunnel answers with a key other than the advertised one: no pairing code leaves.
         const refusedLink = yield* linkTo(links, b).pipe(Effect.flip);
@@ -475,7 +477,7 @@ it.effect(
 
         yield* Ref.update(b.descriptor, (current) => ({
           ...current,
-          e2eeTunnelPin: TlsIdentity.pinForKey(hostKey),
+          e2eeTunnelPin: hostPin,
         }));
         yield* linkTo(links, b);
         const answered = yield* client.call({
@@ -513,7 +515,7 @@ it.effect(
 it.effect("links with the host key the user's client trusts over the one the peer advertises", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { b, box, hostKey, otherPin, plain, links, isPublic } = yield* serveTunnelledPeer;
+      const { b, box, hostPin, otherPin, plain, links, isPublic } = yield* serveTunnelledPeer;
       const linkWithPin = (e2eeTunnelPin: string) =>
         b.auth.issuePairingCredential().pipe(
           Effect.flatMap((pairing) =>
@@ -529,7 +531,7 @@ it.effect("links with the host key the user's client trusts over the one the pee
       // A wrong trusted key is refused at the tunnel, whatever the descriptor says.
       yield* Ref.update(b.descriptor, (current) => ({
         ...current,
-        e2eeTunnelPin: TlsIdentity.pinForKey(hostKey),
+        e2eeTunnelPin: hostPin,
       }));
       const refused = yield* linkWithPin(otherPin).pipe(Effect.flip);
       expect(refused.message).toContain("not the one pinned");
@@ -538,7 +540,7 @@ it.effect("links with the host key the user's client trusts over the one the pee
 
       // The trusted key reaches the real tunnel although the descriptor advertises another.
       yield* Ref.update(b.descriptor, (current) => ({ ...current, e2eeTunnelPin: otherPin }));
-      yield* linkWithPin(TlsIdentity.pinForKey(hostKey));
+      yield* linkWithPin(hostPin);
       expect(plain.filter((url) => !isPublic(url))).toEqual([]);
 
       // Once linked, a different trusted key is refused before anything is sent.

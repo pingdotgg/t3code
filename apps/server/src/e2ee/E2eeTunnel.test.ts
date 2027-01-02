@@ -1,11 +1,12 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { expect, it } from "@effect/vitest";
-import { makeForwarder, verifyTunnel } from "@t3tools/shared/e2eeTunnelNode";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no ML-DSA key generation.
-import * as NodeCrypto from "node:crypto";
+import { spkiPin } from "@t3tools/shared/e2eeTunnel";
+import { makeForwarder, makeForwarders, verifyTunnel } from "@t3tools/shared/e2eeTunnelNode";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
+import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -24,12 +25,18 @@ import * as E2eeTunnel from "./E2eeTunnel.ts";
 import * as TlsIdentity from "./TlsIdentity.ts";
 import { tunnelOrigin } from "./tunnelConnections.ts";
 
-const hostKey = NodeCrypto.generateKeyPairSync("ml-dsa-65").privateKey;
+const makeIdentity = Signature.Signature.pipe(
+  Effect.flatMap((signature) => signature.generateKeyPair(Signature.mlDsa65)),
+  Effect.flatMap(({ privateKey }) => TlsIdentity.fromPrivateKey(privateKey)),
+  Effect.provide(NodeCrypto.layer),
+);
+const otherPin = spkiPin(new Uint8Array(32));
 
 /** A host whose only other route echoes request bodies and counts the requests it sees. */
 const serveHost = Effect.fn(function* (
   options: { readonly encryptedOnly?: boolean; readonly guests?: boolean } = {},
 ) {
+  const identity = yield* makeIdentity;
   const received: Array<string> = [];
   const echo = HttpRouter.add(
     "POST",
@@ -67,12 +74,13 @@ const serveHost = Effect.fn(function* (
           guestSharingEnabled: options.guests === true,
         }),
       ),
-      Layer.provide(Layer.effect(TlsIdentity.TlsIdentity, TlsIdentity.fromPrivateKey(hostKey))),
+      Layer.provide(Layer.succeed(TlsIdentity.TlsIdentity, identity)),
     ),
   );
   const address = HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address);
   return {
     httpBaseUrl: address,
+    pin: identity.pin,
     received,
     settings: Context.get(services, ServerSettings.ServerSettingsService),
   };
@@ -97,7 +105,7 @@ it.effect("carries requests through TLS that the host terminates", () =>
     const host = yield* serveHost();
     const forwarder = yield* makeForwarder({
       httpBaseUrl: host.httpBaseUrl,
-      pin: TlsIdentity.pinForKey(hostKey),
+      pin: host.pin,
     });
     const reply = yield* HttpClient.post(new URL("/echo", forwarder.httpBaseUrl), {
       body: HttpBody.text("hello"),
@@ -111,10 +119,9 @@ it.effect("carries requests through TLS that the host terminates", () =>
 it.effect("sends nothing to a host whose key does not match the pin", () =>
   Effect.gen(function* () {
     const host = yield* serveHost();
-    const otherKey = NodeCrypto.generateKeyPairSync("ml-dsa-65").privateKey;
     const forwarder = yield* makeForwarder({
       httpBaseUrl: host.httpBaseUrl,
-      pin: TlsIdentity.pinForKey(otherKey),
+      pin: otherPin,
     });
     const failed = yield* HttpClient.post(new URL("/echo", forwarder.httpBaseUrl), {
       body: HttpBody.text("secret"),
@@ -123,7 +130,7 @@ it.effect("sends nothing to a host whose key does not match the pin", () =>
     expect(host.received).toEqual([]);
     const verified = yield* verifyTunnel({
       httpBaseUrl: host.httpBaseUrl,
-      pin: TlsIdentity.pinForKey(otherKey),
+      pin: otherPin,
     }).pipe(Effect.flip);
     expect(verified._tag === "E2eeTunnelError" && verified.reason).toBe("pin-mismatch");
   }).pipe(Effect.provide(FetchHttpClient.layer)),
@@ -151,7 +158,7 @@ it.effect("with encryption required, refuses what crossed a relay and admits the
     }
     const forwarder = yield* makeForwarder({
       httpBaseUrl: host.httpBaseUrl,
-      pin: TlsIdentity.pinForKey(hostKey),
+      pin: host.pin,
     });
     const tunnelled = yield* HttpClient.post(new URL("/echo", forwarder.httpBaseUrl), {
       body: HttpBody.text("tunnelled"),
@@ -218,13 +225,32 @@ it.effect("with guest links on, lets only the guest page cross a relay unencrypt
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
+it.effect("shares one forwarder per host and key, and opens another after a failure", () =>
+  Effect.gen(function* () {
+    const host = yield* serveHost();
+    const target = { httpBaseUrl: host.httpBaseUrl, pin: host.pin };
+    let attempts = 0;
+    const forwarderFor = yield* makeForwarders(() =>
+      Effect.suspend(() => (++attempts === 1 ? Effect.fail("unreachable") : Effect.void)),
+    );
+    expect(yield* Effect.flip(forwarderFor(target))).toBe("unreachable");
+    const [first, second] = yield* Effect.all([forwarderFor(target), forwarderFor(target)], {
+      concurrency: "unbounded",
+    });
+    expect(second.port).toBe(first.port);
+    const other = yield* forwarderFor({ ...target, pin: otherPin });
+    expect(other.port).not.toBe(first.port);
+    expect(attempts).toBe(3);
+  }),
+);
+
 // Port guards, private-network-only hosts and session IPs read these; a bare TLS socket has none.
 it.effect("gives tunnel connections the outer connection's port and client address", () =>
   Effect.gen(function* () {
     const host = yield* serveHost();
     const forwarder = yield* makeForwarder({
       httpBaseUrl: host.httpBaseUrl,
-      pin: TlsIdentity.pinForKey(hostKey),
+      pin: host.pin,
     });
     const origin = yield* HttpClient.get(new URL("/origin", forwarder.httpBaseUrl)).pipe(
       Effect.flatMap((response) => response.json),

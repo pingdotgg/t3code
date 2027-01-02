@@ -221,7 +221,7 @@ export const make = Effect.gen(function* () {
 
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
   const windowsDrivePaths = yield* opensWindowsDrivePaths();
-  const e2eeTunnelPin = TlsIdentity.pinForKey(yield* TlsIdentity.loadPrivateKey(secrets));
+  const e2eeTunnelPin = yield* TlsIdentity.loadPin(secrets);
   const baseDescriptor: Omit<ExecutionEnvironmentDescriptor, "label" | "platform"> = {
     environmentId,
     e2eeTunnelPin,

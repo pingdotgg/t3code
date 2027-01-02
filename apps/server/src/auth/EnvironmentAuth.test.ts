@@ -1164,9 +1164,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
     it.effect("shows a committed device's approval code only once it reveals its nonce", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-        const hostKeyPin = TlsIdentity.pinForKey(
-          yield* TlsIdentity.loadPrivateKey(yield* ServerSecretStore.ServerSecretStore),
-        );
+        const hostKeyPin = yield* TlsIdentity.loadPin(yield* ServerSecretStore.ServerSecretStore);
         const ask = (
           deviceKey: string,
           client: AuthClientMetadata,
