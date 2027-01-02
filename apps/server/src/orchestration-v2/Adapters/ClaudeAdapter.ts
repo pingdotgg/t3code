@@ -4971,6 +4971,7 @@ function claudeReplacementReason(
     readonly queryPolicyKey: string;
     readonly mcpOverrides: ReturnType<typeof claudeMcpQueryOverrides>;
     readonly selection: CompiledClaudeModelSelection;
+    readonly selectionAppliesLive: boolean;
   },
 ): ClaudeBackgroundWorkBlocksQueryReplacementError["reason"] {
   if (live.nativeThreadId !== next.nativeThreadId) return "restart";
@@ -5002,8 +5003,14 @@ function claudeReplacementReason(
       return "tools";
     }
   }
-  if (live.query.lostStdioRoute?.()) return "tools";
-  if (live.selection.queryIdentity === next.selection.queryIdentity) return "restart";
+  const lostRoute = live.query.lostStdioRoute?.() === true;
+  // A lost route skips a selection that could apply live. An empty identity means the apply failed.
+  if (
+    live.selection.queryIdentity === next.selection.queryIdentity ||
+    (lostRoute && next.selectionAppliesLive && live.selection.queryIdentity !== "")
+  ) {
+    return lostRoute ? "tools" : "restart";
+  }
   return live.selection.apiModelId !== next.selection.apiModelId ||
     live.selection.pinnedAlias !== next.selection.pinnedAlias
     ? "model"
@@ -17936,6 +17943,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 queryPolicyKey,
                 mcpOverrides,
                 selection: compiledSelection,
+                selectionAppliesLive: canReuse,
               }),
             });
           }
