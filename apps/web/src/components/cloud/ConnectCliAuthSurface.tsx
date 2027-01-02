@@ -10,7 +10,8 @@ import {
 import { isElectron } from "../../env";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { resolveClerkSignInProps } from "../clerk/authRedirect";
-import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
+import { useClerkLoadFailed } from "../clerk/clerkLoadFailure";
+import { retryClerkLoad } from "../clerk/retryClerkLoad";
 import { Button } from "../ui/button";
 
 const invalidLinkMessage = {

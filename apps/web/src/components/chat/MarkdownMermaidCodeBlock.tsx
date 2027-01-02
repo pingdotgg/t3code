@@ -6,10 +6,11 @@ import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { Button } from "../ui/button";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
 import { findRevealRef, MarkdownFindContext } from "./markdownFindContext";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
 const MermaidDiagram = lazy(() =>
   import("./MermaidDiagram").then((module) => ({ default: module.MermaidDiagram })),
 );
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function MarkdownMermaidCodeBlock({
   code,

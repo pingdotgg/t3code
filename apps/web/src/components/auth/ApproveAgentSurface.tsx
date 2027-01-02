@@ -17,7 +17,8 @@ import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "rea
 import { isElectron } from "../../env";
 import { runConnectMcpApproval } from "../../state/connectMcpApproval";
 import { resolveClerkSignInProps } from "../clerk/authRedirect";
-import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
+import { useClerkLoadFailed } from "../clerk/clerkLoadFailure";
+import { retryClerkLoad } from "../clerk/retryClerkLoad";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";

@@ -9,10 +9,7 @@ import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
-import {
-  endsWithDividerOrClosedCodeBlock,
-  richTextAppendBoundary,
-} from "@t3tools/client-runtime/composer-editor/rich-text-content";
+import { richTextAppendBoundary } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { isPreviewFocused } from "../../lib/previewFocus";
@@ -250,8 +247,8 @@ import {
   type ComposerCitationCommentRequest,
   type ComposerPromptEditorHandle,
   type ComposerPromptEditorProps,
-  LazyComposerPromptEditor as ComposerPromptEditor,
-} from "../LazyComposerPromptEditor";
+  ComposerPromptEditorTiptap as ComposerPromptEditor,
+} from "../ComposerPromptEditorTiptap";
 import {
   ComposerContextActionsContext,
   composerContextRecordsFromDraft,
@@ -266,6 +263,7 @@ import {
   inlineContextReferenceReplacement,
   leadingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { endsWithDividerOrClosedCodeBlock } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
   attachmentContextRecord,
   copyableAttachmentContextRecord,

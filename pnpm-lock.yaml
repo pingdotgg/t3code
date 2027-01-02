@@ -241,8 +241,8 @@ catalogs:
       specifier: 1.8.0
       version: 1.8.0
     '@pierre/highlights':
-      specifier: 0.5.1
-      version: 0.5.1
+      specifier: 0.5.0
+      version: 0.5.0
     '@pierre/icons':
       specifier: 2.0.0-beta.6
       version: 2.0.0-beta.6
@@ -721,7 +721,7 @@ importers:
         version: 1.7.0-beta.4(patch_hash=774d9be6be98c4a7e4e002ff7cc341e8bcfd9d1d7f04b6b4a75083c299700136)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@pierre/highlights':
         specifier: 'catalog:'
-        version: 0.5.1
+        version: 0.5.0
       '@react-native-menu/menu':
         specifier: 2.0.0
         version: 2.0.0(patch_hash=931b0e1b5b2ec7329f194d1fa4f4096ac4a92576b5b2f9e6b69d86ac6a8d69e3)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -762,8 +762,8 @@ importers:
         specifier: ^2.1.1
         version: 2.1.1
       diff:
-        specifier: 8.0.3
-        version: 8.0.3
+        specifier: 9.0.0
+        version: 9.0.0
       effect:
         specifier: 4.2.2
         version: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
@@ -1048,8 +1048,8 @@ importers:
         specifier: workspace:*
         version: link:Modules/T3Voice
       diff:
-        specifier: 8.0.3
-        version: 8.0.3
+        specifier: 9.0.0
+        version: 9.0.0
       effect:
         specifier: 4.2.2
         version: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
@@ -7716,6 +7716,9 @@ packages:
         optional: true
       react-dom:
         optional: true
+
+  '@pierre/highlights@0.5.0':
+    resolution: {integrity: sha512-G8gscrHrik3YjKd+tPTcmivJ/W0zRrtg4adVxnfX7+415+0Qplo6qUWuEX5R0UkA1fMhmE2sOSuLBMNGDtLhIw==}
 
   '@pierre/highlights@0.5.1':
     resolution: {integrity: sha512-c2WF6sgwgKdxXU6FpWDLWUYHRca/cJy+3QJkWAqYqEAFxqlPf8eSH0ehHcFFjKBmT+9KBl9H7q6z7HMRU7+m6g==}
@@ -20306,6 +20309,8 @@ snapshots:
       react-dom: 19.3.0(react@19.3.0)
     transitivePeerDependencies:
       - '@shikijs/themes'
+
+  '@pierre/highlights@0.5.0': {}
 
   '@pierre/highlights@0.5.1': {}
 

@@ -9,14 +9,6 @@ import { lazy, Suspense } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useRightPanelStore } from "~/rightPanelStore";
-const LazyDeviceSetup = lazy(() =>
-  import("../device/DeviceSetup").then((module) => ({ default: module.DeviceSetup })),
-);
-const LazyPullRequestThreadDialog = lazy(() =>
-  import("../PullRequestThreadDialog").then((module) => ({
-    default: module.PullRequestThreadDialog,
-  })),
-);
 import {
   AlertDialog,
   AlertDialogClose,
@@ -34,6 +26,16 @@ import { useDeviceState } from "../../state/device";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { registerChatOverlay } from "./threadOverlayRetention";
+
+const LazyDeviceSetup = lazy(() =>
+  import("../device/DeviceSetup").then((module) => ({ default: module.DeviceSetup })),
+);
+
+const LazyPullRequestThreadDialog = lazy(() =>
+  import("../PullRequestThreadDialog").then((module) => ({
+    default: module.PullRequestThreadDialog,
+  })),
+);
 
 /**
  * Open state for overlays the chat view hosts. It lives in atoms rather than

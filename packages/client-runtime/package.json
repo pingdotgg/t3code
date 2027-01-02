@@ -343,7 +343,6 @@
     "./provider-instance-ids": "./src/providerInstanceIds.ts",
     "./pull-request-references": "./src/pullRequestReferences.ts",
     "./composer-editor/rich-text": "./src/composerEditor/richText.ts",
-    "./composer-editor/rich-text-content": "./src/composerEditor/richTextContent.ts",
     "./composer-editor/rich-text-doc": "./src/composerEditor/richTextDoc.ts",
     "./composer-editor/markdown-source": "./src/composerEditor/markdownSource.ts",
     "./composer-editor/code-block": "./src/composerEditor/codeBlock.ts",

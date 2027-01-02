@@ -361,9 +361,20 @@ function dropUnreferencedAssetsPlugin(): Plugin {
 // slices (`<Face>/...`), 27 MB each. Our Office previews hand the engines whole faces through
 // `loadBundledFontBytes` and never a sliced provider, so only the whole files are ever fetched.
 const CJK_SLICE_ENTRY = /^[ \t]*"[^"\n/]+\/[^"\n]*": \(\) => new URL\([^\n]*\),?[ \t]*$/gm;
-// Production exclusively uses @pierre/highlights (PREFERRED_HIGHLIGHTER = "highlights"), so
-// @pierre/diffs Shiki backend fallback and its ~200 Shiki language chunks per bundle are unreachable.
-// Apply only on build so unit tests exercising shiki-wasm continue to resolve Shiki.
+function wholeCjkFontsOnlyPlugin(): Plugin {
+  return {
+    name: "t3code:whole-cjk-fonts-only",
+    transform(code, id) {
+      if (!/[/\\]@betteroffice[/\\]fonts-cjk[/\\]dist[/\\]index\.js$/.test(id)) return;
+      const stripped = code.replace(CJK_SLICE_ENTRY, "");
+      if (stripped === code) this.warn("found no CJK font slice entries to drop");
+      return { code: stripped, map: null };
+    },
+  };
+}
+
+// Every @pierre/diffs caller passes PREFERRED_HIGHLIGHTER ("highlights"), so its Shiki backend and the
+// hundreds of language chunks behind it are never loaded. Build only: unit tests still compare with Shiki.
 const SHIKI_BACKEND_IMPORT =
   /const \{ ShikiHighlighter \} = await import\("\.(?:\/backends)?\/shiki(?:-[^"]+)?\.js"\);\s*return await ShikiHighlighter\.create\(resolvedType\);/;
 const SHIKI_LANGS_IMPORT = /const \{ bundledLanguages \} = await import\("shiki\/langs"\);/;
@@ -377,15 +388,11 @@ function highlightsOnlyPlugin(): Plugin {
           id,
         )
       ) {
-        let stripped = code.replace(
+        const stripped = code.replace(
           SHIKI_BACKEND_IMPORT,
           `throw new Error(\`Unsupported highlighter backend in production build: \${resolvedType}\`);`,
         );
         if (stripped === code) this.warn(`found no Shiki backend import to drop in ${id}`);
-        stripped = stripped.replace(
-          /(const \{ HighlightsHighlighter \} = await import\("\.(?:\/backends)?\/highlights(?:-[^"]+)?\.js"\);)/,
-          'if (!(await import("@pierre/highlights"))) throw new Error("highlights missing"); $1',
-        );
         return { code: stripped, map: null };
       }
       if (
@@ -402,194 +409,48 @@ function highlightsOnlyPlugin(): Plugin {
   };
 }
 
-// Vite builds ?worker entries in an isolated child bundle, emitting a second ~437 kB copy of
-// @pierre/highlights beside the main build. Both are pure standalone ESM chunks with identical
-// exports, so repoint the worker chunk to the main build copy and drop the duplicate asset.
-function exportSignature(source: string): string | null {
-  const match = /export\{([^}]+)\}/.exec(source);
-  if (!match) return null;
-  return match[1]!
-    .split(",")
-    .map((part) =>
-      part
-        .trim()
-        .split(/\s+as\s+/)
-        .pop()!,
-    )
-    .sort()
-    .join(",");
-}
-function dedupeHighlightsPlugin(): Plugin {
+// Icons shared by several routes would each become a tiny chunk. Importing every icon the app names
+// through one module puts them in one chunk. `codeSplitting.groups` is no substitute: using it stops
+// Rolldown from merging other small chunks. The icon picker keeps its own lazy copy of the full set.
+const SHARED_ICONS_ID = "\0t3code:shared-lucide-icons";
+const ICON_PICKER_MODULE = "lucideIconByName.ts";
+function sharedLucideIconsPlugin(): Plugin {
+  const srcDir = NodePath.join(import.meta.dirname, "src");
   return {
-    name: "t3code:dedupe-highlights",
-    apply: "build",
-    enforce: "post",
-    generateBundle(_options, bundle) {
-      const mainChunk = Object.values(bundle).find(
-        (item) =>
-          item.type === "chunk" &&
-          item.moduleIds.some((id) =>
-            /[/\\]@pierre[/\\]highlights[/\\]dist[/\\]default\.js$/.test(id),
-          ) &&
-          item.moduleIds.every((id) => /[/\\]@pierre[/\\]highlights[/\\]/.test(id)),
-      );
-      if (!mainChunk || mainChunk.type !== "chunk") return;
-      const mainExports = exportSignature(mainChunk.code);
-      if (!mainExports) return;
-      const mainBase = mainChunk.fileName.slice(mainChunk.fileName.lastIndexOf("/") + 1);
-
-      const decoder = new TextDecoder();
-      const dupAssets = Object.values(bundle).filter(
-        (item) =>
-          item.type === "asset" &&
-          /^assets\/(?:default|pierre-highlights)-[^/]+\.js$/.test(item.fileName) &&
-          item.fileName !== mainChunk.fileName,
-      );
-      for (const dup of dupAssets) {
-        if (dup.type !== "asset") continue;
-        const dupText = typeof dup.source === "string" ? dup.source : decoder.decode(dup.source);
-        if (exportSignature(dupText) !== mainExports) continue;
-        const dupBase = dup.fileName.slice(dup.fileName.lastIndexOf("/") + 1);
-        let rewritten = false;
-        for (const item of Object.values(bundle)) {
-          if (item.type !== "asset" || !item.fileName.endsWith(".js")) continue;
-          const text = typeof item.source === "string" ? item.source : decoder.decode(item.source);
-          if (!text.includes(dupBase)) continue;
-          item.source = text.replaceAll(dupBase, mainBase);
-          rewritten = true;
-        }
-        if (rewritten) {
-          delete bundle[dup.fileName];
-          delete bundle[`${dup.fileName}.map`];
-        }
-      }
-    },
-  };
-}
-
-// Consolidate all app-imported lucide-react icons through a single virtual barrel during build
-// so Rolldown emits one shared icon chunk instead of ~90 tiny micro-chunks (while keeping the
-// ~1,200 picker-only icons inside the lazy lucideIconByName chunk).
-const LUCIDE_USED_VIRTUAL_ID = "\0t3code:lucide-used-icons";
-function resolveUsedLucideExports(): {
-  readonly entries: ReadonlyArray<{
-    readonly exportName: string;
-    readonly relFile: string;
-  }>;
-  readonly watchedFiles: ReadonlyArray<string>;
-} {
-  const srcRoot = NodePath.resolve(import.meta.dirname, "src");
-  const entryPath = NodePath.resolve(
-    import.meta.dirname,
-    "node_modules/lucide-react/dist/esm/lucide-react.js",
-  );
-  const usedExportNames = new Set<string>();
-  const watchedFiles: Array<string> = [];
-  const walk = (dir: string) => {
-    for (const entry of NodeFS.readdirSync(dir, { withFileTypes: true })) {
-      const full = NodePath.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (
-        /\.tsx?$/.test(entry.name) &&
-        !/\.test\./.test(entry.name) &&
-        !full.endsWith("lucideIconByName.ts")
-      ) {
-        watchedFiles.push(full);
-        const text = NodeFS.readFileSync(full, "utf8");
-        for (const m of text.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']lucide-react["']/g)) {
-          for (const part of m[1]!.split(",")) {
-            const clean = part.trim().replace(/^type\s+/, "");
-            const name = clean.split(/\s+as\s+/)[0]?.trim();
-            if (name) usedExportNames.add(name);
-          }
-        }
-      }
-    }
-  };
-  walk(srcRoot);
-  const resolved: Array<{ readonly exportName: string; readonly relFile: string }> = [];
-  if (NodeFS.existsSync(entryPath)) {
-    const entrySrc = NodeFS.readFileSync(entryPath, "utf8");
-    for (const m of entrySrc.matchAll(/export\s*\{([^}]+)\}\s*from\s*'\.\/([^']+)'/g)) {
-      const relFile = m[2]!;
-      for (const spec of m[1]!.split(",")) {
-        const exported = spec
-          .trim()
-          .split(/\s+as\s+/)
-          .pop()
-          ?.trim();
-        if (exported && usedExportNames.has(exported)) {
-          resolved.push({ exportName: exported, relFile });
-        }
-      }
-    }
-  }
-  return { entries: resolved, watchedFiles };
-}
-function consolidateLucideIconsPlugin(): Plugin {
-  const esmDir = NodePath.resolve(import.meta.dirname, "node_modules/lucide-react/dist/esm");
-  let virtualSource: string | null = null;
-  return {
-    name: "t3code:consolidate-lucide-icons",
+    name: "t3code:shared-lucide-icons",
     apply: "build",
     enforce: "pre",
-    buildStart() {
-      virtualSource = null;
-    },
-    watchChange(id) {
-      if (/\.tsx?$/.test(id)) {
-        virtualSource = null;
-      }
-    },
     resolveId(source, importer) {
       if (source !== "lucide-react" || !importer) return null;
-      if (importer === LUCIDE_USED_VIRTUAL_ID || importer.endsWith("lucideIconByName.ts"))
+      if (importer === SHARED_ICONS_ID) return this.resolve(source, import.meta.filename);
+      if (/[/\\]node_modules[/\\]/.test(importer) || importer.endsWith(ICON_PICKER_MODULE))
         return null;
-      if (/[/\\]node_modules[/\\]/.test(importer)) return null;
-      return LUCIDE_USED_VIRTUAL_ID;
+      return SHARED_ICONS_ID;
     },
     load(id) {
-      if (id !== LUCIDE_USED_VIRTUAL_ID) return null;
-      if (virtualSource === null) {
-        const { entries, watchedFiles } = resolveUsedLucideExports();
-        for (const file of watchedFiles) {
-          this.addWatchFile(file);
-        }
-        const fileToVar = new Map<string, string>();
-        const imports: string[] = [];
-        const bindings: string[] = [];
-        for (const { exportName, relFile } of entries) {
-          let varName = fileToVar.get(relFile);
-          if (!varName) {
-            varName = `_i${fileToVar.size}`;
-            fileToVar.set(relFile, varName);
-            const abs = NodePath.join(esmDir, relFile).replaceAll("\\", "/");
-            imports.push(`import ${varName} from ${JSON.stringify(abs)};`);
+      if (id !== SHARED_ICONS_ID) return null;
+      const names = new Set<string>();
+      for (const file of NodeFS.readdirSync(srcDir, { recursive: true, encoding: "utf8" })) {
+        if (!/\.tsx?$/.test(file) || /\.test\.|\.d\.ts$/.test(file)) continue;
+        if (file.endsWith(ICON_PICKER_MODULE)) continue;
+        const path = NodePath.join(srcDir, file);
+        // A watch build reloads this module when an edit starts using another icon.
+        this.addWatchFile(path);
+        const code = NodeFS.readFileSync(path, "utf8");
+        for (const [, specifiers] of code.matchAll(/import\s*\{([^}]+)\}\s*from "lucide-react"/g)) {
+          for (const specifier of specifiers!.split(",")) {
+            const name = specifier.trim().split(/\s+as\s+/)[0]!;
+            if (name !== "" && !name.startsWith("type ")) names.add(name);
           }
-          bindings.push(`${exportName}: ${varName}`);
         }
-        const exportsList = entries.map(
-          ({ exportName }) => `export const ${exportName} = _icons.${exportName};`,
-        );
-        virtualSource = [
-          ...imports,
-          `const _icons = { ${bindings.join(", ")} };`,
-          ...exportsList,
-          "",
-        ].join("\n");
       }
-      return virtualSource;
-    },
-  };
-}
-function wholeCjkFontsOnlyPlugin(): Plugin {
-  return {
-    name: "t3code:whole-cjk-fonts-only",
-    transform(code, id) {
-      if (!/[/\\]@betteroffice[/\\]fonts-cjk[/\\]dist[/\\]index\.js$/.test(id)) return;
-      const stripped = code.replace(CJK_SLICE_ENTRY, "");
-      if (stripped === code) this.warn("found no CJK font slice entries to drop");
-      return { code: stripped, map: null };
+      const list = [...names].sort();
+      // Reading through an object ties every icon to this module; plain re-exports would split again.
+      return [
+        `import { ${list.map((name) => `${name} as _${name}`).join(", ")} } from "lucide-react";`,
+        `const icons = { ${list.map((name) => `${name}: _${name}`).join(", ")} };`,
+        ...list.map((name) => `export const ${name} = icons.${name};`),
+      ].join("\n");
     },
   };
 }
@@ -670,9 +531,8 @@ export default defineConfig(({ command, mode }) => {
       desktopFrontendPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
-      dedupeHighlightsPlugin(),
       highlightsOnlyPlugin(),
-      consolidateLucideIconsPlugin(),
+      sharedLucideIconsPlugin(),
       wholeCjkFontsOnlyPlugin(),
       builtDev
         ? undefined

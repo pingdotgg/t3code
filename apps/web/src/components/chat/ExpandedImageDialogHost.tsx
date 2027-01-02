@@ -10,6 +10,7 @@ const LazyExpandedImageDialog = lazy(() =>
   import("./ExpandedImageDialog").then((module) => ({ default: module.ExpandedImageDialog })),
 );
 
+// Keep preview state outside ChatView to isolate dialog renders.
 type ExpandedImagePreviewState = {
   readonly threadKey: string;
   readonly preview: ExpandedImagePreview;
@@ -45,7 +46,7 @@ function closeExpandedImagePreview(): void {
   setExpandedImagePreview(null);
 }
 
-// Leaving the thread route (or the chat view) drops its preview.
+// Leaving the thread's route (or the chat view) drops its preview.
 registerChatOverlay((shown) => {
   const current = appAtomRegistry.get(expandedImagePreviewAtom);
   if (current !== null && !shown(current.threadKey)) closeExpandedImagePreview();

@@ -1,45 +1,33 @@
+/** Runs `fn` with the latest arguments once `wait` ms pass without another call. */
 export class Debouncer<TArgs extends ReadonlyArray<unknown> = []> {
   private readonly fn: (...args: TArgs) => void;
   private readonly wait: number;
-  private timeoutId: ReturnType<typeof setTimeout> | undefined;
-  private lastArgs: TArgs | undefined;
+  private pending: { readonly timer: ReturnType<typeof setTimeout>; readonly args: TArgs } | null =
+    null;
 
   constructor(fn: (...args: TArgs) => void, options: { readonly wait: number }) {
     this.fn = fn;
     this.wait = options.wait;
   }
 
+  get isPending(): boolean {
+    return this.pending !== null;
+  }
+
   maybeExecute(...args: TArgs): void {
-    this.lastArgs = args;
-    if (this.timeoutId !== undefined) {
-      clearTimeout(this.timeoutId);
-    }
-    this.timeoutId = setTimeout(() => {
-      this.timeoutId = undefined;
-      const pendingArgs = this.lastArgs;
-      this.lastArgs = undefined;
-      if (pendingArgs !== undefined) {
-        this.fn(...pendingArgs);
-      }
-    }, this.wait);
+    this.cancel();
+    this.pending = { timer: setTimeout(() => this.flush(), this.wait), args };
   }
 
   cancel(): void {
-    if (this.timeoutId !== undefined) {
-      clearTimeout(this.timeoutId);
-      this.timeoutId = undefined;
-    }
-    this.lastArgs = undefined;
+    if (this.pending !== null) clearTimeout(this.pending.timer);
+    this.pending = null;
   }
 
   flush(): void {
-    if (this.timeoutId === undefined) return;
-    clearTimeout(this.timeoutId);
-    this.timeoutId = undefined;
-    const pendingArgs = this.lastArgs;
-    this.lastArgs = undefined;
-    if (pendingArgs !== undefined) {
-      this.fn(...pendingArgs);
-    }
+    const pending = this.pending;
+    if (pending === null) return;
+    this.cancel();
+    this.fn(...pending.args);
   }
 }

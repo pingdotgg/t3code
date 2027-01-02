@@ -590,10 +590,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       if (liveFollowPaused && timelineAnchorMessageId === null) {
         // A moving list restarts the delay, so its own scroll to the end shows nothing on the
         // way. Growth under a still list must not, or a steady stream would never show it.
-        if (
-          !showScrollToBottom &&
-          (listMoved || !scroll.showScrollDebouncer.store.state.isPending)
-        ) {
+        if (!showScrollToBottom && (listMoved || !scroll.showScrollDebouncer.isPending)) {
           scroll.showScrollDebouncer.maybeExecute();
         }
       } else {
