@@ -712,7 +712,7 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const thread = result.projection.thread;
-      const run = result.projection.runs.find((run) => run.userMessageId === messageId);
+      const run = ThreadLaunch.initialRun(result, messageId);
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* (yield* LaunchNotices.LaunchNotices).watch({

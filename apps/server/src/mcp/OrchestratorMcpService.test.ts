@@ -3488,25 +3488,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             assert.equal(retry.runId, created.runId);
 
             // A steering restart keeps the run and puts the steering message in its place.
-            const now = yield* DateTime.now;
             const { runs } = yield* orchestrator.getThreadProjection(created.threadId);
             const firstRun = runs.find((run) => run.id === created.runId)!;
-            yield* (yield* EventSink.EventSinkV2).commitCommand({
-              commandId: CommandId.make("steering-restart"),
-              threadId: created.threadId,
-              commandType: "message.dispatch",
-              acceptedAt: now,
+            yield* (yield* EventSink.EventSinkV2).write({
               events: [
                 {
                   id: EventId.make("event:steering-restart"),
                   type: "run.updated",
                   threadId: created.threadId,
                   runId: firstRun.id,
-                  occurredAt: now,
+                  occurredAt: yield* DateTime.now,
                   payload: { ...firstRun, userMessageId: MessageId.make("message:steering") },
                 },
               ],
-              effects: [],
             });
             const restarted = (yield* service.createThreads(scope, batch)).threads[0]!;
             assert.equal(restarted.runId, created.runId);

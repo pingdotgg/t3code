@@ -5779,6 +5779,21 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
             Stream.runHead,
           );
         }
+        if (kind === "new") {
+          // A steering restart keeps the run and puts the steering message in its place.
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:steering-restart`),
+                type: "run.updated",
+                threadId,
+                runId: RunId.make(turn.turnId),
+                occurredAt: yield* DateTime.now,
+                payload: { ...(yield* stepRun), userMessageId: MessageId.make("message:steering") },
+              },
+            ],
+          });
+        }
         assert.deepEqual(yield* agents.start(step), turn);
       }).pipe(
         Effect.provide(
