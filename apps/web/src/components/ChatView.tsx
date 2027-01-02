@@ -3148,7 +3148,8 @@ export default function ChatView(props: ChatViewProps) {
     if (besideCaptain) parentPanel.focusComposer();
     else onOpenRelatedThreadStable(runningCaptain.id, runningCaptain.environmentId);
   });
-  const isRunByCaptainHere =
+  const captainBarNamesParent =
+    composerMounted &&
     runningCaptain !== null &&
     runningCaptain.environmentId === environmentId &&
     runningCaptain.id === activeThread?.source.lineage.parentThreadId;
@@ -3158,7 +3159,7 @@ export default function ChatView(props: ChatViewProps) {
     originLink === null ||
     originLink.kind === "fork" ||
     originLink.kind === "launched" ||
-    isRunByCaptainHere
+    captainBarNamesParent
       ? null
       : {
           title: originLink.title,
