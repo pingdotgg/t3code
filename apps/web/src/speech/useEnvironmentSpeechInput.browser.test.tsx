@@ -61,6 +61,7 @@ const mocks = vi.hoisted(() => ({
   sentOn: [] as unknown[],
   refreshPresentations: new Set<() => void>(),
   cleanupCalls: [] as string[],
+  cleanedOn: [] as unknown[],
   cleanupDraft: vi.fn(),
   cleanupOptions: [] as SpeechPostProcessingOptions[],
   recordingOptions: [] as SpeechTranscriptionOptions[],
@@ -78,18 +79,23 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../components/sidebar/mainAppLocation", () => ({
   useCloseAppModal: () => () => Promise.resolve(),
 }));
-vi.mock("../state/session", () => ({
-  useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
-  usePreparedConnection: (environmentId: string | null) => {
-    if (!environmentId || !mocks.connected.has(environmentId)) return Option.none();
+vi.mock("../state/session", () => {
+  const readPreparedConnection = (environmentId: string | null) => {
+    if (!environmentId || !mocks.connected.has(environmentId)) return null;
     let prepared = mocks.prepared.get(environmentId);
     if (!prepared) {
       prepared = { environmentId, label: environmentId };
       mocks.prepared.set(environmentId, prepared);
     }
-    return Option.some(prepared);
-  },
-}));
+    return prepared;
+  };
+  return {
+    useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
+    readPreparedConnection,
+    usePreparedConnection: (environmentId: string | null) =>
+      Option.fromNullishOr(readPreparedConnection(environmentId)),
+  };
+});
 vi.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
@@ -214,6 +220,7 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ) =>
     Effect.sync(() => {
       mocks.cleanupCalls.push(prepared.environmentId);
+      mocks.cleanedOn.push(prepared);
       mocks.cleanupDraft(draft);
       mocks.cleanupOptions.push(options);
       return { text: `Cleaned ${transcript}` };
@@ -303,6 +310,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.refreshPresentations = new Set();
   mocks.onStatus = undefined;
   mocks.cleanupCalls = [];
+  mocks.cleanedOn = [];
   mocks.cleanupDraft.mockClear();
   mocks.cleanupOptions = [];
   mocks.recordingOptions = [];
@@ -470,11 +478,13 @@ it.each([["revoked", null]])(
 
 it("keeps recording across a reconnect and sends the take on the new connection", async () => {
   setup({ destination: "env-a" });
+  chooseTranscriptCleanup(true);
   await using screen = await render(<Probe />);
   await act(() => mocks.voice.start());
   expect(mocks.voice.state.phase).toBe("recording");
   mocks.connected.delete("env-a");
   mocks.prepared.delete("env-a");
+  mocks.prepared.delete(THREAD_ENV);
   // The thread composer reports its environment unavailable while the connection is down.
   await screen.rerender(<Probe disabled disconnected />);
   expect(mocks.voice.state.phase).toBe("recording");
@@ -489,7 +499,9 @@ it("keeps recording across a reconnect and sends the take on the new connection"
   expect(mocks.platforms).toEqual(["env-a"]);
   expect(mocks.sentOn).toHaveLength(1);
   expect(mocks.sentOn[0]).toBe(mocks.prepared.get("env-a"));
-  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
+  expect(mocks.cleanedOn).toHaveLength(1);
+  expect(mocks.cleanedOn[0]).toBe(mocks.prepared.get(THREAD_ENV));
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("Cleaned dictated", expect.anything());
 });
 
 it("keeps the recording until Retry can send it, whatever state the server returns in", async () => {

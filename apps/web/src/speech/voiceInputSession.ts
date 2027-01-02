@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
+import { readPreparedConnection } from "../state/session";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import {
   createAppleSpeechVoiceInputPlatform,
@@ -165,7 +166,7 @@ export class VoiceInputSession {
       | {
           readonly cleanup: SpeechPostProcessingOptions | null;
           readonly cleanupGrant: string | null;
-          readonly cleanupPrepared: PreparedConnection | null;
+          readonly cleanupEnvironmentId: EnvironmentId | null;
         }
       | undefined;
     const platformInput = {
@@ -189,7 +190,7 @@ export class VoiceInputSession {
         });
         recordingPreferences = {
           cleanupGrant,
-          cleanupPrepared: context.cleanupPrepared,
+          cleanupEnvironmentId: context.cleanupPrepared?.environmentId ?? null,
           cleanup: cleanupEnabled
             ? {
                 speechCustomWords,
@@ -245,13 +246,17 @@ export class VoiceInputSession {
         this.target?.ownerKey !== options.draft.ownerKey
       )
         return null;
-      if (!preferences.cleanupPrepared)
+      // A reconnect since the recording started has replaced the connection.
+      const cleanupPrepared =
+        preferences.cleanupEnvironmentId &&
+        readPreparedConnection(preferences.cleanupEnvironmentId);
+      if (!cleanupPrepared)
         return Promise.reject(
           translatableError(msg("The draft's environment is unavailable for transcript cleanup.")),
         );
       return runEnvironmentSpeech(
         postProcessEnvironmentTranscript(
-          preferences.cleanupPrepared,
+          cleanupPrepared,
           transcript,
           cleanupContext(options.draft),
           preferences.cleanup,
