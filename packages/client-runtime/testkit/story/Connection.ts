@@ -234,10 +234,7 @@ export const Connection = {
 
   setPrRoutingPermission(box: HostRef, permission: PullRequestRoutingPermission): StoryStep {
     return doStep(`set PR routing permission on ${box.environmentId} -> ${permission}`, (state) =>
-      Effect.gen(function* () {
-        const { entry, service } = yield* withPrPermissions(state, box);
-        yield* service.set(entry, permission);
-      }),
+      state.registry().setPullRequestRoutingPermission(box.environmentId, permission),
     );
   },
 

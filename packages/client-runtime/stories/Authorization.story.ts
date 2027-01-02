@@ -410,10 +410,20 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
-  it.effect.each(["remote", "now local", "restart after grant", "restart after pin"] as const)(
+  it.effect.each([
+    "remote",
+    "now local",
+    "restart after takeover",
+    "restart after grant",
+    "restart after pin",
+  ] as const)(
     "keeps other machines usable when startup cannot remove a migrated relay (%s)",
     (ownership) => {
       const isLocal = ownership !== "remote";
+      const restart = isLocal && ownership !== "now local";
+      const grant = ownership === "now local" || ownership === "restart after grant";
+      const pin = ownership === "now local" || ownership === "restart after pin";
+      const alreadyPinned = ownership === "restart after takeover";
       const local = Story.Host.define("local-machine", {
         label: "Local",
         httpBaseUrl: "https://local-machine.example.test",
@@ -425,16 +435,15 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       });
       const expectLocal = Story.Connection.expectEntry(other, {
         targetTag: "PrimaryConnectionTarget",
-        pinned: true,
-        prRoutingPermission: "read",
+        ...(pin || alreadyPinned ? { pinned: true } : {}),
+        prRoutingPermission: grant ? "read" : "off",
       });
       return Story.make({ name: "desktop-relay-write-fails", hosts: [local, other] })(
         Story.Client.registerBearer(local),
         Story.Client.awaitConnected(local, { minGeneration: 1 }),
         Story.do("load a legacy machine from the old relay", (state) => {
           state.relay.listFails = true;
-          if (ownership === "restart after grant")
-            state.storage.pinnedEnvs.add(other.environmentId);
+          if (alreadyPinned) state.storage.pinnedEnvs.add(other.environmentId);
           state.storage.targetsByEnv.set(other.environmentId, [
             new RelayConnectionTarget({
               environmentId: other.environmentId,
@@ -446,7 +455,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         saveConnectPairing(other.environmentId),
         Story.Connection.injectStorageFault({
           hook: "registrationRemove",
-          times: ownership === "restart after pin" ? 2 : 1,
+          times: restart && (pin || grant) ? 2 : 1,
           message: "catalog read only",
         }),
         Story.Client.restart(),
@@ -460,13 +469,11 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           ? [
               Story.Client.setPlatformPrimary(other),
               Story.settle(2),
-              ...(ownership === "restart after grant"
-                ? []
-                : [Story.Connection.setPinned(other, true)]),
-              Story.Connection.setPrRoutingPermission(other, "read"),
+              ...(pin ? [Story.Connection.setPinned(other, true)] : []),
+              ...(grant ? [Story.Connection.setPrRoutingPermission(other, "read")] : []),
             ]
           : []),
-        ...(ownership === "restart after grant" || ownership === "restart after pin"
+        ...(restart
           ? [
               Story.Client.restart(),
               Story.Client.awaitConnected(local, { minGeneration: 1 }),
@@ -477,7 +484,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         ...(isLocal ? [expectLocal] : []),
         Story.do("drop the old account's routes when the write recovers", (state) => {
           expect(state.storage.ownedDataCleared.includes(other.environmentId)).toBe(!isLocal);
-          expect(state.storage.pinnedEnvs.has(other.environmentId)).toBe(isLocal);
+          expect(state.storage.pinnedEnvs.has(other.environmentId)).toBe(pin || alreadyPinned);
           expect(state.storage.targetsByEnv.has(other.environmentId)).toBe(false);
           expect(state.storage.credentials.has("via-old-relay")).toBe(false);
         }),

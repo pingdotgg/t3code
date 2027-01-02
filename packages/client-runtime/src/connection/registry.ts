@@ -44,6 +44,7 @@ import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import {
+  type PullRequestRoutingPermission,
   PullRequestRoutingPermissions,
   pullRequestRoutingConnectionKey,
 } from "./pullRequestRoutingPermissions.ts";
@@ -208,7 +209,16 @@ export class EnvironmentRegistry extends Context.Service<
       | Persistence.ConnectionPersistenceError
       | ConnectionBlockedError
     >;
-    /** A new pin retries pending relay cleanup so the next startup cannot erase it. */
+    /** Retry pending relay cleanup before granting access or pinning a local machine. */
+    readonly setPullRequestRoutingPermission: (
+      environmentId: EnvironmentId,
+      permission: PullRequestRoutingPermission,
+    ) => Effect.Effect<
+      void,
+      | EnvironmentNotRegisteredError
+      | Persistence.ConnectionPersistenceError
+      | ConnectionAttemptError
+    >;
     readonly setPinned: (
       environmentId: EnvironmentId,
       pinned: boolean,
@@ -332,10 +342,13 @@ export const make = Effect.gen(function* () {
         }),
       );
     }
-    // A failed write must neither dial the wrong relay nor block unrelated machines.
-    persistedTargets = (yield* storage.list).filter(
-      (target) => !deferredDrops.has(target.environmentId),
-    );
+    // Another window can replace the routes even after a successful write. Never
+    // start a supervisor for a machine that still belongs to a different relay.
+    const saved = yield* storage.list;
+    for (const target of saved) {
+      if (fromOtherRelay(target)) deferredDrops.add(target.environmentId);
+    }
+    persistedTargets = saved.filter((target) => !deferredDrops.has(target.environmentId));
   }
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
@@ -777,6 +790,12 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const changedDuringCleanup = () =>
+    new Persistence.ConnectionPersistenceError({
+      operation: "remove-connection",
+      message: "The saved connection changed during relay cleanup.",
+    });
+
   // Another window may have replaced a deferred machine's routes. On sign-out,
   // the new account routes must go too, before any supervisor can use them.
   const restoreStoredLocked = Effect.fn("EnvironmentRegistry.restoreStoredLocked")(function* (
@@ -805,10 +824,7 @@ export const make = Effect.gen(function* () {
       );
       entry = yield* readStoredEntry(environmentId);
       if (entry && needsDrop(entry)) {
-        return yield* new Persistence.ConnectionPersistenceError({
-          operation: "remove-connection",
-          message: "The saved connection changed during relay cleanup.",
-        });
+        return yield* changedDuringCleanup();
       }
     }
     if (platform) {
@@ -1589,6 +1605,27 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const setPullRequestRoutingPermission = Effect.fn(
+    "EnvironmentRegistry.setPullRequestRoutingPermission",
+  )(function* (environmentId: EnvironmentId, permission: PullRequestRoutingPermission) {
+    const entry = yield* getEntry(environmentId);
+    // A failed catalog write must never prevent revocation.
+    if (permission === "off" || !deferredDrops.has(environmentId)) {
+      return yield* pullRequestRoutingPermissions.set(entry, permission);
+    }
+    yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        const current = yield* getEntry(environmentId);
+        if (pullRequestRoutingConnectionKey(current) !== pullRequestRoutingConnectionKey(entry)) {
+          return yield* changedDuringCleanup();
+        }
+        if (deferredDrops.has(environmentId)) yield* dropShadowedRelay(current);
+        yield* pullRequestRoutingPermissions.set(current, permission);
+      }),
+    );
+  });
+
   const setPinned = Effect.fn("EnvironmentRegistry.setPinned")(function* (
     environmentId: EnvironmentId,
     pinned: boolean,
@@ -1723,6 +1760,7 @@ export const make = Effect.gen(function* () {
     removeRelayEnvironments,
     retryNow,
     setEnabled,
+    setPullRequestRoutingPermission,
     setPinned,
     setCompatibility,
     state,
