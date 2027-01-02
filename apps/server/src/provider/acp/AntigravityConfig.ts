@@ -110,6 +110,11 @@ export const AntigravityProviderCapabilities = {
     supportsModelSwitchInSession: true,
     supportsRuntimeModeSwitchInSession: true,
   },
+  threads: {
+    ...AcpProviderCapabilities.threads,
+    canForkThread: true,
+    canForkFromTurn: true,
+  },
   tools: {
     ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
