@@ -92,11 +92,9 @@ function PlacementProfilesSettings() {
     ...environmentProviders.filter(({ instanceId }) => instanceId !== PLACEMENT_INSTANCE_ID),
     ...placementProviders.slice(0, 1).map((provider) => ({
       ...provider,
-      models: [
-        ...new Map(
-          placementProviders.flatMap(({ models }) => models).map((model) => [model.slug, model]),
-        ).values(),
-      ],
+      models: placementProviders
+        .flatMap(({ models }) => models)
+        .filter((model, index, all) => all.findIndex(({ slug }) => slug === model.slug) === index),
     })),
   ];
   const allEntries = providerInstanceEntriesFor(providers, settings, null);
