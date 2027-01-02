@@ -144,10 +144,13 @@ const isIpv4Family = (family: string | number): boolean => family === "IPv4" || 
 
 const isIpv6Family = (family: string | number): boolean => family === "IPv6" || family === 6;
 
+const isIpv6WildcardHost = (host: string | undefined): boolean =>
+  host !== undefined && normalizeHost(host) === "::";
+
 // A startup URL names the address the server bound; `localhost` can resolve to the other
 // address family, where this server is not listening.
 const loopbackAddressFor = (host: string | undefined): string =>
-  host !== undefined && normalizeHost(host) === "::" ? "::1" : "127.0.0.1";
+  isIpv6WildcardHost(host) ? "::1" : "127.0.0.1";
 
 /** The origin a browser on this machine uses to reach a server bound to `host`. */
 export const resolveLocalOrigin = (host: string | undefined, port: number): string =>
@@ -199,7 +202,8 @@ const resolveHeadlessConnectionHost = (
   if (externalIpv4) {
     return externalIpv4.address;
   }
-  if (privateNetworkOnly) {
+  // Private-network listeners reject IPv6 peers, and an IPv4 wildcard (`0.0.0.0`) cannot serve IPv6.
+  if (privateNetworkOnly || !isIpv6WildcardHost(host)) {
     return loopbackAddressFor(host);
   }
 
