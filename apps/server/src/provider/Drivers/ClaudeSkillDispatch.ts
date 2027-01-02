@@ -1,6 +1,7 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
-import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
-import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
+import { editUserTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
+import { matchSkillMentions, replaceSkillMentions } from "@t3tools/shared/composerInlineTokens";
+import { SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.
@@ -21,15 +22,30 @@ export interface ClaudeSkillDispatch {
   readonly commandText: string;
 }
 
-/** A skill named only in a quoted reply is not invoked. Quotes are removed only after a match. */
-export function steerInvokesClaudeSkill(
+/**
+ * Mentions as inline `/name`, for Claude's Skill tool to load during the running turn. `undefined`
+ * when the message needs its own turn: the tool refuses user-only skills, which only native
+ * expansion runs, and Claude Code holds slash commands until the turn ends. A skill named only in a
+ * quoted reply is not invoked and stays as written.
+ */
+export function claudeSkillSteerText(
   text: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
-): boolean {
-  return (
-    planClaudeSkillDispatch(text, skills) !== undefined &&
-    planClaudeSkillDispatch(userTextOfExpandedCitations(text), skills) !== undefined
+): string | undefined {
+  let mentionsSkill = false;
+  let mentionsUserOnlySkill = false;
+  const steerText = editUserTextOfExpandedCitations(text, (userText) =>
+    replaceSkillMentions(userText, (name) => {
+      const skill = skills.get(name);
+      if (!skill) return undefined;
+      mentionsSkill = true;
+      mentionsUserOnlySkill ||= skill.userInvocationOnly === true;
+      return `/${name}`;
+    }),
   );
+  const opening = text.trimStart();
+  const opensWithCommand = SLASH_COMMAND_PATTERN.test(opening) && !opening.startsWith("/*");
+  return mentionsUserOnlySkill || (mentionsSkill && opensWithCommand) ? undefined : steerText;
 }
 
 export function planClaudeSkillDispatch(

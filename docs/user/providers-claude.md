@@ -23,7 +23,7 @@ Send `/compact` or set **Auto-compact after** on the instance. For threads over 
 
 ## Skills and MCP sign-in
 
-Use `$` for skills from `<CLAUDE_CONFIG_DIR>/skills`, project `.claude/skills` or plugins. The config directory wins name conflicts. Send `disable-model-invocation` skills one per message. Claude expands only the last skill you mention.
+Use `$` for skills from `<CLAUDE_CONFIG_DIR>/skills`, project `.claude/skills` or plugins. The config directory wins name conflicts. Send `disable-model-invocation` skills one per message; if you steer with one, it runs after the current turn. Claude expands only the last skill you mention.
 
 For connectors added on claude.ai, sign in on claude.ai. For MCP servers in **Settings → Tools**, choose **Sign in**, approve in the browser and paste the redirect into **Finish sign-in**.
 
