@@ -1,7 +1,10 @@
 import {
   connectionRoutes,
+  selectRemoteOpenHost,
+  type ActiveConnection,
   type ConnectionRoute,
   type ConnectionTarget,
+  type RemoteOpenSelection,
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -18,18 +21,14 @@ import { browserClientOs, type BrowserIdentity } from "~/connection/clientMetada
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
-
-export interface RemoteOpenHost {
-  readonly kind: "ssh-alias" | RemoteOpenTarget["kind"];
-  readonly host: string;
-  readonly username?: string;
-}
+import { environmentSession } from "~/state/session";
 
 export type RemoteOpenState =
   | { readonly mode: "local-exec" }
-  | { readonly mode: "remote-links"; readonly host: RemoteOpenHost }
+  | ({ readonly mode: "remote-links" } & RemoteOpenSelection)
   | { readonly mode: "remote-unavailable" };
 
 export type RemoteOpenMode = RemoteOpenState["mode"];
@@ -54,20 +53,11 @@ function parseHostname(url: string): string | null {
   }
 }
 
-function firstSshTarget(routes: ReadonlyArray<ConnectionRoute>) {
-  for (const route of routes) {
-    const profile = Option.getOrNull(route.profile);
-    if (profile?._tag === "SshConnectionProfile" && profile.target.alias.length > 0) {
-      return profile.target;
-    }
-  }
-  return null;
-}
-
 export function resolveRemoteOpenState(input: {
   readonly target: ConnectionTarget | null;
   /** The environment's saved routes, preferred route first. */
   readonly routes: ReadonlyArray<ConnectionRoute>;
+  readonly activeConnection: ActiveConnection | null;
   readonly remoteOpenTargets: ReadonlyArray<RemoteOpenTarget> | undefined;
   readonly isDesktopRenderer: boolean;
   readonly hostEnvironmentId: string | null;
@@ -89,33 +79,15 @@ export function resolveRemoteOpenState(input: {
     return LOCAL_EXEC;
   }
 
-  const sshTarget = firstSshTarget(input.routes);
-  if (sshTarget !== null) {
-    const { alias } = sshTarget;
-    const userSeparator = alias.lastIndexOf("@");
-    const host = userSeparator === -1 ? alias : alias.slice(userSeparator + 1);
-    const username =
-      sshTarget.username?.trim() || (userSeparator === -1 ? null : alias.slice(0, userSeparator));
-    return {
-      mode: "remote-links",
-      host: {
-        kind: "ssh-alias",
-        host,
-        ...(username === null ? {} : { username }),
-      },
-    };
-  }
-  const advertised = input.remoteOpenTargets?.[0];
-  if (advertised !== undefined) {
-    return { mode: "remote-links", host: advertised };
-  }
-  return REMOTE_UNAVAILABLE;
+  const selection = selectRemoteOpenHost(input);
+  return selection === null ? REMOTE_UNAVAILABLE : { mode: "remote-links", ...selection };
 }
 
 function remoteOpenStatesEqual(previous: RemoteOpenState, next: RemoteOpenState): boolean {
   if (previous.mode !== next.mode) return false;
   if (previous.mode !== "remote-links" || next.mode !== "remote-links") return true;
   return (
+    previous.isFallback === next.isFallback &&
     previous.host.kind === next.host.kind &&
     previous.host.host === next.host.host &&
     previous.host.username === next.host.username
@@ -134,6 +106,9 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
       state: resolveRemoteOpenState({
         target: entry.target,
         routes: connectionRoutes(entry),
+        activeConnection: Option.getOrNull(
+          get(environmentSession.preparedConnectionValueAtom(environmentId)),
+        ),
         remoteOpenTargets: presentation?.serverConfig?.remoteOpenTargets,
         isDesktopRenderer: window.desktopBridge !== undefined,
         hostEnvironmentId: get(hostEnvironmentIdAtom),
@@ -151,14 +126,27 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
 
 const UNRESOLVED_REMOTE_OPEN_ATOM = Atom.make(UNRESOLVED_REMOTE_OPEN);
 
-export function useRemoteOpenResolution(environmentId: EnvironmentId | null): RemoteOpenResolution {
-  return useAtomValue(
-    environmentId === null ? UNRESOLVED_REMOTE_OPEN_ATOM : remoteOpenResolutionAtom(environmentId),
-  );
+const resolutionAtom = (environmentId: EnvironmentId | null) =>
+  environmentId === null ? UNRESOLVED_REMOTE_OPEN_ATOM : remoteOpenResolutionAtom(environmentId);
+
+const resolvedMode = ({ state, isResolved }: RemoteOpenResolution): RemoteOpenMode | null =>
+  isResolved ? state.mode : null;
+
+/**
+ * Null until resolved. The host follows the connection, so a component that only needs the mode
+ * uses this to skip a render on every connect and drop.
+ */
+export function useRemoteOpenMode(environmentId: EnvironmentId | null): RemoteOpenMode | null {
+  return useAtomValue(resolutionAtom(environmentId), resolvedMode);
 }
 
 export function useRemoteOpenState(environmentId: EnvironmentId | null): RemoteOpenState {
-  return useRemoteOpenResolution(environmentId).state;
+  return useAtomValue(resolutionAtom(environmentId)).state;
+}
+
+/** The state at the time of a click or key press. */
+export function readRemoteOpenState(environmentId: EnvironmentId | null): RemoteOpenState {
+  return appAtomRegistry.get(resolutionAtom(environmentId)).state;
 }
 
 const REMOTE_FALLBACK_EDITORS: ReadonlyArray<EditorId> = ["vscode"];

@@ -44,6 +44,7 @@ describe("resolveRemoteOpenState", () => {
       resolveRemoteOpenState({
         target: primaryTarget("http://127.0.0.1:8000"),
         routes: [],
+        activeConnection: null,
         isDesktopRenderer: false,
         remoteOpenTargets: TAILSCALE_TARGETS,
         hostEnvironmentId: null,
@@ -56,6 +57,7 @@ describe("resolveRemoteOpenState", () => {
       resolveRemoteOpenState({
         target: primaryTarget("https://sol.tail1234.ts.net"),
         routes: [],
+        activeConnection: null,
         isDesktopRenderer: false,
         remoteOpenTargets: TAILSCALE_TARGETS,
         hostEnvironmentId: null,
@@ -63,6 +65,7 @@ describe("resolveRemoteOpenState", () => {
     ).toEqual({
       mode: "remote-links",
       host: { kind: "tailscale", host: "sol.tail1234.ts.net" },
+      isFallback: true,
     });
   });
 
@@ -70,13 +73,17 @@ describe("resolveRemoteOpenState", () => {
     const state = resolveRemoteOpenState({
       target: new SshConnectionTarget({ environmentId, label: "sol", connectionId: "ssh-1" }),
       routes: [sshRoute({ alias: "sol", username: null })],
+      activeConnection: null,
       isDesktopRenderer: true,
       remoteOpenTargets: [
         { kind: "tailscale", host: "sol.tail1234.ts.net", username: "server-user" },
       ],
       hostEnvironmentId: null,
     });
-    expect(state).toEqual({ mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } });
+    expect(state).toMatchObject({
+      mode: "remote-links",
+      host: { kind: "ssh-alias", host: "sol" },
+    });
     if (state.mode !== "remote-links") throw new Error("Expected a remote link");
     expect(
       buildRemoteOpenUrl({ editor: "vscode", ...state.host, absolutePath: "/work/project" }),
@@ -98,6 +105,7 @@ describe("resolveRemoteOpenState", () => {
     const state = resolveRemoteOpenState({
       target: new SshConnectionTarget({ environmentId, label: "server", connectionId: "ssh-1" }),
       routes: [sshRoute(sshTarget)],
+      activeConnection: null,
       isDesktopRenderer: true,
       remoteOpenTargets: TAILSCALE_TARGETS,
       hostEnvironmentId: null,
@@ -123,6 +131,7 @@ describe("resolveRemoteOpenState", () => {
         resolveRemoteOpenState({
           target: new RelayConnectionTarget({ environmentId, label: "sol" }),
           routes: [],
+          activeConnection: null,
           isDesktopRenderer: false,
           remoteOpenTargets,
           hostEnvironmentId: null,

@@ -15,8 +15,9 @@ import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
 import {
   openRemoteEditorUrl,
+  readRemoteOpenState,
   useRemoteCapableEditors,
-  useRemoteOpenResolution,
+  useRemoteOpenMode,
 } from "./remoteOpen";
 import { serverEnvironment } from "./state/server";
 import { useEnvironmentScope } from "./state/session";
@@ -110,13 +111,11 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const configAtom = serverEnvironment.configValueAtom(environmentId);
   const resolve = useMessages();
 
-  const remoteOpen = useRemoteOpenResolution(environmentId);
+  const mode = useRemoteOpenMode(environmentId);
   const remoteCapableEditors = useRemoteCapableEditors();
-  const mode = environmentId !== null && remoteOpen.isResolved ? remoteOpen.state.mode : null;
   // Shell actions run on the server host, which is the viewer's machine only in local-exec.
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const isLocalExec = mode === "local-exec" && canOperateHost;
-  const remoteHost = remoteOpen.state.mode === "remote-links" ? remoteOpen.state.host : null;
 
   const localEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
   const availableEditors = isLocalExec
@@ -162,13 +161,17 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     if (reveal && capabilities.revealLabel === undefined) return;
     if (action !== "open" && !reveal && !capabilities.editorIds.includes(editor)) return;
 
-    if (remoteHost !== null) {
-      const url = buildRemoteOpenUrl({
-        editor,
-        ...remoteHost,
-        absolutePath,
-        isFile: target.isDirectory !== true,
-      });
+    if (mode === "remote-links") {
+      const remoteOpen = readRemoteOpenState(environmentId);
+      const url =
+        remoteOpen.mode === "remote-links"
+          ? buildRemoteOpenUrl({
+              editor,
+              ...remoteOpen.host,
+              absolutePath,
+              isFile: target.isDirectory !== true,
+            })
+          : undefined;
       if (url !== undefined && (await openRemoteEditorUrl(url))) return;
       toastManager.add({
         type: "error",

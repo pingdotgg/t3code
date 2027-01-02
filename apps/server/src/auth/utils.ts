@@ -173,6 +173,12 @@ function readRemoteAddressFromSource(source: unknown): string | undefined {
   return normalizeIpAddress(candidate.socket?.remoteAddress ?? candidate.remoteAddress);
 }
 
+/** The server address the peer connected to; behind a reverse proxy, the proxy's. */
+export function readLocalAddress(request: HttpServerRequest.HttpServerRequest): string | undefined {
+  const source = request.source as { readonly socket?: { readonly localAddress?: string } };
+  return normalizeIpAddress(source.socket?.localAddress);
+}
+
 const isLoopbackIpAddress = (address: string): boolean =>
   (NodeNet.isIPv4(address) && address.startsWith("127.")) || address === "::1";
 

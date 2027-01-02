@@ -60,8 +60,7 @@ vi.mock(import("~/state/server"), async (original) => {
 });
 vi.mock(import("~/remoteOpen"), async (original) => ({
   ...(await original()),
-  useRemoteOpenState: () => ({ mode: "local-exec" }) as never,
-  useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
+  useRemoteOpenMode: () => "local-exec" as const,
 }));
 vi.mock(import("~/hooks/useTheme"), async (original) => ({
   ...(await original()),
