@@ -444,6 +444,15 @@ describe("readWorkflowQuestion", () => {
 });
 
 describe("workflowOneLine", () => {
+  it.each([
+    ["Report\n======\n\nBuild failed. See the log.", "Build failed."],
+    ["> Report\n> ------\n> Build failed.", "Build failed."],
+    ["- Build failed.\n---\nTests skipped.", "Build failed."],
+    ["Build failed.\n\n---\nTests skipped.", "Build failed."],
+  ])("skips underlined headings but keeps prose before a divider in %j", (text, expected) => {
+    expect(workflowOneLine(text)).toBe(expected);
+  });
+
   it("reads a reply's first sentence as plain words", () => {
     expect(workflowOneLine("## Done\n\nI added `clamp` next to **sum**. Tests pass.")).toBe(
       "I added clamp next to sum.",
