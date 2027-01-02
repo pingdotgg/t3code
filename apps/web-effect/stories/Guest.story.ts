@@ -15,6 +15,19 @@ import { threadApp } from "../testkit/ThreadHost.ts";
 
 const THREAD = "thread-1";
 const { thread: _clampThread, ...clampTurn } = Turns.projection;
+// A key the agent asked the owner for, still unanswered.
+const secretRequest = Turns.item(20, {
+  id: "secret-stripe",
+  type: "secret_request",
+  label: "Stripe test key",
+  reason: "",
+  secretStatus: "pending",
+});
+const guestTurn = {
+  ...clampTurn,
+  visibleTurnItems: [...clampTurn.visibleTurnItems, secretRequest],
+  turnItems: [...clampTurn.turnItems, secretRequest.item],
+};
 
 it.effect(
   "a guest joins from their invite and reads the thread, with their waiting message, acting on none of it",
@@ -46,6 +59,11 @@ it.effect(
         .expect(HtmlLocator.role("button", { name: "Fork from this response" }))
         .toBeAbsent();
       yield* play.expect(HtmlLocator.role("button", { name: "Edit from here" })).toBeAbsent();
+      // The owner answers a key request in the thread itself; the guest gets no form for it.
+      yield* play
+        .expect(Locator.text("Waiting for an answer in the original thread", { exact: false }))
+        .toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Save securely" })).toBeAbsent();
       yield* play
         .expect(HtmlLocator.role("button", { name: "Reply to this response" }))
         .toBeAbsent();
@@ -60,7 +78,7 @@ it.effect(
             threads: {
               timelines: {
                 [THREAD]: {
-                  projection: clampTurn,
+                  projection: guestTurn,
                   record: {
                     guestShare: {
                       id: GuestShareId.make("share-1"),
