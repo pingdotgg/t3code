@@ -1,6 +1,8 @@
 import type { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
+  isProviderNativeSubagentThread,
+  type OrchestrationV2AppThread,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
@@ -77,6 +79,32 @@ export type IdleCompactionRecords = Pick<
 >;
 
 /**
+ * Whether nobody is expected to continue the thread soon. T3 settles a delegate minutes after it
+ * reports, while its parent may still follow up, so only a deliberate Settle puts one away. A linked
+ * environment's delegate stays put away: nothing here can tell whether its parent is done.
+ */
+export function isPutAway(thread: OrchestrationV2AppThread): boolean {
+  if (thread.deletedAt !== null || thread.archivedAt !== null) return true;
+
+  const settled = thread.settledAt !== null || thread.settledOverride === "settled";
+  const hasLocalParent = thread.lineage.relationshipToParent === "subagent";
+  return settled && !(hasLocalParent && thread.autoSettled === true);
+}
+
+/** Provider-native subagents, side chats and workflow steps never compact on their own. */
+function mayCompactWhenIdle(thread: OrchestrationV2AppThread): boolean {
+  const { lineage } = thread;
+  if (isListedThreadLineage(lineage)) return true;
+
+  return (
+    lineage.relationshipToParent === "subagent" &&
+    lineage.sideChat !== true &&
+    lineage.workflowStep !== true &&
+    !isProviderNativeSubagentThread(thread)
+  );
+}
+
+/**
  * When an idle Claude thread should compact, or null when it should not. The
  * window ends when the prompt cache of Claude's last request expires (1h on
  * subscriptions, 5m on API keys); compacting after that pays a full uncached
@@ -100,11 +128,9 @@ export function idleCompactionWindow(
   readonly endMs: number;
   readonly hasNativeBackgroundWork: boolean;
 } | null {
-  if (thread.deletedAt !== null || thread.archivedAt !== null) return null;
-  if (thread.settledAt !== null || thread.settledOverride === "settled") return null;
+  if (isPutAway(thread) || !mayCompactWhenIdle(thread)) return null;
   if (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
     return null;
-  if (!isListedThreadLineage(thread.lineage)) return null;
   // A removed or steered queued message leaves a cancelled run that never started.
   const latestRun = runs
     .filter((run) => run.status !== "cancelled" || run.startedAt !== null)

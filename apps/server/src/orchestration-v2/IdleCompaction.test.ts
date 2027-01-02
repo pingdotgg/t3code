@@ -3,6 +3,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -19,6 +20,7 @@ import {
 import {
   IDLE_COMPACTION_TEXT,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
@@ -29,6 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -47,6 +50,9 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
+import { Provider, Story, type Steps, Thread } from "../../testkit/story/Story.ts";
+import * as ServerConfig from "../config.ts";
 
 const NOW_MS = Date.parse("2026-10-19T12:00:00.000Z");
 const MINUTE_MS = 60_000;
@@ -360,6 +366,12 @@ function makeIdleCompactionRuntime(input: {
         ).pipe(Layer.provide(baseRuntime));
   return Layer.mergeAll(
     baseRuntime,
+    NodeServices.layer,
+    Layer.effect(
+      ServerConfig.ServerConfig,
+      ProviderReplayHarness.makeReplayServerConfig("idle-compaction").pipe(Effect.orDie),
+    ).pipe(Layer.provide(NodeServices.layer)),
+    layerNoTaskFolders,
     ServerSettings.layerTest(input.settings),
     scheduledTaskLookupLayer(input.tasks ?? new Map()),
     layerProjectionStore,
@@ -415,6 +427,193 @@ describe("idleCompactionWindow", () => {
       lineage: { ...sideChat.thread.lineage, relationshipToParent: "fork", sideChat: true },
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
+  });
+
+  const settled = { settledOverride: "settled", settledAt: at() } as const;
+  it.each([
+    { label: "an idle delegate", compacts: true },
+    {
+      label: "a delegate T3 settled",
+      thread: { ...settled, autoSettled: true },
+      compacts: true,
+    },
+    {
+      label: "a delegate someone settled",
+      thread: { ...settled, autoSettled: false },
+      compacts: false,
+    },
+    { label: "a delegate settled before T3 recorded who did it", thread: settled, compacts: false },
+    { label: "an archived delegate", thread: { archivedAt: at() }, compacts: false },
+    { label: "a provider's own subagent", thread: { creationSource: "provider" }, compacts: false },
+    { label: "a failed delegate", runStatus: "failed", compacts: false },
+    { label: "a stopped delegate", runStatus: "interrupted", compacts: false },
+    {
+      label: "a linked environment's delegate T3 settled",
+      thread: {
+        ...settled,
+        autoSettled: true,
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("remote"),
+          threadId: ThreadId.make("remote-parent"),
+          title: "Remote parent",
+        },
+      },
+      ordinary: true,
+      compacts: false,
+    },
+    {
+      label: "an ordinary thread T3 settled",
+      thread: { ...settled, autoSettled: true },
+      ordinary: true,
+      compacts: false,
+    },
+  ] as const)("$label compacts: $compacts", (test) => {
+    const data = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+    data.thread = {
+      ...data.thread,
+      createdBy: "agent",
+      creationSource: "mcp",
+      ...("ordinary" in test
+        ? {}
+        : {
+            lineage: {
+              rootThreadId: ThreadId.make("parent"),
+              parentThreadId: ThreadId.make("parent"),
+              relationshipToParent: "subagent" as const,
+            },
+          }),
+      ...("thread" in test ? test.thread : {}),
+    };
+    if ("runStatus" in test) {
+      const { runStatus } = test;
+      data.runs = data.runs.map((run) => ({ ...run, status: runStatus }));
+    }
+    expect(idleCompactionWindow(data, NOW_MS) !== null).toBe(test.compacts);
+  });
+});
+
+describe("idle compaction of a delegate", () => {
+  const story = Story.make({
+    name: "delegate-idle-compaction",
+    providers: {
+      claudeAgent: {
+        driver: "claudeAgent",
+        capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+      },
+    },
+  });
+
+  const compact = (child: ThreadId) =>
+    Story.when(
+      Thread.send(child, IDLE_COMPACTION_TEXT, {
+        createdBy: "agent",
+        creationSource: "server",
+        idleCompaction: "beforeCacheExpires",
+      }),
+    );
+
+  /** `child` reports FIRST_RESULT to `parent`, which then goes idle too. */
+  const reportedDelegate = (parent: ThreadId, child: ThreadId): ReadonlyArray<Steps> => [
+    Story.runningTurn(parent, "delegate a review"),
+    Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+    Story.turnStarts(child, /review diff/),
+    Story.emit(Provider.turnRunning(child, 250_000, 60 * MINUTE_MS)),
+    Story.emit(Provider.turnCompleted(parent)),
+    Story.emit(Provider.assistantMessage(child, "FIRST_RESULT")),
+    Story.emit(Provider.turnCompleted(child)),
+    Story.turnStarts(parent, /FIRST_RESULT/),
+    Story.emit(Provider.turnCompleted(parent)),
+  ];
+
+  it.effect("keeps its settled state and result, and leaves its parent alone", () => {
+    const parent = Thread.ref("compact-parent");
+    const child = Thread.ref("compact-child");
+    let before: OrchestrationV2ThreadShell | undefined;
+    return story(
+      ...reportedDelegate(parent, child),
+      Story.when(Thread.autoSettle(child)),
+      Story.shell(child, (shell) => {
+        before = shell;
+      }),
+      compact(child),
+      Story.call(Provider.compactThread, { threadId: child }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(child)),
+      Story.shell(child, (shell) => {
+        expect(shell.status).toBe(before?.status);
+        expect(shell.settledOverride).toBe("settled");
+      }),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.runs(child, ["completed", "completed"]),
+      Story.shell(child, (shell) => {
+        expect(shell.status).toBe(before?.status);
+        expect(shell.settledAt).toEqual(before?.settledAt);
+        expect(shell.latestRunId).toBe(before?.latestRunId);
+        expect(shell.lastVisitedAt).toEqual(before?.lastVisitedAt);
+      }),
+      Story.runs(parent, ["completed", "completed"]),
+      Story.projection(parent, (projection) => {
+        expect(projection.subagents).toMatchObject([
+          { status: "completed", result: "FIRST_RESULT" },
+        ]);
+      }),
+      // The compaction ended this idle spell, so the next one waits for more work.
+      compact(child),
+      Story.runs(child, ["completed", "completed"]),
+    );
+  });
+
+  it.effect("never starts once someone settled the delegate or its parent", () => {
+    const parent = Thread.ref("settled-parent");
+    const child = Thread.ref("settled-child");
+    const other = Thread.ref("abandoned-parent");
+    const abandoned = Thread.ref("abandoned-child");
+    return story(
+      ...reportedDelegate(parent, child),
+      Story.when(Thread.settle(child)),
+      compact(child),
+      Story.runs(child, ["completed"]),
+      ...reportedDelegate(other, abandoned),
+      Story.when(Thread.settle(other)),
+      compact(abandoned),
+      Story.runs(abandoned, ["completed"]),
+    );
+  });
+
+  it.effect("delivers a message its parent sends meanwhile once, after the compaction", () => {
+    const parent = Thread.ref("followup-parent");
+    const child = Thread.ref("followup-child");
+    return story(
+      ...reportedDelegate(parent, child),
+      Story.when(Thread.autoSettle(child)),
+      compact(child),
+      Story.call(Provider.compactThread, { threadId: child }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(child)),
+      Story.when(
+        Thread.steer(child, "check the tests too", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: parent,
+          deliveryIntent: "auto",
+        }),
+      ),
+      Story.runs(child, ["completed", "running", "queued"]),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(child, /check the tests too/),
+      Story.emit(Provider.assistantMessage(child, "SECOND_RESULT")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /SECOND_RESULT/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(child, ["completed", "completed", "completed"]),
+      Story.runs(parent, ["completed", "completed", "completed"]),
+      Story.projection(parent, (projection) => {
+        expect(projection.subagents.map((task) => task.result)).toEqual([
+          "FIRST_RESULT",
+          "SECOND_RESULT",
+        ]);
+      }),
+    );
   });
 });
 
@@ -891,6 +1090,76 @@ describe("IdleCompactionService", () => {
       // Dispatching now spends the run's one idempotent command id while dispatch still treats
       // the run as busy, so the compaction never starts once the checkpoint lands.
       expect(dispatches).toBe(0);
+    }),
+  );
+
+  it.effect.each([
+    { label: "compacts a delegate T3 settled", removed: false, dispatches: 1 },
+    { label: "leaves a delegate's removed worktree removed", removed: true, dispatches: 0 },
+  ])("$label", ({ removed, dispatches: expected }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      let dispatches = 0;
+      const done = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "IdleCompactionService.compactWhenDue") {
+              Deferred.doneUnsafe(done, Effect.void);
+            }
+          };
+          return span;
+        },
+      });
+      const runtimeLayer = makeIdleCompactionRuntime({
+        settings: { idleCompaction: "beforeCacheExpires" },
+        onDispatch: () => {
+          dispatches++;
+        },
+      });
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const { worktreesDir } = yield* ServerConfig.ServerConfig;
+        const base = records({ cacheExpiresInMs: MINUTE_MS });
+        const data: IdleCompactionRecords = {
+          ...base,
+          thread: {
+            ...base.thread,
+            createdBy: "agent",
+            creationSource: "mcp",
+            lineage: {
+              rootThreadId: ThreadId.make("parent"),
+              parentThreadId: ThreadId.make("parent"),
+              relationshipToParent: "subagent",
+            },
+            settledOverride: "settled",
+            settledAt: at(),
+            autoSettled: true,
+            ...(removed ? { branch: "t3/done", worktreePath: `${worktreesDir}/project/done` } : {}),
+          },
+        };
+        yield* sink.write({ events: seedEventsFromRecords(data, "delegate") });
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Effect.yieldNow;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("delegate-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            },
+          ],
+        });
+        yield* Deferred.await(done);
+      }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
+      expect(dispatches).toBe(expected);
     }),
   );
 
