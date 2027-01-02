@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { accountLabelWithEmail } from "@t3tools/client-runtime/account-label";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -196,7 +197,7 @@ function AccountLimits(props: {
           credits={account.limits.resetCredits}
           now={now}
           provider={driverLabel}
-          account={[account.label, account.email].filter(Boolean).join(" · ")}
+          account={accountLabelWithEmail(account.label, account.email)}
         />
       ) : null}
     </View>

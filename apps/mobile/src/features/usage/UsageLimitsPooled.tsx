@@ -2,6 +2,7 @@ import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { accountLabelWithEmail } from "@t3tools/client-runtime/account-label";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -882,9 +883,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 <ResetCredits
                   key={account.key}
                   provider={providerClients.get(account.driver)?.label ?? account.driver}
-                  account={
-                    [account.displayName, account.email].filter(Boolean).join(" · ") || account.key
-                  }
+                  account={accountLabelWithEmail(account.displayName, account.email) || account.key}
                   environmentId={account.redeem.environmentId}
                   input={account.redeem.input}
                   credits={account.limits.resetCredits}

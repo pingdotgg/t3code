@@ -1,3 +1,4 @@
+import { accountLabelWithEmail } from "@t3tools/client-runtime/account-label";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
@@ -65,7 +66,7 @@ export function ComposerUsageLimits({
                   <ResetCredits
                     dense
                     provider={driverLabel}
-                    account={[account.label, account.email].filter(Boolean).join(" · ")}
+                    account={accountLabelWithEmail(account.label, account.email)}
                     environmentId={environmentId}
                     input={resetCreditInput}
                     credits={account.limits.resetCredits}

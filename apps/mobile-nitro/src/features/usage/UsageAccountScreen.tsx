@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { accountLabelWithEmail } from "@t3tools/client-runtime/account-label";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
@@ -302,9 +303,7 @@ export function UsageAccountScreen() {
                 credits={account.limits.resetCredits}
                 now={now}
                 provider={providerClients.get(account.driver)?.label ?? account.driver}
-                account={
-                  [account.displayName, account.email].filter(Boolean).join(" · ") || account.key
-                }
+                account={accountLabelWithEmail(account.displayName, account.email) || account.key}
               />
             </Card>
           ) : null}

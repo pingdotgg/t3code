@@ -1,3 +1,4 @@
+import { labelNamesEmail } from "@t3tools/client-runtime/account-label";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -24,14 +25,6 @@ function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
   return instance && instance.toLowerCase() !== driver.toLowerCase()
     ? `${driver} · ${instance}`
     : driver;
-}
-
-// Whole-token match: "someone@example.com" must not hide "one@example.com".
-function labelNamesEmail(label: string, email: string): boolean {
-  return label
-    .toLowerCase()
-    .split(/[\s()<>,;[\]]+/)
-    .includes(email.toLowerCase());
 }
 
 function AccountSummary({
