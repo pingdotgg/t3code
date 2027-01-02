@@ -288,6 +288,19 @@ describe("resolveNewThreadEnvMode", () => {
         legacyNewProjectsRoot: "/home/dev/.agentvela/projects",
       }),
     ).toBe("worktree");
+    for (const [folder, mode] of [
+      ["app", "local"],
+      ["nested\\app", "worktree"],
+    ] as const) {
+      expect(
+        resolveNewThreadEnvMode({
+          ...newProject,
+          createdAsNewProject: undefined,
+          workspaceRoot: `C:\\Users\\dev\\.agentvela\\projects\\${folder}`,
+          legacyNewProjectsRoot: "C:\\Users\\dev\\.agentvela/projects",
+        }),
+      ).toBe(mode);
+    }
   });
 
   it("lets a project override, or a t3.json the environment defers to, keep worktree mode", () => {

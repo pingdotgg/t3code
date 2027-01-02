@@ -15,7 +15,7 @@ import {
   type WorktreeCleanupRules,
 } from "@t3tools/contracts";
 import { readCustomModelEntries } from "./model.ts";
-import { normalizeProjectPathForComparison } from "./path.ts";
+import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
 
 export type ProjectSettingSource = "environment" | "project" | "t3.json";
@@ -189,13 +189,9 @@ function isLegacyNewProjectWorkspace(
   if (!workspaceRoot || !legacyNewProjectsRoot) return false;
   const normalizedWorkspace = normalizeProjectPathForComparison(workspaceRoot);
   const normalizedRoot = normalizeProjectPathForComparison(legacyNewProjectsRoot);
-  if (
-    normalizedWorkspace.length <= normalizedRoot.length + 1 ||
-    !normalizedWorkspace.startsWith(`${normalizedRoot}/`)
-  ) {
-    return false;
-  }
-  return !normalizedWorkspace.slice(normalizedRoot.length + 1).includes("/");
+  const separator = isWindowsAbsolutePath(normalizedRoot) ? "\\" : "/";
+  if (!normalizedWorkspace.startsWith(`${normalizedRoot}${separator}`)) return false;
+  return !normalizedWorkspace.slice(normalizedRoot.length + 1).includes(separator);
 }
 
 /** New name-only projects use their checkout until the first thread, even when the default is worktree. */
