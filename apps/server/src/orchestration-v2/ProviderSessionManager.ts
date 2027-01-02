@@ -1452,12 +1452,10 @@ export const layerWithOptions = (
         readonly reason: ProviderSessionReleaseReason;
         readonly releasedAt: DateTime.Utc;
         readonly detachedThreadId?: ThreadId;
-        readonly sweepWaitingCards?: boolean;
       }) {
         const providerSessionId = input.entry.runtime.providerSessionId;
         const now = yield* DateTime.now;
         const status = releasedRuntimeRequestStatusFor(input.reason);
-        const itemStatus = input.reason === "runtime_error" ? "failed" : "cancelled";
         const reason =
           input.reason === "runtime_error"
             ? "Provider session failed before this runtime request was resolved."
@@ -1480,151 +1478,83 @@ export const layerWithOptions = (
               !(input.reason === "server_shutdown" && request.kind === "user_input"),
           );
 
-          const closedCardIds = new Set<string>();
-          if (releasedRequests.length > 0) {
-            const records = yield* projectionStore.getThreadRecords(
+          if (releasedRequests.length === 0) continue;
+          const records = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["nodes", "turnItems"],
+            {
+              nodeIds: releasedRequests.map((request) => request.nodeId),
+              turnItemRequestIds: releasedRequests.map((request) => request.id),
+              turnItemTypes: ["approval_request", "user_input_request"],
+            },
+          );
+          for (const request of releasedRequests) {
+            events.push({
+              id: yield* idAllocator.allocate.event({
+                threadId,
+                providerSessionId,
+              }),
+              type: "runtime-request.updated",
               threadId,
-              ["nodes", "turnItems"],
-              {
-                nodeIds: releasedRequests.map((request) => request.nodeId),
-                turnItemRequestIds: releasedRequests.map((request) => request.id),
-                turnItemTypes: ["approval_request", "user_input_request"],
+              nodeId: request.nodeId,
+              driver: input.entry.runtime.driver,
+              occurredAt: now,
+              payload: {
+                ...request,
+                status,
+                responseCapability: {
+                  type: "not_resumable",
+                  reason,
+                },
+                resolvedAt: now,
               },
-            );
-            for (const request of releasedRequests) {
+            });
+
+            const requestNode = records.nodes.find((node) => node.id === request.nodeId);
+            if (requestNode !== undefined) {
               events.push({
                 id: yield* idAllocator.allocate.event({
                   threadId,
                   providerSessionId,
                 }),
-                type: "runtime-request.updated",
+                type: "node.updated",
                 threadId,
-                nodeId: request.nodeId,
+                ...(requestNode.runId === null ? {} : { runId: requestNode.runId }),
+                nodeId: requestNode.id,
                 driver: input.entry.runtime.driver,
                 occurredAt: now,
                 payload: {
-                  ...request,
-                  status,
-                  responseCapability: {
-                    type: "not_resumable",
-                    reason,
-                  },
-                  resolvedAt: now,
+                  ...requestNode,
+                  status: input.reason === "runtime_error" ? "failed" : "cancelled",
+                  completedAt: now,
                 },
               });
-
-              const requestNode = records.nodes.find((node) => node.id === request.nodeId);
-              if (requestNode !== undefined) {
-                events.push({
-                  id: yield* idAllocator.allocate.event({
-                    threadId,
-                    providerSessionId,
-                  }),
-                  type: "node.updated",
-                  threadId,
-                  ...(requestNode.runId === null ? {} : { runId: requestNode.runId }),
-                  nodeId: requestNode.id,
-                  driver: input.entry.runtime.driver,
-                  occurredAt: now,
-                  payload: {
-                    ...requestNode,
-                    status: itemStatus,
-                    completedAt: now,
-                  },
-                });
-              }
-
-              const turnItem = records.turnItems.find(
-                (item) =>
-                  (item.type === "approval_request" || item.type === "user_input_request") &&
-                  item.requestId === request.id,
-              );
-              if (turnItem !== undefined) {
-                closedCardIds.add(turnItem.id);
-                events.push({
-                  id: yield* idAllocator.allocate.event({
-                    threadId,
-                    providerSessionId,
-                  }),
-                  type: "turn-item.updated",
-                  threadId,
-                  ...(turnItem.runId === null ? {} : { runId: turnItem.runId }),
-                  ...(turnItem.nodeId === null ? {} : { nodeId: turnItem.nodeId }),
-                  driver: input.entry.runtime.driver,
-                  occurredAt: now,
-                  payload: {
-                    ...turnItem,
-                    status: itemStatus,
-                    completedAt: now,
-                    updatedAt: now,
-                  },
-                });
-              }
             }
-          }
 
-          // A card buffered after its request was already cancelled stays waiting unless swept here.
-          if (input.sweepWaitingCards === true) {
-            const { turnItems: waitingCards } = yield* projectionStore.getThreadRecords(
-              threadId,
-              ["turnItems"],
-              {
-                turnItemTypes: ["approval_request", "user_input_request"],
-                turnItemStatuses: ["waiting"],
-              },
-            );
-            const leftoverCards = waitingCards.filter(
-              (
-                item,
-              ): item is Extract<
-                OrchestrationV2TurnItem,
-                { readonly type: "approval_request" | "user_input_request" }
-              > =>
+            const turnItem = records.turnItems.find(
+              (item) =>
                 (item.type === "approval_request" || item.type === "user_input_request") &&
-                !closedCardIds.has(item.id) &&
-                DateTime.isLessThanOrEqualTo(item.startedAt ?? item.updatedAt, input.releasedAt),
+                item.requestId === request.id,
             );
-            if (leftoverCards.length > 0) {
-              const { runtimeRequests: allRequests } = yield* projectionStore.getThreadRecords(
-                threadId,
-                ["runtimeRequests"],
-              );
-              for (const card of leftoverCards) {
-                const request = allRequests.find((candidate) => candidate.id === card.requestId);
-                if (
-                  request === undefined ||
-                  request.status === "pending" ||
-                  !DateTime.isLessThanOrEqualTo(request.createdAt, input.releasedAt) ||
-                  (input.reason === "server_shutdown" && request.kind === "user_input")
-                ) {
-                  continue;
-                }
-                // An answer can commit before its card is stored; the card keeps that answer.
-                const cardStatus =
-                  request.status === "resolved" &&
-                  request.decision !== "decline" &&
-                  request.decision !== "cancel"
-                    ? "completed"
-                    : itemStatus;
-                events.push({
-                  id: yield* idAllocator.allocate.event({
-                    threadId,
-                    providerSessionId,
-                  }),
-                  type: "turn-item.updated",
+            if (turnItem !== undefined) {
+              events.push({
+                id: yield* idAllocator.allocate.event({
                   threadId,
-                  ...(card.runId === null ? {} : { runId: card.runId }),
-                  ...(card.nodeId === null ? {} : { nodeId: card.nodeId }),
-                  driver: input.entry.runtime.driver,
-                  occurredAt: now,
-                  payload: {
-                    ...card,
-                    status: cardStatus,
-                    completedAt: now,
-                    updatedAt: now,
-                  },
-                });
-              }
+                  providerSessionId,
+                }),
+                type: "turn-item.updated",
+                threadId,
+                ...(turnItem.runId === null ? {} : { runId: turnItem.runId }),
+                ...(turnItem.nodeId === null ? {} : { nodeId: turnItem.nodeId }),
+                driver: input.entry.runtime.driver,
+                occurredAt: now,
+                payload: {
+                  ...turnItem,
+                  status: input.reason === "runtime_error" ? "failed" : "cancelled",
+                  completedAt: now,
+                  updatedAt: now,
+                },
+              });
             }
           }
         }
@@ -1634,9 +1564,65 @@ export const layerWithOptions = (
         }
       });
 
+      // A card can be stored after its request already ended; nothing else closes it then.
+      const writeReleasedRequestCardEvents = Effect.fn(
+        "ProviderSessionManager.writeReleasedRequestCardEvents",
+      )(function* (input: {
+        readonly entry: LiveSessionEntry;
+        readonly reason: ProviderSessionReleaseReason;
+        readonly releasedAt: DateTime.Utc;
+        readonly detachedThreadId?: ThreadId;
+      }) {
+        const providerSessionId = input.entry.runtime.providerSessionId;
+        for (const threadId of releasedThreadIds(input)) {
+          const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+            turnItemTypes: ["approval_request", "user_input_request"],
+            turnItemStatuses: ["waiting"],
+          });
+          const cards = turnItems.filter((item) =>
+            DateTime.isLessThanOrEqualTo(item.startedAt ?? item.updatedAt, input.releasedAt),
+          );
+          if (cards.length === 0) continue;
+          const { runtimeRequests } = yield* projectionStore.getThreadRecords(threadId, [
+            "runtimeRequests",
+          ]);
+          const now = yield* DateTime.now;
+          const events: Array<OrchestrationV2DomainEvent> = [];
+          for (const card of cards) {
+            if (card.type !== "approval_request" && card.type !== "user_input_request") continue;
+            const request = runtimeRequests.find((candidate) => candidate.id === card.requestId);
+            if (request === undefined || request.status === "pending") continue;
+            const answered =
+              request.status === "resolved" &&
+              request.decision !== "decline" &&
+              request.decision !== "cancel";
+            events.push({
+              id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+              type: "turn-item.updated",
+              threadId,
+              ...(card.runId === null ? {} : { runId: card.runId }),
+              ...(card.nodeId === null ? {} : { nodeId: card.nodeId }),
+              driver: input.entry.runtime.driver,
+              occurredAt: now,
+              payload: {
+                ...card,
+                status: answered
+                  ? "completed"
+                  : input.reason === "runtime_error"
+                    ? "failed"
+                    : "cancelled",
+                completedAt: now,
+                updatedAt: now,
+              },
+            });
+          }
+          if (events.length > 0) yield* eventSink.write({ events });
+        }
+      });
+
       // Read the session's provider threads as soon as it leaves the live map, before a
-      // replacement reports its own tasks. Keep OpenCode's background work: its background
-      // subagents share a server and can outlive the session.
+      // replacement reports its own tasks. Keep OpenCode's background work unless Force stop
+      // ends its process: its background subagents share a server and can outlive the session.
       const readReleasedProviderThreads = Effect.fn(
         "ProviderSessionManager.readReleasedProviderThreads",
       )(
@@ -1666,9 +1652,7 @@ export const layerWithOptions = (
             );
             // Read before subscribers fail: a run's consumer may end this work first.
             const openItems =
-              processEndsBackgroundWork &&
-              input.reason === "runtime_error" &&
-              sessionThreads.length > 0
+              input.reason === "runtime_error" && sessionThreads.length > 0
                 ? (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
                     turnItemTypes: lostWorkItemTypes,
                     turnItemStatuses: activeTurnItemStatuses,
@@ -1676,22 +1660,20 @@ export const layerWithOptions = (
                 : [];
             for (const providerThread of sessionThreads) {
               const noteLostWork =
-                processEndsBackgroundWork &&
-                input.reason === "runtime_error" &&
-                providerThread.ownerNodeId === null;
+                input.reason === "runtime_error" && providerThread.ownerNodeId === null;
               released.push({
                 threadId,
                 providerSessionId,
                 providerThreadId: providerThread.id,
                 driver: providerThread.driver,
-                // External servers (no processExit) keep background tasks alive across Force stop;
-                // only tool calls belonging to already-interrupted/failed runs may be swept.
+                // Without an owned process, background tasks can outlive Force stop, so only the
+                // stopped runs' own tool calls are known to have ended.
                 interruptedRunsOnly: !processEndsBackgroundWork,
-                taskIds: processEndsBackgroundWork
-                  ? new Set(
-                      (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
-                    )
-                  : new Set<string>(),
+                taskIds: new Set(
+                  processEndsBackgroundWork
+                    ? (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId)
+                    : [],
+                ),
                 lostTasks: noteLostWork ? (providerThread.pendingBackgroundTasks ?? []) : [],
                 lostItems: noteLostWork
                   ? openItems.filter(
@@ -1791,13 +1773,12 @@ export const layerWithOptions = (
             candidates.flatMap((item) => (item.runId === null ? [] : [item.runId])),
           );
           if (runIds.size === 0) return [];
-          const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+          const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+            runIds: [...runIds],
+          });
           const stoppedRunIds = new Set(
             runs
-              .filter(
-                (run) =>
-                  runIds.has(run.id) && (run.status === "interrupted" || run.status === "failed"),
-              )
+              .filter((run) => run.status === "interrupted" || run.status === "failed")
               .map((run) => run.id),
           );
           const { providerThreads } = yield* projectionStore.getThreadRecords(
@@ -2142,6 +2123,18 @@ export const layerWithOptions = (
         },
       );
 
+      const writeReleasedCutOffWork = (
+        released: ReleasedProviderThread,
+        releasedAt: DateTime.Utc,
+      ) =>
+        writeReleasedToolCallEvents(released, releasedAt).pipe(
+          Effect.andThen(
+            released.interruptedRunsOnly
+              ? Effect.void
+              : writeReleasedSubagentEvents(released, releasedAt),
+          ),
+        );
+
       const writeReleasedBackgroundWorkEvents = (
         released: ReadonlyArray<ReleasedProviderThread>,
         releasedAt: DateTime.Utc,
@@ -2150,12 +2143,7 @@ export const layerWithOptions = (
           released,
           (providerThread) =>
             writeReleasedRosterEvents(providerThread).pipe(
-              Effect.andThen(writeReleasedToolCallEvents(providerThread, releasedAt)),
-              Effect.andThen(
-                providerThread.interruptedRunsOnly
-                  ? Effect.void
-                  : writeReleasedSubagentEvents(providerThread, releasedAt),
-              ),
+              Effect.andThen(writeReleasedCutOffWork(providerThread, releasedAt)),
               Effect.andThen(writeReleasedWorkNote(providerThread)),
             ),
           { discard: true },
@@ -2364,28 +2352,19 @@ export const layerWithOptions = (
                   if (input.cancelIdleFiber !== false) {
                     yield* cancelIdleFiber(entry.idleFiber);
                   }
+                  const requests = { entry, reason: input.reason, releasedAt, ...detachedThread };
                   const afterDrain = Effect.all(
                     [
                       Effect.exit(
-                        writeReleasedRuntimeRequestEvents({
-                          entry,
-                          reason: input.reason,
-                          releasedAt,
-                          ...detachedThread,
-                          sweepWaitingCards: true,
-                        }).pipe(entry.requestEventPermit.withPermits(1)),
+                        writeReleasedRuntimeRequestEvents(requests).pipe(
+                          Effect.andThen(writeReleasedRequestCardEvents(requests)),
+                          entry.requestEventPermit.withPermits(1),
+                        ),
                       ),
                       Effect.exit(
                         Effect.forEach(
                           releasedProviderThreads,
-                          (thread) =>
-                            writeReleasedToolCallEvents(thread, releasedAt).pipe(
-                              Effect.andThen(
-                                thread.interruptedRunsOnly
-                                  ? Effect.void
-                                  : writeReleasedSubagentEvents(thread, releasedAt),
-                              ),
-                            ),
+                          (thread) => writeReleasedCutOffWork(thread, releasedAt),
                           { discard: true },
                         ),
                       ),
