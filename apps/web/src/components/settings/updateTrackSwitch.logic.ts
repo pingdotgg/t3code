@@ -1,4 +1,3 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type {
   DesktopBridge,
   DesktopUpdateChannel,
@@ -8,6 +7,7 @@ import { acceptsTrackSwitchRelease } from "@t3tools/shared/cliRelease";
 import { mSource, getMessages, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { ipcErrorMessage } from "../../lib/ipcError";
 
 type TrackSwitchBridge = Pick<DesktopBridge, "setUpdateChannel">;
 
@@ -39,7 +39,7 @@ export async function prepareLocalTrackSwitch(
       ok: false,
       message:
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? ipcErrorMessage(error)
           : m(msg("The update track did not change.")),
     };
   }
