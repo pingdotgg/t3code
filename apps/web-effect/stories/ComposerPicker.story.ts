@@ -995,3 +995,64 @@ it.effect(
       );
     }).pipe(Effect.provide(playComposer())),
 );
+
+it.effect("turning an option off moves the effort it cannot run with, as apps/web", () => {
+  const grok = ProviderInstanceId.make("grok");
+  const thinkingOff = [{ id: "thinking", value: false }];
+  const capabilities = {
+    optionDescriptors: [
+      {
+        id: "effort",
+        label: "Effort",
+        type: "select" as const,
+        options: [
+          { id: "low", label: "Low", isDefault: true },
+          { id: "high", label: "High" },
+          { id: "max", label: "Max", conflictsWith: thinkingOff },
+        ],
+      },
+      { id: "thinking", label: "Thinking", type: "boolean" as const, currentValue: true },
+    ],
+  };
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      provider: grok,
+      model: "grok-build",
+      modelSelectionOptions: [{ id: "effort", value: "max" }],
+      modelOptions: [
+        { provider: grok, providerLabel: "Grok", model: "grok-build", modelLabel: "Grok Build" },
+      ],
+      sendsDirectly: true,
+    });
+    yield* play.click(HtmlLocator.role("button", { name: /^Grok Build/ }));
+    yield* play.click(Locator.text("Thinking", { exact: false }));
+    yield* play.mounted(MountPromptEditor, edited("hello"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* expectDraft(play, "");
+    const sent = yield* sentMessages;
+    assert.deepStrictEqual(sent[0]?.modelSelection?.options, [
+      { id: "effort", value: "high" },
+      { id: "thinking", value: false },
+    ]);
+  }).pipe(
+    Effect.provide(
+      composerApp({
+        url: "/threads/thread-1",
+        primary: {
+          serverConfig: {
+            providers: [
+              replay,
+              provider({
+                instanceId: "grok",
+                driver: "cursor",
+                displayName: "Grok",
+                models: [{ slug: "grok-build", name: "Grok Build", isCustom: false, capabilities }],
+              }),
+            ],
+          },
+        },
+      }),
+    ),
+  );
+});
