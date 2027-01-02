@@ -738,7 +738,7 @@ function canonicalItemTypeFromAcpToolKind(kind: string | undefined): ToolLifecyc
 
 const TOOL_FALLBACK_SUMMARY = "Tool";
 
-function makeToolCallState(
+export function makeToolCallState(
   input: {
     readonly toolCallId: string;
     readonly name?: string | null | undefined;
