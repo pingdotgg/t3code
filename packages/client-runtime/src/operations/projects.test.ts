@@ -62,8 +62,11 @@ describe("add project shared logic", () => {
     expect(normalizePastedCloneUrl("gh repo clone octocat_acme/notes")).toBe(
       "https://github.com/octocat_acme/notes.git",
     );
+    expect(normalizePastedCloneUrl(`git clone '${url}'`)).toBe(url);
+    expect(normalizePastedCloneUrl('gh repo clone "octocat/Hello-World"')).toBe(url);
     for (const unchanged of [
       `git clone --depth 1 ${url}`,
+      `git clone "${url}" "my folder"`,
       `gh repo clone ${url} folder`,
       "git clone demo.git",
       "gh repo clone _org/repo",
@@ -159,6 +162,7 @@ describe("add project shared logic", () => {
       ["https://codeberg.org/user/settings/actions", "https://codeberg.org/user/settings/actions"],
       ["https://gitea.com/owner/repo/releases", "https://gitea.com/owner/repo"],
       ["https://gitea.com/gitea/tea/projects/1", "https://gitea.com/gitea/tea"],
+      ["https://gitea.com/gitea/tea/milestone/42", "https://gitea.com/gitea/tea"],
       ["https://gitea.com/gitea/-/projects/1", "https://gitea.com/gitea/-/projects/1"],
       // Below a mount path this is a repository named `wiki`.
       [
@@ -241,6 +245,7 @@ describe("add project shared logic", () => {
       "raw/main/README.md",
       "annotate/main/README.md",
       "history-node/main/README.md",
+      "get/main.zip",
       "diff/README.md?diff1=aaaaaaa&diff2=bbbbbbb",
       "branches/",
       "branch/feature/login",

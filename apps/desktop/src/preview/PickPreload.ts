@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
+import { insertLocalizedDigits } from "@t3tools/client-runtime/localized-digits";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
@@ -43,6 +44,7 @@ import {
   ELEMENT_PICKED_CHANNEL,
   HUMAN_INPUT_CHANNEL,
   POINTER_DOWN_HOST_CHANNEL,
+  REPORT_FOCUS_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
   RECORDING_POINTER_CHANNEL,
@@ -223,6 +225,30 @@ const reportHumanKeyInput = (event: KeyboardEvent): void => {
 
 window.addEventListener("pointerdown", reportHumanPointerInput, true);
 window.addEventListener("keydown", reportHumanKeyInput, true);
+
+/**
+ * Blink reports frame focus only when its focused frame changes, so once Chromium has lost that
+ * report a click cannot send it again. Focus passes through a throwaway frame and back.
+ */
+const reportFrameFocus = (): void => {
+  let focused = document.activeElement;
+  // Focus in a child frame was a change, which Blink has reported.
+  if (focused?.matches("iframe, frame, object, embed")) return;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  // Moving focus would close the list this press opened; the next press elsewhere reports it.
+  if (focused instanceof HTMLSelectElement) return;
+  const host = document.createElement("div");
+  const relay = document.createElement("iframe");
+  host.style.cssText = "position:fixed;width:0;height:0;overflow:hidden";
+  host.attachShadow({ mode: "closed" }).append(relay);
+  // Everything outside an open modal is inert and takes no focus.
+  (document.activeElement?.closest("dialog:modal") ?? document.documentElement).append(host);
+  relay.contentWindow?.focus();
+  window.focus();
+  host.remove();
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+};
+ipcRenderer.on(REPORT_FOCUS_CHANNEL, reportFrameFocus);
 
 // Capture runs before a page can stop the event; the task delay lets every page
 // listener call preventDefault before the host is told the key went unhandled.
@@ -415,6 +441,14 @@ function visibleElementRect(element: Element): PreviewAnnotationRect {
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
+function isHitAtPoint(element: Element, x: number, y: number): boolean {
+  // Hit-testing never reports these, so whether they are visible here is unknown.
+  if (getComputedStyle(element).pointerEvents === "none") return true;
+  const root = element.getRootNode();
+  const scope = root instanceof ShadowRoot ? root : document;
+  return scope.elementsFromPoint(x, y).includes(element);
+}
+
 function createLabel(): HTMLDivElement {
   const label = document.createElement("div");
   label.setAttribute(OVERLAY_ATTRIBUTE, "");
@@ -583,6 +617,9 @@ function createUnitInput(unit: string, placeholder = "0"): HTMLInputElement {
   input.placeholder = placeholder;
   input.style.paddingRight = "30px";
   input.dataset.unit = unit;
+  input.addEventListener("beforeinput", (event) => {
+    if (!event.isComposing) insertLocalizedDigits(input, event);
+  });
   return input;
 }
 
@@ -1556,6 +1593,7 @@ function startAnnotation(
   dragHandle.addEventListener("pointermove", onEditorPointerMove);
   dragHandle.addEventListener("pointerup", onEditorPointerUp);
   dragHandle.addEventListener("pointercancel", onEditorPointerUp);
+  dragHandle.addEventListener("lostpointercapture", onEditorPointerUp);
 
   // A scroll moves the page under a still pointer without a pointermove.
   const paintHoverOutline = (): void => {
@@ -1580,14 +1618,20 @@ function startAnnotation(
   const rootResizeObserver = new ResizeObserver(repaint);
 
   const removeTargetAtPoint = (x: number, y: number): boolean => {
-    for (const target of Array.from(selected.values()).toReversed()) {
-      const rect = target.element.getBoundingClientRect();
-      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
-        removeSelected(target);
-        updateStatus();
-        return true;
-      }
-    }
+    const targets = Array.from(selected.values())
+      .toReversed()
+      .filter(({ element }) => {
+        const rect = element.getBoundingClientRect();
+        return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+      });
+    const removeTarget = (target: SelectedElement): boolean => {
+      removeSelected(target);
+      updateStatus();
+      return true;
+    };
+    // A selection scrolled out of view keeps its bounds, so what is visible here goes first.
+    const visibleTarget = targets.find(({ element }) => isHitAtPoint(element, x, y));
+    if (visibleTarget) return removeTarget(visibleTarget);
     const regionIndex = regions.findIndex(
       (region) =>
         x >= region.rect.x &&
@@ -1614,7 +1658,7 @@ function startAnnotation(
       updateStatus();
       return true;
     }
-    return false;
+    return targets[0] ? removeTarget(targets[0]) : false;
   };
 
   const selectElementsInRect = (rect: PreviewAnnotationRect): number => {
@@ -1838,6 +1882,7 @@ function startAnnotation(
     dragHandle.removeEventListener("pointermove", onEditorPointerMove);
     dragHandle.removeEventListener("pointerup", onEditorPointerUp);
     dragHandle.removeEventListener("pointercancel", onEditorPointerUp);
+    dragHandle.removeEventListener("lostpointercapture", onEditorPointerUp);
     for (const type of PAGE_ISOLATED_EVENTS) host.removeEventListener(type, stopAtOverlay);
     window.removeEventListener("toggle", onPageToggle, true);
     detachObserver.disconnect();

@@ -40,11 +40,29 @@ import {
   t3ToolResultIndicatesFailure,
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
+import * as DateTime from "effect/DateTime";
 import { mSource, msg, plural, part } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
+
+/**
+ * When a row's work ended, for turn durations. Work cut short by Stop or a restart ends when it
+ * stopped, and a failed provider retry when it gave up: its row starts at the first retry.
+ */
+export function workItemEnd(
+  item: Pick<OrchestrationV2TurnItem, "type" | "status" | "completedAt">,
+  createdAt: string,
+): string {
+  const endsAtCompletion =
+    item.status === "interrupted" ||
+    item.status === "cancelled" ||
+    (item.type === "error" && item.status === "failed");
+  if (!item.completedAt || !endsAtCompletion) return createdAt;
+  const completedAt = DateTime.formatIso(item.completedAt);
+  return Date.parse(completedAt) > Date.parse(createdAt) ? completedAt : createdAt;
+}
 
 export function toolItemForDisplay(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
@@ -483,7 +501,7 @@ function workEntryIndicatesToolFailureFromOutput(
   if (item?.type === "command_execution") {
     // The exit code outranks text in the output or the command itself.
     if (item.exitCode !== undefined) return item.exitCode !== 0;
-    if (item.outputIndicatesFailure) return true;
+    if (item.outputIndicatesFailure !== undefined) return item.outputIndicatesFailure;
     if (item.output && toolOutputIndicatesFailure(item.output.slice(0, 32_768))) {
       return true;
     }

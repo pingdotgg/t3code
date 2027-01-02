@@ -6,7 +6,6 @@ import { use, useCallback, useEffect, useRef } from "react";
 import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { createNativeHeaderMenu } from "../../../components/ui/nativeHeaderMenu.ios";
-import { useOpenHiddenSettings } from "../../settings/useHiddenSettings";
 import { useSettingsEnvironmentMenu } from "../../settings/components/SettingsEnvironmentFilterHeader";
 import type { SearchBarCommands } from "react-native-screens";
 
@@ -56,8 +55,7 @@ export function WorkspaceToolbar(props: {
   const { panes } = useWorkspacePaneState();
   const searchRef = useRef<SearchBarCommands>(null);
   const openPullRequestReference = useOpenPullRequestReference();
-  const settingsMenu = useSettingsEnvironmentMenu();
-  const openHiddenSettings = useOpenHiddenSettings();
+  const settingsMenu = useSettingsEnvironmentMenu({ shown: workspace.settingsOpen });
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
   const tab = workspace.state.tabs[selectedTab];
@@ -223,14 +221,6 @@ export function WorkspaceToolbar(props: {
                     searchRef.current?.blur();
                   },
                   onChangeText: ({ nativeEvent }) => {
-                    if (selectedTab === "settings" && openHiddenSettings(nativeEvent.text)) {
-                      cancelSearch();
-                      searchRef.current?.setText("");
-                      searchRef.current?.blur();
-                      // Split view keeps this sidebar on screen beside Labs.
-                      searchRef.current?.setActive(false);
-                      return;
-                    }
                     lastNativeQueryRef.current = nativeEvent.text;
                     workspace.dispatch({
                       type: "query",

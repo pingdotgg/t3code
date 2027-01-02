@@ -1,3 +1,4 @@
+import type { WorkflowAgentCounts } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
@@ -11,9 +12,13 @@ import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  continuesSteerLabel,
+  resolveUserMessagePresentation,
+} from "@t3tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
+  changedWorkflowAgents,
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
   isMonitorWake,
@@ -55,6 +60,7 @@ import {
   collapseWorkEntryWhitespace,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
+  workItemEnd,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   deriveRevertTurnCountByUserMessageId,
@@ -396,6 +402,16 @@ export function resolveTimelineIsAtEnd(state: TimelineEndState | undefined): boo
   return contentLength - scroll - scrollLength <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX;
 }
 
+/** Every offset of a list this short is inside the end band: at the end wherever it is read. */
+export function timelineEndBandCoversScrollRange(state: TimelineEndState): boolean {
+  const { contentLength, scrollLength } = state;
+  return (
+    contentLength !== undefined &&
+    scrollLength !== undefined &&
+    contentLength - scrollLength <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX
+  );
+}
+
 export function resolveTimelineMinimapHeightStyle(itemCount: number): string {
   const naturalHeight = Math.max(1, (itemCount - 1) * TIMELINE_MINIMAP_ITEM_SPACING);
   return `min(${naturalHeight}px, ${TIMELINE_MINIMAP_MAX_HEIGHT_CSS})`;
@@ -725,7 +741,7 @@ type MessagesTimelineRowContent =
       groupedWithNext?: boolean;
       /** Another of your messages sits directly above, so the joined corners tighten. */
       groupedWithPrevious?: boolean;
-      /** Set when the message above is a steer too, so the label shows once. */
+      /** Set when the steer above already shows this message's label. */
       continuesSteer?: boolean;
     }
   | {
@@ -1092,12 +1108,8 @@ export function timelineEntryStartsResponse(entry: TimelineEntry): boolean {
 
 function timelineEntryEnd(entry: TimelineEntry): string {
   if (entry.kind === "message") return entry.message.updatedAt;
-  // Work cut short by Stop or a restart ends when it stopped, not when it started.
   const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
-  if (!item?.completedAt || (item.status !== "interrupted" && item.status !== "cancelled")) {
-    return entry.createdAt;
-  }
-  return maxIsoTimestamp(entry.createdAt, DateTime.formatIso(item.completedAt)) ?? entry.createdAt;
+  return item ? workItemEnd(item, entry.createdAt) : entry.createdAt;
 }
 
 function timelineEntryIsCompaction(entry: TimelineEntry): boolean {
@@ -1357,10 +1369,15 @@ function groupTimelineEntriesByTurn(
     const runId = foldTargets?.get(resolvedRunId) ?? previousKey;
     let group = groupsByRunId.get(runId);
     if (!group) {
+      // After a history gap, the last loaded prompt can belong to an earlier run.
+      // A prompt without a run ID can't be told apart, so it still counts.
       group = {
         entries: [],
         runless: runId === runlessKey,
-        startBoundary: pendingBoundary?.createdAt ?? null,
+        startBoundary:
+          runlessKey !== null || responseKey === runId
+            ? (pendingBoundary?.createdAt ?? null)
+            : null,
         anchorEntryId: pendingBoundary?.anchorEntryId ?? entry.id,
         steerSegments: [],
         wakeSegments: [],
@@ -1586,9 +1603,10 @@ function deriveTurnFolds(input: {
           !completedWakeIds.has(entry.id) &&
           !timelineEntryIsCompaction(entry),
       );
-    if (!hidesNonCompactionWork(group.entries)) {
-      continue;
-    }
+    const firstSteer = group.steerSegments[0];
+    const firstSegment = firstSteer ? group.entries.slice(0, firstSteer.startIndex) : group.entries;
+    const foldFirstSegment = hidesNonCompactionWork(firstSegment);
+    if (!foldFirstSegment && !firstSteer) continue;
 
     const firstEntry = group.entries[0];
     const lastEntry = group.entries.at(-1);
@@ -1661,15 +1679,16 @@ function deriveTurnFolds(input: {
     // so each segment opens on its own.
     const segmentHiddenIds = (entries: ReadonlyArray<TimelineEntry>) =>
       new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
-    const firstSegment = group.entries.slice(0, group.steerSegments[0]?.startIndex);
-    foldsByAnchorEntryId.set(group.anchorEntryId, {
-      runId,
-      anchorEntryId: group.anchorEntryId,
-      createdAt: group.startBoundary ?? firstEntry.createdAt,
-      hiddenEntryIds: segmentHiddenIds(firstSegment),
-      entryIds: new Set(firstSegment.map((entry) => entry.id)),
-      label,
-    });
+    if (foldFirstSegment) {
+      foldsByAnchorEntryId.set(group.anchorEntryId, {
+        runId,
+        anchorEntryId: group.anchorEntryId,
+        createdAt: group.startBoundary ?? firstEntry.createdAt,
+        hiddenEntryIds: firstSteer ? segmentHiddenIds(firstSegment) : hiddenEntryIds,
+        entryIds: new Set(firstSegment.map((entry) => entry.id)),
+        label,
+      });
+    }
     for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
       const anchorEntry = entries[0];
@@ -1915,7 +1934,11 @@ export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string
 }
 
 /** Reads entries before tool visibility filters them, so hidden newer parent work still counts. */
-function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId: RunId): number {
+function runningSubagentsAtRunTail(
+  entries: ReadonlyArray<TimelineEntry>,
+  runId: RunId,
+  workflowAgents: WorkflowAgentCounts | undefined,
+): number {
   const items: Array<OrchestrationV2ProjectedTurnItem["item"]> = [];
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!;
@@ -1933,7 +1956,7 @@ function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId:
     if (item.type !== "subagent" || item.runId !== runId) break;
     items.push(item);
   }
-  return countLiveSubagentTurnItems(items);
+  return countLiveSubagentTurnItems(items, workflowAgents);
 }
 
 function timelineRowEntries(
@@ -2038,9 +2061,12 @@ export function deriveMessagesTimelineRows(
     runningRunId?: RunId | null;
     expandedRunIds?: ReadonlySet<RunId>;
     subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
+    workflowAgents?: WorkflowAgentCounts | undefined;
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
     isWorking: boolean;
+    /** The last read failed: saved running work stays listed without counting as live. */
+    stale?: boolean;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
     activeTurnStartedAt?: string | null;
@@ -2201,17 +2227,17 @@ export function deriveMessagesTimelineRows(
   }
   const runIdIsActiveResponse = (runId: RunId | null | undefined) =>
     runId == null ? runlessWorkActive : activeVisualResponseRunIds.has(runId);
-  const workEntryIsInActiveRun = (entry: WorkLogEntry) =>
-    input.isWorking &&
+  const workEntryIsUnfinished = (entry: WorkLogEntry) =>
     entry.toolLifecycleStatus === "inProgress" &&
     (entry.runId == null ? runlessWorkActive : entry.runId === unsettledRunId);
+  const workEntryIsInActiveRun = (entry: WorkLogEntry) =>
+    input.isWorking && workEntryIsUnfinished(entry);
 
   const activeTurnHeaderIndex = input.isWorking
     ? lastResponseBoundaryIndex(timelineEntries) + 1
     : timelineEntries.length;
 
   const agentDisclosures = new Map<string, AgentDisclosure>();
-  const agentsByRun = new Map<RunId, TurnAgents>();
   let workingAgents: Extract<MessagesTimelineRow, { kind: "working" }>["agents"];
   for (const [runId, group] of turnGroups?.groupsByRunId ?? []) {
     const active =
@@ -2225,7 +2251,7 @@ export function deriveMessagesTimelineRows(
       if (entry.kind !== "event" || entry.projectedItem.item.type !== "subagent") continue;
       const item = entry.projectedItem.item;
       agentIds.push(entry.id);
-      items.push(item);
+      if (active) items.push(item);
       const isLive = isLiveSubagentTurnItem(item);
       if (
         item.status === "failed" ||
@@ -2243,9 +2269,13 @@ export function deriveMessagesTimelineRows(
     if (agentIds.length === 0) continue;
     const groupId = `collapsed-work:${runId}`;
     const collapsed = active && input.expandedWorkGroupIds?.has(groupId);
-    const agents = { running: countLiveSubagentTurnItems(items) };
-    if (active) workingAgents = { ...agents, groupId, expanded: !collapsed };
-    else agentsByRun.set(runId, agents);
+    if (active) {
+      workingAgents = {
+        running: countLiveSubagentTurnItems(items, input.workflowAgents),
+        groupId,
+        expanded: !collapsed,
+      };
+    }
     const count = running.length + settled.length - INLINE_AGENT_LIMIT;
     const listId = `agents:${runId}`;
     const expanded = input.expandedWorkGroupIds?.has(listId) ?? false;
@@ -2514,14 +2544,21 @@ export function deriveMessagesTimelineRows(
     const turnFold = foldsByAnchorEntryId.get(timelineEntry.id);
     if (turnFold) {
       const expanded = input.expandedRunIds?.has(turnFold.runId) ?? false;
-      const deferredWorkItemIds = [...turnFold.entryIds].flatMap((entryId) => {
+      const agentItems: Array<OrchestrationV2ProjectedTurnItem["item"]> = [];
+      const deferredWorkItemIds: string[] = [];
+      for (const entryId of turnFold.entryIds) {
         const entry = timelineEntryById.get(entryId);
-        return entry?.kind === "work" &&
+        if (entry?.kind === "event" && entry.projectedItem.item.type === "subagent") {
+          agentItems.push(entry.projectedItem.item);
+        }
+        if (
+          entry?.kind === "work" &&
           entry.entry.projectedItem?.item.deferredWork &&
           !supersededWorkItemIds.has(String(entry.entry.projectedItem.sourceItemId))
-          ? [String(entry.entry.projectedItem.sourceItemId)]
-          : [];
-      });
+        ) {
+          deferredWorkItemIds.push(String(entry.entry.projectedItem.sourceItemId));
+        }
+      }
       nextRows.push({
         kind: "turn-fold",
         id: `turn-fold:${turnFold.runId}`,
@@ -2534,7 +2571,9 @@ export function deriveMessagesTimelineRows(
             ),
         runId: turnFold.runId,
         label: turnFold.label,
-        agents: agentsByRun.get(turnFold.runId),
+        agents: agentItems.length
+          ? { running: countLiveSubagentTurnItems(agentItems, input.workflowAgents) }
+          : undefined,
         expanded,
       });
     }
@@ -2710,7 +2749,7 @@ export function deriveMessagesTimelineRows(
       const visibleGroupedEntries = groupedEntries.filter((entry) =>
         workEntryIsVisibleInGroup(
           entry,
-          workEntryIsInActiveRun(entry) ||
+          ((input.isWorking || input.stale === true) && workEntryIsUnfinished(entry)) ||
             (entry.toolLifecycleStatus === "inProgress" &&
               entry.runId != null &&
               entry.runId !== unsettledRunId &&
@@ -3076,6 +3115,7 @@ export function deriveMessagesTimelineRows(
           : runningSubagentsAtRunTail(
               withoutSubagentDelegationRows(input.timelineEntries),
               unsettledRunId,
+              input.workflowAgents,
             );
       nextRows.push({
         kind: "thinking",
@@ -3108,7 +3148,11 @@ export function deriveMessagesTimelineRows(
     const groupedWithNext = timelineRowIsOwnUserMessage(result[index + 1]);
     const groupedWithPrevious = timelineRowIsOwnUserMessage(previous);
     const continuesSteer =
-      groupedWithPrevious && messageIsSteer(row.message) && messageIsSteer(previous.message);
+      groupedWithPrevious &&
+      continuesSteerLabel(
+        { inputIntent: row.message.inputIntent, projectedItem: row.projectedItem },
+        { inputIntent: previous.message.inputIntent, projectedItem: previous.projectedItem },
+      );
     if (!groupedWithNext && !groupedWithPrevious) return row;
     return { ...row, groupedWithNext, groupedWithPrevious, continuesSteer };
   });
@@ -3122,10 +3166,6 @@ function timelineRowIsOwnUserMessage(
     row.message.role === "user" &&
     resolveUserMessagePresentation(row.message).attribution === null
   );
-}
-
-function messageIsSteer(message: ChatMessage): boolean {
-  return message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer";
 }
 
 function timelineRowIsWorkLog(row: MessagesTimelineRow | undefined): boolean {
@@ -3253,6 +3293,7 @@ function updateTimelineRows(
     expandedWorkGroupIds: previousExpandedGroups,
     pendingApprovalRequestIds: previousPendingApprovalRequestIds,
     availableRevertTurnCounts: previousAvailableRevertTurnCounts,
+    workflowAgents: previousWorkflowAgents,
     ...previousContext
   } = previous.input;
   const {
@@ -3264,6 +3305,7 @@ function updateTimelineRows(
     expandedWorkGroupIds,
     pendingApprovalRequestIds,
     availableRevertTurnCounts,
+    workflowAgents,
     ...context
   } = input;
   // Shell/checkpoint selectors rebuild summaries per event; compare contents.
@@ -3279,7 +3321,8 @@ function updateTimelineRows(
   ) {
     return null;
   }
-  if (timelineEntries.length === previousEntries.length) {
+  const recounted = changedWorkflowAgents(previousWorkflowAgents, workflowAgents);
+  if (recounted.size === 0 && timelineEntries.length === previousEntries.length) {
     const patched = replaceStreamingMessageRows(timelineEntries, previous);
     if (patched !== null) return patched;
   }
@@ -3308,6 +3351,7 @@ function updateTimelineRows(
     if (entry.kind === "event") {
       const { item } = entry.projectedItem;
       if (item.type === "secret_request" && item.secretStatus === "pending") return null;
+      if (item.type === "subagent" && recounted.has(item.subagentId)) return null;
     }
   }
   for (const entries of [previousEntries, timelineEntries]) {

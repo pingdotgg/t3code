@@ -256,7 +256,7 @@ const u = {
     }) as EffectAcpSchema.SessionUpdate,
   compact: (
     compactionId: string,
-    status: "in_progress" | "completed",
+    status: "in_progress" | "completed" | "failed",
     extra: Record<string, unknown> = {},
   ) =>
     ({
@@ -1380,7 +1380,10 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("sends a bare /compact prompt and clears context usage", () =>
+  it.effect.each([
+    { reported: [1234], after: undefined },
+    { reported: [1234, 200], after: 200 },
+  ])("sends a bare /compact prompt and settles context usage at $after", ({ reported, after }) =>
     Effect.gen(function* () {
       const commandsReady = yield* Deferred.make<void>();
       const acp = yield* openAcpHarness({
@@ -1396,6 +1399,17 @@ describe("AcpAdapter", () => {
             ]);
             return acpStartResult();
           }),
+          onPrompt: Effect.fn("bareCompact.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              ...reported.map((used) => ({
+                sessionUpdate: "usage_update" as const,
+                used,
+                size: 320_000,
+              })),
+            );
+            return END_TURN;
+          }),
         },
       });
       yield* Deferred.await(commandsReady);
@@ -1408,14 +1422,98 @@ describe("AcpAdapter", () => {
       assert.deepEqual(promptTextBlocks(acp.controller().prompts().at(-1)), [
         { type: "text", text: "/compact" },
       ]);
-      assert.isTrue(
-        acp.eventsOf("provider_thread.updated").some((e) => e.providerThread.contextUsage === null),
-      );
+      assert.equal(acp.thread.currentProviderThread().contextUsage?.usedTokens, after);
       const compactions = acp.harness
         .turnItems()
         .filter((i) => i.type === "compaction" && i.status === "completed");
       assert.lengthOf(compactions, 1);
       assert.equal(compactions[0]?.title, "Context compacted");
+      assert.propertyVal(compactions[0]!, "beforeTokenCount", 1234);
+      assert.equal(
+        compactions[0]?.type === "compaction" ? compactions[0].afterTokenCount : null,
+        after,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("records the token counts on each side of an ACP compaction once", () =>
+    Effect.gen(function* () {
+      const usage = (used: number): EffectAcpSchema.SessionUpdate => ({
+        sessionUpdate: "usage_update",
+        used,
+        size: 320_000,
+      });
+      const turns = [
+        {
+          updates: [
+            usage(180_000),
+            u.compact("reported-after", "in_progress"),
+            usage(0),
+            u.compact("reported-after", "completed"),
+            usage(180_000),
+            usage(24_000),
+            usage(30_000),
+            u.compact("reported-after", "completed"),
+          ],
+          expected: ["completed", 180_000, 24_000],
+          contextTokens: 30_000,
+        },
+        {
+          updates: [
+            usage(150_000),
+            u.compact("reported-before", "in_progress"),
+            usage(18_000),
+            u.compact("reported-before", "completed"),
+            usage(21_000),
+            u.compact("reported-before", "completed"),
+          ],
+          expected: ["completed", 150_000, 18_000],
+          contextTokens: 21_000,
+        },
+        {
+          updates: [
+            usage(24_000),
+            u.compact("no-drop", "completed"),
+            usage(30_000),
+            u.compact("next", "in_progress"),
+            usage(12_000),
+            u.compact("next", "failed", { error: "overflow" }),
+          ],
+          expected: ["completed", 24_000, undefined],
+          contextTokens: 12_000,
+        },
+        {
+          updates: [
+            usage(120_000),
+            u.compact("failed", "in_progress"),
+            u.compact("failed", "failed", { error: "overflow" }),
+            usage(125_000),
+          ],
+          expected: ["failed", 120_000, undefined],
+          contextTokens: 125_000,
+        },
+      ] as const;
+      let promptOrdinal = 0;
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("compactionTokens.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(ctrl, ...turns[promptOrdinal++]!.updates);
+            return END_TURN;
+          }),
+        },
+      });
+      for (const { expected, contextTokens } of turns) {
+        const { turn } = yield* acp.thread.turn("Continue.");
+        const items = acp.harness.turnItems(turn).filter((i) => i.type === "compaction");
+        const item = items.findLast((i) => i.id === items[0]?.id);
+        assert.deepEqual(
+          item?.type === "compaction"
+            ? [item.status, item.beforeTokenCount, item.afterTokenCount]
+            : null,
+          [...expected],
+        );
+        assert.equal(acp.thread.currentProviderThread().contextUsage?.usedTokens, contextTokens);
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -1640,6 +1738,72 @@ describe("AcpAdapter", () => {
       assert.deepStrictEqual(
         acp.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
         [{ from: "beta", to: "agent" }],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // regression: #71137 the thread kept showing an effort the session never ran.
+  it.effect("reports the live value of an option the agent rejected or no longer lists", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-refused-option");
+      const configOptions = (model: string, efforts: ReadonlyArray<string>) => [
+        selectOpt("model", "Model", "model", model, [
+          ["model-a", "Model A"],
+          ["model-b", "Model B"],
+        ]),
+        selectOpt(
+          "effort",
+          "Effort",
+          "thought_level",
+          "high",
+          efforts.map((effort) => [effort, effort] as const),
+        ),
+      ];
+      const pick = (model: string): ModelSelection => ({
+        instanceId,
+        model,
+        options: [{ id: "effort", value: "max" }],
+      });
+      const acp = yield* openAcpHarness({
+        instanceId,
+        modelSelection: pick("model-a"),
+        runtime: {
+          configOptions: configOptions("model-a", ["high", "max"]),
+          onSetConfigOption: (configId, value) =>
+            configId === "effort"
+              ? Effect.fail(
+                  acpRequestError({
+                    code: -32602,
+                    message: "effort max is unsupported on this route",
+                    method: "session/set_config_option",
+                  }),
+                )
+              : Effect.succeed({
+                  configOptions: configOptions(
+                    String(value),
+                    value === "model-a" ? ["high", "max"] : ["low", "high"],
+                  ),
+                }),
+        },
+      });
+      yield* acp.thread.turn("rejected", { modelSelection: pick("model-a") });
+      yield* acp.thread.turn("unlisted", { modelSelection: pick("model-b") });
+      const changes = [{ id: "effort", from: "max", to: "high" }];
+      assert.deepStrictEqual(
+        acp
+          .eventsOf("thread_model_selection.updated")
+          .map((e) => ({ onlyForModel: e.onlyForModel, changes: e.changes })),
+        [
+          { onlyForModel: "model-a", changes },
+          { onlyForModel: "model-b", changes },
+        ],
+      );
+      assert.deepStrictEqual(
+        acp
+          .controller()
+          .configWrites()
+          .filter((w) => w.configId === "effort"),
+        [{ configId: "effort", value: "max" }],
       );
     }).pipe(Effect.provide(layerTest)),
   );
@@ -1873,6 +2037,27 @@ describe("AcpAdapter", () => {
         assert.equal(snaps.at(-1)?.text, "First part. Second part.");
         assert.equal(snaps.at(-1)?.status, "completed");
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps an earlier turn's tool when a later turn reuses its tool call id", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: (_p, _o, ctrl) =>
+            ctrl
+              .emitSessionUpdate(u.tc("call_1", "Read file", "read", "completed"))
+              .pipe(Effect.as(END_TURN)),
+        },
+      });
+      const first = yield* acp.thread.turn("turn 1");
+      const second = yield* acp.thread.turn("turn 2");
+      const [firstTool] = acp.harness.turnItems(first.turn);
+      const [secondTool] = acp.harness.turnItems(second.turn);
+      assert.equal(firstTool?.nativeItemRef?.nativeId, "call_1");
+      assert.equal(secondTool?.nativeItemRef?.nativeId, "call_1");
+      assert.notEqual(firstTool?.id, secondTool?.id);
+      assert.notEqual(firstTool?.nodeId, secondTool?.nodeId);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("replaces and removes identified ACP plans across turns", () =>
@@ -3189,6 +3374,32 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  // Result shape recorded from Kilo 7.8.32, which completes the call even when the command fails.
+  it.effect.each([0, 2])("records exit code %s that Kilo reports in result metadata", (exit) =>
+    Effect.gen(function* () {
+      const output = exit === 0 ? "hello\n" : "ls: cannot access 'does-not-exist'\n";
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: (_p, _o, ctrl) =>
+            emit(
+              ctrl,
+              u.done("kilo-shell", {
+                title: "Run command",
+                kind: "execute",
+                rawInput: { command: "run" },
+                rawOutput: { output, metadata: { output, exit, truncated: false } },
+                content: [{ type: "content", content: { type: "text", text: output } }],
+              }),
+            ).pipe(Effect.as(END_TURN)),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const row = acp.items().findLast((item) => item.type === "command_execution");
+      assert.equal(row?.output, output);
+      assert.equal(row?.exitCode, exit);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["terminal", "content"] as const)(
     "streams every ACP %s chunk and stores only the final command tail",
     (source) =>
@@ -3604,6 +3815,31 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("[#70637] reports its agent process gone once the session has closed", () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const { harness } = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-process-exit"),
+        threadId: ThreadId.make("thread-acp-process-exit"),
+      }).pipe(Effect.provideService(Scope.Scope, scope));
+      const exited = (harness.session.processExit ?? Effect.never).pipe(
+        Effect.as(true),
+        Effect.raceFirst(Effect.succeed(false)),
+      );
+      assert.isFalse(yield* exited);
+      yield* Scope.close(scope, Exit.void);
+      assert.isTrue(yield* exited);
+
+      // The release settles a process-bound flavor's work, and its process can be shared.
+      const processBound = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-process-bound"),
+        threadId: ThreadId.make("thread-acp-process-bound"),
+        flavor: { backgroundTasksEndWithProcess: true },
+      });
+      assert.isUndefined(processBound.harness.session.processExit);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("creates a fresh ACP identity when recovering an exhausted target", () =>
     Effect.gen(function* () {
       let newCalls = 0;
@@ -3888,6 +4124,8 @@ describe("AcpAdapter", () => {
     { label: "keeps a parked worker's running render alive", work: "render" },
     { label: "keeps a working worker with no open tool alive", work: "worker" },
     { label: "recycles a finished prompt with no native swarm work", work: "none" },
+    { label: "fails a blank reply", work: "blank" },
+    { label: "completes a blank reply after a T3 tool", work: "blank after a T3 tool" },
   ] as const)("verifying a finished silent reply $label", ({ work }) =>
     Effect.gen(function* () {
       let activity: AcpPromptBackgroundActivity | undefined =
@@ -3898,10 +4136,36 @@ describe("AcpAdapter", () => {
             : undefined;
       const acp = yield* openInactivityHarness({
         unsettledReplyVerifyGrace: "10 seconds",
-        watchPromptOutcome: () => Effect.succeed(() => Effect.succeed("completed" as const)),
+        watchPromptOutcome: () =>
+          Effect.succeed(() =>
+            Effect.succeed(
+              work === "blank" || work === "blank after a T3 tool"
+                ? {
+                    blankReply: true as const,
+                    failure: {
+                      class: "provider_error",
+                      message: "No answer.",
+                      code: null,
+                      retryable: true,
+                    } as const,
+                    threadDisposition: "reusable" as const,
+                  }
+                : ("completed" as const),
+            ),
+          ),
         readPromptBackgroundActivity: () => Effect.sync(() => activity),
       });
       const t1 = yield* acp.thread.startTurn("turn 1");
+      if (work === "blank after a T3 tool") {
+        yield* emit(
+          acp.controller(),
+          u.tcu("t3-tool", {
+            title: "Run mcp_t3-code_watch_pull_request",
+            status: "completed",
+            rawInput: { ServerName: "t3-code", ToolName: "watch_pull_request" },
+          }),
+        );
+      }
       yield* emit(acp.controller(), u.msg("Done."), {
         sessionUpdate: "usage_update",
         used: 9000,
@@ -3909,8 +4173,8 @@ describe("AcpAdapter", () => {
       });
       if (work === "worker") activity = { holdsDeadline: false, progressTokens: ["worker:40:1"] };
       yield* TestClock.adjust("10 seconds");
-      if (work === "none") {
-        assert.equal((yield* t1.awaitTerminal()).status, "completed");
+      if (work !== "render" && work !== "worker") {
+        assert.equal((yield* t1.awaitTerminal()).status, work === "blank" ? "failed" : "completed");
         return;
       }
       assert.isTrue(yield* acp.nextTurnRejected());

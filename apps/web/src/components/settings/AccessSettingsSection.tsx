@@ -25,18 +25,17 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { T, useGT, useMessages } from "gt-react";
+import { getMessages, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { cloudLinkCommands } from "../../cloud/linkEnvironmentAtoms";
 import { cloudLinkStateAtom } from "../../cloud/cloudLinkState";
 import { refreshManagedTunnelUsage } from "../../cloud/managedRelayState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
-import { requestConfirmDialog } from "../../confirmDialog";
+import { isConfirmDialogActive, requestConfirmDialog } from "../../confirmDialog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
 import { relayEnvironmentDiscovery } from "../../state/relay";
-import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { textDirection } from "../../textDirection";
@@ -58,6 +57,7 @@ import { useDelayedStatus } from "../../hooks/useDelayedStatus";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 export const ACCESS_SETTINGS_SECTION_ID = "access-settings";
 
@@ -79,7 +79,8 @@ const {
   settingsAtom,
   linkStateAtom: cloudLinkStateAtom,
   commands: cloudLinkCommands,
-  updateSettings: serverEnvironment.updateSettings,
+  saveSettings: async (environmentId, patch) =>
+    saveEnvironmentSettings(environmentId, patch, await getMessages()),
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,
   onTunnelsChanged: refreshManagedTunnelUsage,
 });
@@ -265,6 +266,9 @@ function Permissions({
   );
 }
 
+/** The newest save of each switch. A toast can still be clicked while it closes, so its retry checks this. */
+const latestSaves = new Map<AccessSettingId, symbol>();
+
 function AccessSwitch(props: {
   readonly id: AccessSettingId;
   readonly title: string;
@@ -281,24 +285,47 @@ function AccessSwitch(props: {
   const saving = isAccessSettingSaving(id, settings);
 
   const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
+    const toastId = `access-setting-failed:${id}`;
+    const current = Symbol();
+    latestSaves.set(id, current);
+    toastManager.close(toastId);
     const outcome = await saveSwitch(id, environments, on, m);
     const failure = environmentWriteFailure(outcome, m);
-    if (failure === null) return;
-    toastManager.add(
-      stackedThreadToast({
+    if (failure === null || latestSaves.get(id) !== current) return;
+    const unsaved = new Map(
+      outcome.failed.map(({ environment }) => [environment.environmentId, environment]),
+    );
+    // One that got the value another way is done: a retry could only undo what was picked after.
+    const release = appAtomRegistry.subscribe(
+      settingsAtom,
+      (entries) => {
+        for (const entry of entries) {
+          if (accessSettingTarget(id, entry)?.on === on) {
+            unsaved.delete(entry.environment.environmentId);
+          }
+        }
+        if (unsaved.size === 0) toastManager.close(toastId);
+      },
+      { immediate: true },
+    );
+    if (unsaved.size === 0) return release();
+    toastManager.add({
+      id: toastId,
+      onClose: release,
+      ...stackedThreadToast({
         type: "error",
         title: failure.title,
         description: failure.message,
         actionProps: {
           children: gt`Try again`,
-          onClick: () =>
-            void save(
-              outcome.failed.map(({ environment }) => environment),
-              on,
-            ),
+          onClick: () => {
+            // The toast stays above an open question, which may be about this switch.
+            if (isConfirmDialogActive() || latestSaves.get(id) !== current) return;
+            void save([...unsaved.values()], on);
+          },
         },
       }),
-    );
+    });
   };
   const change = async (on: boolean) => {
     const environments = state.writes(on);

@@ -136,6 +136,29 @@ describe("parsePullRequestReference", () => {
     expect(parsePullRequestReference("gh co 42")).toBe("42");
   });
 
+  it("skips gh pr checkout options that only affect the local checkout", () => {
+    expect(parsePullRequestReference("gh pr checkout 42 --force")).toBe("42");
+    expect(
+      parsePullRequestReference('gh pr checkout -b feature --worktree "/work trees/7" 42'),
+    ).toBe("42");
+  });
+
+  it("skips glab mr checkout options that only affect the local checkout", () => {
+    expect(parsePullRequestReference("glab mr checkout 42 --branch todo-fix")).toBe("42");
+    expect(
+      parsePullRequestReference("glab mr checkout -f --set-upstream-to=upstream/main 42"),
+    ).toBe("42");
+    expect(
+      parsePullRequestReference(
+        "glab mr checkout https://gitlab.com/acme/api/-/merge_requests/7 --worktree ../review",
+      ),
+    ).toBe("https://gitlab.com/acme/api/-/merge_requests/7");
+  });
+
+  it("rejects glab mr checkout commands that select another repository", () => {
+    expect(parsePullRequestReference("glab mr checkout 42 --repo acme/other")).toBeNull();
+  });
+
   it("accepts cafe pr checkout commands with numbers and GitCafe URLs", () => {
     expect(parsePullRequestReference("cafe pr checkout #42")).toBe("42");
     expect(parsePullRequestReference("cafe pr checkout https://git.cafe/acme/api/pulls/7")).toBe(
@@ -147,12 +170,32 @@ describe("parsePullRequestReference", () => {
     expect(parsePullRequestReference("fj pr checkout 42")).toBe("42");
   });
 
+  it("skips fj, gt and tea pr checkout options that only affect the local checkout", () => {
+    expect(parsePullRequestReference("tea pulls co --branch 42")).toBe("42");
+    expect(parsePullRequestReference("fj pr checkout 42 --branch-name todo-fix")).toBe("42");
+    expect(parsePullRequestReference("fj pr checkout --branch-name=todo-fix 42 -S")).toBe("42");
+    expect(
+      parsePullRequestReference(
+        "gt pr checkout -b todo-fix https://codeberg.org/acme/api/pulls/7 --force",
+      ),
+    ).toBe("https://codeberg.org/acme/api/pulls/7");
+  });
+
+  it("rejects gt and tea pr checkout commands that select another repository", () => {
+    expect(parsePullRequestReference("gt pr checkout 42 --repo acme/other")).toBeNull();
+    expect(parsePullRequestReference("tea pr checkout -b -R upstream 42")).toBeNull();
+  });
+
   it("accepts Azure DevOps Server pull request URLs on any host", () => {
     const url = "http://scm.example.test:8080/tfs/Collection/Project/_git/Repo/pullrequest/124";
     expect(parsePullRequestReference(url)).toBe(url);
     expect(
       parsePullRequestReference("https://dev.azure.com/acme/project/_git/repo/pullrequest/0"),
     ).toBeNull();
+  });
+
+  it("rejects gh pr checkout commands that select another repository", () => {
+    expect(parsePullRequestReference("gh pr checkout 42 --repo acme/other")).toBeNull();
   });
 
   it("rejects non-pull-request input", () => {
