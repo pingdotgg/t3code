@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { AuthAccessTokenType } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
@@ -299,6 +300,29 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
+  const saveConnectPairing = (environmentId: EnvironmentId) =>
+    Story.do("a direct pairing used a code issued by the previous account", ({ storage }) => {
+      const paired = {
+        environmentId,
+        label: "Away",
+        connectionId: "via-old-relay",
+      };
+      storage.targetsByEnv.get(environmentId)!.push(new BearerConnectionTarget(paired));
+      storage.profiles.set(
+        paired.connectionId,
+        new BearerConnectionProfile({
+          ...paired,
+          httpBaseUrl: "https://away.example.test",
+          wsBaseUrl: "wss://away.example.test",
+          pairedOver: "t3-connect",
+        }),
+      );
+      storage.credentials.set(
+        paired.connectionId,
+        new BearerConnectionCredential({ token: "old-pairing" }),
+      );
+    });
+
   it.effect.each(["writable", "temporarily read-only"] as const)(
     "waits for the current relay to list a host migrated from another relay (%s catalog)",
     (catalog) => {
@@ -329,26 +353,6 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
                 }),
               ]);
             }
-            // The old account also issued the code for a direct pairing.
-            const paired = {
-              environmentId: other.environmentId,
-              label: "Away",
-              connectionId: "via-old-relay",
-            };
-            storage.targetsByEnv.get(other.environmentId)!.push(new BearerConnectionTarget(paired));
-            storage.profiles.set(
-              paired.connectionId,
-              new BearerConnectionProfile({
-                ...paired,
-                httpBaseUrl: "https://away.example.test",
-                wsBaseUrl: "wss://away.example.test",
-                pairedOver: "t3-connect",
-              }),
-            );
-            storage.credentials.set(
-              paired.connectionId,
-              new BearerConnectionCredential({ token: "old-pairing" }),
-            );
             storage.pinnedEnvs.add(other.environmentId);
             // These grants are stored separately from the imported catalog.
             storage.prRoutingPermissions = [local, other].map(({ environmentId }) => ({
@@ -358,6 +362,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
             }));
           },
         ),
+        saveConnectPairing(other.environmentId),
         ...(catalog === "writable"
           ? []
           : [
@@ -429,6 +434,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
             }),
           ]);
         }),
+        saveConnectPairing(other.environmentId),
         Story.Connection.injectStorageFault({
           hook: "registrationRemove",
           message: "catalog read only",
@@ -444,14 +450,15 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.do("drop the old account's data when the write recovers", (state) => {
           expect(state.storage.ownedDataCleared).toContain(other.environmentId);
           expect(state.storage.targetsByEnv.has(other.environmentId)).toBe(false);
+          expect(state.storage.credentials.has("via-old-relay")).toBe(false);
         }),
         Story.Client.expectConnected(local),
       );
     },
   );
 
-  it.effect.each(["sign-out", "manual registration"] as const)(
-    "recovers a separate pairing on %s after a failed relay migration",
+  it.effect.each(["sign-out", "manual registration", "cross-window sign-out"] as const)(
+    "recovers a separate pairing after a failed relay migration (%s)",
     (action) => {
       const box = Story.Host.define("also-paired", {
         label: "Also paired",
@@ -480,6 +487,16 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.Client.restart(),
         Story.Relay.signIn("account-1"),
         Auth.expectRegistryState({ absent: [box] }),
+        ...(action === "cross-window sign-out"
+          ? [
+              Story.do("another window replaces the old relay", ({ storage }) => {
+                storage.targetsByEnv.get(environmentId)![0] = new RelayConnectionTarget({
+                  environmentId,
+                  label: "Current relay",
+                });
+              }),
+            ]
+          : []),
         ...(action === "manual registration"
           ? [
               Story.Relay.linkHost(box),
@@ -488,7 +505,11 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
             ]
           : []),
         Story.Relay.signOut(),
-        Story.Connection.expectEntry(box, { targetTag: "BearerConnectionTarget", pinned: true }),
+        Story.Connection.expectEntry(box, {
+          targetTag: "BearerConnectionTarget",
+          pinned: true,
+          alternateRouteCount: 0,
+        }),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
         Story.Client.restart(),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),

@@ -263,6 +263,39 @@ describe("ConnectionCatalogDocument", () => {
     expect(registerConnectionInCatalog(gone, back).unlistedEnvironmentIds).toEqual([]);
   });
 
+  it("drops Connect-issued pairings on a relay change but keeps independent credentials", () => {
+    const target = new BearerConnectionTarget({ ...BEARER_TARGET, connectionId: "from-connect" });
+    const profile = new BearerConnectionProfile({
+      ...BEARER_PROFILE,
+      connectionId: target.connectionId,
+      pairedOver: "t3-connect",
+    });
+    const independent = { connectionId: BEARER_TARGET.connectionId, credential: BEARER_CREDENTIAL };
+    const document = {
+      ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+      targets: [RELAY_TARGET, target, BEARER_TARGET],
+      profiles: [profile, BEARER_PROFILE],
+      credentials: [
+        {
+          connectionId: target.connectionId,
+          credential: new BearerConnectionCredential({ token: "issued" }),
+        },
+        independent,
+      ],
+      remoteDpopTokens: [REMOTE_TOKEN],
+    };
+    const unlisted = removeConnectionFromCatalog(document, ENVIRONMENT_ID, { connectOnly: true });
+    expect(unlisted.credentials).toEqual(document.credentials);
+    const migrated = removeConnectionFromCatalog(document, ENVIRONMENT_ID, {
+      connectOnly: true,
+      includeConnectPairings: true,
+    });
+    expect(migrated.targets).toEqual([BEARER_TARGET]);
+    expect(migrated.profiles).toEqual([BEARER_PROFILE]);
+    expect(migrated.credentials).toEqual([independent]);
+    expect(migrated.remoteDpopTokens).toEqual([]);
+  });
+
   it("stores a DPoP token for a registered relay environment", () => {
     const registered = registerConnectionInCatalog(
       EMPTY_CONNECTION_CATALOG_DOCUMENT,
