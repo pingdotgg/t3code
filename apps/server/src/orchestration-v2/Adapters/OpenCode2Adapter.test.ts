@@ -8978,6 +8978,87 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect(
+    "[#70640] cancels a script launched after recovery listed them but before Stop landed",
+    () =>
+      Effect.gen(function* () {
+        const [reached, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const [listed, settled] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        let activeCalls = 0;
+        let formReads = 0;
+        const scripts = (ids: ReadonlyArray<string> = []) =>
+          reqData(
+            "job.list",
+            { sessionID: SESSION, kind: "codemode", status: "running" },
+            ids.map((id) => ({ id, kind: "codemode", sessionID: SESSION, status: "running" })),
+          );
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...req("rpc.call", "<any>", { output: null }),
+            ...req(
+              "job.list",
+              { sessionID: SESSION, kind: "shell", descendants: "true" },
+              { data: [] },
+            ),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
+            ...interruptSeq(),
+            ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
+            ...scripts(),
+            ...openRequests(),
+            ...activeSeq(),
+            ...scripts(["cm_late"]),
+            ...req("job.cancel", { id: "cm_late" }),
+            execInt(),
+            modelSel(SESSION, "after"),
+          ],
+          {
+            version: "2.3.1",
+            shellRecovery: [
+              ...req("rpc.call", "<any>", { output: null }),
+              ...reqData("job.list", { kind: "shell" }, []),
+              ...scripts(),
+            ],
+            beforeResponse: (path) => {
+              if (path.endsWith("/session/active")) {
+                activeCalls += 1;
+                if (activeCalls === 2) {
+                  return Deferred.succeed(reached, undefined).pipe(
+                    Effect.andThen(Deferred.await(resume)),
+                  );
+                }
+              }
+              if (path.endsWith("/interrupt")) {
+                return Deferred.succeed(resume, undefined).pipe(
+                  Effect.andThen(Deferred.await(listed)),
+                );
+              }
+              if (path.endsWith("/form")) {
+                formReads += 1;
+                if (formReads === 2) {
+                  return Deferred.succeed(listed, undefined).pipe(
+                    Effect.andThen(Deferred.await(settled)),
+                  );
+                }
+              }
+              return Effect.void;
+            },
+          },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* Deferred.await(reached);
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        yield* Deferred.succeed(settled, undefined);
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+        );
+      }),
+  );
+
+  it.effect(
     "[#70640] stops nested children discovered on reconnect without touching unrelated active sessions",
     () =>
       Effect.gen(function* () {

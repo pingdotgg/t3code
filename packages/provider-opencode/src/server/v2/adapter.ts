@@ -8711,6 +8711,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (reply.value.interrupted) {
             turn.interruptConfirmed = true;
           }
+          // The run could launch work until now, after recovery had listed it, so recovery looks again.
+          const stops = reconnectStops.get(state);
+          if (interruptInput.requestRuntimeRestart === true && stops !== undefined) {
+            reconnectStops.set(state, stops + 1);
+          }
           // Recovery may hold the terminal event behind a blocked history read.
           if (reply.value.interrupted && streamFailure !== undefined) {
             return yield* lock.withPermit(
