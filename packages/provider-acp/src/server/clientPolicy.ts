@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the path policy is synchronous: lstatSync and realpathSync.native resolve symlinks before containment
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { stripSlashPrefixedWindowsDrive } from "@t3tools/shared/path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -26,6 +27,23 @@ function resolveAcpPermissionPath(path: string, cwd: string | null): string | un
   if (NodePath.isAbsolute(path)) return path;
   if (cwd === null || cwd.trim().length === 0) return undefined;
   return `${cwd}${cwd.endsWith(NodePath.sep) ? "" : NodePath.sep}${path}`;
+}
+
+/**
+ * A drive path, a UNC share or a relative path, with no later colon. Node also calls `\D:\a`, `\foo`
+ * and `\\?\D:\a` absolute, but walking up from those can miss a junction or land on another drive.
+ */
+const WINDOWS_CONTAINABLE_PATH =
+  /^(?:[A-Za-z]:[\\/]|[\\/]{2}(?![.?][\\/])[^\\/:]+[\\/][^\\/:]|[^\\/:])[^:]*$/;
+
+/** The changed path in a form the folder check can resolve; Windows cannot open `/D:/a`, which names `D:/a`. */
+export function acpContainablePath(
+  path: string,
+  pathApi: NodePath.PlatformPath = NodePath,
+): string | undefined {
+  if (pathApi.sep === "/") return path;
+  const windowsPath = stripSlashPrefixedWindowsDrive(path);
+  return WINDOWS_CONTAINABLE_PATH.test(windowsPath) ? windowsPath : undefined;
 }
 
 function acpPathIsWithinRoot(path: string, root: string): boolean {
@@ -241,7 +259,9 @@ function acpMutationStaysInWorkspace(
   if (roots.length === 0) return false;
 
   for (const changedPath of changedPaths) {
-    const resolved = resolveAcpPermissionPath(changedPath, cwd);
+    const containable = acpContainablePath(changedPath);
+    const resolved =
+      containable === undefined ? undefined : resolveAcpPermissionPath(containable, cwd);
     const canonicalPath =
       resolved === undefined ? undefined : acpCanonicalPathForContainment(resolved);
     if (
