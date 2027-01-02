@@ -5,6 +5,7 @@ import type {
   RunId,
   EnvironmentId as EnvironmentIdType,
   ThreadId as ThreadIdType,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -223,12 +224,13 @@ function shouldPersistThread(
 function settleTurnItems(
   threadId: ThreadIdType,
   projection: OrchestrationV2ThreadProjection,
-  settled: ReadonlyMap<string, OrchestrationV2TurnItem>,
+  resolve: (id: TurnItemId, item: OrchestrationV2TurnItem) => OrchestrationV2TurnItem | undefined,
 ): OrchestrationV2ThreadProjection {
   let changed = false;
-  const settle = (item: OrchestrationV2TurnItem, id: string) => {
-    const server = settled.get(id);
-    if (server === undefined || !isOrchestrationV2WorkActive(item.status)) return item;
+  const settle = (item: OrchestrationV2TurnItem, id: TurnItemId) => {
+    if (!isOrchestrationV2WorkActive(item.status)) return item;
+    const server = resolve(id, item);
+    if (server === undefined) return item;
     changed = true;
     return server;
   };
@@ -1207,6 +1209,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // expanded history, then refresh records still active. A live update replaces the object and wins.
   const refreshSubagent = Effect.fn("EnvironmentThreadState.refreshSubagent")(function* (
     agent: OrchestrationV2Subagent,
+    original: OrchestrationV2ThreadProjection,
     input: unknown,
   ) {
     if (attempt !== input) return;
@@ -1225,7 +1228,32 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const index = thread.subagents.indexOf(agent);
         if (index === -1) return;
         const subagents = replaceProjectionArrayItem(thread.subagents, index, settled);
-        yield* setThread({ ...thread, subagents });
+        const updated = settleTurnItems(threadId, thread, (_, item) => {
+          if (
+            item.type !== "subagent" ||
+            item.threadId !== threadId ||
+            item.subagentId !== agent.id
+          ) {
+            return;
+          }
+          // A turn item can also receive a live update independently of its subagent.
+          if (
+            !original.turnItems.includes(item) &&
+            !original.visibleTurnItems.some((row) => row.item === item)
+          ) {
+            return;
+          }
+          const { resultOmitted: _resultOmitted, ...local } = item;
+          return {
+            ...local,
+            status: settled.status,
+            result: settled.result,
+            ...(settled.resultOmitted ? { resultOmitted: true } : {}),
+            completedAt: settled.completedAt,
+            updatedAt: settled.updatedAt,
+          };
+        });
+        yield* setThread({ ...updated, subagents });
         yield* remember();
       }),
     );
@@ -1299,11 +1327,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         yield* remember(items);
         if (completes && refreshAfterReplay && committed.state.status === "live") {
           const input = attempt;
-          const pending = Option.getOrNull(committed.state.data)?.subagents.filter((agent) =>
+          const original = Option.getOrNull(committed.state.data);
+          if (!original) return;
+          const pending = original.subagents.filter((agent) =>
             isOrchestrationV2WorkActive(agent.status),
           );
-          if (!pending?.length) return;
-          yield* Effect.forEach(pending, (agent) => refreshSubagent(agent, input), {
+          if (!pending.length) return;
+          yield* Effect.forEach(pending, (agent) => refreshSubagent(agent, original, input), {
             concurrency: 4,
             discard: true,
           }).pipe(Effect.forkChild);
@@ -1740,7 +1770,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         Effect.gen(function* () {
           const latest = yield* SubscriptionRef.get(state);
           if (latest.status === "deleted" || Option.isNone(latest.data)) return;
-          const thread = settleTurnItems(threadId, latest.data.value, settled);
+          const thread = settleTurnItems(threadId, latest.data.value, (id) => settled.get(id));
           if (thread !== latest.data.value) {
             yield* setThread(thread);
             yield* remember();
@@ -1766,7 +1796,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 .pipe(Effect.orElseSucceed(() => Option.none())),
             );
           if (saved === undefined) return;
-          const projection = settleTurnItems(threadId, saved.projection, latestItems);
+          const projection = settleTurnItems(threadId, saved.projection, (id) =>
+            latestItems.get(id),
+          );
           if (projection !== saved.projection) yield* queuePersist({ ...saved, projection });
         }),
       );

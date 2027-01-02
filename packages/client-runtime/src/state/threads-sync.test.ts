@@ -891,7 +891,18 @@ describe("EnvironmentThreads", () => {
       updatedAt: at,
     };
     const withWaitingAgent = { ...BASE_PROJECTION, subagents: [waiting] };
-    const completed = { ...waiting, status: "completed" as const, completedAt: at };
+    const completed = { ...waiting, status: "completed" as const, completedAt: at, result: "pong" };
+    const waitingItem: OrchestrationV2TurnItem = {
+      ...waiting,
+      id: TurnItemId.make("task-item"),
+      type: "subagent",
+      subagentId: waiting.id,
+      nodeId: waiting.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+    };
 
     it.effect("opens a cached live subagent with a snapshot instead of resuming (#44183)", () =>
       Effect.gen(function* () {
@@ -906,17 +917,22 @@ describe("EnvironmentThreads", () => {
       }),
     );
 
-    it.effect.each(["reopen", "reconnect", "deletion"])(
+    it.effect.each(["reopen", "reconnect", "deletion", "live update"])(
       "keeps replay when refreshing live subagents on %s",
       (kind) =>
         Effect.gen(function* () {
           const lookups: OrchestrationV2GetThreadProjectionInput[] = [];
+          const requested = yield* Deferred.make<void>();
+          const reply = yield* Deferred.make<void>();
           const options = {
             resumeCache: { owner: undefined, snapshot: undefined },
             completionMarker: true,
             getThreadProjection: (input: OrchestrationV2GetThreadProjectionInput) => {
               lookups.push(input);
-              return Effect.succeed({ ...BASE_PROJECTION, subagents: [completed] });
+              return Deferred.succeed(requested, undefined).pipe(
+                Effect.andThen(Deferred.await(reply)),
+                Effect.as({ ...BASE_PROJECTION, subagents: [completed] }),
+              );
             },
           };
           const open = Effect.gen(function* () {
@@ -925,14 +941,14 @@ describe("EnvironmentThreads", () => {
               httpSnapshot: {
                 _tag: "present",
                 snapshot: {
-                  projection: withWaitingAgent,
+                  projection: { ...cachedItem(waitingItem), subagents: [waiting] },
                   snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
                 },
                 history: { historyCursor: "older", hasMoreHistory: true },
               },
               historyHttpClient: HttpClient.make((request) =>
                 Effect.succeed(
-                  historyPage(request, [localRow(command("earlier", "completed"), 0)], null),
+                  historyPage(request, [localRow(command("earlier", "completed", 0, 1), 0)], null),
                 ),
               ),
             });
@@ -960,6 +976,24 @@ describe("EnvironmentThreads", () => {
             return;
           }
           yield* Queue.offer(harness.inputs, synchronized());
+          const running = { ...waitingItem, status: "running" as const, progress: "Working" };
+          if (kind === "live update") {
+            yield* Deferred.await(requested);
+            const sequence = CACHED_SNAPSHOT_SEQUENCE + 1;
+            yield* Queue.offer(harness.inputs, {
+              kind: "event",
+              sequence,
+              event: {
+                id: EventId.make("live-task"),
+                type: "turn-item.updated",
+                threadId: THREAD_ID,
+                occurredAt: at,
+                payload: running,
+              },
+            });
+            yield* awaitThreadState(harness.observed, (state) => state.sequence === sequence);
+          }
+          yield* Deferred.succeed(reply, undefined);
           const live = yield* awaitThreadState(
             harness.observed,
             (value) =>
@@ -970,9 +1004,19 @@ describe("EnvironmentThreads", () => {
           expect(lookups).toEqual([
             { threadId: THREAD_ID, fields: ["subagents"], subagentId: waiting.id },
           ]);
+          const thread = Option.getOrThrow(live.data);
+          if (kind === "live update") {
+            expect(thread.turnItems).toEqual([running]);
+            expect(thread.visibleTurnItems[0]?.item).toEqual(running);
+            return;
+          }
+          const finished = { ...waitingItem, status: "completed", completedAt: at, result: "pong" };
+          expect(thread.turnItems).toContainEqual(finished);
+          expect(thread.visibleTurnItems.at(-1)?.item).toEqual(finished);
+          expect(pendingBackgroundTurnItems(thread)).toEqual([]);
           if (kind === "reconnect") {
             expect(live.history.expanded).toBe(true);
-            expect(Option.getOrThrow(live.data).visibleTurnItems[0]?.sourceItemId).toBe("earlier");
+            expect(thread.visibleTurnItems[0]?.sourceItemId).toBe("earlier");
           }
         }),
     );
