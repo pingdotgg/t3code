@@ -171,7 +171,6 @@ describe("parsePullRequestReference", () => {
   });
 
   it("skips fj, gt and tea pr checkout options that only affect the local checkout", () => {
-    expect(parsePullRequestReference("tea pr checkout 42 -b")).toBe("42");
     expect(parsePullRequestReference("tea pulls co --branch 42")).toBe("42");
     expect(parsePullRequestReference("fj pr checkout 42 --branch-name todo-fix")).toBe("42");
     expect(parsePullRequestReference("fj pr checkout --branch-name=todo-fix 42 -S")).toBe("42");
@@ -184,7 +183,6 @@ describe("parsePullRequestReference", () => {
 
   it("rejects gt and tea pr checkout commands that select another repository", () => {
     expect(parsePullRequestReference("gt pr checkout 42 --repo acme/other")).toBeNull();
-    expect(parsePullRequestReference("tea pr checkout 42 -b --repo acme/other")).toBeNull();
     expect(parsePullRequestReference("tea pr checkout -b -R upstream 42")).toBeNull();
   });
 

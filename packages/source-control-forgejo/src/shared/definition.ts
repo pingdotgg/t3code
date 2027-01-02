@@ -18,18 +18,35 @@ import {
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { icon } from "./icon.ts";
 
-const CHECKOUT_COMMAND = /^(?:(?:fj|gt)\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
+const CHECKOUT_COMMAND = /^(?:(fj|gt)\s+pr|(tea)\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
+
+// The options of each program that only affect the local checkout. tea's `--branch` takes no value.
+const CHECKOUT_OPTIONS = {
+  fj: {
+    skip: /^(?:-S|--ssh(?:=.+)?|--(?:branch-name|identity-file)=.+)$/,
+    skipWithValue: /^(?:--branch-name|-I|--identity-file)$/,
+  },
+  gt: {
+    skip: /^(?:-f|--force|--detach|--update|--branch=.+)$/,
+    skipWithValue: /^(?:-b|--branch)$/,
+  },
+  tea: { skip: /^(?:-b|--branch(?:=.+)?)$/, skipWithValue: null },
+};
 
 function checkoutCommandArgument(input: string) {
-  const args = tokenizeCliArgs(CHECKOUT_COMMAND.exec(input)?.[1]).values();
-  // tea's `--branch` takes no value; gt's is followed by the local branch name.
-  const flag = /^tea/i.test(input) ? /^(-b|--branch)$/ : /^(-f|-S|--(force|detach|update|ssh))$/;
+  const command = CHECKOUT_COMMAND.exec(input);
+  if (!command) return null;
+  const program = (command[1] ?? command[2])?.toLowerCase() as keyof typeof CHECKOUT_OPTIONS;
+  const options = CHECKOUT_OPTIONS[program];
+  const args = tokenizeCliArgs(command[3]).values();
   let reference: string | null = null;
   for (const arg of args) {
-    if (flag.test(arg) || /^--(?:branch|branch-name|identity-file|ssh)=/.test(arg)) continue;
-    // An option whose value is missing falls through and is refused.
-    const takesValue = /^(-b|--branch|--branch-name|-I|--identity-file)$/.test(arg);
-    if (takesValue && /^[^-]/.test(args.next().value ?? "")) continue;
+    if (options.skip.test(arg)) continue;
+    if (options.skipWithValue?.test(arg)) {
+      const value = args.next().value;
+      if (!value || value.startsWith("-")) return null;
+      continue;
+    }
     // Never drop a repository override and resolve its number against the current project.
     if (arg.startsWith("-") || reference !== null) return null;
     reference = arg;
