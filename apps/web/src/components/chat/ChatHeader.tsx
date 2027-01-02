@@ -8,14 +8,18 @@ import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ChevronDownIcon } from "lucide-react";
+import * as Atom from "effect/reactivity/Atom";
+import { ChevronDownIcon, ShipWheelIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -31,7 +35,8 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
-import { useProjects } from "../../state/entities";
+import { useProjects, useQuietThreadShellSelector } from "../../state/entities";
+import { captainShowsRoleAtom } from "../../state/captainRole";
 import { useProjectIconFallbacks } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
@@ -53,6 +58,10 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+const SHOWS_PROJECT_ATOM = Atom.make(false);
+
+const selectIsCaptain = (shell: EnvironmentThreadShell | null) => shell?.captain != null;
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -117,6 +126,10 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+  const isCaptain = useQuietThreadShellSelector(activeThreadRef, selectIsCaptain);
+  const showsCaptainRole = useAtomValue(
+    isCaptain ? captainShowsRoleAtom(activeThreadRef) : SHOWS_PROJECT_ATOM,
+  );
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
@@ -188,6 +201,7 @@ export const ChatHeader = memo(function ChatHeader({
   }, [
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures
     activeProjectName,
+    showsCaptainRole,
     activeThreadTitle,
     originTitle,
     interfaceFont,
@@ -243,6 +257,11 @@ export const ChatHeader = memo(function ChatHeader({
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
     onFind: onFindInThread,
+    // The header's project label starts a thread; without the label, the menu does.
+    newThreadInProject:
+      showsCaptainRole && onNewThreadInProject !== undefined && activeProjectName !== undefined
+        ? { project: activeProjectName, open: onNewThreadInProject }
+        : undefined,
     canShareWithGuest,
     shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command),
   });
@@ -330,7 +349,16 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt`Thread breadcrumb`}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject ? (
+        {showsCaptainRole ? (
+          <WorkspaceBreadcrumbItem className="shrink-0">
+            <SharedTooltipTrigger
+              render={<span role="img" aria-label={gt`Captain`} className="inline-flex" />}
+              label={gt`Captain`}
+            >
+              <ShipWheelIcon aria-hidden className="size-4 text-icon-muted" />
+            </SharedTooltipTrigger>
+          </WorkspaceBreadcrumbItem>
+        ) : activeProject ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               {onNewThreadInProject === undefined ? (

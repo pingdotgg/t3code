@@ -161,6 +161,7 @@ import {
 } from "../../state/threadOutbox.ts";
 import {
   captainRequestThreadsAtom,
+  captainShowsRoleAtom,
   composerSettingsAtom,
   environmentProjects,
   environmentThreadDetails,
@@ -435,6 +436,7 @@ const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left === right ||
   (left.length === right.length && left.every((id, index) => id === right[index]));
 
+const SHOWS_PROJECT_ATOM = Atom.make(false);
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
 const NO_APPROVALS: ReadonlyArray<never> = [];
@@ -746,8 +748,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     [m, project, projectGroupingMode],
   );
   // The route's subtitle stands in until the project reaches this client.
-  const projectTitle =
+  const homeProjectTitle =
     useAtomValue(environmentProjects.projectsAtom, selectProjectTitle) ?? params.subtitle;
+  // A captain at work across projects names its role instead, as its row does.
+  const showsCaptainRole = useAtomValue(
+    shell?.captain ? captainShowsRoleAtom(threadRef) : SHOWS_PROJECT_ATOM,
+  );
+  const projectTitle = showsCaptainRole ? m(msg("Captain")) : homeProjectTitle;
 
   // The tracker follows focus and the app state itself, so returning is not a new open, and a
   // result that lands while the thread is on screen is read.

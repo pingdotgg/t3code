@@ -132,6 +132,7 @@ import {
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
+import { captainShowsRoleAtom } from "../../state/captainRole";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -707,6 +708,8 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   );
 }
 
+const SHOWS_PROJECT_ATOM = Atom.make(false);
+
 function ThreadRouteHeader(
   props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
     readonly project: EnvironmentProject | null;
@@ -714,17 +717,31 @@ function ThreadRouteHeader(
     readonly statusAccent: boolean;
     readonly environmentLabel: string | null;
     readonly originLabel: string | null;
+    /** Set while the thread is a captain. */
+    readonly captainRef: ReturnType<typeof scopeThreadRef> | null;
   },
 ) {
   const m = useMessages();
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, statusAccent, environmentLabel, originLabel, ...headerProps } =
-    props;
-  const projectTitle = project
-    ? (scratchProjectDefaultLabel(project, m) ??
-      resolveProjectDisplayTitle(project, projects, projectGroupingSettings))
-    : null;
+  const {
+    project,
+    statusLabel,
+    statusAccent,
+    environmentLabel,
+    originLabel,
+    captainRef,
+    ...headerProps
+  } = props;
+  const showsCaptainRole = useAtomValue(
+    captainRef === null ? SHOWS_PROJECT_ATOM : captainShowsRoleAtom(captainRef),
+  );
+  const projectTitle = showsCaptainRole
+    ? m(msg("Captain"))
+    : project
+      ? (scratchProjectDefaultLabel(project, m) ??
+        resolveProjectDisplayTitle(project, projects, projectGroupingSettings))
+      : null;
   const subtitle =
     statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
   return (
@@ -1675,6 +1692,11 @@ function ThreadRouteContent(
               statusAccent={syncingMessages}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
+              captainRef={
+                selectedThread.captain
+                  ? scopeThreadRef(selectedThread.environmentId, selectedThread.id)
+                  : null
+              }
               gitControls={threadGitControlProps}
               activityMenu={activityMenu}
               hasThreadCwd={selectedThreadCwd !== null}
