@@ -495,15 +495,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           model: "my-custom-model",
           options: [{ id: "reasoningEffort", value: "low" }],
         };
+        const serverDefault = { instanceId: fallbackInstanceId, model: "server-custom-model" };
+        const otherProjectId = ProjectId.make("project-other-provider");
+        const otherInstanceId = ProviderInstanceId.make("cursor");
         const providerInstances = {
           [ProviderInstanceId.make("claudeAgent")]: {
             driver: ProviderDriverKind.make("claudeAgent"),
             enabled: false,
           },
+          [otherInstanceId]: { driver: ProviderDriverKind.make("cursor"), enabled: true },
           [fallbackInstanceId]: {
             driver: ProviderDriverKind.make("codex"),
             enabled: true,
-            config: { customModels: [projectDefault.model] },
+            config: { customModels: [projectDefault.model, serverDefault.model] },
           },
           [writerId]: {
             driver: ProviderDriverKind.make("claudeAgent"),
@@ -515,7 +519,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         yield* serverSettings.updateSettings({
           providerInstances,
           textGenerationModelSelection: selection,
-          projectSettingsOverrides: { [projectId]: { defaultModelSelection: projectDefault } },
+          defaultModelSelection: serverDefault,
+          projectSettingsOverrides: {
+            [projectId]: { defaultModelSelection: projectDefault },
+            [otherProjectId]: {
+              defaultModelSelection: { instanceId: otherInstanceId, model: "composer-2.5" },
+            },
+          },
         });
         const changes = yield* serverSettings.subscribeChanges;
 
@@ -525,22 +535,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             [writerId]: { ...providerInstances[writerId]!, enabled: false },
           },
         });
-        const fallbackSelection = {
-          instanceId: fallbackInstanceId,
-          model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
-        };
-        assert.deepEqual(next.textGenerationModelSelection, fallbackSelection);
+        assert.deepEqual(next.textGenerationModelSelection, serverDefault);
         assert.deepEqual(
           (yield* serverSettings.getSettings).textGenerationModelSelection,
-          fallbackSelection,
+          serverDefault,
         );
         // The project's custom default still decides the model on the fallback instance.
         assert.deepEqual(
           resolveProjectSettings(next, projectId).settings.textGenerationModelSelection,
           projectDefault,
         );
+        // A project default on another provider leaves the server's custom default in place.
+        assert.deepEqual(
+          resolveProjectSettings(next, otherProjectId).settings.textGenerationModelSelection,
+          serverDefault,
+        );
         const change = Option.getOrUndefined(yield* Stream.runHead(changes));
-        assert.deepEqual(change?.textGenerationModelSelection, fallbackSelection);
+        assert.deepEqual(change?.textGenerationModelSelection, serverDefault);
 
         const persisted = yield* fileSystem
           .readFileString(serverConfig.settingsPath)

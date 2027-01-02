@@ -236,7 +236,7 @@ function resolveProjectOverrides(
         enabled
           ? instanceId === textGeneration.instanceId
           : resolveProjectProviderInstanceEnabled(settings, projectId, instanceId),
-      { defaultModelSelection: effective.defaultModelSelection as ModelSelection | null },
+      [effective.defaultModelSelection as ModelSelection | null, settings.defaultModelSelection],
     );
     if (fallback !== null) effective.textGenerationModelSelection = fallback;
   }

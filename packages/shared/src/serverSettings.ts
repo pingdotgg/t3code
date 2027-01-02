@@ -74,21 +74,24 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
 export function fallbackTextGenerationModelSelection(
   providerInstances: ServerSettings["providerInstances"],
   isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind, model: string) => boolean,
-  options?: { readonly defaultModelSelection?: ModelSelection | null },
+  /** Thread defaults in order of preference, such as the project's before the server's. */
+  threadDefaults: ReadonlyArray<ModelSelection | null> = [],
 ): ModelSelection | null {
-  const threadDefault = options?.defaultModelSelection;
-  // The thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
+  // A thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
   const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
     const instance = providerInstances[instanceId];
     if (instance && instance.driver !== driver) return [];
     const config = instance?.config as { customModels?: unknown } | undefined;
     const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
-    return threadDefault?.instanceId === instanceId &&
+    const customDefaults = threadDefaults.flatMap((threadDefault) =>
+      threadDefault?.instanceId === instanceId &&
       readCustomModelEntries(config?.customModels).some(
         (entry) => entry.slug === threadDefault.model,
       )
-      ? [threadDefault, driverDefault]
-      : [driverDefault];
+        ? [threadDefault]
+        : [],
+    );
+    return [...customDefaults, driverDefault];
   };
   const candidates = [
     ...TEXT_GENERATION_FALLBACK_DRIVERS.map(

@@ -56,7 +56,7 @@ describe("fallbackTextGenerationModelSelection", () => {
         providerInstances,
         (instanceId, _driver, model) =>
           instanceId === "opencode" && !model.startsWith("opencode-go/"),
-        { defaultModelSelection: threadDefault },
+        [threadDefault],
       ),
     ).toEqual({ instanceId: "opencode", model: "opencode/big-pickle" });
   });
