@@ -306,9 +306,11 @@ const makeHarness = (options: HarnessOptions = {}) => {
         ...real,
         listRefs: options.realRefs ? real.listRefs : listRefs,
         listLocalBranchNames,
-        repositoryRoot: (cwd) => Effect.succeed(cwd),
-        currentBranch: () =>
-          Effect.succeed(options.currentBranch === undefined ? "dev" : options.currentBranch),
+        repositoryRoot: options.realRefs ? real.repositoryRoot : (cwd) => Effect.succeed(cwd),
+        currentBranch: options.realRefs
+          ? real.currentBranch
+          : () =>
+              Effect.succeed(options.currentBranch === undefined ? "dev" : options.currentBranch),
         prepareWorktreeCheckout: () => Effect.succeed(Effect.succeed(null)),
         fetchWorktreeBaseCommit,
         createWorktree,
@@ -601,6 +603,54 @@ describe("t3_worktree_handoff", () => {
 });
 
 describe("t3_worktree_status", () => {
+  it.live(
+    "reports no branch for a detached HEAD, and the saved one once the worktree is gone",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const repo = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-detached-" });
+        const worktreePath = `${repo}/worktree`;
+        const run = (...args: ReadonlyArray<string>) =>
+          git.execute({ operation: "detached-test", cwd: repo, args });
+        yield* run("init", "-b", "main");
+        yield* run(
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.test",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "base",
+        );
+        yield* run("switch", "--detach");
+        yield* run("worktree", "add", "--detach", worktreePath);
+
+        const harness = makeHarness({
+          realRefs: true,
+          thread: { branch: "feature/start", worktreePath },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* WorktreeMcpService.WorktreeMcpService;
+          expect((yield* service.status(harness.scope)).branch).toBeNull();
+
+          // Git now answers for the detached repository around the leftover folder.
+          yield* run("worktree", "remove", worktreePath);
+          yield* fs.makeDirectory(`${worktreePath}/node_modules`, { recursive: true });
+          expect((yield* service.status(harness.scope)).branch).toBe("feature/start");
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(
+        Effect.provide(
+          GitVcsDriver.layer.pipe(
+            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "mcp-detached-" })),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+        Effect.scoped,
+      ),
+  );
+
   // regression: #51676 status returned the recorded branch after the agent switched it in the shell
   it.effect("reports the branch Git has checked out in the thread's worktree", () => {
     const harness = makeHarness({
