@@ -31,6 +31,7 @@ const testState = vi.hoisted(() => {
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
   let openDraftGroup: { readonly id: string; readonly name: string } | undefined;
   let draftHasExplicitModelPick = false;
+  let threadShells: ReadonlyArray<Record<string, unknown>> = [];
   const router = {
     state: {
       location: { href: "/" },
@@ -63,6 +64,7 @@ const testState = vi.hoisted(() => {
     applyStickyState: vi.fn(),
     setDraftThreadContext: vi.fn(),
     setLogicalProjectDraftThreadId: vi.fn(),
+    setRuntimeMode: vi.fn(),
     setModelSelection: vi.fn(),
     setPrompt: vi.fn(),
   };
@@ -102,6 +104,12 @@ const testState = vi.hoisted(() => {
     pickModelInDraft() {
       draftHasExplicitModelPick = true;
     },
+    get threadShells() {
+      return threadShells;
+    },
+    useThreadInProject(shell: Record<string, unknown>) {
+      threadShells = [shell];
+    },
     get openDraftRoute() {
       return openDraftRoute;
     },
@@ -123,6 +131,7 @@ const testState = vi.hoisted(() => {
       openDraftRoute = null;
       openDraftGroup = undefined;
       draftHasExplicitModelPick = false;
+      threadShells = [];
       draftSession = {
         environmentId: "environment-ssh",
         projectId: "project-remote",
@@ -207,7 +216,11 @@ vi.mock("@t3tools/shared/projectSettings", () => ({
             defaultThreadEnvMode:
               settings.defaultThreadEnvMode ?? projectFile?.defaultThreadEnvMode ?? "local",
           },
-    sources: { defaultModelSelection: "environment", defaultThreadEnvMode: "environment" },
+    sources: {
+      defaultModelSelection: "environment",
+      defaultThreadEnvMode: "environment",
+      defaultRuntimeMode: "environment",
+    },
     overrides: {},
   }),
   resolveNewThreadEnvMode: (input: {
@@ -266,7 +279,7 @@ vi.mock("../state/entities", () => {
   return {
     readProjects: () => [project],
     readThreadShell: () => null,
-    readThreadShells: () => [],
+    readThreadShells: () => testState.threadShells,
     useProjects: () => [],
     useThread: () => null,
   };
@@ -294,6 +307,10 @@ import {
   cancelPreparingComposerImages,
 } from "../components/chat/preparingComposerImages";
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
+import {
+  lastUsedRuntimeModeInProject,
+  resolveInheritedRuntimeMode,
+} from "@t3tools/client-runtime/state/newThreadRuntimeMode";
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 
 describe.each([
@@ -374,6 +391,39 @@ describe("useNewThreadHandler", () => {
     expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledExactlyOnceWith(
       opened?.draftId,
       { envMode: "worktree", startFromOrigin: false },
+    );
+  });
+
+  it("starts with the permission mode last used in the project", async () => {
+    testState.reset(null);
+    testState.useThreadInProject({
+      id: "thread-used",
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+      runtimeMode: "auto",
+      interactionMode: "default",
+      modelSelection: { instanceId: "codex", model: "project-model" },
+      createdBy: "user",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:01:00.000Z",
+      latestUserMessageAt: "2026-01-01T00:01:00.000Z",
+      latestRun: { status: "completed" },
+      itemCount: 2,
+      lineage: { parentThreadId: null },
+      archivedAt: null,
+      deletedAt: null,
+    });
+
+    const opened = await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      expect.anything(),
+      opened?.draftId,
+      expect.objectContaining({ runtimeMode: "auto" }),
     );
   });
 
@@ -483,5 +533,113 @@ describe("default project selection", () => {
         "last-used:project",
       ),
     ).toEqual({ environmentId: "first", projectId: "project" });
+  });
+});
+
+describe("new thread runtime mode", () => {
+  const project = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+  const started = (overrides: Record<string, unknown>) => ({
+    environmentId: "environment-ssh",
+    projectId: "project-remote",
+    runtimeMode: "auto",
+    lineage: { parentThreadId: null },
+    delegatedFrom: null,
+    latestUserMessageAt: "2027-01-02T10:00:00.000Z",
+    ...overrides,
+  });
+
+  it("keeps a mode picked in the unsent draft, including Full access after Auto", () => {
+    expect(
+      resolveInheritedRuntimeMode({
+        picked: "full-access",
+        projectDefaultSet: false,
+        projectDefault: "full-access",
+        lastUsed: "auto",
+      }),
+    ).toBe("full-access");
+  });
+
+  it("starts in the mode last used in the project when no default is set", () => {
+    expect(
+      resolveInheritedRuntimeMode({
+        picked: null,
+        projectDefaultSet: false,
+        projectDefault: "full-access",
+        lastUsed: "auto",
+      }),
+    ).toBe("auto");
+  });
+
+  it("lets a default the user set beat the mode last used", () => {
+    expect(
+      resolveInheritedRuntimeMode({
+        picked: null,
+        projectDefaultSet: true,
+        projectDefault: "full-access",
+        lastUsed: "auto",
+      }),
+    ).toBe("full-access");
+  });
+
+  it("falls back to the policy-clamped default when the ceiling refuses the mode last used", () => {
+    const managedPolicy = {
+      organization: "Corp",
+      lockedSettings: [],
+      limits: { maxRuntimeMode: "auto" as const },
+    };
+    expect(
+      resolveInheritedRuntimeMode({
+        picked: null,
+        projectDefaultSet: false,
+        projectDefault: "auto",
+        lastUsed: "full-access",
+        managedPolicy,
+      }),
+    ).toBe("auto");
+  });
+
+  it("falls back to the general default with no mode last used", () => {
+    expect(
+      resolveInheritedRuntimeMode({
+        picked: null,
+        projectDefaultSet: false,
+        projectDefault: "full-access",
+        lastUsed: null,
+      }),
+    ).toBe("full-access");
+  });
+
+  it("takes the last used mode of the latest thread the user wrote in", () => {
+    const shells = [
+      started({
+        runtimeMode: "approval-required",
+        latestUserMessageAt: "2027-01-01T10:00:00.000Z",
+      }),
+      started({ runtimeMode: "auto", latestUserMessageAt: "2027-01-02T10:00:00.000Z" }),
+    ];
+    expect(lastUsedRuntimeModeInProject(project, shells as never)).toBe("auto");
+  });
+
+  it("counts a user fork as last used, since it is not a subagent", () => {
+    const shells = [
+      started({
+        runtimeMode: "auto",
+        lineage: { parentThreadId: "thread-parent", relationshipToParent: "fork" },
+      }),
+    ];
+    expect(lastUsedRuntimeModeInProject(project, shells as never)).toBe("auto");
+  });
+
+  it("ignores subagent threads, threads the user never wrote in and other projects", () => {
+    const shells = [
+      started({
+        runtimeMode: "approval-required",
+        lineage: { parentThreadId: "thread-parent", relationshipToParent: "subagent" },
+      }),
+      started({ runtimeMode: "approval-required", delegatedFrom: { threadId: "thread-parent" } }),
+      started({ runtimeMode: "approval-required", latestUserMessageAt: null }),
+      started({ runtimeMode: "approval-required", projectId: "project-other" }),
+    ];
+    expect(lastUsedRuntimeModeInProject(project, shells as never)).toBeNull();
   });
 });

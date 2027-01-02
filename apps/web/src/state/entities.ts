@@ -21,9 +21,13 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import {
   arrayElementsEqual,
+  parseProjectKey,
   parseThreadKey,
+  projectKey,
   threadKey,
 } from "@t3tools/client-runtime/state/entities";
+import { lastUsedRuntimeModeInProject } from "@t3tools/client-runtime/state/newThreadRuntimeMode";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadIssueLink } from "@t3tools/contracts/issue";
@@ -172,6 +176,29 @@ export function useAnyEnvironmentHiding(): boolean {
 /** Keys of threads the tag filter hides from display, by `threadKey`. */
 export function useHiddenThreadKeys(): ReadonlySet<string> {
   return useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+}
+
+const EMPTY_LAST_USED_RUNTIME_MODE_ATOM = Atom.make<RuntimeMode | null>(null).pipe(
+  Atom.withLabel("last-used-runtime-mode:empty"),
+);
+
+const lastUsedRuntimeModeAtom = Atom.family((key: string) =>
+  Atom.make((get) =>
+    lastUsedRuntimeModeInProject(
+      parseProjectKey(key),
+      get(environmentThreadShells.threadShellsAtom),
+    ),
+  ).pipe(Atom.withLabel("last-used-runtime-mode")),
+);
+
+/**
+ * The runtime mode last used in a project, for a draft to start in. Changes only when that value
+ * changes, so a caller does not re-render on every other thread's update. Null reads nothing.
+ */
+export function useLastUsedRuntimeMode(project: ScopedProjectRef | null): RuntimeMode | null {
+  return useAtomValue(
+    project ? lastUsedRuntimeModeAtom(projectKey(project)) : EMPTY_LAST_USED_RUNTIME_MODE_ATOM,
+  );
 }
 
 /** Thread shells minus those the tag filter hides, for lists that show threads to the user. */

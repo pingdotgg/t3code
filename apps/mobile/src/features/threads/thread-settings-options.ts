@@ -2,6 +2,7 @@ import {
   managedRuntimeModeDenial,
   providerRuntimeModeLimitMessage,
 } from "@t3tools/client-runtime/contract-labels";
+import { resolveInheritedRuntimeMode } from "@t3tools/client-runtime/state/newThreadRuntimeMode";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ProviderRuntimeModeLimit } from "@t3tools/contracts/server";
@@ -84,17 +85,24 @@ export function withProviderRuntimeModeLimits(
 }
 
 /**
- * A new thread's mode: the draft's choice unless the managed ceiling refuses it, then the
- * default, which the server already reads back at or below the ceiling.
+ * A new thread's mode: the draft's pick, the project default when set, else the mode last used in
+ * the project (see `resolveInheritedRuntimeMode`). A mode the managed ceiling refuses falls back to
+ * the default, which the server already reads back at or below the ceiling.
  */
 export function resolveNewThreadRuntimeMode(
   draftMode: RuntimeMode | undefined,
   defaultMode: RuntimeMode,
   policy: ManagedPolicySummary | undefined,
+  inherited: { readonly projectDefaultSet: boolean; readonly lastUsed: RuntimeMode | null },
 ): RuntimeMode {
-  return draftMode !== undefined && managedRuntimeModeDenial(policy, draftMode) === undefined
-    ? draftMode
-    : defaultMode;
+  const mode = resolveInheritedRuntimeMode({
+    picked: draftMode ?? null,
+    projectDefaultSet: inherited.projectDefaultSet,
+    projectDefault: defaultMode,
+    lastUsed: inherited.lastUsed,
+    managedPolicy: policy,
+  });
+  return managedRuntimeModeDenial(policy, mode) === undefined ? mode : defaultMode;
 }
 
 export function compatibleRuntimeModeForChoices(

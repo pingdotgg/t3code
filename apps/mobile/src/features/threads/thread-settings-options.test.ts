@@ -45,12 +45,36 @@ describe("managed runtime mode limits", () => {
 
   it("drops a new thread's draft mode above the ceiling for the default", () => {
     const capped = policy("Corp", "auto");
-    expect(resolveNewThreadRuntimeMode("full-access", "auto", capped)).toBe("auto");
-    expect(resolveNewThreadRuntimeMode("approval-required", "auto", capped)).toBe(
+    const unset = { projectDefaultSet: false, lastUsed: null };
+    expect(resolveNewThreadRuntimeMode("full-access", "auto", capped, unset)).toBe("auto");
+    expect(resolveNewThreadRuntimeMode("approval-required", "auto", capped, unset)).toBe(
       "approval-required",
     );
-    expect(resolveNewThreadRuntimeMode(undefined, "auto", capped)).toBe("auto");
-    expect(resolveNewThreadRuntimeMode("full-access", "auto", undefined)).toBe("full-access");
+    expect(resolveNewThreadRuntimeMode(undefined, "auto", capped, unset)).toBe("auto");
+    expect(resolveNewThreadRuntimeMode("full-access", "auto", undefined, unset)).toBe(
+      "full-access",
+    );
+  });
+
+  it("starts in the mode last used in the project when no project default is set", () => {
+    const unset = { projectDefaultSet: false, lastUsed: "auto" as const };
+    expect(resolveNewThreadRuntimeMode(undefined, "full-access", undefined, unset)).toBe("auto");
+    expect(resolveNewThreadRuntimeMode("full-access", "full-access", undefined, unset)).toBe(
+      "full-access",
+    );
+  });
+
+  it("lets a set project default beat the mode last used", () => {
+    const set = { projectDefaultSet: true, lastUsed: "auto" as const };
+    expect(resolveNewThreadRuntimeMode(undefined, "full-access", undefined, set)).toBe(
+      "full-access",
+    );
+  });
+
+  it("falls back to the default when the managed ceiling refuses the last used mode", () => {
+    const capped = policy("Corp", "auto");
+    const last = { projectDefaultSet: false, lastUsed: "full-access" as const };
+    expect(resolveNewThreadRuntimeMode(undefined, "auto", capped, last)).toBe("auto");
   });
 });
 

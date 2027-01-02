@@ -51,6 +51,11 @@ import {
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import {
+  lastUsedRuntimeModeInProject,
+  projectRuntimeModeIsSet,
+  resolveInheritedRuntimeMode,
+} from "@t3tools/client-runtime/state/newThreadRuntimeMode";
 import { readNewChatSeed } from "./newThreadProject.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -447,7 +452,25 @@ export function defaultNewThreadRuntimeMode(
   config: ServerConfig | null,
   project: EnvironmentProject | null,
 ): RuntimeMode {
-  return projectSettingsOf(config, project).defaultRuntimeMode;
+  const resolved = resolveProjectSettings(
+    config?.settings ?? DEFAULT_SERVER_SETTINGS,
+    project?.id ?? null,
+    project,
+  );
+  const lastUsed =
+    project === null
+      ? null
+      : lastUsedRuntimeModeInProject(
+          { environmentId: project.environmentId, projectId: project.id },
+          appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+        );
+  return resolveInheritedRuntimeMode({
+    picked: null,
+    projectDefaultSet: projectRuntimeModeIsSet(resolved.sources.defaultRuntimeMode),
+    projectDefault: resolved.settings.defaultRuntimeMode,
+    lastUsed,
+    managedPolicy: config?.managedPolicy,
+  });
 }
 
 /** Where a project's new thread runs unless the draft picks: its first may stay in a new folder. */

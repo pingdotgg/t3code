@@ -2,6 +2,7 @@ import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../sta
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { projectRuntimeModeIsSet } from "@t3tools/client-runtime/state/newThreadRuntimeMode";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
@@ -26,7 +27,7 @@ import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triag
 import * as Arr from "effect/Array";
 import * as Function from "effect/Function";
 
-import { useProjects, useServerConfigs } from "../../state/entities";
+import { useLastUsedRuntimeMode, useProjects, useServerConfigs } from "../../state/entities";
 import type { TurnCommandMetadata } from "../../lib/commandMetadata";
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
@@ -395,6 +396,14 @@ export function NewTaskFlowProvider(
     refresh: refreshWorktreeRepositoryChoices,
   } = useWorktreeRepositoryChoices(props.active === false ? null : selectedProject);
   const projectSettings = projectDefaults.projectSettings;
+  const inheritedRuntimeMode = {
+    projectDefaultSet: projectRuntimeModeIsSet(projectSettings.sources.defaultRuntimeMode),
+    lastUsed: useLastUsedRuntimeMode(
+      selectedProject
+        ? { environmentId: selectedProject.environmentId, projectId: selectedProject.id }
+        : null,
+    ),
+  };
   const canChooseWorkspace = !isScratchDraft;
   const defaultWorkspaceMode: WorkspaceMode = projectDefaults.defaultWorkspaceMode;
   const branchState = usePaginatedBranches({
@@ -449,6 +458,7 @@ export function NewTaskFlowProvider(
     selectedProjectDraft.runtimeMode,
     defaultRuntimeMode,
     managedPolicy,
+    inheritedRuntimeMode,
   );
 
   // Antigravity keeps unavailable selections so sign-out or a catalog change
@@ -857,6 +867,7 @@ export function NewTaskFlowProvider(
         draft.runtimeMode,
         defaultRuntimeMode,
         managedPolicy,
+        inheritedRuntimeMode,
       ),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       creation: {
