@@ -199,9 +199,12 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
   });
 
   const parent = path[path.length - 1] ?? null;
-  const levelActions = (parent?.subactions ?? props.actions).filter(
-    (action) => !(action.attributes?.hidden ?? false),
-  );
+  const levelActions =
+    anchor === null
+      ? []
+      : (parent?.subactions ?? props.actions).filter(
+          (action) => !(action.attributes?.hidden ?? false),
+        );
 
   const local =
     anchor === null || overlay === null

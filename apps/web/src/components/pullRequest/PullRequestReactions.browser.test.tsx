@@ -1,7 +1,7 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestReaction } from "@t3tools/contracts/pullRequest";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 
@@ -43,4 +43,47 @@ it("shows a reaction removed on the host after its toggle synced", async () => {
   await expect
     .element(screen.getByRole("button", { name: "thumbs up, 1", exact: true }))
     .toHaveAttribute("aria-pressed", "false");
+});
+
+it("opens the picker on the first press and reacts to its own comment", async () => {
+  state.send.mockReset();
+  state.send.mockResolvedValue({ _tag: "Success", value: undefined });
+  await using screen = await render(
+    ["first", "second"].map((subjectId) => (
+      <section key={subjectId} aria-label={subjectId}>
+        <PullRequestReactionBar
+          environmentId={EnvironmentId.make("test")}
+          reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
+          reactions={[{ content: "heart", count: 1, viewerHasReacted: true, actors: ["me"] }]}
+          canReact={true}
+          subjectId={subjectId}
+          onRefresh={() => {}}
+        />
+      </section>
+    )),
+  );
+  const addReaction = (comment: string) =>
+    screen
+      .getByRole("region", { name: comment, exact: true })
+      .getByRole("button", { name: "Add a reaction", exact: true });
+
+  const button = addReaction("second").element();
+  expect(button.dataset.slot, "an idle comment mounts no popover").not.toBe("popover-trigger");
+  await userEvent.click(button);
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  // A replaced button would flash out of its hover colors under the pointer.
+  expect(addReaction("second").element()).toBe(button);
+  await userEvent.click(page.getByRole("button", { name: "rocket", exact: true }));
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(state.send).toHaveBeenCalledExactlyOnceWith({
+    environmentId: "test",
+    input: {
+      projectId: "project",
+      repository: "owner/repo",
+      number: 1,
+      subjectId: "second",
+      content: "rocket",
+      reacted: true,
+    },
+  });
 });

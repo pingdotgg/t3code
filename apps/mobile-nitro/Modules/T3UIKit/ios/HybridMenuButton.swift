@@ -26,6 +26,10 @@ final class HybridMenuButton: HybridMenuButtonSpec {
     didSet { view.isEnabled = !disabled }
   }
 
+  func setItemProvider(provider: (any Callback<(), [NavigationFilter]>)?) throws {
+    view.itemProvider = provider
+  }
+
   func setOnSelect(listener: (any Callback<(String), Void>)?) throws {
     view.onSelect = listener
   }
@@ -37,6 +41,7 @@ final class HybridMenuButton: HybridMenuButtonSpec {
 
 final class MenuButtonView: UIButton {
   var items: [NavigationFilter] = []
+  var itemProvider: (any Callback<(), [NavigationFilter]>)?
   var onSelect: (any Callback<(String), Void>)?
   var onPress: (any Callback<(), Void>)?
 
@@ -65,6 +70,7 @@ final class MenuButtonView: UIButton {
   }
 
   private func makeMenuSections() -> [UIMenuElement] {
+    let items = (try? itemProvider?.callSync(())) ?? self.items
     var groups: [String] = []
     for item in items where !groups.contains(item.group) { groups.append(item.group) }
     return groups.map { group in

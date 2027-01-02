@@ -15,6 +15,7 @@ import type {
   PullRequestReactionContent,
 } from "@t3tools/contracts/pullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { MenuAction } from "@react-native-menu/menu";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -30,6 +31,31 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 
 const PILL = "min-h-8 flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-70";
+
+const reactionMenus = new Map<string, MenuAction[]>();
+
+/** iOS needs a menu's choices before the tap, so comments with the same checkmarks share one list. */
+function reactionMenu(
+  locale: string,
+  messages: ReturnType<typeof useMessages>,
+  shown: ReadonlyArray<PullRequestReaction>,
+): MenuAction[] {
+  const reacted = shown
+    .filter((reaction) => reaction.viewerHasReacted)
+    .map((reaction) => reaction.content)
+    .sort();
+  const key = [locale, ...reacted].join();
+  let menu = reactionMenus.get(key);
+  if (!menu) {
+    menu = PULL_REQUEST_REACTION_ORDER.map((content) => ({
+      id: content,
+      title: `${pullRequestReactionEmoji(content)}  ${pullRequestReactionName(content, messages)}`,
+      state: reacted.includes(content) ? "on" : "off",
+    }));
+    reactionMenus.set(key, menu);
+  }
+  return menu;
+}
 
 /** Reaction pills for any subject; `onReact` resolves false when the host refused the change. */
 export function ReactionPills(props: {
@@ -77,15 +103,7 @@ export function ReactionPills(props: {
       {props.canReact ? (
         <Menu
           accessibilityLabel={gt`Add a reaction`}
-          actions={PULL_REQUEST_REACTION_ORDER.map((content) => ({
-            id: content,
-            title: `${pullRequestReactionEmoji(content)}  ${pullRequestReactionName(content, messages)}`,
-            state: shown.some(
-              (reaction) => reaction.content === content && reaction.viewerHasReacted,
-            )
-              ? ("on" as const)
-              : ("off" as const),
-          }))}
+          actions={reactionMenu(locale, messages, shown)}
           onPressAction={({ nativeEvent }) => {
             const content = PULL_REQUEST_REACTION_ORDER.find((id) => id === nativeEvent.event);
             if (!content) return;
