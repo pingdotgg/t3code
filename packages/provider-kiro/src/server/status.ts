@@ -159,17 +159,20 @@ export function kiroAuthFromWhoami(
 const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 const CLAUDE_4_6_EFFORT_LEVELS = ["low", "medium", "high", "max"];
 const GPT_5_6_EFFORT_LEVELS = ["none", ...CLAUDE_EFFORT_LEVELS];
+const GROK_4_7_EFFORT_LEVELS = ["low", "medium", "high", "xhigh"];
 const KIMI_K3_EFFORT_LEVELS = ["low", "high", "max"];
 
 /**
- * Reasoning levels per Kiro model id and its default level, copied from what
- * Kiro 2.32.0 advertises, since `--list-models` names none. Unlisted models take
- * no effort; the adapter sends only a level the live session offers.
+ * Kiro's `--list-models` omits effort. These levels and defaults come from
+ * `_meta.kiro` on the ACP session's model choices. The adapter sends only
+ * levels the live session offers.
  */
 const KIRO_MODEL_EFFORT: Readonly<
   Record<string, { readonly levels: ReadonlyArray<string>; readonly defaultLevel: string }>
 > = {
+  "claude-fable-5.2": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
   "claude-fable-5.1": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
+  "claude-haiku-5.5": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "medium" },
   "claude-opus-5.5": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "medium" },
   "claude-opus-5": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
   "claude-opus-4.8": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
@@ -181,6 +184,7 @@ const KIRO_MODEL_EFFORT: Readonly<
   "gpt-5.6-sol": { levels: GPT_5_6_EFFORT_LEVELS, defaultLevel: "high" },
   "gpt-5.6-terra": { levels: GPT_5_6_EFFORT_LEVELS, defaultLevel: "high" },
   "gpt-5.6-luna": { levels: GPT_5_6_EFFORT_LEVELS, defaultLevel: "high" },
+  "grok-4.7": { levels: GROK_4_7_EFFORT_LEVELS, defaultLevel: "high" },
   "kimi-k3": { levels: KIMI_K3_EFFORT_LEVELS, defaultLevel: "max" },
 };
 const KIRO_EFFORT_LABELS: Readonly<Record<string, string>> = {
