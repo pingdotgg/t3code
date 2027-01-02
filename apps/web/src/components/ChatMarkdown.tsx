@@ -61,6 +61,7 @@ import { pullRequestMediaResource } from "@t3tools/client-runtime/pull-request-m
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
+  type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
@@ -154,7 +155,7 @@ import {
   resolveMarkdownFileHostPath,
 } from "../markdownFileHostPath";
 import { isElectron } from "../env";
-import { readLocalApi } from "../localApi";
+import { beginWebExternalOpen, type PendingWebExternalOpen, readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
@@ -215,6 +216,7 @@ import {
   isBrowserPreviewFile,
   openFileInPreview,
   openUrlInPreview,
+  resolvePreviewAssetUrl,
   BrowserPreviewUnavailableError,
   isBrowserSettingsReadError,
 } from "../browser/openFileInPreview";
@@ -1147,6 +1149,62 @@ function useChatMarkdownState(
       openPreview,
     });
   };
+  const openMarkdownFileInSystemBrowser = async (
+    resolvePath: () => Promise<string>,
+  ): Promise<AtomCommandResult<void, unknown>> => {
+    const preparedConnection = threadRef ? readPreparedConnection(threadRef.environmentId) : null;
+    if (!threadRef || preparedConnection === null) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new BrowserPreviewUnavailableError({
+            message: gt`Environment is not connected.`,
+          }),
+        ),
+      );
+    }
+    const api = readLocalApi();
+    if (!api) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new BrowserPreviewUnavailableError({
+            message: gt`Link opening is unavailable.`,
+          }),
+        ),
+      );
+    }
+    const isDesktop = isElectron || window.desktopBridge !== undefined;
+    let pendingWebOpen: PendingWebExternalOpen | null = null;
+    if (!isDesktop) {
+      try {
+        pendingWebOpen = beginWebExternalOpen(gt`Unable to open link.`);
+      } catch (cause) {
+        return AsyncResult.failure(Cause.fail(cause));
+      }
+    }
+    try {
+      const path = await resolvePath();
+      const assetResult = await resolvePreviewAssetUrl({
+        threadRef,
+        filePath: path,
+        workspaceRoot: cwd,
+        httpBaseUrl: preparedConnection.httpBaseUrl,
+        createAssetUrl,
+      });
+      if (assetResult._tag === "Failure") {
+        pendingWebOpen?.cancel();
+        return AsyncResult.failure(assetResult.cause);
+      }
+      if (pendingWebOpen) {
+        pendingWebOpen.navigate(assetResult.value);
+      } else {
+        await api.shell.openExternal(assetResult.value);
+      }
+      return AsyncResult.success(undefined);
+    } catch (cause) {
+      pendingWebOpen?.cancel();
+      return AsyncResult.failure(Cause.fail(cause));
+    }
+  };
   const findWorkspaceFileMatch = async (fileLinkMeta: MarkdownFileLinkMeta) => {
     const workspaceRelativePath = fileLinkMeta.workspaceLookupPath;
     if (
@@ -1407,6 +1465,14 @@ function useChatMarkdownState(
         onOpenInBrowser={
           canPreviewFiles && isBrowserPreviewFile(fileLinkMeta.filePath)
             ? () => openMarkdownFileInPreview(fileLinkMeta.filePath)
+            : undefined
+        }
+        onOpenInSystemBrowser={
+          threadRef !== undefined && isBrowserPreviewFile(fileLinkMeta.filePath)
+            ? () =>
+                openMarkdownFileInSystemBrowser(() =>
+                  resolveHostPath().then(({ absolutePath }) => absolutePath),
+                )
             : undefined
         }
       >
