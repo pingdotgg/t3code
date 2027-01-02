@@ -1,3 +1,4 @@
+import { filteredNewThreadProject } from "@t3tools/client-runtime/state/home-project-scopes";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
@@ -60,6 +61,7 @@ import {
   takeReviewComments,
   waitForReviewCommentsLoaded,
 } from "./reviewComments.ts";
+import { workspaceConnections } from "./threadList.ts";
 import {
   enqueueNewChat,
   pendingTasksAtom as queuedTasksAtom,
@@ -316,19 +318,31 @@ export async function moveUnsentNewChats(
   });
 }
 
-/** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
-export function beginNewChat(): void {
+/**
+ * Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled, or the one
+ * the thread list is filtered to when the user starts it from the app's own New chat controls.
+ */
+export function beginNewChat(options?: { readonly inFilteredProject: boolean }): void {
   const preferences = readPreferences();
   const previous = appAtomRegistry.get(newChatDraftAtom);
   const remembered = preferences.lastThreadProject;
   const seed = !preferences.useLastProjectForNewThreads
     ? null
-    : remembered !== null
-      ? {
-          environmentId: EnvironmentId.make(remembered.environmentId),
-          projectId: ProjectId.make(remembered.projectId),
-        }
-      : previous;
+    : ((options?.inFilteredProject
+        ? filteredNewThreadProject({
+            projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+            environments: appAtomRegistry.get(workspaceConnections.environmentsAtom),
+            filters: preferences.threadListFilters,
+            projectGroupingMode: preferences.projectGroupingMode,
+            lastProject: remembered,
+          })
+        : null) ??
+      (remembered !== null
+        ? {
+            environmentId: EnvironmentId.make(remembered.environmentId),
+            projectId: ProjectId.make(remembered.projectId),
+          }
+        : previous));
   appAtomRegistry.set(newChatDraftAtom, {
     ...freshDraft(),
     ...readNewChatSeed({

@@ -135,7 +135,7 @@ export function HardwareKeyboardCommandProvider() {
       }
 
       if (command === "newTask") {
-        beginNewChat();
+        beginNewChat({ inFilteredProject: true });
         openNewChatWithDraft();
         return;
       }

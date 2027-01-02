@@ -97,13 +97,9 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "./workspace/WorkspaceTabsContext";
+import { filteredNewThreadProject } from "@t3tools/client-runtime/state/home-project-scopes";
 import { HomeListOptionsProvider } from "../home/home-list-options";
-import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
-import {
-  newTaskDestination,
-  newTaskFilteredProject,
-  newTaskListEnvironmentId,
-} from "../threads/new-task-project-selection";
+import { newTaskDestination } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
 import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
@@ -650,32 +646,18 @@ function AdaptiveWorkspaceLayoutContent(
         : undefined;
     const preferences = appAtomRegistry.get(mobilePreferencesAtom);
     const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-    const listFilters = saved?.threadListFilters;
-    const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
-    const listEnvironmentId = newTaskListEnvironmentId(listFilters?.environmentId, environments);
-    const filteredScope = resolveHomeProjectFilterScope(
-      buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGroupingMode }),
-      projects,
-      { selectedProjectKey: listFilters?.projectKey ?? null, projectGroupingMode },
-    );
-    const connectedEnvironmentIds = new Set(
-      environments
-        .filter((environment) => environment.connectionState === "connected")
-        .map((environment) => environment.environmentId),
-    );
     const destination = newTaskDestination({
       projects,
       requestId: uuidv4(),
       useLastProject: saved?.useLastProjectForNewThreads,
       currentProject: environmentId && projectId ? { environmentId, projectId } : undefined,
-      filteredProject: filteredScope
-        ? newTaskFilteredProject(
-            filteredScope,
-            listEnvironmentId,
-            connectedEnvironmentIds,
-            saved?.lastThreadProject,
-          )
-        : undefined,
+      filteredProject: filteredNewThreadProject({
+        projects,
+        environments: appAtomRegistry.get(workspaceConnections.environmentsAtom),
+        filters: saved?.threadListFilters,
+        projectGroupingMode,
+        lastProject: saved?.lastThreadProject,
+      }),
       lastProject: saved?.lastThreadProject,
       onReadyMachine: readNewThreadProject,
     });

@@ -85,6 +85,13 @@ vi.mock("./threadOutbox.ts", () => ({
   startThreadOutbox: vi.fn(async () => true).mockImplementationOnce(() => outboxReady.promise),
   threadPendingMessageAtom: (key: string) => (key === "env:queued" ? queued : Atom.make(null)),
 }));
+vi.mock("./threadList.ts", () => ({
+  workspaceConnections: {
+    environmentsAtom: Atom.make([
+      { environmentId: "env", isEnabled: true, connectionState: "connected" },
+    ]),
+  },
+}));
 vi.mock("./threads.ts", () => ({
   projectHasThreadsAtom: () => projectHasThreads,
   environmentThreadShells: {
@@ -100,6 +107,10 @@ vi.mock("./threads.ts", () => ({
           ? Atom.make({ modelSelection: lastUsed })
           : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
+    projectsAtom: Atom.make([
+      { environmentId: "env", id: "worked-in", title: "A", workspaceRoot: "/a" },
+      { environmentId: "env", id: "filtered", title: "B", workspaceRoot: "/b" },
+    ]),
     projectAtom: () =>
       Atom.make({ id: "project", title: "Project", workspaceRoot: "/projects/repo", scripts: [] }),
   },
@@ -107,6 +118,7 @@ vi.mock("./threads.ts", () => ({
 
 import * as drafts from "./composerDrafts.ts";
 import {
+  beginNewChat,
   beginNewChatFromPullRequest,
   moveUnsentNewChats,
   newChatDraftAtom,
@@ -155,6 +167,28 @@ const send = (overrides: { readonly isGitRepo?: boolean; readonly threadId?: str
     tracksGitRepositories: false,
   });
 };
+
+it("starts a new chat in the thread list's filtered project unless one is named", () => {
+  const before = saved.preferences;
+  const projectId = () => appAtomRegistry.get(newChatDraftAtom)?.projectId;
+  saved.preferences = {
+    useLastProjectForNewThreads: true,
+    lastThreadProject: { environmentId: "env", projectId: "worked-in" },
+    projectGroupingMode: "separate",
+    threadListFilters: { environmentId: null, projectKey: "env:/b" },
+  };
+  beginNewChat({ inFilteredProject: true });
+  expect(projectId()).toBe("filtered");
+  selectNewChatProject(EnvironmentId.make("env"), ProjectId.make("worked-in"));
+  expect(projectId()).toBe("worked-in");
+  // A share or a link does not come from the list.
+  beginNewChat();
+  expect(projectId()).toBe("worked-in");
+  saved.preferences = { ...saved.preferences, useLastProjectForNewThreads: false };
+  beginNewChat({ inFilteredProject: true });
+  expect(projectId()).toBeNull();
+  saved.preferences = before;
+});
 
 it("reopens only the unsent draft and leaves its content on its environment when switching", async () => {
   const pending = () => appAtomRegistry.get(pendingTasksAtom(undefined));

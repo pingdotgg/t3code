@@ -281,7 +281,7 @@ function TabsScreen() {
     // Selected-state symbols per tab, in active tab order: Chats fills its bubble like apps/mobile.
     const selectedSymbols = activeTabs.map((tab) => (tab === "threads" ? "text.bubble.fill" : ""));
     installComposeTab(composeTitle, "square.and.pencil", selectedSymbols, () => {
-      beginNewChat();
+      beginNewChat({ inFilteredProject: true });
       openNewChatWithDraft();
     });
   }, [composeTitle, visibleTabsKey]);

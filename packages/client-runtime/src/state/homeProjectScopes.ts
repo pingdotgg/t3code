@@ -8,9 +8,12 @@ import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { mSource, type M } from "gt-i18n";
 
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import {
   buildProjectGroups,
+  isPickableProjectMember,
+  isRepositoryRootProject,
   memberIconFallbacks,
   pickableProjectGroups,
   projectDisplayNamesByKey,
@@ -31,6 +34,8 @@ export interface HomeProjectScope {
   readonly archived: boolean;
   readonly offline?: boolean;
 }
+
+type ProjectRef = { readonly environmentId: string; readonly projectId: string };
 
 const projectKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
   `${environmentId}:${projectId}`;
@@ -125,6 +130,69 @@ export function resolveHomeProjectFilterScope(
     sidebarProjectGroupingOverrides: {},
   });
   return pickableProjectGroups(scopes).find((scope) => scope.key === key) ?? null;
+}
+
+/** A scope's live copy: the remembered one, else a connected one, the preferred machine first. */
+export function selectOpenProjectScopeMember(
+  scope: HomeProjectScope,
+  preferredEnvironmentId: EnvironmentId | null,
+  connectedEnvironmentIds: ReadonlySet<EnvironmentId>,
+  lastProject?: ProjectRef | null,
+): EnvironmentProject | undefined {
+  const open = scope.projects.filter(isPickableProjectMember);
+  const remembered =
+    lastProject &&
+    open.find(
+      (project) =>
+        project.environmentId === lastProject.environmentId && project.id === lastProject.projectId,
+    );
+  if (remembered) return remembered;
+
+  const rank = (project: EnvironmentProject) =>
+    project.environmentId === preferredEnvironmentId ? 0 : project === scope.representative ? 1 : 2;
+  open.sort(
+    (left, right) =>
+      rank(left) - rank(right) ||
+      Number(isRepositoryRootProject(right)) - Number(isRepositoryRootProject(left)),
+  );
+  return open.find((project) => connectedEnvironmentIds.has(project.environmentId)) ?? open[0];
+}
+
+/** The live copy of the thread list's filtered project a new thread starts in, or null for no filter. */
+export function filteredNewThreadProject(input: {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly isEnabled: boolean;
+    readonly connectionState: EnvironmentConnectionPhase;
+  }>;
+  readonly filters:
+    | { readonly environmentId: EnvironmentId | null; readonly projectKey: string | null }
+    | undefined;
+  readonly projectGroupingMode: SidebarProjectGroupingMode;
+  readonly lastProject: ProjectRef | null | undefined;
+}): ScopedProjectRef | null {
+  const { projects, environments, filters, projectGroupingMode } = input;
+  if (filters?.projectKey == null) return null;
+  // As the list reads it: a removed or disabled host's filter is all environments.
+  const environmentId =
+    environments.find((env) => env.environmentId === filters.environmentId && env.isEnabled)
+      ?.environmentId ?? null;
+  const scope = resolveHomeProjectFilterScope(
+    buildHomeProjectScopes({ projects, environmentId, projectGroupingMode }),
+    projects,
+    { selectedProjectKey: filters.projectKey, projectGroupingMode },
+  );
+  const connected = environments.filter((env) => env.connectionState === "connected");
+  const project =
+    scope &&
+    selectOpenProjectScopeMember(
+      scope,
+      environmentId,
+      new Set(connected.map((env) => env.environmentId)),
+      input.lastProject,
+    );
+  return project ? { environmentId: project.environmentId, projectId: project.id } : null;
 }
 
 export function findHomeProjectScope(

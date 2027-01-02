@@ -1,10 +1,7 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
-import {
-  findSameRepositoryFolderProject,
-  isPickableProjectMember,
-  isRepositoryRootProject,
-} from "@t3tools/client-runtime/state/project-grouping";
+import { selectOpenProjectScopeMember } from "@t3tools/client-runtime/state/home-project-scopes";
+import { findSameRepositoryFolderProject } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
@@ -21,31 +18,6 @@ type DraftProjectSelectionResolution =
   | { readonly kind: "select"; readonly project: EnvironmentProject }
   | { readonly kind: "pick" }
   | { readonly kind: "dismiss" };
-
-function selectOpenProjectScopeMember(
-  scope: HomeProjectScope,
-  preferredEnvironmentId: EnvironmentId | null,
-  connectedEnvironmentIds: ReadonlySet<EnvironmentId>,
-  lastProject?: ProjectRef,
-): EnvironmentProject | undefined {
-  const open = scope.projects.filter(isPickableProjectMember);
-  const remembered =
-    lastProject &&
-    open.find(
-      (project) =>
-        project.environmentId === lastProject.environmentId && project.id === lastProject.projectId,
-    );
-  if (remembered) return remembered;
-
-  const rank = (project: EnvironmentProject) =>
-    project.environmentId === preferredEnvironmentId ? 0 : project === scope.representative ? 1 : 2;
-  open.sort(
-    (left, right) =>
-      rank(left) - rank(right) ||
-      Number(isRepositoryRootProject(right)) - Number(isRepositoryRootProject(left)),
-  );
-  return open.find((project) => connectedEnvironmentIds.has(project.environmentId)) ?? open[0];
-}
 
 /**
  * Picker scopes have an open copy; prefer a connected one, then the selected environment, with a
@@ -220,47 +192,17 @@ export function resolveDraftProjectSelection(
   return onlyScope ? { kind: "select", project: onlyScope.representative } : { kind: "pick" };
 }
 
-/** The live copy of the thread list's filtered project a new thread starts in: the remembered one if it is a copy. */
-export function newTaskFilteredProject(
-  scope: HomeProjectScope,
-  preferredEnvironmentId: EnvironmentId | null,
-  connectedEnvironmentIds: ReadonlySet<EnvironmentId>,
-  lastProject: ProjectRef | undefined,
-): ProjectRef | undefined {
-  const project = selectOpenProjectScopeMember(
-    scope,
-    preferredEnvironmentId,
-    connectedEnvironmentIds,
-    lastProject,
-  );
-  return project && { environmentId: project.environmentId, projectId: project.id };
-}
-
-/** The thread list's environment filter as the list reads it: a removed or disabled host's reads as all. */
-export function newTaskListEnvironmentId(
-  environmentId: EnvironmentId | null | undefined,
-  environments: ReadonlyArray<{
-    readonly environmentId: EnvironmentId;
-    readonly isEnabled: boolean;
-  }>,
-) {
-  return (
-    environments.find((env) => env.environmentId === environmentId && env.isEnabled)
-      ?.environmentId ?? null
-  );
-}
-
 export function newTaskDestination(options: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly requestId: string;
   readonly useLastProject: boolean | undefined;
   readonly currentProject: ProjectRef | undefined;
-  readonly filteredProject: ProjectRef | undefined;
+  readonly filteredProject: ProjectRef | null | undefined;
   readonly lastProject: ProjectRef | undefined;
   /** Moves the pick off a machine that cannot run a thread. */
   readonly onReadyMachine: (project: EnvironmentProject) => EnvironmentProject;
 }) {
-  const find = (ref: ProjectRef | undefined) =>
+  const find = (ref: ProjectRef | null | undefined) =>
     ref &&
     options.projects.find(
       (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,

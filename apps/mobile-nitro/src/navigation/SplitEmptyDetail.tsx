@@ -49,7 +49,7 @@ function ChatsEmptyDetail() {
       onAction={
         showAction
           ? () => {
-              beginNewChat();
+              beginNewChat({ inFilteredProject: true });
               openNewChatWithDraft();
             }
           : undefined

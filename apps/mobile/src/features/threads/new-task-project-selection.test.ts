@@ -2,13 +2,13 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { type HomeProjectScope } from "../home/homeThreadList";
+import { filteredNewThreadProject } from "@t3tools/client-runtime/state/home-project-scopes";
+import { buildHomeProjectScopes, type HomeProjectScope } from "../home/homeThreadList";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
   isSameRepository,
   newTaskDestination,
-  newTaskListEnvironmentId,
   resolveDraftProjectSelection,
   resolveEnvironmentProjectMatch,
   resolveNewTaskScratchOption,
@@ -91,18 +91,32 @@ describe("filterProjectScopes", () => {
   });
 });
 
-describe("newTaskListEnvironmentId", () => {
+describe("filteredNewThreadProject", () => {
   it("reads a disabled or removed host's filter as all environments, like the thread list", () => {
     const disabled = EnvironmentId.make("disabled");
     const enabled = EnvironmentId.make("enabled");
-    const environments = [
-      { environmentId: disabled, isEnabled: false },
-      { environmentId: enabled, isEnabled: true },
-    ];
+    const open = makeProject("open", "enabled");
+    const [scope] = buildHomeProjectScopes({
+      projects: [open],
+      environmentId: null,
+      projectGroupingMode: "separate",
+    });
+    const filtered = (environmentId: EnvironmentId) =>
+      filteredNewThreadProject({
+        projects: [open],
+        environments: [
+          { environmentId: disabled, isEnabled: false, connectionState: "available" },
+          { environmentId: enabled, isEnabled: true, connectionState: "connected" },
+        ],
+        filters: { environmentId, projectKey: scope!.key },
+        projectGroupingMode: "separate",
+        lastProject: undefined,
+      });
+    const ref = { environmentId: enabled, projectId: open.id };
 
-    expect(newTaskListEnvironmentId(disabled, environments)).toBeNull();
-    expect(newTaskListEnvironmentId(EnvironmentId.make("removed"), environments)).toBeNull();
-    expect(newTaskListEnvironmentId(enabled, environments)).toBe(enabled);
+    expect(filtered(disabled)).toEqual(ref);
+    expect(filtered(EnvironmentId.make("removed"))).toEqual(ref);
+    expect(filtered(enabled)).toEqual(ref);
   });
 });
 
