@@ -39,7 +39,7 @@ interface GuideRunStoreState {
 }
 
 export function guideRunKey(environmentId: EnvironmentId, reference: PullRequestRef): string {
-  return `${environmentId}:${pullRequestReviewKey(reference)}`;
+  return pullRequestReviewKey(environmentId, reference);
 }
 
 export const useGuideRunStore = create<GuideRunStoreState>()((set) => ({

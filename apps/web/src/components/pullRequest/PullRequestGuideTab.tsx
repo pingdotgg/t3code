@@ -59,8 +59,8 @@ export function PullRequestGuideTab({
 }) {
   const gt = useGT();
   const { data, error, isPending, running, canWrite, write } = writer;
-  const reviewKey = pullRequestReviewKey(reference);
-  const pending = usePendingReviewComments(reference);
+  const reviewKey = pullRequestReviewKey(environmentId, reference);
+  const pending = usePendingReviewComments(environmentId, reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
   const removeComment = usePullRequestReviewStore((store) => store.removeComment);
   const commenting: ExcerptCommenting | null =

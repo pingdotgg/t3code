@@ -53,7 +53,7 @@ export function PullRequestCommentForm({
   onClose: () => void;
 }) {
   const gt = useGT();
-  const reviewKey = pullRequestReviewKey(reference);
+  const reviewKey = pullRequestReviewKey(environmentId, reference);
   // Kept outside the form, which unmounts when the user leaves the pull request.
   const body = usePullRequestReviewStore((store) => store.commentBodies[reviewKey] ?? "");
   const setCommentBody = usePullRequestReviewStore((store) => store.setCommentBody);
