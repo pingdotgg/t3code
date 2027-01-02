@@ -529,15 +529,15 @@ export function partitionPullRequestsWithPriority<Entry extends PullRequestListE
   reviewRequested: ReadonlyArray<Entry>,
 ): ReadonlyArray<PullRequestGroup<Entry>> {
   // Matched by URL: each list may hold the pull request under a different environment.
-  const authoredByKey = new Map(authored.map((entry) => [entry.url, entry]));
+  const authoredByKey = new Map(authored.map((entry) => [entry.url.toLowerCase(), entry]));
   const reviewByKey = new Map(
-    reviewRequested.flatMap((entry) =>
-      authoredByKey.has(entry.url) ? [] : [[entry.url, entry] as const],
-    ),
+    reviewRequested
+      .map((entry) => [entry.url.toLowerCase(), entry] as const)
+      .filter(([key]) => !authoredByKey.has(key)),
   );
   const others: Entry[] = [];
   for (const entry of entries) {
-    const key = entry.url;
+    const key = entry.url.toLowerCase();
     if (authoredByKey.has(key)) {
       authoredByKey.set(key, entry);
     } else if (reviewByKey.has(key)) {
@@ -838,15 +838,21 @@ export function sortPullRequestGroups<Entry extends PullRequestListEntry>(
   );
 }
 
-export function withDiffStat<
-  Entry extends PullRequestListEntry & { readonly environmentId: string },
->(
-  entry: Entry,
-  statsByRow: ReadonlyMap<string, { readonly additions: number; readonly deletions: number }>,
-): Entry {
+const diffStatRows = new WeakMap<EnvironmentPullRequestEntry, EnvironmentPullRequestEntry>();
+
+/** The same row while its counts match, so list updates do not re-render every measured row. */
+export function withDiffStat(
+  entry: EnvironmentPullRequestEntry,
+  statsByRow: PullRequestDiffStats,
+): EnvironmentPullRequestEntry {
   if (entry.additions !== 0 || entry.deletions !== 0) return entry;
   const stat = readPullRequestDiffStat(statsByRow, entry);
-  return stat === undefined ? entry : { ...entry, ...stat };
+  if (stat === undefined) return entry;
+  const held = diffStatRows.get(entry);
+  if (held?.additions === stat.additions && held.deletions === stat.deletions) return held;
+  const row = { ...entry, ...stat };
+  diffStatRows.set(entry, row);
+  return row;
 }
 
 export interface PullRequestListOverride {

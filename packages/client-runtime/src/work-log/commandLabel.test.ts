@@ -218,6 +218,8 @@ describe("commandDisplayText with Windows shell wrappers", () => {
 
 describe("commandHighlightLanguage", () => {
   it.each([
+    ["$files=Get-ChildItem -Recurse; $files.Count", "powershell"],
+    ['case "$arg" in --help) echo help ;; $key=always) echo yes ;; esac', "shellscript"],
     ["& ./build.ps1 -Release", "powershell"],
     ["&'C:\\tools\\run.ps1'", "powershell"],
     ["&>/dev/null npm test", "shellscript"],

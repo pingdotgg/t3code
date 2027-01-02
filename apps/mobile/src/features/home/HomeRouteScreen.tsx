@@ -1,3 +1,4 @@
+import { useMobileProjectSortOrder } from "../../state/project-grouping";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { use, useEffect } from "react";
@@ -157,6 +158,7 @@ export function HomeRouteScreen() {
     setSelectedEnvironmentId,
     setSelectedProjectKey,
   } = useHomeListOptions(availableEnvironmentIds);
+  const projectSortOrder = useMobileProjectSortOrder();
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
   const projectScopes = useMemo(
     () =>
@@ -177,13 +179,14 @@ export function HomeRouteScreen() {
           scopes: projectScopes,
           threads,
           pendingTasks: [],
-          projectSortOrder: "updated_at",
+          projectSortOrder,
         }),
       ).map((scope) => ({
         key: scope.key,
         label: scope.title,
+        offline: scope.offline,
       })),
-    [projectScopes, threads],
+    [projectScopes, threads, projectSortOrder],
   );
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
@@ -293,7 +296,8 @@ export function HomeRouteScreen() {
         pendingTasks={pendingTasks}
         projectGroupingMode={listOptions.projectGroupingMode}
         projects={projects}
-        projectSortOrder={listOptions.projectSortOrder}
+        projectScopes={projectScopes}
+        projectSortOrder={projectSortOrder}
         searchActive={searchActive}
         searchQuery={searchQuery}
         selectedEnvironmentId={selectedEnvironmentId}

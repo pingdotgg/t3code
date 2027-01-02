@@ -1,3 +1,5 @@
+import { useTimestampFormat } from "./useMessageTimeFormatter";
+import { formatShortDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -13,7 +15,6 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import * as Clipboard from "expo-clipboard";
 import { useMessages, T, useGT } from "gt-react-native";
 
 import { useState } from "react";
@@ -22,7 +23,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useDeadlinePassed, useNowAfter } from "../../lib/clock";
-import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -33,6 +34,7 @@ export function UsageLimitRecoveryCard({
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
 }) {
+  const timeFormat = useTimestampFormat();
   const m = useMessages();
   const gt = useGT();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
@@ -79,14 +81,7 @@ export function UsageLimitRecoveryCard({
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
   const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const resetDate = shownAt
-    ? new Date(shownAt).toLocaleString(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      })
-    : null;
+  const resetDate = shownAt ? formatShortDateAndTime(shownAt, timeFormat) : null;
   const resetText = retryPending
     ? gt`Waiting to retry.`
     : resetDate === null
@@ -136,12 +131,11 @@ export function UsageLimitRecoveryCard({
           setError(null);
           setCopied(false);
           setActionPending(true);
-          notifyClipboardWriteStart();
-          void Clipboard.setStringAsync(CHATGPT_WORKSPACE_ADMIN_REQUEST)
-            .then(
-              () => setCopied(true),
-              () => setError(gt`Could not copy the request. Try again.`),
-            )
+          void tryCopyTextWithHaptic(CHATGPT_WORKSPACE_ADMIN_REQUEST, { target: "admin request" })
+            .then((didCopy) => {
+              if (didCopy) setCopied(true);
+              else setError(gt`Could not copy the request. Try again.`);
+            })
             .finally(() => setActionPending(false));
         },
       }

@@ -54,6 +54,17 @@ export function readEnvironmentScope(
   );
 }
 
+/** Whether the host has answered without granting this session `scope`. */
+export function readEnvironmentScopeDenied(
+  environmentId: EnvironmentId,
+  scope: AuthEnvironmentScope,
+): boolean {
+  return sessionDeniesScope(
+    appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId)),
+    scope,
+  );
+}
+
 const NO_SESSION_STATE_ATOM = Atom.make(AsyncResult.initial<AuthSessionState>()).pipe(
   Atom.withLabel("nitro:session-state:none"),
 );
@@ -70,6 +81,27 @@ export function useEnvironmentScope(
     (result) => sessionHasScope(result, scope),
   );
 }
+
+const environmentsWithScopeAtom = Atom.family((key: string) => {
+  const [scope, ...ids] = JSON.parse(key) as [AuthEnvironmentScope, ...EnvironmentId[]];
+  return Atom.make(
+    (get): ReadonlySet<EnvironmentId> =>
+      new Set(
+        ids.filter((id) => sessionHasScope(get(environmentSession.sessionStateAtom(id)), scope)),
+      ),
+  ).pipe(Atom.withLabel(`nitro:environments-with-scope:${key}`));
+});
+
+/** The environments where this session holds `scope`, once each host has answered. */
+export const useEnvironmentsWithScope = (
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+  scope: AuthEnvironmentScope,
+): ReadonlySet<EnvironmentId> =>
+  useAtomValue(
+    environmentsWithScopeAtom(
+      JSON.stringify([scope, ...environments.map(({ environmentId }) => environmentId)]),
+    ),
+  );
 
 /** Unlike `!useEnvironmentScope`, stays false until the host has answered without the scope. */
 export function useEnvironmentScopeDenied(

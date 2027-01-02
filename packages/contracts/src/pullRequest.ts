@@ -114,6 +114,8 @@ export type PullRequestCheckStatus = typeof PullRequestCheckStatus.Type;
 export const PullRequestCheck = Schema.Struct({
   name: TrimmedNonEmptyString,
   status: PullRequestCheckStatus,
+  /** Stable across reads of the same failed attempt, distinct on retry. */
+  attemptId: Schema.optional(TrimmedNonEmptyString),
   description: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
   required: Schema.optional(Schema.Boolean),
@@ -122,6 +124,8 @@ export const PullRequestCheck = Schema.Struct({
    * approval when that read fails, so nothing waits on it or counts it as passing.
    */
   placeholder: Schema.optional(Schema.Boolean),
+  /** Required but never reported, so the host's overall status leaves it out. */
+  unreported: Schema.optional(Schema.Boolean),
 });
 export type PullRequestCheck = typeof PullRequestCheck.Type;
 
@@ -844,14 +848,17 @@ export const PullRequestDiffFileContentsResult = Schema.Struct({
 export type PullRequestDiffFileContentsResult = typeof PullRequestDiffFileContentsResult.Type;
 
 const MAX_FILE_PATH_LENGTH = 4096;
-// Preserve filename whitespace so viewed marks match host paths.
-const FilePath = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(MAX_FILE_PATH_LENGTH));
+// Preserve filename whitespace so viewed marks and review comments match host paths.
+export const PullRequestFilePath = Schema.String.check(
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(MAX_FILE_PATH_LENGTH),
+);
 
 export const PullRequestFileViewedState = Schema.Literals(["unviewed", "viewed", "dismissed"]);
 export type PullRequestFileViewedState = typeof PullRequestFileViewedState.Type;
 
 export const PullRequestFileViewed = Schema.Struct({
-  path: FilePath,
+  path: PullRequestFilePath,
   state: PullRequestFileViewedState,
 });
 export type PullRequestFileViewed = typeof PullRequestFileViewed.Type;
@@ -887,13 +894,13 @@ export const PullRequestChangeBreakdown = Schema.NullOr(
 );
 export type PullRequestChangeBreakdown = typeof PullRequestChangeBreakdown.Type;
 
-const MAX_FILES_VIEWED_PRESSES = 500;
+export const MAX_FILES_VIEWED_PRESSES = 500;
 
 export const PullRequestSetFilesViewedInput = Schema.Struct({
   ...PullRequestRef.fields,
   files: Schema.Array(
     Schema.Struct({
-      path: FilePath,
+      path: PullRequestFilePath,
       viewed: Schema.Boolean,
       /** The file's version in the diff the reader was shown; without it the head's is recorded. */
       revision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
@@ -968,9 +975,9 @@ export const PullRequestReviewPosition = Schema.Union([
 export type PullRequestReviewPosition = typeof PullRequestReviewPosition.Type;
 
 export const PullRequestReviewCommentDraft = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: PullRequestFilePath,
   /** GitLab and Bitbucket Data Center take both names for renamed-file comments; other hosts ignore this. */
-  oldPath: Schema.optional(TrimmedNonEmptyString),
+  oldPath: Schema.optional(PullRequestFilePath),
   position: PullRequestReviewPosition,
   /**
    * The first line of a comment on a range, which ends at `position`. Sent only to a host whose

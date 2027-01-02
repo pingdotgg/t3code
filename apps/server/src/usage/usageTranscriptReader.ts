@@ -28,6 +28,7 @@ export interface TranscriptFile {
   readonly path: string;
   readonly size: number;
   readonly mtimeMs: number;
+  readonly inode: number;
 }
 
 /** Resume only if the same file's bytes before resumeOffset match the guard hash; rewritten files would corrupt totals. */
@@ -88,13 +89,14 @@ function fnv1a(buffer: Buffer): number {
 export async function listTranscriptFiles(
   roots: readonly string[],
   sinceMs: number,
-  options?: { readonly fileName?: string },
+  options?: { readonly fileName?: string; readonly signal?: AbortSignal },
 ): Promise<{
   readonly files: readonly TranscriptFile[];
   readonly walked: readonly string[];
   readonly failedPaths: number;
 }> {
   const fileName = options?.fileName;
+  const signal = options?.signal;
   let failedPaths = 0;
   let reading = 0;
   const waiting: Array<() => void> = [];
@@ -113,6 +115,7 @@ export async function listTranscriptFiles(
     else await new Promise<void>((resume) => waiting.push(resume));
     let entries;
     try {
+      if (signal?.aborted) return { files: [], links: [] };
       entries = await NodeFSP.readdir(dir, { withFileTypes: true });
     } catch {
       failedPaths += 1;
@@ -121,8 +124,11 @@ export async function listTranscriptFiles(
       // A waiting directory takes over this slot, so the count only drops when none waits.
       const next = waiting.shift();
       if (next === undefined) reading -= 1;
+      // Cancelled walkers skip I/O, so a direct handoff would drain the whole queue in microtasks.
+      else if (signal?.aborted) setImmediate(next);
       else next();
     }
+    signal?.throwIfAborted();
     const found = await Promise.all(
       entries.map(async (entry) => {
         const child = NodePath.join(dir, entry.name);
@@ -154,6 +160,7 @@ export async function listTranscriptFiles(
   const candidates: string[] = [];
   const pending = [...roots];
   for (let index = 0; index < pending.length; index += 1) {
+    signal?.throwIfAborted();
     const dir = pending[index]!;
     let realDir: string;
     try {
@@ -172,11 +179,12 @@ export async function listTranscriptFiles(
   const queue = candidates.entries();
   const statQueued = async (): Promise<void> => {
     for (const [index, path] of queue) {
+      if (signal?.aborted) return;
       try {
         const stats = await statFile(path);
         // Opening a FIFO or device for reading can block forever; stat still follows symlinks.
         if (stats.isFile() && stats.mtimeMs >= sinceMs) {
-          found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
+          found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs, inode: stats.ino };
         }
       } catch (error) {
         if (!isMissing(error)) failedPaths += 1;
@@ -186,6 +194,7 @@ export async function listTranscriptFiles(
   await Promise.all(
     Array.from({ length: Math.min(STAT_CONCURRENCY, candidates.length) }, statQueued),
   );
+  signal?.throwIfAborted();
   return { files: found.filter((file) => file !== undefined), walked: candidates, failedPaths };
 }
 
@@ -295,10 +304,37 @@ async function guardMatches(
 const ZSTD_FRAME_MAGIC = 0xfd2fb528;
 const ZSTD_SKIPPABLE_MAGIC = 0x184d2a50;
 const ZSTD_DICTIONARY_ID_BYTES = [0, 1, 2, 4] as const;
+const ZSTD_HEADER_READ_BYTES = 4 * 1024;
+const ZSTD_EMPTY_BLOCKS_BEFORE_SKIP = 1024;
 
 interface ZstdFrame {
   readonly start: number;
   readonly end: number;
+}
+
+/**
+ * Returns the first block header at or after `position` that is not three zero bytes, or the last
+ * boundary before the end of the file. A zero-filled file parses as empty blocks to its end, too
+ * many to walk one by one, but a valid frame may hold a long run of them too.
+ */
+async function skipEmptyZstdBlocks(
+  handle: NodeFSP.FileHandle,
+  position: number,
+  signal?: AbortSignal,
+): Promise<number> {
+  const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+  const zeros = Buffer.alloc(READ_CHUNK_BYTES);
+  for (;;) {
+    signal?.throwIfAborted();
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+    const length = bytesRead - (bytesRead % 3);
+    if (length === 0) return position;
+    if (chunk.compare(zeros, 0, length, 0, length) !== 0) {
+      const nonZero = chunk.findIndex((byte) => byte !== 0);
+      return position + nonZero - (nonZero % 3);
+    }
+    position += length;
+  }
 }
 
 /**
@@ -313,12 +349,18 @@ async function readZstdFrames(
   signal?: AbortSignal,
 ): Promise<ZstdFrame[]> {
   if (size === 0) throw new Error("Empty Zstandard archive.");
-  const header = Buffer.alloc(4);
+  const window = Buffer.alloc(ZSTD_HEADER_READ_BYTES);
+  let windowStart = 0;
+  let windowEnd = 0;
   const read = async (position: number, length: number): Promise<Buffer> => {
-    signal?.throwIfAborted();
-    const { bytesRead } = await handle.read(header, 0, length, position);
-    if (bytesRead !== length) throw new Error("Truncated Zstandard archive.");
-    return header;
+    if (position < windowStart || position + length > windowEnd) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(window, 0, window.length, position);
+      windowStart = position;
+      windowEnd = position + bytesRead;
+      if (bytesRead < length) throw new Error("Truncated Zstandard archive.");
+    }
+    return window.subarray(position - windowStart, position - windowStart + length);
   };
   const frames: ZstdFrame[] = [];
   for (let position = 0; position < size;) {
@@ -335,6 +377,7 @@ async function readZstdFrames(
         (singleSegment ? 0 : 1) +
         ZSTD_DICTIONARY_ID_BYTES[descriptor & 3]! +
         (contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag);
+      let emptyBlocks = 0;
       for (let last = false; !last;) {
         const block = (await read(position, 3)).readUIntLE(0, 3);
         const type = (block >>> 1) & 3;
@@ -342,6 +385,11 @@ async function readZstdFrames(
         last = (block & 1) === 1;
         // A run-length block stores one byte, whatever size it expands to.
         position += 3 + (type === 1 ? 1 : block >>> 3);
+        emptyBlocks = block === 0 ? emptyBlocks + 1 : 0;
+        if (emptyBlocks === ZSTD_EMPTY_BLOCKS_BEFORE_SKIP) {
+          position = await skipEmptyZstdBlocks(handle, position, signal);
+          emptyBlocks = 0;
+        }
       }
       if ((descriptor & 4) !== 0) position += 4;
       frames.push({ start, end: position });
@@ -491,6 +539,15 @@ function formatHelpersFor<State>(
   };
   formatHelpersCache.set(format, created as unknown as CompiledFormatHelpers<never>);
   return created;
+}
+
+/**
+ * Ignores the device, whose number can change on a reboot or remount and would re-read every
+ * transcript. A bigint stat reports the inode signed, a plain one as an unsigned double.
+ */
+export function isSameInode(fileId: string, inode: number): boolean {
+  const saved = BigInt(fileId.slice(fileId.indexOf(":") + 1));
+  return Number(BigInt.asUintN(64, saved)) === inode;
 }
 
 /** Returns null on read failure or abort; caching it as empty would hide usage until size/mtime changes. */

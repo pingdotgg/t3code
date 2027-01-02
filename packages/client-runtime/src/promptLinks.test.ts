@@ -1,12 +1,15 @@
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { buildNewThreadLink } from "@t3tools/shared/promptLinks";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   parseNewThreadLink,
+  promptLinkRepositoryOf,
   resolvePromptLinkModelSelection,
 } from "./promptLinks.ts";
 
@@ -207,6 +210,62 @@ describe("parseNewThreadLink", () => {
       expect(parse({ pr }).ok).toBe(false);
     }
   });
+
+  describe("on a self-hosted hostname that does not name its host", () => {
+    const url = "https://git.example.com/acme/web";
+    const repo = { prompt: "Review", repo: url };
+    const pr = { pr: `${url}/pulls/7` };
+    const forgejo = (canonicalKey: string, remoteUrl: string, webUrl: string) => ({
+      repositoryIdentity: {
+        canonicalKey,
+        locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+        provider: SourceControlProviderKind.make("forgejo"),
+        webUrl,
+      } satisfies RepositoryIdentity,
+    });
+    const https = forgejo("git.example.com/acme/web", `${url}.git`, url);
+    const read = (
+      params: Record<string, string>,
+      options: Parameters<typeof parseNewThreadLink>[2],
+    ) => {
+      const link = parseNewThreadLink(new URLSearchParams(params).toString(), undefined, options);
+      if (!link.ok) return null;
+      return link.value.kind === "new" ? link.value.repository : link.value.pullRequest.repository;
+    };
+
+    it("opens the project whose checkout vouches for the host, and refuses without one", () => {
+      const alias = forgejo("ssh.example.com/acme/web", "git@ssh.example.com:acme/web.git", url);
+      const repository = { host: "git.example.com", path: "acme/web", url };
+      for (const project of [https, alias]) {
+        for (const params of [repo, pr, { ...repo, repo: `${url}/src/branch/main` }]) {
+          expect(read(params, { projects: [project] })).toEqual(repository);
+        }
+        expect(findPromptLinkProjects([project], repository)).toEqual([project]);
+        expect(promptLinkRepositoryOf(project.repositoryIdentity)).toEqual(repository);
+      }
+      expect(read({ ...repo, repo: `${url}/issues/7` }, { projects: [https] })).toBeNull();
+      const elsewhere = forgejo("git.example.org/acme/web", "https://git.example.org/acme/web", "");
+      for (const params of [repo, pr]) {
+        expect(read(params, { projects: [elsewhere] })).toBeNull();
+        expect(read(params, { anyHost: true })).toEqual(repository);
+      }
+    });
+
+    it("copies the web port, and opens only a checkout of the server on it", () => {
+      const ported = "https://git.example.com:3000/acme/web";
+      const key = "git.example.com/acme/web";
+      const ssh = "git@git.example.com:acme/web.git";
+      const standard = [https, forgejo(key, ssh, url)];
+      for (const project of [forgejo(key, `${ported}.git`, ported), forgejo(key, ssh, ported)]) {
+        const copied = promptLinkRepositoryOf(project.repositoryIdentity);
+        expect(copied?.url).toBe(ported);
+        expect(findPromptLinkProjects([...standard, project], copied!)).toEqual([project]);
+      }
+      const project = forgejo(key, `${ported}.git`, ported);
+      const otherPort = { ...repo, repo: "https://git.example.com:4000/acme/web" };
+      expect(read(otherPort, { projects: [project] })).toBeNull();
+    });
+  });
 });
 
 const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => ({
@@ -251,6 +310,146 @@ describe("findPromptLinkProjects", () => {
     ).toEqual([]);
   });
 
+  describe("on a Forgejo server mounted below /git", () => {
+    const host = "forgejo.example.com";
+    const ssh = (path: string) => `git@${host}:${path}.git`;
+    const https = (path: string) => `https://${host}/git/${path}.git`;
+    // What the server reports for a checkout: `upstream` is the primary remote when there is one,
+    // and only a logged-in machine knows the web URL.
+    const checkout = (input: {
+      readonly origin: string;
+      readonly upstream?: string;
+      readonly login?: boolean;
+    }) => {
+      const keyOf = (remoteUrl: string) =>
+        remoteUrl.replace(/^git@([^:]+):/u, "$1/").replace(/^https:\/\/|\.git$/gu, "");
+      const primary = input.upstream ?? input.origin;
+      const repositoryIdentity: RepositoryIdentity = {
+        canonicalKey: keyOf(primary),
+        locator: {
+          source: "git-remote",
+          remoteName: input.upstream ? "upstream" : "origin",
+          remoteUrl: primary,
+        },
+        ...(input.login === false
+          ? {}
+          : { webUrl: `https://${host}/git/${keyOf(primary).split("/").slice(-2).join("/")}` }),
+        ...(input.upstream
+          ? { origin: { canonicalKey: keyOf(input.origin), remoteUrl: input.origin } }
+          : {}),
+      };
+      return { repositoryIdentity };
+    };
+    const copied = (sender: { readonly repositoryIdentity: RepositoryIdentity }) => {
+      const repository = promptLinkRepositoryOf(sender.repositoryIdentity);
+      const link = parseNewThreadLink(
+        new URL(buildNewThreadLink({ prompt: "Review", repository })).search,
+      );
+      if (!link.ok || link.value.kind !== "new" || link.value.repository === null) {
+        throw new Error("the copied link names no repository");
+      }
+      return link.value.repository;
+    };
+
+    it("copies the server path and opens the same repository however each side cloned it", () => {
+      const own = [
+        checkout({ origin: ssh("me/app") }),
+        checkout({ origin: https("me/app") }),
+        checkout({ origin: ssh("me/app"), upstream: ssh("team/app") }),
+        checkout({ origin: ssh("me/app"), upstream: https("team/app") }),
+        checkout({ origin: https("me/app"), upstream: ssh("team/app") }),
+      ];
+      const others = [
+        checkout({ origin: ssh("team/app") }),
+        checkout({ origin: https("team/app") }),
+        checkout({ origin: ssh("you/app"), upstream: https("team/app") }),
+      ];
+      for (const sender of own) {
+        expect(copied(sender).url).toBe(`https://${host}/git/me/app`);
+        for (const recipient of own) {
+          expect(findPromptLinkProjects([...others, recipient], copied(sender))).toEqual([
+            recipient,
+          ]);
+        }
+      }
+    });
+
+    it("keeps the server's port, and the link it copied before when no server path is known", () => {
+      const ported = checkout({ origin: ssh("me/app") });
+      ported.repositoryIdentity = {
+        ...ported.repositoryIdentity,
+        webUrl: `https://${host}:3000/git/me/app`,
+      };
+      expect(copied(ported).url).toBe(`https://${host}:3000/git/me/app`);
+      const standard = checkout({ origin: ssh("me/app") });
+      const overHttps = checkout({ origin: https("me/app") });
+      expect(findPromptLinkProjects([standard, ported], copied(ported))).toEqual([ported]);
+      expect(findPromptLinkProjects([ported, standard], copied(standard))).toEqual([standard]);
+      expect(findPromptLinkProjects([ported, overHttps], copied(standard))).toEqual([overHttps]);
+      expect(findPromptLinkProjects([overHttps, ported], copied(ported))).toEqual([ported]);
+      const portedOverHttps = {
+        repositoryIdentity: {
+          ...overHttps.repositoryIdentity,
+          locator: {
+            ...overHttps.repositoryIdentity.locator,
+            remoteUrl: `https://${host}:3000/git/me/app.git`,
+          },
+          webUrl: `https://${host}:3000/git/me/app`,
+        },
+      };
+      expect(findPromptLinkProjects([overHttps, portedOverHttps], copied(ported))).toEqual([
+        portedOverHttps,
+      ]);
+      // A link without a port may come from a key, which has none.
+      expect(findPromptLinkProjects([portedOverHttps], copied(overHttps))).toEqual([
+        portedOverHttps,
+      ]);
+      expect(copied(checkout({ origin: ssh("me/app"), login: false })).url).toBe(
+        `https://${host}/me/app`,
+      );
+    });
+
+    it("opens an SSH checkout that does not know the server path, unless one that does matches", () => {
+      const link = copied(checkout({ origin: ssh("me/app") }));
+      const unknown = checkout({ origin: ssh("me/app"), login: false });
+      const elsewhere = checkout({ origin: ssh("me/app") });
+      elsewhere.repositoryIdentity = {
+        ...elsewhere.repositoryIdentity,
+        webUrl: `https://${host}/other/me/app`,
+      };
+      const rootHttps = { repositoryIdentity: identity(`${host}/me/app`) };
+      expect(findPromptLinkProjects([elsewhere, rootHttps, unknown], link)).toEqual([unknown]);
+      const known = checkout({ origin: ssh("me/app") });
+      expect(findPromptLinkProjects([unknown, known], link)).toEqual([known]);
+      // The upstream's web URL, on another server, tells nothing of this server's path.
+      const foreignUpstream = {
+        repositoryIdentity: {
+          ...identity("codeberg.org/team/app"),
+          webUrl: "https://codeberg.org/team/app",
+          origin: { canonicalKey: `${host}/me/app`, remoteUrl: ssh("me/app") },
+        },
+      };
+      expect(findPromptLinkProjects([elsewhere, foreignUpstream], link)).toEqual([foreignUpstream]);
+
+      const gitlab = {
+        host: "gitlab.com",
+        path: "group/me/app",
+        url: "https://gitlab.com/group/me/app",
+      };
+      const subgroupSibling = {
+        repositoryIdentity: {
+          ...unknown.repositoryIdentity,
+          canonicalKey: "gitlab.com/me/app",
+          locator: {
+            ...unknown.repositoryIdentity.locator,
+            remoteUrl: "git@gitlab.com:me/app.git",
+          },
+        },
+      };
+      expect(findPromptLinkProjects([subgroupSibling], gitlab)).toEqual([]);
+    });
+  });
+
   it("matches a Bitbucket checkout cloned over its SSH host", () => {
     const projects = [
       { id: "ssh", repositoryIdentity: identity("altssh.bitbucket.org/acme/web") },
@@ -268,7 +467,7 @@ describe("findPromptLinkProjects", () => {
 });
 
 describe("findPromptLinkPullRequestThread", () => {
-  it("takes the newest linked thread, never a side chat that inherited the link", () => {
+  it("takes the newest open linked thread, never a side chat that inherited the link", () => {
     const link: ThreadPullRequestLink = {
       host: "github.com",
       repository: "acme/web",
@@ -290,6 +489,10 @@ describe("findPromptLinkPullRequestThread", () => {
         thread("old", "2026-01-01T00:00:00.000Z"),
         thread("parent", "2026-01-02T00:00:00.000Z", false),
         thread("side-chat", "2026-01-03T00:00:00.000Z", true),
+        {
+          ...thread("archived", "2026-01-04T00:00:00.000Z"),
+          archivedAt: "2026-01-04T00:00:00.000Z",
+        },
       ],
       { repository: github("acme/web"), number: 7, url: "https://github.com/acme/web/pull/7" },
     );

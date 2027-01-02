@@ -20,6 +20,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { formatVoiceElapsed } from "../voice/voiceInputPresentation.ts";
+import { displaySize } from "./ViewedImages.tsx";
 
 // apps/mobile's ComposerAttachmentStrip: 72 pt tiles, 16 pt corners, a 22 pt remove button.
 const TILE = 72;
@@ -291,6 +292,36 @@ function DraftTile(props: {
   );
 }
 
+/** An unsent message's own files above its bubble, where its sent media goes: images at their shape. */
+export function PendingAttachments(props: {
+  readonly environmentId: EnvironmentId;
+  readonly attachments: ReadonlyArray<DraftAttachment>;
+  readonly maxWidth: number;
+}) {
+  const theme = useTheme();
+  return (
+    <View layout={{ alignItems: "flex-end", gap: 8 }}>
+      {props.attachments.map((attachment) =>
+        attachment.kind === "image" ? (
+          <Image
+            key={attachment.id}
+            image={localImageLoader(attachment.thumbnailPath || attachment.path)}
+            resizeMode="cover"
+            layout={{ ...displaySize(props.maxWidth, attachment), overflow: "hidden" }}
+            style={{ background: theme.subtle, cornerRadius: 20 }}
+          />
+        ) : (
+          <DraftTile
+            key={attachment.id}
+            environmentId={props.environmentId}
+            attachment={attachment}
+          />
+        ),
+      )}
+    </View>
+  );
+}
+
 /** A queued message's attachment kept by an edit, like apps/mobile's ComposerQueuedEditAttachments. */
 function QueuedTile(props: {
   readonly environmentId: EnvironmentId;
@@ -352,7 +383,10 @@ export function AttachmentStrip(props: {
     ? VOICE_HEIGHT
     : TILE;
   return (
-    <ScrollView layout={{ flex: undefined, flexDirection: "row", height }}>
+    <ScrollView
+      showsHorizontalScrollIndicator={false}
+      layout={{ flex: undefined, flexDirection: "row", height }}
+    >
       <ScrollViewContent layout={{ flexDirection: "row", gap: 10 }}>
         {props.queued.map((attachment) => (
           <View key={attachment.id} layout={tileLayout(attachment)}>

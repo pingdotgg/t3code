@@ -1,3 +1,4 @@
+import { useTimestampFormat } from "../threads/useMessageTimeFormatter";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -566,6 +567,7 @@ function ChartCard(props: {
   readonly fill?: boolean;
 }) {
   const { merged, metric } = props;
+  const timeFormat = useTimestampFormat();
   const locale = useLocale();
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const [fillHeight, setFillHeight] = useState(0);
@@ -606,12 +608,17 @@ function ChartCard(props: {
       <View className="flex-row items-center justify-between">
         <Text className="text-xs text-foreground-tertiary">
           {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
+            ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone, timeFormat)
             : usageAxisDayLabel(props.sinceDay, locale)}
         </Text>
         <Text className="text-xs text-foreground-tertiary">
           {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
+            ? usageAxisHourLabel(
+                props.days[props.days.length - 1] ?? "",
+                locale,
+                props.timeZone,
+                timeFormat,
+              )
             : usageAxisDayLabel(props.untilDay, locale)}
         </Text>
       </View>

@@ -1,4 +1,6 @@
+import { readPreferences } from "../state/preferences.ts";
 import { useAtomValue } from "@effect/atom-react";
+import { sameChangeRequestRoute } from "@t3tools/client-runtime/change-request-routes";
 import {
   EnvironmentId,
   ProjectId,
@@ -240,6 +242,11 @@ export function openNewChatWithDraft(): void {
   showDetailInTab(targetTab, { name: "NewChat" }, [], (route) => route.name === "NewChat");
 }
 
+/** Opens Arrange threads in Chats, or in Settings when Chats is in the overflow. */
+export function openThreadArrangement(): void {
+  openTabDetail(hasTab("Chats") ? "Chats" : "SettingsTab", "ThreadArrangement");
+}
+
 /** Opens a scheduled task in Settings, with the ScheduledTasks list underneath it. */
 export function openScheduledTask(environmentId: EnvironmentId, taskId: ScheduledTaskId): void {
   if (container === null || !container.isReady()) return;
@@ -257,10 +264,18 @@ export function openScheduledTask(environmentId: EnvironmentId, taskId: Schedule
 /** Pushes a drill-in detail screen onto `tab`'s stack (used by Command Palette and global shortcuts). */
 export function openTabDetail(tab: keyof TabRoutes, name: string, params?: object): void {
   if (container === null || !container.isReady()) return;
-  pushInTab(tab, [{ name, ...(params === undefined ? {} : { params }) }], (route) => {
+  const targetTab: keyof TabRoutes = hasTab(tab) ? tab : "SettingsTab";
+  pushInTab(targetTab, [{ name, ...(params === undefined ? {} : { params }) }], (route) => {
     if (route.name !== name) return false;
     return JSON.stringify(route.params ?? {}) === JSON.stringify(params ?? {});
   });
+}
+
+/** Pushes a detail screen onto the active tab, so Back returns to the screen it was opened from. */
+export function openActiveTabDetail(name: string, params?: object): void {
+  const tab = activeTabEntry()?.name ?? "Chats";
+  // Usage is the one tab whose stack does not mount `detailScreens`.
+  openTabDetail(tab === "UsageTab" ? "Chats" : tab, name, params);
 }
 
 /**
@@ -406,7 +421,16 @@ export function openAppLink(link: AppLink): void {
   }
   switch (link.kind) {
     case "chats":
-      container.navigate("Tabs", { screen: hasTab("Chats") ? "Chats" : "SettingsTab" });
+      if (hasTab("Chats")) {
+        container.navigate("Tabs", { screen: "Chats" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "OverflowChats" },
+          [],
+          (route) => route.name === "OverflowChats",
+        );
+      }
       return;
     case "wrapped":
       if (hasTab("UsageTab")) {
@@ -434,10 +458,17 @@ export function openAppLink(link: AppLink): void {
       }
       return;
     case "workflows":
-      selectForgeList("workflows");
-      container.navigate("Tabs", {
-        screen: hasTab("PullRequests") ? "PullRequests" : "SettingsTab",
-      });
+      if (hasTab("PullRequests")) {
+        selectForgeList("workflows");
+        container.navigate("Tabs", { screen: "PullRequests" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "Workflows" },
+          [],
+          (route) => route.name === "Workflows",
+        );
+      }
       return;
     case "workflow-run": {
       const params = {
@@ -567,9 +598,7 @@ export function openAppLink(link: AppLink): void {
         [],
         (route) =>
           route.name === "PullRequest" &&
-          routeParams(route).environmentId === link.environmentId &&
-          routeParams(route).repository === link.repository &&
-          routeParams(route).number === link.number,
+          sameChangeRequestRoute("PullRequest", routeParams(route), params),
       );
       return;
     }
@@ -593,10 +622,7 @@ export function openAppLink(link: AppLink): void {
         { name: "Issue", params },
         [],
         (route) =>
-          route.name === "Issue" &&
-          routeParams(route).environmentId === link.environmentId &&
-          routeParams(route).scope === link.scope &&
-          routeParams(route).issueKey === link.issueKey,
+          route.name === "Issue" && sameChangeRequestRoute("Issue", routeParams(route), params),
       );
       return;
     }
@@ -636,7 +662,8 @@ export function openAppLink(link: AppLink): void {
         container.navigate("Tabs", { screen: "SettingsTab" });
         container.dispatch({
           type: "SET_PARAMS",
-          payload: { params },
+          // A link names its own machine, so it is no longer about the one a route was added to.
+          payload: { params: { ...params, routeFor: undefined } },
           source: top.key,
           target: stack.key,
         });
@@ -706,10 +733,20 @@ export function recordRootNavigationState(): void {
   }
 
   const activeRoutes = tabs?.routes[tabs.index ?? 0]?.state?.routes ?? [];
-  t3Platform().setForegroundSuppressedDeepLink(threadDeepLinkOnScreen(activeRoutes));
+  threadPathOnScreen = threadDeepLinkOnScreen(activeRoutes);
+  applyForegroundSuppression();
 
   resolvePendingNewTaskPromptLink(promptLinkNav);
   resolvePendingThreadPromptLink(isThreadOnActiveStack);
+}
+
+let threadPathOnScreen: string | undefined;
+
+/** Keeps the thread on screen from alerting, or every thread while In-app notifications is off. */
+export function applyForegroundSuppression(): void {
+  t3Platform().setForegroundSuppressedDeepLink(
+    readPreferences().inAppNotificationsEnabled ? threadPathOnScreen : "*",
+  );
 }
 
 let installed = false;

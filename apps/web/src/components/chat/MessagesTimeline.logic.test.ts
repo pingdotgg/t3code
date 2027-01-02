@@ -590,6 +590,7 @@ describe("deriveMessagesTimelineRows", () => {
       second: number,
       role: "user" | "assistant",
       inputIntent?: "turn_start" | "steer",
+      text = id,
     ): TimelineEntry => ({
       kind: "message",
       id,
@@ -597,7 +598,7 @@ describe("deriveMessagesTimelineRows", () => {
       message: {
         id: MessageId.make(id),
         role,
-        text: id,
+        text,
         runId,
         ...(inputIntent ? { inputIntent } : {}),
         createdAt: time(second),
@@ -611,13 +612,18 @@ describe("deriveMessagesTimelineRows", () => {
       createdAt: time(second),
       entry: { id, createdAt: time(second), runId, label: "Ran command", tone: "tool" },
     });
-    const rows = (expandedRunIds: ReadonlySet<RunId>) =>
+    const rows = (
+      expandedRunIds: ReadonlySet<RunId>,
+      beforeSteer: TimelineEntry = work("work-before-steer", 4),
+      agents: TimelineEntry[] = [],
+    ) =>
       deriveMessagesTimelineRows({
         timelineEntries: [
           message("prompt", 0, "user", "turn_start"),
-          work("work-before-steer", 4),
+          beforeSteer,
           message("steer", 10, "user", "steer"),
           work("work-after-steer", 15),
+          ...agents,
           message("final", 30, "assistant"),
           {
             kind: "event",
@@ -661,6 +667,35 @@ describe("deriveMessagesTimelineRows", () => {
       "final",
       "late-subagent",
     ]);
+
+    const reply = message(
+      "reply",
+      4,
+      "assistant",
+      undefined,
+      "The command writes a single line of JSON to standard output. Each line contains the command result, its exit status and any errors.",
+    );
+    const afterReply = rows(new Set(), reply);
+    expect(afterReply.map((row) => row.id)).toEqual([
+      "prompt",
+      "reply",
+      "steer",
+      `turn-fold:${segmentKey}`,
+      "final",
+      "late-subagent",
+    ]);
+
+    const agents = ["a", "b"].map((id): TimelineEntry => ({
+      kind: "event",
+      id,
+      createdAt: time(16),
+      projectedItem: {
+        item: { id, type: "subagent", status: "running", runId, subagentId: id },
+      } as OrchestrationV2ProjectedTurnItem,
+    }));
+    const bothFolded = rows(new Set(), undefined, agents);
+    expect(bothFolded[1]).toMatchObject({ id: `turn-fold:${runId}`, agents: undefined });
+    expect(bothFolded[3]).toMatchObject({ id: `turn-fold:${segmentKey}`, agents: { running: 2 } });
   });
 
   it("keeps the previous turn folded while a newly sent message awaits its turn", () => {
@@ -1473,6 +1508,20 @@ describe("v2 run and attempt history", () => {
       "assistant-final-entry",
     ]);
 
+    // A jump can leave an older prompt above a gap that ends mid-turn.
+    const afterGap = deriveMessagesTimelineRows({
+      timelineEntries: timelineEntries.map((entry) =>
+        entry.kind === "message" && entry.message.role === "user"
+          ? { ...entry, message: { ...entry.message, runId: RunId.make("earlier") } }
+          : entry,
+      ),
+      historyGaps: [{ seamItemId: "assistant-thought-entry", ordinal: 90 }],
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(afterGap.find((row) => row.kind === "turn-fold")?.label).toBe("Worked for 17s");
+
     const expandedRows = deriveMessagesTimelineRows({
       timelineEntries,
       expandedRunIds: new Set(["turn-1" as never]),
@@ -2062,6 +2111,8 @@ describe("v2 run and attempt history", () => {
     [false, "completed", 9, "You stopped after 5s"],
     // A restart cancels the command without a stop event.
     [false, "cancelled", 7, "Worked for 7s"],
+    // A failed provider retry's row starts at the first retry; the turn ran until the last one.
+    [false, "failed", 8, "Worked for 8s"],
   ] as const)(
     "folds a stopped turn once a newer turn has run after it (stop requested first: %s, last work %s)",
     (requestedFirst, lastWorkStatus, lastWorkEnd, expectedLabel) => {
@@ -2081,7 +2132,7 @@ describe("v2 run and attempt history", () => {
             : {
                 projectedItem: {
                   item: {
-                    type: "command_execution",
+                    type: lastWorkStatus === "failed" ? "error" : "command_execution",
                     status: lastWorkStatus,
                     completedAt: DateTime.makeUnsafe(time(endedSecond)),
                   },
@@ -2146,7 +2197,9 @@ describe("v2 run and attempt history", () => {
           ...(requestedFirst ? [interrupt("run_interrupt_request", 1)] : []),
           work("stopped-work-1", "turn-1", 2),
           work("stopped-work-2", "turn-1", 4, lastWorkEnd),
-          ...(lastWorkStatus === "cancelled" ? [] : [interrupt("run_interrupt_result", 5)]),
+          ...(lastWorkStatus === "cancelled" || lastWorkStatus === "failed"
+            ? []
+            : [interrupt("run_interrupt_result", 5)]),
           message("prompt-2", "user", null, 10),
           work("next-work", "turn-2", 12),
           message("next-reply", "assistant", "turn-2", 14),
@@ -2441,6 +2494,23 @@ describe("streaming v2 row projection", () => {
       );
       expect(previous.rows).toEqual(deriveMessagesTimelineRows(previous.input));
     };
+    const history = projection.rows[0];
+    const tool = initial.visibleTurnItems[4]!;
+    const id = TurnItemId.make("next-tool");
+    const appended = {
+      ...tool,
+      position: 6,
+      sourceItemId: id,
+      item: { ...tool.item, id, ordinal: 8 },
+    };
+    timelineInput = { ...timelineInput, visibleTurnItems: [...initial.visibleTurnItems, appended] };
+    check();
+    expect(projection.rows[0]).toBe(history);
+    const late = { ...appended, item: { ...appended.item, runId: initial.historyRunId } };
+    timelineInput = { ...timelineInput, visibleTurnItems: [...initial.visibleTurnItems, late] };
+    check();
+    timelineInput = initial.timelineInput;
+    check();
     timelineInput = {
       ...timelineInput,
       visibleTurnItems: timelineInput.visibleTurnItems.map((row) =>
@@ -3261,7 +3331,7 @@ it.each([
       item: { type: "subagent", runId: "initial", subagentId: "review", status: "completed" },
     } as never,
   };
-  const ids = deriveMessagesTimelineRows({
+  const input = {
     timelineEntries: [
       work("delegate", "initial", 1),
       ...(childSecond < 5 ? [child] : []),
@@ -3287,10 +3357,22 @@ it.each([
     activeTurnStartedAt: null,
     turnDiffSummaries: [],
     supportsConversationRollback: false,
-  }).map((row) => row.id);
-  expect(ids).toContain("summary");
-  expect(ids).toContain("status");
-  expect(ids).not.toContain("read-logs");
+  } as const;
+  const ids = deriveMessagesTimelineRows(input).map((row) => row.id);
+  expect(ids.filter((id) => id !== "child-review")).toEqual([
+    "turn-fold:initial",
+    "summary",
+    "review",
+    "turn-fold:wake",
+    "status",
+  ]);
+  const expanded = deriveMessagesTimelineRows({
+    ...input,
+    expandedRunIds: new Set([RunId.make("wake")]),
+  });
+  expect(expanded.filter((row) => row.id === "review")).toHaveLength(1);
+  expect(expanded.map((row) => row.id)).toContain("work-toggle:check-size");
+  expect(expanded.map((row) => row.id)).not.toContain("delegate");
 });
 
 it("leaves the idle gap before a delegated task wakes the thread out of the worked time", () => {

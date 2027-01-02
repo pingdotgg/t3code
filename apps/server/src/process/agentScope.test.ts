@@ -34,6 +34,7 @@ const GiB = 1024 ** 3;
 interface FakeUnit {
   activeState: string;
   result: string;
+  loadState?: string;
   oomPolicy?: string;
   controlGroup?: string;
 }
@@ -42,6 +43,7 @@ const withFakeSystemd = <A, E>(
   body: (input: {
     readonly scope: Effect.Success<typeof make>;
     readonly units: Map<string, FakeUnit>;
+    readonly systemUnits: Map<string, FakeUnit>;
     readonly calls: ReadonlyArray<ReadonlyArray<string>>;
     /** The calls that have exited. */
     readonly completed: ReadonlyArray<ReadonlyArray<string>>;
@@ -52,18 +54,26 @@ const withFakeSystemd = <A, E>(
     readonly oomdKills: Set<string>;
     readonly stateDir: string;
     readonly cgroupRoot: string;
-    readonly memory: { total: number; swapKb: number };
+    readonly memory: { total: number; freeSwapKb: number };
+    /** Runs inside each successful set-property on the shared slice, before it takes effect. */
+    readonly onSetLimits: { current: Effect.Effect<void> };
+    /** A second server of the same user. */
+    readonly startAnother: Effect.Effect<Effect.Success<typeof make>>;
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
     oomPolicy = true,
     leftovers = false,
     liveOwner = false,
+    userUnits,
+    systemUnits: initialSystemUnits,
     slow = false,
   }: {
     readonly oomPolicy?: boolean;
     readonly leftovers?: boolean;
     readonly liveOwner?: boolean;
+    readonly userUnits?: ReadonlyArray<readonly [string, FakeUnit]>;
+    readonly systemUnits?: ReadonlyArray<readonly [string, FakeUnit]>;
     /** Every systemd call takes a second on the test clock, which runs alongside `body`. */
     readonly slow?: boolean;
   } = {},
@@ -74,15 +84,18 @@ const withFakeSystemd = <A, E>(
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
-    const units = new Map<string, FakeUnit>();
+    const units = new Map<string, FakeUnit>(userUnits);
+    const systemUnits = new Map<string, FakeUnit>(initialSystemUnits);
     const calls: Array<ReadonlyArray<string>> = [];
+    const failingVerbs = new Set<string>();
     const completed: Array<ReadonlyArray<string>> = [];
     const firstCall = yield* Deferred.make<void>();
-    const failingVerbs = new Set<string>();
     const timingOutVerbs = new Set<string>();
     let bodyDone = false;
     const oomdKills = new Set<string>();
-    const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
+    let memoryHighDropIn = "";
+    const onSetLimits = { current: Effect.void };
+    const memory = { total: 16 * GiB, freeSwapKb: 2 * 1024 ** 2 };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -107,18 +120,27 @@ const withFakeSystemd = <A, E>(
           if (!oomPolicy && args.some((arg) => arg.startsWith("--property=OOMPolicy="))) {
             return output("", 1);
           }
-          const [, verb, unit = ""] = args;
+          const [manager, verb, unit = ""] = args;
           if (failingVerbs.has(verb!)) return output("", 1);
           if (verb?.startsWith("--user-unit=")) {
             return output(oomdKills.has(verb.slice("--user-unit=".length)) ? "killed\n" : "");
           }
-          if (verb === "reset-failed") units.delete(unit);
+          if (verb === "set-property" && args[3] === "app-t3code-agents.slice") {
+            yield* onSetLimits.current;
+            memoryHighDropIn = `[Slice]\n${args[4]}\n`;
+          }
+          if (verb === "reset-failed" && manager === "--user") units.delete(unit);
           if (verb !== "show") return output("");
-          const state = units.get(unit);
+          const state =
+            manager === "--user"
+              ? units.get(unit)
+              : manager === "--system"
+                ? systemUnits.get(unit)
+                : undefined;
           return output(
             state === undefined
               ? "LoadState=not-found\nActiveState=inactive\nResult=success\n"
-              : `LoadState=loaded\nActiveState=${state.activeState}\nResult=${state.result}\n` +
+              : `LoadState=${state.loadState ?? "loaded"}\nActiveState=${state.activeState}\nResult=${state.result}\n` +
                   `OOMPolicy=${state.oomPolicy ?? ""}\nControlGroup=${state.controlGroup ?? ""}\n`,
           );
         }).pipe(
@@ -147,7 +169,10 @@ const withFakeSystemd = <A, E>(
         readFileString: (path) =>
           Effect.sync(() => {
             if (path === "/proc/meminfo") {
-              return `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`;
+              return `MemTotal:       16384 kB\nSwapTotal:      2097152 kB\nSwapFree:       ${memory.freeSwapKb} kB\n`;
+            }
+            if (path.endsWith("/app-t3code-agents.slice.d/50-MemoryHigh.conf")) {
+              return memoryHighDropIn;
             }
             const target = path.replace("/sys/fs/cgroup", cgroupRoot);
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
@@ -158,11 +183,15 @@ const withFakeSystemd = <A, E>(
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
     );
+    const startAnother = acquire.pipe(
+      Effect.provideContext(yield* Effect.context<Effect.Services<typeof acquire>>()),
+    );
     const running = acquire.pipe(
       Effect.flatMap((scope) =>
         body({
           scope,
           units,
+          systemUnits,
           calls,
           completed,
           failingVerbs,
@@ -171,6 +200,8 @@ const withFakeSystemd = <A, E>(
           stateDir,
           cgroupRoot,
           memory,
+          onSetLimits,
+          startAnother,
         }),
       ),
       // The layer closes after the test clock has stopped advancing.
@@ -291,6 +322,7 @@ describe("AgentScope service", () => {
         Effect.gen(function* () {
           const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
           expect(agent.args).toContain("--property=OOMPolicy=continue");
+          expect(agent.args).not.toContain("--property=ManagedOOMPreference=avoid");
           units.set(unitOf(agent), { activeState: "failed", result: "oom-kill" });
           expect(yield* scope.oomKilled("a")).toBe(true);
 
@@ -304,6 +336,7 @@ describe("AgentScope service", () => {
           expect(NodePath.resolve(anchored)).toBe(executable);
           expect(codex.args).toContain("--property=OOMPolicy=continue");
           expect(codex.args).not.toContain("--property=OOMPolicy=stop");
+          expect(codex.args).toContain("--property=ManagedOOMPreference=avoid");
           expect(codex.args).toContain("--property=TimeoutStopSec=10s");
           expect(codex.args).toContain("--collect");
           units.set(unitOf(codex), { activeState: "active", result: "success" });
@@ -482,7 +515,7 @@ describe("AgentScope service", () => {
   );
 
   it.effect("follows a live memory or swap change at the next launch", () =>
-    withFakeSystemd(({ scope, calls, failingVerbs, memory }) =>
+    withFakeSystemd(({ scope, calls, failingVerbs, memory, onSetLimits }) =>
       Effect.gen(function* () {
         const launch = scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
         const memoryLimits = () =>
@@ -511,10 +544,58 @@ describe("AgentScope service", () => {
           grown,
         ]);
 
-        // Without swap, MemoryHigh only throttles; MemoryMax must OOM-kill the runaway.
-        memory.swapKb = 0;
+        // Without free swap, MemoryHigh only throttles; MemoryMax must OOM-kill the runaway.
+        memory.freeSwapKb = 124;
         yield* launch;
         expect(memoryLimits().at(-1)).toEqual(["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`]);
+
+        memory.freeSwapKb = 1024 ** 2;
+        yield* launch;
+        expect(memoryLimits().at(-1)).toEqual(grown);
+
+        // A launch under the old MemoryMax could be OOM-killed, so it waits for the new one.
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        onSetLimits.current = Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+        );
+        memory.total = 30 * GiB;
+        const waiting = yield* Effect.forkChild(launch);
+        yield* Deferred.await(entered);
+        yield* Effect.yieldNow;
+        expect(waiting.pollUnsafe()).toBeUndefined();
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(waiting);
+      }),
+    ),
+  );
+
+  it.effect("corrects a limit another server set on the shared slice", () =>
+    withFakeSystemd(({ scope, calls, memory, startAnother }) =>
+      Effect.gen(function* () {
+        const launch = { command: "agent", args: [], name: "t", threadId: "a" };
+        const lastHigh = () =>
+          calls
+            .findLast(
+              ([, verb, , slice]) => verb === "set-property" && slice === "app-t3code-agents.slice",
+            )
+            ?.at(4);
+        const other = yield* startAnother;
+        yield* other.wrap(launch);
+
+        memory.freeSwapKb = 0;
+        yield* scope.wrap(launch);
+        expect(lastHigh()).toBe("MemoryHigh=infinity");
+
+        // The other server saw free swap before and sees it again now.
+        memory.freeSwapKb = 1024 ** 2;
+        yield* other.wrap(launch);
+        expect(lastHigh()).toBe(`MemoryHigh=${10 * GiB}`);
+
+        // This server last saw full swap and sees it again now.
+        memory.freeSwapKb = 0;
+        yield* scope.wrap(launch);
+        expect(lastHigh()).toBe("MemoryHigh=infinity");
       }),
     ),
   );
@@ -661,6 +742,119 @@ describe("AgentScope service", () => {
         expect(yield* scope.oomKilled("a")).toBe(false);
       }),
     ),
+  );
+
+  it.effect("steers oomd away from shared scopes only when user uresourced is not loaded", () =>
+    Effect.gen(function* () {
+      yield* withFakeSystemd(
+        ({ scope, units, calls, failingVerbs }) =>
+          Effect.gen(function* () {
+            const masked = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(masked.args).toContain("--property=ManagedOOMPreference=avoid");
+
+            units.set("uresourced.service", { activeState: "active", result: "success" });
+            const loaded = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(loaded.args).not.toContain("--property=ManagedOOMPreference=avoid");
+
+            units.delete("uresourced.service");
+            const absent = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(absent.args).toContain("--property=ManagedOOMPreference=avoid");
+
+            failingVerbs.add("show");
+            const failed = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(failed.args).not.toContain("--property=ManagedOOMPreference=avoid");
+
+            const uresourcedQueries = calls.filter(
+              ([, verb, unit]) => verb === "show" && unit === "uresourced.service",
+            );
+            expect(uresourcedQueries).toHaveLength(4);
+            expect(uresourcedQueries.every(([manager]) => manager === "--user")).toBe(true);
+          }),
+        {
+          systemUnits: [["uresourced.service", { activeState: "active", result: "success" }]],
+          userUnits: [
+            [
+              "uresourced.service",
+              { loadState: "masked", activeState: "inactive", result: "success" },
+            ],
+          ],
+        },
+      );
+
+      yield* withFakeSystemd(
+        ({ scope, units, calls, failingVerbs }) =>
+          Effect.gen(function* () {
+            const shared = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(shared.args).not.toContain("--property=ManagedOOMPreference=avoid");
+            expect(
+              calls.some((args) => args.includes("--property=ManagedOOMPreference=avoid")),
+            ).toBe(false);
+
+            units.set("uresourced.service", {
+              loadState: "masked",
+              activeState: "inactive",
+              result: "success",
+            });
+
+            failingVerbs.add("--scope");
+            const probeFailed = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(probeFailed.args).not.toContain("--property=ManagedOOMPreference=avoid");
+            failingVerbs.delete("--scope");
+
+            const recovered = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(recovered.args).toContain("--property=ManagedOOMPreference=avoid");
+
+            const repeated = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(repeated.args).toContain("--property=ManagedOOMPreference=avoid");
+            expect(
+              calls.filter((args) => args.includes("--property=ManagedOOMPreference=avoid")),
+            ).toHaveLength(2);
+          }),
+        {
+          userUnits: [["uresourced.service", { activeState: "active", result: "success" }]],
+        },
+      );
+    }),
   );
 });
 

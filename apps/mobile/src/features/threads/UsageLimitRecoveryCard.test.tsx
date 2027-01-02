@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 type ButtonProps = { label: string; disabled?: boolean; onPress: () => void };
 
+vi.mock("./useMessageTimeFormatter", () => ({ useTimestampFormat: () => "locale" }));
 vi.mock("react-native", () => ({
   Linking: { openURL: vi.fn() },
   Pressable: ({ children, disabled, onPress }: ButtonProps & { children: ReactNode }) => (
@@ -23,7 +24,7 @@ vi.mock("react-native", () => ({
     <div className={className}>{children}</div>
   ),
 }));
-vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
+vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn() }));
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children, className }: { children: ReactNode; className?: string }) => (

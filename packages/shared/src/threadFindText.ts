@@ -35,6 +35,7 @@ import {
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
+import { foldThreadSearchCase } from "./threadSearch.ts";
 import type { Nodes } from "mdast";
 import { defaultHandlers } from "mdast-util-to-hast";
 import { recoveredListItemBlocks } from "./markdownListIndentation.ts";
@@ -119,12 +120,12 @@ interface TextTree {
   readonly children?: ReadonlyArray<TextTree>;
 }
 
-// Fall back for Markdown, autolinks, skill mentions and trimmed whitespace.
-// Pipes only need a fallback for possible table delimiters. A delimiter row starts with
-// whitespace, a colon, a dash or a pipe followed by optional spaces and a colon or dash.
-// Inline links need `](` and reference definitions need `]:` in the same message.
+// Fall back for Markdown, autolinks, skill mentions and trimmed whitespace. Tabs between columns
+// are literal. Pipes only need a fallback for possible table delimiters. A delimiter row starts with
+// whitespace, a colon, a dash or a pipe followed by optional spaces or tabs and a colon or dash.
+// Inline links need `](`.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~<\\@★\p{Sc}]|&(?:#|[a-z][a-z0-9]*;)|(?:^|\n)(?: |[#>=:]|\| *[:-]|[+-](?!\d)|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|\][(:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+  /[\u0000-\u0008\u000B-\u001F\u007F\uFEFF*~<\\@★\p{Sc}]|&(?:#|[a-z][a-z0-9]*;)|(?:^|\n)(?:[ \t#>=:]|\|[ \t]*[:-]|[+-](?!\d)|\d{1,9}[.)](?:[ \t\n]|$))|[ \t](?=\n|$)|\]\(|\bwww\.|\b(?:mailto|xmpp):/iu;
 
 // A slash after a letter or digit (src/app.ts, 1/5) cannot start a bare absolute path.
 const UNSAFE_SLASH = /(?<![a-z0-9])\//i;
@@ -138,6 +139,8 @@ function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean):
   if (markdown.includes("\r")) markdown = markdown.replace(/\r\n/g, "\n");
   if (markdown.includes("/") && UNSAFE_SLASH.test(markdown)) return null;
   if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
+  // Reference and footnote definitions start a line with `[`. Indentation is excluded above.
+  if (markdown.includes("]:") && /^\[/m.test(markdown)) return null;
   if (hasCodexDirectiveMarker(markdown)) return null;
   if (markdown.includes("_") && UNSAFE_UNDERSCORE.test(markdown)) return null;
   if (markdown.includes("`")) {
@@ -376,6 +379,69 @@ function markdownThreadFindText(
   return segments;
 }
 
+// Rendering adds text for entities, percent escapes, footnote numbers and citations. `#L1C2-L3C4`
+// shows `L1–3`, and an unquoted HTML attribute can end at a plain space.
+const ADDS_TEXT =
+  /&(?:#|[a-z])|%[0-9a-f]{2}|\[\^|t3-citation:|#L\d+(?:C\d+)?[-\u2013]L?\d+C\d|<(?:a|img)\s[^<>]*=\s*[^\s"'<>]/i;
+const foldMarks = (text: string) =>
+  foldThreadSearchCase(text.normalize("NFD")).replace(/\p{M}+/gu, "");
+/** The words, with `|` between them where rendering may hide text: anywhere but at plain spaces. */
+const sourceWords = (text: string) =>
+  `|${foldMarks(text)
+    .replace(/[\t ]+/g, " ")
+    .replace(/[^\p{L}\p{N}]{2,}|[^\p{L}\p{N} ]/gu, "|")}|`;
+
+/** The words of a message's Markdown source, or `undefined` where rendering adds other text. */
+export function threadFindSourceWords(
+  {
+    role,
+    text,
+    context,
+  }: Pick<OrchestrationV2ConversationMessage, "text" | "context"> & {
+    readonly role: "user" | "assistant";
+  },
+  skills: readonly InlineSkill[],
+): string | undefined {
+  const addsText =
+    // An empty reply shows a fallback, and a skill mention shows the skill's name.
+    text.trim() === "" ||
+    (skills.length > 0 && /\p{Sc}/u.test(text)) ||
+    ADDS_TEXT.test(text) ||
+    hasCodexDirectiveMarker(text) ||
+    (role === "user" && !context && upgradeLegacyContextMessage(text).text !== text);
+  return addsText ? undefined : sourceWords(text);
+}
+
+/**
+ * Tells from {@link threadFindSourceWords} whether the rendered text can hold `query`, so a search
+ * parses only those messages. Otherwise rendering only drops text, and never part of a word or just
+ * a plain space. So each rendered word is part of a source word, or is joined from source words
+ * with more than a plain space beside them where they meet, as in `[foo](url "title")**bar**`.
+ */
+export function threadFindSourceFilter(query: string, folders: readonly (string | undefined)[]) {
+  // A file chip can show the names of parent folders.
+  const folderWords = sourceWords(folders.join("|"));
+  const queryWords = (foldMarks(query).match(/[\p{L}\p{N}]+/gu) ?? []).filter(
+    // It also turns `:12:3` into `L12:C3`.
+    (word) => !/^[lc](?:\d|$)/.test(word),
+  );
+  return (words: string) => {
+    const has = (part: string) => words.includes(part) || folderWords.includes(part);
+    return queryWords.every((word) => {
+      if (has(word)) return true;
+      const joins = new Set<number>();
+      for (let end = 1; end < word.length && has(word.slice(0, end)); end++)
+        if (has(`${word.slice(0, end)}|`)) joins.add(end);
+      for (const start of joins) {
+        if (has(`|${word.slice(start)}`)) return true;
+        for (let end = start + 1; end < word.length && has(`|${word.slice(start, end)}`); end++)
+          if (has(`|${word.slice(start, end)}|`)) joins.add(end);
+      }
+      return false;
+    });
+  };
+}
+
 /** Plans render `$skill` tokens literally (no skill chips), so they are indexed as written. */
 export function searchablePlanSegments(
   markdown: string,
@@ -396,7 +462,10 @@ export function searchablePlanSegments(
 }
 
 export function searchableMessageSegments(
-  message: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "streaming" | "context">,
+  message: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "streaming" | "context"> & {
+    /** From `send_to_user`: chat shows insight blocks and question fences in it as written. */
+    readonly sent?: boolean;
+  },
   cwd?: string,
   skills: readonly InlineSkill[] = [],
   theme?: "dark" | "light",
@@ -419,11 +488,11 @@ export function searchableMessageSegments(
   if (message.role !== "assistant") return null;
   const text =
     !message.streaming && message.text.trim().length === 0 ? "(empty response)" : message.text;
-  return markdownThreadFindText(blankCodexQuestionFences(text), {
+  return markdownThreadFindText(message.sent ? text : blankCodexQuestionFences(text), {
     cwd,
     skills,
     lineBreaks: shouldPreserveAssistantLineBreaks(message.text),
-    renderInsights: true,
+    renderInsights: !message.sent,
     theme,
     windowsDrivePaths,
     homeDirectory,

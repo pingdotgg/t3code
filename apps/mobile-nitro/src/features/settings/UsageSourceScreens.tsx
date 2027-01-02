@@ -10,7 +10,6 @@ import {
   sortMatrixEnvironments,
 } from "@t3tools/client-runtime/environment-matrix";
 import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   buildUsageSourceRows,
   hasUsageSourceInput,
@@ -42,27 +41,19 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
-import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage, StatusRow } from "./controls.tsx";
+import { ActionRow, ChoiceMenuRow, FieldRow, Note, SettingsPage, StatusRow } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { FormEnvironments } from "./FormEnvironments.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { secretValueSections } from "./ProviderSecretScreens.tsx";
 import { useProviderAccounts } from "./providers.ts";
 import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
+import { saveEnvironmentSettings } from "./settingsWrites.ts";
 import { sheetForm, useCloseWithForm } from "./sheetForm.ts";
 
 const useSettingsNavigation = () => useNavigation<StackNavigationProp<SettingsRoutes>>();
 
 const sourceForm = sheetForm<UsageSourceForm>("nitro:usage-source-form");
-
-const updateUsageSources: Parameters<typeof saveUsageSource>[4] = (environmentId, patch) =>
-  runAtomCommand(
-    appAtomRegistry,
-    serverEnvironment.updateSettings,
-    { environmentId, input: { patch } },
-    // A failure's cause can hold the key, so it's shown and not logged.
-    { reportFailure: false, reportDefect: false },
-  );
 
 /** Where quotas are read from besides the providers themselves, each once for all environments. */
 export function UsageSourcesSection(props: {
@@ -184,7 +175,7 @@ function SourceForm({ id, form }: { readonly id: number; readonly form: UsageSou
       source,
       (environmentId) =>
         appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.usageLimitSources,
-      updateUsageSources,
+      saveEnvironmentSettings,
     );
     if (sourceForm.read(id) === null) {
       // The sheet that would say so was closed meanwhile.
@@ -229,23 +220,22 @@ function SourceForm({ id, form }: { readonly id: number; readonly form: UsageSou
         {editing === null ? (
           <GroupedSection
             key="type"
-            title={m(msg("Type"))}
-            separated
             footer={
               http
                 ? m(msg("Reads an endpoint the environment can reach."))
                 : m(msg("Shows every account the hub pools."))
             }
           >
-            {(["cliproxy", "http"] as const).map((kind) => (
-              <ChoiceRow
-                key={kind}
-                title={usageSourceKindLabel(kind, m)}
-                selected={form.kind === kind}
-                disabled={fixed}
-                onPress={() => change({ kind })}
-              />
-            ))}
+            <ChoiceMenuRow
+              label={m(msg("Type"))}
+              options={(["cliproxy", "http"] as const).map((kind) => ({
+                id: kind,
+                title: usageSourceKindLabel(kind, m),
+              }))}
+              selected={form.kind}
+              disabled={fixed}
+              onSelect={(kind) => change({ kind })}
+            />
           </GroupedSection>
         ) : null}
         <GroupedSection
@@ -318,7 +308,7 @@ export function UsageSourceScreen() {
     });
     if (!confirmed) return;
     setRemoving(true);
-    const outcome = await removeUsageSource(editable, updateUsageSources);
+    const outcome = await removeUsageSource(editable, saveEnvironmentSettings);
     setRemoving(false);
     const failure = environmentWriteFailure(outcome, m);
     if (failure !== null) void showAlert(failure.title, failure.message);
@@ -341,7 +331,7 @@ export function UsageSourceScreen() {
                 title={m(msg("Enabled"))}
                 targets={usageSourceSwitchTargets(row)}
                 write={(environment, on) =>
-                  setUsageSourceEnabled(row, environment, on, updateUsageSources)
+                  setUsageSourceEnabled(row, environment, on, saveEnvironmentSettings)
                 }
               />
               <StatusRow

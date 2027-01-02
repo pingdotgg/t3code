@@ -1,70 +1,26 @@
 # Effect services
 
-Server features are Effect services. Transports call them: WebSocket RPC handlers in
-[`ws.ts`](../../apps/server/src/ws.ts), HTTP routes, MCP tools, scheduled tasks, and the CLI. This
-page holds the rules for writing them. The
-[Effect Service Conventions](../../.macroscope/check-run-agents/effect-service-conventions.md)
-review check enforces the same rules; keep the two in step.
-
 ## Where a feature lives
 
-A server capability is a method on a service in its domain folder (`project/`, `workspace/`, `git/`,
-`provider/`, ...). Extend the service that already owns the domain; add a new one only when none
-does.
+Follow a related handler to the service that owns the behavior (for example, in `project/`,
+`workspace/`, `git/` or `provider/`). Extend that service. Add one only when none fits.
+Logic inside a WebSocket handler is out of reach for MCP, scheduled tasks and the CLI, and
+needs a socket to test.
 
-A transport handler does three things: decode the request, call one service method, and map the
-service's typed errors to the transport's error. Nothing else. Filesystem, Git, process, or
-persistence work, folder naming, multi-step dispatch, retries, and rollback belong in the service.
-
-The reason is reach. Users trigger a capability from the WebSocket, agents reach it through MCP
-tools, and scheduled tasks and the CLI run it too. Logic written into one handler is missing from
-the others, and testing it needs a socket. Plain functions for pure work (a slug, an SVG, a
-message) are fine next to the service; the capability itself is the method.
-
-```ts
-// ws.ts: a thin handler
-[WS_METHODS.projectsCreateNew]: (input) =>
-  projectFolders
-    .createNamedProject(input)
-    .pipe(Effect.mapError((cause) => new ProjectCreateNewError({ cause }))),
-```
-
-Handlers don't add their own spans or request metrics. Group middleware authorizes every call
-([`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts)), and the server's group
-also instruments it
-([`RpcInstrumentation.ts`](../../apps/server/src/observability/RpcInstrumentation.ts)). A handler
-with per-call context, such as a thread id, adds it with `Effect.annotateCurrentSpan`.
+- A transport decodes input, calls one service method and maps typed errors. See
+  `projectsCreateNew` in [ws.ts](../../apps/server/src/ws.ts).
+- The service owns I/O, naming decisions, dispatch, retries and rollback. Keep pure formatting
+  and parsing in nearby functions.
+- [Authorization](../../apps/server/src/auth/RpcAuthorization.ts) and
+  [instrumentation](../../apps/server/src/observability/RpcInstrumentation.ts) run in group
+  middleware. Add per-call context with `Effect.annotateCurrentSpan`. Handlers add no request
+  metrics or spans.
 
 ## Shape of a service module
 
-One module per service, in this order: imports, errors and schemas, the `Context.Service` tag with
-its interface inline, `make`, then `layer`. [`WorkspacePaths.ts`](../../apps/server/src/workspace/WorkspacePaths.ts)
-and [`T3ProjectFileLoader.ts`](../../apps/server/src/project/T3ProjectFileLoader.ts) are good
-references.
-
-```ts
-export class FooWriteError extends Schema.TaggedError<FooWriteError>()("FooWriteError", {
-  path: Schema.String,
-  cause: Schema.Defect(),
-}) {
-  override get message(): string {
-    return "Failed to write the foo file.";
-  }
-}
-
-export class Foo extends Context.Service<
-  Foo,
-  { readonly write: (input: { readonly path: string }) => Effect.Effect<void, FooWriteError> }
->()("t3/area/Foo") {}
-
-const make = Effect.gen(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
-  // ...
-  return Foo.of({ write });
-});
-
-export const layer = Layer.effect(Foo, make);
-```
+Follow [T3ProjectFileLoader](../../apps/server/src/project/T3ProjectFileLoader.ts). Keep imports,
+errors and schemas, the `Context.Service` tag with inline interface, `make` and `layer` in one
+module, in that order.
 
 - **Imports.** Import Effect modules as namespaces from their subpaths:
   `import * as Effect from "effect/Effect"`, never `import { Effect } from "effect"`. Consumers use
@@ -92,18 +48,14 @@ export const layer = Layer.effect(Foo, make);
 
 ## Effect functions and tracing
 
-Reusable functions use `Effect.fn("Service.operation")`, not an arrow or declaration returning
-`Effect.gen`. The named form creates a span; `Effect.fn(function* ...)` only captures stack
-frames. Keep `Effect.gen` for inline programs and layer construction. Use
-`Effect.fnUntraced(function* ...)` for inline handlers that share the enclosing operation's span.
+Use `Effect.fn("Service.operation")` for reusable functions and I/O. Only the named form creates
+a span. Reserve `Effect.gen` for inline programs and layer construction.
 
-Default to named spans for service operations and I/O. Use `Effect.fnUntraced` deliberately for
-per-chunk/per-event work, tight loops, or helpers already covered by the same operation's span.
-Explain the reason beside the function or a group of related functions. A loop is not by itself
-an exemption: its outer operation can still have a useful span without tracing each iteration.
-Move existing span names and options into `Effect.fn` instead of adding a second span for the same
-operation; annotate the current span for attributes that depend on function arguments. Keep an
-explicit `withSpan` inside an untraced function when an outer tracer override must cover span creation.
+Prefer one span around a loop. For streaming responses, avoid a span per chunk.
+Use `Effect.fnUntraced` for hot loops or helpers sharing a span and explain why nearby.
+Move existing span names and options into `Effect.fn` and annotate the current span for
+argument-dependent attributes. Keep an explicit `withSpan` inside an untraced function when an
+outer tracer override must cover span creation.
 
 Pass effect combinators after the generator body. A transform that needs the function's input
 receives it after the effect. Use `Effect.fn.Return<A, E, R>` when the generator needs an explicit
@@ -155,9 +107,7 @@ optional-service layer. Don't route around the layer with an imperative runtime.
 
 ## Before you push
 
-- Does any handler you touched do more than decode, call, and map errors?
-- Could an agent (MCP) or a scheduled task use this capability? If not, is that deliberate?
-- Did you extend the domain's existing service before adding a new one?
-- Did you run knip? A new export with no importer fails it.
-- Does every directive you added that disables a lint, type-checker, or LSP diagnostic say why, in
-  a `-- reason` suffix or a comment above it?
+Check that MCP and scheduled tasks can reach the capability where intended.
+Explain each lint, type-checker or LSP suppression with a `-- reason` suffix or a comment above it.
+[Effect Service Conventions](../../.macroscope/check-run-agents/effect-service-conventions.md)
+reviews changed lines against these rules.

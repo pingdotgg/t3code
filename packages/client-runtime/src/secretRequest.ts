@@ -295,12 +295,18 @@ export function configuredSecretSources(
 
 const decodeSecretReference = Schema.decodeUnknownOption(SecretReference);
 
+/** An entered reference without the quotes 1Password's "Copy Secret Reference" puts around it. */
+export const secretReferenceText = (text: string): string => text.trim().replace(/^"(.*)"$/, "$1");
+
 /** The reference `text` names, or undefined when it is not `source`'s syntax. */
 export function secretRequestReference(
   source: SecretRequestSource,
   text: string,
 ): SecretReference | undefined {
-  const decoded = decodeSecretReference({ provider: source.id, reference: text.trim() });
+  const decoded = decodeSecretReference({
+    provider: source.id,
+    reference: secretReferenceText(text),
+  });
   return Option.isSome(decoded) && source.isReference(decoded.value.reference)
     ? decoded.value
     : undefined;
@@ -703,4 +709,39 @@ export function pastedSecretsInEdit(previous: string, next: string) {
   if (word(end - 1)) while (word(end)) end += 1;
   const paste = detectPastedSecrets(next.slice(start, end));
   return paste === null ? null : { start, end, ...paste };
+}
+
+/**
+ * The draft without any copy of a paste's keys, or null when one of them is not in it or is part
+ * of other text. `next` is the draft right after the paste; `text` is the draft now, which may
+ * have changed since.
+ */
+export function removePastedSecrets(
+  text: string,
+  next: string,
+  paste: NonNullable<ReturnType<typeof pastedSecretsInEdit>>,
+) {
+  // Whole tokens only: a key can be the start of a longer one.
+  const find = (draft: string, part: string, from = 0): number => {
+    const index = draft.indexOf(part, from);
+    const joined = [index, index + part.length].some((edge) =>
+      /\S{2}/.test(draft.slice(Math.max(0, edge - 1), edge + 1)),
+    );
+    return index >= 0 && joined ? find(draft, part, index + 1) : index;
+  };
+  const parts = paste.secrets.map((secret) => [secret.text.trim(), secret.value]);
+  // Checked before anything comes out: a longer key must not stand in for a deleted one.
+  if (!parts.every((own) => own.some((part) => find(text, part) >= 0))) return null;
+  const pasted = next.slice(paste.start, paste.end);
+  const at = text === next ? paste.start : find(text, pasted);
+  let caret = at < 0 ? -1 : at + paste.text.length;
+  let rest = at < 0 ? text : text.slice(0, at) + paste.text + text.slice(at + pasted.length);
+  for (const part of parts.flat()) {
+    for (let index = find(rest, part); index >= 0; index = find(rest, part)) {
+      rest = rest.slice(0, index) + rest.slice(index + part.length);
+      if (caret < 0) caret = index;
+      else if (caret > index) caret = Math.max(index, caret - part.length);
+    }
+  }
+  return paste.secrets.some((secret) => rest.includes(secret.value)) ? null : { text: rest, caret };
 }

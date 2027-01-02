@@ -211,6 +211,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    the variables and Settings -> Appearance can override them at runtime. The
    default stacks are mirrored in `appearanceFonts.ts`. */
 @theme {
+  /* Tailwind's greys have a `none` hue, which Chromium 134 and older mixes in as blue or yellow. */
+  --color-zinc-50: oklch(98.5% 0 0);
+  --color-neutral-100: oklch(97% 0 0);
+  --color-neutral-400: oklch(70.8% 0 0);
+  --color-neutral-950: oklch(14.5% 0 0);
   --font-sans:
     -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono:
@@ -527,18 +532,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    feature sets only while it paints. */
 
 /* Paint find results without changing rendered markdown or copied text. File find has its own
-   names and marker, so it and thread find can be open at the same time. */
+   names and marker, so it and thread find can be open at the same time. The tokens carry the theme
+   because a highlight selector cannot take the dark variant. */
 [data-thread-find-highlights]::highlight(t3-thread-find),
 [data-thread-find-highlights] ::highlight(t3-thread-find),
 [data-file-find-highlights]::highlight(t3-file-find),
 [data-file-find-highlights] ::highlight(t3-file-find) {
-  color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
-  background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
-
-  @variant dark {
-    color: var(--app-theme-search-match-foreground, oklch(0.970151 0 0));
-    background-color: var(--app-theme-search-match-background, oklch(0.55 0.1 85));
-  }
+  color: var(--app-theme-search-match-foreground, var(--find-match-foreground));
+  background-color: var(--app-theme-search-match-background, var(--find-match-background));
 }
 
 [data-thread-find-highlights]::highlight(t3-thread-find-active),
@@ -552,18 +553,19 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
 }
 
-/* Formulas take the find tint whole; a text highlight through their SVG hides glyphs. Highlight
-   selectors never match the dark variant, so these keep the colours text matches really show. */
+/* Formulas take the find tint whole; a text highlight through their SVG hides glyphs. */
 [data-thread-find-highlights] [data-markdown-math="inline"][data-thread-find-match="match"],
-[data-thread-find-highlights] [data-markdown-math="display"][data-thread-find-match="match"] > svg {
-  color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
-  background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
+[data-thread-find-highlights] [data-markdown-math="display"][data-thread-find-match="match"] > svg,
+[data-file-find-highlights] [data-markdown-math="inline"][data-file-find-match="match"],
+[data-file-find-highlights] [data-markdown-math="display"][data-file-find-match="match"] > svg {
+  color: var(--app-theme-search-match-foreground, var(--find-match-foreground));
+  background-color: var(--app-theme-search-match-background, var(--find-match-background));
 }
 
 [data-thread-find-highlights] [data-markdown-math="inline"][data-thread-find-match="active"],
-[data-thread-find-highlights]
-  [data-markdown-math="display"][data-thread-find-match="active"]
-  > svg {
+[data-thread-find-highlights] [data-markdown-math="display"][data-thread-find-match="active"] > svg,
+[data-file-find-highlights] [data-markdown-math="inline"][data-file-find-match="active"],
+[data-file-find-highlights] [data-markdown-math="display"][data-file-find-match="active"] > svg {
   color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
   background-color: var(
     --app-theme-search-match-active-background,
@@ -861,7 +863,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       transparent
     );
   }
-  body[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
+  [data-citation-comment-highlights]::highlight(t3-assistant-citation-comment),
+  [data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
     background-color: color-mix(
       in oklab,
       var(--assistant-citation-highlight-color) var(--assistant-citation-highlight-peak),
@@ -1146,7 +1149,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 
   [data-preview-panel-mode="inline"] [data-right-panel-surface-content] [data-surface-subheader] {
-    height: calc(var(--spacing) * 7);
     min-height: calc(var(--spacing) * 7);
     margin-bottom: calc(var(--spacing) * 3);
     border-bottom-color: transparent;
@@ -1367,6 +1369,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   /* Read aloud: a soft wash on the block being read and a strong one on the spoken word. */
   --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
   --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
+  --find-match-foreground: oklch(0.216164 0.028283 77.423);
+  --find-match-background: oklch(0.915 0.11 85);
   --assistant-citation-highlight-color: var(--primary);
   --assistant-citation-highlight-peak: 45%;
   /* Messages from a guest link, and the sidebar Request status. */
@@ -1428,6 +1432,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --info-foreground: var(--color-blue-400);
     --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
     --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
+    --find-match-foreground: oklch(0.970151 0 0);
+    --find-match-background: oklch(0.55 0.1 85);
     @supports (color: oklch(from white min(l, 0.62) c h)) {
       --assistant-citation-highlight-color: oklch(from var(--primary) min(l, 0.62) c h);
       --assistant-citation-highlight-peak: 80%;
@@ -1876,7 +1882,7 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
   --contrast-placeholder: color-mix(
     in oklab,
     color-mix(in oklab, var(--placeholder) var(--appearance-contrast-base), var(--background)),
-    var(--appearance-contrast-target) var(--appearance-contrast-boost)
+    var(--appearance-contrast-target) var(--appearance-contrast-border-boost)
   );
   --contrast-secondary-label: color-mix(
     in oklab,
@@ -2942,6 +2948,12 @@ code {
   flex: none;
   height: 1lh;
   cursor: pointer;
+}
+
+/* Otherwise Shift+Up on a first line with a checkbox selects nothing. Not while the pointer is
+   down, so a drag that ends on a checkbox still selects its line. */
+.composer-tiptap:not(:active) li[data-checked] > label {
+  user-select: none;
 }
 
 .composer-tiptap li[data-checked] > label input[type="checkbox"] {
