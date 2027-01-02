@@ -1168,21 +1168,45 @@ describe("extractMcpToolCallIdentity", () => {
   });
 
   // regression: #71581 only a server command that runs a T3 tool is that tool's call.
-  it.each(["mcp-t3_code message_user --help", "mcp-t3_code --help", "mcp-other message_user hi"])(
-    "leaves %s a command",
-    (command) => {
-      const toolCall = toolCallFromUpdate({
-        sessionUpdate: "tool_call",
-        toolCallId: "toolu_omp_server_command",
-        kind: "execute",
-        title: "Terminal",
-        status: "pending",
-        rawInput: { command },
-      });
+  it.each([
+    "mcp-t3_code message_user --help",
+    "mcp-t3_code --help",
+    "mcp-other message_user hi",
+    "mcp-t3_code send_to_user --help | head -20",
+    "mcp-t3_code message_user --help 2>&1",
+    "mcp__t3_code_message_user -h 2>&1 | head",
+  ])("leaves %s a command", (command) => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "toolu_omp_server_command",
+      kind: "execute",
+      title: "Terminal",
+      status: "pending",
+      rawInput: { command },
+    });
 
-      expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
-    },
-  );
+    expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
+  });
+
+  it.each([
+    'mcp-t3_code message_user --help; echo "---"; mcp-t3_code message_user --message "It is 51."',
+    'mcp__t3_code_message_user --help 2>&1 | head\nmcp__t3_code_message_user "It is 51."',
+  ])("finds the T3 tool run after a help run in %s", (command) => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "toolu_omp_help_then_run",
+      kind: "execute",
+      title: "Terminal",
+      status: "pending",
+      rawInput: { command },
+    });
+
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "t3-code",
+      tool: "message_user",
+      anyInput: true,
+    });
+  });
 
   it("unwraps fx tool_call proxy calls to the T3 tool they run", () => {
     // Captured from fx 0.0.20 when it loads T3's tools lazily through tool_search.

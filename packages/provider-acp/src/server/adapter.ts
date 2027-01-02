@@ -7359,7 +7359,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               compactDynamicToolOutput(rawOutputRecord?.result)?.isError === true;
             const callInputKey =
               resolvedT3Tool !== null && !isHtmlRender
-                ? `${toolCall.toolCallId}\0${resolvedT3Tool}\0${McpProviderSessions.hashToolInput(input)}`
+                ? // A shell-run call's input is its command line, which no kept result is matched on.
+                  `${toolCall.toolCallId}\0${resolvedT3Tool}\0${mcpIdentity.anyInput ? "" : McpProviderSessions.hashToolInput(input)}`
                 : undefined;
             if (
               status === "completed" &&

@@ -972,6 +972,29 @@ const T3_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\
 const T3_MCP_SERVER_COMMAND_CALL =
   /^\s*mcp[-_]{1,2}t3[-_]?code\s+(?<tool>[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/i;
 
+// A leading help run of an MCP tool command, through its redirections to the end of that command.
+const MCP_COMMAND_HELP_RUN =
+  /^\s*mcp[-_]{1,2}[A-Za-z0-9_.-]+(?:\s+[A-Za-z0-9_.-]+)?\s+(?:--help|-h)(?![\w-])(?:[^;&|\n]|>&)*/;
+const MCP_COMMAND_START = /(?:^|[;&|\n])\s*(?=mcp[-_]{1,2}[A-Za-z0-9])/;
+
+/**
+ * A help run prints usage and runs no tool, so the call is whichever MCP tool command follows it
+ * in the script, or none (`<command> --help | head`).
+ */
+function afterMcpCommandHelpRuns(command: string): string {
+  let rest = command;
+  // Bounded so a script of nothing but help runs costs a few passes, not one per run.
+  for (let runs = 0; runs < 4; runs += 1) {
+    const help = MCP_COMMAND_HELP_RUN.exec(rest);
+    if (help === null) return rest;
+    const following = rest.slice(help[0].length);
+    const next = MCP_COMMAND_START.exec(following);
+    if (next === null) return "";
+    rest = following.slice(next.index + next[0].length);
+  }
+  return "";
+}
+
 // The deferred proxy as a shell command: `<tool_call program> <tool> --arguments '<json>'`.
 const T3_MCP_COMMAND_PROXY_ARGS =
   /^\s+(?<name>[A-Za-z0-9_.-]+)(?:\s+--arguments(?:=|\s+)(?<arguments>[\s\S]*))?$/;
@@ -1114,7 +1137,8 @@ export function extractMcpToolCallIdentity(
   }
   // Agents may expose MCP tools as shell commands named after the tool (`mcp__t3_code_<tool> args`);
   // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
-  const commandCall = T3_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
+  const shellCommand = afterMcpCommandHelpRuns(toolCall.command ?? "");
+  const commandCall = T3_MCP_COMMAND_CALL.exec(shellCommand)?.groups;
   if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
     const commandTool = T3_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
     if (commandTool === T3_MCP_TOOL_CALL_PROXY) {
@@ -1129,12 +1153,8 @@ export function extractMcpToolCallIdentity(
       return { server: "t3-code", tool: commandTool, anyInput: true };
     }
   }
-  const serverCommandCall = T3_MCP_SERVER_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
-  if (
-    serverCommandCall?.tool !== undefined &&
-    T3_MCP_TOOL_NAMES.has(serverCommandCall.tool) &&
-    !/^\s*(?:--help|-h)\s*$/.test(serverCommandCall.args ?? "")
-  ) {
+  const serverCommandCall = T3_MCP_SERVER_COMMAND_CALL.exec(shellCommand)?.groups;
+  if (serverCommandCall?.tool !== undefined && T3_MCP_TOOL_NAMES.has(serverCommandCall.tool)) {
     return { server: "t3-code", tool: serverCommandCall.tool, anyInput: true };
   }
   const candidates = [
