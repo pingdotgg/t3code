@@ -200,8 +200,9 @@ const LateOriginHost = Html.component({
                   ChatMarkdown(h, {
                     key: "reply",
                     props: {
+                      // Servers name their environment with a UUID, which marks a short thread path.
                       markdown:
-                        "Preserve this sentence.\n\nSee [the thread](http://server.test/local/thread-1).",
+                        "Preserve this sentence.\n\nSee [the thread](http://server.test/4f7c2a9e-1b3d-4e5f-8a6b-9c0d1e2f3a4b/thread-1).",
                       theme: "dark",
                       className: "t3-words-markdown t3-chat-markdown",
                       findText: false,
@@ -226,7 +227,9 @@ it.live(
         yield* Layer.build(BrowserHost.mount(LateOriginHost, {}, container));
         const link = () => container.querySelector(".t3-chat-markdown a");
         yield* Effect.promise(() =>
-          expect.poll(() => link()?.getAttribute("href")).toBe("http://server.test/local/thread-1"),
+          expect
+            .poll(() => link()?.getAttribute("href"))
+            .toBe("http://server.test/4f7c2a9e-1b3d-4e5f-8a6b-9c0d1e2f3a4b/thread-1"),
         );
         const sentence = container.querySelector(".t3-chat-markdown p")!;
         const text = sentence.firstChild!;

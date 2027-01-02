@@ -339,9 +339,14 @@ const externalUrl = (href: string) => {
   }
 };
 
-function goToAnchor(doc: Document, anchor: string | null) {
-  if (anchor) (doc.getElementById(anchor) ?? doc.getElementsByName(anchor)[0])?.scrollIntoView();
-  else doc.defaultView?.scrollTo(0, 0);
+function goToAnchor(doc: Document, anchor: string | null, container: HTMLElement) {
+  const target = anchor && (doc.getElementById(anchor) ?? doc.getElementsByName(anchor)[0]);
+  if (target) target.scrollIntoView();
+  else if (!anchor || anchor.toLowerCase() === "top") {
+    doc.defaultView?.scrollTo(0, 0);
+    // A zoomed fixed-layout page scrolls in its container, not in its own window.
+    container.scrollTo(0, 0);
+  }
 }
 
 export type NarrationState = { readonly playing: boolean; readonly failed: boolean };
@@ -374,7 +379,13 @@ function createNarration(
     if (!target || !view) return;
     target.classList.add("t3-epub-narration-active");
     const rect = target.getBoundingClientRect();
-    if (rect.top < 0 || rect.bottom > view.innerHeight)
+    // A paginated chapter lays its text out in columns, so the cue can be off to either side.
+    if (
+      rect.top < 0 ||
+      rect.bottom > view.innerHeight ||
+      rect.left < 0 ||
+      rect.right > view.innerWidth
+    )
       target.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
   const pause = () => {
@@ -536,7 +547,7 @@ export const MountEpubFrame = Mount.makeStream(
             video.addEventListener("fullscreenchange", () => focusFullscreenVideo(video));
           }
           layout();
-          goToAnchor(doc, current.location.anchor);
+          goToAnchor(doc, current.location.anchor, node);
           doc.addEventListener("click", (click) => {
             const view = doc.defaultView;
             const target = click.target;
@@ -554,7 +565,7 @@ export const MountEpubFrame = Mount.makeStream(
             if (linkIndex === null) return;
             const index = Number(linkIndex);
             const anchor = link.getAttribute("data-epub-anchor");
-            if (index === current.location.index) goToAnchor(doc, anchor);
+            if (index === current.location.index) goToAnchor(doc, anchor, node);
             Queue.offerUnsafe(queue, { _tag: "Navigated", location: { index, anchor } });
           });
         });
@@ -590,7 +601,7 @@ export const MountEpubFrame = Mount.makeStream(
             layout();
             const doc = frame.contentDocument;
             if (doc?.body && previous.location.anchor !== args.location.anchor) {
-              goToAnchor(doc, args.location.anchor);
+              goToAnchor(doc, args.location.anchor, node);
             }
           }),
         ).pipe(Effect.forkScoped);

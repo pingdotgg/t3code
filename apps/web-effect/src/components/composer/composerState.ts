@@ -227,6 +227,8 @@ export const ComposerProps = Schema.Struct({
   draftKey: Schema.optional(Schema.String),
   /** Set by a side chat pane: this composer owns the presses made in that pane, not the main chat's. */
   sideChat: Schema.optional(Schema.Boolean),
+  /** A side chat's composer takes desktop captures while its pane has focus, as apps/web's. */
+  takesSnapShots: Schema.optional(Schema.Boolean),
   placeholder: Schema.optional(Schema.String),
   autoFocus: Schema.optional(Schema.Boolean),
   /** Why sending is blocked, shown in place of the send action. */

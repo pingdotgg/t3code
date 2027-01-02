@@ -3,10 +3,10 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
-import { type DesktopSnapShot, type DesktopSnapShotEvent } from "@t3tools/contracts/ipc";
 import { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DESKTOP_WINDOW } from "../testkit/FakeDesktop.ts";
+import { CAPTURE_SOURCE, desktopCaptures } from "../testkit/FakeSnapShots.ts";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -130,52 +130,6 @@ const limitedToSupervised = {
 const dump = () => new File([new Uint8Array(PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1)], "dump.bin");
 const ROOMY = {
   capabilities: { repositoryIdentity: true, fileAttachments: { maxUploadBytes: 2 * 1024 ** 3 } },
-};
-
-const CAPTURE_SOURCE = {
-  kind: "snap-shot" as const,
-  capturedAt: "2026-12-01T12:00:00.000Z",
-  appName: "Safari",
-  windowTitle: "Docs",
-};
-// The desktop app's window captures: it says one started, then that it is ready to read.
-const desktopCaptures = () => {
-  const listeners = new Set<(event: DesktopSnapShotEvent) => void>();
-  const pending: Array<DesktopSnapShot> = [];
-  const emit = (event: DesktopSnapShotEvent) => {
-    for (const listener of listeners) listener(event);
-  };
-  return {
-    desktop: {
-      onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      listPendingSnapShots: async () => pending.map(({ dataUrl: _, ...item }) => item),
-      readSnapShot: async (id: string) => pending.find((capture) => capture.id === id)!,
-      dismissSnapShotAnimation: async () => {},
-      acknowledgeSnapShot: async (id: string) => {
-        pending.splice(
-          pending.findIndex((capture) => capture.id === id),
-          1,
-        );
-      },
-      getLocalEnvironmentEnabled: () => true,
-      getLocalEnvironmentBootstraps: () => [],
-    },
-    capture: (id: string) => {
-      emit({ type: "started", id });
-      pending.push({
-        id,
-        name: "shot.png",
-        mimeType: "image/png",
-        sizeBytes: ONE_PIXEL_PNG.length,
-        source: CAPTURE_SOURCE,
-        dataUrl: `data:image/png;base64,${btoa(String.fromCharCode(...ONE_PIXEL_PNG))}`,
-      });
-      emit({ type: "ready", id });
-    },
-  };
 };
 
 const COPIED_TERMINAL = {

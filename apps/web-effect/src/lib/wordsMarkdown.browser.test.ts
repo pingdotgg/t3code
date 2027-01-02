@@ -321,6 +321,9 @@ it("keeps adjacent badge labels apart, linked or not, as apps/web's minimap (#61
   ).toBe("build coverage license");
 });
 
+/** Servers name their environment with a UUID, which is what marks a short thread path. */
+const SHORT_ENV = "0b9f6c1e-3d52-4c7a-9e18-5f2a7d40c6b3";
+
 it.live(
   "treats a thread link on the app's own origin as a thread, not a web page, as apps/web (#53431)",
   () =>
@@ -331,7 +334,7 @@ it.live(
       const container = yield* mount(
         [
           "- [Hosted](https://app.t3.codes/threads/env-1/thread-1)",
-          `- [Short](${origin}/env-1/thread-1)`,
+          `- [Short](${origin}/${SHORT_ENV}/thread-1)`,
           `- [Canonical](${origin}/threads/env-1/thread-1)`,
           `- [Elsewhere](${otherPort.origin}/threads/env-1/thread-1)`,
         ].join("\n"),
@@ -346,7 +349,38 @@ it.live(
         Array.from(container.querySelectorAll(".t3-chat-thread-link"), (anchor) =>
           anchor.getAttribute("href"),
         ),
-      ).toEqual(Array.from({ length: 3 }, () => "/linked/here/env-1/thread-1"));
+      ).toEqual([
+        "/linked/here/env-1/thread-1",
+        `/linked/here/${SHORT_ENV}/thread-1`,
+        "/linked/here/env-1/thread-1",
+      ]);
+    }),
+);
+
+it.live(
+  "keeps a same-origin file link a web link when its first segment names no environment, as apps/web (#70847)",
+  () =>
+    Effect.gen(function* () {
+      const origin = window.location.origin;
+      const container = yield* mount(
+        [
+          `- [Download APK](${origin}/build-shelf/Reader-a1b2.apk)`,
+          `- [Manual](${origin}/build-shelf/manual)`,
+          "- [Elsewhere](https://files.example.test/build-shelf/manual)",
+        ].join("\n"),
+      );
+      yield* Effect.promise(() =>
+        expectElement.poll(() => container.querySelectorAll("li a").length).toBe(3),
+      );
+      expect(
+        Array.from(container.querySelectorAll("a[target=_blank]"), (anchor) =>
+          anchor.getAttribute("href"),
+        ),
+      ).toEqual([
+        `${origin}/build-shelf/Reader-a1b2.apk`,
+        `${origin}/build-shelf/manual`,
+        "https://files.example.test/build-shelf/manual",
+      ]);
     }),
 );
 

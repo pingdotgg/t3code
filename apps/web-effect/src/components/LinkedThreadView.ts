@@ -292,7 +292,6 @@ const LinkedThreadViewBase = Html.component({
     const model = {
       ...state,
       detail: kept?.detail ?? null,
-      working: kept?.working ?? false,
       error: retrying ? null : (live?.error ?? kept?.error ?? null),
       loaded: (kept?.detail ?? null) !== null,
       // Without names, the label falls back to "a linked environment".
@@ -315,6 +314,8 @@ const LinkedThreadViewBase = Html.component({
       model.error === null || model.error === undefined
         ? null
         : linkedThreadFailure(model.error, { via, label }, m);
+    // A stopped read keeps the transcript, but the work it last showed may be over.
+    const working = failure === null && (kept?.working ?? false);
     const messages = (model.detail?.items ?? []).flatMap((item) =>
       item._tag === "UserMessage" ||
       item._tag === "AssistantMessage" ||
@@ -508,7 +509,7 @@ const LinkedThreadViewBase = Html.component({
           h.span
             .class("truncate text-muted-foreground")
             .children(
-              model.working
+              working
                 ? m(msg`On ${{ label }} via ${{ via }} · Working`)
                 : m(msg`On ${{ label }} via ${{ via }}`),
             ),

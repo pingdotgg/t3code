@@ -259,7 +259,7 @@ import { projectGroupMembers } from "../lib/projectGroups.ts";
 import { scopeProjectKey } from "./settings/CoreScopeSentence.ts";
 import type { SettingsAvailability } from "./settings/CoreSettingsSearch.ts";
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
-import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
+import { currentSnoozePresets, THREAD_ACTION_SHORTCUTS } from "./sidebar/sidebarMenus.ts";
 import {
   makeNewProjectCreator,
   makeOperationRunner,
@@ -2977,6 +2977,8 @@ const PALETTE_SHORTCUTS: ReadonlySet<string> = new Set([
   "chat.newLocal",
   "chat.newWithoutProject",
 ]);
+/** The current thread's actions; the page ignores their keys while the palette lists them. */
+const THREAD_ACTION_COMMANDS: ReadonlySet<string> = new Set(Object.values(THREAD_ACTION_SHORTCUTS));
 
 /** The palette's own keys, as apps/web's handleKeyDown; the page ignores them while it shows. */
 export function paletteShortcut(
@@ -2992,11 +2994,13 @@ export function paletteShortcut(
   });
   if (command === null) return null;
   if (threadJumpIndexFromCommand(command) !== null) return command;
-  if (!PALETTE_SHORTCUTS.has(command)) return null;
-  // A new-thread key with no row to pick keeps its usual meaning.
-  return command.startsWith("chat.new") && !items.some((item) => item.command === command)
-    ? null
-    : command;
+  // Pin acts on the highlighted row, whatever the palette lists.
+  const runsListedItem =
+    command.startsWith("chat.new") ||
+    (command !== "thread.pin" && THREAD_ACTION_COMMANDS.has(command));
+  if (!PALETTE_SHORTCUTS.has(command) && !runsListedItem) return null;
+  // A new-thread or thread action key with no row to pick keeps its usual meaning.
+  return runsListedItem && !items.some((item) => item.command === command) ? null : command;
 }
 
 type CommandPaletteKeybindings = ReturnType<typeof keybindingsOf>;

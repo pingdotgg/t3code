@@ -85,7 +85,8 @@ const SidebarUpdatePillMessage = UiSchema.TaggedEnum({
   },
   Ticked: { now: Schema.Number },
   FinishedDialogCheck: {},
-  CheckedProviders: { lines: Schema.Array(Schema.String) },
+  FinishedProviderCheck: { versionsFailed: Schema.Boolean },
+  CheckedProviders: { lines: Schema.Array(Schema.String), versionsFailed: Schema.Boolean },
   CountedRunningThreads: { stopped: Schema.Number, continuing: Schema.Number },
   PressedConfirmEverything: {},
   PressedCancelEverything: {},
@@ -261,6 +262,8 @@ const PillModel = Schema.Struct({
   confirmingInstall: ConfirmDialog.State(Schema.String),
   /** Checks the Update everything dialog started that still run; reopening can start more. */
   dialogChecks: Schema.Number,
+  /** The last provider check could not look up versions, so an empty plan is not up to date. */
+  providerVersionsFailed: Schema.Boolean,
   running: Schema.NullOr(Schema.Struct({ stopped: Schema.Number, continuing: Schema.Number })),
   now: Schema.Number,
   /** The language when the first machines arrived, for the notices that report a run after this app relaunched. */
@@ -449,6 +452,7 @@ export const SidebarUpdatePill = Html.component({
       confirming: false,
       confirmingInstall: null,
       dialogChecks: 0,
+      providerVersionsFailed: false,
       running: null,
       now: 0,
     }),
@@ -526,7 +530,13 @@ export const SidebarUpdatePill = Html.component({
             ? opened.run(CheckForDesktopUpdate.make({ locale }).pipe(Command.map(finished)))
             : opened;
           return checked
-            .run(RefreshProviderUpdates.make({ locale: null }).pipe(Command.map(finished)))
+            .run(
+              RefreshProviderUpdates.make({ locale: null }).pipe(
+                Command.map(({ versionsFailed }) =>
+                  SidebarUpdatePillMessage.FinishedProviderCheck({ versionsFailed }),
+                ),
+              ),
+            )
             .run(
               CountRunningThreads.make(restartIds(everything.plan)).pipe(
                 Command.map((counts) => SidebarUpdatePillMessage.CountedRunningThreads(counts)),
@@ -556,7 +566,9 @@ export const SidebarUpdatePill = Html.component({
           .run(CheckForDesktopUpdate.make({ locale }).pipe(Command.map(completed)))
           .run(
             RefreshProviderUpdates.make({ locale }).pipe(
-              Command.map((lines) => SidebarUpdatePillMessage.CheckedProviders({ lines })),
+              Command.map(({ lines, versionsFailed }) =>
+                SidebarUpdatePillMessage.CheckedProviders({ lines, versionsFailed }),
+              ),
             ),
           );
       },
@@ -576,10 +588,18 @@ export const SidebarUpdatePill = Html.component({
         return toast === null ? step : step.send(Toast.Owner, toast);
       },
       FinishedDialogCheck: ($) => $.evolve({ dialogChecks: (count) => Math.max(0, count - 1) }),
-      CheckedProviders: ($, { lines }) =>
+      FinishedProviderCheck: ($, { versionsFailed }) =>
+        $.evolve({
+          dialogChecks: (count) => Math.max(0, count - 1),
+          providerVersionsFailed: versionsFailed,
+        }),
+      CheckedProviders: ($, { lines, versionsFailed }) =>
         lines.length === 0
-          ? $.model
-          : $.send(Toast.Owner, providerCheckFailedToast(messagesFor($.reads.i18n.locale), lines)),
+          ? $.evolve({ providerVersionsFailed: versionsFailed })
+          : $.evolve({ providerVersionsFailed: versionsFailed }).send(
+              Toast.Owner,
+              providerCheckFailedToast(messagesFor($.reads.i18n.locale), lines),
+            ),
       CountedRunningThreads: ($, counts) => $.evolve({ running: counts }),
       PressedCancelEverything: ($) => $.evolve({ confirming: false }),
       PressedConfirmEverything: ($) => {
@@ -649,6 +669,10 @@ export const SidebarUpdatePill = Html.component({
             : [everything.plan.uncheckedProvidersNote],
         running: model.running,
         checking: model.dialogChecks > 0,
+        checkFailed:
+          state?.status === "error" ||
+          model.providerVersionsFailed ||
+          everything.plan.uncheckedProvidersNote !== null,
         onConfirm: SidebarUpdatePillMessage.PressedConfirmEverything(),
         onClose: SidebarUpdatePillMessage.PressedCancelEverything(),
       });

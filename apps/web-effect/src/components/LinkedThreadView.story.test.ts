@@ -4,6 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Component from "effect/ui/Component";
 import * as Router from "effect/ui/Router";
 import * as Story from "effect/ui/testing/Story";
+import * as Locator from "effect/ui/testing/Locator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 
 import { AppRoute } from "../routes.ts";
 import { THREAD_DETAILS } from "../../testkit/fixtures/ViewModels.ts";
@@ -38,6 +40,26 @@ describe("LinkedThreadView", () => {
         threadId: props.threadId,
       });
       s.resolve(RetryLinkedThread, Component.noop);
+    }),
+  );
+
+  it.effect("a read that stops no longer says the thread is working, as apps/web (#70495)", () =>
+    Effect.gen(function* () {
+      const shown = Object.values(THREAD_DETAILS)[0];
+      assert.isDefined(shown);
+      if (shown === undefined) return;
+      // Its replies render through mounts this scene leaves out.
+      const detail = { ...shown, items: [] };
+      const s = yield* HtmlScene.make(LinkedThreadView, props);
+      s.keepPending("names")
+        .loaded("kept", { detail, working: true, error: null })
+        .emitted(LinkedThreadViewEvents.LoadedTitle({ title: detail.title }))
+        .loaded("thread", { error: null });
+      s.expect(Locator.text("· Working", { exact: false })).toExist();
+      // The stream failed: what the view last showed still says working.
+      s.loaded("thread", { error: "gone" });
+      s.expect(Locator.text("On a linked environment via Studio")).toExist();
+      s.expect(Locator.text("· Working", { exact: false })).toBeAbsent();
     }),
   );
 

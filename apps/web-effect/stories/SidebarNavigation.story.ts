@@ -220,6 +220,18 @@ it.effect(
     }).pipe(Effect.provide(sidebarApp)),
 );
 
+it.effect("a thread action's key runs it while the palette lists it, as apps/web (#70665)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const search = HtmlLocator.label("Command palette search");
+    yield* play.press("k", mod());
+    yield* play.expect(option("Settle thread")).toExist();
+    yield* play.keydown(search, "s", { ...mod(), shift: true, code: "KeyS", editable: true });
+    yield* play.expect(search).toBeAbsent();
+    yield* play.expect(row("Try Effect UI")).toBeAbsent();
+  }).pipe(Effect.provide(sidebarApp)),
+);
+
 it.effect(
   "a row snoozes from its clock, custom or not, shares with a guest, takes a dropped file, and lists a keys-only draft",
   () =>

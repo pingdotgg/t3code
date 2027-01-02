@@ -42,6 +42,8 @@ export interface UpdateEverythingDialogOptions<M> {
   readonly busy?: boolean | undefined;
   /** Machines are still looking for provider updates, so more rows can appear. */
   readonly checking?: boolean | undefined;
+  /** The last check for updates failed, so an empty list does not mean up to date. */
+  readonly checkFailed?: boolean | undefined;
 }
 
 function runningText(
@@ -107,7 +109,9 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
                     ? m(msg("Checking for updates…"))
                     : skipped.length > 0
                       ? m(msg("Nothing to update"))
-                      : m(msg("Up to date"))
+                      : options.checkFailed === true
+                        ? m(msg("Could not check for updates"))
+                        : m(msg("Up to date"))
                   : m(
                       msg`${plural({ count: updating.length }, { one: gtPart`Update ${{ count: updating.length }} machine?`, other: gtPart`Update ${{ count: updating.length }} machines?` })}`,
                     )),

@@ -6,6 +6,8 @@ import {
 } from "@t3tools/contracts/ipc";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
+import { WsDefect } from "@t3tools/client-runtime/testkit/Wire";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -689,4 +691,75 @@ it.effect(
         desktopApp("/threads/thread-1", updater([], IDLE_UPDATE_STATE), codexCheckFailed),
       ),
     ),
+);
+
+it.effect(
+  "Update everything says it could not check, not up to date, when the provider check fails, as apps/web (#70734)",
+  () => {
+    const codex = provider({ ...CODEX_ENCODED, version: "0.50.0" });
+    const upToDate = { ...IDLE_UPDATE_STATE, status: "up-to-date" as const };
+    let host: FakeHost | undefined;
+    let failing = false;
+    return Effect.gen(function* () {
+      host = (yield* PlayServers).primary.host;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const update = HtmlLocator.role("button", { name: /^Update / });
+      yield* play.expect(update).toExist();
+      failing = true;
+      yield* play.click(update);
+      const dialog = HtmlLocator.role("alertdialog");
+      yield* play.expect(dialog).toHaveText(/^Could not check for updates/);
+      yield* play.expect(Locator.inside(dialog, Locator.text("Up to date"))).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        desktopApp(
+          "/threads/thread-1",
+          {
+            ...updater([], upToDate),
+            checkForUpdate: async () => ({ checked: true, state: upToDate }),
+          },
+          {
+            primary: {
+              serverConfig: {
+                providers: [
+                  provider({
+                    ...CODEX_ENCODED,
+                    version: "0.50.0",
+                    versionAdvisory: {
+                      status: "behind_latest",
+                      currentVersion: "0.50.0",
+                      latestVersion: "0.51.0",
+                      checkedAt: null,
+                      updateCommand: "npm install -g @openai/codex@latest",
+                      canUpdate: true,
+                      message: null,
+                    },
+                  }),
+                ],
+              },
+              answers: {
+                // The server drops the cached latest versions, then cannot look them up again.
+                [WS_METHODS.serverRefreshProviders]: (input: {
+                  readonly refreshModels?: boolean | undefined;
+                }) =>
+                  !failing || input.refreshModels !== true
+                    ? Effect.succeed({ providers: host?.serverConfig.providers ?? [] })
+                    : Effect.sync(() =>
+                        host?.pushServerConfig({
+                          version: 1,
+                          type: "providerStatuses",
+                          payload: { providers: [codex] },
+                        }),
+                      ).pipe(
+                        Effect.andThen(
+                          Effect.die(new WsDefect({ message: "npm registry unreachable" })),
+                        ),
+                      ),
+              },
+            },
+          },
+        ),
+      ),
+    );
+  },
 );

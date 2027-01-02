@@ -1023,6 +1023,29 @@ it.effect(
 );
 
 it.effect(
+  "a cut draft pasted back keeps its text and its file when the text lost the file's chip, as apps/web (#70563)",
+  () =>
+    Effect.gen(function* () {
+      const servers = yield* PlayServers;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      // The pasted text names no chip for the file it carries.
+      yield* play.mounted(
+        MountPromptEditor,
+        Object.assign(pastedFrom("", [copiedFile("att-notes")]), { text: "Ship it" }),
+      );
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.match(yield* editorValue, /^Ship it \[notes\.txt\]\(t3-context:[^)]*\) ?$/);
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const [sent] = servers.primary.commands.messages();
+      assert.deepStrictEqual(
+        sent?.attachments.map((attachment) => attachment.name),
+        ["notes.txt"],
+      );
+      assert.match(sent?.text ?? "", /^Ship it \[notes\.txt\]/);
+    }).pipe(Effect.provide(laptopHolding({ "att-notes": "hello" }))),
+);
+
+it.effect(
   "a re-pasted picture's chip points at the copy the draft holds, as apps/web [#52456]",
   () =>
     Effect.gen(function* () {

@@ -20,6 +20,7 @@ import {
 import { AuthEnvironmentMaintainScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import { type ServerSelfUpdateOutcome, type ServerConfig } from "@t3tools/contracts/server";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
@@ -30,6 +31,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-i18n";
@@ -86,8 +88,13 @@ export class UpdateFleet extends Context.Service<
     /**
      * Drops each manageable machine's cached latest provider versions, so new updates show. With
      * `report` it also returns apps/web's lines for the machines that could not check.
+     * `versionsFailed`: a machine could not look up provider versions at all. The server checks
+     * versions before it refreshes models, so a failed model refresh still knows them.
      */
-    readonly refreshProviders: (report: M | null) => Effect.Effect<ReadonlyArray<string>>;
+    readonly refreshProviders: (report: M | null) => Effect.Effect<{
+      readonly lines: ReadonlyArray<string>;
+      readonly versionsFailed: boolean;
+    }>;
     /** Threads now running on these machines, which a restart interrupts. */
     readonly runningThreads: (ids: ReadonlyArray<EnvironmentId>) => Effect.Effect<number>;
     /** One machine's update state as this client runs it, with its config; null while unknown. */
@@ -125,6 +132,8 @@ export class UpdateFleet extends Context.Service<
     ) => Effect.Effect<void>;
   }
 >()("@t3tools/web-effect/services/desktop/UpdateFleet") {}
+
+const isProviderSetupError = Schema.is(ProviderSetupError);
 
 const isRunning = (status: string) =>
   status === "preparing" || status === "starting" || status === "running";
@@ -379,21 +388,24 @@ const make = Effect.gen(function* () {
           ),
         { concurrency: "unbounded" },
       );
-      if (report === null) return [];
-      const failed = results.flatMap((result) => {
-        if (result === null || Exit.isSuccess(result.exit)) return [];
-        if (Cause.hasInterruptsOnly(result.exit.cause)) return [];
-        const error = Cause.squash(result.exit.cause);
-        return [
-          `${result.machine.label}: ${thrownErrorMessage(error, report) ?? report(msg("Refresh failed."))}`,
-        ];
+      const failures = results.flatMap((result) =>
+        result === null || Exit.isSuccess(result.exit) || Cause.hasInterruptsOnly(result.exit.cause)
+          ? []
+          : [{ machine: result.machine, error: Cause.squash(result.exit.cause) }],
+      );
+      const versionsFailed = failures.some(
+        ({ error }) => !isProviderSetupError(error) || error.operation !== "refresh-models",
+      );
+      if (report === null) return { lines: [], versionsFailed };
+      const failed = failures.map(({ machine, error }) => {
+        return `${machine.label}: ${thrownErrorMessage(error, report) ?? report(msg("Refresh failed."))}`;
       });
       const unchecked = results.flatMap((result) => {
         if (result === null || Exit.isFailure(result.exit)) return [];
         const names = uncheckedProviderNames(result.exit.value.providers);
         return names === "" ? [] : [`${result.machine.label}: ${names}`];
       });
-      return [...failed, ...unchecked];
+      return { lines: [...failed, ...unchecked], versionsFailed };
     }),
     serverUpdate: (environmentId) =>
       Stream.zipLatest(
@@ -558,7 +570,9 @@ export const layerFor = (input: {
             input.updateProvider?.(machine, candidate) ??
             Effect.succeed({ status: "updated", driver: candidate.driver } as const),
         ),
-        refreshProviders: Effect.fn("UpdateFleet.refreshProviders")(() => Effect.succeed([])),
+        refreshProviders: Effect.fn("UpdateFleet.refreshProviders")(() =>
+          Effect.succeed({ lines: [], versionsFailed: false }),
+        ),
         serverUpdate: (environmentId) =>
           SubscriptionRef.changes(state).pipe(
             Stream.map((list) => {

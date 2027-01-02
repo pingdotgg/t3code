@@ -284,7 +284,9 @@ export const DesktopUpdateSettingsRows = Html.component({
           )
           .run(
             RefreshProviderUpdates.make({ locale }).pipe(
-              Command.map((lines) => DesktopUpdateSettingsRowsMessage.CheckedProviders({ lines })),
+              Command.map(({ lines }) =>
+                DesktopUpdateSettingsRowsMessage.CheckedProviders({ lines }),
+              ),
             ),
           );
       },
