@@ -126,26 +126,40 @@ describe("MCP server form", () => {
     const mode = { kind: "edit", name: "tracker", config: saved } as const;
     const moved = { ...draftOf("tracker", saved.transport), url: "https://new.example/mcp" };
     const steps: Array<string> = [];
-    const save = async () => {
+    const patches: Array<object> = [];
+    const save = async (patch: object) => {
       steps.push("save");
+      patches.push(patch);
       return AsyncResult.success(undefined);
     };
+    let current: McpServerConfig | undefined = saved;
     await saveServerDraft(mode, moved, {
       signOut: async ({ server }) => {
         steps.push(`sign out ${server}`);
+        current = { ...saved, enabled: true };
         return AsyncResult.success(undefined);
       },
       save,
-      hasServer: () => true,
+      currentConfig: () => current,
       canSetStartup: true,
     });
     expect(steps).toEqual(["sign out tracker", "save"]);
+    expect(patches).toEqual([
+      {
+        mcpServers: {
+          tracker: {
+            enabled: true,
+            transport: { ...saved.transport, url: "https://new.example/mcp" },
+          },
+        },
+      },
+    ]);
 
     steps.length = 0;
     const { result } = await saveServerDraft(mode, moved, {
       signOut: async () => AsyncResult.failure(Cause.fail("offline")),
       save,
-      hasServer: () => true,
+      currentConfig: () => saved,
       canSetStartup: true,
     });
     expect(result?._tag).toBe("Failure");
@@ -158,10 +172,17 @@ describe("MCP server form", () => {
         return AsyncResult.success(undefined);
       },
       save,
-      hasServer: () => exists,
+      currentConfig: () => (exists ? saved : undefined),
       canSetStartup: true,
     });
     expect(removed.result).toBeNull();
+    const alreadyRemoved = await saveServerDraft(mode, moved, {
+      signOut: async () => AsyncResult.success(undefined),
+      save,
+      currentConfig: () => undefined,
+      canSetStartup: true,
+    });
+    expect(alreadyRemoved.result).toBeNull();
     expect(steps).toEqual([]);
   });
 
@@ -174,6 +195,8 @@ describe("MCP server form", () => {
         transport: { type: "stdio" as const, command: "files-mcp", args: [], env: [] },
       },
     };
+    // Switched off elsewhere since the form opened.
+    const current = { ...mode.config, enabled: false };
     const patches: Array<object> = [];
     const commands = {
       signOut: async () => AsyncResult.success(undefined),
@@ -181,7 +204,7 @@ describe("MCP server form", () => {
         patches.push(patch);
         return AsyncResult.success(undefined);
       },
-      hasServer: () => true,
+      currentConfig: () => current,
     };
     const projectId = ProjectId.make("project");
     const settings = {
@@ -193,7 +216,7 @@ describe("MCP server form", () => {
     };
     const draft = initialDraft(mode, settings);
     expect(draft.eager).toBe(true);
-    const mcpServers = { files: mode.config };
+    const mcpServers = { files: current };
     const off = { ...draft, eager: false };
     await saveServerDraft(mode, off, { ...commands, canSetStartup: true });
     await saveServerDraft(mode, off, { ...commands, canSetStartup: false });
@@ -209,14 +232,14 @@ describe("MCP server form", () => {
     await saveServerDraft(own, { ...ownDraft, eager: true }, { ...commands, canSetStartup: true });
     expect(patches).toEqual([
       {
-        setProjectMcpServer: { projectId, name: "files", server: { ...mode.config, eager: true } },
+        setProjectMcpServer: { projectId, name: "files", server: { ...current, eager: true } },
       },
     ]);
     // Unchanged or locked by policy, the choice is left out so the environment keeps its own.
     patches.length = 0;
     await saveServerDraft(own, ownDraft, { ...commands, canSetStartup: true });
     await saveServerDraft(own, { ...ownDraft, eager: true }, { ...commands, canSetStartup: false });
-    const kept = { setProjectMcpServer: { projectId, name: "files", server: mode.config } };
+    const kept = { setProjectMcpServer: { projectId, name: "files", server: current } };
     expect(patches).toEqual([kept, kept]);
   });
 });
