@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import type { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, NodeId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   canStopNativeSubagent,
   isOrchestrationV2WorkActive,
@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
@@ -26,6 +27,13 @@ import type { M } from "gt-i18n";
 type Projection = OrchestrationV2ThreadProjection;
 type Subagent = OrchestrationV2Subagent;
 type RunId = Projection["runs"][number]["id"];
+type LinkedThreadsOwner = Pick<Projection["thread"], "id" | "createdAt"> & {
+  readonly linkedThreads?: Projection["thread"]["linkedThreads"];
+};
+type SubagentsProjection = Pick<Projection, "runs" | "subagents"> & {
+  /** Names the threads on other machines a captain has. */
+  readonly thread?: LinkedThreadsOwner;
+};
 
 /** An excluded child was archived or deleted, unless its shell returned or it works again. */
 function isGoneChildSubagent(
@@ -407,13 +415,13 @@ export function hasSettledDelegatedChild(
 /** Lightweight check for whether a thread has any non-rolled-back subagents across all turns. */
 export function hasAnyThreadSubagents(input: {
   readonly currentThreadId: ThreadId;
-  readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
+  readonly projection: SubagentsProjection | null | undefined;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
 }): boolean {
   const projection = input.projection;
   let rolledBackRunIds: Set<RunId> | null = null;
-  if (projection != null && projection.subagents.length > 0) {
+  if (projection != null && (projection.subagents.length > 0 || projection.thread?.linkedThreads)) {
     for (const run of projection.runs) {
       if (run.status === "rolled_back") {
         rolledBackRunIds ??= new Set();
@@ -421,8 +429,10 @@ export function hasAnyThreadSubagents(input: {
       }
     }
     let shellIds: Set<ThreadId> | null = null;
-    for (const subagent of projection.subagents) {
-      if (subagent.runId !== null && rolledBackRunIds?.has(subagent.runId) === true) continue;
+    const shown = projection.subagents.filter(
+      (subagent) => subagent.runId === null || rolledBackRunIds?.has(subagent.runId) !== true,
+    );
+    for (const subagent of withLinkedThreads(shown, projection.thread)) {
       // Matches deriveThreadSubagentsOverview.
       if (input.excludedChildIds != null) {
         shellIds ??= new Set(input.shells.map((shell) => shell.id));
@@ -483,9 +493,67 @@ function resolveFocusSubagentRunId(
   return latestUpdated.runId;
 }
 
+/**
+ * The threads on other machines a captain took over are its own by its record, not by their
+ * tasks: one that has done nothing for it yet has none, and one given back leaves its old ones.
+ */
+function withLinkedThreads(
+  subagents: ReadonlyArray<Subagent>,
+  thread: LinkedThreadsOwner | undefined,
+): ReadonlyArray<Subagent> {
+  const held = thread?.linkedThreads ?? [];
+  const claimIds = new Set(held.map((claim) => claim.claimId));
+  const tasked = new Set<string>();
+  const own = subagents.filter(({ remoteChild }) => {
+    if (remoteChild?.claimId === undefined) return true;
+    tasked.add(remoteChild.claimId);
+    return claimIds.has(remoteChild.claimId);
+  });
+  if (thread === undefined || held.every((claim) => tasked.has(claim.claimId))) {
+    return own.length === subagents.length ? subagents : own;
+  }
+  return [
+    ...own,
+    ...held.flatMap((claim): Subagent[] =>
+      tasked.has(claim.claimId)
+        ? []
+        : [
+            {
+              id: NodeId.make(`linked-thread:${claim.claimId}`),
+              threadId: thread.id,
+              runId: null,
+              parentNodeId: NodeId.make(`linked-thread:${claim.claimId}`),
+              origin: "app_owned",
+              createdBy: "user",
+              driver: ProviderDriverKind.make("remote"),
+              providerInstanceId: claim.modelSelection.instanceId,
+              providerThreadId: null,
+              childThreadId: null,
+              remoteChild: {
+                environmentId: claim.environmentId,
+                threadId: claim.threadId,
+                label: claim.label,
+                title: claim.title,
+                claimId: claim.claimId,
+              },
+              nativeTaskRef: null,
+              prompt: claim.title,
+              title: claim.title,
+              model: claim.modelSelection.model,
+              status: "completed",
+              result: null,
+              startedAt: null,
+              completedAt: null,
+              updatedAt: thread.createdAt,
+            },
+          ],
+    ),
+  ];
+}
+
 export function deriveThreadSubagentsOverview(input: {
   readonly currentThreadId: ThreadId;
-  readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
+  readonly projection: SubagentsProjection | null | undefined;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly reopenedRemoteTaskIds?: ReadonlySet<NodeId> | undefined;
   readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
@@ -493,7 +561,9 @@ export function deriveThreadSubagentsOverview(input: {
   readonly resolve?: M;
 }): ThreadSubagentsOverview {
   const resolve = input.resolve ?? mSource;
-  const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
+  const partition = partitionProjectionSubagents(input.projection);
+  const { rolledBackOnlyChildThreadIds } = partition;
+  const eligible = withLinkedThreads(partition.eligible, input.projection?.thread);
   const focusRunId = resolveFocusSubagentRunId(input.projection, eligible);
   const latestByChildThread = selectLatestSubagentsByChildThread(eligible);
   // Archived and deleted children leave the active shells, but the parent keeps its record. Only a

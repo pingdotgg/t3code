@@ -268,7 +268,7 @@ export function SidebarThreadGroup(props: {
   canPin: boolean;
   /** Pins the threads under the heading, or in Pinned unpins every pinned thread of the group. */
   onPin: (outlineId: string) => void;
-  /** Dragging the heading moves the group. */
+  /** Dragging the heading moves the group, or its threads to a captain. */
   draggable: boolean;
   /** The drag left the list, so the heading stays in place. */
   contextDrag: boolean;

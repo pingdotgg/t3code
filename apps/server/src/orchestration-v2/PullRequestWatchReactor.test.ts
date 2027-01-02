@@ -1479,6 +1479,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       const merged = yield* createWatchedThread("read-merged");
       const slow = yield* createWatchedThread("read-slow");
       const slowRead = yield* Deferred.make<void>();
+      const releaseSlowRead = yield* Deferred.make<void>();
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = merged.threadId;
+      const afterSequence = yield* eventSink.latestSequence({ threadId });
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -1493,7 +1497,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                 });
                 return projectId === `${slow.threadId}-project`
                   ? Deferred.succeed(slowRead, undefined).pipe(
-                      Effect.andThen(Effect.sleep("5 minutes")),
+                      Effect.andThen(Deferred.await(releaseSlowRead)),
                       Effect.as(detail),
                     )
                   : Effect.succeed({ ...detail, state: "merged" as const });
@@ -1508,9 +1512,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       );
       const sweep = yield* Effect.forkChild(reactor.sweep);
       yield* Deferred.await(slowRead);
-      yield* TestClock.adjust("1 minute");
+      // Advancing the clock does not wait for the wake command to commit.
+      yield* eventSink.stream({ threadId, afterSequence }).pipe(
+        Stream.filter(({ event }) => event.type === "message.updated"),
+        Stream.runHead,
+      );
       const duringSlowRead = yield* wakes;
-      yield* TestClock.adjust("5 minutes");
+      yield* Deferred.succeed(releaseSlowRead, undefined);
       yield* Fiber.join(sweep);
 
       assert.deepEqual(yield* wakes, ["#7: merged, stopped watching"]);
@@ -1978,7 +1986,12 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           effects: [],
         });
       });
-      const read = (headSha: string, wake?: string, checksPendingBefore?: boolean) =>
+      const read = (
+        headSha: string,
+        wake?: string,
+        checksPendingBefore?: boolean,
+        includesRemarks?: boolean,
+      ) =>
         orchestrator.dispatch({
           type: "thread.pull-request-watch.sync",
           commandId: CommandId.make(`${threadId}-read-${wake ?? headSha}`),
@@ -1993,6 +2006,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                 wake: {
                   messageId: MessageId.make(`${threadId}-${wake}`),
                   text: "Checks failed",
+                  ...(includesRemarks && { includesRemarks }),
                   notification: {
                     source: { kind: "monitor" as const },
                     outcome: "updated" as const,
@@ -2004,7 +2018,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
 
       yield* send("work");
       yield* read("aaaaaaaaaa", "wake");
-      yield* send("later");
+      // A user's message would go first anyway; a comment wake stays behind this one.
+      yield* read("aaaaaaaaaa", "later", undefined, true);
       assert.equal((yield* runOf("wake"))?.status, "queued");
       // The agent pushes and ends its turn before the watch reads the new head.
       yield* orchestrator.dispatch({
@@ -2430,7 +2445,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       );
       assert.isDefined(yield* watchOf);
       const ends = [...(byThread.get(threadId)?.values() ?? [])];
-      assert.isTrue(ends.some((end) => AgentPullRequestEnds.endsPullRequest(end, key.number)));
+      assert.isTrue(ends.some((end) => AgentPullRequestEnds.endsPullRequest(end, key)));
 
       yield* Deferred.succeed(hostAnswers, undefined);
       // Waits for the read in flight.

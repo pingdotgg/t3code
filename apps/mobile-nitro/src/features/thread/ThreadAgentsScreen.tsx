@@ -4,7 +4,7 @@ import {
   captainRequestsByThread,
   captainRequestText,
   captainRowThreadKey,
-  canRemoveFromCaptain,
+  captainRowRemoval,
   captainCounts,
   captainCountsText,
   captainThreadModel,
@@ -377,13 +377,9 @@ function AgentRowBody(props: {
         ? { environmentId, threadId: row.childThreadId }
         : null;
   const captain = tree.parentShell?.captain ? tree.parentShell : null;
+  const captainRef = captain === null ? null : { environmentId, threadId: captain.id };
   const removable =
-    tree.canMoveThreads &&
-    captain !== null &&
-    row.childShell !== null &&
-    canRemoveFromCaptain(row.childShell, captain.id)
-      ? { threadRef: { environmentId, threadId: row.childShell.id }, captainThreadId: captain.id }
-      : null;
+    tree.canMoveThreads && captainRef !== null ? captainRowRemoval(row, captainRef) : null;
   const request = tree.requestByThread.get(captainRowThreadKey(row, environmentId) ?? "");
   const pr =
     tree.parentShell?.captain && row.childShell !== null
@@ -490,10 +486,7 @@ function AgentRowBody(props: {
                 id: "remove-from-captain",
                 title: m(msg("Remove from captain")),
                 systemImage: "square.stack.3d.up",
-                onPress: () =>
-                  void moveThreadToCaptain(removable.threadRef, {
-                    from: removable.captainThreadId,
-                  }),
+                onPress: () => void moveThreadToCaptain(removable, { from: captainRef! }),
               },
             ]),
         ...(childShell === null || row.subtreeActive
@@ -667,10 +660,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         overview.rows.map((row) =>
           captainThreadModel(
             row,
-            (remote) =>
-              remote === undefined
-                ? [...providerLookup.byInstanceId.values()].map(({ provider }) => provider)
-                : undefined,
+            (remote) => (remote === undefined ? [...providerLookup.values()] : undefined),
             m,
           ),
         ),

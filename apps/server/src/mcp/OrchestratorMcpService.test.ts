@@ -2652,16 +2652,25 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     );
   });
 
-  it.effect.each(["already advertised", "newly advertised", "still unavailable"] as const)(
-    "rechecks a delegated model that is %s",
-    (availability) =>
+  const delegatedModels = [
+    { availability: "already advertised", byDriver: false },
+    { availability: "newly advertised", byDriver: false },
+    { availability: "newly advertised", byDriver: true },
+    { availability: "recovered", byDriver: true },
+    { availability: "still unavailable", byDriver: false },
+  ] as const;
+  it.effect.each(delegatedModels)(
+    "rechecks a delegated model that is $availability (by driver: $byDriver)",
+    ({ availability, byDriver }) =>
       Effect.gen(function* () {
         const museInstanceId = ProviderInstanceId.make("muse");
         const model = "muse-wonder-1.0";
+        const driverKind = ProviderDriverKind.make("muse");
+        const disabled = ProviderInstanceId.make("muse-disabled");
         const provider = (advertisedModel: string) =>
           providerSnapshot({
             instanceId: museInstanceId,
-            driver: ProviderDriverKind.make("muse"),
+            driver: driverKind,
             model: advertisedModel,
           });
         const commands: Array<OrchestrationV2ServerCommand> = [];
@@ -2671,7 +2680,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           threadId: parentThreadId,
           childThreadId,
           providerInstanceId: museInstanceId,
-          driver: ProviderDriverKind.make("muse"),
+          driver: driverKind,
           model,
           status: "running",
         });
@@ -2679,7 +2688,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const delegation = service.delegateTask(scope, {
             task: "Review the change.",
-            target: { providerInstanceId: museInstanceId, model },
+            target: byDriver
+              ? { driverKind, model }
+              : { providerInstanceId: museInstanceId, model },
             mode: "async",
             clientRequestId: availability,
           });
@@ -2704,7 +2715,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           Effect.provide(
             layerOrchestratorMcp({
               providers: [
-                provider(availability === "already advertised" ? model : "muse-spark-1.3"),
+                { ...provider(model), instanceId: disabled },
+                availability === "recovered"
+                  ? { ...provider(model), status: "error", auth: { status: "unauthenticated" } }
+                  : provider(availability === "already advertised" ? model : "muse-spark-1.3"),
               ],
               wrapProviderRegistry: (real) =>
                 ProviderRegistry.ProviderRegistry.of({
@@ -2717,11 +2731,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       ];
                     }),
                 }),
-              adapterInstanceIds: [museInstanceId],
+              adapterInstanceIds: [disabled, museInstanceId],
               wrapThreads: (real) =>
                 ThreadManagementService.ThreadManagementService.of({
                   ...real,
                   hasReceipt: () => Effect.succeed(false),
+                  isProviderInstanceEnabledForProject: ({ instanceId }) =>
+                    Effect.succeed(instanceId !== disabled),
                   getThreadRecords: (threadId) =>
                     Effect.succeed(
                       threadId === parentThreadId
@@ -3475,6 +3491,36 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.equal((yield* orchestrator.getThreadProjection(raisedId)).runs.length, 0);
 
           if (parentEnabled) {
+            const batch = { ...withPrompt, clientRequestId: "queued-follow-up" };
+            const created = (yield* service.createThreads(scope, batch)).threads[0]!;
+            assert.isNotNull(created.runId);
+            const queued = yield* service.sendToThread(scope, {
+              threadId: created.threadId,
+              message: "Review the result next.",
+              mode: "queue",
+            });
+            assert.notEqual(queued.runId, created.runId);
+            const retry = (yield* service.createThreads(scope, batch)).threads[0]!;
+            assert.equal(retry.runId, created.runId);
+
+            // A steering restart keeps the run and puts the steering message in its place.
+            const { runs } = yield* orchestrator.getThreadProjection(created.threadId);
+            const firstRun = runs.find((run) => run.id === created.runId)!;
+            yield* (yield* EventSink.EventSinkV2).write({
+              events: [
+                {
+                  id: EventId.make("event:steering-restart"),
+                  type: "run.updated",
+                  threadId: created.threadId,
+                  runId: firstRun.id,
+                  occurredAt: yield* DateTime.now,
+                  payload: { ...firstRun, userMessageId: MessageId.make("message:steering") },
+                },
+              ],
+            });
+            const restarted = (yield* service.createThreads(scope, batch)).threads[0]!;
+            assert.equal(restarted.runId, created.runId);
+
             const emojiAtLimit = yield* service.createThreads(scope, {
               threads: [{ ...request.threads[0]!, prompt: `${"a".repeat(76)}😀 and more work.` }],
               clientRequestId: "emoji-title",
@@ -3633,6 +3679,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         clientRequestId: "delegate-retry",
       };
       const first = yield* service.delegateTask(scope, request);
+      const changed = yield* service
+        .delegateTask(scope, { ...request, task: "Run the tests." })
+        .pipe(Effect.flip);
+      assert.equal(changed.code, "invalid_request");
+      assert.include(changed.message, "different task");
       providers[0] = snapshot("gpt-5.6");
 
       const retried = yield* service.delegateTask(scope, request);
