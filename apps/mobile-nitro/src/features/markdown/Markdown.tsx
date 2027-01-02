@@ -12,6 +12,7 @@ import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
   agentMarkdownParts,
   androidMathJson,
+  foldedMarkdownParts,
   joinLinksJson,
   type MarkdownImage,
   type MarkdownPart,
@@ -149,6 +150,8 @@ export interface MarkdownProps {
   readonly mathScrollKey?: string | undefined;
   /** Names the message, so a fold the user toggled stays so when its row is recycled. */
   readonly foldKey?: string | undefined;
+  /** Folds an agent's `<details>` blocks where no images or templates are drawn. */
+  readonly folds?: boolean;
   readonly streaming?: boolean;
   /** A link tapped, or opened from the default menu; without it, web links open in Safari. */
   readonly onLinkPress?: (url: string) => void;
@@ -213,7 +216,9 @@ function citePart(group: CitationGroup, index: number, text: string, start: numb
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const [group] = useState<CitationGroup>(() => ({ views: new Map(), parts: [], cite: undefined }));
   const parts = !props.renderImage
-    ? null
+    ? props.folds
+      ? foldedMarkdownParts(props.text)
+      : null
     : props.renderTemplate
       ? agentMarkdownParts(props.text)
       : markdownParts(props.text);

@@ -1136,14 +1136,21 @@ function partsWithTemplates(markdown: string): ReadonlyArray<MarkdownPart> {
   return markdown.includes(TEMPLATE_DIRECTIVE) ? templateParts(markdown) : markdownParts(markdown);
 }
 
+const DETAILS_OPEN = /<details\b/i;
+
 // Folds split first, so a template or an image inside a fold stays inside it.
-const detailsParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
+function splitFolds(
+  markdown: string,
+  split: (text: string) => ReadonlyArray<MarkdownPart>,
+): ReadonlyArray<MarkdownPart> {
   const segments = splitMarkdownDetails(markdown, markdownWithHtmlScriptNumbers);
-  if (!segments.some((segment) => segment.kind === "details")) return partsWithTemplates(markdown);
+  if (!segments.some((segment) => segment.kind === "details")) return split(markdown);
   // Each piece renders as its own document, so it carries the reply's link definitions.
   const definitions = markdownReferenceDefinitions(markdown);
   const prefix = definitions.length > 0 ? `${definitions.join("\n")}\n\n` : "";
-  const withDefinitions = (text: string) => (prefix && text.includes("[") ? prefix + text : text);
+  const prefixLines = prefix.split("\n").length - 1;
+  const withDefinitions = (text: string) =>
+    prefix && text.includes("[") && !text.startsWith(prefix) ? prefix + text : text;
   const parts: MarkdownPart[] = [];
   let line = 0;
   let scanned = 0;
@@ -1162,18 +1169,32 @@ const detailsParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
       });
       continue;
     }
-    for (const part of partsWithTemplates(segment.markdown)) {
-      if (part.kind !== "markdown") parts.push({ ...part, line: start + part.line });
-      else if (part.text.trim().length > 0)
-        parts.push({ kind: "markdown", line: start + part.line, text: withDefinitions(part.text) });
+    // An image can name its URL in a definition on the other side of a fold.
+    const source = withDefinitions(segment.markdown);
+    const added = source === segment.markdown ? 0 : prefixLines;
+    for (const part of split(source)) {
+      const at = start + Math.max(0, part.line - added);
+      if (part.kind !== "markdown") parts.push({ ...part, line: at });
+      else if (part.text.trim() && part.text.trim() !== prefix.trim())
+        parts.push({ kind: "markdown", line: at, text: withDefinitions(part.text) });
     }
   }
   return parts;
+}
+
+const agentParts = cached((markdown) => splitFolds(markdown, partsWithTemplates));
+
+/** An agent's text split only around its folds, where its images and templates are not drawn. */
+export const foldedMarkdownParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
+  const whole = (text: string): ReadonlyArray<MarkdownPart> => [
+    { kind: "markdown", line: 0, text },
+  ];
+  return DETAILS_OPEN.test(markdown) ? splitFolds(markdown, whole) : whole(markdown);
 });
 
 /** `markdownParts` of an agent's text, also split around its folds and the templates Codex saved. */
 export function agentMarkdownParts(markdown: string): ReadonlyArray<MarkdownPart> {
-  return /<details\b/i.test(markdown) ? detailsParts(markdown) : partsWithTemplates(markdown);
+  return DETAILS_OPEN.test(markdown) ? agentParts(markdown) : partsWithTemplates(markdown);
 }
 
 /**

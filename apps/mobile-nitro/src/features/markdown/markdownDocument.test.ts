@@ -58,7 +58,7 @@ it("splits a reply around a saved template, keeping its links, images and quotes
 
 it("splits a reply around its folds, keeping their links and quotes", () => {
   const parts = agentMarkdownParts(
-    "Total: 5k\n\n<details>\n<summary>MCP Tools (2)</summary>\n\n| [Tool][d] |\n\n</details>\n\nDone.\n\n[d]: https://example.com",
+    "Total: 5k\n\n<details>\n<summary>MCP Tools (2)</summary>\n\n| [Tool][d] |\n\n</details>\n\nDone.\n\n![Shot][d]\n\n[d]: https://example.com",
   );
   expect(parts).toEqual([
     { kind: "markdown", line: 0, text: "Total: 5k\n\n" },
@@ -72,8 +72,9 @@ it("splits a reply around its folds, keeping their links and quotes", () => {
     {
       kind: "markdown",
       line: 7,
-      text: "[d]: https://example.com\n\n\n\nDone.\n\n[d]: https://example.com",
+      text: "[d]: https://example.com\n\n\n\nDone.\n",
     },
+    { kind: "image", line: 11, image: { url: "https://example.com", alt: "Shot" } },
   ]);
   expect(markdownCitationRange(parts, 1, () => "same", 0, 4)).toEqual({
     text: "same\nsame\nsame",
