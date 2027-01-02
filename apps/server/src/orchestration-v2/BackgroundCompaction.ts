@@ -204,9 +204,9 @@ export function backgroundCompactionTokenCounts(
 
 /**
  * Why the starting run switches to the copy, `does_not_fit` once it never can, or null for later.
- * A bare /compact takes it, other slash commands never do, and other runs only when the last
- * run's growth would pass the compaction point. The copy plus the tail must stay below a known
- * point.
+ * A bare /compact takes it and other slash commands never do. A normal run switches if another
+ * turn as large as the largest increase since compaction would reach the threshold.
+ * The copy plus the tail must stay below a known threshold.
  */
 export function backgroundCompactionApplyReason(input: {
   readonly compaction: PreparedBackgroundCompaction;
@@ -224,8 +224,12 @@ export function backgroundCompactionApplyReason(input: {
     if (counts.afterTokenCount >= threshold) return "does_not_fit";
   }
   if (input.message === "compaction") return "compaction_command";
-  const previous = input.usageByRun.at(-2);
-  if (latest === undefined || previous === undefined || threshold === undefined) return null;
-  const growth = Math.max(0, latest.usedTokens - previous.usedTokens);
-  return latest.usedTokens + growth >= threshold ? "compaction_due" : null;
+  if (latest === undefined || threshold === undefined) return null;
+  // A short follow-up can hide the cost of the next tool-heavy turn.
+  const remaining = threshold - latest.usedTokens;
+  for (let i = input.usageByRun.length - 1; i > 0; i--) {
+    const growth = input.usageByRun[i]!.usedTokens - input.usageByRun[i - 1]!.usedTokens;
+    if (Math.max(0, growth) >= remaining) return "compaction_due";
+  }
+  return null;
 }
