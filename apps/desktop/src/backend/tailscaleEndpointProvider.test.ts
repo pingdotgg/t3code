@@ -5,6 +5,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import type { NetworkInterfaces } from "./DesktopNetworkInterfaces.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 
 const layerUnusedTailscaleExternalServices = Layer.mergeAll(
@@ -102,12 +103,13 @@ describe("tailscale endpoint provider", () => {
       const availableUrls = (
         servePort: number,
         probeResult: "matched" | "other-https" | "unreachable",
+        networkInterfaces: NetworkInterfaces = protonAndTailscaleInterfaces,
       ) =>
         resolveTailscaleAdvertisedEndpoints({
           port: 3773,
           serveEnabled: true,
           servePort,
-          networkInterfaces: protonAndTailscaleInterfaces,
+          networkInterfaces,
           statusJson: `{"Self":{"DNSName":"desktop.example.ts.net.","TailscaleIPs":["100.74.126.34"]}}`,
           probe: () => Effect.succeed(probeResult),
         }).pipe(
@@ -127,6 +129,12 @@ describe("tailscale endpoint provider", () => {
       assert.deepEqual(yield* availableUrls(443, "matched"), [
         ipUrl,
         "https://desktop.example.ts.net/",
+      ]);
+      const wslDistro: NetworkInterfaces = {
+        tailscale0: [{ address: "100.64.0.9", family: "IPv4", internal: false }],
+      };
+      assert.deepEqual(yield* availableUrls(3773, "other-https", wslDistro), [
+        "http://100.64.0.9:3773/",
       ]);
     }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
   );
