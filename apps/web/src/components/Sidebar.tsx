@@ -15,6 +15,7 @@ import {
   moveThreadContextDrag as moveThreadContextDragGhost,
 } from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
+import { useCaptainIconDialog } from "./captainIconDialogStore";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
@@ -188,6 +189,7 @@ import {
   useProjects,
   useServerConfigEnvironmentIds,
   useQuietThreadShells,
+  readCanSetCaptainIcon,
   readEnvironmentCaptainsEnabled,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
@@ -3664,6 +3666,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   thread,
                   readEnvironmentCaptainsEnabled(thread.environmentId),
                 ),
+                canSetCaptainIcon: readCanSetCaptainIcon(thread),
                 captains: readCaptainsFor([thread]),
                 // Listed here only when its captain on another machine is gone.
                 canLeaveCaptain: linkedCaptainOf(thread) !== null,
@@ -3750,6 +3753,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "make-captain":
           case "end-captain":
             void setThreadCaptain(threadRef, clicked.value === "make-captain");
+            return;
+          case "captain-icon":
+            useCaptainIconDialog.setState({ captain: thread });
             return;
           case "popout":
             if (wasPoppedOut) closeThreadPopout(threadRef);

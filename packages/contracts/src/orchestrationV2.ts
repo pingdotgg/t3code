@@ -628,6 +628,19 @@ export const sameThreadGroup = (
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
 /**
+ * The look of a captain: one of T3 Code's own marks, or any icon a project can have. The mark's name
+ * stays open, so a client that lacks a newer mark still reads the thread.
+ */
+export const CaptainIcon = Schema.Union([
+  ...ProjectIconOverride.members,
+  Schema.Struct({
+    kind: Schema.Literal("t3"),
+    name: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  }),
+]);
+export type CaptainIcon = typeof CaptainIcon.Type;
+
+/**
  * Labs "T3 Captains": this thread delegates its work and speaks to the user only through
  * `message_user`. Clients hide what it writes and does from `promotedAt` on.
  */
@@ -635,6 +648,8 @@ export const ThreadCaptain = Schema.Struct({
   promotedAt: IsoDateTime,
   /** Where its work stands, in its own words, for its card in the thread lists. */
   status: Schema.optional(TrimmedNonEmptyString),
+  /** The icon the user picked. Without one, clients draw a T3 mark from the thread's id. */
+  icon: Schema.optional(CaptainIcon),
 });
 export type ThreadCaptain = typeof ThreadCaptain.Type;
 
@@ -4085,6 +4100,8 @@ export const OrchestrationV2Command = Schema.Union([
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+    /** Null goes back to the default. Refused on a thread that is not a captain. */
+    captainIcon: Schema.optional(Schema.NullOr(CaptainIcon)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request.link"),

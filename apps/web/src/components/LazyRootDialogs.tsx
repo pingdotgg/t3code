@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { lazy, Suspense, useEffect } from "react";
 
+import { useCaptainIconDialog } from "./captainIconDialogStore";
 import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
 import { DialogWindow } from "./DialogWindow";
 import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
@@ -8,6 +9,8 @@ import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
 const LazyCustomSnoozeDialog = lazy(() =>
   import("./CustomSnoozeDialog").then((module) => ({ default: module.CustomSnoozeDialog })),
 );
+// The full Lucide set loads with it.
+const LazyCaptainIconDialog = lazy(() => import("./CaptainIconDialog"));
 const LazyUseInAnotherAppDialog = lazy(() =>
   import("./mcp/UseInAnotherAppDialog").then((module) => ({
     default: module.UseInAnotherAppDialog,
@@ -23,6 +26,27 @@ export function CustomSnoozeDialogHost() {
     <DialogWindow onWindowClosed={() => finishCustomSnooze(null)}>
       <Suspense fallback={null}>
         <LazyCustomSnoozeDialog />
+      </Suspense>
+    </DialogWindow>
+  );
+}
+
+export function CaptainIconDialogHost() {
+  const captain = useCaptainIconDialog((state) => state.captain);
+  if (captain === null) return null;
+  // A save that ends after another dialog opened must not close that one.
+  const close = () =>
+    useCaptainIconDialog.setState((state) =>
+      state.captain === captain ? { captain: null } : state,
+    );
+  return (
+    <DialogWindow onWindowClosed={close}>
+      <Suspense fallback={null}>
+        <LazyCaptainIconDialog
+          key={`${captain.environmentId}:${captain.id}`}
+          captain={captain}
+          onClose={close}
+        />
       </Suspense>
     </DialogWindow>
   );

@@ -25,6 +25,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
   OrchestrationV2DispatchCommandError,
+  type CaptainIcon,
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
@@ -167,6 +168,8 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly worktreePath?: string | null;
   readonly regenerateTitle?: boolean;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
+  /** Null goes back to the default icon. */
+  readonly captainIcon?: CaptainIcon | null;
   readonly expectedBranch?: string | null | undefined;
   readonly expectedEmpty?: boolean;
 }
@@ -917,6 +920,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.worktreePath !== undefined ||
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
+      input.captainIcon !== undefined ||
       input.limitRecovery !== undefined
     ) {
       result = yield* dispatch({
@@ -933,6 +937,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.linkedPullRequest === undefined
           ? {}
           : { linkedPullRequest: input.linkedPullRequest }),
+        ...(input.captainIcon === undefined ? {} : { captainIcon: input.captainIcon }),
       });
     }
     if (input.modelSelection !== undefined) {

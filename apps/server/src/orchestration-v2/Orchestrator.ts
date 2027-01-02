@@ -60,6 +60,8 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   isListedThreadLineage,
+  type CaptainIcon,
+  type ThreadCaptain,
   sameThreadGroup,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
@@ -1217,6 +1219,11 @@ function askedForLinkedMachine(
   const hint = normalize(card.hint);
   return hint !== "" && hint === normalize(linked.hint) && hint === normalize(linked.linkedLabel);
 }
+
+const withCaptainIcon = (
+  { icon: _icon, ...captain }: ThreadCaptain,
+  icon: CaptainIcon | null,
+): ThreadCaptain => (icon === null ? captain : { ...captain, icon });
 
 // A workspace change detaches the session, which can settle the calling run at once. Queuing its
 // follow-up in a later command would let a delegated task report its result before that exists.
@@ -6460,6 +6467,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} branch changed before the metadata update could be applied.`,
       });
     }
+    if (command.type === "thread.metadata.update" && command.captainIcon !== undefined) {
+      if (thread.captain == null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This thread is not a captain.",
+        });
+      }
+      if (
+        command.captainIcon?.kind === "monogram" &&
+        countProjectMonogramGraphemes(command.captainIcon.text, graphemeSegmenter()) > 2
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Captain monograms must contain at most two characters.",
+        });
+      }
+    }
     if (command.type === "thread.metadata.update" && command.expectedEmpty === true) {
       const runCount = yield* projectionStore
         .getRunCount(command.threadId)
@@ -7385,6 +7411,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now }
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
+            ...(command.captainIcon === undefined || thread.captain == null
+              ? {}
+              : { captain: withCaptainIcon(thread.captain, command.captainIcon) }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
             ...(command.linkedPullRequest === undefined
               ? {}
@@ -18650,7 +18679,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let { thread } = input.projection;
     // A stopped captain works on nothing, and it cannot say so itself.
     if (thread.captain?.status !== undefined) {
-      thread = { ...thread, captain: { promotedAt: thread.captain.promotedAt } };
+      const { status: _status, ...captain } = thread.captain;
+      thread = { ...thread, captain };
       yield* emitEvent({
         type: "thread.tags-updated",
         threadId: thread.id,

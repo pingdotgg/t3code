@@ -13,6 +13,7 @@ import {
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
+  CaptainIcon,
   OrchestrationV2Command,
   OrchestrationV2LinkedSender,
   OrchestrationV2Notification,
@@ -1073,6 +1074,7 @@ export const Thread = {
       readonly worktreePath?: string | null;
       readonly expectedWorktreePath?: string | null;
       readonly expectedEmpty?: boolean;
+      readonly captainIcon?: CaptainIcon | null;
       readonly continuation?: "resume";
     },
   ): CommandBuilder => ({

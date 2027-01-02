@@ -24,6 +24,8 @@ import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
+import { environmentServerConfigsAtom } from "../../state/server";
+import type { CaptainIcon as CaptainIconValue } from "@t3tools/contracts/orchestrationV2";
 import {
   captainRequestThreadsAtom,
   environmentThreadShells,
@@ -95,7 +97,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
-import { ThreadGroupIcon } from "./ThreadGroupEditSheet";
+import { CaptainIcon, ThreadGroupIcon } from "./ThreadGroupEditSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { groupIconFallbacks, sameProjects } from "@t3tools/client-runtime/state/project-grouping";
 import type {
@@ -146,6 +148,13 @@ import {
 } from "./threadGroupActions";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
+  canSetCaptainIcon,
+  captainIconMenu,
+  captainIconOf,
+  captainIconOfMenu,
+  withCaptainIconSlot,
+} from "@t3tools/client-runtime/captain-icon";
+import {
   captainMenuState,
   captainMoveMenu,
   captainOfMenu,
@@ -160,6 +169,7 @@ import {
 import {
   captainClaimEnvironmentsAtom,
   moveThreadToCaptain,
+  setCaptainIcon,
   setThreadCaptain,
 } from "./threadCaptainActions";
 import {
@@ -2008,6 +2018,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : null,
     [captainClaims, listedCaptains, m, props.captainsEnabled, thread],
   );
+  const showsCaptainIcons = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    canSetCaptainIcon(thread, configs.get(thread.environmentId)?.environment.capabilities),
+  );
+  const captainIcons = useMemo(
+    () => (showsCaptainIcons ? captainIconMenu(thread.captain?.icon, m) : null),
+    [m, showsCaptainIcons, thread.captain?.icon],
+  );
   const canMarkUnread = canMarkThreadUnread(thread);
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
@@ -2035,6 +2052,20 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ...(linkedCaptain === null
         ? []
         : [{ id: "leave-captain", title: gt`Remove from captain`, image: "square.stack.3d.up" }]),
+      ...(captainIcons === null
+        ? []
+        : [
+            {
+              id: captainIcons.id,
+              title: captainIcons.title,
+              image: "square.stack.3d.up",
+              subactions: captainIcons.choices.map(({ id, title, on }) => ({
+                id,
+                title,
+                state: on ? ("on" as const) : ("off" as const),
+              })),
+            },
+          ]),
       ...(captain === undefined
         ? []
         : [
@@ -2049,6 +2080,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       canMarkUnread,
       captain,
       captainMove,
+      captainIcons,
       linkedCaptain,
       gt,
       m,
@@ -2266,6 +2298,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
       if (nativeEvent.event === "make-captain" || nativeEvent.event === "end-captain") {
         void setThreadCaptain(thread, nativeEvent.event === "make-captain", m);
+        return;
+      }
+      const captainIcon = captainIconOfMenu(nativeEvent.event);
+      if (captainIcon !== undefined) {
+        void setCaptainIcon(thread, captainIcon, m);
         return;
       }
       const target = captainOfMenu(
@@ -2493,11 +2530,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     : muteTitle
       ? rowAppearance.mutedForegroundClassName
       : rowAppearance.foregroundClassName;
+  const captainIcon = captainIconOf(thread);
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: thread.title,
     // One weight in every state: a heavier selected or unread title can wrap and resize the row.
     titleClassName: cn("text-base", titleColor, isRegeneratingTitle && "opacity-55"),
+    captainIcon,
     project: props.project,
     projectDisplayName: props.projectDisplayName,
     projectIconFallbacks,
@@ -2873,9 +2912,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           ) : (
             <>
               {selectionCheckbox}
-              {!inFolder &&
-              props.project &&
-              !rowLayout.hidden.some((token) => token.id === "projectIcon") ? (
+              {captainIcon ? (
+                <View className={inFolder || (selected && snoozedRow) ? undefined : "opacity-40"}>
+                  <CaptainIcon icon={captainIcon} size={metrics.projectIconSize} />
+                </View>
+              ) : !inFolder &&
+                props.project &&
+                !rowLayout.hidden.some((token) => token.id === "projectIcon") ? (
                 <View className={selected && snoozedRow ? undefined : "opacity-40"}>
                   <ProjectFavicon
                     environmentId={thread.environmentId}
@@ -3090,6 +3133,8 @@ export interface ThreadRowItemContent {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleClassName: string;
+  /** Takes the project icon's place on a captain. */
+  readonly captainIcon?: CaptainIconValue | null;
   readonly project:
     | (Pick<
         ComponentProps<typeof ProjectFavicon>,
@@ -3177,6 +3222,9 @@ export function threadRowItemNode(
         </Text>
       );
     case "projectIcon":
+      if (content.captainIcon) {
+        return <CaptainIcon icon={content.captainIcon} size={metrics.projectIconSize} />;
+      }
       return project ? (
         <ProjectFavicon
           environmentId={content.environmentId}
@@ -3384,7 +3432,8 @@ export function ThreadRowLines(props: {
   readonly belowTitle?: ReactNode;
 }) {
   const m = useMessages();
-  const { content, layout } = props;
+  const { content } = props;
+  const layout = content.captainIcon ? withCaptainIconSlot(props.layout) : props.layout;
   const { metrics } = content;
   const status = props.status ?? null;
   const titleLine =
@@ -3433,7 +3482,7 @@ export function ThreadRowLines(props: {
       0,
       layout[titleLine].findIndex((token) => token.id === "title"),
     )
-    .some((token) => token.id === "projectIcon" && content.project)
+    .some((token) => token.id === "projectIcon" && (content.project || content.captainIcon))
     ? metrics.projectIconSize + 8
     : 0;
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>

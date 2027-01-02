@@ -26,6 +26,7 @@ export type ThreadActionMenuId =
   | GroupMenuId
   | "make-captain"
   | "end-captain"
+  | "captain-icon"
   | CaptainMoveMenuId
   | "rename"
   | "regenerate-title"
@@ -123,6 +124,8 @@ export interface ThreadActionMenuState {
   readonly grouped?: boolean;
   /** Whether the thread is a captain. Omitted where it can neither become nor stop being one. */
   readonly captain?: boolean | undefined;
+  /** A captain on a server that keeps its icon. */
+  readonly canSetCaptainIcon?: boolean;
   /** The captains this thread can move to. */
   readonly captains?: ReadonlyArray<ListedCaptain>;
   /** A captain runs this thread and can give it back. */
@@ -242,7 +245,10 @@ export function buildCaptainMoveItems(
 
 /** A captain's tools come with its session, so the role changes only between turns. */
 function captainMenuItems(
-  state: Pick<ThreadActionMenuState, "captain" | "captains" | "canLeaveCaptain" | "isRunning">,
+  state: Pick<
+    ThreadActionMenuState,
+    "captain" | "captains" | "canLeaveCaptain" | "canSetCaptainIcon" | "isRunning"
+  >,
   resolve: MessageResolver,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   return [
@@ -252,6 +258,15 @@ function captainMenuItems(
           {
             id: "leave-captain" as const,
             label: resolve(msg("Remove from captain")),
+            icon: "ship-wheel",
+          },
+        ]
+      : []),
+    ...(state.canSetCaptainIcon
+      ? [
+          {
+            id: "captain-icon" as const,
+            label: resolve(msg("Captain icon…")),
             icon: "ship-wheel",
           },
         ]

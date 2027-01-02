@@ -111,6 +111,12 @@ import {
   removeThreadFromGroup,
 } from "./threadGroupActions.ts";
 import {
+  canSetCaptainIcon,
+  captainIconMenu,
+  captainIconOf,
+  captainIconOfMenu,
+} from "@t3tools/client-runtime/captain-icon";
+import {
   captainMenuState,
   captainMoveMenu,
   captainOfMenu,
@@ -125,8 +131,10 @@ import {
 import {
   moveThreadToCaptain,
   readCaptainClaims,
+  setCaptainIcon,
   setThreadCaptain,
 } from "../thread/threadCaptainActions.ts";
+import { CaptainIcon } from "./ThreadGroupEditSheet.tsx";
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
@@ -954,6 +962,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         titleDimmed: thread.titleRegeneration != null,
         searchQuery: context.titleQuery,
         fade: card.fade,
+        captainIcon: captainIconOf(thread),
         project:
           project === null
             ? null
@@ -1136,27 +1145,32 @@ function defaultThreadCard(
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   const project = context.project;
+  const captainIcon = captainIconOf(thread);
+  const flush = project === null && captainIcon === null;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const error = threadCardError(thread, card.status, theme, tone);
   return (
     <>
       <View layout={TOP_ROW_LAYOUT}>
-        {project === null ? null : (
+        {flush ? null : (
           <View layout={PROJECT_ICON_WRAP_LAYOUT}>
-            {props.projectIconReplacement ?? (
-              <ProjectFavicon
-                environmentId={thread.environmentId}
-                projectTitle={project.title}
-                workspaceRoot={project.workspaceRoot}
-                faviconPath={project.faviconPath}
-                projectIcon={project.projectIcon}
-                size={PROJECT_ICON_SIZE}
-                opacity={fadeOpacity}
-                {...(context.projectIconFallbacks === undefined
-                  ? {}
-                  : { fallbackProjects: context.projectIconFallbacks })}
-              />
-            )}
+            {props.projectIconReplacement ??
+              (captainIcon !== null ? (
+                <CaptainIcon icon={captainIcon} size={PROJECT_ICON_SIZE} />
+              ) : project === null ? null : (
+                <ProjectFavicon
+                  environmentId={thread.environmentId}
+                  projectTitle={project.title}
+                  workspaceRoot={project.workspaceRoot}
+                  faviconPath={project.faviconPath}
+                  projectIcon={project.projectIcon}
+                  size={PROJECT_ICON_SIZE}
+                  opacity={fadeOpacity}
+                  {...(context.projectIconFallbacks === undefined
+                    ? {}
+                    : { fallbackProjects: context.projectIconFallbacks })}
+                />
+              ))}
           </View>
         )}
         {cardTitleParts === null ? (
@@ -1211,14 +1225,9 @@ function defaultThreadCard(
         </View>
       </View>
       {context.searchMatch === undefined ? (
-        renderCaptainLine(
-          props,
-          project === null ? CAPTAIN_FLUSH_LAYOUT : CAPTAIN_INSET_LAYOUT,
-          tone,
-          m,
-        )
+        renderCaptainLine(props, flush ? CAPTAIN_FLUSH_LAYOUT : CAPTAIN_INSET_LAYOUT, tone, m)
       ) : (
-        <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
+        <View layout={flush ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
           <SearchMatchExcerpt
             match={context.searchMatch}
             query={context.searchQuery}
@@ -1228,7 +1237,7 @@ function defaultThreadCard(
           />
         </View>
       )}
-      <View layout={project === null ? SUB_ROW_FLUSH_LAYOUT : SUB_ROW_INSET_LAYOUT}>
+      <View layout={flush ? SUB_ROW_FLUSH_LAYOUT : SUB_ROW_INSET_LAYOUT}>
         {error !== null ? (
           <Text
             fontSize={13}
@@ -1571,6 +1580,11 @@ function ThreadListRowView(props: ThreadRowData) {
           snoozedUntil === undefined ? false : Actions.snoozeThread(thread, snoozedUntil),
         );
     }
+    const nextIcon = captainIconOfMenu(id);
+    if (nextIcon !== undefined) {
+      void setCaptainIcon({ environmentId: thread.environmentId, threadId: thread.id }, nextIcon);
+      return;
+    }
     const captain = captainOfMenu(
       id,
       appAtomRegistry.get(environmentThreadShells.listedCaptainsAtom),
@@ -1666,6 +1680,10 @@ function ThreadListRowView(props: ThreadRowData) {
         config?.environment.capabilities.threadProjectFromScratch === true,
       canGroupThreads,
       captain: captainMenuState(thread, config?.settings.captainsEnabled === true),
+      captainIcons:
+        canOperate && canSetCaptainIcon(thread, config?.environment.capabilities)
+          ? captainIconMenu(thread.captain?.icon, m)
+          : null,
       captainMove:
         canOperate && config?.settings.captainsEnabled === true
           ? captainMoveMenu(
@@ -1849,6 +1867,7 @@ function ThreadListRowView(props: ThreadRowData) {
         )
       : !inFolder);
   const selectionCheckbox = renderSelectionCheckbox(replacesProjectIcon);
+  const captainIcon = captainIconOf(thread);
   const cardLayout = grouped
     ? sidebarPane
       ? SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT
@@ -1918,7 +1937,13 @@ function ThreadListRowView(props: ThreadRowData) {
         ) : (
           <>
             {selectionCheckbox}
-            {inFolder || project === null || !showsSlimProjectIcon ? null : (
+            {captainIcon !== null ? (
+              <CaptainIcon
+                icon={captainIcon}
+                size={PROJECT_ICON_SIZE}
+                opacity={inFolder || (context.selected && snoozedRow) ? 1 : SLIM_ICON_OPACITY}
+              />
+            ) : inFolder || project === null || !showsSlimProjectIcon ? null : (
               <ProjectFavicon
                 environmentId={thread.environmentId}
                 projectTitle={projectTitle}
@@ -2162,6 +2187,7 @@ function threadRowMenu(input: {
   /** True offers ending the role, false offers taking it. */
   readonly captain: boolean | undefined;
   readonly captainMove: ReturnType<typeof captainMoveMenu>;
+  readonly captainIcons: ReturnType<typeof captainIconMenu> | null;
   readonly threadGroups: ReadonlyArray<ThreadGroup>;
   readonly resolve: MessageResolver;
 }): MenuEntry[] {
@@ -2274,6 +2300,16 @@ function threadRowMenu(input: {
             id: "leave-captain",
             title: m(msg("Remove from captain")),
             image: "square.stack.3d.up",
+          },
+        ]),
+    ...(input.captainIcons === null
+      ? []
+      : [
+          {
+            id: input.captainIcons.id,
+            title: input.captainIcons.title,
+            image: "square.stack.3d.up",
+            subactions: input.captainIcons.choices,
           },
         ]),
     ...(input.captain === undefined
