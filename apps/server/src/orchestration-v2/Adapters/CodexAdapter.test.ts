@@ -3937,6 +3937,90 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #46032 Codex wrote its default sandbox ahead of a handoff's history
+  it.effect("starts a Full access thread with its permissions unless that changes its trust", () =>
+    Effect.gen(function* () {
+      const start = Effect.fnUntraced(function* (
+        scenario: string,
+        options: {
+          readonly layers?: ReadonlyArray<unknown>;
+          readonly projects?: unknown;
+          readonly requirements?: unknown;
+          readonly runtimeMode?: "full-access" | "auto";
+          readonly captain?: boolean;
+        } = {},
+      ) {
+        if (options.captain === true) {
+          yield* (yield* McpProviderSessions.McpProviderSessions).set({
+            environmentId: EnvironmentId.make("test"),
+            threadId: ThreadId.make(`thread-codex-start-permissions-${scenario}`),
+            providerSessionId: "captain-session",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            endpoint: "http://127.0.0.1:43123/mcp",
+            authorizationHeader: "Bearer test",
+            browserToolsAvailable: true,
+            capabilities: new Set(["captain"]),
+          });
+        }
+        const { controller } = yield* openCodexHarness({
+          scenario: `codex-start-permissions-${scenario}`,
+          runtimePolicy: { runtimeMode: options.runtimeMode ?? "full-access", cwd: "/workspace" },
+          client: {
+            onRequest: (method, params, _controller, defaultHandle) =>
+              method === "config/read"
+                ? Effect.succeed({
+                    config: { projects: options.projects },
+                    origins: {},
+                    layers: Reflect.get(Object(params), "includeLayers")
+                      ? (options.layers ?? [])
+                      : null,
+                  })
+                : method === "configRequirements/read"
+                  ? Effect.succeed({ requirements: options.requirements ?? null })
+                  : defaultHandle(),
+          },
+        });
+        const params = controller.requests().find((r) => r.method === "thread/start")?.params as {
+          readonly sandbox?: string;
+          readonly approvalPolicy?: unknown;
+          readonly config: Record<string, unknown>;
+        };
+        return {
+          sandbox: params.sandbox,
+          asks: params.approvalPolicy !== undefined,
+          projects: params.config.projects,
+        };
+      });
+      const project = (disabledReason: string | null) => ({
+        name: { type: "project", dotCodexFolder: "/workspace/.codex" },
+        version: "1",
+        config: {},
+        disabledReason,
+      });
+      const fullAccess = {
+        sandbox: "danger-full-access",
+        asks: true,
+        projects: { "/workspace": { trust_level: "trusted" } },
+      };
+      const usersOwn = { sandbox: undefined, asks: false, projects: undefined };
+
+      assert.deepEqual(yield* start("no-project-config"), fullAccess);
+      assert.deepEqual(yield* start("trusted", { layers: [project(null)] }), fullAccess);
+      assert.deepEqual(
+        yield* start("project-config-off", { layers: [project("not trusted")] }),
+        usersOwn,
+      );
+      assert.deepEqual(
+        yield* start("untrusted", { projects: { "/workspace": { trust_level: "untrusted" } } }),
+        usersOwn,
+      );
+      assert.deepEqual(yield* start("auto", { runtimeMode: "auto" }), usersOwn);
+      assert.deepEqual(yield* start("managed", { requirements: {} }), usersOwn);
+      // Only the sandbox keeps a captain from editing, whatever its thread's mode.
+      assert.deepEqual(yield* start("captain", { captain: true }), usersOwn);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resumes a provider thread without requesting history and reports startup phases", () =>
     Effect.gen(function* () {
       const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
