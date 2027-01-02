@@ -35,7 +35,6 @@ import {
   restartCancelledBackgroundWorkNote,
   restartContinuationBlockReason,
   restartContinuationNote,
-  withSurvival,
 } from "./RestartBackgroundNote.ts";
 
 const CONTINUE_PROMPT =
@@ -127,7 +126,7 @@ function hasOpenAwaitedWork(
     const work = cancelledTurnItemWork(item);
     return (
       work !== undefined &&
-      isAwaitedWork(withSurvival(work, providerThread)) &&
+      isAwaitedWork(work) &&
       awaitingProviderThreadId(item, projection.runs) === providerThread.id
     );
   });
@@ -135,7 +134,7 @@ function hasOpenAwaitedWork(
     openItem ||
     (providerThread.ownerNodeId === null &&
       (providerThread.pendingBackgroundTasks ?? []).some((task) =>
-        isAwaitedWork(withSurvival(cancelledRosterTaskWork(task), providerThread)),
+        isAwaitedWork(cancelledRosterTaskWork(task)),
       ))
   );
 }

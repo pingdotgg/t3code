@@ -4203,7 +4203,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let reportStartupPhase: (phase: string | undefined) => Effect.Effect<void> = () =>
           Effect.void;
         let reportRuntimeGone: Effect.Effect<void> = Effect.void;
-        let reportUnansweredApprovals: Effect.Effect<void> = Effect.void;
+        let forgetUnansweredApprovals: Effect.Effect<void> = Effect.void;
         const requireRuntimeRestart = Effect.gen(function* () {
           yield* Ref.set(runtimeRestartRequired, true);
           yield* reportRuntimeGone;
@@ -10119,8 +10119,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     transportRequestId,
                   );
                   // Its card is open again, so a later repeat is a new request.
-                  if (reissued && unansweredApprovals.delete(approvalKey(nativeParams))) {
-                    yield* reportUnansweredApprovals;
+                  if (
+                    reissued &&
+                    unansweredApprovals.delete(approvalKey(nativeParams)) &&
+                    unansweredApprovals.size === 0
+                  ) {
+                    yield* forgetUnansweredApprovals;
                   }
                   return { _tag: "Pending" as const, pending };
                 }),
@@ -11225,13 +11229,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         if (carriedApprovals !== undefined && unansweredApprovals.size > 0) {
           providerSession = { ...providerSession, unansweredApprovals: carriedApprovals };
         }
-        reportUnansweredApprovals = Effect.gen(function* () {
+        // The set decides while the session runs. The record is rewritten once, when none is left.
+        forgetUnansweredApprovals = Effect.gen(function* () {
           const { unansweredApprovals: carried, ...session } = providerSession;
           if (carried === undefined) return;
-          providerSession =
-            unansweredApprovals.size === 0
-              ? session
-              : { ...session, unansweredApprovals: { ...carried, keys: [...unansweredApprovals] } };
+          providerSession = session;
           yield* emitProviderEvent({ type: "provider_session.updated", driver, providerSession });
         });
         // Config options can first offer a model after setup, in a later

@@ -36,43 +36,43 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
   });
   const externalReview = { taskId: "external-review", kind: "subagent", awaited: true } as const;
 
-  it.effect("[#71139] a subagent that may still run starts no turn after a restart", () => {
+  it.effect("[#71139] a subagent that may still run wakes the agent to check on it", () => {
     const thread = Thread.ref("external-only");
     return externalWorkStory(
       Story.runningTurn(thread, "audit"),
       Story.emit(Provider.backgroundTasks(thread, [externalReview])),
       Story.emit(Provider.turnCompleted(thread)),
       Story.reconcile("startup"),
-      Story.runs(thread, ["completed"]),
-      Story.when(Thread.send(thread, "next")),
       Story.turnStarts(
         thread,
-        /^Note: the T3 server restarted while this background work was running\.[^]*Check its status before you start any of it again[^]*- subagent: external-review[^]*next$/,
-      ),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.runs(thread, ["completed", "completed"]),
-    );
-  });
-
-  it.effect("[#71139] lost work still wakes the agent next to a subagent that may run", () => {
-    const thread = Thread.ref("mixed-work");
-    return externalWorkStory(
-      Story.runningTurn(thread, "audit"),
-      Story.emit(
-        Provider.backgroundTasks(thread, [
-          externalReview,
-          { taskId: "local-build", kind: "command", description: "local-build", awaited: true },
-        ]),
-      ),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.reconcile("startup"),
-      Story.turnStarts(
-        thread,
-        /was cancelled before it finished[^]*- shell: local-build[^]*Check its status before you start any of it again[^]*- subagent: external-review/,
+        /^Note: the T3 server restarted while this background work was running\.[^]*Check its status before you start any of it again[^]*- subagent: external-review/,
       ),
       Story.emit(Provider.turnCompleted(thread)),
     );
   });
+
+  it.effect(
+    "[#71139] lost work and a subagent that may still run are told apart in one note",
+    () => {
+      const thread = Thread.ref("mixed-work");
+      return externalWorkStory(
+        Story.runningTurn(thread, "audit"),
+        Story.emit(
+          Provider.backgroundTasks(thread, [
+            externalReview,
+            { taskId: "local-build", kind: "command", description: "local-build", awaited: true },
+          ]),
+        ),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.reconcile("startup"),
+        Story.turnStarts(
+          thread,
+          /was cancelled before it finished[^]*- shell: local-build[^]*Check its status before you start any of it again[^]*- subagent: external-review/,
+        ),
+        Story.emit(Provider.turnCompleted(thread)),
+      );
+    },
+  );
 
   it.effect.each([true, false])(
     "retains restart reminders when the interrupted request was kept=%s",
