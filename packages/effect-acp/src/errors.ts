@@ -259,6 +259,12 @@ export class AcpTransportError extends Schema.TaggedError<AcpTransportError>()(
   }
 }
 
+const isAcpTransportError = Schema.is(AcpTransportError);
+
+/** The agent never finished its handshake, so nothing was asked of any session yet. */
+export const isAcpHandshakeTransportError = (error: unknown): boolean =>
+  isAcpTransportError(error) && (error.method === "initialize" || error.method === "authenticate");
+
 export class AcpInputStreamEndedError extends Schema.TaggedError<AcpInputStreamEndedError>()(
   "AcpInputStreamEndedError",
   {},

@@ -421,6 +421,11 @@ const ACP_CONNECTION_LOST_TAGS = [
   "AcpInputStreamEndedError",
 ] as const;
 
+// Nothing was asked of the native session yet, so it still holds the conversation.
+const handshakeFailed = (error: unknown): boolean =>
+  EffectAcpErrors.isAcpHandshakeTransportError(error) ||
+  (Predicate.hasProperty(error, "cause") && handshakeFailed(error.cause));
+
 const nativeSessionLoadFailed = (error: unknown): boolean =>
   (isAcpRequestError(error) && NATIVE_SESSION_LOAD_METHODS.has(error.method)) ||
   ACP_CONNECTION_LOST_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
@@ -2442,10 +2447,15 @@ export const layer: Layer.Layer<
       }
       const loadFromProvider = Effect.fn("ProviderTurnStartService.loadFromProvider")(function* (
         load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterError>,
+        options?: { readonly retry: boolean },
       ) {
         const loaded = yield* Effect.result(load);
         if (loaded._tag === "Success") return loaded.success;
-        if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
+        if (
+          input.willRetry === true &&
+          options?.retry !== false &&
+          !outcomeUnknown(loaded.failure)
+        ) {
           return yield* loaded.failure;
         }
         yield* settleStartFailure({
@@ -3781,15 +3791,19 @@ export const layer: Layer.Layer<
         resumedRetryHandoff = undefined;
         if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
         // Another client is still writing to the native thread, the provider may have resumed it
-        // without answering, or it is an import with nothing to carry over. A fresh session would
-        // split the conversation.
+        // without answering, the agent never got to it, or it is an import with nothing to carry over.
+        // A fresh session would split the conversation.
         if (
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
             requireExistingSession ||
+            handshakeFailed(resumed.failure) ||
             outcomeUnknown(resumed.failure))
         ) {
-          return yield* loadFromProvider(Effect.fail(resumed.failure));
+          return yield* loadFromProvider(Effect.fail(resumed.failure), {
+            // Each try would wait out the whole handshake again.
+            retry: !handshakeFailed(resumed.failure),
+          });
         }
 
         yield* Effect.logWarning("Recovering provider context in a fresh native session", {
@@ -4575,6 +4589,7 @@ export const layer: Layer.Layer<
             resumeFellBack ||
             requireExistingSession ||
             !nativeSessionLoadFailed(error) ||
+            handshakeFailed(error) ||
             outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||
             (yield* hasPendingWork(runningProviderThread))

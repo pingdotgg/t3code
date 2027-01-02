@@ -10798,6 +10798,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             return activatedSession;
           }).pipe(
+            // This process may never answer, so the next attempt needs another one.
+            Effect.tapError((error) =>
+              EffectAcpErrors.isAcpHandshakeTransportError(error)
+                ? requireRuntimeRestart
+                : Effect.void,
+            ),
             Effect.onError(() => Ref.set(loadingSessionId, null)),
             Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
           );
@@ -15201,7 +15207,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               new ProviderAdapter.ProviderAdapterOpenSessionError({
                 driver,
                 providerSessionId: input.providerSessionId,
-                ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
+                ...(flavor.requiresSignIn?.(cause) === true ||
+                AcpSessionRuntime.isAcpSignInUnfinished(cause)
+                  ? { requiresSignIn: true }
+                  : {}),
                 cause,
               }),
           ),
