@@ -205,7 +205,7 @@ export const ScheduledTaskUpsertWebhookFilter = makeScheduledTaskWebhookFilter(W
 
 const makeScheduledTaskWebhookFilters = (filter: typeof ScheduledTaskWebhookFilter) =>
   Schema.Array(filter).check(Schema.isMaxLength(MAX_WEBHOOK_FILTERS)).annotate({
-    description: "All must match; max 16. Omit to keep; [] clears.",
+    description: "All must match. Omit to keep; [] clears.",
   });
 
 const ScheduledTaskWebhookFilters = makeScheduledTaskWebhookFilters(ScheduledTaskWebhookFilter);
@@ -262,9 +262,7 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
     type: Schema.Literal("interval"),
     everyMs: ScheduledTaskIntervalMs.check(
       Schema.isGreaterThanOrEqualTo(MIN_SCHEDULED_TASK_INTERVAL_MS),
-    ).annotate({
-      description: "Min 60000.",
-    }),
+    ),
     window: Schema.optionalKey(ScheduledTaskIntervalWindow),
   }),
   ScheduledTaskFixedTimeSchedule,
