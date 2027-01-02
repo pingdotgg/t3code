@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
@@ -11,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import {
@@ -26,6 +28,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  resolveAntigravityInstanceDirectories,
   splitSessionEnvironment,
 } from "./antigravityAuthSupport.ts";
 
@@ -38,6 +41,28 @@ const encode = (text: string) => new TextEncoder().encode(text);
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+
+it.layer(NodeServices.layer)("Antigravity instance directories", (it) => {
+  it.effect("leaves room for native subagent worktrees on Windows", () =>
+    Effect.gen(function* () {
+      const { profile } = yield* resolveAntigravityInstanceDirectories(
+        "C:\\Users\\tester\\.t3\\userdata",
+        ProviderInstanceId.make("antigravity"),
+      );
+      // agy chooses this layout below the profile.
+      const worktree = [
+        profile,
+        "antigravity-acp",
+        "worktrees",
+        "2c57bc25-37cc-4a78-b1e8-8ee351c54520",
+        "subagent-Cross-Platform-Stack-Researcher-self-771eca3b",
+      ].join("\\");
+      // Git for Windows 2.56 rejects longer worktree paths with "'$GIT_DIR' too big",
+      // even with core.longpaths.
+      expect(worktree.length).toBeLessThanOrEqual(214);
+    }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+  );
+});
 
 describe("Antigravity process environment", () => {
   const profile: AntigravityProfile = {
