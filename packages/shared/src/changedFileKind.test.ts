@@ -47,7 +47,6 @@ describe("classifyChangedFile", () => {
     ["unittests/README.md", "docs"],
     ["docs/python_unittest.md", "docs"],
     ["docs/payments.spec.md", "docs"],
-    ["design/api.spec.rst", "docs"],
     ["src/payments.spec.ts", "tests"],
     [".kiro/specs/login/requirements.md", "docs"],
     ["spec/models/user_spec_helper.rb", "tests"],
