@@ -1607,8 +1607,16 @@ function startAnnotation(
 
   const removeTargetAtPoint = (x: number, y: number): boolean => {
     for (const target of Array.from(selected.values()).toReversed()) {
-      const rect = target.element.getBoundingClientRect();
-      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+      if (!target.element.isConnected) continue;
+      const rect = visibleElementRect(target.element);
+      if (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        x >= rect.x &&
+        x <= rect.x + rect.width &&
+        y >= rect.y &&
+        y <= rect.y + rect.height
+      ) {
         removeSelected(target);
         updateStatus();
         return true;

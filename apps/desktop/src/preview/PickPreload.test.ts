@@ -426,3 +426,79 @@ it("outlines a hovered element inside a display:contents wrapper that sets overf
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   wrapper.remove();
 });
+
+it("skips a selected element clipped out of view when erasing an overlapping region", () => {
+  using _width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
+  using _height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
+  const container = document.body.appendChild(document.createElement("div"));
+  container.style.overflowX = "hidden";
+  container.style.overflowY = "hidden";
+  container.getBoundingClientRect = () => new DOMRect(0, 100, 200, 100);
+  using _containerWidth = vi.spyOn(container, "clientWidth", "get").mockReturnValue(200);
+  using _containerHeight = vi.spyOn(container, "clientHeight", "get").mockReturnValue(100);
+  let itemTop = 120;
+  const item = container.appendChild(document.createElement("button"));
+  item.getBoundingClientRect = () => new DOMRect(10, itemTop, 100, 80);
+  document.elementsFromPoint = () => [item, container];
+  const shadowRoot = startAnnotation();
+
+  // Select the element while it is visible inside the container.
+  item.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 20, clientY: 140, bubbles: true }),
+  );
+  const outline = Array.from(shadowRoot.querySelectorAll<HTMLElement>("div")).find(
+    (box) => box.style.transform === "translate(10px, 120px)" && box.style.width === "100px",
+  );
+  expect(outline?.style.display).toBe("block");
+
+  // Scroll it completely above the container's top edge (y=100), collapsing visible height to 0.
+  itemTop = 20;
+  window.dispatchEvent(new Event("scroll"));
+  expect(outline?.style.display).toBe("none");
+
+  // Draw a region overlapping the clipped element's raw rect without enclosing its center (60, 60).
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR" }));
+  container.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 10, clientY: 20, bubbles: true }),
+  );
+  window.dispatchEvent(new PointerEvent("pointerup", { button: 0, clientX: 110, clientY: 50 }));
+  expect(shadowRoot.querySelector("[data-region-id]")).not.toBeNull();
+
+  // Erase at a point inside both the visible region and the clipped element's raw rect.
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", code: "KeyE" }));
+  container.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 50, clientY: 35, bubbles: true }),
+  );
+  expect(shadowRoot.querySelector("[data-region-id]")).toBeNull();
+
+  // A region touching only the collapsed zero-height edge (y=100) must also be erased instead of the element.
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR" }));
+  container.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 10, clientY: 90, bubbles: true }),
+  );
+  window.dispatchEvent(new PointerEvent("pointerup", { button: 0, clientX: 110, clientY: 110 }));
+  expect(shadowRoot.querySelector("[data-region-id]")).not.toBeNull();
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", code: "KeyE" }));
+  container.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 50, clientY: 100, bubbles: true }),
+  );
+  expect(shadowRoot.querySelector("[data-region-id]")).toBeNull();
+
+  // Scrolling the element back into view confirms it is still selected.
+  itemTop = 120;
+  window.dispatchEvent(new Event("scroll"));
+  const restoredOutline = Array.from(shadowRoot.querySelectorAll<HTMLElement>("div")).find(
+    (box) => box.style.transform === "translate(10px, 120px)" && box.style.width === "100px",
+  );
+  expect(restoredOutline?.style.display).toBe("block");
+
+  // Erasing the now-visible element removes it.
+  container.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 50, clientY: 150, bubbles: true }),
+  );
+  expect(restoredOutline?.isConnected).toBe(false);
+
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  container.remove();
+});
