@@ -246,6 +246,7 @@ export const make = Effect.gen(function* () {
   return {
     kind: KIND,
     capabilities: CAPABILITIES,
+    readsPublicHostWithoutCheckout: true,
 
     getViewer: (input) =>
       client.IssueViewer({}).pipe(

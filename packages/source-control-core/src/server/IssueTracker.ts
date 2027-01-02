@@ -110,6 +110,11 @@ export type IssueInvolvementFilter =
 export interface IssueTrackerApi {
   readonly kind: IssueTrackerKind;
   readonly capabilities: IssueCapabilities;
+  /**
+   * Names the scope in every request and authenticates by host, so an issue on the host
+   * definition's `publicHost` can be read from a project with no checkout on that host.
+   */
+  readonly readsPublicHostWithoutCheckout?: boolean;
 
   /** The signed-in account, which is what involvement filtering compares against. */
   readonly getViewer: (input: {
