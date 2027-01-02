@@ -210,6 +210,56 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
   }),
 );
 
+it.effect("link sync reuses a recent detail read until it expires or is invalidated", () =>
+  Effect.gen(function* () {
+    let summaryReads = 0;
+    const summary = {
+      ...changeRequest(1, "2026-07-02T00:00:00Z"),
+      reviewDecision: "approved",
+      checksState: "passing",
+      stack: null,
+    } as const;
+    const service = yield* makeService({
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () => Effect.succeed({ ...hostedChangeRequest(""), summary }),
+          getChangeRequestSummary: () =>
+            Effect.sync(() => {
+              summaryReads += 1;
+              return { ...summary, checksState: "failing" as const };
+            }),
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+    };
+    const sync = service.summary(ref, { recoverTransientFailure: false });
+
+    yield* service.detail({ ...ref, allowStale: false });
+    yield* TestClock.adjust("59 seconds");
+    const reused = yield* sync;
+    assert.deepStrictEqual(
+      [reused.reviewDecision, reused.checksState, reused.stack, summaryReads],
+      ["approved", "passing", null, 0],
+    );
+    yield* TestClock.adjust("1 second");
+    assert.strictEqual((yield* sync).checksState, "failing");
+    assert.strictEqual(summaryReads, 1);
+
+    yield* service.detail({ ...ref, allowStale: false });
+    yield* service.invalidate({ reference: ref });
+    yield* sync;
+    assert.strictEqual(summaryReads, 2);
+  }),
+);
+
 function unusable(provider: SourceControlProviderKind, reason: "missing-tool" | "unauthenticated") {
   return new PullRequestProviderError({
     provider,

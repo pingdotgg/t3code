@@ -119,7 +119,10 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         viewerCanUpdate: true,
         viewerDidAuthor: false,
         viewerCanUpdateBranch: true,
+        latestReviews: { nodes: [] },
+        latestOpinionatedReviews: { nodes: [] },
         stack: null,
+        stackEntry: null,
         baseRef: { compare: { behindBy: 2 }, ...noBranchRules },
         reviewRequests: { nodes: [] },
         labels: { nodes: [] },
@@ -1213,6 +1216,54 @@ layer("GitHubPullRequestApi.layer", (it) => {
         const read = yield* cli.getPullRequestSummary(pullRequestInput).pipe(Effect.forkChild);
         yield* TestClock.adjust("30 millis");
         expect((yield* Fiber.join(read)).checksState).toBe(expected);
+      }),
+  );
+
+  it.effect.each([
+    { rollup: "SUCCESS", required: "build", checksState: "passing" },
+    { rollup: "SUCCESS", required: "deploy", checksState: "pending" },
+    { rollup: "FAILURE", required: "build", checksState: "failing" },
+  ])(
+    "a detail carries the summary GitHub would answer ($rollup, requires $required)",
+    ({ rollup, required, checksState }) =>
+      Effect.gen(function* () {
+        const statusCheckRollup = {
+          state: rollup,
+          contexts: {
+            nodes: [checkRun({ name: "build", conclusion: "SUCCESS" })],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        };
+        const answer = coreResponse({
+          reviewDecision: "REVIEW_REQUIRED",
+          latestReviews: {
+            nodes: [{ state: "CHANGES_REQUESTED", isMinimized: false, author: null }],
+          },
+          stack: { number: 3, size: 2, baseRefName: "main" },
+          stackEntry: { position: 1 },
+          baseRef: {
+            compare: null,
+            refUpdateRule: null,
+            rules: branchRules([requiredChecksRule(required)]),
+          },
+          commits: { nodes: [{ commit: { statusCheckRollup } }] },
+          statusCheckRollup,
+          potentialMergeCommit: null,
+        });
+        route(...detailRoutes(answer), [
+          "_0_repository:",
+          { data: { _0_repository: answer.data.repository } },
+        ]);
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const { summary } = yield* cli.getPullRequestDetail(pullRequestInput);
+        const read = yield* cli.getPullRequestSummary(pullRequestInput).pipe(Effect.forkChild);
+        yield* TestClock.adjust("10 millis");
+        expect(summary).toEqual(yield* Fiber.join(read));
+        expect(summary).toMatchObject({
+          checksState,
+          reviewDecision: "changes-requested",
+          stack: { number: 3, size: 2, base: "main", position: 1 },
+        });
       }),
   );
 
@@ -3822,7 +3873,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         const trunkRules = branchRules([{ type: "REQUIRED_LINEAR_HISTORY", parameters: null }]);
         const answer = coreResponse({
           baseRefName: "lower-layer",
-          stack: { baseRefName: "release" },
+          stack: { number: 3, size: 2, baseRefName: "release" },
           baseRef: {
             compare: null,
             rules: branchRules([pullRequestRule("MERGE")]),

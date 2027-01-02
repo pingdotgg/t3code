@@ -193,6 +193,7 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
+const detailSummary = Symbol("pullRequestDetailSummary");
 const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
@@ -2496,7 +2497,8 @@ const make = Effect.gen(function* () {
     return stack;
   });
 
-  const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
+  type HeldDetail = PullRequestDetail & { readonly [detailSummary]?: PullRequestSummary };
+  const detailUncached = (input: PullRequestRef): Effect.Effect<HeldDetail, PullRequestError> =>
     requireProject(input).pipe(
       // This read's answer is held for the detail TTL, so it has to be the host's: a provider's
       // own copy can be nearly as old again, kept warm by the checks reads that share it.
@@ -2522,7 +2524,10 @@ const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         ).pipe(
-          Effect.map(([{ value: changeRequest, observedAt }, viewer]): PullRequestDetail => ({
+          Effect.map(([{ value: changeRequest, observedAt }, viewer]): HeldDetail => ({
+            ...(changeRequest.summary === undefined
+              ? {}
+              : { [detailSummary]: toSummary(project, changeRequest.summary, observedAt) }),
             provider: project.api.kind,
             capabilities: project.api.capabilities,
             projectId: project.project.id,
@@ -3935,12 +3940,33 @@ const make = Effect.gen(function* () {
   const summaryCodec = Schema.fromJsonString(PullRequestSummary);
   const stackCodec = Schema.fromJsonString(Schema.NullOr(PullRequestStack));
 
+  // A detail read can carry the whole summary. It is reused for as long as a cached summary is.
+  const summaryOfHeldDetail = (key: string) =>
+    Effect.all([Cache.getSuccess(detailCache, key), Clock.currentTimeMillis]).pipe(
+      Effect.map(([detail, now]) =>
+        Option.flatMapNullishOr(detail, (value) => value[detailSummary]).pipe(
+          Option.filter(
+            (value) =>
+              now - (value.observedAt ?? 0) < Duration.toMillis(DETAIL_CACHE_TTL) &&
+              shouldReplaceHeldSummary(key, value),
+          ),
+        ),
+      ),
+    );
+
   const summary: PullRequestService["Service"]["summary"] = (input, options) => {
     const key = refCacheKey(input);
     const read =
       options?.bypassCache === true
         ? summaryUncached(input)
-        : persistedRead(input, "summary", summaryCodec, summaryUncached(input));
+        : summaryOfHeldDetail(key).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => persistedRead(input, "summary", summaryCodec, summaryUncached(input)),
+                onSome: Effect.succeed,
+              }),
+            ),
+          );
     const held = lastGoodSummary.peek(key);
     return options?.bypassCache !== true &&
       held !== undefined &&

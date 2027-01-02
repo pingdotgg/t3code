@@ -2284,7 +2284,12 @@ export const make = Effect.gen(function* () {
           },
         },
       };
-      return { result, workflowRuns: toHeadWorkflowRuns(checks) };
+      const summary = toPullRequestSummary({
+        ...pr,
+        statusCheckRollup: head.commits.nodes?.[0]?.commit.statusCheckRollup ?? null,
+        potentialMergeCommit: head.potentialMergeCommit ?? null,
+      });
+      return { result, workflowRuns: toHeadWorkflowRuns(checks), summary };
     });
     const read = Effect.fn("GitHubPullRequestApi.readCoreWithChecks")(function* (
       detailedChecks: boolean,
@@ -2311,9 +2316,21 @@ export const make = Effect.gen(function* () {
         first?.nextCursor != null
           ? yield* readAllCheckContexts(input, legacy, first)
           : (first ?? undefined);
+      const detail = yield* found(target)(toPullRequestCore(result, all));
       const core = {
-        ...(yield* found(target)(toPullRequestCore(result, all))),
+        ...detail,
         workflowRuns: parts?.workflowRuns,
+        ...(parts === null
+          ? {}
+          : {
+              summary: {
+                ...parts.summary,
+                checksState:
+                  parts.summary.checksState === undefined
+                    ? detail.checksState
+                    : parts.summary.checksState,
+              },
+            }),
       };
       return { core, repository: result.repository };
     });

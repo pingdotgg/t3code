@@ -61,6 +61,9 @@ import {
 
 /** Full sweeps spend the account's shared host quota on reviews as well as CI. */
 const SWEEP_MINUTES = 2;
+// The link sync sweeps every minute from the same start and reuses a detail read for a minute.
+// Ten seconds ahead of it, its next sweep finds this one's read; in step, it always just misses it.
+const SECOND_SWEEP_AFTER = "110 seconds";
 const CHECKS_INTERVAL = "30 seconds";
 /** A push can target another branch, so an unchanged head cannot hold the thread forever. */
 const PUSH_GRACE_MS = 30_000;
@@ -1266,11 +1269,16 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           Effect.forever,
         ),
     );
+    // Feeds resolve their projects inside the sweep's shared reads, before they fork.
+    const sweepAndFollow = pullRequests.withSharedProjectReads(Effect.andThen(sweepPass, follow));
     yield* forkParked(
-      // Feeds resolve their projects inside the sweep's shared reads, before they fork.
-      pullRequests
-        .withSharedProjectReads(Effect.andThen(sweepPass, follow))
-        .pipe(Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)), Effect.asVoid),
+      sweepAndFollow.pipe(
+        Effect.andThen(Effect.sleep(SECOND_SWEEP_AFTER)),
+        Effect.andThen(
+          sweepAndFollow.pipe(Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`))),
+        ),
+        Effect.asVoid,
+      ),
     );
   });
 

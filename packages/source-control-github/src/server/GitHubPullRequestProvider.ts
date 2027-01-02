@@ -453,9 +453,11 @@ export const make = Effect.gen(function* () {
     input: NumberedRef,
   ) {
     const pullRequest = yield* cli.getPullRequestDetail(input);
+    const author = withAvatar(pullRequest.author, new Map(), input.host);
     return {
       ...(yield* withWorkflowRuns(input, pullRequest)),
-      author: withAvatar(pullRequest.author, new Map(), input.host),
+      author,
+      ...(pullRequest.summary === undefined ? {} : { summary: { ...pullRequest.summary, author } }),
     };
   });
 

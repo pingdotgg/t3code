@@ -303,8 +303,29 @@ query PullRequestOverview(
     }
     pullRequest(number: $number) {
       ...PullRequestOverviewFields
+      # With these and the checks, the detail also answers PullRequestSummaryWithStacks.
+      latestReviews(first: 20) {
+        nodes {
+          state
+          isMinimized
+          author {
+            login
+          }
+        }
+      }
+      latestOpinionatedReviews(first: 20) {
+        nodes {
+          state
+          isMinimized
+        }
+      }
       stack {
+        number
+        size
         baseRefName
+      }
+      stackEntry {
+        position
       }
       baseRef {
         compare(headRef: $headRef) {

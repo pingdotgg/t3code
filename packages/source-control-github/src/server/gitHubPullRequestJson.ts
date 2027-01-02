@@ -1307,6 +1307,8 @@ export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
   readonly checksMergeSha?: string;
   /** The head's workflow runs, when they came with the checks. Absent, they are still to be read. */
   readonly workflowRuns?: GitHubHeadWorkflowRuns | undefined;
+  /** What a summary read would answer, when this read asked for all of it. */
+  readonly summary?: GitHubPullRequestSummary;
 }
 
 export interface GitHubHeadWorkflowRuns {

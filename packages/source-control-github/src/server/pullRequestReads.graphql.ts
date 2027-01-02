@@ -1297,11 +1297,11 @@ export const PullRequestPotentialMergeCommitCommit = Schema.Struct({
 export interface PullRequestPotentialMergeCommitCommit extends Schema.Struct.Type<typeof PullRequestPotentialMergeCommitCommit.fields> {}
 
 /** A stack of PullRequests */
-export const PullRequestStack = Schema.Struct({
+export const PullRequestCoreRepositoryPullRequestStackPullRequestStack = Schema.Struct({
   /** The branch that the stack's pull requests target */
   baseRefName: Schema.String
 })
-export interface PullRequestStack extends Schema.Struct.Type<typeof PullRequestStack.fields> {}
+export interface PullRequestCoreRepositoryPullRequestStackPullRequestStack extends Schema.Struct.Type<typeof PullRequestCoreRepositoryPullRequestStackPullRequestStack.fields> {}
 
 /** Represents a comparison between two commit revisions. */
 export const Comparison = Schema.Struct({
@@ -1332,7 +1332,7 @@ export const PullRequestCoreRepositoryPullRequestPullRequest = Schema.Struct({
    */
   potentialMergeCommit: Schema.optionalKey(Schema.NullOr(PullRequestPotentialMergeCommitCommit)),
   /** The stack this Pull Request belongs to, or null if it is not part of a stack */
-  stack: Schema.optionalKey(Schema.NullOr(PullRequestStack)),
+  stack: Schema.optionalKey(Schema.NullOr(PullRequestCoreRepositoryPullRequestStackPullRequestStack)),
   /** Identifies the base Ref associated with the pull request. */
   baseRef: Schema.NullOr(PullRequestCoreRepositoryPullRequestBaseRefRef)
 })
@@ -1411,6 +1411,58 @@ export const RepositoryDefaultBranchRefRef = Schema.Struct({
 })
 export interface RepositoryDefaultBranchRefRef extends Schema.Struct.Type<typeof RepositoryDefaultBranchRefRef.fields> {}
 
+/** A review object for a given pull request. */
+export const LatestReviewsNodesPullRequestReview = Schema.Struct({
+  /** Identifies the current state of the pull request review. */
+  state: GraphQL.enumLiterals(Shared.PullRequestReviewState.literals),
+  /** Returns whether or not a comment has been minimized. */
+  isMinimized: Schema.Boolean,
+  /** The actor who authored the comment. */
+  author: Schema.NullOr(Actor)
+})
+export interface LatestReviewsNodesPullRequestReview extends Schema.Struct.Type<typeof LatestReviewsNodesPullRequestReview.fields> {}
+
+/** The connection type for PullRequestReview. */
+export const LatestReviewsPullRequestReviewConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(LatestReviewsNodesPullRequestReview)))
+})
+export interface LatestReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof LatestReviewsPullRequestReviewConnection.fields> {}
+
+/** A review object for a given pull request. */
+export const LatestOpinionatedReviewsNodesPullRequestReview = Schema.Struct({
+  /** Identifies the current state of the pull request review. */
+  state: GraphQL.enumLiterals(Shared.PullRequestReviewState.literals),
+  /** Returns whether or not a comment has been minimized. */
+  isMinimized: Schema.Boolean
+})
+export interface LatestOpinionatedReviewsNodesPullRequestReview extends Schema.Struct.Type<typeof LatestOpinionatedReviewsNodesPullRequestReview.fields> {}
+
+/** The connection type for PullRequestReview. */
+export const LatestOpinionatedReviewsPullRequestReviewConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(LatestOpinionatedReviewsNodesPullRequestReview)))
+})
+export interface LatestOpinionatedReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof LatestOpinionatedReviewsPullRequestReviewConnection.fields> {}
+
+/** A stack of PullRequests */
+export const PullRequestOverviewRepositoryPullRequestStackPullRequestStack = Schema.Struct({
+  /** A number uniquely identifying the stack within its repository */
+  number: Shared.Int,
+  /** The total number of pull requests in the stack */
+  size: Shared.Int,
+  /** The branch that the stack's pull requests target */
+  baseRefName: Schema.String
+})
+export interface PullRequestOverviewRepositoryPullRequestStackPullRequestStack extends Schema.Struct.Type<typeof PullRequestOverviewRepositoryPullRequestStackPullRequestStack.fields> {}
+
+/** A member of a PullRequestStack */
+export const PullRequestStackEntry = Schema.Struct({
+  /** This entry's position in the stack, where 1 is the closest to the base branch, 2 is stacked on top of 1, etc. */
+  position: Shared.Int
+})
+export interface PullRequestStackEntry extends Schema.Struct.Type<typeof PullRequestStackEntry.fields> {}
+
 /** Represents a Git reference. */
 export const PullRequestOverviewRepositoryPullRequestBaseRefRef = Schema.Struct({
   /** Compares the current ref as a base ref to another head ref, if the comparison can be made. */
@@ -1424,8 +1476,14 @@ export interface PullRequestOverviewRepositoryPullRequestBaseRefRef extends Sche
 /** A repository pull request. */
 export const PullRequestOverviewRepositoryPullRequestPullRequest = Schema.Struct({
   ...PullRequestOverviewFields.fields,
+  /** A list of latest reviews per user associated with the pull request that are not also pending review. */
+  latestReviews: Schema.NullOr(LatestReviewsPullRequestReviewConnection),
+  /** A list of latest reviews per user associated with the pull request. */
+  latestOpinionatedReviews: Schema.NullOr(LatestOpinionatedReviewsPullRequestReviewConnection),
   /** The stack this Pull Request belongs to, or null if it is not part of a stack */
-  stack: Schema.NullOr(PullRequestStack),
+  stack: Schema.NullOr(PullRequestOverviewRepositoryPullRequestStackPullRequestStack),
+  /** The stack entry for this Pull Request, or null if it is not part of a stack */
+  stackEntry: Schema.NullOr(PullRequestStackEntry),
   /** Identifies the base Ref associated with the pull request. */
   baseRef: Schema.NullOr(PullRequestOverviewRepositoryPullRequestBaseRefRef)
 })
@@ -1457,7 +1515,7 @@ export const PullRequestOverview = GraphQL.query("PullRequestOverview", {
       { name: "mergeQueue", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...RepositoryMergeMethods autoMergeAllowed viewerPermission defaultBranchRef{name rules(first:100){...PullRequestMergeRules}...PullRequestRefUpdateRule}pullRequest(number:$", "number", "){...", "PullRequestOverviewFields", " stack{baseRefName}baseRef{compare(headRef:$", "headRef", "){behindBy}rules(first:100){...PullRequestMergeRules}...PullRequestRefUpdateRule}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){...RepositoryMergeMethods autoMergeAllowed viewerPermission defaultBranchRef{name rules(first:100){...PullRequestMergeRules}...PullRequestRefUpdateRule}pullRequest(number:$", "number", "){...", "PullRequestOverviewFields", " latestReviews(first:20){nodes{state isMinimized author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state isMinimized}}stack{number size baseRefName}stackEntry{position}baseRef{compare(headRef:$", "headRef", "){behindBy}rules(first:100){...PullRequestMergeRules}...PullRequestRefUpdateRule}}}"] }
     ],
     fragments: [
       { name: "RepositoryMergeMethods", body: ["on Repository{mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed}"] },
@@ -3059,7 +3117,7 @@ export interface PullRequestActionStateRepositoryPullRequestBaseRefRef extends S
 export const PullRequestActionStateRepositoryPullRequestPullRequest = Schema.Struct({
   ...PullRequestActionFields.fields,
   /** The stack this Pull Request belongs to, or null if it is not part of a stack */
-  stack: Schema.optionalKey(Schema.NullOr(PullRequestStack)),
+  stack: Schema.optionalKey(Schema.NullOr(PullRequestCoreRepositoryPullRequestStackPullRequestStack)),
   /** Identifies the base Ref associated with the pull request. */
   baseRef: Schema.NullOr(PullRequestActionStateRepositoryPullRequestBaseRefRef)
 })
