@@ -116,8 +116,11 @@ export const makeDeviceHubOperations = (options: {
   readonly http: HttpClient.HttpClient;
   readonly run: DeviceHostReady["run"];
   readonly platformAvailable: (platform: DevicePlatform) => Effect.Effect<boolean>;
-  /** Gates listing AVDs, which the hub does not report until they boot. Phones need only adb. */
-  readonly avdsAvailable?: Effect.Effect<boolean>;
+  /**
+   * Gates listing AVDs, which the hub does not report until they boot. Phones need only adb.
+   * A string means AVDs cannot start and says why.
+   */
+  readonly avdsAvailable?: Effect.Effect<boolean | string>;
 }): DeviceOperations => {
   const { hostId, origin, run } = options;
   const { token } = options;
@@ -235,8 +238,14 @@ export const makeDeviceHubOperations = (options: {
     const hubList = listed.value;
     const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
     const androidAvailable = yield* options.platformAvailable("android");
+    const avdTooling = androidAvailable && (yield* options.avdsAvailable ?? Effect.succeed(true));
+    const avdmanagerFailed =
+      hubList.errors?.some((error) => error.message.startsWith(AVDMANAGER_LIST_FAILED)) ?? false;
+    // The hub can resolve avdmanager from another SDK root, so only its failure confirms the gap.
+    const avdsUnavailable =
+      typeof avdTooling === "string" && avdmanagerFailed ? avdTooling : undefined;
     const avdsAvailable =
-      androidAvailable && (yield* options.avdsAvailable ?? Effect.succeed(true));
+      avdTooling === true || (typeof avdTooling === "string" && !avdmanagerFailed);
     const warnings = hubList.errors?.filter(
       (error) =>
         // The host summary already explains a missing Android SDK; the hub's failed probes are noise.
@@ -257,7 +266,7 @@ export const makeDeviceHubOperations = (options: {
       }) ?? [];
     let androidDiscoveryIncomplete = false;
     if (androidAvailable) {
-      if (hubList.errors?.some((error) => error.message.startsWith(AVDMANAGER_LIST_FAILED))) {
+      if (avdmanagerFailed) {
         const adbDevices = yield* listAdbDevices;
         if (adbDevices === undefined) {
           androidDiscoveryIncomplete = true;
@@ -299,6 +308,7 @@ export const makeDeviceHubOperations = (options: {
       devices,
       detail: details.join("\n") || undefined,
       androidDiscoveryIncomplete,
+      ...(avdsUnavailable ? { androidAvdsUnavailable: avdsUnavailable } : {}),
       ...(simulatorsUnlisted ? { incompletePlatforms: ["ios"] as const } : {}),
     };
   }).pipe(Effect.withSpan("DeviceHubOperations.list"));

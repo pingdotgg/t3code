@@ -72,4 +72,13 @@ describe("device setup guidance", () => {
     });
     expect(platformSetupStatus(state, "android").ready).toBe(false);
   });
+
+  // regression: #55264 setup suggested creating an AVD that existed but could not start
+  it("names the missing tools when a host withholds its Android virtual devices", () => {
+    const reason = "Android virtual devices need Android SDK Command-line Tools (latest).";
+    const state = deviceState({
+      hostStatuses: { local: { status: "ready", androidAvdsUnavailable: reason } },
+    });
+    expect(platformSetupStatus(state, "android")).toEqual({ ready: false, message: reason });
+  });
 });
