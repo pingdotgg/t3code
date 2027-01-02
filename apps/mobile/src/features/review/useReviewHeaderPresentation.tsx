@@ -1,4 +1,5 @@
 import { useEnvironmentQuery } from "../../state/query";
+import type { GitRepositoryTarget } from "../../state/thread-git-target";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
 import { useThreadSelection } from "../../state/use-thread-selection";
@@ -24,23 +25,26 @@ export function useReviewHeaderPresentation(props: {
   readonly subtitle: string;
   readonly androidSubtitle: string;
   readonly selectedThreadCwd: string | null;
+  readonly repository?: GitRepositoryTarget | undefined;
   readonly selectedSection: ReviewSectionItem | null;
   readonly onRefresh: () => Promise<void>;
 }): ReviewHeaderPresentation {
   const { selectedThread, selectedThreadProject } = useThreadSelection();
-  const gitState = useSelectedThreadGitState();
-  const gitActions = useSelectedThreadGitActions();
+  const gitState = useSelectedThreadGitState(props.repository);
+  const gitActions = useSelectedThreadGitActions(props.repository);
   const gitStatusQuery = useEnvironmentQuery(
-    selectedThread !== null && props.selectedThreadCwd !== null
+    selectedThread !== null && props.selectedThreadCwd !== null && props.repository === undefined
       ? vcsEnvironment.status({
           environmentId: selectedThread.environmentId,
           input: { cwd: props.selectedThreadCwd },
         })
       : null,
   );
-  // Selection-based git hooks apply only to reviews of the selected thread.
+  // Selection-based git menu items apply only when reviewing the thread's own folder.
   const gitMenuAvailable =
-    selectedThread !== null && String(selectedThread.id) === String(props.threadId);
+    props.repository === undefined &&
+    selectedThread !== null &&
+    String(selectedThread.id) === String(props.threadId);
   const gitMenu = useThreadGitMenuDefinition({
     environmentId: props.environmentId,
     threadId: props.threadId,

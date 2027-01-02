@@ -398,6 +398,10 @@ function OpenCommandPaletteContent() {
     serverEnvironment.configValueAtom(activeThreadRef?.environmentId ?? null),
     (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
   );
+  const commitGraphSupported = useAtomValue(
+    serverEnvironment.configValueAtom(activeThreadRef?.environmentId ?? null),
+    (config) => config?.environment.capabilities.commitGraph === true,
+  );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
 
   const contentMatchByKey = useMemo(
@@ -601,6 +605,15 @@ function OpenCommandPaletteContent() {
           run: () => runCommand(command),
         })),
       );
+      if (commitGraphSupported) {
+        actions.push({
+          key: "gitGraph",
+          kind: "action",
+          title: m(msg("Git graph")),
+          searchTerms: ["git", "graph", "commits", "history", "branches"],
+          run: () => openTabDetail("Chats", "GitGraph", activeThreadRef),
+        });
+      }
       if (shareWithGuestAllowed) {
         actions.push({
           key: "shareWithGuest",
@@ -691,6 +704,7 @@ function OpenCommandPaletteContent() {
     activeThreadRef,
     boringSidebarEnabled,
     canMoveWorkspace,
+    commitGraphSupported,
     shareWithGuestAllowed,
     canTriage,
     labelByEnvironmentId,

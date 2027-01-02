@@ -198,7 +198,7 @@ export function useReviewDiffData(input: {
     environmentId,
     cwd,
     lazySource?.kind,
-    source?.baseRef,
+    lazySource?.kind === "commit" ? lazySource.headRef : source?.baseRef,
     ignoreWhitespace,
   ]);
   const readsGroups =
@@ -230,14 +230,26 @@ export function useReviewDiffData(input: {
             input: {
               cacheKey: scope,
               // Newer preview revisions refresh patches read under an older one.
-              preview: {
-                cwd,
-                sourceKind: lazySource.kind,
-                ...(ignoreWhitespace ? { ignoreWhitespace } : {}),
-              },
+              preview:
+                lazySource.kind === "commit"
+                  ? lazySource.headRef
+                    ? {
+                        cwd,
+                        commitSha: lazySource.headRef,
+                        ...(ignoreWhitespace ? { ignoreWhitespace } : {}),
+                      }
+                    : { cwd, ...(ignoreWhitespace ? { ignoreWhitespace } : {}) }
+                  : {
+                      cwd,
+                      sourceKind: lazySource.kind,
+                      ...(ignoreWhitespace ? { ignoreWhitespace } : {}),
+                    },
               request: {
                 cwd,
                 ...(ignoreWhitespace ? { ignoreWhitespace } : {}),
+                ...(lazySource.kind === "commit" && lazySource.headRef
+                  ? { commitSha: lazySource.headRef }
+                  : {}),
                 ...(lazySource.baseRef ? { baseRef: lazySource.baseRef } : {}),
                 ...(lazySource.mergeBase ? { mergeBase: lazySource.mergeBase } : {}),
               },

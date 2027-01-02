@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -13,6 +14,8 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../../i18n/messages.ts";
 import { useInspectorPane } from "../../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../../routes.ts";
+import { environmentServerConfigsAtom } from "../../../state/threadList.ts";
+import { projectAtomOrNone } from "../../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../../ui/Grouped.tsx";
 import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
@@ -38,6 +41,7 @@ export interface GitOverviewInspectorProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly onReviewChanges?: () => void;
+  readonly onOpenGitGraph?: () => void;
 }
 
 /** apps/mobile's GitOverviewSheet: commit, push and PR, pull, review, branches, the worktree. */
@@ -61,8 +65,14 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
   }));
   const git = useThreadGit(threadRef);
   const { status, target } = git;
+  const project = useAtomValue(projectAtomOrNone(environmentId, git.shell?.projectId));
+  const tracksRepositories = (project?.trackedFolders?.length ?? 0) > 0;
   const busy = git.operationLabel !== null;
   const isRepo = status?.isRepo ?? true;
+  const supportsCommitGraph = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(environmentId)?.environment.capabilities.commitGraph === true,
+  );
   const [refreshing, setRefreshing] = useState(false);
 
   const items = (
@@ -211,6 +221,20 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
                 openFromInspector(() => navigation.push("ThreadReview", threadRef));
               } else {
                 navigation.replace("ThreadReview", threadRef);
+              }
+            }}
+          />
+          <GroupedRow
+            icon="point.topleft.down.curvedto.point.bottomright.up"
+            title={m(msg("Git graph"))}
+            subtitle={m(msg("Commit history and branches"))}
+            disabled={busy || !(isRepo || tracksRepositories) || !supportsCommitGraph}
+            chevron
+            onPress={() => {
+              if (inspector?.onOpenGitGraph !== undefined) {
+                openFromInspector(inspector.onOpenGitGraph);
+              } else {
+                openFromInspector(() => navigation.push("GitGraph", threadRef));
               }
             }}
           />

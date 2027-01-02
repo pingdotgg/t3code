@@ -278,6 +278,7 @@ export function createReviewEnvironmentAtoms<R, E>(
   const previewKey = (target: { readonly environmentId: string; readonly input: unknown }) =>
     JSON.stringify([target.environmentId, target.input]);
   const diffFileScheduler = createAtomCommandScheduler();
+  const commitGraphPageScheduler = createAtomCommandScheduler();
   const diffPreview = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:review:diff-preview",
     tag: WS_METHODS.reviewGetDiffPreview,
@@ -408,6 +409,27 @@ export function createReviewEnvironmentAtoms<R, E>(
       label: "environment-data:review:branch-commits",
       tag: WS_METHODS.reviewGetBranchCommits,
       staleTimeMs: 5_000,
+    }),
+    commitGraph: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:review:commit-graph",
+      tag: WS_METHODS.reviewGetCommitGraph,
+      staleTimeMs: 5_000,
+    }),
+    commitGraphPage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:review:commit-graph-page",
+      tag: WS_METHODS.reviewGetCommitGraph,
+      scheduler: commitGraphPageScheduler,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([
+            environmentId,
+            input.cwd,
+            input.scope ?? "head",
+            input.skip ?? 0,
+            input.expectedSnapshotToken ?? null,
+          ]),
+      },
     }),
     diffPreview,
     /**

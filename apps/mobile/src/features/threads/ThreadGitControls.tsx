@@ -55,6 +55,7 @@ export type ThreadGitMenuProps = {
   readonly gitOperationLabel: string | null;
   readonly onOpenFilesInspector?: () => void;
   readonly onOpenGitInspector?: () => void;
+  readonly onOpenGitGraphInspector?: () => void;
   readonly onMergeBack?: () => void;
   readonly onPull: () => Promise<void>;
   readonly onRunAction: (input: GitActionRequestInput) => Promise<GitRunStackedActionResult | null>;
@@ -89,6 +90,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const thread = useThreadShell(threadRef);
   const runtime = useRemoteEnvironmentRuntime(resolvedEnvironmentId);
   const supportsPullRequestLinks = (runtime?.serverConfig ?? null) !== null;
+  const supportsCommitGraph = runtime?.serverConfig?.environment.capabilities.commitGraph === true;
   const reconciledPullRequests = useReconciledThreadPullRequests(
     thread?.environmentId ?? null,
     thread?.pullRequests ?? NO_LINKED_PULL_REQUESTS,
@@ -277,11 +279,23 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     });
   };
 
+  const openGitGraph = () => {
+    if (props.onOpenGitGraphInspector) {
+      props.onOpenGitGraphInspector();
+      return;
+    }
+    navigation.navigate("GitGraph", {
+      environmentId: String(environmentId),
+      threadId: String(threadId),
+    });
+  };
+
   return {
     currentBranchLabel,
     isRepo,
     linkedPullRequests,
     openAllLinkedPullRequests,
+    openGitGraph,
     openGitInspector,
     openLinkedPullRequest,
     openReview,
@@ -289,6 +303,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     quickActionHint,
     quickActionIcon,
     runQuickAction,
+    supportsCommitGraph,
   };
 }
 
@@ -410,6 +425,22 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
             ? gt`Available after the first message`
             : gt`Turn diffs and worktree changes`,
         onPress: model.openReview,
+      },
+      {
+        id: "git-graph",
+        title: gt`Git graph`,
+        icon: "point.topleft.down.curvedto.point.bottomright.up",
+        disabled:
+          !(model.isRepo || repositoriesOnly) ||
+          !model.supportsCommitGraph ||
+          props.hasThread === false,
+        subtitle:
+          props.hasThread === false
+            ? gt`Available after the first message`
+            : !model.supportsCommitGraph
+              ? gt`Update this environment's T3 Code server to view the Git graph.`
+              : gt`Commit history and branches`,
+        onPress: model.openGitGraph,
       },
       ...(props.onMergeBack
         ? [

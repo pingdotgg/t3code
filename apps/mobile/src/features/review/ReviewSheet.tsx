@@ -7,7 +7,12 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { getReviewSectionIdForCheckpoint, type ReviewSectionItem } from "./reviewModel";
+import {
+  getReviewSectionIdForCheckpoint,
+  getReviewSectionIdForCommit,
+  getReviewSectionIdForGit,
+  type ReviewSectionItem,
+} from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
 import { T, useGT, Var, plural, part as gtPart } from "gt-react-native";
 import {
@@ -49,6 +54,11 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { reviewSectionForRepository } from "@t3tools/client-runtime/state/thread-repositories";
+import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
+import {
+  gitRepositoryTargetFromRoute,
+  type GitRepositoryRouteParams,
+} from "../../state/thread-git-target";
 import { useReviewCacheForThread } from "./reviewState";
 import {
   isNativeReviewDiffDrawEvent,
@@ -135,6 +145,9 @@ function ReviewHeader(
                     id: "sections",
                     inline: true,
                     items: [
+                      ...(props.sectionMenu.commit
+                        ? [sectionAction(props.sectionMenu.commit, props.sectionMenu.commit.title)]
+                        : []),
                       sectionAction(
                         props.sectionMenu.branchChanges,
                         gt({ context: "diff section: branch changes" })`Changes`,
@@ -507,14 +520,21 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
   );
 }
 
-type ReviewSheetProps = StaticScreenProps<{
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly repositoryPath?: string;
-  /** A turn's changed file to open at, from a chat file link's Open diff. */
-  readonly turnCount?: number;
-  readonly path?: string;
-}>;
+type ReviewSheetProps = StaticScreenProps<
+  {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly repositoryPath?: string;
+    /** A turn's changed file to open at, from a chat file link's Open diff. */
+    readonly turnCount?: number;
+    readonly path?: string;
+    /** Opens directly on a Git diff section without overwriting the saved default preference. */
+    readonly initialSection?: "working-tree" | "branch-range";
+    /** Opens directly on a single commit's diff from the Git graph. */
+    readonly commitSha?: string;
+    readonly commitSubject?: string;
+  } & GitRepositoryRouteParams
+>;
 
 export function ReviewSheet(props: ReviewSheetProps) {
   const gt = useGT();
@@ -530,17 +550,35 @@ export function ReviewSheet(props: ReviewSheetProps) {
     threadId,
     turnCount: initialTurnCount,
     path: initialPath,
+    initialSection,
+    commitSha,
+    commitSubject,
+    repositoryCwd,
   } = props.route.params;
+  const repository = gitRepositoryTargetFromRoute(props.route.params);
+  const [explicitSectionCleared, setExplicitSectionCleared] = useState(false);
   const environment = useEnvironmentPresentation(environmentId);
   const retryEnvironment = useRetryEnvironment();
   const isEnvironmentReady = environment.presentation?.connection.phase === "connected";
   const { draftMessage, draftContext } = useThreadDraftForThread({ environmentId, threadId });
   const reviewCache = useReviewCacheForThread({ environmentId, threadId });
+  const { selectedThreadCwd } = useSelectedThreadWorktree();
   const [gitRepositoryPath, setGitRepositoryPath] = useState<string | null>(
     props.route.params.repositoryPath ?? null,
   );
+  const repositoryScope =
+    gitRepositoryPath === null && repository !== undefined && repository.cwd !== selectedThreadCwd
+      ? repository.cwd
+      : undefined;
   const topContentInset = useContentTopInset();
   const bottomContentInset = useSheetContentBottomInset();
+
+  const initialSectionId =
+    !explicitSectionCleared && commitSha !== undefined
+      ? getReviewSectionIdForCommit(commitSha, repositoryScope)
+      : !explicitSectionCleared && initialSection !== undefined
+        ? getReviewSectionIdForGit(initialSection, repositoryScope)
+        : undefined;
 
   const {
     error,
@@ -550,7 +588,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     gitCwd,
     selectedSection: activeSection,
     refreshSelectedSection,
-    selectSection,
+    selectSection: selectStoredSection,
     isSelectedSectionPending,
   } = useReviewSections({
     enabled: isEnvironmentReady,
@@ -558,7 +596,15 @@ export function ReviewSheet(props: ReviewSheetProps) {
     threadId,
     reviewCache,
     repositoryPath: gitRepositoryPath,
+    initialSectionId,
+    commitSha,
+    commitSubject,
+    repositoryCwd,
   });
+  const selectSection = (sectionId: string) => {
+    setExplicitSectionCleared(true);
+    selectStoredSection(sectionId);
+  };
   const selectedSection =
     activeSection === null ? null : reviewSectionForRepository(activeSection, gitRepository);
   const gitRepositoryName = activeSection?.kind === "turn" ? null : gitRepository?.name;
@@ -852,7 +898,9 @@ export function ReviewSheet(props: ReviewSheetProps) {
     return <>{children}</>;
   })();
   const headerSubtitle = [
-    selectedRepository?.name ?? gitRepositoryName,
+    selectedSection?.kind === "commit"
+      ? selectedSection.subtitle
+      : (selectedRepository?.name ?? gitRepositoryName),
     headerDiffSummary.additions,
     headerDiffSummary.deletions,
     pendingReviewCommentCount > 0
@@ -884,6 +932,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
         subtitle={headerSubtitle}
         androidSubtitle={androidHeaderSubtitle}
         selectedThreadCwd={gitRepository === null ? gitCwd : null}
+        repository={gitRepositoryPath === null ? repository : undefined}
         gitChoices={gitChoices}
         onSelectGitRepository={(path) => {
           commentSelection.clearSelection();

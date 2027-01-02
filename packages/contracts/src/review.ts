@@ -77,6 +77,68 @@ export const ReviewBranchCommitsResult = Schema.Struct({
 });
 export type ReviewBranchCommitsResult = typeof ReviewBranchCommitsResult.Type;
 
+export const ReviewCommitGraphScope = Schema.Literals(["head", "all"]);
+export type ReviewCommitGraphScope = typeof ReviewCommitGraphScope.Type;
+
+export const ReviewCommitGraphRefKind = Schema.Literals(["head", "branch", "remote", "tag"]);
+export type ReviewCommitGraphRefKind = typeof ReviewCommitGraphRefKind.Type;
+
+export const ReviewCommitGraphRef = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  kind: ReviewCommitGraphRefKind,
+  /** True when HEAD currently points to this ref. */
+  isCurrent: Schema.optionalKey(Schema.Boolean),
+});
+export type ReviewCommitGraphRef = typeof ReviewCommitGraphRef.Type;
+
+export const ReviewCommitGraphInput = Schema.Struct({
+  cwd: NonBlankString,
+  scope: Schema.optionalKey(ReviewCommitGraphScope),
+  /** Zero-based offset into the commit log for incremental pagination. */
+  skip: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(100_000)),
+  ),
+  /** Snapshot token from page 0 so paged reads stay anchored or detect history drift. */
+  expectedSnapshotToken: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ReviewCommitGraphInput = typeof ReviewCommitGraphInput.Type;
+
+export const ReviewCommitGraphUncommitted = Schema.Struct({
+  fileCount: Schema.Int,
+  stagedCount: Schema.Int,
+  unstagedCount: Schema.Int,
+  untrackedCount: Schema.Int,
+  /** True when git status exceeded the output cap and counts are a lower bound. */
+  truncated: Schema.optionalKey(Schema.Boolean),
+});
+export type ReviewCommitGraphUncommitted = typeof ReviewCommitGraphUncommitted.Type;
+
+export const ReviewCommitGraphCommit = Schema.Struct({
+  sha: TrimmedNonEmptyString,
+  parents: Schema.Array(TrimmedNonEmptyString),
+  subject: Schema.String,
+  author: Schema.String,
+  committedAt: Schema.String,
+  refs: Schema.Array(ReviewCommitGraphRef),
+});
+export type ReviewCommitGraphCommit = typeof ReviewCommitGraphCommit.Type;
+
+export const ReviewCommitGraphResult = Schema.Struct({
+  isRepo: Schema.Boolean,
+  /** Resolved HEAD commit SHA, or null for non-repos and unborn checkouts. */
+  headSha: Schema.NullOr(TrimmedNonEmptyString),
+  /** Newest first in `git log --date-order`, so every commit precedes its parents. */
+  commits: Schema.Array(ReviewCommitGraphCommit),
+  truncated: Schema.Boolean,
+  /** Token anchoring incremental pagination to a consistent ref snapshot. */
+  snapshotToken: Schema.optionalKey(TrimmedNonEmptyString),
+  /** True when `expectedSnapshotToken` no longer matches the repository's history. */
+  snapshotStale: Schema.optionalKey(Schema.Boolean),
+  /** Present on page 0 when the working tree has staged, unstaged, or untracked changes. */
+  uncommitted: Schema.optionalKey(ReviewCommitGraphUncommitted),
+});
+export type ReviewCommitGraphResult = typeof ReviewCommitGraphResult.Type;
+
 export const ReviewDiffPreviewSourceKind = Schema.Literals([
   "working-tree",
   "branch-range",

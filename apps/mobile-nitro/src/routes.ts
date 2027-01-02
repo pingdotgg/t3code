@@ -160,6 +160,13 @@ export type DetailRoutes = AddProjectRoutes & {
     /** A turn's diff to open on, at its changed file `path`, from a chat file link's Open diff. */
     readonly turnCount?: number;
     readonly path?: string;
+    /** Opens directly on a Git diff section without overwriting the saved default preference. */
+    readonly initialSection?: "working-tree" | "branch-range";
+    /** Opens directly on a single commit's diff from the Git graph. */
+    readonly commitSha?: string;
+    readonly commitSubject?: string;
+    /** Overrides the thread folder cwd when inspecting a tracked repository or worktree. */
+    readonly cwd?: string;
   };
   /** An agent's HTML render full screen. */
   HtmlRender: {
@@ -244,6 +251,12 @@ export type DetailRoutes = AddProjectRoutes & {
   );
   /** apps/mobile's git overview sheet for the thread's checkout. */
   GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  GitGraph: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly repositoryCwd?: string;
+    readonly repositoryName?: string;
+  };
   GitCommit: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   GitBranches: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   /** apps/mobile's GitConfirmSheet: `confirmAction` was asked for on the default branch. */

@@ -43,6 +43,10 @@ import {
 } from "@t3tools/contracts/git";
 import type {
   ReviewBranchCommitsInput,
+  ReviewCommitGraphCommit,
+  ReviewCommitGraphInput,
+  ReviewCommitGraphRef,
+  ReviewCommitGraphUncommitted,
   ReviewDiffChangeType,
   ReviewDiffFileContentsInput,
   ReviewDiffFileInput,
@@ -203,9 +207,81 @@ const ZERO_GIT_OID_PATTERN = /^0+$/;
 const GIT_IDENT_KEYWORD = /\$Id:[^$\n]*\$/g;
 const REVIEW_BRANCH_COMMIT_LIMIT = 100;
 const REVIEW_BRANCH_SUBJECT_LIMIT = 300;
+const REVIEW_COMMIT_GRAPH_LIMIT = 200;
+const REVIEW_COMMIT_GRAPH_AUTHOR_LIMIT = 120;
+const REVIEW_COMMIT_GRAPH_MAX_OUTPUT_BYTES = 512 * 1024;
+const REVIEW_COMMIT_GRAPH_STATUS_MAX_OUTPUT_BYTES = 256 * 1024;
+const COMMIT_SHA_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const truncateReviewSubject = (subject: string) =>
   graphemePrefix(subject, REVIEW_BRANCH_SUBJECT_LIMIT);
 const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
+
+function parseCommitGraphUncommitted(
+  stdout: string,
+  truncated = false,
+): ReviewCommitGraphUncommitted | undefined {
+  if (!stdout && !truncated) return undefined;
+  // When output hits the cap, drop the partial trailing record after the last NUL terminator.
+  const usable = truncated ? stdout.slice(0, Math.max(0, stdout.lastIndexOf("\0"))) : stdout;
+  const entries = usable.split("\0");
+  let fileCount = 0;
+  let stagedCount = 0;
+  let unstagedCount = 0;
+  let untrackedCount = 0;
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    if (!entry || entry.length < 3) continue;
+    const x = entry[0]!;
+    const y = entry[1]!;
+    if (x === "!" && y === "!") continue;
+    fileCount += 1;
+    if (x === "?" && y === "?") {
+      untrackedCount += 1;
+    } else {
+      if (x !== " " && x !== "?") stagedCount += 1;
+      if (y !== " " && y !== "?") unstagedCount += 1;
+    }
+    // Porcelain v1 `-z` emits the source path as the next NUL record for renames and copies.
+    if (x === "R" || x === "C" || y === "R" || y === "C") {
+      index += 1;
+    }
+  }
+  if (fileCount === 0) {
+    return truncated
+      ? { fileCount: 1, stagedCount: 0, unstagedCount: 0, untrackedCount: 0, truncated: true }
+      : undefined;
+  }
+  return {
+    fileCount,
+    stagedCount,
+    unstagedCount,
+    untrackedCount,
+    ...(truncated ? { truncated: true } : {}),
+  };
+}
+
+function parseCommitGraphRefs(raw: string): ReviewCommitGraphRef[] {
+  if (!raw) return [];
+  const refs: ReviewCommitGraphRef[] = [];
+  for (const token of raw.split(", ")) {
+    if (token.startsWith("HEAD -> refs/heads/")) {
+      const name = token.slice("HEAD -> refs/heads/".length).trim();
+      if (name) refs.push({ name, kind: "branch", isCurrent: true });
+    } else if (token === "HEAD") {
+      refs.push({ name: "HEAD", kind: "head", isCurrent: true });
+    } else if (token.startsWith("refs/heads/")) {
+      const name = token.slice("refs/heads/".length).trim();
+      if (name) refs.push({ name, kind: "branch" });
+    } else if (token.startsWith("refs/remotes/")) {
+      const name = token.slice("refs/remotes/".length).trim();
+      if (name) refs.push({ name, kind: "remote" });
+    } else if (token.startsWith("tag: refs/tags/")) {
+      const name = token.slice("tag: refs/tags/".length).trim();
+      if (name) refs.push({ name, kind: "tag" });
+    }
+  }
+  return refs;
+}
 // Client patch parsers require a/ and b/ prefixes; override user diff prefix settings.
 export const PATCH_RENDER_PREFIX_ARGS = ["--src-prefix=a/", "--dst-prefix=b/"] as const;
 // Client patch parsers drop blank context lines under diff.suppressBlankEmpty and summaries under diff.submodule.
@@ -8881,6 +8957,341 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  const getReviewCommitGraph = Effect.fn("GitVcsDriver.getReviewCommitGraph")(function* (
+    input: ReviewCommitGraphInput,
+  ) {
+    const repository = yield* resolveReviewRepository(input.cwd, true);
+    if (!repository?.worktreeRoot) {
+      return { isRepo: false, headSha: null, commits: [], truncated: false };
+    }
+    const cwd = repository.worktreeRoot;
+    const fail = (detail = "Could not read commit graph metadata.") =>
+      new GitCommandError({
+        operation: "GitVcsDriver.getReviewCommitGraph",
+        command: "git log",
+        cwd,
+        detail,
+      });
+    const head = yield* executeGit(
+      "GitVcsDriver.getReviewCommitGraph.head",
+      cwd,
+      [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "rev-parse", "--verify", "--quiet", "HEAD"],
+      { allowNonZeroExit: true },
+    );
+    const hasHead = head.exitCode === 0;
+    if (!hasHead && !(head.exitCode === 1 && head.stderr.trim() === "")) {
+      return yield* fail("Could not resolve the current checkout commit.");
+    }
+    const rawHeadSha = hasHead ? head.stdout.trim() : null;
+    const headSha = rawHeadSha && COMMIT_SHA_PATTERN.test(rawHeadSha) ? rawHeadSha : null;
+    const scope = input.scope ?? "head";
+    const skip = input.skip ?? 0;
+    const expectedToken = input.expectedSnapshotToken;
+
+    const readUncommitted =
+      skip === 0
+        ? executeGit(
+            "GitVcsDriver.getReviewCommitGraph.status",
+            cwd,
+            [
+              ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+              "status",
+              "--porcelain=v1",
+              "--untracked-files=all",
+              "-z",
+            ],
+            {
+              allowNonZeroExit: true,
+              env: { GIT_OPTIONAL_LOCKS: "0" },
+              maxOutputBytes: REVIEW_COMMIT_GRAPH_STATUS_MAX_OUTPUT_BYTES,
+              appendTruncationMarker: true,
+              stopAtOutputLimit: true,
+            },
+          ).pipe(
+            Effect.map((statusResult) =>
+              statusResult.exitCode === 0
+                ? parseCommitGraphUncommitted(statusResult.stdout, statusResult.stdoutTruncated)
+                : undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : Effect.undefined;
+
+    // Deepening a shallow clone or changing grafts/replacement refs alters ancestry without moving HEAD.
+    const readHistoryBoundaryDigest = Effect.gen(function* () {
+      const [gitCommonDir, replaceRefs] = yield* Effect.all(
+        [
+          resolveGitCommonDir(cwd),
+          executeGit(
+            "GitVcsDriver.getReviewCommitGraph.replaceRefs",
+            cwd,
+            [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "replace", "--list", "--format=long"],
+            { allowNonZeroExit: true },
+          ),
+        ],
+        { concurrency: 2 },
+      );
+      if (replaceRefs.exitCode !== 0) return "unknown";
+      const shallowPath = path.join(gitCommonDir, "shallow");
+      const graftsPath = path.join(gitCommonDir, "info", "grafts");
+      const [shallow, grafts] = yield* Effect.all(
+        [
+          fileSystem
+            .exists(shallowPath)
+            .pipe(
+              Effect.flatMap((exists) =>
+                exists ? fileSystem.readFileString(shallowPath) : Effect.succeed(""),
+              ),
+            ),
+          fileSystem
+            .exists(graftsPath)
+            .pipe(
+              Effect.flatMap((exists) =>
+                exists ? fileSystem.readFileString(graftsPath) : Effect.succeed(""),
+              ),
+            ),
+        ],
+        { concurrency: 2 },
+      );
+      if (shallow === "" && grafts === "" && replaceRefs.stdout === "") return "full";
+      return yield* sha256Hex(`${shallow}\0${grafts}\0${replaceRefs.stdout}`);
+    }).pipe(Effect.orElseSucceed(() => "unknown"));
+    const historyBoundaryDigest = yield* readHistoryBoundaryDigest;
+    const headSnapshotToken = (sha: string) => `${sha}:${historyBoundaryDigest}`;
+
+    let snapshotToken: string | undefined;
+    let headRevision = "HEAD";
+    let allScopeOids: Array<string> | null = null;
+    if (scope === "head") {
+      if (skip > 0) {
+        const tokenParts = (expectedToken ?? "").split(":");
+        const expectedAnchorSha = tokenParts.length === 2 ? (tokenParts[0] ?? "") : "";
+        const expectedBoundaryDigest = tokenParts.length === 2 ? (tokenParts[1] ?? "") : "";
+        if (
+          !COMMIT_SHA_PATTERN.test(expectedAnchorSha) ||
+          historyBoundaryDigest === "unknown" ||
+          expectedBoundaryDigest !== historyBoundaryDigest
+        ) {
+          return {
+            isRepo: true,
+            headSha,
+            commits: [],
+            truncated: false,
+            ...(headSha ? { snapshotToken: headSnapshotToken(headSha) } : {}),
+            snapshotStale: true,
+          };
+        }
+        const anchored = yield* executeGit(
+          "GitVcsDriver.getReviewCommitGraph.anchor",
+          cwd,
+          [
+            ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            `${expectedAnchorSha}^{commit}`,
+          ],
+          { allowNonZeroExit: true },
+        );
+        if (anchored.exitCode !== 0) {
+          return {
+            isRepo: true,
+            headSha,
+            commits: [],
+            truncated: false,
+            ...(headSha ? { snapshotToken: headSnapshotToken(headSha) } : {}),
+            snapshotStale: true,
+          };
+        }
+        headRevision = expectedAnchorSha;
+        snapshotToken = headSnapshotToken(expectedAnchorSha);
+      } else if (!headSha) {
+        const uncommitted = yield* readUncommitted;
+        return {
+          isRepo: true,
+          headSha: null,
+          commits: [],
+          truncated: false,
+          snapshotToken: `unborn:${historyBoundaryDigest}`,
+          ...(uncommitted === undefined ? {} : { uncommitted }),
+        };
+      } else {
+        headRevision = headSha;
+        snapshotToken = headSnapshotToken(headSha);
+      }
+    } else {
+      const refsResult = yield* executeGit(
+        "GitVcsDriver.getReviewCommitGraph.refs",
+        cwd,
+        [
+          ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "for-each-ref",
+          "--format=%(objectname) %(refname)",
+          "refs/heads",
+          "refs/remotes",
+          "refs/tags",
+        ],
+        { allowNonZeroExit: true },
+      );
+      if (refsResult.exitCode === 0) {
+        const filteredLines = refsResult.stdout
+          .split("\n")
+          .filter((line) => line.length > 0 && !/^[^ ]+ refs\/remotes\/[^/]+\/HEAD$/.test(line));
+        snapshotToken = yield* sha256Hex(
+          `${headSha ?? "unborn"}\n${historyBoundaryDigest}\n${filteredLines.join("\n")}`,
+        );
+        if (
+          skip > 0 &&
+          (expectedToken === undefined ||
+            historyBoundaryDigest === "unknown" ||
+            expectedToken !== snapshotToken)
+        ) {
+          return {
+            isRepo: true,
+            headSha,
+            commits: [],
+            truncated: false,
+            snapshotToken,
+            snapshotStale: true,
+          };
+        }
+        const oidSet = new Set<string>();
+        if (headSha) oidSet.add(headSha);
+        for (const line of filteredLines) {
+          const space = line.indexOf(" ");
+          const oid = space > 0 ? line.slice(0, space) : "";
+          if (COMMIT_SHA_PATTERN.test(oid)) oidSet.add(oid);
+        }
+        allScopeOids = [...oidSet];
+        if (allScopeOids.length === 0) {
+          const uncommitted = yield* readUncommitted;
+          return {
+            isRepo: true,
+            headSha,
+            commits: [],
+            truncated: false,
+            snapshotToken,
+            ...(uncommitted === undefined ? {} : { uncommitted }),
+          };
+        }
+      } else if (skip > 0) {
+        return {
+          isRepo: true,
+          headSha,
+          commits: [],
+          truncated: false,
+          snapshotStale: true,
+        };
+      } else {
+        return yield* fail("Could not read repository references.");
+      }
+    }
+
+    const revisionArgs = scope === "all" ? ["--stdin", "--"] : [headRevision, "--"];
+    const [result, uncommitted] = yield* Effect.all(
+      [
+        executeGit(
+          "GitVcsDriver.getReviewCommitGraph",
+          cwd,
+          [
+            ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+            "log",
+            "-z",
+            "--no-notes",
+            "--no-show-signature",
+            "--encoding=UTF-8",
+            "--date-order",
+            "--decorate=full",
+            "--decorate-refs=HEAD",
+            "--decorate-refs=refs/heads/",
+            "--decorate-refs=refs/remotes/",
+            "--decorate-refs=refs/tags/",
+            "--decorate-refs-exclude=refs/remotes/*/HEAD",
+            "--format=%H%x00%P%x00%D%x00%an%x00%cI%x00%s",
+            ...(skip > 0 ? [`--skip=${skip}`] : []),
+            `--max-count=${REVIEW_COMMIT_GRAPH_LIMIT + 1}`,
+            "--ignore-missing",
+            ...revisionArgs,
+          ],
+          {
+            env: { GIT_NO_LAZY_FETCH: "1" },
+            ...(allScopeOids !== null ? { stdin: `${allScopeOids.join("\n")}\n` } : {}),
+            maxOutputBytes: REVIEW_COMMIT_GRAPH_MAX_OUTPUT_BYTES,
+            appendTruncationMarker: true,
+            stopAtOutputLimit: true,
+          },
+        ),
+        readUncommitted,
+      ],
+      { concurrency: 2 },
+    );
+    if (!result.stdoutTruncated && result.stdout.length > 0 && !result.stdout.endsWith("\0")) {
+      return yield* fail();
+    }
+    const fields = result.stdout.split("\0");
+    const commits: ReviewCommitGraphCommit[] = [];
+    const count = Math.floor((fields.length - 1) / 6);
+    for (let index = 0; index < Math.min(count, REVIEW_COMMIT_GRAPH_LIMIT) * 6; index += 6) {
+      const sha = fields[index];
+      const rawParents = fields[index + 1];
+      const rawRefs = fields[index + 2];
+      const author = fields[index + 3];
+      const committedAt = fields[index + 4];
+      const subject = fields[index + 5];
+      if (
+        !sha ||
+        rawParents === undefined ||
+        rawRefs === undefined ||
+        author === undefined ||
+        committedAt === undefined ||
+        subject === undefined ||
+        !COMMIT_SHA_PATTERN.test(sha)
+      ) {
+        return yield* fail();
+      }
+      const parents = rawParents ? rawParents.split(" ") : [];
+      if (parents.some((parent) => !COMMIT_SHA_PATTERN.test(parent))) {
+        return yield* fail();
+      }
+      commits.push({
+        sha,
+        parents,
+        refs: parseCommitGraphRefs(rawRefs),
+        author: graphemePrefix(author, REVIEW_COMMIT_GRAPH_AUTHOR_LIMIT),
+        committedAt,
+        subject: truncateReviewSubject(subject),
+      });
+    }
+    if (result.stdoutTruncated && commits.length === 0) {
+      return yield* fail("Commit graph metadata exceeds the response limit.");
+    }
+    const afterBoundaryDigest = yield* readHistoryBoundaryDigest;
+    const historyBoundaryChanged =
+      historyBoundaryDigest === "unknown" ||
+      afterBoundaryDigest === "unknown" ||
+      afterBoundaryDigest !== historyBoundaryDigest;
+    if (historyBoundaryChanged) {
+      if (skip > 0) {
+        return {
+          isRepo: true,
+          headSha,
+          commits: [],
+          truncated: false,
+          snapshotStale: true,
+        };
+      }
+      return yield* fail("Repository history changed while reading the commit graph.");
+    }
+    return {
+      isRepo: true,
+      headSha,
+      commits,
+      truncated: result.stdoutTruncated || count > REVIEW_COMMIT_GRAPH_LIMIT,
+      ...(snapshotToken === undefined ? {} : { snapshotToken }),
+      ...(uncommitted === undefined ? {} : { uncommitted }),
+    };
+  });
+
   type ReviewTrackedDiff = {
     readonly stdout: string;
     readonly stdoutTruncated: boolean;
@@ -13892,6 +14303,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     readRangeContext,
     getReviewBranchCommits,
+    getReviewCommitGraph,
     getReviewDiffPreview: Effect.fnUntraced(function* (input) {
       return yield* getReviewDiffPreview(input).pipe(
         Effect.provideService(ReviewDiffGitWork, true),

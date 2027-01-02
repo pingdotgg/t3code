@@ -28,6 +28,8 @@ export function lastReviewGitSectionsAtom(
 export const reviewEnvironment = createReviewEnvironmentAtoms(connectionAtomRuntime, {
   onDiffPreviewAnswer: (target, value, registry) =>
     Effect.sync(() => {
+      // Single-commit previews omit sourceKind; never let them overwrite the working-tree/branch cache.
+      if (target.input.commitSha !== undefined) return;
       const atom = lastReviewGitSectionsAtom(
         target.environmentId,
         target.input.cwd,

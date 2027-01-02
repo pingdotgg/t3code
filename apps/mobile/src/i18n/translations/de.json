@@ -58,6 +58,7 @@
   "e80ac53c256085a3": "Dateien",
   "034d9f50add4b39b": "Datei",
   "c4bad2a58ef44075": "Git",
+  "73b91be7be458d59": "Git-Graph",
   "3166aac59e03e6b1": "Änderungen committen",
   "7ff599ce2f4147af": "Branches & Worktrees",
   "32fc3d65c651252d": "Aktion bestätigen",
@@ -2883,6 +2884,11 @@
   "63a7449d504a9ef5": "Aktion auf dem Standard-Branch ausführen?",
   "8194c737edcbe310": "Wähle, wie es weitergehen soll.",
   "35c210355b70166d": "Feature-Branch & weiter",
+  "a85b47a3f605095c": "Commits",
+  "a90c82ace5f2afa2": ["Übergeordnete Commits: ", ["parents"]],
+  "6d3172a129c15b75": "Diff anzeigen",
+  "2c3e0ec0fbb00819": "Commit-SHA kopieren",
+  "2b17b1f497cf2a61": "Aktualisiere den T3-Code-Server dieser Umgebung, um den Git-Graph anzuzeigen.",
   "6a502a32df5c6bd4": [["count", "plural", { "one": [["count"], " Commit voraus"], "other": [["count"], " Commits voraus"] }]],
   "8cf08120081a2455": [
     [
@@ -2899,6 +2905,7 @@
   "3099420f88f4a7bf": "Neuesten Stand pullen",
   "dbad2ceec7c05bac": [["count", "plural", { "one": [["count"], " Commit hinter Upstream"], "other": [["count"], " Commits hinter Upstream"] }]],
   "4669773d3fc591ca": "Änderungen, nicht committete Bearbeitungen und Diffs der Runden untersuchen",
+  "e3f2d0baaa8d1fac": "Commit-Verlauf und Branches",
   "0951cf56cf62050c": "Branch wechseln, Branch erstellen oder in einen Worktree wechseln",
   "bdb94d9f79978c6b": "Branches und Worktrees anzeigen",
   "cd3933c4d1740135": "Worktree",
@@ -5631,6 +5638,7 @@
   "27b24e3e8eaada60": [["path"], " gelesen +", ["count"], " weitere"],
   "1eda8f0046341481": [["path"], " gelesen"],
   "15166c1be00d83be": "Nicht verfügbar",
+  "1f6b6c5e9ca7fdc7": "Noch keine Commits",
   "9934be8a15d616f3": [["amount"], " (teilweise)"],
   "730cbd27813906fc": [
     ["count", "plural", { "one": [["count"], " fehlerhafter oder inkonsistenter Nutzungseintrag wurde übersprungen; die Nutzung ist möglicherweise unvollständig."], "other": [["count"], " fehlerhafte oder inkonsistente Nutzungseinträge wurden übersprungen; die Nutzung ist möglicherweise unvollständig."] }]
@@ -7321,6 +7329,10 @@
   "a8820c942835b549": "Aus diesem Thread entfernen",
   "91a95f78cd6ddb01": "Das Repository wird weiterhin vom Projekt verfolgt",
   "7972b771c0723991": "Kein Git-Repository",
+  "6ad8d3d39d0320c6": [["count"], "+ geänderte Dateien"],
+  "4d6851557ad60082": "Nicht committete Änderungen",
+  "1e398a464e1afcab": "Verlauf aktualisiert. Aktualisieren, um ältere Commits zu laden.",
+  "e38293b5a2af70dc": "Alle",
   "807d91669205d59a": [["branch"], " · Sauber"],
   "dc702d4d869058ac": [["name"], " konnte nicht hinzugefügt werden"],
   "649cf2b56d20bc6c": "Repositorys erscheinen hier, sobald dieser Thread sie ändert.",

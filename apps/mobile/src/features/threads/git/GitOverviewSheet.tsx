@@ -508,6 +508,28 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           disabled={busy || !(isRepo || trackedRepositoryCount > 0)}
           onPress={openReview}
         />
+        {repository === undefined || isRepo ? (
+          <ListRow
+            icon="point.topleft.down.curvedto.point.bottomright.up"
+            label={gt`Git graph`}
+            description={gt`Commit history and branches`}
+            disabled={
+              busy ||
+              !isRepo ||
+              selectedEnvironmentRuntime?.serverConfig?.environment.capabilities.commitGraph !==
+                true
+            }
+            onPress={() =>
+              presentRoute(() =>
+                navigation.navigate("GitGraph", {
+                  environmentId: String(environmentId),
+                  threadId: String(threadId),
+                  ...repositoryParams,
+                }),
+              )
+            }
+          />
+        ) : null}
         {repository === undefined ? (
           <>
             <ListRow

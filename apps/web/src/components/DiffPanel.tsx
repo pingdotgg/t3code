@@ -27,6 +27,7 @@ import {
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
+  XIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { memo, type MouseEvent, useContext, useEffect, useRef, useState } from "react";
@@ -1429,26 +1430,41 @@ export default function DiffPanel({
             <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
           </DropdownMenuTrigger>
           {headerCommitSha !== null ? (
-            selectedCommitUrl ? (
+            <div className="flex shrink-0 items-center gap-1">
+              {selectedCommitUrl ? (
+                <SharedTooltipTrigger
+                  render={
+                    <a
+                      href={selectedCommitUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0 font-mono text-xs text-muted-foreground underline underline-offset-4"
+                      onClick={(event) => openCommitUrl(event, selectedCommitUrl)}
+                    />
+                  }
+                  label={selectedCommitUrl}
+                >
+                  {headerCommitSha.slice(0, 7)}
+                </SharedTooltipTrigger>
+              ) : (
+                <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                  {headerCommitSha.slice(0, 7)}
+                </span>
+              )}
               <SharedTooltipTrigger
+                label={gt`Close`}
                 render={
-                  <a
-                    href={selectedCommitUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="shrink-0 font-mono text-xs text-muted-foreground underline underline-offset-4"
-                    onClick={(event) => openCommitUrl(event, selectedCommitUrl)}
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt`Close`}
+                    onClick={() => selectGitScope("branch")}
                   />
                 }
-                label={selectedCommitUrl}
               >
-                {headerCommitSha.slice(0, 7)}
+                <XIcon className="size-3" />
               </SharedTooltipTrigger>
-            ) : (
-              <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                {headerCommitSha.slice(0, 7)}
-              </span>
-            )
+            </div>
           ) : null}
           <DropdownMenuContent align="start">
             <DropdownMenuRadioGroup value={selectedScopeValue} onValueChange={selectScopeValue}>

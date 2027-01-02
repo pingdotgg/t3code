@@ -21,6 +21,9 @@ export const ThreadPullRequestsPanel = lazyPanel(async () => ({
 }));
 export const preloadThreadPullRequestsPanel = ThreadPullRequestsPanel.preload;
 
+export const GitGraphPanel = lazyPanel(() => import("../gitGraph/GitGraphPanel"));
+export const preloadGitGraphPanel = GitGraphPanel.preload;
+
 export function preloadRightPanelSurface(kind: RightPanelSurface["kind"]): void {
   switch (kind) {
     case "pull-request":
@@ -31,6 +34,9 @@ export function preloadRightPanelSurface(kind: RightPanelSurface["kind"]): void 
       return;
     case "pull-requests":
       preloadThreadPullRequestsPanel();
+      return;
+    case "git-graph":
+      preloadGitGraphPanel();
       return;
     default:
       return;

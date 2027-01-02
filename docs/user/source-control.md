@@ -44,6 +44,7 @@ Choose **Add Project** to select a host or paste a Git URL. **New project** init
 On web or desktop open **Diff** in the right panel. In the source picker choose **Latest turn** or **Turn** and a number. Select lines and leave comments, then send the collected feedback from the composer. These comments go to the agent.
 
 - **Uncommitted** shows working changes. **Changes** compares against the base branch. **Commits** lists up to 100 recent local commits. Use the repository picker for [multi-repo projects](./multi-repo-projects.md).
+- **Git graph**: Open from the right panel's **+** menu or command palette on web/desktop, or from a thread's Git menu or command palette on mobile, to browse **HEAD** or **All** commit history and working-tree changes, load older pages, open any commit in Diff, or copy its SHA.
 - Search loaded files with `Cmd/Ctrl+F`. Change layout, colors or whitespace handling in **Settings → Diffs & pull requests**.
 - Open workspace files from the diff or chat. Edits save automatically and require `filesystem:write` remotely. Outside files are read-only. Use **Open in panel** to keep a file beside chat.
 

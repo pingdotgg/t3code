@@ -11,6 +11,7 @@ const LISTED_OVERLAY_ROUTES: ReadonlySet<string> = new Set([
   "GitBranches",
   "GitCommit",
   "GitConfirm",
+  "GitGraph",
   "GitOverview",
   "NewTaskProject",
   "NewTaskFiles",

@@ -6990,6 +6990,183 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     );
   });
 
+  describe("commit graph", () => {
+    it.effect("returns an empty graph for a repository without commits", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.initRepo({ cwd });
+        const headEmpty = yield* driver.getReviewCommitGraph({ cwd });
+        assert.strictEqual(headEmpty.isRepo, true);
+        assert.isNull(headEmpty.headSha);
+        assert.deepStrictEqual(headEmpty.commits, []);
+        assert.isFalse(headEmpty.truncated);
+        const allEmpty = yield* driver.getReviewCommitGraph({ cwd, scope: "all" });
+        assert.strictEqual(allEmpty.isRepo, true);
+        assert.isNull(allEmpty.headSha);
+        assert.deepStrictEqual(allEmpty.commits, []);
+        assert.isFalse(allEmpty.truncated);
+      }),
+    );
+
+    it.effect(
+      "lists merges, structured refs, author, timestamp, headSha, anchored pagination, and uncommitted counts",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* git(cwd, ["checkout", "-b", "feature/side"]);
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "café"], {
+            GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z",
+          });
+          const sideParent = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["checkout", initialBranch]);
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "main change"], {
+            GIT_COMMITTER_DATE: "2091-01-01T00:00:00Z",
+          });
+          const mainParent = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["merge", "--no-ff", "--no-edit", "feature/side"], {
+            GIT_COMMITTER_DATE: "2092-01-01T00:00:00Z",
+          });
+          const merge = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+          yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+          yield* git(cwd, ["tag", "-a", "v1", "-m", "release"]);
+          yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread", "HEAD"]);
+          // A diverged branch outside HEAD tests scope: "head" vs "all".
+          yield* git(cwd, ["checkout", "-b", "feature/diverged"]);
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "diverged work"], {
+            GIT_COMMITTER_DATE: "2093-01-01T00:00:00Z",
+          });
+          const diverged = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["checkout", initialBranch]);
+          // A worktree file named HEAD must not turn the revision into a pathspec.
+          yield* writeTextFile(cwd, "HEAD", "not a ref\n");
+
+          yield* git(cwd, ["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
+          const headGraph = yield* driver.getReviewCommitGraph({ cwd, scope: "head" });
+          assert.isFalse(headGraph.truncated);
+          assert.strictEqual(headGraph.headSha, merge);
+          assert.strictEqual(headGraph.snapshotToken, `${merge}:full`);
+          assert.strictEqual(headGraph.commits.length, 4);
+          assert.deepStrictEqual(
+            headGraph.commits.slice(0, 3).map((c) => [c.sha, c.parents]),
+            [
+              [merge, [mainParent, sideParent]],
+              [mainParent, [headGraph.commits[3]!.sha]],
+              [sideParent, [headGraph.commits[3]!.sha]],
+            ],
+          );
+          assert.sameDeepMembers(
+            [...headGraph.commits[0]!.refs],
+            [
+              { name: initialBranch, kind: "branch", isCurrent: true },
+              { name: "origin/main", kind: "remote" },
+              { name: "v1", kind: "tag" },
+            ],
+          );
+          assert.deepStrictEqual(headGraph.commits[2]!.refs, [
+            { name: "feature/side", kind: "branch" },
+          ]);
+          assert.strictEqual(headGraph.commits[2]!.subject, "café");
+          assert.isTrue(headGraph.commits[2]!.author.length > 0);
+          assert.match(headGraph.commits[2]!.committedAt, /^2000-01-01/);
+
+          const allGraph = yield* driver.getReviewCommitGraph({ cwd, scope: "all" });
+          assert.strictEqual(allGraph.headSha, merge);
+          assert.isString(allGraph.snapshotToken);
+          assert.strictEqual(allGraph.commits.length, 5);
+          assert.strictEqual(allGraph.commits[0]!.sha, diverged);
+          assert.deepStrictEqual(allGraph.commits[0]!.refs, [
+            { name: "feature/diverged", kind: "branch" },
+          ]);
+          assert.deepStrictEqual(allGraph.uncommitted, {
+            fileCount: 1,
+            stagedCount: 0,
+            unstagedCount: 0,
+            untrackedCount: 1,
+          });
+
+          assert.isString(headGraph.snapshotToken);
+          assert.isString(allGraph.snapshotToken);
+          const paged = yield* driver.getReviewCommitGraph({
+            cwd,
+            scope: "all",
+            skip: 2,
+            expectedSnapshotToken: allGraph.snapshotToken!,
+          });
+          assert.isUndefined(paged.snapshotStale);
+          assert.strictEqual(paged.commits.length, 3);
+          assert.deepStrictEqual(
+            paged.commits.map((c) => c.sha),
+            allGraph.commits.slice(2).map((c) => c.sha),
+          );
+          assert.isUndefined(paged.uncommitted);
+
+          // Adding a commit keeps anchored HEAD pagination aligned and marks All snapshots stale.
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "newer head"], {
+            GIT_COMMITTER_DATE: "2094-01-01T00:00:00Z",
+          });
+          const anchoredHeadPage = yield* driver.getReviewCommitGraph({
+            cwd,
+            scope: "head",
+            skip: 1,
+            expectedSnapshotToken: headGraph.snapshotToken!,
+          });
+          assert.isUndefined(anchoredHeadPage.snapshotStale);
+          assert.deepStrictEqual(
+            anchoredHeadPage.commits.map((c) => c.sha),
+            headGraph.commits.slice(1).map((c) => c.sha),
+          );
+
+          // Changing the .git/shallow boundary invalidates paged HEAD snapshots even when HEAD stays fixed.
+          const path = yield* Path.Path;
+          const shallowFile = path.join(cwd, ".git", "shallow");
+          const fileSystem = yield* FileSystem.FileSystem;
+          yield* fileSystem.writeFileString(shallowFile, `${mainParent}\n`);
+          const shallowHeadGraph = yield* driver.getReviewCommitGraph({ cwd, scope: "head" });
+          assert.isString(shallowHeadGraph.snapshotToken);
+          assert.notStrictEqual(shallowHeadGraph.snapshotToken, `${merge}:full`);
+          yield* fileSystem.remove(shallowFile);
+          const staleShallowHeadPage = yield* driver.getReviewCommitGraph({
+            cwd,
+            scope: "head",
+            skip: 1,
+            expectedSnapshotToken: shallowHeadGraph.snapshotToken!,
+          });
+          assert.strictEqual(staleShallowHeadPage.snapshotStale, true);
+          assert.deepStrictEqual(staleShallowHeadPage.commits, []);
+          const staleAllPage = yield* driver.getReviewCommitGraph({
+            cwd,
+            scope: "all",
+            skip: 2,
+            expectedSnapshotToken: allGraph.snapshotToken!,
+          });
+          assert.strictEqual(staleAllPage.snapshotStale, true);
+          assert.deepStrictEqual(staleAllPage.commits, []);
+
+          yield* git(cwd, ["add", "HEAD"]);
+          yield* writeTextFile(cwd, "HEAD", "modified after stage\n");
+          const dirty = yield* driver.getReviewCommitGraph({ cwd, scope: "head" });
+          assert.deepStrictEqual(dirty.uncommitted, {
+            fileCount: 1,
+            stagedCount: 1,
+            unstagedCount: 1,
+            untrackedCount: 0,
+          });
+
+          yield* git(cwd, ["checkout", "--detach", "HEAD~1"]);
+          const detached = yield* driver.getReviewCommitGraph({ cwd });
+          assert.deepInclude([...detached.commits[0]!.refs], {
+            name: "HEAD",
+            kind: "head",
+            isCurrent: true,
+          });
+        }),
+    );
+  });
+
   describe("repository status", () => {
     it.effect("does not open a project folder laid out as a bare repository", () =>
       Effect.gen(function* () {

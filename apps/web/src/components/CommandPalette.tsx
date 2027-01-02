@@ -79,6 +79,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  GitGraphIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -96,7 +97,10 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
-import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
+import {
+  preloadGitGraphPanel,
+  preloadThreadPullRequestsPanel,
+} from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -510,6 +514,7 @@ function OpenCommandPaletteDialog(props: {
   function highlightItem(value: string | null): void {
     setHighlightedItemValue(value);
     if (value === "action:open-thread-pull-requests") preloadThreadPullRequestsPanel();
+    if (value === "action:open-thread-git-graph") preloadGitGraphPanel();
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
@@ -1869,6 +1874,18 @@ function OpenCommandPaletteDialog(props: {
         useRightPanelStore.getState().open(threadRef, "subagents");
       },
     });
+    if (activeThreadServerConfig?.environment.capabilities.commitGraph === true) {
+      actionItems.push({
+        kind: "action",
+        value: "action:open-thread-git-graph",
+        searchTerms: ["git", "graph", "commits", "history", "branches", "log", "panel"],
+        title: gt`Show Git graph`,
+        icon: <GitGraphIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          useRightPanelStore.getState().open(threadRef, "git-graph");
+        },
+      });
+    }
   }
 
   if (activeThread !== null && canShareActiveThreadWithGuest) {

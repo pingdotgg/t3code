@@ -58,6 +58,7 @@
   "e80ac53c256085a3": "Pliki",
   "034d9f50add4b39b": "Plik",
   "c4bad2a58ef44075": "Git",
+  "73b91be7be458d59": "Graf Git",
   "3166aac59e03e6b1": "Zacommituj zmiany",
   "7ff599ce2f4147af": "Gałęzie i worktree",
   "32fc3d65c651252d": "Potwierdź działanie",
@@ -2858,6 +2859,11 @@
   "63a7449d504a9ef5": "Uruchomić działanie na domyślnej gałęzi?",
   "8194c737edcbe310": "Wybierz, jak kontynuować.",
   "35c210355b70166d": "Gałąź funkcji i kontynuuj",
+  "a85b47a3f605095c": "Commity",
+  "a90c82ace5f2afa2": ["Commity nadrzędne: ", ["parents"]],
+  "6d3172a129c15b75": "Pokaż diff",
+  "2c3e0ec0fbb00819": "Kopiuj SHA commita",
+  "2b17b1f497cf2a61": "Zaktualizuj serwer T3 Code tego środowiska, aby wyświetlić graf Git.",
   "6a502a32df5c6bd4": [["count", "plural", { "few": [["count"], " commity do przodu"], "many": [["count"], " commitów do przodu"], "one": [["count"], " commit do przodu"], "other": [["count"], " commitów do przodu"] }]],
   "8cf08120081a2455": [
     [
@@ -2874,6 +2880,7 @@
   "3099420f88f4a7bf": "Pull najnowszych zmian",
   "dbad2ceec7c05bac": [["count", "plural", { "few": [["count"], " commity w tyle za upstream"], "many": [["count"], " commitów w tyle za upstream"], "one": [["count"], " commit w tyle za upstream"], "other": [["count"], " commitów w tyle za upstream"] }]],
   "4669773d3fc591ca": "Zbadaj zmiany, niezacommitowane edycje i diffy wymian",
+  "e3f2d0baaa8d1fac": "Historia commitów i gałęzie",
   "0951cf56cf62050c": "Przełącz gałąź, utwórz gałąź albo przejdź do worktree",
   "bdb94d9f79978c6b": "Wyświetl gałęzie i worktree",
   "cd3933c4d1740135": "Worktree",
@@ -5887,6 +5894,7 @@
   "27b24e3e8eaada60": ["Przeczytano ", ["path"], " +", ["count"], " więcej"],
   "1eda8f0046341481": ["Przeczytano ", ["path"]],
   "15166c1be00d83be": "Niedostępne",
+  "1f6b6c5e9ca7fdc7": "Brak commitów",
   "9934be8a15d616f3": [["amount"], " (częściowo)"],
   "730cbd27813906fc": [
     [
@@ -7687,6 +7695,10 @@
   "a8820c942835b549": "Usuń z tego wątku",
   "91a95f78cd6ddb01": "Repozytorium pozostaje śledzone przez projekt",
   "7972b771c0723991": "To nie jest repozytorium Git",
+  "6ad8d3d39d0320c6": [["count"], "+ zmienionych plików"],
+  "4d6851557ad60082": "Niezatwierdzone zmiany",
+  "1e398a464e1afcab": "Historia została zaktualizowana. Odśwież, aby załadować starsze commity.",
+  "e38293b5a2af70dc": "Wszystkie",
   "807d91669205d59a": [["branch"], " · Czysta"],
   "dc702d4d869058ac": ["Nie udało się dodać ", ["name"]],
   "649cf2b56d20bc6c": "Repozytoria pojawią się tutaj, gdy ten wątek je zmieni.",
