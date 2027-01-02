@@ -180,7 +180,7 @@ import {
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
-  mcpElicitationRequiresConfirmation,
+  mcpElicitationRoute,
   persistableCodexMcpTool,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
@@ -8001,19 +8001,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const acceptance = toMcpElicitationResponse(payload, "accept");
             const described = describeMcpElicitation(payload);
             // T3 saves project approvals locally and sends a one-time answer to Codex.
-            const canApprove =
-              acceptance.action === "accept" ||
-              described.options.some(
+            const route = mcpElicitationRoute(
+              payload,
+              acceptance,
+              described.options.filter(
                 ({ decision }) =>
-                  decision === "acceptForSession" ||
-                  (decision === "acceptAlways" && !CODEX_T3_MCP_SERVERS.has(payload.serverName)),
-              );
+                  decision !== "acceptAlways" || !CODEX_T3_MCP_SERVERS.has(payload.serverName),
+              ),
+            );
             // An approval cannot fill this form, so the person answers it, in Full access too.
             const form =
-              canApprove || payload.mode === "url"
+              route !== "form" || payload.mode === "url"
                 ? undefined
                 : parseElicitationForm(payload.requestedSchema, payload.message);
-            if (!canApprove && !form?.questions.length) {
+            if (route === "form" && !form?.questions.length) {
               yield* Effect.logWarning("Cancelled an unsupported MCP elicitation.", {
                 serverName: payload.serverName,
                 mode: payload.mode,
@@ -8080,7 +8081,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ownRequest === undefined &&
               context.input.runtimePolicy.runtimeMode === "full-access" &&
               acceptance.action === "accept" &&
-              !mcpElicitationRequiresConfirmation(payload)
+              route === "auto"
             ) {
               return acceptance;
             }

@@ -6,7 +6,7 @@ import type * as EffectCodexSchema from "effect-codex-app-server/schema";
 import {
   describeMcpElicitation,
   mcpElicitationOffersSessionApproval,
-  mcpElicitationRequiresConfirmation,
+  mcpElicitationRoute,
   toMcpElicitationResponse,
 } from "./CodexMcpElicitation.ts";
 
@@ -51,6 +51,13 @@ describe("Codex MCP elicitation approvals", () => {
     _meta,
     requestedSchema: { type: "object", properties, required },
   });
+
+  const route = (input: FormRequest) =>
+    mcpElicitationRoute(
+      input,
+      toMcpElicitationResponse(input, "accept"),
+      describeMcpElicitation(input).options,
+    );
 
   const choiceForm = (
     fields: Record<string, ReadonlyArray<string>>,
@@ -227,7 +234,7 @@ describe("Codex MCP elicitation approvals", () => {
       {},
       ["commit_message"],
     );
-    NodeAssert.equal(mcpElicitationRequiresConfirmation(ordinary), false);
+    NodeAssert.equal(route(ordinary), "auto");
     NodeAssert.deepStrictEqual(describeMcpElicitation(ordinary).options.slice(2), [
       { decision: "accept", label: "Approve" },
     ]);
@@ -249,7 +256,7 @@ describe("Codex MCP elicitation approvals", () => {
       },
       alerts: { type: "array", items: { type: "string", enum: ["yes", "no"] }, default: ["no"] },
     });
-    NodeAssert.equal(mcpElicitationRequiresConfirmation(withRefusals), true);
+    NodeAssert.equal(route(withRefusals), "confirm");
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(withRefusals, "accept"), {
       action: "accept",
       content: { approval: "once", notify: "no", alerts: ["no"] },
@@ -257,6 +264,9 @@ describe("Codex MCP elicitation approvals", () => {
     const sessionOnly = form({
       approval: { type: "string", enum: ["allow_for_session", "deny"], default: "deny" },
     });
+    NodeAssert.equal(route(sessionOnly), "confirm");
+    NodeAssert.equal(mcpElicitationRoute(sessionOnly, { action: "cancel" }, []), "form");
+    NodeAssert.equal(route(form({ confirm: { type: "boolean", default: false } }, {}, [])), "form");
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(sessionOnly, "accept"), {
       action: "cancel",
     });
@@ -297,11 +307,12 @@ describe("Codex MCP elicitation approvals", () => {
     for (const [value, label] of [
       ["ALLOW_ONCE", "Allow once, do not remember"],
       ["approve", "Approve (cannot be undone)"],
+      ["accept", "Revoke token (cannot be undone)"],
       ["approve", "Approve and stop the server"],
       ["approve", "Allow once (not permanent)"],
     ] as const) {
       const oneTime = titled(value, label);
-      NodeAssert.equal(mcpElicitationRequiresConfirmation(oneTime), true, label);
+      NodeAssert.equal(route(oneTime), "confirm", label);
       NodeAssert.deepStrictEqual(toMcpElicitationResponse(oneTime, "accept"), {
         action: "accept",
         content: { approval: value },
@@ -323,6 +334,8 @@ describe("Codex MCP elicitation approvals", () => {
       ["approve", "Do not approve"],
       ["approve", "Approve? No"],
       ["approve", "Approve and deny"],
+      ["accept", "Revoke token? No"],
+      ["accept", "Always block sender"],
       ["approve", "Allow once per session"],
       ["approve", "Allow once, then always allow"],
     ] as const) {
@@ -367,44 +380,68 @@ describe("Codex MCP elicitation approvals", () => {
   });
 
   it("requires confirmation for explicit refusals and non-Codex empty forms", () => {
+    const refuse = { type: "string" as const, enum: ["yes", "no"], default: "no" };
+    NodeAssert.equal(route(form({ confirm: refuse })), "form");
+    NodeAssert.equal(
+      route(form({ approval_choice: { type: "string", enum: ["send", "deny"], default: "deny" } })),
+      "form",
+    );
+    NodeAssert.equal(route(form({ notify: refuse })), "auto");
     const flag = { type: "boolean", default: true } as const;
-    for (const key of ["approve", "approval_choice", "confirmSend"]) {
-      NodeAssert.equal(mcpElicitationRequiresConfirmation(form({ [key]: flag })), true, key);
+    for (const key of ["approve", "approval_choice", "confirmSend", "approved", "confirmed"]) {
+      NodeAssert.equal(route(form({ [key]: flag })), "confirm", key);
     }
     NodeAssert.equal(
-      mcpElicitationRequiresConfirmation(
-        form({ proceed: { ...flag, title: "Approve sending this email?" } }),
-      ),
-      true,
+      route(form({ proceed: { ...flag, title: "Approve sending this email?" } })),
+      "confirm",
     );
     for (const values of [
       ["allow_once", "deny_once"],
       ["approve", "reject"],
       ["allow", "don't allow"],
     ]) {
-      NodeAssert.equal(
-        mcpElicitationRequiresConfirmation(choiceForm({ approval: values })),
-        true,
-        values.join(),
-      );
+      NodeAssert.equal(route(choiceForm({ approval: values })), "confirm", values.join());
     }
-    NodeAssert.equal(
-      mcpElicitationRequiresConfirmation(choiceForm({ approval: ["once", "always"] })),
-      false,
-    );
+    NodeAssert.equal(route(choiceForm({ approval: ["once", "always"] })), "auto");
 
     const empty = form({});
-    NodeAssert.equal(mcpElicitationRequiresConfirmation(empty), true);
+    NodeAssert.equal(route(empty), "confirm");
     NodeAssert.equal(
-      mcpElicitationRequiresConfirmation({
-        mode: "openai/form",
-        requestedSchema: { type: "object" },
-      }),
-      true,
+      mcpElicitationRoute(
+        { mode: "openai/form", requestedSchema: { type: "object" } },
+        { action: "accept", content: {} },
+        [],
+      ),
+      "confirm",
+    );
+    NodeAssert.equal(route(form({}, { codex_approval_kind: "mcp_tool_call" })), "auto");
+  });
+
+  it("keeps the persistence checkbox on the card without treating consent as persistence", () => {
+    const scope = { type: "boolean" as const, title: "Always allow" };
+    const input = form({ always_allow: scope });
+    NodeAssert.equal(route(input), "auto");
+    NodeAssert.deepStrictEqual(
+      describeMcpElicitation(input)
+        .options.slice(2)
+        .map((o) => o.decision),
+      ["acceptAlways", "accept"],
+    );
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(input, "accept").content, {
+      always_allow: false,
+    });
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(input, "acceptAlways"), {
+      action: "accept",
+      content: { always_allow: true },
+      _meta: { persist: "always" },
+    });
+    NodeAssert.equal(
+      route(form({ always_allow: scope, approval: { type: "string", enum: ["once", "deny"] } })),
+      "confirm",
     );
     NodeAssert.equal(
-      mcpElicitationRequiresConfirmation(form({}, { codex_approval_kind: "mcp_tool_call" })),
-      false,
+      route(form({ confirm: { ...scope, title: "Confirm permanent deletion", default: true } })),
+      "form",
     );
   });
 

@@ -366,8 +366,11 @@ function isOneTimeLabel(label: string): boolean {
       text,
     );
   }
-  if (words[0] !== "once" && !APPROVING_CHOICE_WORDS.has(words[0] ?? "")) return false;
+  // With an explicit one-time value, "Revoke token" names the requested action.
+  const action = /^(ban|block|disable|dismiss|prevent|revoke|skip|stop) .+/.test(text);
+  if (!action && words[0] !== "once" && !APPROVING_CHOICE_WORDS.has(words[0] ?? "")) return false;
   return words.every((word, index) => {
+    if (action && index === 0) return true;
     if (!NEGATED_CHOICE_WORDS.has(word)) return true;
     const next = words[index + 1];
     if (!next) return false;
@@ -544,32 +547,71 @@ export function toMcpElicitationResponse(
   };
 }
 
-export function mcpElicitationRequiresConfirmation(payload: McpElicitationResponseInput): boolean {
-  const { content } = toMcpElicitationResponse(payload, "accept");
-  if (typeof content !== "object" || content === null) return false;
+function isConfirmationField(key: string, field: typeof McpElicitationFormField.Type) {
+  const name = choiceWords(key);
+  const title = choiceWords(field.title ?? "");
+  const consent = /^(confirm|confirmed|confirmation|consent)$/;
+  const approval = /^(approve|approved|approval)$/;
+  if (name.some((word) => consent.test(word))) return true;
+  // "Always allow" selects the scope. "Confirm permanent deletion" asks for consent.
+  if (
+    field.type === "boolean" &&
+    isMcpElicitationPersistenceField(key, field) &&
+    (/^(always|session|permanent|persist|remember)$/.test(name[0] ?? "") ||
+      /^(always|remember)$/.test(title[0] ?? ""))
+  )
+    return false;
+  return (
+    /^(accept|allow)$/i.test(key.trim()) ||
+    name.some((word) => approval.test(word)) ||
+    title.some(
+      (word) => consent.test(word) || approval.test(word) || word === "accept" || word === "allow",
+    )
+  );
+}
+
+export function mcpElicitationRoute(
+  payload: McpElicitationResponseInput,
+  acceptance: EffectCodexSchema.McpServerElicitationRequestResponse,
+  options: ReadonlyArray<ProviderApprovalOption>,
+): "auto" | "confirm" | "form" {
   const form = mcpElicitationFormFields(payload);
-  if (!form) return false;
+  if (!form) return "form";
+  const once = acceptance.action === "accept";
+  const grants = options.filter(
+    ({ decision }) => decision === "acceptForSession" || decision === "acceptAlways",
+  );
+  if (!once && !grants.length) return "form";
   // On an empty form the answer is the action itself. Codex marks its own tool approvals.
   const fields = Object.entries(form.properties ?? {});
-  if (fields.length === 0) return !isCodexMcpToolApproval(payload._meta);
-  const answers = new Map(Object.entries(content));
-  return fields.some(([key, field]) => {
+  if (fields.length === 0) return isCodexMcpToolApproval(payload._meta) ? "auto" : "confirm";
+  const answers = new Map(Object.entries(acceptance.content ?? {}));
+  let confirm = !once;
+  for (const [key, field] of fields) {
     const answer = answers.get(key);
-    if (field.type === "boolean" && answer === true) {
-      // A compound setting like allowNotifications is not by itself a consent prompt.
-      const confirmation = /^(approve|approval|confirm|confirmation|consent)$/;
-      return (
-        /^(accept|allow)$/i.test(key.trim()) ||
-        choiceWords(key).some((word) => confirmation.test(word)) ||
-        choiceWords(field.title ?? "").some(
-          (word) => confirmation.test(word) || word === "accept" || word === "allow",
-        )
-      );
+    if (field.type === "boolean") {
+      if (isConfirmationField(key, field)) {
+        if (field.default !== true || isMcpElicitationPersistenceField(key, field)) return "form";
+        confirm = true;
+      }
+      continue;
     }
-    return (
-      typeof answer === "string" &&
-      !isRefusingChoice(answer) &&
-      mcpElicitationFieldOptions(field).some((option) => option.decision === "decline")
-    );
-  });
+    const choices = mcpElicitationFieldOptions(field);
+    // A persistent-only card must represent every alternative, including other scopes.
+    if (!once) {
+      if (
+        choices.some(
+          ({ decision }) =>
+            decision !== "decline" && !grants.some((grant) => grant.decision === decision),
+        )
+      ) {
+        return "form";
+      }
+    } else if (choices.some(({ decision }) => decision === "decline")) {
+      if (typeof answer !== "string") return "form";
+      if (!isRefusingChoice(answer)) confirm = true;
+      else if (isConfirmationField(key, field)) return "form";
+    }
+  }
+  return confirm ? "confirm" : "auto";
 }

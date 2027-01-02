@@ -1430,9 +1430,36 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       field: { type: "boolean" as const, title: "Approve sending this email?", default: true },
       expected: { action: "accept", content: { approval_choice: true } },
     },
+    {
+      decision: "form" as const,
+      field: { type: "boolean" as const, default: false },
+      expected: { action: "accept", content: { approval_choice: true } },
+    },
+    {
+      decision: "form" as const,
+      field: { type: "boolean" as const },
+      optional: true,
+      expected: { action: "accept", content: { approval_choice: true } },
+    },
+    {
+      decision: "form" as const,
+      field: { type: "string" as const, enum: ["send", "cancel"] },
+      optional: true,
+      expected: { action: "accept", content: { approval_choice: "send" } },
+    },
+    {
+      decision: "form" as const,
+      field: { type: "string" as const, enum: ["allow_for_session", "allow_for_project", "deny"] },
+      expected: { action: "accept", content: { approval_choice: "allow_for_project" } },
+    },
+    {
+      decision: "form" as const,
+      field: { type: "string" as const, enum: ["session", "local", "persistent"] },
+      expected: { action: "accept", content: { approval_choice: "local" } },
+    },
   ])(
-    "waits for the only valid MCP grant ($field.type, $decision) in Full access",
-    ({ decision, field, expected }) =>
+    "waits for an explicit MCP answer in Full access ($field, $decision)",
+    ({ decision, field, expected, optional }) =>
       Effect.gen(function* () {
         let reply: unknown;
         const { harness, thread } = yield* openCodexHarness({
@@ -1449,7 +1476,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                   requestedSchema: {
                     type: "object",
                     properties: { approval_choice: field },
-                    required: ["approval_choice"],
+                    required: optional ? [] : ["approval_choice"],
                   },
                 });
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
@@ -1463,13 +1490,18 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           .awaitRequest()
           .pipe(Effect.raceFirst(turn.awaitTerminal().pipe(Effect.as(undefined))));
         assert.isDefined(request, "The turn ended without asking for confirmation");
-        const card = harness.turnItems().findLast((item) => item.type === "approval_request");
-        assert.deepEqual(
-          card?.options?.map((option) => option.decision),
-          ["cancel", "decline", decision],
-        );
         assert.isUndefined(reply);
-        yield* turn.respond({ requestId: request.id, decision });
+        if (decision === "form") {
+          assert.equal(request.kind, "user_input");
+          yield* turn.respond({ requestId: request.id, answers: expected.content });
+        } else {
+          const card = harness.turnItems().findLast((item) => item.type === "approval_request");
+          assert.deepEqual(
+            card?.options?.map((option) => option.decision),
+            ["cancel", "decline", decision],
+          );
+          yield* turn.respond({ requestId: request.id, decision });
+        }
         yield* turn.awaitTerminal();
         assert.deepEqual(reply, expected);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
