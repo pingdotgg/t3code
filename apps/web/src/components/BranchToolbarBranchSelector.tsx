@@ -57,7 +57,10 @@ import { ThreadDetailsThreadIssueRows } from "./chat/ThreadDetailsIssueRows";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
 import { getSourceControlPresentation } from "../sourceControlPresentation";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
-import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
+import {
+  resolveConfirmedSelectedRef,
+  resolveDefaultWorktreeBaseBranch,
+} from "@t3tools/client-runtime/state/vcs";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
   type BranchHold,
@@ -68,7 +71,6 @@ import {
   resolveBranchToolbarPrBranch,
   resolveBranchSelectionTarget,
   resolveBranchToolbarValue,
-  resolveConfirmedSelectedRef,
   resolveDraftEnvModeAfterBranchChange,
   resolveEffectiveEnvMode,
   resolveEnvironmentSelectionAfterBranchChange,
@@ -537,17 +539,6 @@ export function BranchToolbarBranchSelector({
     return () => latestDraftPicks.get(targetId)?.token === token;
   };
 
-  // The picker's list, and the server's coalesced ref listing, can predate a checkout an agent
-  // ran itself. Only the claimed worktree's live HEAD confirms the claim; an unconfirmed one
-  // falls back to a real checkout, which Git refuses if the branch is checked out elsewhere.
-  const readSelectedRef = async (worktreePath: string, listedRef: VcsRef): Promise<VcsRef> => {
-    const result = await readRefs({
-      environmentId,
-      input: { cwd: worktreePath, query: listedRef.name, refKind: "local", limit: 1 },
-    });
-    return resolveConfirmedSelectedRef(listedRef, result._tag === "Success" ? result.value : null);
-  };
-
   const selectBranch = async (listedRef: VcsRef) => {
     if (!canUpdateThreadBranch || !branchCwd || !activeProjectCwd || isBranchActionPending) return;
     const isCurrentPick = beginBranchPick();
@@ -567,7 +558,14 @@ export function BranchToolbarBranchSelector({
     onComposerFocusRequest?.();
 
     const refName = listedRef.worktreePath
-      ? await readSelectedRef(listedRef.worktreePath, listedRef)
+      ? await resolveConfirmedSelectedRef(
+          listedRef,
+          async (input) => {
+            const result = await readRefs({ environmentId, input });
+            return result._tag === "Success" ? result.value : null;
+          },
+          isCurrentPick,
+        )
       : listedRef;
     // A later pick made while this one was confirming its worktree wins.
     if (!isCurrentPick()) return;
