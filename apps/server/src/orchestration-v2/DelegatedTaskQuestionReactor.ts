@@ -26,6 +26,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import {
   delegatedTaskRuns,
   isQuietFollowup,
+  isRestartApprovalRequest,
   parentJoinedFollowup,
 } from "./RestartBackgroundNote.ts";
 
@@ -205,6 +206,7 @@ const make = Effect.gen(function* () {
         yield* cancelQueuedWakes(parentThreadId, [event.payload.id]);
         return;
       }
+      if (isRestartApprovalRequest(event.payload.id)) return;
       const {
         runs: [askingRun],
       } = yield* projections.getThreadRecords(child.id, ["runs"], {

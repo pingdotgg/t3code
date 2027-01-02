@@ -1,12 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
-describe("Spec: Server Restart Continuation & Recovery", () => {
-  const autoContinueStory = Story.make({
-    name: "restart-continuation-on",
-    continueThreadsAfterServerUpdate: true,
-  });
+const autoContinueStory = Story.make({
+  name: "restart-continuation-on",
+  continueThreadsAfterServerUpdate: true,
+});
 
+describe("Spec: Server Restart Continuation & Recovery", () => {
   const noContinueStory = Story.make({
     name: "restart-continuation-off",
     continueThreadsAfterServerUpdate: false,
@@ -336,6 +336,43 @@ describe("Spec: Provider Runtime Recovery", () => {
           assert.equal(byId.get("question-lost")?.responseCapability.type, "not_resumable");
           assert.isTrue(p.providerSessions.every((session) => session.status === "stopped"));
         }),
+      );
+    },
+  );
+
+  it.effect.each([
+    { after: "a crash", passes: ["startup"] },
+    { after: "a clean quit", passes: ["shutdown", "startup"] },
+  ] as const)(
+    "asks the user about an approval cut by $after, and continues only on their answer",
+    ({ passes }) => {
+      const t1 = Thread.ref(`recovery-open-approval-${passes.length}`);
+      const requestId = "restart-approval:approval-cut";
+      return autoContinueStory(
+        Story.runningTurn(t1, "clean up"),
+        Story.emit(Provider.approvalRequest(t1, { id: "approval-cut", card: true })),
+        ...passes.map((trigger) => Story.reconcile(trigger)),
+        Story.runs(t1, ["cancelled"]),
+        Story.projection(t1, (p) => {
+          const byId = new Map<string, (typeof p.runtimeRequests)[number]>(
+            p.runtimeRequests.map((request) => [request.id, request]),
+          );
+          assert.equal(byId.get("approval-cut")?.responseCapability.type, "not_resumable");
+          assert.isUndefined(byId.get("approval-cut")?.decision);
+          assert.equal(byId.size, 2);
+          assert.equal(byId.get(requestId)?.status, "pending");
+          assert.equal(byId.get(requestId)?.responseCapability.type, "message");
+          const card = p.turnItems.find((item) => item.type === "user_input_request");
+          assert.equal(card?.status, "waiting");
+          assert.include(
+            card?.type === "user_input_request" ? card.questions[0]?.question : undefined,
+            "rm -rf build",
+          );
+        }),
+        Story.when(Thread.respond(t1, requestId, { answers: { "ask-again": "Yes" } })),
+        Story.turnStarts(t1),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["cancelled", "completed"]),
       );
     },
   );

@@ -57,6 +57,7 @@ import {
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
   neverStarted,
+  restartApprovalQuestion,
   rosterTaskOfItem,
   withRosterTask,
 } from "./RestartBackgroundNote.ts";
@@ -221,13 +222,14 @@ function resolveStaleBackgroundItemProviderInstanceId(
 const cancelledItem = (
   item: OrchestrationV2ThreadProjection["turnItems"][number],
   now: DateTime.Utc,
+  status: "cancelled" | "interrupted" = "cancelled",
 ): OrchestrationV2ThreadProjection["turnItems"][number] =>
   item.type === "secret_request" && item.secretStatus === "pending"
     ? { ...item, status: "cancelled", secretStatus: "cancelled", completedAt: now, updatedAt: now }
     : {
         ...item,
         ...("streaming" in item ? { streaming: false } : {}),
-        status: "cancelled",
+        status,
         completedAt: now,
         updatedAt: now,
       };
@@ -1004,7 +1006,93 @@ export const make = Effect.gen(function* () {
             payload: cancelledItem(card, now),
           });
         }
+        // Nobody decided, so a question that outlives the session asks whether to request it again.
+        const askingRun = projection.runs.find((run) => run.id === node?.runId);
+        if (
+          node === undefined ||
+          card?.type !== "approval_request" ||
+          projection.thread.archivedAt !== null ||
+          projection.thread.deletedAt !== null ||
+          isProviderNativeSubagentThread(projection.thread) ||
+          (askingRun !== undefined && (yield* stopRequested(askingRun)))
+        )
+          continue;
+        const { requestId, question } = restartApprovalQuestion(request, card);
+        const nodeId = ids.derive.approvalNode({ requestId });
+        const questionScope = {
+          threadId: projection.thread.id,
+          ...(node.runId === null ? {} : { runId: node.runId }),
+          nodeId,
+          occurredAt: now,
+        };
+        events.push(
+          {
+            ...questionScope,
+            id: yield* allocateEventId(),
+            type: "node.updated",
+            payload: {
+              ...node,
+              id: nodeId,
+              kind: "user_input_request",
+              status: "waiting",
+              nativeItemRef: null,
+              runtimeRequestId: requestId,
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+          {
+            ...questionScope,
+            id: yield* allocateEventId(),
+            type: "runtime-request.updated",
+            payload: {
+              id: requestId,
+              nodeId,
+              providerTurnId: request.providerTurnId,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "message" },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+          {
+            ...questionScope,
+            id: yield* allocateEventId(),
+            type: "turn-item.updated",
+            payload: {
+              id: ids.derive.approvalTurnItem({ requestId }),
+              threadId: projection.thread.id,
+              runId: card.runId,
+              nodeId,
+              providerThreadId: card.providerThreadId,
+              providerTurnId: card.providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              // EventSink allocates the real position, after the run's existing items.
+              ordinal: 0,
+              status: "waiting",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              type: "user_input_request",
+              requestId,
+              questions: [question],
+              responseMode: "message",
+            },
+          },
+        );
       }
+      // Recovery only knows that it lost track of background work, which can go on outside T3.
+      const isLostWork = (
+        run: OrchestrationV2Run,
+        item: OrchestrationV2ThreadProjection["turnItems"][number],
+      ) =>
+        run.status === "waiting"
+          ? isBackgroundCapableTurnItemType(item.type)
+          : item.type === "subagent" && item.origin === "provider_native";
       for (const run of runs) {
         // A cancelled run is skipped by the next send. Keep an unbound worktree setup
         // retryable like Stop does, or that send would start in the project checkout.
@@ -1048,6 +1136,13 @@ export const make = Effect.gen(function* () {
             payload: { ...attempt, status, completedAt: now },
           });
         }
+        const lostWorkNodeIds = new Set(
+          projection.turnItems.flatMap((item) =>
+            item.runId === run.id && item.nodeId !== null && isLostWork(run, item)
+              ? [item.nodeId]
+              : [],
+          ),
+        );
         for (const node of projection.nodes.filter(
           (candidate) =>
             candidate.runId === run.id &&
@@ -1065,7 +1160,11 @@ export const make = Effect.gen(function* () {
             nodeId: node.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...node, status, completedAt: now },
+            payload: {
+              ...node,
+              status: lostWorkNodeIds.has(node.id) ? "interrupted" : status,
+              completedAt: now,
+            },
           });
         }
         for (const providerTurn of projection.providerTurns.filter(
@@ -1119,10 +1218,8 @@ export const make = Effect.gen(function* () {
               candidate.status === "running" ||
               candidate.status === "waiting"),
         )) {
-          // Cut native subagents do not resume; record them for the continuation to restart.
-          if (run.status === "waiting") recordCancelledBackgroundItem(item);
-          else if (item.type === "subagent" && item.origin === "provider_native")
-            recordCancelledBackgroundItem(item);
+          const lostWork = isLostWork(run, item);
+          if (lostWork) recordCancelledBackgroundItem(item);
           else if (run.status === "running" && item.type === "command_execution") {
             if (continuesNote) recordCancelledBackgroundItem(item);
             else cutCommands.push(item);
@@ -1145,7 +1242,7 @@ export const make = Effect.gen(function* () {
                     completedAt: now,
                     updatedAt: now,
                   }
-                : cancelledItem(item, now),
+                : cancelledItem(item, now, lostWork ? "interrupted" : "cancelled"),
           });
         }
         const unsentResume = unsentResumeRunIds.includes(run.id);
@@ -1252,7 +1349,7 @@ export const make = Effect.gen(function* () {
           ...(item.nodeId === null || item.nodeId === undefined ? {} : { nodeId: item.nodeId }),
           providerInstanceId,
           occurredAt: now,
-          payload: cancelledItem(item, now),
+          payload: cancelledItem(item, now, heldPreparation ? "cancelled" : "interrupted"),
         });
         if (!heldPreparation && item.nodeId !== null && item.nodeId !== undefined) {
           const staleItemNode = projection.nodes.find(
@@ -1269,18 +1366,18 @@ export const make = Effect.gen(function* () {
               nodeId: staleItemNode.id,
               providerInstanceId,
               occurredAt: now,
-              payload: { ...staleItemNode, status: "cancelled", completedAt: now },
+              payload: { ...staleItemNode, status: "interrupted", completedAt: now },
             });
           }
         }
       }
-      // No provider process survives the server; open native subagents can never report completion.
+      // No session is left to report on open native subagents, even where their process goes on.
       for (const subagent of projection.subagents ?? []) {
         events.push(
           ...(yield* endOrphanedNativeSubagent({
             projection,
             subagentId: subagent.id,
-            status: "cancelled",
+            status: "interrupted",
             now,
             emitted: events,
             allocateEventId,
@@ -1293,7 +1390,7 @@ export const make = Effect.gen(function* () {
           threadId: projection.thread.id,
           providerInstanceId: projection.thread.providerInstanceId,
           projection,
-          status: "cancelled",
+          status: "interrupted",
           now,
           emitted: events,
           allocateEventId,

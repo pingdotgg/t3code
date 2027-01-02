@@ -356,6 +356,8 @@ export const ProviderEvents = {
       readonly supportsFeedback?: boolean;
       /** Asked by background work, so it belongs to the session and not to the latest turn. */
       readonly background?: true;
+      /** Shows the turn's request as a card, as the adapters do. */
+      readonly card?: true;
     },
   ) =>
     builder(
@@ -372,16 +374,19 @@ export const ProviderEvents = {
         };
         const now = yield* DateTime.now;
         const request = runtimeRequest(turn, requestId, "command", capability, now);
-        if (input.background !== true || request.type !== "runtime_request.updated") {
+        if (
+          (input.background !== true && input.card !== true) ||
+          request.type !== "runtime_request.updated"
+        ) {
           return { events: [request], ingested: runtimeRequestIs(turn, requestId) };
         }
         const nodeId = NodeId.make(`node:${input.id}`);
         const itemId = TurnItemId.make(`item:${input.id}`);
         const shared = {
           threadId: turn.threadId,
-          runId: null,
+          runId: input.background === true ? null : turn.runId,
           providerThreadId: turn.providerThreadId,
-          providerTurnId: null,
+          providerTurnId: input.background === true ? null : turn.providerTurnId,
           nativeItemRef: null,
           status: "waiting" as const,
           startedAt: now,
@@ -405,7 +410,11 @@ export const ProviderEvents = {
             },
             {
               ...request,
-              runtimeRequest: { ...request.runtimeRequest, nodeId, providerTurnId: null },
+              runtimeRequest: {
+                ...request.runtimeRequest,
+                nodeId,
+                providerTurnId: shared.providerTurnId,
+              },
             },
             {
               type: "turn_item.updated",

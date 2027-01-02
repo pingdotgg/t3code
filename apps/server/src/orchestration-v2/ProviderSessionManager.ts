@@ -1474,8 +1474,12 @@ export const layerWithOptions = (
               request.responseCapability.type === "live" &&
               request.responseCapability.providerSessionId === providerSessionId &&
               DateTime.isLessThanOrEqualTo(request.createdAt, input.releasedAt) &&
-              // Shutdown reconciliation decides which questions can survive the lost callback.
-              !(input.reason === "server_shutdown" && request.kind === "user_input"),
+              // Shutdown reconciliation decides what becomes of the questions and approvals still open.
+              !(
+                input.reason === "server_shutdown" &&
+                request.kind !== "dynamic_tool_call" &&
+                request.kind !== "auth_refresh"
+              ),
           );
 
           if (releasedRequests.length === 0) continue;

@@ -1824,8 +1824,8 @@ it.effect("startup ends the provider turn of a native child root it cancels", ()
         root: projection.nodes.find((node) => node.id === rootNodeId)?.status,
         providerTurn: projection.providerTurns.find((turn) => turn.id === providerTurnId)?.status,
       },
-      { root: "cancelled", providerTurn: "cancelled" },
-      "a root startup recovery cancelled left its provider turn running",
+      { root: "interrupted", providerTurn: "interrupted" },
+      "a root startup recovery ended left its provider turn running",
     );
   }).pipe(Effect.provide(layerRecoveryTest)),
 );
@@ -2370,7 +2370,7 @@ it.effect("startup recovery records an awaited dynamic_tool monitor once and kee
 
     const projection = yield* projections.getThreadProjection(threadId);
     assert.deepEqual(projection.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
-    assert.equal(projection.turnItems.find((item) => item.id === itemId)?.status, "cancelled");
+    assert.equal(projection.turnItems.find((item) => item.id === itemId)?.status, "interrupted");
     assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
       {
         kind: "monitor",

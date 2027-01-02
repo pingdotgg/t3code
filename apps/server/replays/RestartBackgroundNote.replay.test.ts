@@ -247,7 +247,7 @@ const runRestart = Effect.fn("runRestart")(function* () {
     recovered.runs.map((run) => run.status),
     ["completed"],
   );
-  assert.equal(recovered.subagents[0]?.status, "cancelled");
+  assert.equal(recovered.subagents[0]?.status, "interrupted");
   assert.equal(recovered.runs[0]?.restartCancelledBackgroundWork?.[0]?.kind, "subagent");
 
   const after = yield* Effect.scoped(
@@ -259,7 +259,7 @@ const runRestart = Effect.fn("runRestart")(function* () {
 
   yield* assertComplete;
   const projection = projectionFor(after, SCENARIO);
-  assert.equal(projection.subagents[0]?.status, "cancelled");
+  assert.equal(projection.subagents[0]?.status, "interrupted");
   return projection;
 });
 

@@ -1,5 +1,11 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import type { MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
+import { serializeCodeBlockToMarkdown } from "@t3tools/shared/markdownClipboard";
+import {
+  RuntimeRequestId,
+  type MessageId,
+  type NodeId,
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
@@ -169,6 +175,45 @@ export function withRosterTask(
     ...work,
     ...(task?.awaited === true ? { awaited: true as const } : {}),
   };
+}
+
+const RESTART_APPROVAL_PREFIX = "restart-approval:";
+const MAX_APPROVAL_PROMPT_LENGTH = 1_000;
+
+/** The question that stands in for an approval whose provider callback a restart lost. */
+export function restartApprovalQuestion(
+  request: Pick<OrchestrationV2RuntimeRequest, "id" | "kind">,
+  card: Extract<OrchestrationV2TurnItem, { readonly type: "approval_request" }>,
+) {
+  const prompt = card.prompt?.trim() || request.kind;
+  const shown =
+    prompt.length <= MAX_APPROVAL_PROMPT_LENGTH
+      ? prompt
+      : `${graphemePrefix(prompt, MAX_APPROVAL_PROMPT_LENGTH - 1)}…`;
+  return {
+    requestId: RuntimeRequestId.make(`${RESTART_APPROVAL_PREFIX}${request.id}`),
+    // The reply quotes this, so it also tells the agent what happened. Answering grants nothing.
+    question: {
+      id: "ask-again",
+      header: "Approval",
+      question: `T3 Code restarted before this approval was answered, so it was neither approved nor declined:\n\n${serializeCodeBlockToMarkdown(shown, null)}Part of it may already have run. Should the agent ask for approval again?`,
+      options: [
+        {
+          label: "Yes, check what already ran, then request approval again",
+          description: "The agent continues and asks you before it runs this.",
+        },
+        {
+          label: "No, continue without it",
+          description: "The agent continues and leaves this out.",
+        },
+      ],
+    },
+  };
+}
+
+/** Only the user decides on a lost approval, so it never wakes a parent agent. */
+export function isRestartApprovalRequest(id: RuntimeRequestId): boolean {
+  return id.startsWith(RESTART_APPROVAL_PREFIX);
 }
 
 const MAX_NOTE_ENTRIES = 10;
