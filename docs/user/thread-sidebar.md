@@ -52,7 +52,7 @@ Choose **Resume** in an empty composer after reset. If the provider gives a rese
 
 ## Side chats
 
-On web or desktop send `/side <question>` or `/btw <question>`, or select reply text and choose **Ask in side chat**. The side chat shares the parent's folder, permissions and starting context. Find it under **Side chats** in thread details or above the mobile composer. Choose **Add to chat** to bring back results. Deleting or archiving the parent also affects its side chats.
+On web or desktop send `/side <question>` or `/btw <question>`, or select reply text and choose **Ask in side chat**. The side chat shares the parent's folder, permissions and starting context. Find it under **Side chats** in thread details on web or desktop. On mobile choose **More actions → Side chats** to show it above the composer. Choose **Add to chat** to bring back results. Deleting or archiving the parent also affects its side chats.
 
 ![The right panel, highlighted, open beside a thread. Its + button opens a new tab: Browser, Terminal, Files, Diff, Pull request, Linked items, Device, or Side chat](./images/right-panel.webp)
 

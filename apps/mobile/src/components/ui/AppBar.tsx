@@ -140,7 +140,16 @@ export function AppBar(props: AppBarProps) {
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
     (props.actions?.length ?? 0) + trailingMenus.length > 1;
-  const inOverflow = (action: AppBarAction) => groupTrailing || action.overflowOnly === true;
+  const overflowMenu = trailingMenus.find((menu) => menu.icon === "ellipsis");
+  // A fourth button leaves a phone's title about one letter wide.
+  const foldActions =
+    overflowMenu !== undefined &&
+    props.titleMenu !== undefined &&
+    props.titleMenu.paneWidth < 600 &&
+    (props.actions ?? []).filter((action) => !action.overflowOnly).length + trailingMenus.length >
+      3;
+  const inOverflow = (action: AppBarAction) =>
+    groupTrailing || foldActions || action.overflowOnly === true;
   const actions = (props.actions ?? []).filter((action) => !inOverflow(action));
   const overflowItems = (props.actions ?? []).filter(inOverflow).map((action) => ({
     id: action.accessibilityLabel,
@@ -152,20 +161,24 @@ export function AppBar(props: AppBarProps) {
     destructive: action.destructive,
     onPress: action.onPress,
   }));
-  const overflowMenu = trailingMenus.find((menu) => menu.icon === "ellipsis");
+  const moreActions = gt`More actions`;
   const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
     ? [
         {
-          title: gt`More actions`,
+          title: moreActions,
           icon: "ellipsis",
           items: [
             ...overflowItems,
-            ...trailingMenus.map((menu) => ({
-              id: menu.title,
-              title: menu.title,
-              icon: iosIcon(menu.icon),
-              items: menu.items,
-            })),
+            ...trailingMenus.flatMap<AppBarMenuItem>((menu) =>
+              menu.title === moreActions
+                ? menu.items
+                : {
+                    id: menu.title,
+                    title: menu.title,
+                    icon: iosIcon(menu.icon),
+                    items: menu.items,
+                  },
+            ),
           ],
         },
       ]
@@ -175,7 +188,7 @@ export function AppBar(props: AppBarProps) {
         ? trailingMenus.map((menu) =>
             menu === overflowMenu ? { ...menu, items: [...menu.items, ...overflowItems] } : menu,
           )
-        : [...trailingMenus, { title: gt`More actions`, icon: "ellipsis", items: overflowItems }];
+        : [...trailingMenus, { title: moreActions, icon: "ellipsis", items: overflowItems }];
   // Where the mail toolbar isn't used, the Duo keeps search at the bottom of the pane like its
   // workspace lists; elsewhere inline search is a button in the bar.
   const duoBottomSearch =
