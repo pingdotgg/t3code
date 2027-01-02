@@ -37,9 +37,22 @@ function providerModelPickerNaturalWidth(picker: HTMLElement): number {
           ) - label.clientWidth,
         )
       : 0;
+  // The effort word and other labels after the name truncate before it does.
+  let hiddenDetailWidth = 0;
+  for (const detail of picker.querySelectorAll<HTMLElement>("[data-composer-control-label]")) {
+    const hidden = detail.scrollWidth - detail.clientWidth;
+    if (hidden <= 0) continue;
+    const detailMaxWidth = Number.parseFloat(getComputedStyle(detail).maxWidth);
+    hiddenDetailWidth += Math.max(
+      0,
+      (Number.isFinite(detailMaxWidth)
+        ? Math.min(detail.scrollWidth, detailMaxWidth)
+        : detail.scrollWidth) - detail.clientWidth,
+    );
+  }
   const maxWidth = Number.parseFloat(style.maxWidth);
   const naturalWidth = Math.min(
-    renderedWidth + hiddenLabelWidth,
+    renderedWidth + hiddenLabelWidth + hiddenDetailWidth,
     Number.isFinite(maxWidth) ? maxWidth : Number.POSITIVE_INFINITY,
   );
   return naturalWidth + elementInlineMarginWidth(picker);

@@ -613,12 +613,14 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   }
 
   return withStopButton(
-    <div data-chat-composer-compact-send="true" className="flex items-center gap-2">
+    // No box of its own: the count is then an item of the footer row, and in a narrow composer
+    // gives way there before the controls beside it truncate the model name.
+    <div data-chat-composer-compact-send="true" className="contents *:shrink-0">
       <SharedTooltipTrigger
         render={
           <button
             type="button"
-            className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 font-medium text-base text-foreground/80 tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:text-sm aria-pressed:bg-accent/60 aria-pressed:text-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:text-muted-foreground"
+            className="flex h-7 cursor-pointer items-center gap-1.5 @max-[480px]/composer-surface:min-w-8 @max-[480px]/composer-surface:shrink-[99999]! rounded-(--control-radius) px-2 font-medium text-base text-foreground/80 tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:text-sm aria-pressed:bg-accent/60 aria-pressed:text-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:text-muted-foreground"
             {...pointerFocusProps}
             aria-pressed={!keepFullHistory}
             aria-label={gt`Compact ${{ tokens: compactTokens }} tokens of history before sending`}
@@ -645,7 +647,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             ? gt({ context: "keep full history instead of compacting" })`Keep`
             : gt({ context: "verb, compact history before sending" })`Compact`}
         </span>
-        <span className="text-muted-foreground">{compactTokens}</span>
+        {/* A count too wide for its slot wraps below the first line, which the slot clips. */}
+        <span className="-ms-1.5 flex h-7 min-w-0 flex-wrap items-center overflow-hidden before:h-7 before:content-['']">
+          <span className="ms-1.5 text-muted-foreground">{compactTokens}</span>
+        </span>
       </SharedTooltipTrigger>
       {children}
       {submit}

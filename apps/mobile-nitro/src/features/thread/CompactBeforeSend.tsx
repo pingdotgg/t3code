@@ -5,7 +5,8 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import * as Atom from "effect/reactivity/Atom";
-import { Text } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
+import { memo } from "react";
 
 import { keepFullHistoryAtom, setKeepFullHistory } from "../../state/composerDrafts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -85,12 +86,34 @@ export function useCompactBeforeSend(
   };
 }
 
+const HEIGHT = 40;
+const ICON = 14;
+const GAP = 5;
+const PADDING = 6;
+// Large enough that the chip, which shrinks at 1, keeps every pixel until the count has gone.
+const GIVES_WAY_FIRST = 100_000;
+const COUNT_SLOT = {
+  flexDirection: "row",
+  flexWrap: "wrap",
+  alignItems: "center",
+  height: HEIGHT,
+  flexShrink: 1,
+  minWidth: 0,
+  // The gap goes with the count, or the collapsed control would keep it beside the icon.
+  marginLeft: -GAP,
+  overflow: "hidden",
+} as const;
+const STRUT = { width: 0, height: HEIGHT } as const;
+const COUNT = { marginLeft: GAP } as const;
+
 /** apps/mobile's compact control by the model chip: highlighted while the next send compacts. */
-export function CompactBeforeSendControl(props: {
+export const CompactBeforeSendControl = memo(function CompactBeforeSendControl(props: {
   readonly composerKey: string;
   readonly tokens: number;
   readonly keepFullHistory: boolean;
   readonly enabled: boolean;
+  /** The count drops out whole, leaving the icon, before the model chip beside it truncates. */
+  readonly countGivesWay: boolean;
 }) {
   const theme = useTheme();
   const label = formatTokens(props.tokens);
@@ -104,22 +127,34 @@ export function CompactBeforeSendControl(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 5,
-        height: 40,
-        paddingLeft: 6,
-        paddingRight: 6,
-        flexShrink: 0,
+        gap: GAP,
+        height: HEIGHT,
+        paddingLeft: PADDING,
+        paddingRight: PADDING,
+        flexShrink: props.countGivesWay ? GIVES_WAY_FIRST : 0,
+        minWidth: ICON + 2 * PADDING,
       }}
       style={{ opacity: props.enabled ? 1 : 0.45 }}
     >
       <Icon
         name="arrow.down.right.and.arrow.up.left"
-        size={14}
+        size={ICON}
         color={compacts ? theme.foreground : theme.iconSubtle}
       />
-      <Text fontSize={13} fontWeight="medium" color={color} numberOfLines={1} iosRenderer="label">
-        {label}
-      </Text>
+      {/* A count too wide for its slot wraps below the strut's line, which the slot clips. */}
+      <View layout={COUNT_SLOT}>
+        <View layout={STRUT} />
+        <Text
+          fontSize={13}
+          fontWeight="medium"
+          color={color}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={COUNT}
+        >
+          {label}
+        </Text>
+      </View>
     </Pressable>
   );
-}
+});

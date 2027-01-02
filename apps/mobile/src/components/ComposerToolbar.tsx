@@ -24,6 +24,10 @@ const COMPOSER_TOOLBAR_GAP = 8;
 const COMPOSER_TOOLBAR_FADE_WIDTH = 18;
 const COMPOSER_TOOLBAR_SCROLL_EPSILON = 4;
 const INLINE_CONTROL_LABEL_ENTERING = FadeIn.duration(160);
+const INLINE_CONTROL_PADDING = 8;
+// Large enough that what shrinks at 1 keeps every pixel until this has none left.
+const GIVES_WAY_FIRST = 100_000;
+const LABEL_BEFORE_SUFFIX = { flexShrink: 1000 };
 export function ComposerInlineControl(props: {
   readonly size?: "regular" | "large";
   readonly accessibilityHint?: string;
@@ -37,7 +41,12 @@ export function ComposerInlineControl(props: {
   readonly label: string;
   readonly labelEllipsizeMode?: ComponentProps<typeof Text>["ellipsizeMode"];
   readonly suffix?: ReactNode;
-  readonly suffixWidth?: number;
+  /** The label truncates before the suffix. */
+  readonly suffixKeepsWidth?: boolean;
+  /** Shown after the suffix. It truncates before the label and the suffix. */
+  readonly detail?: ReactNode;
+  /** The label drops out whole, leaving the icon, before a neighboring control truncates. */
+  readonly labelGivesWay?: boolean;
   /** Show only the icon and chevron; the label still names the control for accessibility. */
   readonly iconOnly?: boolean;
   readonly maxWidth?: ViewStyle["maxWidth"];
@@ -52,11 +61,22 @@ export function ComposerInlineControl(props: {
   // Keep the picker anchored to its parent while the editor changes height.
   const animatesLabel = props.iconOnly !== undefined;
   const iconSize = props.size === "large" ? 20 : smallIconSize;
+  const labelClassName = cn(
+    props.size === "large" ? "text-base font-t3-medium" : "text-sm font-t3-medium",
+    props.tone === "warning"
+      ? "text-warning-foreground"
+      : props.emphasized || props.selected
+        ? "text-foreground"
+        : "text-foreground-muted",
+  );
   return (
     <Animated.View
       style={{
         maxWidth: props.maxWidth ?? 190,
         overflow: animatesLabel ? "hidden" : undefined,
+        ...(props.labelGivesWay
+          ? { flexShrink: GIVES_WAY_FIRST, minWidth: iconSize + 2 * INLINE_CONTROL_PADDING }
+          : null),
       }}
     >
       <Pressable
@@ -93,20 +113,22 @@ export function ComposerInlineControl(props: {
             type="monochrome"
           />
         ) : null}
-        {props.iconOnly ? null : (
+        {props.iconOnly ? null : props.labelGivesWay ? (
+          // A label too wide for its slot wraps below the strut's line, which the slot clips.
+          <View className="-ml-2 h-[44px] min-w-0 shrink flex-row flex-wrap items-center overflow-hidden">
+            <View className="h-[44px] w-0" />
+            <Text className={cn("ml-2", labelClassName)} numberOfLines={1}>
+              {props.label}
+            </Text>
+          </View>
+        ) : (
           <Animated.View
             className="shrink"
+            style={props.suffixKeepsWidth ? LABEL_BEFORE_SUFFIX : undefined}
             entering={animatesLabel && !reducedMotion ? INLINE_CONTROL_LABEL_ENTERING : undefined}
           >
             <Text
-              className={cn(
-                props.size === "large" ? "text-base font-t3-medium" : "text-sm font-t3-medium",
-                props.tone === "warning"
-                  ? "text-warning-foreground"
-                  : props.emphasized || props.selected
-                    ? "text-foreground"
-                    : "text-foreground-muted",
-              )}
+              className={labelClassName}
               numberOfLines={1}
               ellipsizeMode={props.labelEllipsizeMode}
             >
@@ -115,11 +137,12 @@ export function ComposerInlineControl(props: {
           </Animated.View>
         )}
         {!props.iconOnly && props.suffix ? (
-          <View
-            className={cn("min-w-0", props.suffixWidth === undefined ? "shrink" : "shrink-0")}
-            style={{ width: props.suffixWidth }}
-          >
-            {props.suffix}
+          <View className="min-w-0 shrink">{props.suffix}</View>
+        ) : null}
+        {!props.iconOnly && props.detail ? (
+          // Its gap goes with it, or a detail with no room left would still take it from the label.
+          <View className="-ml-2 min-w-0 overflow-hidden" style={{ flexShrink: GIVES_WAY_FIRST }}>
+            {props.detail}
           </View>
         ) : null}
         {props.showChevron === false ? null : (

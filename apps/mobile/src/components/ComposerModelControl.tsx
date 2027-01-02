@@ -5,6 +5,7 @@ import {
   buildTraitsTriggerDisplay,
   getPromptControlledTraits,
 } from "@t3tools/client-runtime/model-traits";
+import { cn } from "../lib/cn";
 import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { AppText as Text } from "./ui/AppText";
@@ -53,6 +54,8 @@ export function ComposerModelControl(props: {
       })
     : null;
   const shortLabel = props.modelOption?.shortName ?? label;
+  const detailClassName =
+    props.size === "large" ? "text-sm text-foreground-muted" : "text-xs text-foreground-muted";
   return (
     <ComposerInlineControl
       accessibilityLabel={[
@@ -89,30 +92,18 @@ export function ComposerModelControl(props: {
       label={providerNameLabel ?? shortLabel}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
-      suffixWidth={providerNameLabel ? 96 : undefined}
+      suffixKeepsWidth={providerNameLabel !== null}
       suffix={
         providerNameLabel ? (
-          <Text
-            className={
-              props.size === "large"
-                ? "text-sm text-foreground-muted"
-                : "text-xs text-foreground-muted"
-            }
-            numberOfLines={1}
-          >
+          <Text className={detailClassName} numberOfLines={1}>
             {shortLabel}
-            {summary ? ` · ${summary}` : ""}
           </Text>
-        ) : summary ? (
-          <Text
-            className={
-              props.size === "large"
-                ? "text-sm text-foreground-muted"
-                : "text-xs text-foreground-muted"
-            }
-            numberOfLines={1}
-          >
-            {summary}
+        ) : undefined
+      }
+      detail={
+        summary ? (
+          <Text className={cn(detailClassName, !providerNameLabel && "ml-2")} numberOfLines={1}>
+            {providerNameLabel ? ` · ${summary}` : summary}
           </Text>
         ) : undefined
       }

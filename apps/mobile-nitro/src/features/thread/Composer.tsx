@@ -548,11 +548,31 @@ function ComposerNotice(props: {
   );
 }
 
-function ModelChip(props: {
+const MODEL_CHIP_GAP = 5;
+// The effort truncates before the model name, and continues its line without the chip's gap.
+const MODEL_CHIP_EFFORT = {
+  flexShrink: 100_000,
+  minWidth: 0,
+  marginLeft: -MODEL_CHIP_GAP,
+} as const;
+
+type ModelChipProps = {
   readonly threadRef: ScopedThreadRef;
   readonly compact: boolean;
   readonly summary: ReturnType<typeof useModelSummary>;
-}) {
+};
+
+// The summary is a new object on every draft edit; the chip only draws again when it says more.
+const isSameModelChip = (previous: ModelChipProps, next: ModelChipProps) =>
+  previous.threadRef === next.threadRef &&
+  previous.compact === next.compact &&
+  previous.summary.driver === next.summary.driver &&
+  previous.summary.iconUrl === next.summary.iconUrl &&
+  previous.summary.badge === next.summary.badge &&
+  previous.summary.label === next.summary.label &&
+  previous.summary.effortLabel === next.summary.effortLabel;
+
+const ModelChip = memo(function ModelChip(props: ModelChipProps) {
   const theme = useTheme();
   const { summary } = props;
   const title = summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label;
@@ -569,7 +589,7 @@ function ModelChip(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 5,
+        gap: MODEL_CHIP_GAP,
         height: BUTTON,
         paddingLeft: 6,
         paddingRight: 6,
@@ -599,13 +619,25 @@ function ModelChip(props: {
           ellipsizeMode="tail"
           layout={{ flexShrink: 1 }}
         >
-          {title}
+          {summary.label}
+        </Text>
+      )}
+      {props.compact || !summary.effortLabel ? null : (
+        <Text
+          fontSize={13}
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="core-text"
+          ellipsizeMode="tail"
+          layout={MODEL_CHIP_EFFORT}
+        >
+          {` · ${summary.effortLabel}`}
         </Text>
       )}
       <Icon name="chevron.down" size={10} color={theme.secondary} />
     </Pressable>
   );
-}
+}, isSameModelChip);
 
 // Dictation can outlive the composer that started it and finish in a reopened thread.
 const draftLoaders = new Map<
@@ -1960,6 +1992,7 @@ export const Composer = memo(function Composer(props: {
       <CompactBeforeSendControl
         composerKey={composerKey}
         tokens={compaction.tokens}
+        countGivesWay={expanded}
         keepFullHistory={compaction.keepFullHistory}
         enabled={canOperate}
       />

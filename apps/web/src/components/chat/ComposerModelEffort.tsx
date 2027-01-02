@@ -150,15 +150,24 @@ export function describeComposerEffort(
     );
   if (!word && !glyph && !display.speedIcon && !display.ultracode && !contextWindow)
     return { suffix: null, detail: display.label };
+  // A truncating word still counts toward the automatic minimum width, so the suffix could not
+  // shrink. Its real minimum is the icons (size-3, or w-3.75 for Ultrafast) and the gap-1.5s.
+  const iconsWidthRem =
+    (display.speedIcon === "ultrafast" ? 0.9375 : display.speedIcon ? 0.75 : 0) +
+    (display.ultracode ? 0.75 : 0) +
+    0.375 * ((display.speedIcon ? 1 : 0) + (display.ultracode ? 1 : 0) + (contextWindow ? 1 : 0));
   return {
     detail: display.label,
     suffix: (
       <span
         className={cn(
-          "flex shrink-0 items-center gap-1.5 text-muted-foreground group-hover/model-trigger:text-foreground group-data-pressed/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground",
+          "flex items-center gap-1.5 text-muted-foreground group-hover/model-trigger:text-foreground group-data-pressed/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground",
           // A word space after the model name: the regular trigger's gap is wider than one.
           size === "sm" && "-ms-0.5",
+          // The effort word gives way before the model name.
+          word ? "shrink-[99999]" : "shrink-0",
         )}
+        style={word ? { minWidth: `${iconsWidthRem}rem` } : undefined}
       >
         {word ? (
           <span data-composer-control-label className="max-w-24 truncate">
