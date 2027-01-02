@@ -88,7 +88,11 @@ import { PreviewChromeRow } from "./PreviewChromeRow";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
-import { browserResponsiveViewportForToggle, useBrowserDefaults } from "~/browser/browserDefaults";
+import {
+  browserResponsiveViewportForToggle,
+  useBrowserDefaults,
+  useEnvironmentBrowserProfiles,
+} from "~/browser/browserDefaults";
 import { BrowserDeviceToolbar } from "~/browser/BrowserDeviceToolbar";
 import { lockedViewportAspectRatio } from "~/browser/browserDeviceToolbarState";
 import { BROWSER_DEVICE_TOOLBAR_HEIGHT } from "~/browser/browserViewportLayout";
@@ -303,7 +307,11 @@ export function PreviewView({
   const browserDefaults = useBrowserDefaults();
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
-  const activeProfileName = previewProfileName(browserDefaults.profiles, activeProfileId, messages);
+  // A desktop tab's data is on this device, even when its profile id came from the server.
+  const tabProfiles = useEnvironmentBrowserProfiles(
+    serverOwnsRendering ? threadRef.environmentId : null,
+  );
+  const activeProfileName = previewProfileName(tabProfiles, activeProfileId, messages);
   // Desktop and server browsers keep separate cookies under the same profile name.
   // Only the desktop app can show both.
   const hasTabInOtherBrowser =
