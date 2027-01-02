@@ -12,7 +12,7 @@ import { requestConfirmDialog } from "../confirmDialog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
-import { threadRefsOf, useMoveToCaptain } from "./useMoveToCaptain";
+import { readCaptainClaims, threadRefsOf, useMoveToCaptain } from "./useMoveToCaptain";
 
 async function askAboutGroup(offer: CaptainGroupOffer) {
   let alone = false;
@@ -66,9 +66,10 @@ export function useSetThreadCaptain() {
             ref: threadRef,
             readThreads: () =>
               appAtomRegistry.get(environmentThreadShells.liveNavigationThreadShellsAtom),
+            claims: readCaptainClaims(),
             ask: askAboutGroup,
             promote: () => send(threadRef, true),
-            move: (threads) => moveToCaptain(threadRefsOf(threads), { to: threadRef.threadId }),
+            move: (threads) => void moveToCaptain(threadRefsOf(threads), { to: threadRef }),
           },
           m,
         )

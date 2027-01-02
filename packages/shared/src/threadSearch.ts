@@ -6,7 +6,7 @@ const foldCharacters = (text: string) =>
     : text;
 
 // Lowercasing İ adds a combining dot, the only case change that alters length. Fold it to i to keep source offsets.
-const foldThreadSearchCase = (text: string) =>
+export const foldThreadSearchCase = (text: string) =>
   foldCharacters(text.replaceAll("İ", "i").toLowerCase());
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -71,7 +71,8 @@ let cachedQuery: CompiledThreadSearchQuery | null = null;
 function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
   if (cachedQuery !== null && cachedQuery.query === query) return cachedQuery;
   const folded = foldThreadSearchCase(query);
-  const composed = foldThreadSearchCase(query.normalize("NFC"));
+  // Lowercasing İ produces i plus a dot, which NFC only recomposes for uppercase I.
+  const composed = foldThreadSearchCase(query.normalize("NFC").replaceAll("i\u0307", "i"));
   const decomposed = foldThreadSearchCase(query.normalize("NFD"));
   // Try decomposed first so composed İ matches the full I\u0307 instead of stopping at I.
   const forms = [...new Set([decomposed, folded, composed])];
