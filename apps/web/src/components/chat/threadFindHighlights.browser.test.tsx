@@ -1,6 +1,7 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
 import { render } from "../../../test/render";
 
 import {
@@ -250,19 +251,14 @@ function Navigation(props: Parameters<typeof useThreadFindNavigation>[0]) {
   return null;
 }
 
-const TRUNCATE_STYLE =
-  "overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 140px; margin: 0;";
-
 function navigation(container: HTMLElement, query: string) {
   const entries = [{ id: "row" }];
-  const onJump = vi.fn();
-  const scrollToIndex = vi.fn().mockResolvedValue(undefined);
-  const scrollToOffset = vi.fn();
+  const onJump = vi.fn().mockResolvedValue(undefined);
   const listRef = {
     current: {
       getState: () => ({ scroll: 0 }),
-      scrollToIndex,
-      scrollToOffset,
+      scrollToIndex: onJump,
+      scrollToOffset: onJump,
     } as unknown as LegendListRef,
   };
   let navigationId = 0;
@@ -280,7 +276,7 @@ function navigation(container: HTMLElement, query: string) {
       onJump={onJump}
     />
   );
-  return { select, onJump, scrollToIndex, scrollToOffset };
+  return { select, onJump };
 }
 
 function expectVisibleIn(element: HTMLElement, tolerance = 1) {
@@ -300,16 +296,27 @@ function expectRestored(element: HTMLElement) {
   expect(element.style.textOverflow).toBe("");
 }
 
+it("leaves a code block in place when its match is already fully visible", async () => {
+  using timeline = mountTimeline(
+    `<div data-timeline-row-id="row">
+       <pre data-thread-find-text style="overflow: auto; width: 13ch; font-family: monospace">const target = getValue();</pre>
+     </div>`,
+  );
+  const { select } = navigation(timeline.container, "target");
+  await using _screen = await render(select(0));
+  expect(timeline.container.querySelector("pre")!.scrollLeft).toBe(0);
+});
+
 describe("useThreadFindNavigation truncated matches", () => {
   it("reveals headings and nested labels and restores ellipsis when leaving", async () => {
     using timeline = mountTimeline(
       `<div data-timeline-row-id="row">
-         <h3 data-thread-find-text class="truncate" style="${TRUNCATE_STYLE}">Long workflow heading leading up to workflow-tail</h3>
+         <h3 data-thread-find-text class="truncate" style="width: 140px">Long workflow heading leading up to workflow-tail</h3>
          <h4 style="display: flex; width: 140px; margin: 0;">
-           <span data-thread-find-text class="truncate" style="min-width: 0; ${TRUNCATE_STYLE}">Long phase heading leading up to phase-tail</span>
+           <span data-thread-find-text class="min-w-0 truncate">Long phase heading leading up to phase-tail</span>
          </h4>
          <div data-thread-find-text>
-           <div class="truncate" style="${TRUNCATE_STYLE}">Long template label leading up to template-tail</div>
+           <div class="truncate" style="width: 140px">Long template label leading up to template-tail</div>
            <p>plain tail body</p>
          </div>
        </div>`,
@@ -326,17 +333,17 @@ describe("useThreadFindNavigation truncated matches", () => {
     expectVisibleIn(titles[0]!);
     await screen.rerender(select(null));
     expectRestored(titles[0]!);
+    expect(getComputedStyle(titles[0]!).textOverflow).toBe("ellipsis");
   });
 
   it("reveals a remounted title without jumping vertically", async () => {
     const row = `<div data-timeline-row-id="row">
-      <h3 data-thread-find-text class="truncate" style="${TRUNCATE_STYLE}">Very long proposed plan title ending in omega</h3>
+      <h3 data-thread-find-text class="truncate" style="width: 140px">Very long proposed plan title ending in omega</h3>
     </div>`;
-    using timeline = mountTimeline(`<div style="height: 90px"></div>${row}`);
-    const { select, onJump, scrollToIndex, scrollToOffset } = navigation(
-      timeline.container,
-      "omega",
+    using timeline = mountTimeline(
+      `<div style="display: grid; align-content: center; height: 100%">${row}</div>`,
     );
+    const { select, onJump } = navigation(timeline.container, "omega");
     const original = timeline.container.querySelector("h3")!;
     await using screen = await render(select(0));
     expectVisibleIn(original);
@@ -348,8 +355,6 @@ describe("useThreadFindNavigation truncated matches", () => {
     const remounted = timeline.container.querySelector("h3")!;
     await vi.waitFor(() => expectVisibleIn(remounted));
     expect(onJump).not.toHaveBeenCalled();
-    expect(scrollToIndex).not.toHaveBeenCalled();
-    expect(scrollToOffset).not.toHaveBeenCalled();
     await screen.unmount();
     expectRestored(remounted);
   });
@@ -357,7 +362,7 @@ describe("useThreadFindNavigation truncated matches", () => {
   it("keeps the whole phrase visible in a narrow title in both directions", async () => {
     using timeline = mountTimeline(
       `<div data-timeline-row-id="row">
-         <h3 data-thread-find-text class="truncate" style="${TRUNCATE_STYLE}">prefix padding text target phrase middle padding text target phrase suffix padding text</h3>
+         <h3 data-thread-find-text class="truncate" style="width: 140px">prefix padding text target phrase middle padding text target phrase suffix padding text</h3>
        </div>`,
     );
     const heading = timeline.container.querySelector("h3")!;

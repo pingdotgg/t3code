@@ -174,17 +174,17 @@ function revealThreadFindMatch(
       state.horizontal = null;
       continue;
     }
+    const left = rect.left - viewport.left;
+    const right = rect.right - viewport.right;
     const margin = Math.min(16, Math.max(0, (viewport.width - rect.width) / 2));
-    const left = rect.left - viewport.left - margin;
-    const right = rect.right - viewport.right + margin;
-    const delta = Math.min(left, Math.max(0, right));
-    if (delta) horizontalViewport.scrollLeft += delta;
+    if (left < 0) horizontalViewport.scrollLeft += left - margin;
+    else if (right > 0) horizontalViewport.scrollLeft += Math.min(left, right + margin);
   }
   if (revealed) return;
   let rect = range.getBoundingClientRect();
   const viewport = container?.getBoundingClientRect();
   if (!viewport || rect.height === 0) return;
-  const body = rangeElement(range.startContainer)?.closest(THREAD_FIND_SCROLL_SELECTOR);
+  const body = start?.closest(THREAD_FIND_SCROLL_SELECTOR);
   if (body) {
     const bodyRect = body.getBoundingClientRect();
     body.scrollTop += revealDelta(rect, bodyRect.top, bodyRect.bottom);
