@@ -24,6 +24,8 @@ export interface PreparingComposerImage {
   readonly hidden: boolean;
   /** Places its tile where the finished image will join the draft. */
   readonly addition?: AttachmentAddition;
+  /** Stops its early upload when its whole draft is dropped. */
+  readonly onCancel?: () => void;
 }
 
 const NO_PREPARING_IMAGES: ReadonlyArray<PreparingComposerImage> = [];
@@ -296,7 +298,9 @@ export function holdComposerSend(
 /** Drops every image still preparing for the target, so its compression result is discarded. */
 export function cancelPreparingComposerImages(targetKey: string): void {
   invalidatePendingSubmit(targetKey);
-  if (!usePreparingComposerImageStore.getState().byTargetKey[targetKey]) return;
+  const images = getPreparingComposerImages(targetKey);
+  if (images.length === 0) return;
+  for (const image of images) image.onCancel?.();
   usePreparingComposerImageStore.setState((state) => {
     const byTargetKey = { ...state.byTargetKey };
     delete byTargetKey[targetKey];

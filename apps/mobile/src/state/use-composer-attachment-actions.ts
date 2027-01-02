@@ -27,6 +27,7 @@ import {
 import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
+  composerDraftHoldsAttachment,
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
@@ -67,13 +68,14 @@ export function useComposerAttachmentActions(props: {
   const append = async (
     key: string,
     operation: ComposerDraftOperationHandle,
-    prepared: ReadonlyArray<DraftComposerAttachment>,
+    imported: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
   ): Promise<{ readonly rejected: number; readonly problems: ReadonlyArray<string> }> => {
     if (operation.signal.aborted) {
-      await removeFiles(prepared);
+      await removeFiles(imported);
       return { rejected: 0, problems: [] };
     }
+    const prepared = operation.prepared.withUploads(imported);
     const target = operation.draftKey();
     const { attachments, warnings } = selectDraftServerAttachments(target, prepared, m);
     const moved = target !== key;
@@ -92,6 +94,7 @@ export function useComposerAttachmentActions(props: {
               PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
               keptQueuedEditAttachments(edit, retained.context).length,
     });
+    operation.prepared.finish();
     await removeFiles(prepared.filter((attachment) => !attachments.includes(attachment)));
     return { rejected, problems: warnings };
   };
@@ -107,6 +110,11 @@ export function useComposerAttachmentActions(props: {
     operation.startAttachmentImport();
     return true;
   };
+  const uploadPrepared =
+    (operation: ComposerDraftOperationHandle) => (attachment: DraftComposerAttachment) => {
+      if (composerDraftHoldsAttachment(operation.draftKey(), attachment)) return;
+      operation.prepared.add(attachment);
+    };
   const countAccepted =
     (operation: ComposerDraftOperationHandle) =>
     (prepared: ReadonlyArray<DraftComposerAttachment>) =>
@@ -138,6 +146,7 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerMedia({
         acceptSelection: importOnSelection(operation),
         countAccepted: countAccepted(operation),
+        onPrepared: uploadPrepared(operation),
         existingCount: countAfterSelection(key, insertion),
         source,
         // The draft may move to a server that takes more, so only a recording stops at this limit.
@@ -170,6 +179,7 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerFiles({
         acceptSelection: importOnSelection(operation),
         countAccepted: countAccepted(operation),
+        onPrepared: uploadPrepared(operation),
         existingCount: countAfterSelection(key, insertion),
         maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
         resizeImages: await loadResizeImageAttachments(),
@@ -197,11 +207,13 @@ export function useComposerAttachmentActions(props: {
       try {
         const images = await convertPastedImagesToAttachments({
           uris: uris.filter((uri) => !isPastedFileUri(uri)),
+          onPrepared: uploadPrepared(operation),
           resizeImages: await loadResizeImageAttachments(),
         });
         const files = await convertPastedFilesToAttachments({
           uris: fileUris,
           maxBytes: maxFileBytes,
+          onPrepared: uploadPrepared(operation),
         });
         const attachments = [...images.attachments, ...files.attachments];
         const problems = [images.error, files.error].filter((problem) => problem !== null);

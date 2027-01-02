@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -72,7 +73,20 @@ interface Owner {
   lostConnection: boolean;
   /** Where the transfer sends to. */
   address: string | undefined;
+  finishedAt?: number;
 }
+
+const FRESH_UPLOAD_MS = 10 * 60_000;
+
+/**
+ * The server keeps an unclaimed upload for a day, so a send need not ask whether one that just
+ * finished is still there.
+ */
+export const isFreshAttachmentUpload = (finishedAt: number | undefined): Effect.Effect<boolean> =>
+  Effect.map(
+    Clock.currentTimeMillis,
+    (now) => finishedAt !== undefined && now - finishedAt < FRESH_UPLOAD_MS,
+  );
 
 /** How many attachments the clients upload to one environment at once. */
 export const ATTACHMENT_UPLOADS_PER_ENVIRONMENT = 3;
@@ -94,6 +108,8 @@ export function createAttachmentUploadRegistry<Request>(options: {
     request: Request,
     reportProgress: (progress: number) => void,
   ) => Effect.Effect<string, AttachmentUploadError>;
+  /** Whether `upload` returned an id from before instead of sending the bytes; that one is older. */
+  readonly reused?: (request: Request, uploadedId: string) => boolean;
   /** Saves a finished upload's id; the upload is ready once this succeeds. */
   readonly onUploaded?: (
     request: Request,
@@ -165,7 +181,12 @@ export function createAttachmentUploadRegistry<Request>(options: {
     }).pipe(
       Semaphore.withPermits(permitsFor(options.environmentId(request)), 1),
       Effect.tap((uploadedId) => options.onUploaded?.(request, uploadedId) ?? Effect.void),
-      Effect.tap(() => Effect.sync(() => setOwnStatus(owner, key.id, { status: "ready" }))),
+      Effect.tap((uploadedId) =>
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          if (!options.reused?.(request, uploadedId)) owner.finishedAt = now;
+          setOwnStatus(owner, key.id, { status: "ready" });
+        }),
+      ),
       Effect.tapError((error) =>
         Effect.sync(() => {
           owner.started = false;
@@ -320,6 +341,14 @@ export function createAttachmentUploadRegistry<Request>(options: {
     },
     status(key: string): AttachmentUploadStatus | undefined {
       return statuses[key];
+    },
+    /** Finished long enough ago that the server may have dropped it since. */
+    mayHaveExpired(key: string): Effect.Effect<boolean> {
+      return Effect.suspend(() =>
+        statuses[key]?.status === "ready"
+          ? Effect.map(isFreshAttachmentUpload(owners.get(key)?.finishedAt), (fresh) => !fresh)
+          : Effect.succeed(false),
+      );
     },
     async settled() {
       while (running.size > 0) {

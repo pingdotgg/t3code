@@ -59,7 +59,9 @@ import {
   inheritComposerImageThumbnail,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   prepareImageForAttachment,
+  shareImageDecode,
 } from "../../lib/imageCompression";
+import { releaseAttachmentUpload } from "../../lib/attachmentUploadQueue";
 import { toastManager } from "../ui/toast";
 import type { RefObject } from "react";
 import { serializeComposerImages } from "./composerImagePersistence";
@@ -124,6 +126,8 @@ export function useComposerAttachmentIntake(input: {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
   };
+  /** Uploads a finished image while the rest of its batch is still being prepared. */
+  readonly startPreparedImageUpload: (image: ComposerImageAttachment) => void;
   readonly removeComposerImageFromDraft: (imageId: string) => void;
   readonly insertAttachmentReferences: (
     references: ReadonlyArray<ComposerContextReference>,
@@ -175,6 +179,7 @@ export function useComposerAttachmentIntake(input: {
     addComposerImage,
     addComposerImagesToDraft,
     addComposerFilesToDraft,
+    startPreparedImageUpload,
     removeComposerImageFromDraft,
     insertAttachmentReferences,
     createLocalFileFallbackPathResolver,
@@ -549,12 +554,15 @@ export function useComposerAttachmentIntake(input: {
       const sourceKey = composerImageSourceKey(file);
       const hidden = imageSourceKeys.has(sourceKey);
       imageSourceKeys.add(sourceKey);
+      shareImageDecode(file);
+      const id = randomUUID();
       return {
-        id: randomUUID(),
+        id,
         name: file.name.trim() ? file.name : "image",
         file,
         hidden,
         addition,
+        onCancel: () => releaseAttachmentUpload(id),
       };
     });
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
@@ -572,7 +580,7 @@ export function useComposerAttachmentIntake(input: {
       pendingInsertion = undefined;
     }
 
-    const compressed: { id: string; file: File }[] = [];
+    const preparedImages: ComposerImageAttachment[] = [];
     // Keyed by image so a failure whose tile was removed (even mid-compression) is not reported.
     const compressionErrors = new Map<string, string>();
     for (const image of preparingImages) {
@@ -603,13 +611,26 @@ export function useComposerAttachmentIntake(input: {
       await inheritComposerImageThumbnail(file, result.file);
       await readComposerImageBytes(result.file);
       rememberComposerImageSource(file, result.file);
-      compressed.push({ id, file: result.file });
+      const preparedImage: ComposerImageAttachment = {
+        type: "image",
+        id,
+        name: result.file.name.trim() ? result.file.name : "image",
+        mimeType: result.file.type,
+        sizeBytes: result.file.size,
+        previewUrl: URL.createObjectURL(result.file),
+        file: result.file,
+      };
+      preparedImages.push(preparedImage);
+      // The draft will probably drop a likely repeat, so that one uploads only once it joins.
+      if (!image.hidden && isPreparingComposerImage(attachmentTargetKey, id)) {
+        startPreparedImageUpload(preparedImage);
+      }
     }
     // Inserting into an open composition duplicates its text. The limit is for Android, which can keep
     // a word composing while idle and would block a held send.
     if (
       imageAttachmentsGetChips &&
-      compressed.some(({ id }) => isPreparingComposerImage(attachmentTargetKey, id))
+      preparedImages.some(({ id }) => isPreparingComposerImage(attachmentTargetKey, id))
     )
       await composerEditorRef.current?.waitForComposition(
         AbortSignal.timeout(10_000),
@@ -618,17 +639,9 @@ export function useComposerAttachmentIntake(input: {
     pendingInsertion?.dispose();
     const movedThread = preparingImages.map(movedPreparingImageThread).find(Boolean);
     const completionTargetKey = movedThread ? composerTargetKey(movedThread) : attachmentTargetKey;
-    const nextImages: ComposerImageAttachment[] = compressed
-      .filter(({ id }) => isPreparingComposerImage(completionTargetKey, id))
-      .map(({ id, file }) => ({
-        type: "image",
-        id,
-        name: file.name.trim() ? file.name : "image",
-        mimeType: file.type,
-        sizeBytes: file.size,
-        previewUrl: URL.createObjectURL(file),
-        file,
-      }));
+    const nextImages = preparedImages.filter(({ id }) =>
+      isPreparingComposerImage(completionTargetKey, id),
+    );
     const unrestoredImageNames: string[] = [];
     const draftStore = useComposerDraftStore.getState();
     const storedImageIds = joinPreparedImagesToDraft(
@@ -662,8 +675,10 @@ export function useComposerAttachmentIntake(input: {
     const storedImages = nextImages.filter((image) => storedImageIds.has(image.id));
     stagedCount += storedImages.length;
     // The draft may be gone by now; revoking a URL the store already revoked is harmless.
-    for (const image of nextImages) {
-      if (!storedImageIds.has(image.id)) URL.revokeObjectURL(image.previewUrl);
+    for (const image of preparedImages) {
+      if (storedImageIds.has(image.id)) continue;
+      URL.revokeObjectURL(image.previewUrl);
+      releaseAttachmentUpload(image.id);
     }
     if (storedImages.length > 0 && imageAttachmentsGetChips && !movedThread) {
       insertedAny =
@@ -756,6 +771,7 @@ export function useComposerAttachmentIntake(input: {
       }).size > 0
     ) {
       // Its compression finishes in the background and is dropped.
+      releaseAttachmentUpload(imageId);
       if (questionAttachmentTarget)
         changeQuestionAttachmentPreparation(questionAttachmentTarget, -1);
       return;

@@ -96,6 +96,7 @@ import {
   hasComposerAttachmentImports,
   moveComposerAttachmentImports,
 } from "./composerDraftOperations";
+import { preparedAttachmentOwners } from "./preparedComposerAttachments";
 import {
   isNewTaskDraftKey,
   newTaskDraftKey,
@@ -1189,16 +1190,21 @@ export function findLocalComposerClipboardAttachment(
   return undefined;
 }
 
+function attachmentOwners() {
+  return [
+    ...Object.values(appAtomRegistry.get(composerDraftsAtom)),
+    ...preparedAttachmentOwners(),
+    ...Object.values(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)).flat(),
+    ...savedAttachmentOwners(),
+  ];
+}
+
 function isComposerAttachmentFileReferenced(fileUri: string): boolean {
   if (isComposerAttachmentFileRetained(fileUri)) {
     return true;
   }
   const referenceKey = composerAttachmentFileReferenceKey(fileUri);
-  const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom));
-  const queuedMessages = Object.values(
-    appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
-  ).flat();
-  return [...drafts, ...queuedMessages, ...savedAttachmentOwners()].some((owner) =>
+  return attachmentOwners().some((owner) =>
     owner.attachments.some(
       (attachment) =>
         attachment.fileUri !== undefined &&
@@ -1211,11 +1217,7 @@ function isComposerAttachmentUploadReferenced(
   environmentId: EnvironmentId,
   attachmentId: string,
 ): boolean {
-  const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom));
-  const queuedMessages = Object.values(
-    appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
-  ).flat();
-  return [...drafts, ...queuedMessages, ...savedAttachmentOwners()].some((owner) =>
+  return attachmentOwners().some((owner) =>
     owner.attachments.some(
       (attachment) =>
         attachment.uploadEnvironmentId === environmentId &&
@@ -1701,6 +1703,16 @@ function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment
     return a.contentDigest === b.contentDigest;
   }
   return a.dataUrl === b.dataUrl && a.fileUri === b.fileUri;
+}
+
+/** Whether joining the draft would drop this attachment as a repeat. */
+export function composerDraftHoldsAttachment(
+  draftKey: string,
+  attachment: DraftComposerAttachment,
+): boolean {
+  return getComposerDraftSnapshot(draftKey).attachments.some((held) =>
+    isSameAttachment(held, attachment),
+  );
 }
 
 /**

@@ -242,28 +242,43 @@ export const encodeCanvasOnThisThread: EncodeCanvas = async (
   return blob?.type === mimeType ? blob : null;
 };
 
-/** `null` when the image already fits, or the browser cannot draw or encode it. */
-export async function fitImageToMaxEdge(
+export interface FittedImage {
+  /** `null` when the image already fits, or the browser cannot draw or encode it. */
+  fitted: { blob: Blob; imageSize: ImageSize } | null;
+  thumbnail: Blob | null;
+}
+
+export async function imageExceedsMaxEdge(file: Blob): Promise<boolean> {
+  const header = readImageDimensions(
+    new Uint8Array(await file.slice(0, IMAGE_DIMENSIONS_HEADER_BYTES).arrayBuffer()),
+  );
+  return header !== null && fitImageAttachmentSize(header) !== null;
+}
+
+/** Decoding is most of the work for a full-size photo, so one decode serves both results. */
+export async function fitImageWithThumbnail(
   file: Blob,
   mimeType: string,
   quality: number,
   encode: EncodeCanvas,
-): Promise<{ blob: Blob; imageSize: ImageSize } | null> {
-  const header = readImageDimensions(
-    new Uint8Array(await file.slice(0, IMAGE_DIMENSIONS_HEADER_BYTES).arrayBuffer()),
-  );
-  if (!header || !fitImageAttachmentSize(header)) return null;
+): Promise<FittedImage> {
+  const colorSpace = await readImageColorSpace(file);
   const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   try {
-    const imageSize = fitImageAttachmentSize(bitmap);
-    if (!imageSize) return null;
-    const colorSpace = await readImageColorSpace(file);
-    const target = createCanvas(imageSize.width, imageSize.height, colorSpace);
-    if (!target) return null;
-    target.context.imageSmoothingQuality = "high";
-    target.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
-    const blob = await encode(target.canvas, colorSpace, quality, mimeType);
-    return blob ? { blob, imageSize } : null;
+    const fit = async () => {
+      const imageSize = fitImageAttachmentSize(bitmap);
+      const target = imageSize && createCanvas(imageSize.width, imageSize.height, colorSpace);
+      if (!imageSize || !target) return null;
+      target.context.imageSmoothingQuality = "high";
+      target.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
+      const blob = await encode(target.canvas, colorSpace, quality, mimeType);
+      return blob && { blob, imageSize };
+    };
+    const [thumbnail, fitted] = await Promise.all([
+      renderThumbnailFromBitmap(bitmap, colorSpace, encode),
+      fit(),
+    ]);
+    return { fitted, thumbnail };
   } finally {
     bitmap.close();
   }

@@ -1,4 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -99,6 +100,7 @@ import {
   releaseDraftAttachments,
   retryAttachmentUpload,
   startAttachmentUpload,
+  startPreparedImageUpload,
   useAttachmentUploadStore,
 } from "./attachmentUploadQueue";
 
@@ -249,6 +251,7 @@ describe("attachmentUploadQueue", () => {
       releaseAttachmentUpload(imageId);
     }
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it("reuploads an expired image while retaining other ready images", async () => {
@@ -280,6 +283,8 @@ describe("attachmentUploadQueue", () => {
           ? { _tag: "Failure", error: { _tag: "AssetAttachmentNotFoundError" } }
           : { _tag: "Success", value: {} },
     );
+    // Long after the uploads finished, when the server may have dropped them.
+    vi.setSystemTime("2100-01-01T00:00:00.000Z");
     const refreshing = refreshExpiredAttachmentUploads({ environmentId: firstEnvironment, images });
     await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
     TestXmlHttpRequest.requests[2]!.complete();
@@ -342,6 +347,73 @@ describe("attachmentUploadQueue", () => {
       },
       expect.anything(),
     );
+  });
+
+  it("never uploads a photo to the machine its draft left while its batch was prepared", async () => {
+    const draftTarget = DraftId.make("draft-moved-machine");
+    const store = useComposerDraftStore.getState();
+    const project = (environmentId: EnvironmentId) =>
+      scopeProjectRef(environmentId, ProjectId.make("project"));
+    store.setLogicalProjectDraftThreadId("project", project(firstEnvironment), draftTarget, {
+      threadId: ThreadId.make("thread-moved-machine"),
+    });
+    const upload = (id: string) =>
+      startPreparedImageUpload({
+        environmentId: firstEnvironment,
+        image: makeImage(id),
+        draftTarget,
+      });
+
+    for (const id of ["sending-1", "sending-2", "sending-3", "queued"]) upload(id);
+    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
+    store.setDraftThreadContext(draftTarget, { projectRef: project(secondEnvironment) });
+    upload("after");
+    for (const request of TestXmlHttpRequest.requests) request.complete();
+    // A later upload gets its turn only after any that were still queued ahead of it.
+    startAttachmentUpload({ environmentId: firstEnvironment, image: makeImage("other") });
+    await vi.waitFor(() => expect(readAttachmentUpload("other")?.status).toBe("uploading"));
+    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(4));
+
+    expect(TestXmlHttpRequest.requests[3]?.url).toContain("other.png");
+    expect(readAttachmentUpload("queued")).toBeUndefined();
+    expect(readAttachmentUpload("after")).toBeUndefined();
+  });
+
+  it("cancels the retry of a prepared photo when its draft changes machine", async () => {
+    const draftTarget = DraftId.make("draft-moved-during-retry");
+    const store = useComposerDraftStore.getState();
+    const project = (environmentId: EnvironmentId) =>
+      scopeProjectRef(environmentId, ProjectId.make("retry-project"));
+    store.setLogicalProjectDraftThreadId("retry-project", project(firstEnvironment), draftTarget, {
+      threadId: ThreadId.make("thread-moved-during-retry"),
+    });
+    const upload = (id: string) => ({ environmentId: firstEnvironment, image: makeImage(id) });
+    startPreparedImageUpload({ ...upload("early"), draftTarget });
+    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(1));
+    const failed = awaitAttachmentUploads(["early"]);
+    setConnected(firstEnvironment, false);
+    TestXmlHttpRequest.requests[0]!.fail();
+    await failed;
+
+    const minted = Promise.withResolvers<void>();
+    const mint = mocks.runAtomCommand.getMockImplementation()!;
+    const retried = vi.fn();
+    mocks.runAtomCommand.mockImplementation(async (...args) => {
+      if (args[1] === mocks.createUploadUrl && args[2].input.name === "early.png") {
+        retried();
+        await minted.promise;
+      }
+      return mint(...args);
+    });
+    setConnected(firstEnvironment, true);
+    await vi.waitFor(() => expect(retried).toHaveBeenCalledOnce());
+    store.setDraftThreadContext(draftTarget, { projectRef: project(secondEnvironment) });
+    minted.resolve();
+    startAttachmentUpload(upload("other"));
+
+    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(2));
+    expect(TestXmlHttpRequest.requests[1]?.url).toContain("other.png");
+    expect(readAttachmentUpload("early")).toBeUndefined();
   });
 
   it("persists a background completion's ids to the draft with no composer mounted", async () => {

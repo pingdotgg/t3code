@@ -2,6 +2,7 @@ import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contract
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 type UploadOptions = {
@@ -211,6 +212,8 @@ import {
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "./atom-registry";
+import { startComposerDraftOperation } from "./composerDraftOperations";
+import { preparedComposerAttachmentsAtom } from "./preparedComposerAttachments";
 import {
   composerAttachmentUploadRequests,
   composerAttachmentUploadsAtom,
@@ -248,6 +251,7 @@ const requestsAtom = Atom.make((get) => {
   const disconnected = new Set(get(connectedAtom) ? [] : [environmentId]);
   const requests = composerAttachmentUploadRequests({
     drafts: get(drafts.composerDraftUploadSourcesAtom),
+    prepared: get(preparedComposerAttachmentsAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     editingQueuedMessageIds: {},
     knownEnvironmentIds: [environmentId],
@@ -336,7 +340,8 @@ it.effect("uploads again at send time when the server swept a finished upload", 
     const queue = worker();
     yield* Effect.promise(() => queue.settled());
     expect(uploadState()).toEqual({ status: "ready" });
-    // The server sweeps pending uploads nothing claimed, here while the draft sat unsent.
+    // The server sweeps pending uploads nothing claimed, here while the draft sat unsent for a day.
+    yield* TestClock.setTime(Number.MAX_SAFE_INTEGER);
     native.server.delete("pending-1");
 
     const message = queuedMessage();
@@ -348,6 +353,56 @@ it.effect("uploads again at send time when the server swept a finished upload", 
     expect(native.transfer).toHaveBeenCalledTimes(2);
   }),
 );
+
+it.effect("checks a restored upload again at send time, however recently it was verified", () =>
+  Effect.gen(function* () {
+    native.server.set("restored", new Uint8Array([1, 2, 3]));
+    appAtomRegistry.set(drafts.composerDraftsAtom, {
+      [draftKey]: {
+        text: "Look at this",
+        attachments: [
+          { ...image, uploadedAttachmentId: "restored", uploadEnvironmentId: environmentId },
+        ],
+      },
+    });
+    const queue = worker();
+    yield* Effect.promise(() => queue.settled());
+    expect(native.transfer).not.toHaveBeenCalled();
+    native.server.delete("restored");
+
+    const message = queuedMessage();
+    yield* Effect.promise(() => enqueueThreadOutboxMessage(message));
+    const prepared = yield* prepareQueuedMessageAttachments(message);
+    expect(prepared.status).toBe("ready");
+    expect(native.transfer).toHaveBeenCalledOnce();
+  }),
+);
+
+it("uploads a photo once while the rest of its batch is prepared, then keeps it in the draft", async () => {
+  appAtomRegistry.set(drafts.composerDraftsAtom, {});
+  const queue = worker();
+  const fileUri = "file:///documents/t3-composer-attachments/photo.png";
+  const { dataUrl: _dataUrl, ...fields } = image;
+  const photo = { ...fields, fileUri } as DraftComposerAttachment;
+  native.files.set(fileUri, new Uint8Array([1, 2, 3]));
+  const operation = startComposerDraftOperation(draftKey);
+  operation.prepared.add(photo);
+  await queue.settled();
+  expect(uploadState()).toEqual({ status: "ready" });
+  await drafts.releaseUnusedComposerAttachmentFiles([photo]);
+  expect(native.files.has(fileUri)).toBe(true);
+
+  const joined = operation.prepared.withUploads([photo]);
+  drafts.appendComposerDraftAttachments(draftKey, joined);
+  operation.finish();
+  await queue.settled();
+
+  expect(native.transfer).toHaveBeenCalledOnce();
+  expect(uploadState()).toEqual({ status: "ready" });
+  expect(drafts.getComposerDraftSnapshot(draftKey).attachments).toMatchObject([
+    { id: image.id, uploadedAttachmentId: "pending-1", uploadEnvironmentId: environmentId },
+  ]);
+});
 
 it("keeps an upload running when its message is sent and the socket drops mid-upload", async () => {
   const transferStarted = Promise.withResolvers<void>();
@@ -459,6 +514,7 @@ it("uploads draft attachments for threads whose ids contain colons", () => {
   ];
   const requests = composerAttachmentUploadRequests({
     drafts: Object.fromEntries(keys.map((key) => [key, { attachments: [{ ...image, id: key }] }])),
+    prepared: [],
     queuedMessagesByThreadKey: {},
     editingQueuedMessageIds: {},
     knownEnvironmentIds: [environmentId],

@@ -355,6 +355,9 @@ export async function removePickerCacheFiles(uris: ReadonlyArray<string>): Promi
   }
 }
 
+/** Called with each attachment as it is ready, while the rest of its batch is still prepared. */
+type OnPrepared = (attachment: DraftComposerAttachment) => void;
+
 /** How many of the prepared attachments take a slot, when the draft's server may refuse some later. */
 type CountAccepted = (attachments: ReadonlyArray<DraftComposerAttachment>) => number;
 
@@ -364,6 +367,7 @@ export async function pickComposerFiles(input: {
   readonly countAccepted?: CountAccepted;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
+  readonly onPrepared?: OnPrepared;
 }): Promise<{
   readonly files: ReadonlyArray<DraftComposerAttachment>;
   readonly error: string | null;
@@ -431,6 +435,7 @@ export async function pickComposerFiles(input: {
         });
         if (mimeType === null || attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
           attachments.push(attachment);
+          input.onPrepared?.(attachment);
           continue;
         }
         let fileUri = attachment.fileUri;
@@ -462,7 +467,9 @@ export async function pickComposerFiles(input: {
         } finally {
           if (renderUri !== undefined) await removePhotoRender(renderUri);
         }
-        attachments.push(await ownedComposerImageAttachment({ fileUri, name, mimeType }));
+        const image = await ownedComposerImageAttachment({ fileUri, name, mimeType });
+        attachments.push(image);
+        input.onPrepared?.(image);
       } catch (cause) {
         error = errorDisplayMessage(cause, m) ?? m(msg`Could not read '${{ name }}'.`);
       }
@@ -524,6 +531,7 @@ export async function pickComposerMedia(input: {
   readonly countAccepted?: CountAccepted;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
+  readonly onPrepared?: OnPrepared;
 }): Promise<{
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly error: string | null;
@@ -579,6 +587,7 @@ export async function pickComposerMedia(input: {
       input.maxVideoBytes,
       input.resizeImages,
       input.countAccepted,
+      input.onPrepared,
     );
   } finally {
     if (source !== "library") {
@@ -595,6 +604,7 @@ async function prepareComposerMedia(
   maxVideoBytes: number | undefined,
   resizeImages: boolean | undefined,
   countAccepted: CountAccepted | undefined,
+  onPrepared: OnPrepared | undefined,
 ) {
   const m = await getMessages();
   const attachments: DraftComposerAttachment[] = [];
@@ -616,15 +626,15 @@ async function prepareComposerMedia(
       try {
         const { File } = await import("expo-file-system");
         const file = new File(asset.uri);
-        attachments.push(
-          await createComposerFileAttachment({
-            uri: asset.uri,
-            name: asset.fileName?.trim() || file.name || "video",
-            mimeType: mimeType || file.type || "application/octet-stream",
-            sizeBytes: asset.fileSize ?? null,
-            maxBytes: clampFileAttachmentUploadBytes(maxVideoBytes),
-          }),
-        );
+        const video = await createComposerFileAttachment({
+          uri: asset.uri,
+          name: asset.fileName?.trim() || file.name || "video",
+          mimeType: mimeType || file.type || "application/octet-stream",
+          sizeBytes: asset.fileSize ?? null,
+          maxBytes: clampFileAttachmentUploadBytes(maxVideoBytes),
+        });
+        attachments.push(video);
+        onPrepared?.(video);
       } catch (cause) {
         error =
           errorDisplayMessage(cause, m) ??
@@ -696,9 +706,13 @@ async function prepareComposerMedia(
         image.name,
         PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
       );
-      attachments.push(
-        await ownedComposerImageAttachment({ fileUri, name: image.name, mimeType: image.mimeType }),
-      );
+      const photo = await ownedComposerImageAttachment({
+        fileUri,
+        name: image.name,
+        mimeType: image.mimeType,
+      });
+      attachments.push(photo);
+      onPrepared?.(photo);
     } catch (cause) {
       error = errorDisplayMessage(cause, m) ?? m(msg`Failed to read '${{ name }}'.`);
     } finally {
@@ -761,6 +775,7 @@ export async function convertPastedFilesToAttachments(input: {
   readonly uris: ReadonlyArray<string>;
   /** Undefined when the server takes no file attachments. */
   readonly maxBytes: number | undefined;
+  readonly onPrepared?: OnPrepared;
 }): Promise<{
   readonly attachments: ReadonlyArray<DraftComposerFileAttachment>;
   readonly error: string | null;
@@ -776,15 +791,15 @@ export async function convertPastedFilesToAttachments(input: {
       if (input.maxBytes === undefined) {
         throw new Error(m(msg("This server does not support file attachments.")));
       }
-      attachments.push(
-        await createComposerFileAttachment({
-          uri,
-          name,
-          mimeType: file.type || "application/octet-stream",
-          sizeBytes: null,
-          maxBytes: clampFileAttachmentUploadBytes(input.maxBytes),
-        }),
-      );
+      const attachment = await createComposerFileAttachment({
+        uri,
+        name,
+        mimeType: file.type || "application/octet-stream",
+        sizeBytes: null,
+        maxBytes: clampFileAttachmentUploadBytes(input.maxBytes),
+      });
+      attachments.push(attachment);
+      input.onPrepared?.(attachment);
     } catch (cause) {
       error = errorDisplayMessage(cause, m) ?? m(msg`Could not read '${{ name }}'.`);
     } finally {
@@ -804,6 +819,7 @@ export async function convertPastedImagesToAttachments(input: {
   readonly existingCount?: number;
   readonly previewNames?: ReadonlyArray<string>;
   readonly resizeImages?: boolean;
+  readonly onPrepared?: OnPrepared;
 }): Promise<{
   readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
   readonly error: string | null;
@@ -887,9 +903,9 @@ export async function convertPastedImagesToAttachments(input: {
         name,
         PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
       );
-      attachments.push(
-        await ownedComposerImageAttachment({ fileUri, name, mimeType, contentDigest }),
-      );
+      const image = await ownedComposerImageAttachment({ fileUri, name, mimeType, contentDigest });
+      attachments.push(image);
+      input.onPrepared?.(image);
     } catch (cause) {
       console.warn("Failed to read pasted image", uri, cause);
       error = m(msg("Could not read a pasted image."));

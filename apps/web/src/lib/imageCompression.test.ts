@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import {
   compressImageForStash,
   compressImageToByteLimit,
+  createComposerImageThumbnail,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   MAX_STASH_IMAGE_DATA_URL_CHARS,
   prepareImageForAttachment,
+  shareImageDecode,
 } from "./imageCompression";
 
 import type { SnapShotSource } from "@t3tools/contracts/chatAttachment";
@@ -309,15 +311,24 @@ describe("attachment max edge", () => {
     return { decode, canvases, encodes, fillRect };
   }
 
-  it("scales a large PNG screenshot under the byte cap to 2000px and keeps it a PNG", async () => {
+  it("scales a large PNG screenshot to 2000px with one decode for its tile and attachment", async () => {
     const { decode, canvases, encodes, fillRect } = stubDecoder({ width: 3024, height: 1964 });
     const original = image(pngHeader(3024, 1964), "shot.png", "image/png");
 
-    const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
+    shareImageDecode(original);
+    const [thumbnail, result] = await Promise.all([
+      createComposerImageThumbnail(original),
+      prepareImageForAttachment(original, 10 * 1024 * 1024),
+    ]);
+
+    expect(thumbnail).toMatch(/^data:image\/png;base64,/);
 
     expect(decode).toHaveBeenCalledExactlyOnceWith(original, { imageOrientation: "from-image" });
-    expect(canvases).toEqual([{ width: 2000, height: 1299 }]);
-    expect(encodes.map(({ type }) => type)).toEqual(["image/png"]);
+    expect(canvases).toEqual([
+      { width: 256, height: 256 },
+      { width: 2000, height: 1299 },
+    ]);
+    expect(encodes.map(({ type }) => type)).toEqual(["image/png", "image/png"]);
     expect(fillRect).not.toHaveBeenCalled();
     expect(result.ok && result.recompressed).toBe(true);
     expect(result.ok && result.imageSize).toEqual({ width: 2000, height: 1299 });
@@ -331,8 +342,8 @@ describe("attachment max edge", () => {
 
     const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
 
-    expect(canvases).toEqual([{ width: 1500, height: 2000 }]);
-    expect(encodes).toEqual([{ type: "image/jpeg", quality: 0.92 }]);
+    expect(canvases.at(-1)).toEqual({ width: 1500, height: 2000 });
+    expect(encodes.at(-1)).toEqual({ type: "image/jpeg", quality: 0.92 });
     expect(result.ok && result.file.type).toBe("image/jpeg");
     expect(result.ok && result.imageSize).toEqual({ width: 1500, height: 2000 });
   });

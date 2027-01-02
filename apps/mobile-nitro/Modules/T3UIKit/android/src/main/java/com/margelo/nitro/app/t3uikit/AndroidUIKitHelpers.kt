@@ -63,6 +63,7 @@ internal object AttachmentImporter {
     uris: List<Uri>,
     options: AttachmentPickerOptions,
     treatImagesOnlyAsImage: Boolean,
+    onPicked: (PickedAttachment) -> Unit = {},
   ): AttachmentPickResult {
     val attachments = ArrayList<PickedAttachment>()
     val failed = ArrayList<String>()
@@ -73,7 +74,12 @@ internal object AttachmentImporter {
       val displayName = resolveDisplayName(context, uri)
       try {
         val picked = importOne(context, uri, displayName, options, allowedImageMimes, treatImagesOnlyAsImage)
-        if (picked != null) attachments.add(picked) else failed.add(displayName)
+        if (picked != null) {
+          attachments.add(picked)
+          onPicked(picked)
+        } else {
+          failed.add(displayName)
+        }
       } catch (_: Throwable) {
         failed.add(displayName)
       }

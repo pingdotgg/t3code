@@ -73,8 +73,9 @@ vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
+let uuids = 0;
 vi.mock("../platform/native.ts", () => ({
-  randomUUID: () => "id",
+  randomUUID: () => `id-${++uuids}`,
   t3Platform: () => ({
     readDocumentFile: async () => undefined,
     readCacheFile: async () => undefined,
@@ -252,6 +253,45 @@ it("keeps a pasted picture ahead of a text pasted while the picture was copied",
     "picture.png",
     "pasted-text.txt",
   ]);
+});
+
+it("uploads a picked photo once, while later ones are still being copied", async () => {
+  const { environmentId } = environment("early-upload", "connected", {
+    environment: { capabilities: {} },
+  });
+  const key = "early-upload-draft";
+  const photo = (name: string) => ({
+    path: `composer-attachments/${name}`,
+    name,
+    mimeType: "image/png",
+    sizeBytes: 12,
+    kind: "image",
+    width: 1,
+    height: 1,
+    thumbnailPath: "",
+  });
+  runAttachmentUploadCycle.mockClear();
+  runAttachmentUploadCycle.mockReturnValue(
+    Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
+  );
+  const copied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(copied.promise);
+  const sharing = addSharedAttachmentFiles({
+    key,
+    environmentId,
+    fileURLs: ["file:///tmp/first.png", "file:///tmp/second.png"],
+  });
+  const uploadedNames = () =>
+    runAttachmentUploadCycle.mock.calls.map(([input]) => input.upload.name);
+
+  importAttachmentFiles.mock.lastCall?.at(-1)(photo("first.png"));
+  expect(uploadedNames()).toEqual(["first.png"]);
+  expect(readDraftAttachments(key)).toEqual([]);
+
+  copied.resolve({ attachments: [photo("first.png"), photo("second.png")], failedNames: [] });
+  await sharing;
+  expect(uploadedNames()).toEqual(["first.png", "second.png"]);
+  expect(readDraftAttachments(key).map(({ name }) => name)).toEqual(["first.png", "second.png"]);
 });
 
 it("keeps a moved draft's text ahead of a picture still being copied when it moved", async () => {
@@ -531,7 +571,7 @@ it("holds files to the limits of the server their thread moved to while they wer
         readDraftAttachments(scopedThreadKey(moved)).map((attachment) => attachment.name),
       ).toEqual(kept);
       // Android cuts a copy off at this size, so the first server's smaller limit must not reach it.
-      expect(copy.mock.lastCall?.at(-1)).toMatchObject({
+      expect(copy.mock.lastCall?.at(-2)).toMatchObject({
         maxVideoBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
       });
     }
