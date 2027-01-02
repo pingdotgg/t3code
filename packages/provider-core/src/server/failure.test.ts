@@ -50,13 +50,13 @@ it("redacts credentials whose key names end in a credential word", () => {
   const failure = makeProviderFailure({
     code: '{"refresh_token":"code value"}',
     message:
-      'oauth refresh failed: client_secret=client-value refresh_token=refresh-value {"client_secret":"json-value"} clientSecret: camel-value X-Auth-Token: header-value max_tokens=4096 Cookie: session=cookie-value; csrf=second-value {"set-cookie":"sid=json-cookie; Path=/"} Cookie: session="quoted-value"; csrf=third-value',
+      'oauth refresh failed: client_secret=client-value refresh_token=refresh-value {"client_secret":"json-value"} clientSecret: camel-value X-Auth-Token: header-value max_tokens=4096 Cookie: session=cookie-value; csrf=second-value {"set-cookie":"sid=json-cookie; Path=/"} Cookie: session="quoted-value"; csrf=third-value {"set-cookie":["sid=array-value; Path=/","tok=array-second"]} Set-Cookie: sid=list-value; HttpOnly, tok=list-second',
   });
 
   assert.equal(failure.code, '{"refresh_token":"[REDACTED]"}');
   assert.equal(
     failure.message,
-    'oauth refresh failed: client_secret=[REDACTED] refresh_token=[REDACTED] {"client_secret":"[REDACTED]"} clientSecret: [REDACTED] X-Auth-Token: [REDACTED] max_tokens=4096 Cookie: [REDACTED] {"set-cookie":"[REDACTED]"} Cookie: [REDACTED]',
+    'oauth refresh failed: client_secret=[REDACTED] refresh_token=[REDACTED] {"client_secret":"[REDACTED]"} clientSecret: [REDACTED] X-Auth-Token: [REDACTED] max_tokens=4096 Cookie: [REDACTED] {"set-cookie":"[REDACTED]"} Cookie: [REDACTED] {"set-cookie":[REDACTED]} Set-Cookie: [REDACTED]',
   );
 });
 

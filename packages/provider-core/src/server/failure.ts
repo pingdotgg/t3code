@@ -399,7 +399,7 @@ function replaceUnsafeControlCharacters(value: string): string {
 const COOKIE_VALUE = String.raw`(?:\\?"[^"]*"|\\?'[^']*'|[^\s;,"']+|\\?["'][^\s;,"']+)?`;
 const COOKIE_NAME = String.raw`[^\s;,"'=]+`;
 const COOKIE_HEADER_VALUE = new RegExp(
-  String.raw`((?<![\w-])(?:set-)?cookie["']?\s*[:=]\s*["']?)${COOKIE_NAME}(?:=${COOKIE_VALUE})?(?:;\s*${COOKIE_NAME}=${COOKIE_VALUE})*`,
+  String.raw`((?<![\w-])(?:set-)?cookie["']?\s*[:=]\s*["']?)(?:\[[^\]]*\]|${COOKIE_NAME}(?:=${COOKIE_VALUE})?(?:[;,]\s*${COOKIE_NAME}(?:=${COOKIE_VALUE})?)*)`,
   "giu",
 );
 
