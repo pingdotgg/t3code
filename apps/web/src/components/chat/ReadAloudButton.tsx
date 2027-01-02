@@ -7,7 +7,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { readAloudButtonAction } from "@t3tools/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "../../speech/readAloud";
 import { Button } from "../ui/button";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { threadLinkOrigins } from "./MarkdownThreadLink";
 
@@ -56,32 +56,29 @@ function EnabledReadAloudButton({
       : action === "resume"
         ? gt`Resume reading`
         : gt`Read aloud`;
+  const tooltipLabel = action === "cancel" ? gt`Cancel speech generation` : (error ?? label);
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            type="button"
-            size="xs"
-            // The player above the composer shows what is being read; this only marks which reply.
-            variant={reading ? "ghost" : "ghost-muted"}
-            aria-label={label}
-            aria-pressed={reading}
-            onClick={async () => {
-              await readAloudController.toggle(id, text, settings, {
-                windowsDrivePaths,
-                appOrigins: threadLinkOrigins(environmentId),
-              });
-              toastReadAloudError(id, gt`Could not read aloud`);
-            }}
-          >
-            <Volume2Icon className="size-3" />
-          </Button>
-        }
-      />
-      <TooltipPopup>
-        {action === "cancel" ? gt`Cancel speech generation` : (error ?? label)}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="xs"
+          // The player above the composer shows what is being read; this only marks which reply.
+          variant={reading ? "ghost" : "ghost-muted"}
+          aria-label={label}
+          aria-pressed={reading}
+          onClick={async () => {
+            await readAloudController.toggle(id, text, settings, {
+              windowsDrivePaths,
+              appOrigins: threadLinkOrigins(environmentId),
+            });
+            toastReadAloudError(id, gt`Could not read aloud`);
+          }}
+        />
+      }
+      label={tooltipLabel}
+    >
+      <Volume2Icon className="size-3" />
+    </SharedTooltipTrigger>
   );
 }
