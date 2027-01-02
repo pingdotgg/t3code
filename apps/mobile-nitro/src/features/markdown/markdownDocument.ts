@@ -1572,12 +1572,10 @@ const wholeWithInertLinkLabels = cached(withInertLinkLabels);
 /** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
 export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
 
-/** For the iOS renderer, which reads the `\.` in `C:\work\.t3` as an escape. */
-export const markdownWithWindowsPaths = cached(markdownWithWindowsPathDestinations);
-
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
+  const images = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
   const markdown = wholeWithInertLinkLabels(
-    markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text)),
+    nativeAutolinks ? markdownWithWindowsPathDestinations(images) : images,
   );
   return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
@@ -1586,7 +1584,9 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
   const prepared = (source: string) => {
     const scripted = htmlScriptNumbers(source);
-    const block = withInertLinkLabels(scripted.markdown);
+    const block = withInertLinkLabels(
+      nativeAutolinks ? markdownWithWindowsPathDestinations(scripted.markdown) : scripted.markdown,
+    );
     const linked = multilineFileLinks(
       nativeAutolinks ? wrapNativeAutolinks(block) : block,
       fileLink,
@@ -1636,9 +1636,9 @@ const preparedByOptions = new Map<string, (text: string) => string>();
 
 /**
  * The Markdown the native view is given: HTML images as Markdown images, multiline and bare file
- * paths as links, and bare URLs as `<url>` where the renderer parses with md4c (`nativeAutolinks`). A
- * reply's finished blocks are prepared once, so while it streams each update prepares only the
- * block still being written.
+ * paths as links, and where the renderer parses with md4c (`nativeAutolinks`), bare URLs as `<url>`
+ * and the backslashes of Windows destinations escaped. A reply's finished blocks are prepared once,
+ * so while it streams each update prepares only the block still being written.
  */
 export function preparedMarkdown(
   text: string,
