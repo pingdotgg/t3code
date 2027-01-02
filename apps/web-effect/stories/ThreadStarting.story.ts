@@ -342,6 +342,10 @@ it.effect(
         (yield* storedInTab).local?.["t3code:composer-drafts:v1"],
       );
       const entry = drafts.state.draftsByThreadKey[`${PRIMARY_ENVIRONMENT_ID}:${threadId}`];
+      // The draft's own entry goes with the move.
+      assert.deepStrictEqual(Object.keys(drafts.state.draftsByThreadKey), [
+        `${PRIMARY_ENVIRONMENT_ID}:${threadId}`,
+      ]);
       assert.deepInclude(entry, {
         activeProvider: "codex",
         runtimeMode: "approval-required",
@@ -354,7 +358,8 @@ it.effect(
     }).pipe(
       Effect.provide(
         threadApp({
-          url: "/new",
+          // A draft in a project, whose session and picks are saved under its own key.
+          url: "/new?env=local&project=proj-1",
           primary: {
             shell: {
               threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],

@@ -3216,6 +3216,7 @@ export const NewThreadViewNoDeps = Html.component({
             : [
                 CarryDraftPicks.make({
                   key: threadKey(thread),
+                  ...($.model.draftId === null ? {} : { from: draftComposerKey($.model.draftId) }),
                   model: {
                     provider: launched.provider,
                     model: launched.model,
