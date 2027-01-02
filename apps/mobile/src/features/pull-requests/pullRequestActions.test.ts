@@ -45,6 +45,11 @@ describe("mobile pull request actions", () => {
     expect(mergeUnavailableReason(detail(), false, GITHUB)).toContain("read-only");
   });
 
+  it("blocks a merge the host refuses until it is approved", () => {
+    const pr = { ...detail(), approvalBlocksMerge: true };
+    expect(mergeUnavailableReason(pr, true, GITHUB)).toContain("Approval is required");
+  });
+
   it("picks the chosen, project default, then last used merge method the repository allows", () => {
     const pr = detail();
     expect(resolveMergeMethod(pr, null, "merge", "squash")).toBe("merge");

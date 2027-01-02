@@ -127,6 +127,14 @@ describe("decodeMergeRequestDetailJson", () => {
     expect(blocked).not.toEqual(ready);
   });
 
+  it("reports when GitLab refuses the merge for want of approval", () => {
+    const blocks = (entry: Record<string, unknown>) =>
+      expectSuccess(decodeMergeRequestDetailJson(detailJson(entry))).approvalBlocksMerge;
+
+    expect(blocks({ detailed_merge_status: "not_approved" })).toBe(true);
+    expect(blocks({ detailed_merge_status: "mergeable" })).toBeUndefined();
+  });
+
   it("reads the description, file count and pipeline", () => {
     const detail = expectSuccess(
       decodeMergeRequestDetailJson(

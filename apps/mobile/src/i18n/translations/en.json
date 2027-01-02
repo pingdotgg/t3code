@@ -7430,6 +7430,7 @@
   "06d824749013e56a": "New thread in group",
   "3054a3b9fe618eeb": ["In group ", ["name"]],
   "99944d312e54b4b7": "Resolve all threads before merging.",
+  "c748437803e28806": "Approval is required before merging.",
   "75b83f2e72610e07": ["Last known host version ", ["version"]],
   "65b8ffd0eb87c542": "One per row, in order. Each is passed exactly as written, so leave out quotes.",
   "da82f21d1959a5dc": "Add custom model",

@@ -8541,6 +8541,7 @@
   "06d824749013e56a": "Nowy wątek w grupie",
   "3054a3b9fe618eeb": ["W grupie ", ["name"]],
   "99944d312e54b4b7": "Rozwiąż wszystkie dyskusje przed scaleniem.",
+  "c748437803e28806": "Przed scaleniem wymagane jest zatwierdzenie.",
   "75b83f2e72610e07": ["Ostatnia znana wersja hosta: ", ["version"]],
   "65b8ffd0eb87c542": "Po jednym w wierszu, w kolejności. Każdy jest przekazywany dokładnie tak, jak go wpisano, więc pomiń cudzysłowy.",
   "da82f21d1959a5dc": "Dodaj model niestandardowy",

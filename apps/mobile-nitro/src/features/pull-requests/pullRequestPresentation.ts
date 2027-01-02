@@ -311,6 +311,7 @@ export function mergeUnavailableReason(
   if (pr.mergeability === "conflicting")
     return resolve(msg("Resolve the branch conflicts before merging."));
   if (pr.unresolvedThreadsBlockMerge) return resolve(msg("Resolve all threads before merging."));
+  if (pr.approvalBlocksMerge) return resolve(msg("Approval is required before merging."));
   if (!allowedPullRequestMergeMethods(pr).length)
     return resolve(msg("This repository has no available merge methods."));
   return null;

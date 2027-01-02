@@ -18,6 +18,7 @@ import { orderByTime } from "@t3tools/client-runtime/time-order";
 import {
   allowedPullRequestUpdateMethods,
   canPerformPullRequestAction,
+  pullRequestPrefersAutoMerge,
   type PullRequestActionSubject,
 } from "@t3tools/client-runtime/pull-request-actions";
 
@@ -125,6 +126,8 @@ export function resolvePullRequestPrimaryControl(input: {
   readonly isDraft: boolean;
   readonly mergeability: PullRequestMergeability;
   readonly checksState: ContractPullRequestChecksState | null;
+  readonly approvalBlocksMerge: boolean | undefined;
+  readonly checks: PullRequestDetail["checks"];
   readonly autoMergeEnabled: boolean | undefined;
   readonly hasMergeMethod: boolean;
   readonly canMerge: boolean;
@@ -139,9 +142,8 @@ export function resolvePullRequestPrimaryControl(input: {
   if (!input.hasMergeMethod) return null;
   if (
     input.autoMergeEnabled === false &&
-    input.checksState !== null &&
-    input.checksState !== "passing" &&
-    input.canEnableAutoMerge
+    input.canEnableAutoMerge &&
+    pullRequestPrefersAutoMerge(input, input.checksState)
   ) {
     return "enable-auto-merge";
   }

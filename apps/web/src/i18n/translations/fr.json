@@ -12812,6 +12812,7 @@
   "850ba6fd38377f70": "Impossible d’arrêter le partage",
   "5dd2d5fdf0a8b7c2": ["Connectez-vous pour l'utiliser sur ", ["environment"], "."],
   "d22ff87215e7cd15": "Résolvez toutes les discussions avant de fusionner",
+  "4a8274e505652da2": "Une approbation est requise avant de fusionner",
   "d9923c1b9b9b32f5": "Déplacer",
   "75b83f2e72610e07": ["Dernière version connue de l’hôte : ", ["version"]],
   "5c77c39ac18de9b7": [["count", "plural", { "one": ["Tentative de modification de ", ["count"], " fichier"], "other": ["Tentative de modification de ", ["count"], " fichiers"] }]],

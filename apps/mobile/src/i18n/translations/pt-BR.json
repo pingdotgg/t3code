@@ -7880,6 +7880,7 @@
   "06d824749013e56a": "Nova thread no grupo",
   "3054a3b9fe618eeb": ["No grupo ", ["name"]],
   "99944d312e54b4b7": "Resolva todas as discussões antes de mesclar.",
+  "c748437803e28806": "É necessária uma aprovação antes de mesclar.",
   "75b83f2e72610e07": ["Última versão conhecida do host: ", ["version"]],
   "65b8ffd0eb87c542": "Um por linha, em ordem. Cada um é passado exatamente como escrito, então não use aspas.",
   "da82f21d1959a5dc": "Adicionar modelo personalizado",

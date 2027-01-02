@@ -7682,6 +7682,7 @@
   "06d824749013e56a": "Ny tråd i gruppen",
   "3054a3b9fe618eeb": ["I gruppen ", ["name"]],
   "99944d312e54b4b7": "Lös alla diskussioner innan du mergar.",
+  "c748437803e28806": "Godkännande krävs innan du mergar.",
   "75b83f2e72610e07": ["Senast kända värdversion ", ["version"]],
   "65b8ffd0eb87c542": "Ett per rad, i ordning. Varje argument skickas exakt som det står, så utelämna citattecken.",
   "da82f21d1959a5dc": "Lägg till anpassad modell",

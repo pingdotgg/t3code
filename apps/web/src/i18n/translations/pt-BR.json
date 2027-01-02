@@ -12713,6 +12713,7 @@
   "850ba6fd38377f70": "Não foi possível parar de compartilhar",
   "5dd2d5fdf0a8b7c2": ["Entre para usá-lo em ", ["environment"], "."],
   "d22ff87215e7cd15": "Resolva todas as discussões antes de mesclar",
+  "4a8274e505652da2": "É necessária uma aprovação antes de mesclar",
   "d9923c1b9b9b32f5": "Mover",
   "75b83f2e72610e07": ["Última versão conhecida do host: ", ["version"]],
   "5c77c39ac18de9b7": [["count", "plural", { "one": ["Tentou alterar ", ["count"], " arquivo"], "other": ["Tentou alterar ", ["count"], " arquivos"] }]],

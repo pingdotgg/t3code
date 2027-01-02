@@ -13611,6 +13611,7 @@
   "850ba6fd38377f70": "Nie udało się przestać udostępniać",
   "5dd2d5fdf0a8b7c2": ["Zaloguj się, aby używać go na ", ["environment"], "."],
   "d22ff87215e7cd15": "Rozwiąż wszystkie dyskusje przed scaleniem",
+  "4a8274e505652da2": "Przed scaleniem wymagane jest zatwierdzenie",
   "d9923c1b9b9b32f5": "Przenieś",
   "75b83f2e72610e07": ["Ostatnia znana wersja hosta: ", ["version"]],
   "5c77c39ac18de9b7": [["count", "plural", { "few": ["Próbowano zmienić ", ["count"], " pliki"], "many": ["Próbowano zmienić ", ["count"], " plików"], "one": ["Próbowano zmienić ", ["count"], " plik"], "other": ["Próbowano zmienić ", ["count"], " plików"] }]],
