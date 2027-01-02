@@ -2,12 +2,13 @@ import {
   forgetSavedTextDrafts,
   readSettingsTextDrafts,
   type SettingsTextDrafts,
+  withSentTexts,
   withSettingsTextDraft,
 } from "@t3tools/client-runtime/settings-text-drafts";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { useEffect, useEffectEvent, useState } from "react";
 
-export type WorktreeTextKey = "branchNamePrefix" | "branchNameInstructions";
+export type WorktreeTextKey = "branchNamePrefix" | "branchNameInstructions" | "worktreesDirectory";
 
 /** The page's text fields, saved together from the header or on leaving the page. */
 export function useWorktreeTexts(props: {
@@ -19,6 +20,18 @@ export function useWorktreeTexts(props: {
 }) {
   const { targetsKey, saved, write } = props;
   const [drafts, setDrafts] = useState<SettingsTextDrafts<WorktreeTextKey> | null>(null);
+  const [landed, setLanded] = useState<{
+    readonly drafts: SettingsTextDrafts<WorktreeTextKey> | null;
+    readonly patch: Partial<Record<WorktreeTextKey, string>>;
+  } | null>(null);
+  // The typed text stays until the server reports it back, so the field never shows the old value.
+  if (
+    landed !== null &&
+    Object.entries(landed.patch).every(([key, text]) => saved[key as WorktreeTextKey] === text)
+  ) {
+    setLanded(null);
+    setDrafts((current) => forgetSavedTextDrafts(current, landed.drafts, landed.patch));
+  }
   const { typed, patch } = readSettingsTextDrafts(drafts, targetsKey, saved);
   const changed = Object.keys(patch).length > 0;
   return {
@@ -26,9 +39,11 @@ export function useWorktreeTexts(props: {
     /** For a reset: text typed before it must not be saved after it. */
     discard: () => setDrafts(null),
     save: () => {
-      if (!changed) return;
+      if (!changed || drafts === null) return;
+      const sent = withSentTexts(drafts, patch);
+      setDrafts(sent);
       void write(patch).then((done) => {
-        if (done) setDrafts((current) => forgetSavedTextDrafts(current, drafts, patch));
+        if (done) setLanded({ drafts: sent, patch });
       });
     },
     field: (key: WorktreeTextKey) => ({

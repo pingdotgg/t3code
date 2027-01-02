@@ -17,6 +17,7 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, mSource, msg } from "gt-i18n";
 
+import { environmentWriteFailure } from "../environmentMatrix.ts";
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import {
   type AtomCommand,
@@ -161,9 +162,17 @@ function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | un
   if (saved === undefined) return [];
   // A patch can be worded as a request, such as an edit, so compare what it should result in.
   const expected = applyServerSettingsPatch(write.previous, write.patch);
-  return Object.entries(write.patch).flatMap(([key]) => {
-    // Some patch keys are requests, such as a revoke, that no saved setting mirrors.
-    if (!SERVER_KEYS.has(key)) return [];
+  return Object.entries(write.patch).flatMap(([key, value]) => {
+    if (!SERVER_KEYS.has(key)) {
+      // A request such as a revoke is never stored under its own key, so compare what it changes.
+      const before = applyServerSettingsPatch(write.previous, {});
+      const wanted = applyServerSettingsPatch(write.previous, { [key]: value });
+      return (Object.keys(wanted) as Array<keyof ServerSettings>).some((field) =>
+        writeWasDropped(wanted[field], before[field], saved[field]),
+      )
+        ? [key]
+        : [];
+    }
     if (key === "backgroundActivity" && write.patch.backgroundActivity !== undefined) {
       // Servers normalize this object, so compare effective values rather than the raw patch.
       const before = resolveServerBackgroundActivitySettings(write.previous);
@@ -211,7 +220,8 @@ export function createScopedSettingsWriter(options: {
   >;
   /** The settings pages show, by identity: a pending value ends when this object changes. */
   readonly readSettings: (environmentId: EnvironmentId) => ServerSettings | null;
-  readonly hasScope: (environmentId: EnvironmentId, scope: AuthEnvironmentScope) => boolean;
+  /** Whether the host answered without this scope. Until it answers, the command waits for it. */
+  readonly deniesScope: (environmentId: EnvironmentId, scope: AuthEnvironmentScope) => boolean;
   /** Whether a host is as new as this app. Omit it where the app's versions don't match the host's. */
   readonly isServerCurrent?: (serverVersion: string) => boolean;
 }) {
@@ -242,15 +252,16 @@ export function createScopedSettingsWriter(options: {
           : write,
       ),
     );
-    const missing = requiredScopesForServerSettingsPatch(patch).find(
-      (scope) => !options.hasScope(environmentId, scope),
+    const missing = requiredScopesForServerSettingsPatch(patch).find((scope) =>
+      options.deniesScope(environmentId, scope),
     );
     return missing === undefined
       ? runAtomCommand(
           registry,
           options.updateSettings,
           { environmentId, input: { patch } },
-          { reportFailure: false },
+          // A failure's cause can hold a secret that was typed, so it's shown and not logged.
+          { reportFailure: false, reportDefect: false },
         )
       : Promise.resolve(
           AsyncResult.failure(
@@ -285,11 +296,18 @@ export function createScopedSettingsWriter(options: {
     const continues =
       copy !== null && response !== undefined && (response.copy === copy || echoed !== null);
     const settings = continues ? response.settings : copy;
-    const replanned =
-      settings === null ? null : plan(withSettings(environments, environmentId, settings));
-    const write =
-      replanned?.serverWrites.find((next) => next.environmentId === environmentId) ?? planned;
-    const result = await persist(save, write, m);
+    let write = planned;
+    let result: SentWrite["result"];
+    try {
+      const replanned =
+        settings === null ? null : plan(withSettings(environments, environmentId, settings));
+      write =
+        replanned?.serverWrites.find((next) => next.environmentId === environmentId) ?? planned;
+      result = await persist(save, write, m);
+    } catch (error) {
+      // A change can refuse the newer settings; the value it showed must not stay on the page.
+      result = AsyncResult.failure(Cause.fail(error));
+    }
     const savedCopy = readSettings(environmentId);
     if (result._tag === "Success" && savedCopy !== null) {
       // A changed copy may be a newer remote push or the delayed echo of our previous save.
@@ -380,7 +398,8 @@ export type EnvironmentSettingsChange =
 /**
  * One environment's save as a command result, in line with every other save, for a row or form that
  * words its own errors; `previous` is what it planned from. A setting the server ignored is a
- * failure here too, although the command itself succeeded.
+ * failure here too, although the command itself succeeded. With no connection the command still
+ * runs: its error says nothing was sent, which a star waits on to send it again.
  */
 export async function saveEnvironmentSettingsWith(
   save: ScopedSettingsWriter,
@@ -400,6 +419,7 @@ export async function saveEnvironmentSettingsWith(
         current,
         (_environmentId, latest) => (typeof change === "function" ? change(latest) : change),
         m,
+        () => true,
       ),
     m,
   );
@@ -414,6 +434,47 @@ export async function saveEnvironmentSettingsWith(
   return failed?.result._tag === "Failure"
     ? AsyncResult.failure(failed.result.cause)
     : AsyncResult.failure(Cause.fail(new Error(failed?.message ?? unavailableReason ?? "")));
+}
+
+/** Shows one alert after another: a second one would replace the one still on screen. */
+export function createSaveAlerts(show: (title: string, message: string) => Promise<unknown>) {
+  let shown: Promise<unknown> = Promise.resolve();
+  return ({ title, message }: { readonly title: string; readonly message: string }) => {
+    const present = () => show(title, message);
+    shown = shown.then(present, present);
+  };
+}
+
+/** What a phone's alert or form says about a save, or null once every environment has it. */
+export function settingsWriteFailure(
+  {
+    unavailableReason,
+    savedEnvironments,
+    failedEnvironments,
+  }: Awaited<ReturnType<ScopedSettingsWriter>>,
+  /** Names the environment when only one was written, for a page that shows several. */
+  named: boolean,
+  m: M,
+): { readonly title: string; readonly message: string } | null {
+  if (unavailableReason !== null) {
+    return { title: m(msg("The settings could not be saved.")), message: unavailableReason };
+  }
+  const failure = environmentWriteFailure(
+    {
+      saved: savedEnvironments,
+      failed: failedEnvironments.map((environment) => ({
+        environment,
+        reason: (resolve) =>
+          isAtomCommandInterrupted(environment.result)
+            ? resolve(msg("The connection dropped before this finished."))
+            : environment.message,
+      })),
+    },
+    m,
+  );
+  return failure !== null && named && savedEnvironments.length + failedEnvironments.length === 1
+    ? { ...failure, message: `${failedEnvironments[0]!.label}: ${failure.message}` }
+    : failure;
 }
 
 /** What to tell the user about a save, or null once every environment has it. */

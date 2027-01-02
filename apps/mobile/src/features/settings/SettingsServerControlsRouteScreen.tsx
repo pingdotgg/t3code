@@ -1,24 +1,28 @@
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import {
+  CUSTOM_WRITING_PLACEHOLDER,
+  REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER,
+  uniformWritingStyle,
+} from "@t3tools/client-runtime/source-control-writing";
+import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   codexMcpToolApprovalKey,
-  PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type AgentFeedbackMode,
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
   type ProjectScopedServerSettingKey,
 } from "@t3tools/contracts/settings";
-import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { serverEnvironment } from "../../state/server";
 import { useState } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -26,29 +30,41 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RUNTIME_MODE_CHOICES } from "../threads/thread-settings-options";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
-import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import { IssueTrackerSection } from "./components/IssueTrackerSection";
-import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
+import { IssueTrackerList } from "./components/IssueTrackerList";
+import { ProjectAccountSection } from "./components/SourceControlAccounts";
+import { VersionControlSection } from "./components/VersionControlSection";
+import { SettingSwitch } from "./components/SettingSwitch";
+import { SourceControlProviderList } from "./components/SourceControlProviderList";
+import {
+  SourceControlWritingSections,
+  type WritingInstructions,
+} from "./components/SourceControlWritingSections";
+import { InstructionsSheet } from "./InstructionsSheet";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
-import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import { ModelSettingRow } from "./ModelSetting";
 import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts";
-import { useSettingsWriter, useWithPendingSettings } from "./useSettingsWriter";
+import {
+  BRANCH_NAMING_CHOICES,
+  BranchNamesSection,
+  WorktreeCleanupSection,
+  WorktreeLocationRow,
+} from "./WorktreeSettings";
+import type { SettingsTarget } from "./settings-environment-filter";
+import { TextSettingRow, TextSettingSheet } from "./TextSetting";
+import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
+import { useEnvironmentSettingSave, useSettingsWriter } from "./useSettingsWriter";
 import {
   planEnvironmentPatches,
-  planScopedSettingsClear,
-  planScopedSettingsPatch,
-  resolveScopedSettingsTargets,
-  scopedSettingsAreMixed,
-  settingAvailability,
-  settingsFilterScope,
-  uniformMobileSetting,
   type ScopedSettingsTarget,
+  uniformMobileSetting,
 } from "@t3tools/client-runtime/state/scoped-server-settings";
+import { MERGE_METHODS } from "../pull-requests/pullRequestActions";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
@@ -67,20 +83,30 @@ const PAGE_TITLES: Record<SettingsPage, string | Msg> = {
   maintenance: msg("Maintenance"),
 };
 
-const canWriteNow = (environmentId: EnvironmentId) =>
-  readEnvironmentScope(environmentId, AuthSettingsWriteScope);
-
 const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettingKey[]> = {
   threads: [
+    "defaultModelSelection",
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
+    "sidebarAutoSettleKeepPullRequests",
+    "textGenerationModelSelection",
+    "threadTitleInstructions",
   ],
-  "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
+  "source-control": [
+    "sourceControlWritingStyle",
+    "sourceControlWriterModelSelection",
+    "reviewGuideModelSelection",
+    "reviewGuideInstructions",
+    "pullRequestMergeMethod",
+    "removeAgentCreditsOnMerge",
+    "defaultAutoPull",
+  ],
   worktrees: [
+    "worktreeCleanup",
     "newWorktreesStartFromOrigin",
     "worktreeSubmodules",
     "branchNamingMode",
@@ -156,6 +182,9 @@ const STREAMING_CHOICES: ReadonlyArray<{
   },
 ];
 
+/** Null reuses the method last picked on the device. */
+const DEFAULT_MERGE_METHODS = [null, "merge", "squash", "rebase"] as const;
+
 export function SettingsThreadsRouteScreen() {
   return <ServerSettingsDetail page="threads" />;
 }
@@ -178,29 +207,33 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
-    useSettingsEnvironmentFilter();
-  const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
-  const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
-  const projectSelected = selectedProjectKey !== null;
-  const scope = settingsFilterScope(
+  const settingsPage = useScopedSettingsTargets();
+  const {
     selectedTargets,
-    projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
-  );
-  const targets = resolveScopedSettingsTargets(scope, useWithPendingSettings(selectedTargets));
+    scopeConfigPending,
+    projectGroups,
+    selectedProject,
+    projectSelected,
+    targets,
+    writableEnvironments,
+    availability,
+    write,
+  } = settingsPage;
   const targetsKey = targets
     .map((target) => `${target.environmentId}:${target.projectId}`)
     .join(",");
-  const availability = (change: Parameters<typeof settingAvailability>[1]) =>
-    settingAvailability(targets, change, (id) => writableEnvironments.has(id), m);
   const hasConnectedSelection = targets.length > 0;
-  const reference = targets[0] ?? null;
   const uniform = <K extends keyof ServerSettings>(key: K) =>
     uniformMobileSetting(availability([key]).targets, key);
-  // `uniform` folds a real null into "mixed"; nullable keys need the distinction.
-  const isMixed = (key: keyof ServerSettings) =>
-    scopedSettingsAreMixed(availability([key]).targets, [key]);
+  const disabledFor = (key: string) => availability([key]).disabled;
   const saveSettings = useSettingsWriter();
+  const [textSetting, setTextSetting] = useState<TextSettingKey | null>(null);
+  const mergeMethod = availability(["pullRequestMergeMethod"]);
+  const mergeMethodValue = mergeMethod.targets[0]?.settings.pullRequestMergeMethod ?? null;
+  const mergeMethodMixed = scopedSettingsAreMixed(mergeMethod.targets, ["pullRequestMergeMethod"]);
+  const [instructions, setInstructions] = useState<WritingInstructions | null>(null);
+  const mergeMethodLabel = (method: ServerSettings["pullRequestMergeMethod"]) =>
+    method === null ? gt`Last selected` : m(MERGE_METHODS[method].title);
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
     props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
@@ -214,37 +247,91 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       ),
     );
   };
-  const projectKeys = PAGE_PROJECT_KEYS[props.page];
-  const write = (patch: ServerSettingsPatch) =>
-    saveSettings(selectedTargets, (current) =>
-      planScopedSettingsPatch(scope, current, patch, { canWrite: canWriteNow }, m),
+
+  // Older environments always use the T3 home folder.
+  const offersLocation =
+    props.page === "worktrees" &&
+    !projectSelected &&
+    targets.length > 0 &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.worktreesDirectory === true,
+    );
+  const offersFastCheckout =
+    props.page === "worktrees" &&
+    !projectSelected &&
+    targets.length > 0 &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.fastWorktreeCheckout === true,
     );
   const texts = useWorktreeTexts({
     targetsKey,
     saved: {
+      worktreesDirectory: uniform("worktreesDirectory"),
       branchNamePrefix: uniform("branchNamePrefix"),
       branchNameInstructions: uniform("branchNameInstructions"),
     },
     write,
   });
+
+  const projectKeys = PAGE_PROJECT_KEYS[props.page];
   const clearProjectOverrides = () => {
     texts.discard();
-    void saveSettings(selectedTargets, (current) =>
-      planScopedSettingsClear(scope, current, projectKeys, { canWrite: canWriteNow }, m),
+    void settingsPage.clear(projectKeys);
+  };
+  /** A row's text, or the one line that says which environments it leaves out. */
+  const subtitleOf = (key: string, subtitle: string) => {
+    const { note } = availability([key]);
+    return note === undefined ? { subtitle } : { subtitle: note, oneLine: true };
+  };
+
+  /** One setting with a few choices: its value, and a menu that explains each of them. */
+  const choiceRow = <K extends keyof ServerSettings>(
+    key: K,
+    icon: AppSymbolName | undefined,
+    label: string,
+    choices: ReadonlyArray<{
+      readonly mode: ServerSettings[K];
+      readonly label: string | Msg;
+      readonly description: string | Msg;
+    }>,
+  ) => {
+    const { targets: shown, disabled, note } = availability([key]);
+    const selected = scopedSettingsAreMixed(shown, [key])
+      ? undefined
+      : choices.find((choice) => choice.mode === shown[0]?.settings[key]);
+    const offered = choices.filter((choice) => choice.mode !== null || !projectSelected);
+    return (
+      <SettingsSelectRow
+        icon={icon}
+        label={label}
+        value={
+          selected ? m(selected.label) : gt({ context: "values differ across targets" })`Mixed`
+        }
+        actions={offered.map((choice) => {
+          const change = availability({ [key]: choice.mode } as ServerSettingsPatch);
+          return {
+            id: String(choice.mode),
+            title: m(choice.label),
+            // The row already says what holds for every choice.
+            subtitle:
+              change.note === undefined || change.note === note
+                ? m(choice.description)
+                : change.note,
+            state: choice === selected ? "on" : "off",
+            attributes: { disabled: change.disabled },
+          };
+        })}
+        disabled={disabled}
+        description={note}
+        onSelect={(id) => {
+          const choice = offered.find(({ mode }) => String(mode) === id);
+          if (choice) void write({ [key]: choice.mode } as ServerSettingsPatch);
+        }}
+      />
     );
   };
-  const lockNote = (key: string) => availability([key]).note;
-  // A locked row keeps its explanation and says who manages it, or where it stays as it is.
-  const managedSubtitle = (key: string, subtitle: string) => {
-    const reason = lockNote(key);
-    return reason === undefined ? subtitle : gt`${{ subtitle }} ${{ reason }}`;
-  };
-  const disabledFor = (key: string) =>
-    availability([key]).disabled ||
-    (projectSelected &&
-      !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(
-        key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
-      ));
 
   return (
     <SettingsScreen
@@ -265,12 +352,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       <SaveTextsOnLeave key={targetsKey} save={texts.save} />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {!hasConnectedSelection || reference === null ? (
+        {!hasConnectedSelection ? (
           <Text className="px-2 text-base text-foreground-muted">
             {scopeConfigPending
               ? gt`Loading…`
@@ -294,110 +383,93 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             {props.page === "threads" ? (
               <>
                 <SettingsSection
-                  title={gt`Default workspace`}
-                  footer={lockNote("defaultThreadEnvMode")}
-                  trailing={
-                    isMixed("defaultThreadEnvMode") ? (
-                      <MixedValuesLabel projectSelected={projectSelected} />
-                    ) : null
+                  separated
+                  title={gt`New threads`}
+                  footer={
+                    projectSelected
+                      ? undefined
+                      : gt`The fallback is used when the model's provider is out of usage.`
                   }
                 >
-                  {WORKSPACE_CHOICES.filter(
-                    (choice) => choice.mode !== null || !projectSelected,
-                  ).map((choice, index) => (
-                    <SettingsChoiceRow
-                      key={choice.mode ?? "inherit"}
-                      label={m(choice.label)}
-                      description={m(choice.description)}
-                      selected={
-                        !isMixed("defaultThreadEnvMode") &&
-                        uniform("defaultThreadEnvMode") === choice.mode
-                      }
-                      separated={index > 0}
-                      disabled={disabledFor("defaultThreadEnvMode")}
-                      onPress={() => write({ defaultThreadEnvMode: choice.mode })}
+                  <ModelSettingRow
+                    icon="brain"
+                    setting="defaultModelSelection"
+                    label={gt`Model`}
+                    page={settingsPage}
+                  />
+                  {projectSelected ? null : (
+                    <ModelSettingRow
+                      icon="arrow.triangle.2.circlepath"
+                      setting="fallbackModelSelection"
+                      label={gt`Fallback model`}
+                      page={settingsPage}
                     />
-                  ))}
+                  )}
+                  {choiceRow("defaultThreadEnvMode", "folder", gt`Workspace`, WORKSPACE_CHOICES)}
+                  {choiceRow(
+                    "defaultRuntimeMode",
+                    "exclamationmark.shield",
+                    gt`Permissions`,
+                    RUNTIME_MODE_CHOICES,
+                  )}
                 </SettingsSection>
                 <SettingsSection
-                  title={gt`Default permissions`}
-                  footer={lockNote("defaultRuntimeMode")}
-                  trailing={
-                    uniform("defaultRuntimeMode") === null ? (
-                      <MixedValuesLabel projectSelected={projectSelected} />
-                    ) : null
+                  separated
+                  title={gt`Agents`}
+                  footer={
+                    projectSelected
+                      ? undefined
+                      : gt`Each suggested prompt costs an extra request on your plan.`
                   }
                 >
-                  {RUNTIME_MODE_CHOICES.map((choice, index) => {
-                    const { disabled, note } = availability({ defaultRuntimeMode: choice.mode });
-                    return (
-                      <SettingsChoiceRow
-                        key={choice.mode}
-                        label={m(choice.label)}
-                        // The section's footer already says what holds for every mode.
-                        description={
-                          note === undefined || note === lockNote("defaultRuntimeMode")
-                            ? m(choice.description)
-                            : note
-                        }
-                        selected={uniform("defaultRuntimeMode") === choice.mode}
-                        separated={index > 0}
-                        disabled={disabled}
-                        onPress={() => write({ defaultRuntimeMode: choice.mode })}
-                      />
-                    );
-                  })}
-                </SettingsSection>
-                <SettingsSection
-                  title={gt`Response streaming`}
-                  footer={lockNote("responseStreamingMode")}
-                  trailing={
-                    uniform("responseStreamingMode") === null ? (
-                      <MixedValuesLabel projectSelected={projectSelected} />
-                    ) : null
-                  }
-                >
-                  {STREAMING_CHOICES.map((choice, index) => (
-                    <SettingsChoiceRow
-                      key={choice.mode}
-                      label={m(choice.label)}
-                      description={m(choice.description)}
-                      selected={uniform("responseStreamingMode") === choice.mode}
-                      separated={index > 0}
-                      disabled={disabledFor("responseStreamingMode")}
-                      onPress={() => write({ responseStreamingMode: choice.mode })}
-                    />
-                  ))}
-                </SettingsSection>
-                {projectSelected ? null : (
-                  <SettingsSection>
-                    <SettingsSwitchRow
+                  {choiceRow(
+                    "responseStreamingMode",
+                    "text.alignleft",
+                    gt({ context: "when an agent's answer appears" })`Streaming`,
+                    STREAMING_CHOICES,
+                  )}
+                  {projectSelected ? null : (
+                    <SettingSwitch
                       icon="text.bubble"
                       label={gt`Suggest next prompt`}
-                      subtitle={managedSubtitle(
-                        "promptSuggestionsEnabled",
-                        gt`Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.`,
-                      )}
-                      value={uniform("promptSuggestionsEnabled")}
-                      disabled={disabledFor("promptSuggestionsEnabled")}
-                      onValueChange={(value) => write({ promptSuggestionsEnabled: value })}
+                      description={gt`After each turn`}
+                      page={settingsPage}
+                      setting="promptSuggestionsEnabled"
+                    />
+                  )}
+                  <SettingSwitch
+                    icon="globe"
+                    label={gt`Agent browser access`}
+                    description={gt`Let agents use the browser`}
+                    page={settingsPage}
+                    setting="enableAgentBrowserAccess"
+                  />
+                </SettingsSection>
+                <AutoSettleSettingsRows page={settingsPage} />
+                <SettingsSection separated title={gt`Text generation`}>
+                  <ModelSettingRow
+                    icon="brain"
+                    setting="textGenerationModelSelection"
+                    label={gt`Model`}
+                    page={settingsPage}
+                  />
+                  <TextSettingRow
+                    icon="textformat"
+                    setting="threadTitleInstructions"
+                    page={settingsPage}
+                    onPress={() => setTextSetting("threadTitleInstructions")}
+                  />
+                </SettingsSection>
+                {projectSelected ? null : (
+                  <SettingsSection title={gt`New projects`}>
+                    <TextSettingRow
+                      icon="folder"
+                      setting="addProjectBaseDirectory"
+                      page={settingsPage}
+                      onPress={() => setTextSetting("addProjectBaseDirectory")}
                     />
                   </SettingsSection>
                 )}
-                <SettingsSection title={gt`Preview browser`}>
-                  <SettingsSwitchRow
-                    icon="globe"
-                    label={gt`Agent browser access`}
-                    subtitle={managedSubtitle(
-                      "enableAgentBrowserAccess",
-                      gt`Allow agents to use the in-app preview browser.`,
-                    )}
-                    value={uniform("enableAgentBrowserAccess")}
-                    disabled={disabledFor("enableAgentBrowserAccess")}
-                    onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
-                  />
-                </SettingsSection>
-                <AutoSettleSettingsRows write={write} />
                 {rememberedApprovals.length > 0 ? (
                   <SettingsSection>
                     <Pressable
@@ -489,106 +561,136 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             {props.page === "source-control" ? (
               <>
                 {projectSelected ? null : (
-                  <SourceControlProvidersSection
-                    environments={selectedTargets}
-                    canWrite={(environmentId) => writableEnvironments.has(environmentId)}
-                  />
+                  <SourceControlProviderList environments={selectedTargets} />
                 )}
-                {projectSelected ? null : <IssueTrackerSection environments={selectedTargets} />}
-                <SettingsSection title={gt`Pull requests`}>
-                  <SettingsSwitchRow
+                {projectSelected ? null : <IssueTrackerList environments={selectedTargets} />}
+                {projectSelected ? <ProjectAccountSection page={settingsPage} /> : null}
+                <SourceControlWritingSections
+                  disabledFor={disabledFor}
+                  page={settingsPage}
+                  onEditInstructions={setInstructions}
+                />
+                <SettingsSection
+                  separated
+                  title={gt`Merging`}
+                  footer={gt`Human co-authors stay. Merge queues and stack merges keep the credits.`}
+                >
+                  <SettingsSelectRow
                     icon={PullRequestGlyph.merged}
-                    label={gt`Remove agent credits when merging`}
-                    subtitle={managedSubtitle(
-                      "removeAgentCreditsOnMerge",
-                      gt`Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.`,
-                    )}
-                    value={uniform("removeAgentCreditsOnMerge")}
-                    disabled={disabledFor("removeAgentCreditsOnMerge")}
-                    onValueChange={(value) => write({ removeAgentCreditsOnMerge: value })}
+                    label={gt({ context: "how a pull request is merged" })`Method`}
+                    value={
+                      mergeMethodMixed
+                        ? gt({ context: "values differ across targets" })`Mixed`
+                        : mergeMethodLabel(mergeMethodValue)
+                    }
+                    description={mergeMethod.note}
+                    actions={
+                      mergeMethod.disabled
+                        ? []
+                        : DEFAULT_MERGE_METHODS.map((method) => ({
+                            id: method ?? "last",
+                            title: mergeMethodLabel(method),
+                            state:
+                              !mergeMethodMixed && mergeMethodValue === method
+                                ? ("on" as const)
+                                : undefined,
+                          }))
+                    }
+                    onSelect={(id) => {
+                      const method = DEFAULT_MERGE_METHODS.find(
+                        (entry) => (entry ?? "last") === id,
+                      );
+                      if (method !== undefined)
+                        void settingsPage.write({ pullRequestMergeMethod: method });
+                    }}
+                  />
+                  <SettingSwitch
+                    page={settingsPage}
+                    setting="removeAgentCreditsOnMerge"
+                    icon="person.fill.xmark"
+                    label={gt`Remove agent credits`}
+                    description={gt`When merging pull requests`}
                   />
                 </SettingsSection>
                 <SettingsSection title={gt`Default branch`}>
-                  <SettingsSwitchRow
+                  <SettingSwitch
+                    page={settingsPage}
+                    setting="defaultAutoPull"
                     icon="arrow.down.circle"
                     label={gt`Automatically pull`}
-                    subtitle={managedSubtitle(
-                      "defaultAutoPull",
-                      gt`Keep the default branch current when there are no local changes.`,
-                    )}
-                    value={uniform("defaultAutoPull")}
-                    disabled={disabledFor("defaultAutoPull")}
-                    onValueChange={(value) => write({ defaultAutoPull: value })}
+                    description={gt`Only without local changes`}
                   />
                 </SettingsSection>
-                <SettingsSection title={gt`Clones`}>
-                  <SettingsSwitchRow
-                    icon="folder"
-                    label={gt`Clone into host folders`}
-                    subtitle={gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`}
-                    value={uniform("ghqCloneLayout")}
-                    disabled={disabledFor("ghqCloneLayout")}
-                    onValueChange={(value) => write({ ghqCloneLayout: value })}
-                  />
-                </SettingsSection>
+                {projectSelected ? null : (
+                  <SettingsSection title={gt`Clones`}>
+                    <SettingSwitch
+                      page={settingsPage}
+                      setting="ghqCloneLayout"
+                      icon="folder"
+                      label={gt`Clone into host folders`}
+                      description={gt`Like ${{ path: "github.com/owner/repo" }}`}
+                    />
+                  </SettingsSection>
+                )}
+                {projectSelected ? null : <VersionControlSection environments={selectedTargets} />}
               </>
             ) : null}
 
             {props.page === "worktrees" ? (
               <>
-                <SettingsSection title={gt`New worktrees`}>
-                  <SettingsSwitchRow
+                <SettingsSection
+                  title={gt`New worktrees`}
+                  footer={gt`Uses your local branch if the remote one is missing.`}
+                >
+                  <SettingSwitch
                     icon="arrow.triangle.branch"
                     label={gt`Start from remote`}
-                    subtitle={managedSubtitle(
-                      "newWorktreesStartFromOrigin",
-                      gt`Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.`,
-                    )}
-                    value={uniform("newWorktreesStartFromOrigin")}
-                    disabled={disabledFor("newWorktreesStartFromOrigin")}
-                    onValueChange={(value) => write({ newWorktreesStartFromOrigin: value })}
+                    description={gt`Use the latest remote commit`}
+                    page={settingsPage}
+                    setting="newWorktreesStartFromOrigin"
                   />
                 </SettingsSection>
+                {offersFastCheckout ? (
+                  <SettingsSection
+                    footer={gt`Speed up new worktrees by caching on macOS or preparing them while you type.`}
+                  >
+                    <SettingSwitch
+                      icon="bolt.circle"
+                      label={gt`Fast worktree checkout`}
+                      page={settingsPage}
+                      setting="fastWorktreeCheckout"
+                    />
+                  </SettingsSection>
+                ) : null}
                 <SettingsSection
-                  title={gt`Worktree submodules`}
-                  footer={lockNote("worktreeSubmodules")}
-                  trailing={
-                    isMixed("worktreeSubmodules") ? (
-                      <MixedValuesLabel projectSelected={projectSelected} />
-                    ) : null
+                  separated
+                  footer={
+                    offersLocation
+                      ? gt`A new location does not move existing worktrees.`
+                      : undefined
                   }
                 >
-                  {SUBMODULE_CHOICES.filter(
-                    (choice) => choice.mode !== null || !projectSelected,
-                  ).map((choice, index) => (
-                    <SettingsChoiceRow
-                      key={choice.mode ?? "inherit"}
-                      label={m(choice.label)}
-                      description={m(choice.description)}
-                      selected={
-                        !isMixed("worktreeSubmodules") &&
-                        uniform("worktreeSubmodules") === choice.mode
-                      }
-                      separated={index > 0}
-                      disabled={disabledFor("worktreeSubmodules")}
-                      onPress={() => write({ worktreeSubmodules: choice.mode })}
+                  {choiceRow("worktreeSubmodules", undefined, gt`Submodules`, SUBMODULE_CHOICES)}
+                  {offersLocation ? (
+                    <WorktreeLocationRow
+                      field={texts.field("worktreesDirectory")}
+                      page={settingsPage}
                     />
-                  ))}
+                  ) : null}
                 </SettingsSection>
-                <BranchNamingSettings
-                  footer={
-                    availability(["branchNamingMode", "branchNamePrefix", "branchNameInstructions"])
-                      .note
-                  }
+                <BranchNamesSection
                   mode={uniform("branchNamingMode")}
                   texts={texts}
-                  disabled={{
-                    mode: disabledFor("branchNamingMode"),
-                    prefix: disabledFor("branchNamePrefix"),
-                    instructions: disabledFor("branchNameInstructions"),
-                  }}
-                  onChange={write}
-                />
+                  page={settingsPage}
+                >
+                  {choiceRow(
+                    "branchNamingMode",
+                    undefined,
+                    gt({ context: "how branch names are made" })`Naming`,
+                    BRANCH_NAMING_CHOICES,
+                  )}
+                </BranchNamesSection>
+                <WorktreeCleanupSection page={settingsPage} />
               </>
             ) : null}
 
@@ -607,7 +709,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     {selectedTargets.map((target) => (
                       <SettingsRow
                         key={target.environmentId}
-                        icon="server.rack"
+                        icon={
+                          ENVIRONMENT_MACHINE_SYMBOLS[
+                            resolveEnvironmentMachineKind(target.serverConfig)
+                          ]
+                        }
                         label={target.label}
                         value={gt`Server and provider updates`}
                         onPress={() =>
@@ -623,11 +729,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SettingsSwitchRow
                     icon="arrow.clockwise"
                     label={gt`Check provider updates`}
-                    subtitle={managedSubtitle(
+                    {...subtitleOf(
                       "enableProviderUpdateChecks",
-                      projectSelected
-                        ? gt`Environment-wide setting. Select All projects to change it.`
-                        : gt`Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.`,
+                      gt`Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.`,
                     )}
                     value={uniform("enableProviderUpdateChecks")}
                     disabled={disabledFor("enableProviderUpdateChecks")}
@@ -637,7 +741,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     <SettingsSwitchRow
                       icon="arrow.uturn.forward"
                       label={gt`Continue after restart`}
-                      subtitle={managedSubtitle(
+                      {...subtitleOf(
                         "continueThreadsAfterServerUpdate",
                         gt`Resume interrupted threads after an update or restart.`,
                       )}
@@ -650,11 +754,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     <SettingsSwitchRow
                       icon="bolt.circle"
                       label={gt`Keep awake while agents work`}
-                      subtitle={managedSubtitle(
+                      {...subtitleOf(
                         "keepAwakeWhileAgentsWork",
-                        projectSelected
-                          ? gt`Environment-wide setting. Select All projects to change it.`
-                          : gt`Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.`,
+                        gt`Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.`,
                       )}
                       value={uniform("keepAwakeWhileAgentsWork")}
                       disabled={disabledFor("keepAwakeWhileAgentsWork")}
@@ -670,6 +772,44 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
           </>
         )}
       </ScrollView>
+      {textSetting === null ? null : (
+        <TextSettingSheet
+          setting={textSetting}
+          page={settingsPage}
+          onClose={() => setTextSetting(null)}
+        />
+      )}
+      {instructions === null ? null : (
+        <InstructionsSheet
+          key={instructions}
+          title={
+            instructions === "reviewGuideInstructions"
+              ? gt`Guide instructions`
+              : gt`Writing instructions`
+          }
+          saved={
+            instructions === "reviewGuideInstructions"
+              ? uniformMobileSetting(
+                  availability([instructions]).targets,
+                  "reviewGuideInstructions",
+                )
+              : uniformWritingStyle(availability([instructions]).targets).customInstructions
+          }
+          placeholder={m(
+            instructions === "reviewGuideInstructions"
+              ? REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER
+              : CUSTOM_WRITING_PLACEHOLDER,
+          )}
+          onSave={(text) =>
+            settingsPage.write(
+              instructions === "reviewGuideInstructions"
+                ? { reviewGuideInstructions: text }
+                : { sourceControlWritingStyle: { mode: "custom", customInstructions: text } },
+            )
+          }
+          onClose={() => setInstructions(null)}
+        />
+      )}
     </SettingsScreen>
   );
 }
@@ -705,10 +845,7 @@ function AgentFeedbackSection({
   const supported = targets.filter(
     (environment) => environment.serverConfig.environment.capabilities.agentFeedback === true,
   );
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "agentFeedback update",
-    reportFailure: true,
-  });
+  const saveSetting = useEnvironmentSettingSave();
   if (supported.length === 0) return null;
   return (
     <View className="gap-3">
@@ -737,10 +874,7 @@ function AgentFeedbackSection({
                 separated={index > 0}
                 disabled={managed || !writable.has(environment.environmentId)}
                 onPress={() =>
-                  void updateSettings({
-                    environmentId: environment.environmentId,
-                    input: { patch: { agentFeedback: { mode: choice.mode } } },
-                  })
+                  void saveSetting(environment, { agentFeedback: { mode: choice.mode } })
                 }
               />
             ))}
@@ -755,22 +889,6 @@ function AgentFeedbackSection({
         </T>
       </Text>
     </View>
-  );
-}
-
-function MixedValuesLabel(props: { readonly projectSelected: boolean }) {
-  const gt = useGT();
-  return (
-    <Text
-      accessibilityLabel={
-        props.projectSelected
-          ? gt`Selected project checkouts use different values`
-          : gt`Selected environments use different values`
-      }
-      className="px-2 text-sm text-foreground-muted android:px-4"
-    >
-      <T>Mixed</T>
-    </Text>
   );
 }
 

@@ -457,6 +457,14 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     return nil
   }
 
+  /// A group narrows the list once its first choice, its "all", is off and another one is on.
+  /// Settings also checks every environment while "all" is on.
+  private var isFilterCustomized: Bool {
+    Dictionary(grouping: filters, by: \.group).values.contains { group in
+      group.first?.on == false && group.contains { $0.on }
+    }
+  }
+
   private static func isStandaloneAction(_ id: String) -> Bool {
     id == "inspector-close" || id == "maximize" || id == "host-pressure" || id == "devices"
       || id == "browser" || id.hasPrefix("__sep__:")
@@ -490,6 +498,22 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
       controller.presentingViewController != nil
       || controller.navigationController?.presentingViewController != nil
     let isRootOfColumn = controller.navigationController?.viewControllers.first === controller
+    // A link can open a tab on one of its pages, and the tab's root is then pushed over that page
+    // before the page is removed. Search given to the bottom toolbar meanwhile never returns to
+    // the top bar, so a tab root waits for the transition before it takes its search.
+    var searchPlaceholder = self.searchPlaceholder
+    if railCompose, !isRootOfColumn, searchPlaceholder != nil, searchController == nil,
+      let coordinator = controller.transitionCoordinator
+    {
+      searchPlaceholder = nil
+      coordinator.animate(alongsideTransition: nil) { _ in
+        // After the navigator has settled its stack.
+        DispatchQueue.main.async { [weak self] in
+          self?.dirty = true
+          self?.applyIfNeeded()
+        }
+      }
+    }
     let isWorkspaceTabRoot =
       isRootOfColumn && columnInfo?.column != .secondary && !inInspector && !isPresentedModal
     let posture = ComposeTab.currentPosture()
@@ -527,6 +551,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
         ]))
       filterButton = button
     }
+    filterButton?.image = UIImage(
+      systemName: isFilterCustomized
+        ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *), let filterButton {
       filterButton.axisBehavior = columnInfo?.column == .primary ? .horizontalOnly : .automatic
@@ -627,6 +654,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     }
 
     applyTitle(item)
+    if item.titleMenuProvider != nil, let bar = controller.navigationController?.navigationBar {
+      TitleMenuTapArea.install(in: bar)
+    }
     applyBackground(item)
     applyMinimization(item, controller: controller)
 
@@ -1008,7 +1038,10 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
       UIMenu(
         title: group, options: .displayInline,
         children: filters.filter { $0.group == group }.map { filter in
-          UIAction(title: filter.title, state: filter.on ? .on : .off) { [weak self] _ in
+          UIAction(
+            title: filter.title, image: filter.systemImage.flatMap { UIImage(systemName: $0) },
+            state: filter.on ? .on : .off
+          ) { [weak self] _ in
             self?.onFilterSelected?.callAndForget(filter.id)
           }
         })

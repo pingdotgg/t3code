@@ -58,7 +58,7 @@ import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
-import { requestThreadMessageJump } from "../threads/threadMessageJump";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
@@ -110,6 +110,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   toggleBoringSidebar: "folder",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
+  wrapped: "star",
   archive: "archivebox",
   files: "doc.text",
   agents: "person.2",
@@ -137,6 +138,7 @@ function PaletteRow(props: {
   const mutedForegroundClassName = props.selected
     ? "text-thread-selected-foreground-muted"
     : "text-foreground-muted";
+  const gt = useGT();
   const m = useMessages();
   const detail = props.searchMatch ? (
     <ThreadSearchMatchExcerpt
@@ -227,6 +229,11 @@ function PaletteRow(props: {
         </View>
         {detail ? <View className="ps-10">{detail}</View> : null}
       </View>
+      {props.item.offline ? (
+        <Text className={cn("text-sm", mutedForegroundClassName)}>
+          {gt({ context: "connection status" })`Offline`}
+        </Text>
+      ) : null}
       {props.index < 9 ? (
         <NativeText
           numberOfLines={1}
@@ -343,6 +350,13 @@ export function CommandPalette(props: {
         run: () => runCommand("newTask"),
       },
       {
+        key: "arrangeThreads",
+        kind: "action",
+        title: gt`Arrange threads`,
+        searchTerms: ["reorder", "organize", "pin", "group", "sort"],
+        run: () => runCommand("arrangeThreads"),
+      },
+      {
         key: "addProject",
         kind: "action",
         title: gt`Add project`,
@@ -401,6 +415,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsTools"),
       },
       {
+        key: "wrapped",
+        kind: "action",
+        title: gt`Open Wrapped 2026`,
+        searchTerms: ["wrapped", "year", "recap", "review", "stats", "share"],
+        run: () => navigation.navigate("Wrapped"),
+      },
+      {
         key: "usage",
         kind: "action",
         title: gt({ context: "command, opens usage settings" })`Usage`,
@@ -454,6 +475,7 @@ export function CommandPalette(props: {
       actions.unshift({
         key: "newThread",
         kind: "action",
+        offline: activeProject.offline,
         title: gt`New thread in ${{ project: activeProject.title }}`,
         searchTerms: ["new task", "chat", "create"],
         run: () => {
@@ -536,6 +558,7 @@ export function CommandPalette(props: {
           key: `project:${scopedProjectKey(project.environmentId, project.id)}`,
           kind: "project",
           project,
+          offline: project.offline,
           title: project.title,
           detail: gt`New thread · ${{ environment: savedConnectionsById[project.environmentId]?.environmentLabel ?? project.environmentId }}`,
           searchTerms: [...(pathTerm ? [pathTerm] : []), "new thread", "project"],
@@ -831,6 +854,7 @@ export function CommandPalette(props: {
                   contentMatchByKey,
                   query: search.query,
                 }}
+                onTouchStart={search.holdOrder}
                 keyboardShouldPersistTaps="handled"
                 keyExtractor={(item) => item.key}
                 estimatedItemSize={ROW_MIN_HEIGHT}

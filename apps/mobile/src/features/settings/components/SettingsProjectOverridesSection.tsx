@@ -13,7 +13,8 @@ export function SettingsProjectOverridesSection(props: {
   const gt = useGT();
   return (
     <SettingsSection title={gt`Project`}>
-      <View className="min-h-16 flex-row items-center gap-3 px-4 py-3">
+      {/* The padding leaves room for the button, so the page doesn't move when it appears. */}
+      <View className="min-h-16 flex-row items-center gap-3 px-4 py-1">
         <Text className="min-w-0 flex-1 text-base text-foreground" numberOfLines={2}>
           {props.projectLabel}
         </Text>

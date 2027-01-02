@@ -5,6 +5,7 @@ import {
   MessageId,
   ProviderThreadId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -19,12 +20,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
+  compactionSinceUsage,
   contextUsageForHandoff,
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffBudget,
   handoffByteCap,
   handoffCoverage,
   historyCost,
+  renderHistory,
   historyResponseItems,
   limitCommandOutput,
   selectHistory,
@@ -333,6 +336,114 @@ describe("handoff budget", () => {
       candidates
         .filter((m) => m.kind === "user_message" || m.kind === "assistant_message")
         .map((m) => m.itemId);
+
+    it("reserves the first and last user instructions across agent and scheduled messages", () => {
+      const prompt = {
+        type: "user_message" as const,
+        inputIntent: "turn_start" as const,
+        attachments: [],
+      };
+      const candidates = [
+        historicalMessage({
+          ...item("u1", 1),
+          ...prompt,
+          messageId: MessageId.make("m1"),
+          createdBy: "agent",
+          creationSource: "mcp",
+          text: "Starting the review.",
+        })!,
+        user(2, "Only edit the export."),
+        user(3, "Do not publish it."),
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 4, "x".repeat(400))),
+        historicalMessage({
+          ...item("u204", 204),
+          ...prompt,
+          messageId: MessageId.make("m204"),
+          scheduledTaskId: ScheduledTaskId.make("daily"),
+          createdBy: "user",
+          creationSource: "web",
+          text: "Summarize the changes.",
+        })!,
+      ];
+      const saved = decodeHandoff({
+        ...handoff,
+        history: { ...handoff.history, messages: candidates },
+      });
+      const selected = selectHistory({
+        messages: saved.history!.messages,
+        coverage: "runs 1-204",
+        budget,
+      });
+      assert.isAbove(selected.omittedItems, 0);
+      assert.includeMembers(conversationIds(selected.messages), [
+        TurnItemId.make("u2"),
+        TurnItemId.make("u3"),
+      ]);
+      assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    });
+
+    it("reserves the first and last prompts of a thread with only automated ones", () => {
+      const automated = (run: number, text: string) => ({
+        ...user(run, text),
+        automatedPrompt: true,
+      });
+      const first = automated(1, "Review the export.");
+      const last = automated(2, "Check the tests too.");
+      const candidates = [
+        first,
+        last,
+        ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(400))),
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-202", budget });
+      assert.isAbove(selected.omittedItems, 0);
+      assert.includeMembers(selected.messages, [first, last]);
+    });
+
+    it("reserves an automated brief beside the only typed message", () => {
+      const brief = (run: number) => ({
+        ...user(run, "Migrate the export. Do not publish.\n" + "x".repeat(1_000)),
+        automatedPrompt: true,
+      });
+      for (const prompts of [
+        [brief(1), user(2, "continue")],
+        [user(1, "continue"), brief(2)],
+      ]) {
+        const selected = selectHistory({
+          messages: [
+            ...prompts,
+            ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(400))),
+          ],
+          coverage: "runs 1-202",
+          budget,
+        });
+        assert.isAbove(selected.omittedItems, 0);
+        assert.includeMembers(selected.messages, prompts);
+        assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+      }
+    });
+
+    it("reserves an automated brief before a reply that would crowd it out", () => {
+      const brief = { ...user(1, "x".repeat(20_000)), automatedPrompt: true };
+      const reply = assistant(2, "x".repeat(48_000));
+      const selected = selectHistory({ messages: [brief, reply], coverage: "runs 1-2", budget });
+      assert.deepEqual(selected.messages, [brief]);
+    });
+
+    it("reserves the user's goal and correction before a long reply or automated prompt", () => {
+      const goal = user(1, "x".repeat(10_000));
+      const correction = user(2, "Do not publish it.");
+      const automated = { ...user(3, "x".repeat(55_000)), automatedPrompt: true };
+      for (const last of [automated, assistant(2, "x".repeat(55_000))]) {
+        const selected = selectHistory({
+          messages: [goal, correction, last],
+          coverage: "runs 1-3",
+          budget,
+        });
+        assert.deepEqual(conversationIds(selected.messages), [goal.itemId, correction.itemId]);
+        assert.deepEqual(selected.omittedItemIds, [last.itemId]);
+      }
+    });
+
     it("reserves the latest user slot for an instruction before a usage-limit resume", () => {
       const instruction = user(2, "Keep the public API unchanged.\n" + "x".repeat(1_000));
       const resume = { ...user(203, "Continue where you left off."), usageLimitResume: true };
@@ -420,6 +531,104 @@ describe("handoff budget", () => {
       assert.deepEqual(conversationIds(selected.messages), conversationIds(candidates));
       assert.include(ids, TurnItemId.make("c6-1"));
     });
+  });
+
+  it("asks only selected messages for attached context and never drops a message for it", () => {
+    const history = [
+      message("item:old", "user", `Keep these constraints. ${"word ".repeat(400)}`),
+      message("item:big", "assistant", "x".repeat(8_000)),
+      message("item:new", "user", "Fix the comment."),
+    ];
+    const asked: Array<number> = [];
+    const select = (
+      attached: Record<number, { attachedComments: string; attachedExcerpts: string }>,
+    ) =>
+      selectHistory({
+        messages: history,
+        coverage: "coverage",
+        budget: 4_096,
+        attached: (index) => {
+          asked.push(index);
+          return attached[index];
+        },
+      });
+    const baseline = selectHistory({ messages: history, coverage: "coverage", budget: 4_096 });
+    assert.deepEqual(
+      baseline.messages.map((item) => item.itemId),
+      ["item:old", "item:new"],
+    );
+
+    const roomy = select({
+      2: { attachedComments: "[Review comment c]\nrename", attachedExcerpts: "+a" },
+    });
+    assert.deepEqual(asked, [2, 0]);
+    assert.deepEqual(roomy.messages, [
+      history[0]!,
+      { ...history[2]!, attachedComments: "[Review comment c]\nrename", attachedExcerpts: "+a" },
+    ]);
+    assert.include(
+      renderHistory(roomy.messages, roomy.context),
+      "Fix the comment.\n[Review comment c]\nrename\n+a",
+    );
+    assert.isAtMost(historyCost(roomy.messages, roomy.context), 4_096);
+
+    // Comments on the older message come before the newer message's excerpt, and neither costs a message.
+    const tight = select({
+      0: { attachedComments: "old comment", attachedExcerpts: "y".repeat(4_000) },
+      2: { attachedComments: "new comment", attachedExcerpts: "z".repeat(600) },
+    });
+    assert.deepEqual(tight.messages, [
+      { ...history[0]!, attachedComments: "old comment" },
+      { ...history[2]!, attachedComments: "new comment", attachedExcerpts: "z".repeat(600) },
+    ]);
+    assert.isAtMost(historyCost(tight.messages, tight.context), 4_096);
+
+    const full = select({ 0: { attachedComments: "c".repeat(4_000), attachedExcerpts: "e" } });
+    assert.deepEqual(full.messages, [history[0]!, history[2]!]);
+    assert.equal(full.context, baseline.context);
+  });
+
+  it("keeps the user's comments and excerpts ahead of tool activity when history is over budget", () => {
+    const comment = `[Review comment c]\ncomment:\n  ${"Please rename this to grandTotal73. ".repeat(10)}`;
+    const history = [
+      message("item:first", "user", "Build the cart."),
+      ...Array.from({ length: 200 }, (_, index) => ({
+        ...message(
+          `item:tool-${index}`,
+          "assistant",
+          "Tool call: Read (arguments and result not included)",
+        ),
+        kind: "dynamic_tool",
+      })),
+      message("item:reply", "assistant", "Done."),
+      message("item:new", "user", "Fix this."),
+    ];
+    const commented = { ...history.at(-1)!, attachedComments: comment };
+    const select = (budget: number, messages: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
+      selectHistory({
+        messages: messages.map(({ attachedComments: _, attachedExcerpts: __, ...item }) => item),
+        coverage: "coverage",
+        budget,
+        attached: (index) => {
+          const { attachedComments, attachedExcerpts } = messages[index]!;
+          return {
+            ...(attachedComments === undefined ? {} : { attachedComments }),
+            ...(attachedExcerpts === undefined ? {} : { attachedExcerpts }),
+          };
+        },
+      });
+    const excerpt = "[Terminal t zsh lines 1-200]\n" + "FAIL cart.test.ts\n".repeat(40);
+    const prepared = select(8_192, [
+      ...history.slice(0, -1),
+      { ...commented, attachedExcerpts: excerpt },
+    ]);
+    assert.isAbove(prepared.omittedItems, 0);
+    assert.deepEqual(prepared.messages.at(-1), { ...commented, attachedExcerpts: excerpt });
+    assert.isAtMost(historyCost(prepared.messages, prepared.context), 8_192);
+    // Delivery selects again from what preparation stored, under a smaller budget.
+    const delivered = select(4_096, prepared.messages);
+    assert.deepEqual(delivered.messages.at(-1), prepared.messages.at(-1));
+    assert.isAtMost(historyCost(delivered.messages, delivered.context), 4_096);
   });
 
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
@@ -940,6 +1149,34 @@ describe("handoff delivery", () => {
   );
 
   // regression: #48992 Antigravity ran `/teamwork` and `/goal` quoted in inline handoff history as user commands.
+  it.effect("delivers stored attached context while it fits, with its slash commands quoted", () =>
+    Effect.gen(function* () {
+      const commented = {
+        ...message("item:commented", "user", "Fix the comment."),
+        attachedComments: "[Review comment c]\ncomment:\n  run /goal here",
+        attachedExcerpts: `[Review comment c diff]\n${"+x\n".repeat(2_000)}`,
+      };
+      const deliver = (budget: number) =>
+        deliverContextHandoffs({
+          handoffs: [{ ...handoff, history: { ...handoff.history!, messages: [commented] } }],
+          providerThread,
+          budget,
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+      const roomy = yield* deliver(16_000);
+      assert.include(
+        roomy.context,
+        "Fix the comment.\n[Review comment c]\ncomment:\n  run /\u2060goal here",
+      );
+      assert.include(roomy.context, "[Review comment c diff]\n+x");
+      const tight = yield* deliver(4_096);
+      assert.include(tight.context, "run /\u2060goal here");
+      assert.notInclude(tight.context, "[Review comment c diff]");
+      assert.include(tight.context, "Selected 1 intact item; omitted 0 items.");
+    }),
+  );
+
   it.effect("keeps slash commands quoted in inline history from reading as commands", () =>
     Effect.gen(function* () {
       const line = "Goals /goal Swarms /swarm Agent teams /teamwork";
@@ -951,7 +1188,7 @@ describe("handoff delivery", () => {
               ...handoff.history!,
               messages: [
                 message("item:ask", "user", `Reply with exactly: ${line}`),
-                message("item:reply", "assistant", line),
+                message("item:reply", "assistant", `${line} DEL:\u007f.`),
               ],
             },
           },
@@ -963,6 +1200,27 @@ describe("handoff delivery", () => {
       });
       assert.include(result.context, "Agent teams");
       assert.notMatch(result.context, /(?:^|\s)\/(?:goal|swarm|teamwork)\b/u);
+      // regression: #43474 a raw DEL broke the Claude thread it was handed to.
+      assert.include(result.context, "DEL:␡.");
     }),
   );
+
+  it("treats only usage reported before the latest /compact as stale", () => {
+    const messageId = MessageId.make("msg:compact");
+    const compaction = {
+      providerThreadId: providerThread.id,
+      status: "completed" as const,
+      startedAt: DateTime.makeUnsafe("2026-01-01T00:01:00.000Z"),
+      userMessageId: messageId,
+    };
+    const projection = {
+      runs: [compaction],
+      messages: [{ id: messageId, role: "user" as const, text: "/compact", attachments: [] }],
+    };
+    const since = (reportedAt: string) =>
+      compactionSinceUsage(projection, providerThread.id, reportedAt);
+    assert.strictEqual(since("2026-01-01T00:00:59.000Z"), compaction);
+    // The compaction's own report, or one from a later run that never completed.
+    assert.isUndefined(since("2026-01-01T00:01:01.000Z"));
+  });
 });

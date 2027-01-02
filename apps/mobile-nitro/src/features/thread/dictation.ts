@@ -1,11 +1,16 @@
 import {
+  retriesKeptDictation,
   voiceInputBlocksSubmission,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
+import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
+import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "../../state/voice.ts";
 import {
@@ -23,6 +28,8 @@ export type Dictation = {
   readonly rawAudio: boolean;
   readonly levels: ReadonlyArray<number>;
   readonly start: () => void;
+  /** `start` sends the kept recording again instead of recording a new one. */
+  readonly canRetry: boolean;
   readonly stop: () => void;
   readonly cancel: () => void;
   /** A send tapped while dictating waits for the transcript. */
@@ -41,6 +48,8 @@ export type Dictation = {
  */
 export function useDictation(draft: VoiceInputTarget & { readonly disabled: boolean }): Dictation {
   const global = useGlobalVoiceInput();
+  const { disconnectedDestination } = global;
+  const m = useMessages();
   const isFocused = useIsFocused();
   const draftRef = useRef(draft);
   useLayoutEffect(() => {
@@ -55,7 +64,10 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
 
   const isOwner = global.ownerKey === draft.ownerKey;
   const state = isOwner ? global.state : IDLE_STATE;
-  const isAvailable = global.isBusy ? isOwner : global.isAvailable || !!draft.recordingHandler;
+  const recordsRawAudio = !!draft.recordingHandler && !retriesKeptDictation(global, draft.ownerKey);
+  const isAvailable = global.isBusy
+    ? isOwner
+    : global.isAvailable || disconnectedDestination !== null || recordsRawAudio;
   const micVisible = global.isAvailable && isFocused && !draft.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useEffect(() => {
@@ -78,8 +90,22 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
         voiceInputBlocksSubmission(snapshot.state)
       )
         return;
+      // A kept recording is retried; choosing another place, as the alert suggests, would discard it.
+      const retries = retriesKeptDictation(snapshot, captured.ownerKey);
+      if (!captured.recordingHandler && disconnectedDestination !== null && !retries) {
+        // Never another machine or this device: the person chose where their audio goes.
+        void showAlert(
+          m(msg`${{ environment: disconnectedDestination }} is not connected.`),
+          m(msg("Reconnect it, or choose another place to transcribe in Voice settings.")),
+          [{ title: m(msg("Cancel")), style: "cancel" }, { title: m(msg("Voice settings")) }],
+        ).then((choice) => {
+          if (choice === 1) openAppLink({ kind: "settings", screen: { name: "Voice" } });
+        });
+        return;
+      }
       void globalVoiceSession.start(captured);
     },
+    canRetry: state.hasRetainedRetry === true && isAvailable && !draft.disabled,
     stop: () => globalVoiceSession.stop(),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),
     sendQueued: pendingSend !== null,

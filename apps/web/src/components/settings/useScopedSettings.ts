@@ -1,3 +1,4 @@
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -9,7 +10,6 @@ import {
   planProjectOverridesClear,
   planScopedSettingsClear,
   planScopedSettingsPatch,
-  scopedSettingsAreMixed,
   scopedSettingsSource,
   type ProjectOverrideEntry,
   type ScopedSettingsPatch,

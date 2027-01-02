@@ -10,14 +10,14 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { resolveVersionMismatch } from "../versionSkew";
 import { readEnvironment } from "./environments";
 import { serverEnvironment } from "./server";
-import { readEnvironmentScope } from "./session";
+import { readEnvironmentScopeDenied } from "./session";
 
-/** Every write of a project's settings goes through here: a project's entry is replaced whole. */
+/** Every settings write goes through this one queue, so none is built from older settings. */
 export const saveScopedSettings = createScopedSettingsWriter({
   registry: appAtomRegistry,
   updateSettings: serverEnvironment.updateSettings,
   readSettings: (environmentId) => readEnvironment(environmentId)?.serverConfig?.settings ?? null,
-  hasScope: readEnvironmentScope,
+  deniesScope: readEnvironmentScopeDenied,
   isServerCurrent: (serverVersion) => resolveVersionMismatch(serverVersion) === null,
 });
 

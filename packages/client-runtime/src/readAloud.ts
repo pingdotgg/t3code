@@ -10,17 +10,20 @@ import {
 } from "@t3tools/contracts/readAloud";
 import type * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
+import { setBackgroundUse } from "./connection/backgroundUse.ts";
 import type { PreparedConnection } from "./connection/model.ts";
 import {
   getSpeechSynthesisModels,
   getSpeechSynthesisTimings,
   prepareSpeechSynthesis,
   startSpeechSynthesis,
+  stopSpeechSynthesis,
 } from "./voice-input/index.ts";
 import {
   READ_ALOUD_LEVEL_INTERVAL_MS,
   readAloudBlockFrom,
   readAloudPosition,
+  readAloudSentenceEnds,
   readAloudSentenceStart,
   readAloudSpeech,
   smoothReadAloudLevel,
@@ -83,6 +86,8 @@ export type SpeechPlayback = {
   finished: Promise<void>;
   /** Reports each word as it is spoken, and null when none is; returns the unsubscribe. */
   words?: (listener: (word: SpokenWord | null) => void) => () => void;
+  /** The offset reading on would start from, for speech that can be placed without its words. */
+  position?: () => number;
   /** Moves to the word at offset `at` of the text it speaks; false while its time is unknown. */
   seek?: (at: number) => boolean;
   /** Plays at `speed` from now on, for players that can change rate mid-speech. */
@@ -90,6 +95,82 @@ export type SpeechPlayback = {
   /** Reports how loud what plays is, from 0 to 1, while it plays; returns the unsubscribe. */
   levels?: (listener: (level: number) => void) => () => void;
 };
+
+// Voices that have reported a word, so their later speech is spoken in one piece.
+const wordReportingVoices = new Set<string>();
+
+/**
+ * Speech by a platform engine that queues what it is given. Engines need not report the words they
+ * speak, so until `voice` has reported one its text is queued by sentence: the sentences finished
+ * then tell where it is. `speakPiece` queues one piece and reports back on it.
+ */
+export function createSystemSpeech(input: {
+  readonly text: string;
+  /** Identifies the voice among those of this device. */
+  readonly voice: string;
+  readonly speakPiece: (
+    text: string,
+    events: {
+      readonly onWord: (charIndex: number) => void;
+      readonly onDone: () => void;
+      readonly onError: (error: Error) => void;
+    },
+  ) => void;
+}) {
+  const { text, voice } = input;
+  const finished = Promise.withResolvers<void>();
+  const listeners = new Set<(word: SpokenWord | null) => void>();
+  let offset = 0;
+  let generation = 0;
+  return {
+    /** Speaks from the current position to the end. */
+    speak: () => {
+      const current = ++generation;
+      let queuedTo = offset;
+      const ends = wordReportingVoices.has(voice)
+        ? [text.length]
+        : readAloudSentenceEnds(text).filter((end) => end > offset);
+      const queue = (end: number) => {
+        const start = queuedTo;
+        queuedTo = end;
+        input.speakPiece(text.slice(start, end), {
+          onWord: (charIndex) => {
+            if (current !== generation) return;
+            wordReportingVoices.add(voice);
+            offset = start + charIndex;
+            const word = spokenWordAt(text, offset);
+            for (const listener of listeners) listener(word);
+            if (queuedTo < text.length) queue(text.length);
+          },
+          onDone: () => {
+            if (current !== generation) return;
+            offset = end;
+            if (end === text.length) finished.resolve();
+            else if (queuedTo === end) for (const next of ends.slice(1)) queue(next);
+          },
+          onError: (error) => {
+            if (current === generation) finished.reject(error);
+          },
+        });
+      };
+      queue(ends[0] ?? text.length);
+    },
+    /** Ignores what the engine still reports, for the caller to silence it. */
+    interrupt: () => {
+      generation++;
+    },
+    finish: () => finished.resolve(),
+    fail: (error: Error) => finished.reject(error),
+    finished: finished.promise,
+    position: () => spokenWordAt(text, offset).start,
+    words: (listener: (word: SpokenWord | null) => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
 
 /** What a read-aloud message is reading now, for clients to highlight. */
 export type ReadAloudHighlight = ReadAloudPosition & { readonly id: string };
@@ -341,7 +422,12 @@ export function createEnvironmentReadAloud(options: {
         }),
         signal,
       );
+      // Ends a stopped reading at once: tunnels report its closed requests late. Environments
+      // without this answer 404 and end it once its requests close.
+      const cancel = () => void options.run(stopSpeechSynthesis(prepared, token)).catch(() => {});
+      if (signal.aborted) cancel();
       signal.throwIfAborted();
+      signal.addEventListener("abort", cancel, { once: true });
       // Audio a provider already sped up plays at 1×; later speed changes are relative to it.
       const synthesizedSpeed = speechSpeedAppliedByProvider(catalog, model) ? settings.speed : 1;
       return {
@@ -388,6 +474,8 @@ export interface ReadAloudHost {
 export type ReadAloudState = {
   readonly id: string | null;
   readonly status: "idle" | "loading" | "playing" | "paused" | "error";
+  /** A reply can still be waiting for its words while another one plays. */
+  readonly preparingId?: string | undefined;
   readonly error?: string;
 };
 
@@ -396,10 +484,13 @@ export type ReadAloudState = {
  * speech still being made for it.
  */
 export function readAloudButtonAction(state: ReadAloudState, id: string) {
-  if (state.id !== id) return "read" as const;
-  if (state.status === "loading") return "cancel" as const;
-  if (state.status === "playing") return "stop" as const;
-  return state.status === "paused" ? ("resume" as const) : ("read" as const);
+  // A seek or speed change may be preparing the active reply again. Keep its playback controls.
+  if (state.id === id) {
+    if (state.status === "loading") return "cancel" as const;
+    if (state.status === "playing") return "stop" as const;
+    if (state.status === "paused") return "resume" as const;
+  }
+  return state.preparingId === id ? ("cancel" as const) : ("read" as const);
 }
 
 export function createReadAloudController(
@@ -454,9 +545,26 @@ export function createReadAloudController(
       });
   };
   const listeners = new Set<() => void>();
-  const publish = (next: ReadAloudState) => {
-    state = next;
+  let preparing: { id: string } | null = null;
+  const notify = () => {
     for (const listener of listeners) listener();
+  };
+  const publishPreparation = () => {
+    if (state.preparingId === preparing?.id) return;
+    state = { ...state, preparingId: preparing?.id };
+    notify();
+  };
+  const publish = (next: ReadAloudState) => {
+    state = { ...next, preparingId: preparing?.id };
+    // An environment makes the next part of a long reply only while it is connected.
+    const speaker =
+      (next.status === "loading" || next.status === "playing") &&
+      reading !== null &&
+      reading.settings.provider !== "system"
+        ? reading.settings.environmentId
+        : null;
+    setBackgroundUse("read-aloud", speaker === null ? [] : [speaker]);
+    notify();
   };
   // Separate from `state` so a new word re-renders only the message being read.
   let highlight: ReadAloudHighlight | null = null;
@@ -494,8 +602,6 @@ export function createReadAloudController(
     readonly words: ReadAloudWords;
     readonly speech: ReadAloudSpeech;
   } | null = null;
-  // Counts starts and user stops, so a start still waiting for its words knows it was superseded.
-  let requests = 0;
   const release = () => {
     reading = null;
     stopFollowing();
@@ -509,10 +615,13 @@ export function createReadAloudController(
     playback = null;
     publish({ id: null, status: "idle" });
   };
-  const stop = () => {
-    requests++;
-    release();
+  const stopMatching = (matches: (id: string) => boolean) => {
+    const cancel = preparing && matches(preparing.id);
+    if (cancel) preparing = null;
+    if (state.id !== null && matches(state.id)) release();
+    else if (cancel) publishPreparation();
   };
+  const stop = () => stopMatching(() => true);
   /**
    * Reads `markdown` aloud from the top, or from the first block that ends after markdown offset
    * `from`, such as the paragraph a user picks.
@@ -528,18 +637,25 @@ export function createReadAloudController(
     resumeAt?: number,
     host: ReadAloudHost = {},
   ) => {
-    const request = ++requests;
+    const request = { id };
+    preparing = request;
     if (settings.provider !== "off" && settings.provider !== "system") platform.primeAudio?.();
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
     const pendingMath = prepareMath(markdown);
     const pendingEmoji = prepareReadAloudEmoji(markdown);
+    if (pendingMath instanceof Promise || pendingEmoji) {
+      // Cancelling this retry must not report the previous failure again.
+      if (state.id === id && state.status === "error") state = { id: null, status: "idle" };
+      publishPreparation();
+    }
     const words: ReadAloudWords = {
       math: pendingMath instanceof Promise ? await pendingMath.catch(() => undefined) : pendingMath,
       emoji: pendingEmoji && (await pendingEmoji.catch(() => undefined)),
       windowsDrivePaths: host.windowsDrivePaths,
       appOrigins: host.appOrigins,
     };
-    if (request !== requests) return;
+    if (preparing !== request) return;
+    preparing = null;
     const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
     const offset =
       from === undefined
@@ -548,7 +664,7 @@ export function createReadAloudController(
           ? spokenWordStart(speech, from, resumeAt)
           : readAloudBlockFrom(speech, from)?.spokenStart;
     // Nothing is read after `from`, such as in a skipped closing code block: keep reading.
-    if (offset === undefined) return;
+    if (offset === undefined) return publishPreparation();
     // Read after the wait, so a pause or resume made meanwhile is kept.
     const startPaused = resumeAt !== undefined && paused;
     release();
@@ -674,6 +790,7 @@ export function createReadAloudController(
       };
     },
     stop,
+    stopMatching,
     pause() {
       if (disposing || !active || (state.status !== "playing" && state.status !== "loading"))
         return;
@@ -719,7 +836,7 @@ export function createReadAloudController(
     /** What message `id`'s read-aloud button does; see `readAloudButtonAction`. */
     async toggle(id: string, markdown: string, settings: ReadAloudSettings, host?: ReadAloudHost) {
       const action = readAloudButtonAction(state, id);
-      if (action === "stop" || action === "cancel") stop();
+      if (action === "stop" || action === "cancel") stopMatching((current) => current === id);
       else if (action === "resume") await controller.resume();
       else await start(id, markdown, settings, undefined, false, undefined, host);
     },
@@ -756,6 +873,7 @@ export function createReadAloudController(
         playback.setSpeed(speed);
         return Promise.resolve();
       }
+      if (playback?.position) spokenAt = chunkStart + playback.position();
       const from = current.speech.sources.slice(spokenAt).find((source) => source >= 0);
       return from === undefined
         ? null

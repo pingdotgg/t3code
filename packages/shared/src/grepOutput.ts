@@ -14,13 +14,19 @@ const NOTE_MAX_CHARS = 500;
 // The word must end the summary's first clause, so files such as `Found 2 files.txt` stay matches.
 const SUMMARY_LINE =
   /^(?:Found \d+ (?:match(?:es)?|files?)|No (?:files|matches) found)(?=$|[\s:(]|[.!]+$)/i;
+const QUOTED_SUMMARY =
+  /^(?:Found \d+ (?:files with )?match(?:es)?|No matches found) for pattern ".*"(?: |[.:]$)/i;
 const NOTE_LINE = /^\(.*\)$/;
 const FILE_HEADING = /^File: (.+)$/;
 // OpenCode and Gemini put a space after the colon; ripgrep's `--heading` lines start right after it.
 const NUMBERED_LINE = /^\s*(?:(?:Line |L)(\d+): ?|(\d+):)(.*)$/;
 const CONTEXT_LINE = /^\s*\d+-/;
-const PATH_LINE_TEXT = /^(\S.*?):(\d+):(.*)$/;
-const PATH_POSITIVE_LINE_TEXT = /^(\S.*?):(0*[1-9]\d*):(.*)$/;
+// A file name may start with spaces, which ripgrep prints as they are.
+const PATH_LINE_TEXT = /^(\s*\S.*?):(\d+):(.*)$/;
+const PATH_POSITIVE_LINE_TEXT = /^(\s*\S.*?):(0*[1-9]\d*):(.*)$/;
+// `.` stops at these, so such a line never matches; without this check the regex retries from
+// every `:N:` first, which is quadratic in the line's length.
+const STRAY_LINE_BREAK = /[\r\u2028\u2029]/;
 const COLON_HEADING = /^(\S.*):$/;
 const OPENCODE_NUMBERED_LINE = /^\s+Line \d+:/;
 const RIPGREP_NUMBERED_LINE = /^\d+:/;
@@ -31,7 +37,7 @@ function inlineMatch(line: string, searchedFile: string | undefined) {
     const named = /^(\d+):(.*)$/.exec(line.slice(searchedFile.length + 1));
     if (named) return { fileName: searchedFile, line: Number(named[1]), text: named[2] ?? "" };
   }
-  const inline = PATH_LINE_TEXT.exec(line);
+  const inline = STRAY_LINE_BREAK.test(line) ? null : PATH_LINE_TEXT.exec(line);
   if (!inline) return undefined;
   const match = Number(inline[2]) === 0 ? (PATH_POSITIVE_LINE_TEXT.exec(line) ?? inline) : inline;
   return { fileName: match[1] ?? "", line: Number(match[2]), text: match[3] ?? "" };
@@ -74,7 +80,7 @@ export function parseGrepOutput(
       if (ripgrepFormat === "heading") file = undefined;
       continue;
     }
-    if (trimmed === "--" || trimmed === "---" || SUMMARY_LINE.test(trimmed)) continue;
+    if (trimmed === "--" || trimmed === "---") continue;
     const heading = FILE_HEADING.exec(trimmed);
     // A searched file named `File: …` is ripgrep's `-H` name, not a Gemini heading.
     const namesSearchedFile =
@@ -88,6 +94,8 @@ export function parseGrepOutput(
     }
     const nextLine = lines[index + 1] ?? "";
     const inline = inlineMatch(line, options?.searchedFile === true ? root : undefined);
+    // A path may start like a summary, but a summary's quoted pattern or path can hold `:N:` too.
+    if (SUMMARY_LINE.test(trimmed) && (!inline || QUOTED_SUMMARY.test(trimmed))) continue;
     // Check for path-N-text context before a numeric filename can be read as a line number.
     if (
       inline &&
