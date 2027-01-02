@@ -642,6 +642,12 @@ describe("Regressions: Provider turn startup", () => {
   // Codex keeps a rejected input in its native thread, so every later turn on it fails too.
   it.effect.each([
     {
+      name: "[#57196] raw image count limit",
+      code: "other",
+      message:
+        '{"error":{"message":"Exceeded maximum number of images (50) allowed in the request.","type":"invalid_request_error","param":"input","code":null}}',
+    },
+    {
       name: "encrypted history",
       code: "invalid_encrypted_content",
       message: "Encrypted content could not be verified",
