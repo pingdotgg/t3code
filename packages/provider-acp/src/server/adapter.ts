@@ -5257,7 +5257,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               data: { content: appendToolContentText(previous?.data.content, text) },
             };
           }
-          const merged = mergeToolCallState(previous, toolCall);
+          const next = mergeToolCallState(previous, toolCall);
+          const merged = flavor.normalizeToolCall?.(next) ?? next;
           projectedStatus ??= owner === undefined ? undefined : stoppedToolStatus(owner, merged);
           if (merged.status !== "failed") subagent.interruptedToolIds.delete(key);
           if (projectedStatus === "interrupted") subagent.interruptedToolIds.add(key);
@@ -6235,7 +6236,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* projectSubagentTool(
                 subagent,
                 notification.sessionId,
-                toolCall,
+                event.toolCall,
                 undefined,
                 owner,
               );
@@ -6488,11 +6489,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
             for (const event of parseSessionUpdateEvent(notification).events) {
               if (event._tag === "ToolCallUpdated") {
-                const tool = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
                 yield* projectSubagentTool(
                   subagent,
                   notification.sessionId,
-                  tool,
+                  event.toolCall,
                   undefined,
                   owner.owner,
                 );
