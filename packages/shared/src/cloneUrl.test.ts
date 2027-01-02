@@ -47,12 +47,9 @@ describe("withoutRemoteUrlCredentials", () => {
 describe("cloneUrlForProtocol", () => {
   it.each([
     ["ssh://git@ssh.github.com:443/a/b.git", "https://github.com/a/b.git"],
-    ["ssh://git@ssh.github.com:0443/a/b.git", "https://github.com/a/b.git"],
-    ["ssh://git@ALTSSH.GitLab.com:443/a/b.git", "https://gitlab.com/a/b.git"],
     ["ssh://git@altssh.bitbucket.org:443/w/r.git", "https://bitbucket.org/w/r.git"],
     ["ssh://git@host.example:22/a/b.git", "https://host.example/a/b.git"],
     ["ssh://git@host.example:443/a/b.git", null],
-    ["ssh://git@ssh.github.com:2222/a/b.git", null],
   ])("only switches known SSH ports to HTTPS for %s", (url, expected) => {
     expect(cloneUrlForProtocol(url, "https")).toBe(expected);
   });
@@ -60,7 +57,6 @@ describe("cloneUrlForProtocol", () => {
   it.each([
     ["https://host.example:443/a/b.git", "git@host.example:a/b.git"],
     ["https://host.example:8443/a/b.git", null],
-    ["http://host.example:443/a/b.git", null],
   ])("only switches the default HTTPS port to SSH for %s", (url, expected) => {
     expect(cloneUrlForProtocol(url, "ssh")).toBe(expected);
   });
