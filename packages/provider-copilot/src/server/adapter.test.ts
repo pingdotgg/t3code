@@ -658,6 +658,82 @@ describe("CopilotAdapter", () => {
         ),
     );
 
+    it.effect("preserves leading and trailing whitespace in tool file paths", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const spacedPath = " trailing.ts ";
+          const spacedPlan = `${CWD}/session-state/abc/plan.md `;
+          const spacedImage = `${CWD}/ img.png `;
+          const { harness, thread } = yield* open({
+            onSend: (session, message) => {
+              session.readPrompt(message);
+              session.emit("tool.execution_start", {
+                toolCallId: "edit-arg",
+                toolName: "edit",
+                arguments: { path: spacedPath, old_str: "a", new_str: "b" },
+              });
+              session.emit("tool.execution_complete", {
+                toolCallId: "edit-arg",
+                success: true,
+              });
+              session.emit("tool.execution_start", {
+                toolCallId: "edit-result",
+                toolName: "edit",
+                arguments: { path: "other.ts" },
+              });
+              session.emit("tool.execution_complete", {
+                toolCallId: "edit-result",
+                success: true,
+                fileEdits: [{ kind: "edit", path: spacedPath }],
+              });
+              session.emit("tool.execution_start", {
+                toolCallId: "search-1",
+                toolName: "grep",
+                arguments: { pattern: "needle", path: spacedPath },
+              });
+              session.emit("tool.execution_complete", {
+                toolCallId: "search-1",
+                success: true,
+                result: { content: "match" },
+              });
+              session.emit("tool.execution_start", {
+                toolCallId: "plan-lookalike",
+                toolName: "view",
+                arguments: { path: spacedPlan },
+              });
+              session.emit("tool.execution_complete", {
+                toolCallId: "plan-lookalike",
+                success: true,
+                result: {
+                  content: "body",
+                  structuredContent: {
+                    imageGeneration: { images: [{ savedPath: spacedImage }] },
+                  },
+                },
+              });
+              session.say("Done");
+              session.idle();
+            },
+          });
+          const { turn } = yield* thread.turn("Inspect spaced paths");
+          const items = harness.turnItems(turn);
+          const edits = items.filter((item) => item.type === "file_change");
+          assert.deepEqual(
+            edits.map((item) => item.fileName),
+            [spacedPath, spacedPath],
+          );
+          const search = items.find((item) => item.type === "file_search");
+          assert.equal(search?.results?.[0]?.fileName, spacedPath);
+          const planLookalike = items.find(
+            (item) => item.type === "dynamic_tool" && item.toolName === "Read",
+          );
+          assert.ok(planLookalike !== undefined);
+          const reply = items.find((item) => item.type === "assistant_message");
+          assert.ok(reply?.text.includes(spacedImage));
+        }),
+      ),
+    );
+
     it.effect("asks for the consent an MCP server wants and passes the answer on", () =>
       Effect.scoped(
         Effect.gen(function* () {

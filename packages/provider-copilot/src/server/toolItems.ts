@@ -36,6 +36,9 @@ const record = (value: unknown): Readonly<Record<string, unknown>> =>
 const nonBlank = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 
+const nonBlankPath = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim().length > 0 ? value : undefined;
+
 /** Copilot keeps its todo list in a session database, which T3 shows as a task list instead. */
 const isTodoQuery = (start: ToolStart) =>
   start.toolName === "sql" && /\btodo(?:s|_deps)\b/iu.test(String(record(start.arguments).query));
@@ -50,7 +53,7 @@ const withoutShellMarkers = (output: string) =>
 export const copilotSavedImages = ({ result }: ToolComplete): ReadonlyArray<string> => {
   const { images } = record(record(result?.structuredContent).imageGeneration);
   return Array.isArray(images)
-    ? images.flatMap((image) => nonBlank(record(image).savedPath) ?? [])
+    ? images.flatMap((image) => nonBlankPath(record(image).savedPath) ?? [])
     : [];
 };
 
@@ -101,7 +104,7 @@ const patchFile = (patch: unknown) =>
 
 const toolPath = ({ arguments: input }: ToolStart) => {
   const args = record(input);
-  return nonBlank(args.path) ?? patchFile(input) ?? patchFile(args.patch ?? args.input);
+  return nonBlankPath(args.path) ?? patchFile(input) ?? patchFile(args.patch ?? args.input);
 };
 
 export const isHiddenTool = (start: ToolStart) =>
@@ -196,7 +199,7 @@ export function copilotToolItem(
     return {
       ...base,
       type: "file_change",
-      fileName: nonBlank(edits[0]?.path) ?? toolPath(start) ?? start.toolName,
+      fileName: nonBlankPath(edits[0]?.path) ?? toolPath(start) ?? start.toolName,
       ...(operation === undefined ? {} : { operation: fileOperation(operation) }),
       ...(edits.length > 1
         ? { changes: edits.map(({ kind, path }) => ({ operation: fileOperation(kind), path })) }
@@ -222,7 +225,7 @@ export function copilotToolItem(
       ...(pattern === undefined ? {} : { pattern }),
       ...(complete === undefined || text.trim().length === 0
         ? {}
-        : { results: [{ fileName: nonBlank(args.path) ?? ".", preview: text }] }),
+        : { results: [{ fileName: nonBlankPath(args.path) ?? ".", preview: text }] }),
     };
   }
   if (WEB_TOOLS.has(start.toolName)) {
@@ -237,7 +240,7 @@ export function copilotToolItem(
         : { results: [{ ...(url === undefined ? {} : { url }), snippet: text }] }),
     };
   }
-  const readPath = start.toolName === "view" ? nonBlank(args.path) : undefined;
+  const readPath = start.toolName === "view" ? nonBlankPath(args.path) : undefined;
   return {
     ...base,
     title: readPath === undefined ? (start.toolTitle ?? null) : formatReadToolLabel(readPath),
