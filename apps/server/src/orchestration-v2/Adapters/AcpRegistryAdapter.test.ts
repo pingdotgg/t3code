@@ -1706,6 +1706,40 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps the model a v2 child reports over the one its launch tool asked for", () =>
+    Effect.gen(function* () {
+      const launch = {
+        name: "Agent",
+        rawInput: { prompt: "Review the code", description: "Review", model: "requested-model" },
+      };
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/qoder-acp" },
+        runtime: {
+          onPrompt: emitPrompt(
+            ...claudeAccept(1),
+            u.tool("agent-1", { ...launch, status: "in_progress" }),
+            u.child("child-1", "running"),
+            ["child-1", u.msg("agent-1", ROOT, "child-1", "Review the code")],
+            [
+              "child-1",
+              {
+                sessionUpdate: "config_option_update",
+                configOptions: [selectOpt("model", "model", "worker-model", ["worker-model"])],
+              },
+            ],
+            u.tool("agent-1", { ...launch, status: "completed" }),
+            u.child("child-1", "idle"),
+            u.idle(),
+          ),
+        },
+      });
+      yield* reg.thread.turn("test prompt");
+      const subagent = reg.harness.subagents().at(-1);
+      assert.equal(subagent?.status, "completed");
+      assert.equal(subagent?.model, "worker-model");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #68776 a child announced while the parent is idle stayed hidden until the next prompt
   it.effect("shows a v2 child announced after a failed turn without failing its continuation", () =>
     Effect.gen(function* () {
