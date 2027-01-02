@@ -21,12 +21,10 @@ const loadLamejs = () =>
 export const MAX_SYNTHESIS_BYTES = 32 * 1024 * 1024;
 
 /**
- * The lowest bitrate at which LAME keeps the input rate: lamejs's resampler turns speech into
- * near-silence. Self-contained so the synthesis worker can inline it with `toString()`.
+ * Lower bitrates audibly blur consonants in 24 kHz speech. They can also make lamejs resample, which
+ * turns speech into near-silence. Below 16 kHz lamejs caps this at the 64 kbps the format allows.
  */
-export function mp3Kbps(sampleRate: number) {
-  return sampleRate > 32000 ? 64 : 48;
-}
+export const MP3_KBPS = 96;
 /**
  * The sentences of `text`'s lines, and where each sits in `text`. Each is spoken and timed on its
  * own, so its first audio comes sooner and its words are timed once it is said, not its paragraph.
@@ -221,7 +219,7 @@ export function isEncodableFormat(rate: number, channels: number) {
  */
 export async function streamingMp3Encoder(rate: number, channels: number) {
   const { Mp3Encoder } = await loadLamejs();
-  const encoder = new Mp3Encoder(1, rate, mp3Kbps(rate));
+  const encoder = new Mp3Encoder(1, rate, MP3_KBPS);
   const frame = channels * 2;
   let pending = new Uint8Array(0);
   return {
@@ -268,7 +266,7 @@ export function encodeMp3(
   // A missing encoder package is a packaging defect, not a recoverable failure.
   return Effect.promise(loadLamejs).pipe(
     Effect.map(({ Mp3Encoder }) => {
-      const encoder = new Mp3Encoder(1, rate, mp3Kbps(rate));
+      const encoder = new Mp3Encoder(1, rate, MP3_KBPS);
       return Stream.range(0, slices - 1).pipe(
         Stream.mapEffect((slice) =>
           Effect.sync(() => {

@@ -9,7 +9,7 @@ import {
 } from "@t3tools/audio-cpp";
 import {
   ENCODE_SLICE_SAMPLES,
-  mp3Kbps,
+  MP3_KBPS,
   pcm16Mono,
   peakLimiter,
   splitAtPunctuation,
@@ -21,7 +21,7 @@ const entry =
   `  const bindAudioCpp = ${bindAudioCpp.toString()};
   const pcm16Mono = ${pcm16Mono.toString()};
   const peakLimiter = ${peakLimiter.toString()};
-  const mp3Kbps = ${mp3Kbps.toString()};
+  const MP3_KBPS = ${MP3_KBPS};
   const splitAtPunctuation = ${splitAtPunctuation.toString()};
   const wavAudio = ${wavAudio.toString()};
   const ENCODE_SLICE_SAMPLES = ${ENCODE_SLICE_SAMPLES};
