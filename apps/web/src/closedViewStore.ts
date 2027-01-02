@@ -5,10 +5,10 @@ import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
-import { createMemoryStorage, resolveStorage } from "./lib/storage";
+import { createTabMergedStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
 import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
 
@@ -129,6 +129,15 @@ const renamedSideChatTab = (entry: unknown): unknown => {
   return { ...view, surface: decodeThreadSurface(view.surface) };
 };
 
+const MAX_ENTRIES = 20;
+
+/** Oldest first and keyed by id, so a browser tab's save keeps what other tabs closed. */
+type SavedClosedViews = { entriesById: Record<string, ClosedViewEntry> };
+
+const entriesById = (entries: ReadonlyArray<ClosedViewEntry>): SavedClosedViews => ({
+  entriesById: Object.fromEntries(entries.map((entry) => [entry.id, entry])),
+});
+
 export const useClosedViewStore = create<ClosedViewStoreState>()(
   persist(
     (set) => ({
@@ -139,7 +148,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
           entries: [
             { ...view, id },
             ...state.entries.filter((entry) => !sameTarget(entry, view)),
-          ].slice(0, 20),
+          ].slice(0, MAX_ENTRIES),
         }));
         return id;
       },
@@ -160,24 +169,25 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
     }),
     {
       name: "t3code:closed-views:v2",
-      storage: createJSONStorage(() => {
-        try {
-          return resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined);
-        } catch {
-          return createMemoryStorage();
-        }
-      }),
-      version: 3,
+      storage: createTabMergedStorage(),
+      version: 4,
       migrate: (persisted) => {
-        const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
-          ?.entries;
-        return {
-          entries: Array.isArray(entries)
-            ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
-            : [],
-        };
+        // Version 3 and older saved a list, newest first.
+        const saved = persisted as { entries?: unknown; entriesById?: unknown } | null;
+        const entries: ReadonlyArray<unknown> = Array.isArray(saved?.entries)
+          ? saved.entries.toReversed()
+          : Object.values(saved?.entriesById ?? {});
+        return entriesById(
+          entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView),
+        );
       },
-      partialize: ({ entries }) => ({ entries: entries.filter(isPersistentView) }),
+      partialize: ({ entries }) => entriesById(entries.filter(isPersistentView).toReversed()),
+      merge: (persisted, current) => ({
+        ...current,
+        entries: Object.values((persisted as SavedClosedViews | undefined)?.entriesById ?? {})
+          .toReversed()
+          .slice(0, MAX_ENTRIES),
+      }),
     },
   ),
 );

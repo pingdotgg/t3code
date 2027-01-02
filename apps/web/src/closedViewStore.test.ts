@@ -2,9 +2,10 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { type ClosedViewEntry, useClosedViewStore } from "./closedViewStore";
+import { useClosedViewStore } from "./closedViewStore";
+import { createMemoryStorage } from "./lib/storage";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
 const diff = (threadRef: typeof refA) =>
@@ -70,7 +71,7 @@ describe("closedViewStore", () => {
           { kind: "browser" },
           { kind: "browser", snapshot: null },
           ...useClosedViewStore.getState().entries,
-        ] as ClosedViewEntry[],
+        ] as never,
       },
       version: 0,
     });
@@ -87,5 +88,30 @@ describe("closedViewStore", () => {
     const saved = JSON.stringify(await storage!.getItem(name!));
     expect(saved).not.toContain("private.example");
     expect(saved).not.toContain("Private page");
+  });
+
+  it("keeps what another browser tab closed, and drops what it reopened", async () => {
+    vi.stubGlobal("window", { localStorage: createMemoryStorage() });
+    const openTab = async () => {
+      vi.resetModules();
+      return (await import("./closedViewStore")).useClosedViewStore;
+    };
+    const saved = async () => (await openTab()).getState().entries.map((entry) => entry.id);
+    const threadRef = (id: string) => scopeThreadRef("env-1" as EnvironmentId, ThreadId.make(id));
+    try {
+      const before = (await openTab()).getState().remember(diff(threadRef("before")));
+      const first = await openTab();
+      const second = await openTab();
+      const closedInFirst = first.getState().remember(diff(threadRef("first")));
+      const closedInSecond = second.getState().remember(diff(threadRef("second")));
+      expect(await saved()).toEqual([closedInSecond, closedInFirst, before]);
+
+      first.getState().remove(before);
+      const closedLast = second.getState().remember(diff(threadRef("last")));
+      expect(await saved()).toEqual([closedLast, closedInSecond, closedInFirst]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });
