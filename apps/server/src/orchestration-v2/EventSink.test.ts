@@ -2305,7 +2305,7 @@ const layerWorkerSink = (layerOutbox = EffectOutbox.layer) =>
 
 /** Calls `onRequest` with every statement or batch sent to a SQLite worker. */
 const observeWorkerRequests = (
-  onRequest: (request: { readonly batch?: unknown; readonly atomic?: boolean }) => void,
+  onRequest: (request: { readonly batch?: unknown; readonly atomic?: "read" | "write" }) => void,
 ) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -2525,7 +2525,7 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
 
   it.effect("commits commands and multi-event writes in one atomic round trip", () =>
     Effect.gen(function* () {
-      const posted: Array<{ readonly batch?: unknown; readonly atomic?: boolean }> = [];
+      const posted: Array<{ readonly batch?: unknown; readonly atomic?: "read" | "write" }> = [];
       yield* observeWorkerRequests((request) => posted.push(request));
 
       yield* Effect.gen(function* () {
@@ -2575,7 +2575,7 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
         assert.isTrue(res.committed);
         assert.deepEqual(
           posted.map((request) => request.atomic),
-          [true],
+          ["write"],
         );
 
         // A repeated command returns the first result and stores nothing.
@@ -2617,7 +2617,7 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
         assert.equal(writeRes.length, 2);
         assert.deepEqual(
           posted.map((request) => request.atomic),
-          [true],
+          ["write"],
         );
 
         const storedThread = yield* projections.getThread(threadId);
@@ -2930,7 +2930,7 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
         ).pipe(Layer.provide(EffectOutbox.layer));
         let onAtomicBatchPosted: (() => void) | undefined;
         yield* observeWorkerRequests((request) => {
-          if (request.atomic !== true) return;
+          if (request.atomic !== "write") return;
           const callback = onAtomicBatchPosted;
           onAtomicBatchPosted = undefined;
           callback?.();

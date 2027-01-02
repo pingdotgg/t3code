@@ -59,13 +59,17 @@ describe("thread undo notice", () => {
     expect(threadUndoClaimsShortcut(true)).toBe(true);
   });
 
-  it("keeps mod+z behind a sidebar sheet a command closed, but not for a later notice", () => {
+  it("keeps mod+z only for actions that started before one closed the sidebar", () => {
     const { options } = setup();
+    const sameBatch = ThreadUndo.begin("pin", "env/same-batch");
     showThreadUndoNotice(options);
     expect(threadUndoClaimsShortcut(false)).toBe(false);
     keepThreadUndoShortcut();
     expect(threadUndoClaimsShortcut(false)).toBe(true);
-    showThreadUndoNotice({ ...options, claim: ThreadUndo.begin("pin", "env/later") });
+    showThreadUndoNotice({ ...options, claim: sameBatch });
+    expect(threadUndoClaimsShortcut(false)).toBe(true);
+    const later = ThreadUndo.begin("settle", "env/later");
+    showThreadUndoNotice({ ...options, action: "Settled", claim: later });
     expect(threadUndoClaimsShortcut(false)).toBe(false);
   });
 });

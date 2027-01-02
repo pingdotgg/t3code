@@ -100,6 +100,7 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
     state.readEnvironmentIds.push(environmentId);
     return state.settings;
   }) as never,
+  useShownServerSettings: (() => state.settings) as never,
   useUpdateEnvironmentSettings: ((environmentId: string) => {
     state.updateEnvironmentIds.push(environmentId);
     return state.updateSettings;

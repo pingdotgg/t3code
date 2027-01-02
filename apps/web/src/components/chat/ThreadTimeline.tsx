@@ -119,6 +119,12 @@ export function ThreadTimeline({
                 ),
               }
             : {})}
+          {...(captain !== null
+            ? {
+                announcedWorking: captainWorking,
+                announcedStep: status?.kind === "working" ? status.step : null,
+              }
+            : {})}
           syncing={syncing}
           awaitingSync={awaitingSync}
           timelineEntries={displayedEntries}
