@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
@@ -434,6 +435,70 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         );
       }
     }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "isolates a direct GIO AppImage launch only when setsid is executable",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const desktop = NodeModule.createRequire(
+          NodePath.join(import.meta.dirname, "../apps/desktop/package.json"),
+        );
+        const builder = NodeModule.createRequire(desktop.resolve("electron-builder"));
+        const { generateAppRunScript } = builder(
+          "app-builder-lib/out/targets/appimage/appImageUtil.js",
+        );
+        const appRun = generateAppRunScript({ ExecutableName: "t3code" });
+        yield* fs.writeFileString(
+          NodePath.join(dir, "t3code"),
+          [
+            "#!/bin/bash",
+            "read -r pid _ _ _ pgid sid _ < /proc/self/stat",
+            'echo "$pid $pgid $sid ${!#}"',
+          ].join("\n"),
+          { mode: 0o755 },
+        );
+        const hasSetsid =
+          (yield* spawner.exitCode(
+            ChildProcess.make("bash", ["-c", "test -x /usr/bin/setsid"]),
+          )) === 0;
+        for (const gio of [true, false]) {
+          const child = yield* spawner.spawn(
+            ChildProcess.make(
+              "bash",
+              [
+                "-c",
+                `export GIO_LAUNCHED_DESKTOP_FILE_PID=${gio ? "$$" : "$PPID"}\n${appRun}`,
+                "AppRun",
+                "path with spaces",
+              ],
+              {
+                // AppRun must inherit our session so only the launcher can isolate it.
+                detached: false,
+                stdin: "ignore",
+                env: { APPDIR: dir, APPIMAGE: "/tmp/T3.AppImage", PATH: "/usr/bin:/bin" },
+              },
+            ),
+          );
+          const [stdout, stderr, exitCode] = yield* Effect.all(
+            [
+              Stream.mkString(Stream.decodeText(child.stdout)),
+              Stream.mkString(Stream.decodeText(child.stderr)),
+              child.exitCode,
+            ],
+            { concurrency: "unbounded" },
+          );
+          assert.equal(Number(exitCode), 0, stderr);
+          const [pid, pgid, sid, ...args] = stdout.trim().split(" ");
+          assert.equal(pid, String(child.pid));
+          assert.equal(pgid === pid, gio && hasSetsid);
+          assert.equal(sid === pid, gio && hasSetsid);
+          assert.equal(args.join(" "), "path with spaces");
+        }
+      }),
   );
 
   // StdUtils 1.14 frees msvcrt's argv at exit, so any installer or uninstaller that parses its
