@@ -66,10 +66,16 @@ it("opens the picker on the first press and reacts to its own comment", async ()
     screen
       .getByRole("region", { name: comment, exact: true })
       .getByRole("button", { name: "Add a reaction", exact: true });
+  const commentsWithPopover = () =>
+    ["first", "second"].filter(
+      (comment) => addReaction(comment).element().dataset.slot === "popover-trigger",
+    );
   const choices = page.getByRole("dialog").getByRole("button");
 
+  expect(commentsWithPopover(), "idle comments mount no popover").toEqual([]);
   await userEvent.click(addReaction("second"));
   await expect.element(choices.first()).toHaveFocus();
+  expect(commentsWithPopover()).toEqual(["second"]);
   expect(
     choices.elements().map((choice) => [choice.ariaLabel, choice.ariaPressed === "true"]),
   ).toEqual([
