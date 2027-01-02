@@ -790,6 +790,8 @@ function EnrichedMarkdownBlock(props: SelectableMarkdownTextProps) {
           containerStyle={{ flexShrink: 1, minWidth: 0 }}
           flavor="github"
           selectable
+          // Android's default breaks move when a bubble shrinks to its widest line, adding a line it wasn't sized for.
+          textBreakStrategy={props.userMessage ? "simple" : undefined}
           contextMenuItems={
             props.onCopyThought || props.onCiteText || props.onReadFromSelection
               ? [
