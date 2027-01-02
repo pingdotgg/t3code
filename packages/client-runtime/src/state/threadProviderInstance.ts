@@ -6,11 +6,12 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
   normalizeProviderAccentColor,
+  resolveAcpRegistryBranding,
   resolveProviderInstanceDisplayName,
   resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "./providerInstanceDisplay.ts";
-import { acpRegistryAgentIdFor, type ThreadListProvider } from "./threadListEnvironments.ts";
+import type { ThreadListProvider } from "./threadListEnvironments.ts";
 
 function withInstanceBadges<Provider extends ThreadListProvider>(
   providers: ReadonlyArray<Provider>,
@@ -33,10 +34,14 @@ export type BadgedServerProvider = ReturnType<typeof resolveBadgedServerProvider
 /** A server's providers with the name, accent and badge their account icon shows. */
 export function resolveBadgedServerProviders(config: ServerConfig | null | undefined) {
   return withInstanceBadges(
-    config?.providers.map((provider) => ({
-      ...provider,
-      acpRegistryAgentId: acpRegistryAgentIdFor(config, provider),
-    })) ?? [],
+    config?.providers.map((provider) => {
+      const branding = resolveAcpRegistryBranding(provider, config.settings);
+      return {
+        ...provider,
+        acpRegistryAgentId: branding.acpRegistryAgentId,
+        iconUrl: provider.driver === "acpRegistry" ? branding.acpRegistryIconUrl : provider.iconUrl,
+      };
+    }) ?? [],
   );
 }
 

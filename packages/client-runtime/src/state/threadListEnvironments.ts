@@ -7,6 +7,8 @@ import {
 } from "@t3tools/contracts/server";
 import * as Atom from "effect/reactivity/Atom";
 
+import { resolveAcpRegistryBranding } from "./providerInstanceDisplay.ts";
+
 export type ThreadListProvider = Pick<
   ServerProvider,
   "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
@@ -14,15 +16,6 @@ export type ThreadListProvider = Pick<
   /** Distinct registry agents have distinct logos; local agents share one fallback glyph. */
   readonly acpRegistryAgentId?: string | undefined;
 };
-
-export function acpRegistryAgentIdFor(config: ServerConfig, provider: ServerProvider) {
-  if (provider.driver !== "acpRegistry") return undefined;
-  const instanceConfig = config.settings.providerInstances?.[provider.instanceId]?.config;
-  if (instanceConfig === null || typeof instanceConfig !== "object") return undefined;
-  if ("source" in instanceConfig && instanceConfig.source === "local") return undefined;
-  const agentId = "agentId" in instanceConfig ? instanceConfig.agentId : undefined;
-  return typeof agentId === "string" ? agentId.trim() || undefined : undefined;
-}
 
 interface ListEnvironment {
   readonly config: ServerConfig;
@@ -93,15 +86,18 @@ function selectEnvironment(
   if (prior !== undefined && prior.config === config) {
     return prior.isConnected === isConnected ? prior : { ...prior, isConnected };
   }
-  const selectedProviders = config.providers.map((provider) => ({
-    instanceId: provider.instanceId,
-    driver: provider.driver,
-    enabled: provider.enabled,
-    displayName: provider.displayName,
-    accentColor: provider.accentColor,
-    iconUrl: provider.iconUrl,
-    acpRegistryAgentId: acpRegistryAgentIdFor(config, provider),
-  }));
+  const selectedProviders = config.providers.map((provider) => {
+    const branding = resolveAcpRegistryBranding(provider, config.settings);
+    return {
+      instanceId: provider.instanceId,
+      driver: provider.driver,
+      enabled: provider.enabled,
+      displayName: provider.displayName,
+      accentColor: provider.accentColor,
+      iconUrl: provider.driver === "acpRegistry" ? branding.acpRegistryIconUrl : provider.iconUrl,
+      acpRegistryAgentId: branding.acpRegistryAgentId,
+    };
+  });
   const providers =
     prior !== undefined && sameProviders(prior.providers, selectedProviders)
       ? prior.providers

@@ -1058,6 +1058,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         origin={agent.origin}
         modelSelection={agent.modelSelection}
         providers={providers}
+        providerEntries={providerEntries}
         driver={providerDriver}
         elapsed={<AgentElapsed environmentId={props.environmentId} agent={agent} />}
         status={parked ? "waiting" : agent.status}

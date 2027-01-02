@@ -16,7 +16,11 @@ import { ChevronRightIcon, WorkflowIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { providersIgnoringCheckedAtAtom } from "../../state/server";
+import {
+  deriveBrandedProviderInstanceEntries,
+  type ProviderInstanceEntry,
+} from "../../providerInstances";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import ChatMarkdown from "../ChatMarkdown";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { Button } from "../ui/button";
@@ -44,6 +48,8 @@ export function WorkflowOpeningBlock(props: {
   const { opening } = props;
   const m = useMessages();
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(props.environmentId));
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
+  const providerEntries = deriveBrandedProviderInstanceEntries(providers, settings);
   const headline = workflowOpeningHeadline(opening, m);
   const phases = opening.group?.phases.filter((phase) => phase.members.length > 0) ?? [];
   const memberRow = (member: RuntimeSubagent) =>
@@ -54,6 +60,7 @@ export function WorkflowOpeningBlock(props: {
         environmentId={props.environmentId}
         providerInstanceId={opening.providerInstanceId}
         providers={providers}
+        providerEntries={providerEntries}
         driver={opening.driver ?? undefined}
         onOpenThread={props.onOpenThread}
       />
@@ -115,6 +122,7 @@ function WorkflowMemberRow(props: {
   readonly environmentId: EnvironmentId;
   readonly providerInstanceId: ProviderInstanceId;
   readonly providers: ReadonlyArray<ServerProvider>;
+  readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly driver: ProviderDriverKind | undefined;
   readonly onOpenThread: (threadId: string, intent?: SideThreadOpenIntent) => void;
 }) {
@@ -200,6 +208,7 @@ function WorkflowMemberRow(props: {
               (provider) => provider.instanceId === props.providerInstanceId,
             )}
             providers={props.providers}
+            providerEntries={props.providerEntries}
             driver={props.driver}
             elapsed={<WorkflowMemberElapsed environmentId={props.environmentId} member={member} />}
             status={member.status}
