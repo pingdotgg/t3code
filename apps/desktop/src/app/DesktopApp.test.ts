@@ -397,6 +397,7 @@ it.effect("quits while the backend is still being prepared", () =>
       // A WSL preflight can install a runtime for minutes before the backend spawns.
       startBackend: Deferred.succeed(preparing, undefined).pipe(
         Effect.andThen(Deferred.await(stopped)),
+        Effect.onInterrupt(() => Effect.sync(() => events.push("interrupted"))),
       ),
       stopBackend: Deferred.succeed(stopped, undefined).pipe(Effect.asVoid),
     });
@@ -406,6 +407,8 @@ it.effect("quits while the backend is still being prepared", () =>
     yield* shutdown.request;
     yield* Fiber.join(app);
     assert.isTrue(yield* shutdown.isComplete);
+    assert.isTrue(yield* Deferred.isDone(stopped));
+    assert.notInclude(events, "interrupted");
     assert.notInclude(events, "token");
     assert.notInclude(events, "window");
   }).pipe(Effect.provide(DesktopShutdown.layer)),

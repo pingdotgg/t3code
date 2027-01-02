@@ -925,6 +925,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     Effect.suspend(() =>
       mutex.withPermits(1)(
         Effect.gen(function* () {
+          if ((yield* SubscriptionRef.get(waitingStops)) > 0) return;
           const current = yield* SubscriptionRef.get(state);
           // A stop that ran while this restart waited for the lock wins.
           if (fromRestart && !current.desiredRunning) return;

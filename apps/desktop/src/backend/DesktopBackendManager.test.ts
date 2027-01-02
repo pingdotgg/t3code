@@ -768,6 +768,8 @@ describe("DesktopBackendManager", () => {
   it.effect("stop ends a restart that is resolving its configuration, and a later start runs", () =>
     Effect.gen(function* () {
       const resolving = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
       const spawned = yield* Deferred.make<void>();
       let resolves = 0;
       const instance = yield* makeTestInstance({
@@ -789,7 +791,14 @@ describe("DesktopBackendManager", () => {
             });
           }
           return resolves === 2
-            ? Deferred.succeed(resolving, undefined).pipe(Effect.andThen(Effect.never))
+            ? Deferred.succeed(resolving, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.onInterrupt(() =>
+                  Deferred.succeed(interrupted, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                  ),
+                ),
+              )
             : Effect.succeed(baseConfig);
         }),
       });
@@ -797,7 +806,17 @@ describe("DesktopBackendManager", () => {
       yield* TestClock.adjust(Duration.minutes(1));
       yield* Deferred.await(resolving);
       const before = yield* instance.snapshot;
-      yield* Effect.all([instance.stop(), instance.start], { concurrency: "unbounded" });
+      // The restart keeps the lock until released, so these queue in this order.
+      const queued = yield* Effect.forkChild(instance.start);
+      yield* Effect.yieldNow;
+      const stop = yield* Effect.forkChild(instance.stop());
+      yield* Deferred.await(interrupted);
+      const later = yield* Effect.forkChild(instance.start);
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(queued);
+      yield* Fiber.join(stop);
+      yield* Fiber.join(later);
       yield* Deferred.await(spawned);
       assert.equal(resolves, 3);
       assert.equal((yield* instance.snapshot).restartAttempt, before.restartAttempt);
