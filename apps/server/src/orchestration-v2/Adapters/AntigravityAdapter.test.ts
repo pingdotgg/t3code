@@ -4099,6 +4099,49 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("keeps an aged runtime while a rewound prompt's command still runs", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-rewind-age-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          flavorOverrides: { maxRuntimeAgeBeforeTurn: "45 minutes" },
+        },
+      );
+      const turn = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      yield* agy.harness.session.rollbackThread({
+        providerThread: agy.thread.currentProviderThread(),
+        providerThreadTurns: [],
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("checkpoint-agy-rewind-age"),
+          appRunOrdinal: 0,
+        },
+      });
+      const fresh = yield* agy.harness.ensureThread({ threadId: agy.threadId });
+      yield* TestClock.adjust("50 minutes");
+
+      const edited = yield* fresh.startTurn("turn 1, edited", { runOrdinal: 2 });
+      assert.equal(agy.spawnCount(), 1);
+      yield* agy.releaseSteer;
+      assert.equal((yield* edited.awaitTerminal()).status, "completed");
+      assert.equal((yield* fresh.turn("turn 2", { runOrdinal: 3 })).terminal.status, "completed");
+      assert.equal(agy.spawnCount(), 2);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #67079 the detached prompt belongs to the session the rewind dropped
   it.effect("opens a fresh session after a rewind while a detached command still runs", () =>
     Effect.gen(function* () {

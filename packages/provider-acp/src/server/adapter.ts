@@ -13135,6 +13135,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           return;
                         }
                         const currentSessionId = yield* Ref.get(activeSessionId);
+                        const hasOpenPromptCommand = [...pendingWirePrompts.values()].some(
+                          (owner) => owner.tools.values().some(isDetachableOpenPromptCommand),
+                        );
                         const hasIdleOutlivingSubagents = [...idleOutlivingSubagents.values()].some(
                           (entries) => entries.size > 0,
                         );
@@ -13166,6 +13169,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           (yield* Ref.get(nativeResponseAcknowledgements)).size === 0 &&
                           trailingTranscriptDrains.size === 0 &&
                           !hasActiveAgentWorkState &&
+                          !hasOpenPromptCommand &&
                           !hasActiveDetachedUnawaitedTools &&
                           !hasActiveCarryoverSubagents &&
                           !hasIdleOutlivingSubagents;
