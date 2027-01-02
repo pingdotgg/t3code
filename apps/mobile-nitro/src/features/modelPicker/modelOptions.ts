@@ -15,6 +15,7 @@ import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import {
   compatibleProviderOptionSelections,
   getProviderOptionDescriptors,
+  withReportedOptionValues,
 } from "@t3tools/shared/model";
 
 export type ModelOption = {
@@ -208,9 +209,17 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
 }
 
 /** The model's option descriptors (effort, fast mode, ultracode…) with the selection's values. */
-export function optionDescriptors(option: ModelOption | null, selection: ModelSelection | null) {
+export function optionDescriptors(
+  option: ModelOption | null,
+  selection: ModelSelection | null,
+  reported: ModelSelection | null,
+) {
   return option?.capabilities
-    ? getProviderOptionDescriptors({ caps: option.capabilities, selections: selection?.options })
+    ? withReportedOptionValues(
+        getProviderOptionDescriptors({ caps: option.capabilities, selections: selection?.options }),
+        selection,
+        reported,
+      )
     : [];
 }
 

@@ -1797,6 +1797,67 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reports the effort the agent runs when it lowers an accepted one", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-lowered-effort");
+      const effort = selectOpt("effort", "Effort", "thought_level", "low", [
+        ["low", "Low"],
+        ["max", "Max"],
+      ]);
+      const stored: ModelSelection = {
+        instanceId,
+        model: "default",
+        options: [{ id: "effort", value: "max" }],
+      };
+      const acp = yield* openAcpHarness({
+        instanceId,
+        modelSelection: stored,
+        runtime: {
+          configOptions: [effort],
+          onSetConfigOption: () => Effect.succeed({ configOptions: [effort] }),
+          onPrompt: () => Effect.succeed(END_TURN),
+        },
+      });
+      yield* acp.thread.turn("first", { modelSelection: stored });
+      assert.deepStrictEqual(
+        acp.eventsOf("thread_model_selection.updated").map((e) => e.changes),
+        [[{ id: "effort", from: "max", to: "low" }]],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reports an option the agent changes while its turn runs", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-live-option");
+      const untouched: ModelSelection = { instanceId, model: "default" };
+      const autonomy = (value: string) =>
+        selectOpt("autonomy", "Autonomy", "mode", value, [
+          ["low", "Low"],
+          ["high", "High"],
+        ]);
+      const acp = yield* openAcpHarness({
+        instanceId,
+        modelSelection: untouched,
+        runtime: {
+          configOptions: [autonomy("high")],
+          onPrompt: Effect.fn("liveOption.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate({
+              sessionUpdate: "config_option_update",
+              configOptions: [autonomy("low")],
+            });
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("first", { modelSelection: untouched });
+      const values = acp
+        .eventsOf("provider_thread.updated")
+        .map((e) => e.providerThread.nativeMetadata?.modelSelection?.options?.[0]?.value);
+      assert.include(values, "high");
+      assert.strictEqual(values.at(-1), "low");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "names the session's effort in the runtime notes and resends them when it changes",
     () =>

@@ -398,6 +398,25 @@ function getReportedOptionValue(
   return getRawSelectionValueById(reportedSelection.options, id);
 }
 
+/**
+ * `descriptors` with the thread's own session values where `selection` picks none. The catalog's
+ * current value can come from another thread's session, and a pick writes every option out.
+ */
+export function withReportedOptionValues(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  selection: ModelSelection | null | undefined,
+  reportedSelection: ModelSelection | null | undefined,
+): ReadonlyArray<ProviderOptionDescriptor> {
+  return descriptors.map((descriptor) => {
+    const value = getReportedOptionValue(descriptor.id, selection, reportedSelection);
+    return value === undefined ||
+      descriptor.currentValue === undefined ||
+      (descriptor.type === "select" && !descriptor.options.some((option) => option.id === value))
+      ? descriptor
+      : withDescriptorCurrentValue(descriptor, value);
+  });
+}
+
 export function getProviderOptionStatedValue(
   id: string,
   selection?: ModelSelection | null,

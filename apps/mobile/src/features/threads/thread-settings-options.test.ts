@@ -90,7 +90,7 @@ describe("fast mode switch", () => {
       ],
     };
     const selection = { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2.5" };
-    const descriptors = resolveProviderOptionDescriptors({ capabilities, selections: undefined });
+    const descriptors = resolveProviderOptionDescriptors({ capabilities, selection: undefined });
     const shown = descriptors.find((descriptor) => descriptor.id === "fastMode")?.currentValue;
 
     expect({

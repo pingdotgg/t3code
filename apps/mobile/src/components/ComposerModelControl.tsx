@@ -27,7 +27,8 @@ export function ComposerModelControl(props: {
   const m = useMessages();
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: props.modelOption?.capabilities,
-    selections: props.selection?.options,
+    selection: props.selection,
+    reportedSelection: props.reportedSelection,
   });
   const promptTraits = getPromptControlledTraits(descriptors, props.prompt);
   const summary = props.provider

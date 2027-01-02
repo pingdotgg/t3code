@@ -13,6 +13,8 @@ import {
   modelSelectionsEqual,
   pickModelSelection,
   withImplicitFastModeDefault,
+  withReportedOptionValues,
+  buildProviderOptionSelectionsFromDescriptors,
   DEFAULT_VARIANT_CHOICE_ID,
   getProviderOptionCurrentValue,
 } from "./model.ts";
@@ -270,5 +272,51 @@ describe("withImplicitFastModeDefault", () => {
     expect(withImplicitFastModeDefault(caps, [{ id: "fastMode", value: true }])).toEqual([
       { id: "fastMode", value: true },
     ]);
+  });
+});
+
+describe("withReportedOptionValues", () => {
+  const instanceId = ProviderInstanceId.make("acp");
+  const select = (id: string, currentValue: string, options: ReadonlyArray<string>) => ({
+    id,
+    label: id,
+    type: "select" as const,
+    options: options.map((value) => ({ id: value, label: value })),
+    currentValue,
+  });
+  // The catalog holds what another thread's session last reported.
+  const catalog = [
+    select("mode", "auto", ["auto", "approve"]),
+    { id: "web", label: "Web", type: "boolean" as const, currentValue: true },
+    select("effort", "high", ["low", "high"]),
+  ];
+  const reported = {
+    instanceId,
+    model: "a",
+    options: [
+      { id: "mode", value: "approve" },
+      { id: "web", value: false },
+      { id: "effort", value: "retired" },
+    ],
+  };
+  const written = (model: string, options: Array<{ id: string; value: string }> = []) =>
+    buildProviderOptionSelectionsFromDescriptors(
+      withReportedOptionValues(catalog, { instanceId, model, options }, reported),
+    );
+
+  it("writes the thread's own values for options it never picked", () => {
+    expect(written("a")).toEqual([
+      { id: "mode", value: "approve" },
+      { id: "web", value: false },
+      { id: "effort", value: "high" },
+    ]);
+  });
+
+  it("leaves picked options and other models alone", () => {
+    expect(written("a", [{ id: "mode", value: "auto" }])?.[0]).toEqual({
+      id: "mode",
+      value: "auto",
+    });
+    expect(written("b")?.[0]).toEqual({ id: "mode", value: "auto" });
   });
 });

@@ -11,19 +11,23 @@ import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionDescriptors,
   withImplicitFastModeDefault,
+  withReportedOptionValues,
 } from "@t3tools/shared/model";
 
 export function resolveProviderOptionDescriptors(input: {
   readonly capabilities: ModelCapabilities | null | undefined;
-  readonly selections: ReadonlyArray<ProviderOptionSelection> | null | undefined;
+  readonly selection: ModelSelection | null | undefined;
+  readonly reportedSelection?: ModelSelection | null | undefined;
 }): ReadonlyArray<ProviderOptionDescriptor> {
   if (!input.capabilities) {
     return [];
   }
-  return getProviderOptionDescriptors({
-    caps: input.capabilities,
-    selections: withImplicitFastModeDefault(input.capabilities, input.selections),
-  });
+  const selections = withImplicitFastModeDefault(input.capabilities, input.selection?.options);
+  return withReportedOptionValues(
+    getProviderOptionDescriptors({ caps: input.capabilities, selections }),
+    input.selection && { ...input.selection, options: selections ?? [] },
+    input.reportedSelection,
+  );
 }
 
 /** Spells out the Fast off the picker shows, or a provider such as Cursor applies its own default. */

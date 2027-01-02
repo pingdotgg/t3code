@@ -523,7 +523,8 @@ function ThreadSettingsSessionProvider(
     providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ?? null;
   const displayedDescriptors = resolveProviderOptionDescriptors({
     capabilities: appliedModel?.capabilities,
-    selections: props.selectedModel?.options,
+    selection: props.selectedModel,
+    reportedSelection: props.reportedModelSelection,
   });
   const promptTraits = getPromptControlledTraits(displayedDescriptors, props.prompt);
   // The sheet mounts when it opens, which asks again once the last answer is a few seconds old.

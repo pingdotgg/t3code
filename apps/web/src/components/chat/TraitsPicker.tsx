@@ -17,6 +17,7 @@ import {
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
   resolveSelectableModel,
+  withReportedOptionValues,
 } from "@t3tools/shared/model";
 import { type M, mSource, msg, T, useMessages, type Msg } from "gt-react";
 import { memo } from "react";
@@ -120,6 +121,8 @@ function getSelectedTraits(
   modelOptions: ProviderOptions | null | undefined,
   allowPromptInjectedEffort: boolean,
   includePlanAgent: boolean | undefined,
+  instanceId: ProviderInstanceId | undefined,
+  reportedModelSelection: ModelSelection | null | undefined,
   resolve: MessageResolver = mSource,
 ) {
   const caps = getProviderModelCapabilities(models, model, provider, includePlanAgent);
@@ -133,10 +136,14 @@ function getSelectedTraits(
           : modelOptions?.filter((option) => option.id !== "agent" || option.value !== "plan"),
         resolve,
       )
-    : getProviderOptionDescriptors({
-        caps,
-        selections: modelOptions,
-      });
+    : withReportedOptionValues(
+        getProviderOptionDescriptors({
+          caps,
+          selections: modelOptions,
+        }),
+        instanceId && model ? { instanceId, model, options: modelOptions ?? [] } : null,
+        reportedModelSelection,
+      );
   const selectDescriptors = descriptors.filter(
     (descriptor): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> =>
       descriptor.type === "select",
@@ -200,6 +207,8 @@ export function getTraitsSectionVisibility(input: {
   modelOptions?: ProviderOptions | null | undefined;
   allowPromptInjectedEffort?: boolean;
   includePlanAgent?: boolean | undefined;
+  instanceId?: ProviderInstanceId | undefined;
+  reportedModelSelection?: ModelSelection | null | undefined;
   resolve?: MessageResolver;
 }) {
   const selected = getSelectedTraits(
@@ -210,6 +219,8 @@ export function getTraitsSectionVisibility(input: {
     input.modelOptions,
     input.allowPromptInjectedEffort ?? true,
     input.includePlanAgent,
+    input.instanceId,
+    input.reportedModelSelection,
     input.resolve,
   );
 
@@ -263,6 +274,8 @@ export function getReasoningTraitStep(
     input.modelOptions,
     true,
     input.includePlanAgent,
+    input.instanceId,
+    input.reportedModelSelection,
     m,
   );
   if (selected.modelIsUnavailable || selected.ultrathinkInBodyText) return null;
@@ -351,6 +364,8 @@ export function useTraitsSelection({
     modelOptions,
     allowPromptInjectedEffort,
     includePlanAgent,
+    instanceId,
+    reportedModelSelection,
     resolve,
   });
   return {
