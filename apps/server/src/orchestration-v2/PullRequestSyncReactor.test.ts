@@ -1119,6 +1119,42 @@ describe("PullRequestSyncReactor", () => {
       linked: [3],
     },
     {
+      name: "a Forgejo pull request",
+      input: "gt pr create --title x --base main",
+      output: "https://gitea.example.com/owner/repository/pulls/7",
+      linked: [7],
+    },
+    {
+      name: "a Forgejo pull request created with the new alias",
+      input: "gt pr new",
+      output: "https://gitea.example.com/owner/repository/pulls/7",
+      linked: [7],
+    },
+    {
+      name: "a Forgejo pull request view",
+      input: "gt pr view 7",
+      output: "https://gitea.example.com/owner/repository/pulls/7",
+      linked: [],
+    },
+    {
+      name: "an unrelated fj command",
+      input: "fj pr create",
+      output: "https://gitea.example.com/owner/repository/pulls/7",
+      linked: [],
+    },
+    {
+      name: "a Forgejo create alongside a list of existing pull requests",
+      input: "gt pr create --title x; gt pr list",
+      output: "https://gitea.example.com/owner/repository/pulls/7",
+      linked: [],
+    },
+    {
+      name: "a GitHub create followed by echoing a Forgejo list command",
+      input: "gh pr create --fill; echo gt pr list",
+      output: "https://github.com/owner/repository/pull/124\ngt pr list\n",
+      linked: [124],
+    },
+    {
       name: "a create that unsets a token for the command",
       input: "env -u GITHUB_TOKEN gh pr create --fill",
       output: "https://github.com/owner/repository/pull/124",
