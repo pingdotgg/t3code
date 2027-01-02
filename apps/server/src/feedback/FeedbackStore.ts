@@ -191,7 +191,14 @@ const make = Effect.gen(function* () {
           // Last before the insert: the mode can change while a card waits.
           yield* allowedBy(mode, report.userRequested, report.source);
           const send = report.userRequested || !(yield* alreadySent(report.subject, errorCode));
-          yield* sql`DELETE FROM agent_feedback WHERE created_at <= ${expired}`;
+          // A card still waiting settles from its stored report; without it, Send delivers again.
+          yield* sql`
+            DELETE FROM agent_feedback
+            WHERE created_at <= ${expired}
+              AND NOT (user_requested = 1 AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items
+                WHERE turn_item_id = ${CARD_PREFIX} || agent_feedback.id AND status = 'waiting'
+              ))`;
           yield* sql`INSERT INTO agent_feedback ${sql.insert({
             id: report.id,
             thread_id: report.threadId,
