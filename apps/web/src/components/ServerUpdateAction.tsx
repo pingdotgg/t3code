@@ -13,7 +13,11 @@ import type {
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
-import { environmentSession } from "~/state/session";
+import {
+  environmentSession,
+  readEnvironmentScopeDenied,
+  useEnvironmentScopeDenied,
+} from "~/state/session";
 import {
   refusedUpdateReason,
   serverUpdateFailureText,
@@ -60,12 +64,18 @@ export function serverUpdateStageLabel(
   return resolve(UPDATE_STAGE_LABELS[stage]);
 }
 
-/** Why the environment's policy refuses server updates, read outside render. */
+const PERMISSION_DENIAL = msg("Pair this client again with permission to update this server.");
+
+/** Why the environment's policy or this client's session refuses server updates, read outside render. */
 function readUpdatesDenial(environmentId: EnvironmentId, m: M): string | undefined {
-  return managedUpdatesDenial(
-    appAtomRegistry.get(environmentPresentations.serverConfigsAtom).get(environmentId)
-      ?.managedPolicy,
-    m,
+  const policy = appAtomRegistry
+    .get(environmentPresentations.serverConfigsAtom)
+    .get(environmentId)?.managedPolicy;
+  return (
+    managedUpdatesDenial(policy, m) ??
+    (readEnvironmentScopeDenied(environmentId, AuthEnvironmentMaintainScope)
+      ? m(PERMISSION_DENIAL)
+      : undefined)
   );
 }
 
@@ -246,7 +256,13 @@ export function ServerUpdatesAction({
       const available = eligible.filter(
         (target) => !pendingUpdateEnvironmentIds.has(target.environmentId),
       );
-      const desktopTargets = available.filter((target) => target.selfUpdate === "desktop-managed");
+      const denied = available.filter(
+        (target) => readUpdatesDenial(target.environmentId, messages) !== undefined,
+      );
+      const allowed = available.filter((target) => !denied.includes(target));
+      // Report refusals first: a server the prompt doesn't name must not update after it.
+      await Promise.all(denied.map((target) => update(target)));
+      const desktopTargets = allowed.filter((target) => target.selfUpdate === "desktop-managed");
       if (desktopTargets.length > 0) {
         const confirmed =
           (await requestConfirmDialog(
@@ -255,7 +271,7 @@ export function ServerUpdatesAction({
           )) ?? true;
         if (!confirmed) return;
       }
-      await Promise.all(available.map((target) => update(target)));
+      await Promise.all(allowed.map((target) => update(target)));
     });
     pending.current = false;
     setIsPending(false);
@@ -339,7 +355,12 @@ export function ServerUpdateAction({
   const refusal = refusedUpdateReason(serverConfig, targetVersion);
   const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
-  const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
+  const permissionDenied = useEnvironmentScopeDenied(environmentId, AuthEnvironmentMaintainScope);
+  const remoteUpdate = selfUpdate !== null && (!isDesktopAppUpdate || desktopAppUpdate);
+  const crossesTrack = refusedCrossing({ selfUpdate, targetVersion, channel }, serverVersion);
+  const updatesDenial =
+    managedUpdatesDenial(useManagedPolicy(environmentId), messages) ??
+    (remoteUpdate && !crossesTrack && permissionDenied ? messages(PERMISSION_DENIAL) : undefined);
   const update = useServerUpdate();
   const updatesInstall =
     installation?.kind === "npm-global" || installation?.kind === "t3-launcher";
@@ -390,7 +411,6 @@ export function ServerUpdateAction({
         return;
       }
     }
-    if (!canUpdateServer(appAtomRegistry.get(sessionStateAtom))) return;
     await update({
       environmentId,
       serverLabel,
@@ -435,7 +455,7 @@ export function ServerUpdateAction({
     );
   }
 
-  if (refusedCrossing({ selfUpdate, targetVersion, channel }, serverVersion)) {
+  if (crossesTrack) {
     return <CrossTrackNote />;
   }
 
