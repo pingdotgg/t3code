@@ -120,10 +120,14 @@ describe("DelegatedTaskAnalytics", () => {
       // No update arrives while telemetry is Off.
       setTier("off");
       setTier("minimal");
-      yield* attemptsFor([2]);
+      telemetry.accepts = true;
+      expect(yield* attemptsFor([1, 2])).toEqual([2]);
+
+      telemetry.accepts = false;
+      yield* attemptsFor([3]);
       setTier("full");
       telemetry.accepts = true;
-      expect(yield* attemptsFor([1, 2, 3])).toEqual([3]);
+      expect(yield* attemptsFor([3, 4])).toEqual([4]);
     }).pipe(Effect.scoped),
   );
 });
