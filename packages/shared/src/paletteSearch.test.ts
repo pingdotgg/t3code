@@ -6,6 +6,7 @@ import {
   projectSearchPathTerm,
   rankMessageMatches,
   rankSearchGroups,
+  pickedQuery,
   rankSearchItems,
   recordThreadOpen,
   messageMatcher,
@@ -116,6 +117,8 @@ describe("scoreThreadSearch", () => {
     // Inside double quotes it is literal, and alone it is all there is to search for.
     expect(foldSearchQuery('"what?"')).toBe('"what?"');
     expect(foldSearchQuery(".")).toBe(".");
+    // The client sends a pick's key and the server folds it again.
+    expect(pickedQuery(pickedQuery('"what?"'))).toBe(pickedQuery('"what?"'));
   });
 
   it("lets recent activity and frequent opens decide between equal matches", () => {

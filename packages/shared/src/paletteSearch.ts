@@ -1980,7 +1980,8 @@ export function pickedQuery(query: string): string {
     0,
     THREAD_SEARCH_PICK_MAX_LENGTH,
   );
-  const value = (/[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut).trim();
+  // Again without the quotes: the server folds a client's key once more, which must not change it.
+  const value = withoutDictatedSentenceEnd(/[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut);
   lastPickedQuery = { input: query, value };
   return value;
 }
