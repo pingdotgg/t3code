@@ -7597,6 +7597,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
 
   it.effect.each([
     "resume",
+    "inactivity",
     "failed-read",
     "archive",
     "stop",
@@ -7649,12 +7650,15 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const run = projection.runs[0]!;
       const now = yield* DateTime.now;
-      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
+      const resetAt = DateTime.formatIso(
+        DateTime.add(now, scenario === "inactivity" ? { days: 2 } : { minutes: 1 }),
+      );
       yield* failRun(run, resetAt);
       const parentThreadId = ThreadId.make(`recovery:parent:${scenario}`);
-      const checkAutoSettle = scenario === "auto-settle" || scenario === "auto-settle-disabled";
+      const delegated = scenario === "auto-settle" || scenario === "auto-settle-disabled";
+      const checkAutoSettle = delegated || scenario === "inactivity";
       const changeParent = scenario.startsWith("parent-");
-      if (checkAutoSettle || changeParent) {
+      if (delegated || changeParent) {
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make(`recovery:create-parent:${scenario}`),
@@ -7690,7 +7694,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       }
       if (checkAutoSettle) {
         const settings = yield* ServerSettings.ServerSettingsService;
-        yield* settings.updateSettings({ autoResumeLimitedThreads: scenario === "auto-settle" });
+        const autoResume = scenario !== "auto-settle-disabled";
+        yield* settings.updateSettings({ autoResumeLimitedThreads: autoResume });
         yield* Effect.addFinalizer(() =>
           settings.updateSettings({ autoResumeLimitedThreads: false }).pipe(Effect.ignore),
         );
@@ -7702,10 +7707,10 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             snapshotAt: now,
           })
           .pipe(Effect.exit);
-        assert.equal(result._tag, scenario === "auto-settle" ? "Failure" : "Success");
+        assert.equal(result._tag, autoResume ? "Failure" : "Success");
         const current = (yield* orchestrator.getThreadProjection(threadId)).thread;
-        assert.equal(current.settledOverride, scenario === "auto-settle" ? null : "settled");
-        if (scenario === "auto-settle-disabled") return;
+        assert.equal(current.settledOverride, autoResume ? null : "settled");
+        if (!autoResume) return;
       }
       const explicitResume = scenario === "parent-settled-explicit-resume";
       const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
@@ -7775,6 +7780,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             },
           ],
         });
+        assert.lengthOf(yield* projections.getSettlementCandidates(threadId), 1);
         assert.equal(yield* sweep(now), "thread.metadata.update");
         const retired = (yield* orchestrator.getThreadProjection(threadId)).thread;
         assert.isFalse(retired.limitRecovery?.autoResume);
@@ -7846,16 +7852,23 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       )!;
       if (checkAutoSettle) {
         assert.equal(DateTime.toEpochMillis(armedShell.updatedAt), DateTime.toEpochMillis(now));
+        if (scenario === "inactivity") {
+          yield* TestClock.adjust("36 hours");
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          assert.isEmpty(yield* store.getSettlementCandidates(threadId));
+        }
+        // A sweep that read the thread just before it was armed can have the same timestamp.
         const error = yield* orchestrator
           .dispatch({
             type: "thread.auto-settle",
             commandId: CommandId.make(`recovery:settle-after-arm:${scenario}`),
             threadId,
             snapshotAt: now,
+            ...(scenario === "inactivity" ? { settledAt: now } : {}),
           })
           .pipe(Effect.flip);
         assert(error._tag === "OrchestratorDispatchError");
-        assert.equal(error.cause, "The delegated thread is waiting for usage-limit recovery.");
+        assert.equal(error.cause, "The thread is waiting for usage-limit recovery.");
         assert.isTrue(
           (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.autoResume,
         );
@@ -7865,6 +7878,20 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
           limitRecovery: null,
         });
+        if (scenario === "inactivity") {
+          const [thread] =
+            yield* (yield* ProjectionStore.ProjectionStoreV2).getSettlementCandidates(threadId);
+          assert.isDefined(thread);
+          assert.isNotNull(
+            resolveAutoSettlementAt({
+              thread,
+              pullRequest: null,
+              autoSettleOnMerge: false,
+              autoSettleAfterDays: 1,
+              nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+            }),
+          );
+        }
         yield* orchestrator.autoArmLimitRecovery(automaticArm);
         const restored = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
         assert.deepInclude(restored, { runId: run.id, autoResume: true });
@@ -7898,7 +7925,11 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           Date.parse(resetAt),
         );
       }
-      yield* TestClock.adjust("1 minute");
+      yield* TestClock.adjust(scenario === "inactivity" ? "12 hours" : "1 minute");
+      if (scenario === "inactivity") {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        assert.lengthOf(yield* store.getSettlementCandidates(threadId), 1);
+      }
       const resume = limitRecoveryCommand(
         armedShell,
         true,
@@ -7931,6 +7962,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       const after = yield* orchestrator.getThreadProjection(threadId);
       const resumes =
         scenario === "resume" ||
+        scenario === "inactivity" ||
         scenario === "failed-read" ||
         scenario === "auto-settle" ||
         scenario === "parent-reopened" ||
