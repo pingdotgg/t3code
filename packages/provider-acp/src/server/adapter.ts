@@ -165,6 +165,7 @@ import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_LITERAL_EMPTY_OPTION_VALUE,
   acpChoiceId,
+  acpSessionOptionValues,
   ACP_SESSION_MODE_OPTION_ID,
   flattenSelectChoices,
 } from "./sessionConfig.ts";
@@ -3400,6 +3401,43 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             modes.set(ACP_SESSION_MODE_OPTION_ID, modeId);
           }
           return modes;
+        });
+        // Picked options whose value configureSession could not give the agent.
+        const refusedOptionIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+        // The provider-wide catalog holds whichever session reported last, so a thread that picked
+        // no value for an option needs its own session's value to show.
+        const withSessionSelection = Effect.fnUntraced(function* (
+          sessionId: string,
+          metadata: OrchestrationV2ProviderThreadNativeMetadata | null,
+        ) {
+          const selection = yield* Ref.get(activeSelection);
+          if (
+            // Such a flavor shows its own options, not the session's under their ACP IDs.
+            flavor.applyModelSelection !== undefined ||
+            selection === null ||
+            selection.model.length === 0 ||
+            (yield* Ref.get(activeSessionId)) !== sessionId
+          ) {
+            return metadata;
+          }
+          const options = acpSessionOptionValues({
+            configOptions: yield* runtime.getConfigOptions,
+            modeState: yield* runtime.getModeState,
+          });
+          const reported = metadata?.modelSelection;
+          const modelSelection: ModelSelection = {
+            instanceId: selection.instanceId,
+            model: selection.model,
+            options,
+          };
+          if (
+            reported === undefined
+              ? options.length === 0
+              : modelSelectionsEqual(reported, modelSelection)
+          ) {
+            return metadata;
+          }
+          return { ...metadata, modelSelection };
         });
         const configuredRuntimeMode = yield* Ref.make<
           ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"] | null
@@ -11010,6 +11048,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               },
             );
           }
+          const refused = new Set<string>();
+          // Plan mode and the runtime policy move modes below; those are not the agent's answer.
+          const refuse = (id: string) => {
+            if (!isModeChoice(id)) refused.add(id);
+          };
           for (const selection of configSelections) {
             if (!availableConfigIds.has(selection.id)) continue;
             // Advertised values union models; skip per-model rejections instead of failing session open.
@@ -11022,9 +11065,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const advertisedValues = option.options.flatMap((entry) =>
                 "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
               );
-              if (!advertisedValues.includes(selection.value)) continue;
+              if (!advertisedValues.includes(selection.value)) {
+                refuse(selection.id);
+                continue;
+              }
             }
-            yield* writeOption(selection.id, selection.value);
+            if (!(yield* writeOption(selection.id, selection.value))) refuse(selection.id);
           }
           // An option such as a provider switch can change which models the agent offers.
           if (modelPending && !(yield* applyCatalogModel())) {
@@ -11130,6 +11176,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* validateModelSelection(modelSelection);
           yield* Ref.set(configuredModes, yield* readModes);
+          yield* Ref.set(refusedOptionIds, refused);
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
           yield* publishSessionConfiguration(runtime);
         });
@@ -11374,7 +11421,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         // Re-applying the thread's mode would undo a deliberate exit, such as leaving plan mode once
         // the plan was approved. Report it instead, so picking the old mode again is a real change.
-        // Likewise a model the agent kept after declining the pick, so it is not proposed again.
+        // Likewise a model or option value the agent kept after declining the pick, so the thread
+        // does not keep a value its turns do not run on.
         const reportAgentSelectionChanges = Effect.fnUntraced(function* (threadId: ThreadId) {
           const selection = yield* Ref.get(activeSelection);
           if (selection === null) return;
@@ -11394,13 +11442,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : undefined;
           const configured = yield* Ref.get(configuredModes);
           const live = yield* readModes;
+          const refused = yield* Ref.getAndSet(refusedOptionIds, new Set());
+          const kept = new Map<string, string>();
+          if (refused.size > 0) {
+            for (const option of yield* runtime.getConfigOptions) {
+              const value =
+                option.type === "select" && refused.has(option.id)
+                  ? acpChoiceId(option.currentValue)
+                  : undefined;
+              if (value !== undefined) kept.set(option.id, value);
+            }
+          }
           const changes: Array<{ id: string; from: string; to: string }> = [];
           const options = selection.options?.map((option) => {
-            const value = live.get(option.id);
+            const keptValue = kept.get(option.id);
+            const value = keptValue ?? live.get(option.id);
             if (
               value === undefined ||
               typeof option.value !== "string" ||
-              value === configured.get(option.id) ||
+              (keptValue === undefined && value === configured.get(option.id)) ||
               value === option.value
             ) {
               return option;
@@ -11704,6 +11764,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const hadPendingBackgroundTasks =
             (context.input.providerThread.pendingBackgroundTasks?.length ?? 0) > 0 ||
             (previousProviderThread?.pendingBackgroundTasks?.length ?? 0) > 0;
+          const settledNativeMetadata = yield* withSessionSelection(
+            context.nativeThreadId,
+            context.nativeMetadata,
+          );
+          if (settledNativeMetadata !== null && settledNativeMetadata !== context.nativeMetadata) {
+            context.nativeMetadata = settledNativeMetadata;
+            yield* Ref.update(nativeMetadataBySessionId, (current) =>
+              new Map(current).set(context.nativeThreadId, settledNativeMetadata),
+            );
+          }
           const updatedProviderThread: OrchestrationV2ProviderThread = {
             ...context.input.providerThread,
             providerSessionId: input.providerSessionId,
@@ -13290,13 +13360,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const rememberedNativeMetadata = (yield* Ref.get(nativeMetadataBySessionId)).get(
               requestedSessionId,
             );
-            const initialNativeMetadata =
+            const initialNativeMetadata = yield* withSessionSelection(
+              requestedSessionId,
               rememberedNativeMetadata === undefined
                 ? (turnInput.providerThread.nativeMetadata ?? null)
                 : {
                     ...turnInput.providerThread.nativeMetadata,
                     ...rememberedNativeMetadata,
-                  };
+                  },
+            );
             if (initialNativeMetadata !== null) {
               yield* Ref.update(nativeMetadataBySessionId, (current) =>
                 new Map(current).set(requestedSessionId, initialNativeMetadata),

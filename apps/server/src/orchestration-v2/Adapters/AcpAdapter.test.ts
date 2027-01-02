@@ -1771,6 +1771,43 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reports the effort the agent kept when it refuses a listed one", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-refused-effort");
+      const stored: ModelSelection = {
+        instanceId,
+        model: "default",
+        options: [{ id: "effort", value: "high" }],
+      };
+      const acp = yield* openAcpHarness({
+        instanceId,
+        modelSelection: stored,
+        runtime: {
+          configOptions: [
+            selectOpt("effort", "Effort", "thought_level", "low", [
+              ["low", "Low"],
+              ["high", "High"],
+            ]),
+          ],
+          onSetConfigOption: () =>
+            Effect.fail(
+              acpRequestError({
+                code: -32602,
+                message: "not offered by this model",
+                method: "session/set_config_option",
+              }),
+            ),
+          onPrompt: () => Effect.succeed(END_TURN),
+        },
+      });
+      yield* acp.thread.turn("first", { modelSelection: stored });
+      assert.deepStrictEqual(
+        acp.eventsOf("thread_model_selection.updated").map((e) => e.changes),
+        [[{ id: "effort", from: "high", to: "low" }]],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("reports a session's own option values when the thread never picked any", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-untouched-options");

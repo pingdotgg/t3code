@@ -4,6 +4,7 @@ import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_SESSION_MODE_OPTION_ID,
   acpProviderOptionDescriptors,
+  acpSessionOptionValues,
 } from "./sessionConfig.ts";
 
 describe("acpProviderOptionDescriptors", () => {
@@ -166,5 +167,53 @@ describe("acpProviderOptionDescriptors", () => {
 
     expect(currentValueFor(option)).toBeUndefined();
     expect(currentValueFor({ ...option, currentValue: "" })).toBe(ACP_EMPTY_OPTION_VALUE);
+  });
+});
+
+describe("acpSessionOptionValues", () => {
+  it("reports values under the descriptor IDs, with the session mode when no option carries it", () => {
+    const input = {
+      configOptions: [
+        {
+          id: "model",
+          name: "Model",
+          category: "model",
+          type: "select",
+          currentValue: "alpha",
+          options: [{ value: "alpha", name: "Alpha" }],
+        },
+        {
+          id: "effort",
+          name: "Effort",
+          category: "thought_level",
+          type: "select",
+          currentValue: "",
+          options: [
+            { value: "", name: "Default" },
+            { value: "high", name: "High" },
+          ],
+        },
+        { id: "web", name: "Web", type: "boolean", currentValue: true },
+      ],
+      modeState: {
+        currentModeId: "ask",
+        availableModes: [
+          { id: "ask", name: "Ask" },
+          { id: "code", name: "Code" },
+        ],
+      },
+    } as const;
+    const values = acpSessionOptionValues(input);
+    expect(values).toEqual([
+      { id: "effort", value: ACP_EMPTY_OPTION_VALUE },
+      { id: "web", value: true },
+      { id: ACP_SESSION_MODE_OPTION_ID, value: "ask" },
+    ]);
+    expect(
+      acpProviderOptionDescriptors(input).map(({ id, currentValue }) => ({
+        id,
+        value: currentValue,
+      })),
+    ).toEqual(values);
   });
 });

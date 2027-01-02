@@ -1,4 +1,8 @@
-import type { ProviderOptionChoice, ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type {
+  ProviderOptionChoice,
+  ProviderOptionDescriptor,
+  ProviderOptionSelection,
+} from "@t3tools/contracts/model";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 export interface AcpSessionMode {
@@ -250,4 +254,33 @@ export function acpProviderOptionDescriptors(input: {
   }
 
   return descriptors.slice(0, MAX_OPTION_DESCRIPTORS);
+}
+
+/** The session's current values under the IDs `acpProviderOptionDescriptors` gives them. */
+export function acpSessionOptionValues(input: {
+  readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
+  readonly modeState: AcpSessionModeState | undefined;
+}): ReadonlyArray<ProviderOptionSelection> {
+  const values: Array<ProviderOptionSelection> = [];
+  const seen = new Set<string>();
+  let hasModeCategory = false;
+  for (const option of input.configOptions) {
+    if (values.length === MAX_OPTION_DESCRIPTORS) return values;
+    if (option.category === "model" || option.category === "collaboration_mode") continue;
+    const id = boundedOpaqueValue(option.id, MAX_TEXT_LENGTH);
+    if (id === undefined || seen.has(id)) continue;
+    seen.add(id);
+    if (option.category === "mode") hasModeCategory = true;
+    const value =
+      option.type === "boolean" ? option.currentValue : acpChoiceId(option.currentValue);
+    if (value !== undefined) values.push({ id, value });
+  }
+  const modeId =
+    input.modeState === undefined || hasModeCategory || seen.has(ACP_SESSION_MODE_OPTION_ID)
+      ? undefined
+      : acpChoiceId(input.modeState.currentModeId);
+  if (modeId !== undefined && values.length < MAX_OPTION_DESCRIPTORS) {
+    values.push({ id: ACP_SESSION_MODE_OPTION_ID, value: modeId });
+  }
+  return values;
 }
