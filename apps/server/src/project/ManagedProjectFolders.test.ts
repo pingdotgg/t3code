@@ -121,6 +121,7 @@ const withScratch = <A, E>(
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
     | GitWorkflow.GitWorkflowService
+    | ServerSettings.ServerSettingsService
     | NodeServices.NodeServices
     | Scope.Scope
   >,
@@ -570,6 +571,36 @@ it.effect("starts a named project as a committed repository, and suffixes a take
         const third = yield* folders.createNamedProject({ name: "Pinball Stats" });
         assert.equal(third.workspaceRoot, path.join(root, "pinball-stats-3"));
         assert.isFalse(yield* fileSystem.exists(first.workspaceRoot));
+      }),
+    ),
+  ),
+);
+
+it.effect("starts named projects in the chosen projects folder only while it exists", () =>
+  withScratch(({ baseDir }) =>
+    withGitEnv(
+      TEST_IDENTITY,
+      Effect.gen(function* () {
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const create = folders
+          .createNamedProject({ name: "Pinball Stats", useProjectsFolder: true })
+          .pipe(Effect.provideService(HostProcess.HomeDirectory, baseDir));
+
+        yield* settings.updateSettings({ addProjectBaseDirectory: "~/code/" });
+        const missing = yield* Effect.flip(create);
+        assert.include(missing.message, path.join(baseDir, "code"));
+        assert.isFalse(yield* fileSystem.exists(path.join(baseDir, "code")));
+
+        yield* fileSystem.makeDirectory(path.join(baseDir, "code"));
+        const created = yield* create;
+        assert.equal(created.workspaceRoot, path.join(baseDir, "code", "pinball-stats"));
+
+        // Older clients preview T3's own folder, so theirs still goes there.
+        const legacy = yield* folders.createNamedProject({ name: "Pinball Stats" });
+        assert.equal(legacy.workspaceRoot, path.join(folders.namedProjectsRoot, "pinball-stats"));
       }),
     ),
   ),

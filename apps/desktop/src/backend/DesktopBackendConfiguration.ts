@@ -8,6 +8,8 @@ import {
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { mergePathValues } from "@t3tools/shared/shell";
+import { makeTailscaleServeTailnetStore } from "@t3tools/tailscale";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -17,6 +19,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -128,11 +131,6 @@ const WSL_FORWARDED_ENV_NAMES = [
 ] as const;
 
 const WSL_SERVER_SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-
-const nodeBinDirOf = (nodePath: string): string => {
-  const lastSlash = nodePath.lastIndexOf("/");
-  return lastSlash > 0 ? nodePath.slice(0, lastSlash) : "/usr/bin";
-};
 
 const backendChildEnvPatch = (): Record<string, string | undefined> =>
   Object.fromEntries(DESKTOP_BACKEND_ENV_NAMES.map((name) => [name, undefined]));
@@ -768,9 +766,8 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   // wsl.exe --exec omits the login-shell PATH needed to find provider CLIs and npm.
   const runtime = preflight.runtime;
   const launchPath =
-    runtime.kind === "executable"
-      ? `${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`
-      : `${nodeBinDirOf(runtime.nodePath)}:${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`;
+    mergePathValues(preflight.resolvedPath, WSL_SERVER_SYSTEM_PATH, "linux") ??
+    WSL_SERVER_SYSTEM_PATH;
   const command =
     runtime.kind === "executable"
       ? [runtime.entryPath]
@@ -885,6 +882,10 @@ export const make = Effect.gen(function* () {
       hostTailscaleServe: {
         tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
         tailscaleServePort: backendExposure.tailscaleServePort,
+        tailnetStore: yield* makeTailscaleServeTailnetStore(environment.stateDir).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, environment.path),
+        ),
       },
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),

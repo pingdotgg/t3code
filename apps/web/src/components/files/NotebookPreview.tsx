@@ -205,7 +205,8 @@ export default function NotebookPreview(props: {
                 className="min-w-0 overflow-clip rounded-md border border-border/60"
               >
                 <div className="border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-                  {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
+                  {cell.kind === "code" ? (cell.language ?? props.notebook.language) : cell.kind} ·{" "}
+                  {index + 1}
                 </div>
                 {cell.kind === "markdown" ? (
                   <AttachedImagesContext value={cell.images ?? NO_IMAGES}>
@@ -219,7 +220,7 @@ export default function NotebookPreview(props: {
                   </AttachedImagesContext>
                 ) : cell.source.trim() ? (
                   <NotebookSource
-                    name={notebookCellFileName(cell.kind, props.notebook.language)}
+                    name={notebookCellFileName(cell.kind, cell.language ?? props.notebook.language)}
                     text={cell.source}
                   />
                 ) : null}
