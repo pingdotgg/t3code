@@ -31,7 +31,7 @@ export class RelayConnectionTarget extends Schema.TaggedClass<RelayConnectionTar
   "RelayConnectionTarget",
   {
     ...ConnectionTargetBase,
-    /** Origin of the custom T3 Connect server when not the build's default hosted relay. */
+    /** The relay saved by older desktop clients, when known. */
     relayUrl: Schema.optionalKey(Schema.String),
   },
 ) {}

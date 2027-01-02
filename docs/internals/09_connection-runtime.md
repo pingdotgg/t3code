@@ -15,6 +15,9 @@
 - Disconnect preserves drafts, credentials and caches. Explicit removal clears them.
   Account changes must spare independent pairings. Only a listing authenticated as the
   current account may drop absent Connect routes. Preserve explicit removals across refresh.
+- A legacy desktop route saved on a different relay is already out of scope at startup.
+  Drop it and its pull request routing permission before dialing. The current relay can
+  list the machine again without inheriting the old permission.
 - Exclude connecting or retrying `alwaysOn: false` machines from fleet waits when another host
   can connect. Keep explicit opens and blocked connections visible.
   Missing means always on for waits. Automatic downloads require explicit true.

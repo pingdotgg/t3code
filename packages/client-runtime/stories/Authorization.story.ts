@@ -298,6 +298,130 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
+  it.effect.each(["writable", "temporarily read-only"] as const)(
+    "waits for the current relay to list a host migrated from another relay (%s catalog)",
+    (catalog) => {
+      const local = Story.Host.define("here", {
+        label: "Here",
+        httpBaseUrl: "https://here.example.test",
+        dpopEnabled: true,
+      });
+      const other = Story.Host.define("away", {
+        label: "Away",
+        httpBaseUrl: "https://away.example.test",
+        dpopEnabled: true,
+      });
+      return Story.make({ name: "desktop-relay-migration", hosts: [local, other] })(
+        Story.do(
+          "load the old desktop catalog before discovery comes online",
+          ({ storage, relay }) => {
+            relay.listFails = true;
+            for (const [box, relayUrl] of [
+              [local, "https://RELAY.example.test:443/"],
+              [other, "https://other.example.test/"],
+            ] as const) {
+              storage.targetsByEnv.set(box.environmentId, [
+                new RelayConnectionTarget({
+                  environmentId: box.environmentId,
+                  label: box.environmentId,
+                  relayUrl,
+                }),
+              ]);
+            }
+            // These grants are stored separately from the imported catalog.
+            storage.prRoutingPermissions = [local, other].map(({ environmentId }) => ({
+              environmentId,
+              connectionKey: JSON.stringify(["RelayConnectionTarget", environmentId]),
+              permission: "read-write",
+            }));
+          },
+        ),
+        ...(catalog === "writable"
+          ? []
+          : [
+              Story.Connection.injectStorageFault({
+                hook: "registrationRemove",
+                message: "catalog read only",
+              }),
+            ]),
+        Story.Client.restart(),
+        Story.Relay.linkHost(local),
+        Story.Relay.signIn("account-1"),
+        Story.advance("10 seconds"),
+        Story.Client.awaitConnected(local, { minGeneration: 1 }),
+        Story.do("only the known id reached this relay", (state) => {
+          expect(state.relay.connectCalls.map((call) => call.environmentId)).toEqual([
+            local.environmentId,
+          ]);
+        }),
+        Auth.expectRegistryState({ absent: [other], removedTombstonesEmpty: true }),
+        Story.Relay.linkHost(other),
+        Story.do("the current account can list both now", (state) => {
+          state.relay.listFails = false;
+        }),
+        Story.Relay.refreshDiscovery(),
+        Story.Client.awaitConnected(other, { minGeneration: 1 }),
+        Story.Connection.expectEntry(other, { prRoutingPermission: "off" }),
+        Story.Connection.expectEntry(local, { prRoutingPermission: "read-write" }),
+        Story.do("restart before the next listing", (state) => {
+          state.relay.listFails = true;
+        }),
+        Story.Client.restart(),
+        Auth.expectRegistryState({ present: [local, other] }),
+        Story.Client.awaitConnected(other, { minGeneration: 1 }),
+        Story.Client.awaitConnected(local, { minGeneration: 1 }),
+        Story.Relay.signOut(),
+        Auth.expectRegistryState({ absent: [local, other] }),
+      );
+    },
+  );
+
+  it.effect(
+    "keeps other machines usable when a migrated relay cannot be removed at startup",
+    () => {
+      const local = Story.Host.define("local-machine", {
+        label: "Local",
+        httpBaseUrl: "https://local-machine.example.test",
+      });
+      const other = Story.Host.define("old-relay", {
+        label: "Remote",
+        httpBaseUrl: "https://remote.example.test",
+        dpopEnabled: true,
+      });
+      return Story.make({ name: "desktop-relay-write-fails", hosts: [local, other] })(
+        Story.Client.registerBearer(local),
+        Story.Client.awaitConnected(local, { minGeneration: 1 }),
+        Story.do("load a legacy machine from the old relay", (state) => {
+          state.relay.listFails = true;
+          state.storage.targetsByEnv.set(other.environmentId, [
+            new RelayConnectionTarget({
+              environmentId: other.environmentId,
+              label: "Office",
+              relayUrl: "https://old.example.test",
+            }),
+          ]);
+        }),
+        Story.Connection.injectStorageFault({
+          hook: "registrationRemove",
+          message: "catalog read only",
+        }),
+        Story.Client.restart(),
+        Story.Relay.signIn("account-1"),
+        Story.advance("10 seconds"),
+        Story.Client.awaitConnected(local, { minGeneration: 1 }),
+        Story.do("no wrong-relay attempt", (state) => {
+          expect(state.relay.connectCalls).toEqual([]);
+        }),
+        Story.Relay.signOut(),
+        Story.do("drop the old account's data when the write recovers", (state) => {
+          expect(state.storage.ownedDataCleared).toContain(other.environmentId);
+          expect(state.storage.targetsByEnv.has(other.environmentId)).toBe(false);
+        }),
+        Story.Client.expectConnected(local),
+      );
+    },
+  );
+
   it.effect(
     "drops the T3 Connect routes of a machine the account no longer lists, and no data",
     () => {

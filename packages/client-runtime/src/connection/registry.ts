@@ -1,3 +1,4 @@
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
@@ -15,6 +16,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { ManagedRelayClient } from "../relay/managedRelay.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
   type ConnectionCatalogEntry,
@@ -274,7 +276,61 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
-  const persistedTargets = yield* storage.list;
+  const forgetRoutingTrust = (
+    environmentId: EnvironmentId,
+    operation: "register-connection" | "set-connection-routes" | "remove-connection",
+  ) =>
+    pullRequestRoutingPermissions.forget(environmentId).pipe(
+      Effect.mapError(
+        (error) =>
+          new Persistence.ConnectionPersistenceError({
+            operation,
+            message: error.message,
+          }),
+      ),
+    );
+
+  const relayUrl = normalizeSecureRelayUrl((yield* ManagedRelayClient).relayUrl);
+  let persistedTargets = yield* storage.list;
+  // An older desktop saved the relay that knew this id. Until the current
+  // account lists it, treat it like a machine no longer listed on Connect.
+  const fromOtherRelay = (target: ConnectionTarget) =>
+    relayUrl !== null &&
+    target._tag === "RelayConnectionTarget" &&
+    target.relayUrl !== undefined &&
+    normalizeSecureRelayUrl(target.relayUrl) !== relayUrl;
+  const dropMigratedRelay = (environmentId: EnvironmentId) =>
+    forgetRoutingTrust(environmentId, "remove-connection").pipe(
+      Effect.andThen(registrations.remove(environmentId, { connectOnly: true })),
+    );
+  const otherRelay = persistedTargets.filter(fromOtherRelay);
+  const deferredDrops = new Set<EnvironmentId>();
+  if (otherRelay.length > 0) {
+    for (const { environmentId } of otherRelay) {
+      yield* dropMigratedRelay(environmentId).pipe(
+        Effect.catch((error) => {
+          deferredDrops.add(environmentId);
+          return Effect.logWarning("Could not drop a machine saved on another relay.", {
+            environmentId,
+            error,
+          });
+        }),
+      );
+    }
+    // A failed write must neither dial the wrong relay nor block unrelated machines.
+    persistedTargets = (yield* storage.list).filter(
+      (target) => !deferredDrops.has(target.environmentId),
+    );
+  }
+  // A later listing must not adopt the stale record as if another tab saved it.
+  // Retry only while the old route is still there, under the machine's lease lock.
+  const retryMigratedDrop = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
+    const stored = yield* storage.list;
+    if (stored.some((target) => target.environmentId === environmentId && fromOtherRelay(target))) {
+      yield* dropMigratedRelay(environmentId);
+    }
+    deferredDrops.delete(environmentId);
+  });
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
   const initialLastConnectedRoutes = yield* storage.listLastConnectedRoutes;
@@ -658,20 +714,6 @@ export const make = Effect.gen(function* () {
     yield* createServiceScope(entry);
   });
 
-  const forgetRoutingTrust = (
-    environmentId: EnvironmentId,
-    operation: "register-connection" | "set-connection-routes",
-  ) =>
-    pullRequestRoutingPermissions.forget(environmentId).pipe(
-      Effect.mapError(
-        (error) =>
-          new Persistence.ConnectionPersistenceError({
-            operation,
-            message: error.message,
-          }),
-      ),
-    );
-
   const persistedRoutes = (entry: ConnectionCatalogEntry) =>
     connectionRoutes(entry).map((route) => route.target as PersistedConnectionTarget);
 
@@ -752,14 +794,18 @@ export const make = Effect.gen(function* () {
           yield* assertKnownAddress(incoming);
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
-        if (options?.adopt !== undefined) {
-          if (
-            options.adopt !== (yield* Ref.get(relayGeneration)) ||
+        if (
+          options?.adopt !== undefined &&
+          (options.adopt !== (yield* Ref.get(relayGeneration)) ||
             previous !== undefined ||
-            (yield* storage.listRemoved).includes(environmentId)
-          ) {
-            return false;
-          }
+            (yield* storage.listRemoved).includes(environmentId))
+        ) {
+          return false;
+        }
+        if (!previous && deferredDrops.has(environmentId)) {
+          yield* retryMigratedDrop(environmentId);
+        }
+        if (options?.adopt !== undefined) {
           const stored = (yield* storage.list).filter(
             (target) => target.environmentId === environmentId,
           );
@@ -1375,6 +1421,9 @@ export const make = Effect.gen(function* () {
           discard: true,
         },
       );
+      for (const environmentId of deferredDrops) {
+        yield* withLeaseLock(environmentId, retryMigratedDrop(environmentId));
+      }
       yield* Effect.forEach(
         yield* unlisted,
         (environmentId) =>
