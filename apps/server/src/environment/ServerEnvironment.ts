@@ -138,6 +138,12 @@ const makeIdentity = Effect.gen(function* () {
         prefix: ".environment-id-",
       });
       yield* fileSystem.writeFileString(tempPath, `${value}\n`);
+      // Losing power before the contents reach the disk can leave a published file of NULs.
+      yield* fileSystem.open(tempPath, { flag: "r+" }).pipe(
+        Effect.flatMap((file) => file.sync),
+        Effect.scoped,
+        Effect.ignore,
+      );
       // Publish the completed file without replacing an ID created by another process.
       yield* fileSystem.link(tempPath, destinationPath).pipe(
         Effect.catchIf(
@@ -152,7 +158,12 @@ const makeIdentity = Effect.gen(function* () {
         // A second name keeps the damaged file, and never replaces one kept earlier.
         yield* fileSystem
           .link(serverConfig.environmentIdPath, `${serverConfig.environmentIdPath}.damaged`)
-          .pipe(Effect.ignore);
+          .pipe(
+            Effect.catchIf(
+              (cause) => cause.reason._tag === "AlreadyExists",
+              () => Effect.void,
+            ),
+          );
         yield* fileSystem.rename(tempPath, serverConfig.environmentIdPath);
       }
     },

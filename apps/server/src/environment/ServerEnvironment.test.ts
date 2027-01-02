@@ -194,49 +194,70 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       expect(descriptor.capabilities.voiceTranscription).toBe(host.supported);
     }),
   );
-  it.effect("leaves an environment id file alone when it is partly damaged or cannot be read", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-server-environment-keep-test-",
-      });
-      const serverConfig = yield* makeServerConfig(baseDir);
-      yield* fileSystem.makeDirectory(serverConfig.stateDir, { recursive: true });
-      const start = (fs: FileSystem.FileSystem) =>
-        Effect.gen(function* () {
-          const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
-          return yield* identity.getEnvironmentId;
-        }).pipe(
-          Effect.provide(Layer.fresh(ServerEnvironment.layerIdentity)),
-          Effect.provideService(ServerConfig.ServerConfig, serverConfig),
-          Effect.provideService(FileSystem.FileSystem, fs),
-        );
-      const partial = `0b6f5a52-7c1e${"\0".repeat(24)}`;
-      yield* fileSystem.writeFileString(serverConfig.environmentIdPath, partial);
-      // Never a shortened ID: that would be a different machine to every paired client.
-      expect(yield* start(fileSystem)).toBe(partial);
-      expect(yield* fileSystem.readFileString(serverConfig.environmentIdPath)).toBe(partial);
+  it.effect(
+    "leaves an environment id file alone when it is partly damaged, unreadable or cannot be kept",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-keep-test-",
+        });
+        const serverConfig = yield* makeServerConfig(baseDir);
+        yield* fileSystem.makeDirectory(serverConfig.stateDir, { recursive: true });
+        const start = (fs: FileSystem.FileSystem) =>
+          Effect.gen(function* () {
+            const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+            return yield* identity.getEnvironmentId;
+          }).pipe(
+            Effect.provide(Layer.fresh(ServerEnvironment.layerIdentity)),
+            Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+            Effect.provideService(FileSystem.FileSystem, fs),
+          );
+        const partial = `0b6f5a52-7c1e${"\0".repeat(24)}`;
+        yield* fileSystem.writeFileString(serverConfig.environmentIdPath, partial);
+        // Never a shortened ID: that would be a different machine to every paired client.
+        expect(yield* start(fileSystem)).toBe(partial);
+        expect(yield* fileSystem.readFileString(serverConfig.environmentIdPath)).toBe(partial);
 
-      const id = "0b6f5a52-7c1e-4d0a-9a55-2f3f0c1f7a11";
-      yield* fileSystem.writeFileString(serverConfig.environmentIdPath, `${id}\n`);
-      const locked = yield* Effect.exit(
-        start({
-          ...fileSystem,
-          readFileString: (path) =>
-            path === serverConfig.environmentIdPath
-              ? PlatformError.systemError({
-                  _tag: "Busy",
-                  module: "FileSystem",
-                  method: "readFileString",
-                  pathOrDescriptor: path,
-                })
-              : fileSystem.readFileString(path),
-        }),
-      );
-      expect(locked._tag).toBe("Failure");
-      expect(yield* start(fileSystem)).toBe(id);
-      expect(yield* fileSystem.exists(`${serverConfig.environmentIdPath}.damaged`)).toBe(false);
-    }),
+        const id = "0b6f5a52-7c1e-4d0a-9a55-2f3f0c1f7a11";
+        yield* fileSystem.writeFileString(serverConfig.environmentIdPath, `${id}\n`);
+        const locked = yield* Effect.exit(
+          start({
+            ...fileSystem,
+            readFileString: (path) =>
+              path === serverConfig.environmentIdPath
+                ? PlatformError.systemError({
+                    _tag: "Busy",
+                    module: "FileSystem",
+                    method: "readFileString",
+                    pathOrDescriptor: path,
+                  })
+                : fileSystem.readFileString(path),
+          }),
+        );
+        expect(locked._tag).toBe("Failure");
+        expect(yield* start(fileSystem)).toBe(id);
+
+        const damaged = "\0".repeat(37);
+        yield* fileSystem.writeFileString(serverConfig.environmentIdPath, damaged);
+        const notKept = yield* Effect.exit(
+          start({
+            ...fileSystem,
+            link: (from, to) =>
+              to.endsWith(".damaged")
+                ? PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "link",
+                    pathOrDescriptor: to,
+                  })
+                : fileSystem.link(from, to),
+          }),
+        );
+        expect(notKept._tag).toBe("Failure");
+        expect(yield* fileSystem.readFileString(serverConfig.environmentIdPath)).toBe(damaged);
+        expect(yield* fileSystem.exists(`${serverConfig.environmentIdPath}.damaged`)).toBe(false);
+      }),
   );
   it.effect.each([
     { name: "missing", content: undefined },
