@@ -6675,58 +6675,69 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.projectId, SCRATCH_PROJECT_ID);
 
-      // A second side chat starts from a finished turn of the parent, which its first message reads.
-      const send = (key: string, target: ThreadId) =>
+      const send = (text: string, target: ThreadId, instanceId = modelSelection.instanceId) =>
         orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make(`side-recovery-${key}`),
+          commandId: CommandId.make(`side-recovery-${text}`),
           threadId: target,
-          messageId: MessageId.make(`side-recovery-${key}`),
-          text: key,
+          messageId: MessageId.make(`side-recovery-${text}`),
+          text,
           attachments: [],
+          modelSelection: { ...modelSelection, instanceId },
           createdBy: "user",
           creationSource: "web",
           dispatchMode: { type: "start_immediately" },
         });
-      yield* send("parent-turn", parentId);
-      yield* (yield* EffectOutbox.EffectOutboxV2).cancelUnsettled({
-        threadId: parentId,
-        effectTypes: ["provider-turn.start"],
-        reason: "provider completion supplied by fixture",
-      });
-      const run = (yield* orchestrator.getThreadProjection(parentId)).runs[0]!;
-      const now = yield* DateTime.now;
-      yield* (yield* EventSink.EventSinkV2).write({
-        events: [
-          {
-            id: EventId.make("side-recovery-parent-completed"),
-            type: "run.updated",
-            threadId: parentId,
-            runId: run.id,
-            occurredAt: now,
-            payload: {
-              ...run,
-              status: "completed",
-              startedAt: now,
-              completedAt: now,
-              checkpointId: CheckpointId.make("side-recovery-checkpoint"),
+      const completeTurn = Effect.fn(function* (text: string, target: ThreadId) {
+        yield* send(text, target);
+        yield* (yield* EffectOutbox.EffectOutboxV2).cancelUnsettled({
+          threadId: target,
+          effectTypes: ["provider-turn.start"],
+          reason: "provider completion supplied by fixture",
+        });
+        const run = (yield* orchestrator.getThreadProjection(target)).runs.at(-1)!;
+        const now = yield* DateTime.now;
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make(`side-recovery-${text}`),
+              type: "run.updated",
+              threadId: target,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                ...run,
+                status: "completed",
+                startedAt: now,
+                completedAt: now,
+                checkpointId: CheckpointId.make(`side-recovery-${text}`),
+              },
             },
-          },
-        ],
+          ],
+        });
       });
-      const unsentId = ThreadId.make("side-recovery-unsent");
-      yield* orchestrator.dispatch({
-        type: "thread.fork",
-        commandId: CommandId.make("side-recovery-unsent"),
-        sourceThreadId: parentId,
-        targetThreadId: unsentId,
-        sourcePoint: { type: "latest_stable" },
-        sideChat: true,
-        createdBy: "user",
-        creationSource: "web",
-      });
+      const fork = (suffix: string, sourceThreadId: ThreadId, sideChat: boolean) =>
+        orchestrator
+          .dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make(`side-recovery-${suffix}`),
+            sourceThreadId,
+            targetThreadId: ThreadId.make(`side-recovery-${suffix}`),
+            sourcePoint: { type: "latest_stable" },
+            sideChat,
+            createdBy: "user",
+            creationSource: "web",
+          })
+          .pipe(Effect.as(ThreadId.make(`side-recovery-${suffix}`)));
+      yield* completeTurn("PARENT_FACT", parentId);
+      const unsentId = yield* fork("unsent", parentId, true);
+      const usedId = yield* fork("used", parentId, true);
+      yield* completeTurn("SIDE_FACT", usedId);
+      yield* completeTurn("PARENT_LATER", parentId);
       yield* fs.remove(replacement, { recursive: true });
-      yield* workspace.moveWorkspace({ threadId: unsentId, target: { type: "scratch" } });
+      for (const id of [unsentId, usedId])
+        yield* workspace.moveWorkspace({ threadId: id, target: { type: "scratch" } });
+      const regularId = yield* fork("regular", usedId, false);
 
       yield* (yield* ProjectService.ProjectService).delete({
         commandId: CommandId.make("side-recovery-remove"),
@@ -6738,17 +6749,38 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const stranded = yield* shellOf(threadId);
       assert.isDefined(stranded);
       assert.isTrue(isListedThreadLineage(stranded!.lineage));
-      assert.isNull(stranded!.forkedFrom);
 
-      // Both can still take their first message once the parent's content would be purged.
+      // The model still gets the parent's conversation once its content would be purged, and the
+      // recovered chats still show only their own.
       yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
       yield* send("first", threadId);
       yield* send("unsent-first", unsentId);
-      const { contextHandoffs } = yield* orchestrator.getThreadProjection(unsentId);
-      assert.include(
-        contextHandoffs.map((handoff) => handoff.strategy),
-        "full_thread_summary",
-      );
+      yield* send("used-switched", usedId, alternateInstanceId);
+      yield* send("regular-switched", regularId, alternateInstanceId);
+      const delivered = Effect.fn(function* (id: ThreadId) {
+        const { runs, contextHandoffs } = yield* orchestrator.getThreadProjection(id);
+        return contextHandoffs
+          .filter((handoff) => handoff.targetRunId === runs.at(-1)?.id)
+          .flatMap(({ history, summaryText }) => [
+            summaryText ?? "",
+            ...(history?.messages ?? []).map((message) => message.text),
+          ])
+          .join("\n");
+      });
+      const unsent = yield* delivered(unsentId);
+      assert.include(unsent, "PARENT_FACT");
+      assert.include(unsent, "PARENT_LATER");
+      for (const id of [usedId, regularId]) {
+        const text = yield* delivered(id);
+        assert.include(text, "PARENT_FACT");
+        assert.include(text, "SIDE_FACT");
+      }
+      const { visibleTurnItems } = yield* orchestrator.getThreadProjection(usedId);
+      assert.isFalse(visibleTurnItems.some((row) => row.visibility === "inherited"));
+      const page = yield* orchestrator.getTimelinePage(usedId, { limit: 50 });
+      assert.isFalse(page.items.some((row) => row.sourceThreadId === parentId));
+      const usedShell = yield* shellOf(usedId);
+      assert.equal(usedShell?.visibleItemCount, usedShell?.itemCount);
     }).pipe(Effect.scoped),
   );
 

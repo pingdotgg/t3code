@@ -1,6 +1,6 @@
 import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { isListedThreadLineage, sideChatContextThreadId } from "@t3tools/contracts/orchestrationV2";
 import {
   PROJECT_TRACKED_FOLDERS_MAX,
   type Project,
@@ -942,11 +942,13 @@ export const make = Effect.gen(function* () {
   });
 
   // A side chat the user moved out of a lost folder outlives its parent, so it becomes a thread of
-  // its own. It drops the fork point too, which would show the parent's history in it, and keeps
-  // its root, by which its own subagents are found.
+  // its own. It keeps its fork point, which holds the parent's history for the model, the parent as
+  // its context thread, which keeps that history out of its timeline, and its root, by which its own
+  // subagents are found.
   const detachSideChat = Effect.fn("ProjectService.detachSideChat")(function* (threadId: ThreadId) {
     const thread = yield* threadProjections.getThread(threadId);
     if (thread.deletedAt !== null || thread.lineage.sideChat !== true) return;
+    const contextThreadId = sideChatContextThreadId(thread.lineage);
     yield* eventSink.write({
       events: [
         {
@@ -960,8 +962,8 @@ export const make = Effect.gen(function* () {
               parentThreadId: null,
               relationshipToParent: null,
               rootThreadId: thread.lineage.rootThreadId,
+              ...(contextThreadId === null ? {} : { sideChatContextThreadId: contextThreadId }),
             },
-            forkedFrom: null,
           },
         },
       ],
