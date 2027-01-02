@@ -2044,6 +2044,7 @@ export default function ChatView(props: ChatViewProps) {
     runs: serverProjection?.runs ?? EMPTY_RUNS,
     activityRun: activeActivityRun,
     localPreparing: isLocallyPreparingWorktree,
+    isScratch: activeProjectIsScratch,
     sendQueuesBehindSetup,
     // Include optimistic sends to retire the row before the server echo.
     userMessages: timelineMessages.filter((message) => message.role === "user"),

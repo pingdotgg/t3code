@@ -301,7 +301,11 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
 
 type Rows = { [Type in EntryCellType]: TimelineRow } & {
   history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
-  worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
+  worktreeSetup: {
+    readonly setup: WorktreeSetupCardProps | null;
+    readonly scratch: boolean;
+    readonly chipCarried: boolean;
+  };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
   captainStatus: {
     readonly kind: CaptainStatus["kind"];
@@ -344,6 +348,7 @@ const sameWorktreeSetupRow = (
 ) =>
   left.data.setup?.snapshot === right.data.setup?.snapshot &&
   left.data.setup?.turnStarted === right.data.setup?.turnStarted &&
+  left.data.scratch === right.data.scratch &&
   left.data.chipCarried === right.data.chipCarried;
 
 const samePendingGuestRow = (
@@ -369,7 +374,7 @@ const renderers = {
   ),
   worktreeSetup: ({ item }: { readonly item: { readonly data: Rows["worktreeSetup"] } }) =>
     item.data.setup === null ? (
-      <WorktreePreparingHeader />
+      <WorktreePreparingHeader scratch={item.data.scratch} />
     ) : (
       <WorktreeSetupCard {...item.data.setup} chipCarried={item.data.chipCarried} />
     ),
@@ -598,6 +603,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
   const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
+  const scratchWorkspaceRoot = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.scratchWorkspaceRoot,
+  );
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const m = useMessages();
   // A stable selector runs once per change to the project list, not once per render.
@@ -1536,6 +1545,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           threadRef={threadRef}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
+          scratch={project !== null && isScratchProject(project, scratchWorkspaceRoot)}
           hasWorktree={shell?.worktreePath != null}
           syncingMessages={syncingMessages}
           latestRun={latestRun}
@@ -1624,6 +1634,7 @@ interface ThreadTimelinePaneProps {
   readonly threadRef: ScopedThreadRef;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
+  readonly scratch: boolean;
   readonly hasWorktree: boolean;
   readonly syncingMessages: boolean;
   readonly latestRun: ThreadFeedLatestRun | null;
@@ -1655,6 +1666,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     threadRef,
     guestShare,
     shellPreparing,
+    scratch,
     hasWorktree,
     syncingMessages,
     latestRun,
@@ -1846,7 +1858,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           },
     [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
   );
-  const preparingWorktree =
+  const preparing =
     worktreeSetupProps === null && (latestRun?.status === "preparing" || shellPreparing);
 
   useEffect(() => {
@@ -1978,19 +1990,27 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       listed.push(
         toRow(presented[index]!, index - 1 === setupAnchorIndex ? undefined : presented[index - 1]),
       );
-      if (index === setupAnchorIndex && (worktreeSetupProps !== null || preparingWorktree)) {
+      if (index === setupAnchorIndex && (worktreeSetupProps !== null || preparing)) {
         listed.push({
           type: "worktreeSetup",
           key: `worktree-setup:${threadId}`,
-          data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
+          data: {
+            setup: worktreeSetupProps,
+            scratch,
+            chipCarried: setupFoldRowId !== undefined,
+          },
         });
       }
     }
-    if (setupAnchorIndex < 0 && (worktreeSetupProps !== null || preparingWorktree)) {
+    if (setupAnchorIndex < 0 && (worktreeSetupProps !== null || preparing)) {
       listed.push({
         type: "worktreeSetup",
         key: `worktree-setup:${threadId}`,
-        data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
+        data: {
+          setup: worktreeSetupProps,
+          scratch,
+          chipCarried: setupFoldRowId !== undefined,
+        },
       });
     }
     if (pendingEntry !== null && presented.length === 0) {
@@ -2272,11 +2292,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     mergeBackPending,
     pendingEntry,
     pendingGuestMessages,
-    preparingWorktree,
+    preparing,
     projection,
     revealedMessageId,
     rows,
     runlessWorkStartedAt,
+    scratch,
     setupTurnStarted,
     syncingMessages,
     theme,
@@ -2401,7 +2422,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const showEmptyPlaceholder =
     projection !== null &&
     items.length === 0 &&
-    !preparingWorktree &&
+    !preparing &&
     worktreeSetupProps === null &&
     activeWorkStartedAt === null &&
     pendingGuestMessages.length === 0 &&

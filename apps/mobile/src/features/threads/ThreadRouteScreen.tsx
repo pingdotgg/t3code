@@ -1469,7 +1469,12 @@ function ThreadRouteContent(
   const creationState = ((): ThreadDetailScreenProps["creationState"] => {
     if (selectedThreadCreation === null) {
       return awaitingBootstrapTurn
-        ? { kind: "preparing", preparingWorktree: true, serverOwned: true }
+        ? // Every first run starts out preparing; a No project thread has no worktree to set up.
+          {
+            kind: "preparing",
+            preparingWorktree: selectedThreadProject?.isScratch !== true,
+            serverOwned: true,
+          }
         : null;
     }
     // The creation is held until its detail loads, so a failed load would read as preparing forever.
