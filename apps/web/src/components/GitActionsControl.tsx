@@ -466,7 +466,9 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const [publishVisibility, setPublishVisibility] =
     useState<SourceControlRepositoryVisibility>("private");
   const [publishRemoteName, setPublishRemoteName] = useState("origin");
-  const [publishProtocol, setPublishProtocol] = useState<SourceControlCloneProtocol>("ssh");
+  const [publishProtocol, setPublishProtocol] = useState<SourceControlCloneProtocol>("auto");
+  // Auto tries SSH first and falls back to HTTPS, so it shows as SSH until one is picked.
+  const shownPublishProtocol = publishProtocol === "auto" ? "ssh" : publishProtocol;
   const [publishWizardStep, setPublishWizardStep] = useState(0);
   const repositoryInputRef = useRef<HTMLInputElement>(null);
   const openingRef = useRef(0);
@@ -864,9 +866,10 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                       <T>Protocol</T>
                     </span>
                     <ToggleGroup
-                      value={[publishProtocol]}
+                      value={[shownPublishProtocol]}
                       onValueChange={(next) => {
-                        const protocol = next[0];
+                        // Clicking the highlighted option empties the group; that still picks it.
+                        const protocol = next[0] ?? shownPublishProtocol;
                         if (protocol === "ssh" || protocol === "https") {
                           setPublishProtocol(protocol);
                         }
