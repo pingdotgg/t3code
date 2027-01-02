@@ -298,6 +298,9 @@ function showDetailInTab(
     payload: primary.params === undefined ? { name: primary.name } : primary,
     target: stack.key,
   });
+  // A page with unsaved changes stayed open to ask, and what goes on top would replace its draft.
+  const shown = stackOf(tab);
+  if (shown !== undefined && topOf(shown)?.name !== primary.name) return;
   for (const screen of followUps) {
     container.dispatch({
       type: "PUSH",

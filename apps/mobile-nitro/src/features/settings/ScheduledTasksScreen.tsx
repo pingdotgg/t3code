@@ -593,7 +593,9 @@ function ScheduledTaskEditor(props: {
   const [saving, setSaving] = useState(false);
   const submissionPending = useRef(false);
   // Discarding would not stop a save that has started, so leaving meanwhile does not offer it.
-  const leave = useLeaveGuard(!saving && hasScheduledTaskDraftChanges(base, draft), () => {
+  // `base` can trail the saved task for a field edited here, so an existing task compares with itself.
+  const saved = task === null ? base : editDraft(task);
+  const leave = useLeaveGuard(!saving && hasScheduledTaskDraftChanges(saved, draft), () => {
     // The pickers edit this session too, so the page opens again on it.
     setScheduledTaskEditorSession(activeSession);
     navigation.push("ScheduledTask", {

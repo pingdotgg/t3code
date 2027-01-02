@@ -127,6 +127,14 @@ describe("scheduledTaskDraft", () => {
   it("detects draft changes accurately", () => {
     const initial = createDraft(projectA, selection);
     expect(hasScheduledTaskDraftChanges(initial, { ...initial })).toBe(false);
+    const schedule = { ...initial.schedule, runAt: "2027-01-02T09:00:00.000Z" };
+    expect(hasScheduledTaskDraftChanges(initial, { ...initial, schedule })).toBe(false);
+    expect(
+      hasScheduledTaskDraftChanges(initial, {
+        ...initial,
+        schedule: { ...schedule, mode: "once" },
+      }),
+    ).toBe(true);
     expect(
       hasScheduledTaskDraftChanges(initial, { ...initial, runtimeMode: "approval-required" }),
     ).toBe(true);
@@ -171,6 +179,8 @@ describe("scheduledTaskDraft", () => {
       elsewhere,
     );
     const restored = { ...edited, draft: { ...edited.draft, title: opened.draft.title } };
+    // Leaving the form compares with the saved task, which has the other title.
+    expect(hasScheduledTaskDraftChanges(editDraft(elsewhere), restored.draft)).toBe(true);
     // Any task's run sends the list again.
     expect(rebaseScheduledTaskEditorSession(restored, { ...elsewhere }).draft).toMatchObject({
       title: opened.draft.title,
