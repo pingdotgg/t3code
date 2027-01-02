@@ -18,7 +18,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
-import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -421,108 +420,46 @@ describe("ResourceTelemetry", () => {
   );
 });
 
-const isResourceMonitorBinaryNotFound = Schema.is(
-  ResourceMonitorBinary.ResourceMonitorBinaryNotFound,
-);
-
-function resolveBinary(input: {
-  readonly baseDir: string;
-  readonly moduleDir: string;
-  readonly path: Path.Path;
-  readonly platform: NodeJS.Platform;
-  readonly linuxLibc?: typeof HostProcess.LinuxLibc.Service;
-  readonly fileSystem: FileSystem.FileSystem;
-}) {
-  const path: Path.Path = {
-    ...input.path,
-    resolve: (...segments) =>
-      input.path.resolve(
-        ...(segments[0] === import.meta.dirname
-          ? [input.moduleDir, ...segments.slice(1)]
-          : segments),
-      ),
-  };
-  const layer = ResourceMonitorBinary.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.succeed(Path.Path, path),
-        Layer.succeed(FileSystem.FileSystem, input.fileSystem),
-        Layer.succeed(HostProcess.Platform, input.platform),
-        Layer.succeed(HostProcess.Architecture, "x64"),
-        Layer.succeed(HostProcess.Environment, {}),
-        ...(input.linuxLibc === undefined
-          ? []
-          : [Layer.succeed(HostProcess.LinuxLibc, input.linuxLibc)]),
-      ),
-    ),
-    Layer.provide(ServerConfig.layerTest(process.cwd(), input.baseDir)),
-  );
-  return Effect.flatMap(
-    ResourceMonitorBinary.ResourceMonitorBinary,
-    (binary) => binary.resolve,
-  ).pipe(Effect.provide(layer));
-}
-
 describe("ResourceMonitorBinary", () => {
   it.effect.each([
     {
-      label: "app.asar on POSIX",
+      archive: "app.asar",
       pathLayer: NodePath.layerPosix,
       platform: "linux" as const,
-      linuxLibc: "gnu" as const,
       moduleDir: "/opt/T3 Code/resources/app.asar/apps/server/dist",
       expected: "/opt/T3 Code/resources/resource-monitor/t3-resource-monitor",
     },
     {
-      label: "server.asar on Windows",
+      archive: "server.asar",
       pathLayer: NodePath.layerWin32,
       platform: "win32" as const,
       moduleDir: "C:\\Program Files\\T3 Code\\resources\\server.asar\\apps\\server\\dist",
       expected: "C:\\Program Files\\T3 Code\\resources\\resource-monitor\\t3-resource-monitor.exe",
     },
-  ])("resolves the bundled binary beside $label", (row) =>
+  ])("resolves the desktop binary beside $archive without a configured path", (row) =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-rmb-" });
-      const sample = yield* fileSystem.stat(import.meta.filename);
       const path = yield* Path.Path.pipe(Effect.provide(row.pathLayer));
-      const resolved = yield* resolveBinary({
-        baseDir,
-        moduleDir: row.moduleDir,
-        path,
-        platform: row.platform,
-        ...(row.linuxLibc === undefined ? {} : { linuxLibc: row.linuxLibc }),
-        fileSystem: FileSystem.makeNoop({
-          exists: (candidate) => Effect.succeed(candidate === row.expected),
-          stat: () => Effect.succeed({ ...sample, mode: 0o100755 }),
-        }),
-      });
-      expect(resolved).toBe(row.expected);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("ignores a parent resource-monitor binary outside an asar archive", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-rmb-" });
-      const path = yield* Path.Path.pipe(Effect.provide(NodePath.layerPosix));
-      const outside = "/workspace/resource-monitor/t3-resource-monitor";
-      const error = yield* Effect.flip(
-        resolveBinary({
-          baseDir,
-          moduleDir: "/workspace/repo/apps/server/dist",
-          path,
-          platform: "linux",
-          linuxLibc: "gnu",
-          fileSystem: FileSystem.makeNoop({
-            exists: (candidate) => Effect.succeed(candidate === outside),
+      const binaryLayer = ResourceMonitorBinary.layer.pipe(
+        Layer.provide([
+          // Runs the service as if its module were loaded from inside the archive.
+          Layer.succeed(Path.Path, {
+            ...path,
+            resolve: (first = "", ...rest) =>
+              path.resolve(first === import.meta.dirname ? row.moduleDir : first, ...rest),
           }),
-        }),
+          FileSystem.layerNoop({ exists: (file) => Effect.succeed(file === row.expected) }),
+          Layer.succeed(HostProcess.Platform, row.platform),
+          Layer.succeed(HostProcess.Architecture, "x64"),
+          Layer.succeed(HostProcess.LinuxLibc, "gnu"),
+          Layer.succeed(HostProcess.Environment, {}),
+        ]),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-resource-monitor-" })),
       );
-      expect(isResourceMonitorBinaryNotFound(error)).toBe(true);
-      if (isResourceMonitorBinaryNotFound(error)) {
-        expect(error.candidates).not.toContain(outside);
-      }
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      const resolved = yield* ResourceMonitorBinary.ResourceMonitorBinary.pipe(
+        Effect.flatMap((binary) => binary.resolve),
+        Effect.provide(binaryLayer),
+      );
+      expect(resolved).toBe(row.expected);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

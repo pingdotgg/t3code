@@ -107,13 +107,6 @@ function resourceMonitorRustTarget(
   return undefined;
 }
 
-function desktopAsarResourcesDir(path: Path.Path, moduleDir: string): string | undefined {
-  // Packaged desktop builds stage resource-monitor beside app.asar (macOS/Linux)
-  // or server.asar (Windows).
-  const archive = /^(.*[\\/](?:app|server)\.asar)(?:[\\/]|$)/i.exec(moduleDir)?.[1];
-  return archive === undefined ? undefined : path.dirname(archive);
-}
-
 const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -122,8 +115,6 @@ const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function*
   const architecture = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
   const linuxLibc = platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
-  const moduleDir = path.resolve(import.meta.dirname);
-  const desktopResourcesDir = desktopAsarResourcesDir(path, moduleDir);
   const executableName = binaryName(platform);
   const platformKey = resourceMonitorPlatformKey(platform, architecture);
   const rustTarget = resourceMonitorRustTarget(platform, architecture, linuxLibc);
@@ -140,18 +131,23 @@ const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function*
           path.join("target", "debug"),
         ];
   const sourceCandidates = [
-    path.resolve(moduleDir, "../../../../native/resource-monitor"),
-    path.resolve(moduleDir, "../../../native/resource-monitor"),
+    path.resolve(import.meta.dirname, "../../../../native/resource-monitor"),
+    path.resolve(import.meta.dirname, "../../../native/resource-monitor"),
   ].flatMap((crateDirectory) =>
     cargoOutputDirectories.map((directory) => path.join(crateDirectory, directory, executableName)),
   );
+  // Desktop builds ship the monitor beside the archive the server runs from: app.asar, or
+  // server.asar on Windows. The t3 CLI shim starts that server without config.resourceMonitorPath.
+  const desktopResourcesDir = /^(.*)[\\/](?:app|server)\.asar[\\/]/.exec(
+    path.resolve(import.meta.dirname),
+  )?.[1];
   const bundledCandidates =
     platformKey === undefined || rustTarget === undefined
       ? []
       : [
-          path.resolve(moduleDir, "resource-monitor", platformKey, executableName),
-          path.resolve(moduleDir, "resource-monitor", executableName),
-          path.resolve(moduleDir, "../resource-monitor", executableName),
+          path.resolve(import.meta.dirname, "resource-monitor", platformKey, executableName),
+          path.resolve(import.meta.dirname, "resource-monitor", executableName),
+          path.resolve(import.meta.dirname, "../resource-monitor", executableName),
           ...(desktopResourcesDir === undefined
             ? []
             : [path.join(desktopResourcesDir, "resource-monitor", executableName)]),
