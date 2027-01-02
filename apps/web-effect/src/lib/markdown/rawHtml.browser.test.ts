@@ -78,3 +78,14 @@ it.each([
   expect(drawn(markdown)).toBe(drawn(closed));
   expect(drawn(markdown)).not.toContain("&lt;");
 });
+
+it.each([
+  ["See [docs]() now.", "<p>See <span>docs</span> now.</p>\n"],
+  ["See [docs](<>) now.", "<p>See <span>docs</span> now.</p>\n"],
+  [
+    "See [app](vscode://x/y) and [site](https://x.dev).",
+    '<p>See <span>app</span> and <a href="https://x.dev">site</a>.</p>\n',
+  ],
+])("shows the link %j it cannot open as text, as apps/web", (markdown, html) => {
+  expect(drawn(markdown)).toBe(html);
+});

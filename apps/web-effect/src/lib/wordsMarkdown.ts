@@ -597,8 +597,37 @@ function renderUncachedWordsHtml(
     preview,
     inert,
   );
-  return html === null ? escapedMarkdownHtml(markdown) : DOMPurify.sanitize(html, sanitizeOptions);
+  return html === null ? escapedMarkdownHtml(markdown) : sanitizeWordsHtml(html);
 }
+
+const ANCHOR_OPEN = /<a(\s[^>]*)?>/g;
+const LINKING_HREF = /\shref="[^"]/;
+
+/**
+ * apps/web ChatMarkdown's link with no address: an empty one, or one the sanitizer dropped, reads
+ * as text. Sanitized HTML never nests links, so the next `</a>` closes each.
+ */
+function inertLinksAsText(html: string): string {
+  if (!html.includes("<a")) return html;
+  let out = "";
+  let from = 0;
+  for (const match of html.matchAll(ANCHOR_OPEN)) {
+    const attrs = match[1] ?? "";
+    if (match.index < from || LINKING_HREF.test(attrs)) continue;
+    const close = html.indexOf("</a>", match.index);
+    if (close < 0) break;
+    out +=
+      html.slice(from, match.index) +
+      `<span${attrs.replace(/\shref=""/, "")}>` +
+      html.slice(match.index + match[0].length, close) +
+      "</span>";
+    from = close + "</a>".length;
+  }
+  return out + html.slice(from);
+}
+
+const sanitizeWordsHtml = (html: string) =>
+  inertLinksAsText(DOMPurify.sanitize(html, sanitizeOptions));
 
 /**
  * A whole Markdown file's HTML, not yet sanitized: `sanitizeMarkdownFileHtml` makes each piece cut
@@ -612,8 +641,7 @@ export function markdownFileHtml(markdown: string): string {
 }
 
 /** A piece of `markdownFileHtml`, safe to draw. */
-export const sanitizeMarkdownFileHtml = (html: string): string =>
-  DOMPurify.sanitize(html, sanitizeOptions);
+export const sanitizeMarkdownFileHtml = (html: string): string => sanitizeWordsHtml(html);
 
 /** Words' HTML before sanitizing, or null when Words can't render it. */
 function unsanitizedWordsHtml(
