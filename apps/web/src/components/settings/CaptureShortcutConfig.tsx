@@ -1,11 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { canWhenClauseMatch } from "@t3tools/client-runtime/keybinding-when";
 import type {
   DesktopCaptureConfigApplied,
   DesktopCaptureConfigPreview,
   DesktopSnapShotState,
 } from "@t3tools/contracts/ipc";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type {
+  ResolvedKeybindingRule,
+  ResolvedKeybindingsConfig,
+} from "@t3tools/contracts/keybindings";
 import { isModifierPairShortcut, type SnapShotKeyChord } from "@t3tools/contracts/settings";
 import { isCaptureConfigShortcut, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { FileDiff } from "@pierre/diffs/react";
@@ -14,6 +16,7 @@ import { parseDiffFromFile } from "@pierre/diffs";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useState } from "react";
+import { shortcutConflictKey } from "../../keybindings";
 import { getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { snapShotKeybindingConflict } from "../../lib/snapShotShortcut";
@@ -39,15 +42,22 @@ function parseCaptureShortcut(value: string | null | undefined) {
   return trimmed ? parseKeybindingShortcut(trimmed.replace(/super/gi, "meta")) : null;
 }
 
+function isDefaultUsageWeekBinding(binding: ResolvedKeybindingRule) {
+  return (
+    binding.command === "usage.period.week" &&
+    shortcutConflictKey(binding.shortcut) === shortcutConflictKey(DEFAULT_SHORTCUT) &&
+    binding.whenAst?.type === "identifier" &&
+    binding.whenAst.name === "usagePageOpen"
+  );
+}
+
 function captureConfigConflict(
   shortcut: string | null | undefined,
   keybindings: ResolvedKeybindingsConfig,
 ) {
   const parsed = parseCaptureShortcut(shortcut);
   if (!parsed) return null;
-  const bindings = keybindings.filter((binding) =>
-    canWhenClauseMatch(binding.whenAst, { usagePageOpen: false }),
-  );
+  const bindings = keybindings.filter((binding) => !isDefaultUsageWeekBinding(binding));
   return snapShotKeybindingConflict(parsed, bindings);
 }
 

@@ -180,6 +180,64 @@ it("allows recording and installing Ctrl+Shift+2 with default T3 keybindings", a
   expect(bridge.applySnapShotConfig).toHaveBeenCalledExactlyOnceWith(preview.id);
 });
 
+it("blocks recording and previewing Shift+F1 when a custom usagePageOpen binding uses it", async () => {
+  using _env = setup();
+  const customBindings = mergeWithDefaultKeybindings([
+    {
+      command: "usage.period.week",
+      shortcut: parseKeybindingShortcut("Shift+F1")!,
+      whenAst: { type: "identifier", name: "usagePageOpen" },
+    },
+  ]);
+
+  {
+    await using recorded = await renderConfig("niri", customBindings);
+    await recorded.recordKeys("{Shift>}{F1}{/Shift}");
+    expect(recorded.alert()?.textContent).toBe(
+      'T3 Code already uses this for "Usage: Period: 7 days".',
+    );
+    expect(recorded.button("Review changes")?.disabled).toBe(true);
+    expect(recorded.button("Choose a different file…")?.disabled).toBe(true);
+    expect(recorded.button("Remove shortcut…")?.disabled).toBe(false);
+    expect(bridge.previewSnapShotConfig).not.toHaveBeenCalled();
+    expect(bridge.applySnapShotConfig).not.toHaveBeenCalled();
+  }
+
+  bridge.previewSnapShotConfig.mockResolvedValue({
+    ...preview,
+    before: 'binds {\n    Shift+F1 { spawn "gdbus"; }\n    Shift+F9 { spawn "gdbus"; }\n}\n',
+    after: 'binds {\n    Shift+F1 { spawn "gdbus"; }\n}\n',
+    shortcut: "Shift+F1",
+  });
+  {
+    await using previewed = await renderConfig("hyprland", customBindings);
+    await previewed.click("Review changes");
+    expect(previewed.alert()?.textContent).toBe(
+      'T3 Code already uses this for "Usage: Period: 7 days".',
+    );
+    expect(previewed.button("Save shortcut")?.disabled).toBe(true);
+    expect(bridge.applySnapShotConfig).not.toHaveBeenCalled();
+  }
+});
+
+it("blocks Ctrl+Shift+2 when usage.period.week is rebound globally without usagePageOpen", async () => {
+  using _env = setup();
+  const globalUsageWeek = mergeWithDefaultKeybindings([
+    {
+      command: "usage.period.week",
+      shortcut: parseKeybindingShortcut("Ctrl+Shift+2")!,
+    },
+  ]);
+  await using screen = await renderConfig("niri", globalUsageWeek);
+  await screen.recordKeys("{Control>}{Shift>}2{/Shift}{/Control}");
+  expect(screen.alert()?.textContent).toBe(
+    'T3 Code already uses this for "Usage: Period: 7 days".',
+  );
+  expect(screen.button("Review changes")?.disabled).toBe(true);
+  expect(bridge.previewSnapShotConfig).not.toHaveBeenCalled();
+  expect(bridge.applySnapShotConfig).not.toHaveBeenCalled();
+});
+
 it("blocks installing Shift+F6 while T3 uses it", async () => {
   using _env = setup();
   await using screen = await renderConfig("niri", DEFAULT_RESOLVED_KEYBINDINGS);
