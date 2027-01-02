@@ -13636,5 +13636,7 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Übergeben,", "other": [["count"], " übergeben,"] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Zurückgenommen,", "other": [["count"], " zurückgenommen,"] }]],
   "40bd74cc95beb06e": "Der Thread konnte nicht vom Captain zurückgenommen werden",
-  "5aabe752b834d77e": "Der Thread konnte nicht an den Captain übergeben werden"
+  "5aabe752b834d77e": "Der Thread konnte nicht an den Captain übergeben werden",
+  "e89787f05057f127": "Geladene Skills und MCP-Server",
+  "8a6f956f86e753af": "Geladene Skills und MCP"
 }

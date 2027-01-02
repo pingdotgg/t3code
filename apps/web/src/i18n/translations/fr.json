@@ -13441,5 +13441,7 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Confié,", "other": [["count"], " confiés,"] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Retiré,", "other": [["count"], " retirés,"] }]],
   "40bd74cc95beb06e": "Impossible de retirer le fil au capitaine",
-  "5aabe752b834d77e": "Impossible de confier le fil au capitaine"
+  "5aabe752b834d77e": "Impossible de confier le fil au capitaine",
+  "e89787f05057f127": "Skills et serveurs MCP chargés",
+  "8a6f956f86e753af": "Skills et MCP chargés"
 }

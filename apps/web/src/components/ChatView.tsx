@@ -5123,6 +5123,10 @@ export default function ChatView(props: ChatViewProps) {
                       sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                       contextWindow: contextWindowIsSelectedProviders ? activeContextWindow : null,
                     }}
+                    threadProviderInstanceId={
+                      activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId ?? null
+                    }
+                    subagents={projectedSubagents}
                     taskList={detailsTaskList}
                   />
                 )}

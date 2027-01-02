@@ -902,16 +902,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
-    ...(hasSubagents
-      ? [
-          {
-            id: "thread-agents",
-            title: isCaptain ? m(msg("Threads")) : m(msg("Agents")),
-            icon: "person.2",
-            onPress: openAgents,
-          },
-        ]
-      : []),
+    {
+      id: "thread-agents",
+      title: isCaptain ? m(msg("Threads")) : m(msg("Agents")),
+      icon: "person.2",
+      onPress: openAgents,
+    },
     ...(linkedPullRequests > 0 && !hasLinkedPullRequestOverflow
       ? [
           {

@@ -111,7 +111,7 @@ import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./T
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
-import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
+import { ThreadAgentsSheet } from "./ThreadAgentsSheet";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
@@ -1590,16 +1590,24 @@ function ThreadRouteContent(
     setActivity((current) =>
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
-  const hasSubagents = useThreadHasSubagents(
-    props.inspectorPresentation ? null : selectedThreadDetailRef,
-  );
+  const closeInspectorSheet = use(InspectorSheetContext);
   const activityItems: AppBarMenuItem[] = [];
-  if (hasSubagents && !props.inspectorPresentation) {
+  if (selectedThread !== null) {
     activityItems.push({
       id: "thread-agents",
-      title: selectedThread?.captain ? gt`Threads` : gt`Agents`,
+      title: selectedThread.captain ? gt`Threads` : gt`Agents`,
       icon: "person.2",
-      onPress: handleOpenAgentsInspector,
+      onPress: props.inspectorPresentation
+        ? () => {
+            const openAgents = () =>
+              navigation.navigate("ThreadAgents", {
+                environmentId: selectedThread.environmentId,
+                threadId: selectedThread.id,
+              });
+            if (closeInspectorSheet === null) openAgents();
+            else closeInspectorSheet(openAgents);
+          }
+        : handleOpenAgentsInspector,
     });
   }
   if (canShowSideChats) {

@@ -109,6 +109,7 @@ export function listAgentTools(input: {
     { name: string; description?: string; providers: ProviderInstanceId[] }
   >();
   for (const provider of input.providers) {
+    if (!provider.enabled) continue;
     const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
     for (const skill of workspace?.skills ?? provider.skills) {
       if (!skill.enabled) continue;

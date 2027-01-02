@@ -50,6 +50,10 @@ Choose **Resume** in an empty composer after reset. If the provider gives a rese
 - **Delegated work** can wait up to five minutes for a known quota reset. For longer waits, the parent receives the limit and reset time. Settling or archiving the parent prevents automatic retries of its local subagents. A **Resume at reset** choice on the child still applies. Cancel a task you’ve replaced so it stays stopped.
 - **Workflow steps** follow the workflow’s retry policy. You can still choose **Resume at reset** on a specific step.
 
+## See a thread's skills and MCP servers
+
+Open thread details on web or desktop, or choose **Agents** from the thread menu on mobile. Expand a provider to see its skills. **MCP servers** lists the servers enabled in T3 Code settings. It leaves out servers configured only in the provider and doesn't show connection status.
+
 ## Side chats
 
 On web or desktop send `/side <question>` or `/btw <question>`, or select reply text and choose **Ask in side chat**. The side chat shares the parent's folder, permissions and starting context. Find it under **Side chats** in thread details or above the mobile composer. Choose **Add to chat** to bring back results. Deleting or archiving the parent also affects its side chats.

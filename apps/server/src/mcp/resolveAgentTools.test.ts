@@ -15,7 +15,8 @@ const skill = (name: string, enabled = true) => ({ name, path: `/skills/${name}`
 const provider = (
   instanceId: ProviderInstanceId,
   skills: ReturnType<typeof skill>[],
-): ServerProvider => ({ instanceId, skills }) as unknown as ServerProvider;
+  enabled = true,
+): ServerProvider => ({ instanceId, skills, enabled }) as unknown as ServerProvider;
 
 const settings = {
   ...DEFAULT_SERVER_SETTINGS,
@@ -52,6 +53,7 @@ describe("listAgentTools", () => {
       providers: [
         provider(claude, [skill("grill-me"), skill("Review"), skill("off-in-provider", false)]),
         provider(codex, [skill("review")]),
+        provider(ProviderInstanceId.make("disabled"), [skill("disabled-provider")], false),
       ],
     });
 
