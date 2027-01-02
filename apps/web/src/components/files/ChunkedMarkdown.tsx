@@ -286,12 +286,11 @@ export function ChunkedMarkdown(props: {
     props.relativePath,
   );
   const saved = savedPositions.get(positionKey);
-  const [placement, setPlacement] = useState({ key: positionKey, ready: false });
-  if (placement.key !== positionKey) {
-    setPlacement({ key: positionKey, ready: false });
+  const [restoring, setRestoring] = useState({ key: positionKey, index: saved?.index });
+  if (restoring.key !== positionKey) {
+    setRestoring({ key: positionKey, index: saved?.index });
   }
-  const initialIndex = Math.min(saved?.index ?? 0, Math.max(pieces.length - 1, 0));
-  const restoring = placement.key !== positionKey || !placement.ready;
+  const clampRow = (index: number) => Math.min(index, Math.max(pieces.length - 1, 0));
   // The list applies its initial index once, so wait for the saved piece to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= pieces.length;
   const spinner = (
@@ -375,7 +374,7 @@ export function ChunkedMarkdown(props: {
         data={pieces}
         {...(saved && {
           initialScrollIndex: {
-            index: initialIndex,
+            index: clampRow(saved.index),
             viewOffset: saved.viewOffset,
           },
         })}
@@ -389,12 +388,19 @@ export function ChunkedMarkdown(props: {
         }}
         // Rows re-render only when this changes; a new workspace revision re-mints their images.
         extraData={props.workspaceMutationId}
-        // A negative offset can put the estimated viewport past its anchor row. Measure that
-        // row during initial placement so its actual height cannot shift the restored position.
+        // The saved offset can lie past the saved row's estimated height, which would leave the row
+        // unmounted until a later measurement moves the restored position.
         alwaysRender={{
-          indices: [...(selectedRows ?? []), ...(restoring && saved ? [initialIndex] : [])],
+          indices: [
+            ...(selectedRows ?? []),
+            ...(restoring.index === undefined ? [] : [clampRow(restoring.index)]),
+          ],
         }}
-        onReady={() => setPlacement({ key: positionKey, ready: true })}
+        onReady={() =>
+          setRestoring((current) =>
+            current.index === undefined ? current : { key: current.key, index: undefined },
+          )
+        }
         keyExtractor={(_piece, index) => String(index)}
         estimatedItemSize={
           ((countLineBreaks(text) + 1) / Math.max(pieces.length, 1)) * ESTIMATED_LINE_PX
