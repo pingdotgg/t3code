@@ -120,8 +120,7 @@ internal class T3Menu private constructor(
     val spaceBelow = display.bottom - anchorBottom - gap - edge
     val spaceAbove = anchorTop - display.top - gap - edge
     above = firstHeight > spaceBelow && spaceAbove > spaceBelow
-    // Fits on neither side: it covers its row and uses the whole window, also where a keyboard is,
-    // since opening a menu closes that.
+    // Fits on neither side: it covers its row and uses the whole window, also over a keyboard.
     val bars = ViewCompat.getRootWindowInsets(anchor)?.getInsets(WindowInsetsCompat.Type.systemBars())
     val windowTop = max(display.top, bars?.top ?: 0) + edge
     val windowBottom = max(display.bottom, anchor.rootView.height - (bars?.bottom ?: 0)) - edge
@@ -167,6 +166,8 @@ internal class T3Menu private constructor(
     popup.height = maxCardHeight + 2 * shadowMargin
     popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
     popup.isOutsideTouchable = true
+    // Otherwise the keyboard closes, and the composer slides away from the menu it opened.
+    popup.inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
     popup.isClippingEnabled = false
     popup.animationStyle = 0
     popup.setOnDismissListener {

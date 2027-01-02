@@ -20,6 +20,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
+import { markdownImageStarts } from "@t3tools/shared/markdownLinks";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -72,9 +73,23 @@ export function withoutVoiceReferences(
 // Only a list, heading or quote marker on every line. A marker with text after it is real Markdown.
 const BARE_MARKERS = /^(?:(?: {0,3}(?:[-+*]|>+|#{1,6}|\d{1,9}[.)]))?[ \t]*(?:\r?\n|$))+$/;
 
-/** Markdown draws a message like "1." or "#" as an empty block, so its markers are escaped. */
-export function withLiteralBareMarkers(text: string): string {
-  return BARE_MARKERS.test(text) ? text.replace(/[-+*>#.)]+/g, "\\$&") : text;
+const MARK_BEFORE_CONTEXT_LINK = /!(?=\[[^[\]\n]*\]\(t3-context:\/\/v1\/(?!image\/))/g;
+const MARK_BEFORE_ANY_CONTEXT_LINK = /!(?=\[[^[\]\n]*\]\(t3-context:\/\/v1\/)/g;
+
+/**
+ * Markdown draws a message like "1." or "#" as an empty block, and "!" before a context link as
+ * an image, so both are escaped. Pass `imageChipsAreLinks` when image chips were rewritten to
+ * plain links, so a "!" before one is typed text too.
+ */
+export function withLiteralBareMarkers(text: string, imageChipsAreLinks = false): string {
+  if (BARE_MARKERS.test(text)) return text.replace(/[-+*>#.)]+/g, "\\$&");
+  if (!text.includes("](t3-context:")) return text;
+  let images: ReadonlySet<number> | undefined;
+  return text.replace(
+    imageChipsAreLinks ? MARK_BEFORE_ANY_CONTEXT_LINK : MARK_BEFORE_CONTEXT_LINK,
+    (mark, index: number) =>
+      (images ??= markdownImageStarts(text)).has(index) ? `\\${mark}` : mark,
+  );
 }
 
 export function fileQuotePreview(record: ReviewCommentContextRecord) {

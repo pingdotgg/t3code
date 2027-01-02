@@ -623,27 +623,9 @@ const make = Effect.gen(function* () {
           payload: thread,
         },
       ];
-      yield* sql.withTransaction(
+      yield* eventSink.withProviderBatch(
         Effect.gen(function* () {
-          yield* Effect.forEach(
-            previews,
-            (message) =>
-              sql`
-                INSERT INTO orchestration_v2_turn_item_positions (
-                  thread_id,
-                  turn_item_id,
-                  ordinal
-                )
-                VALUES (
-                  ${thread.id},
-                  ${TurnItemId.make(`${IMPORT_EVENT_PREFIX}:turn-item:${message.message_id}`)},
-                  ${message.ordinal}
-                )
-                ON CONFLICT(thread_id, turn_item_id) DO NOTHING
-              `,
-            { discard: true },
-          );
-          yield* eventSink.write({ events });
+          yield* eventSink.write({ events, importedOrdinals: true });
           yield* sql`
             INSERT INTO orchestration_v2_legacy_imports (
               thread_id,
@@ -732,25 +714,8 @@ const make = Effect.gen(function* () {
             if (message.imported === 0) batch.push({ ...message, ordinal: messageCount });
           }
           if (batch.length === 0) continue;
-          yield* Effect.forEach(
-            batch,
-            (message) =>
-              sql`
-                INSERT INTO orchestration_v2_turn_item_positions (
-                  thread_id,
-                  turn_item_id,
-                  ordinal
-                )
-                VALUES (
-                  ${threadId},
-                  ${TurnItemId.make(`${IMPORT_EVENT_PREFIX}:turn-item:${message.message_id}`)},
-                  ${message.ordinal}
-                )
-                ON CONFLICT(thread_id, turn_item_id) DO NOTHING
-              `,
-            { discard: true },
-          );
           yield* eventSink.write({
+            importedOrdinals: true,
             events: batch.flatMap((message) => messageEvents(message, importedAt)),
           });
           importedMessageCount += batch.length;

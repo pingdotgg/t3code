@@ -1,4 +1,3 @@
-import { runWhenFibersWait } from "@t3tools/client-runtime/platform";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import {
   holdUpdateGroupsForLaunch,
@@ -6,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/grouped-updates";
 import { createFirstListReadAtom } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Observe } from "expo-observe";
 import * as SplashScreen from "expo-splash-screen";
@@ -15,6 +15,7 @@ import { AppState, Dimensions, Platform } from "react-native";
 import { appState } from "./connection/background-activity";
 import { environmentCatalog } from "./connection/catalog";
 import { expectHomeShells, readHomeShells } from "./connection/environment-cache-store";
+import { watchLaunchNotification } from "./features/agent-awareness/launchNotification";
 import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
 import { relaySessionRestore } from "./features/cloud/relaySessionRestore";
 import { savedLanguageLocales } from "./i18n/savedLanguage";
@@ -27,7 +28,10 @@ import {
   openLaunchPaintGateInBackground,
   shutLaunchPaintGate,
 } from "./lib/launchPaintGate";
+import { letFibersGoFirst, runWhenFibersWait } from "./lib/fiberScheduling";
 import { whenLaunchSplashHidden } from "./lib/launch-splash";
+import { readLaunchURL } from "./lib/launchURL";
+import { readLaunchThreadRowSync } from "./persistence/mobile-database";
 import { appAtomRegistry } from "./state/atom-registry";
 import { mobilePreferencesAtom } from "./state/preferences";
 import { serverEnvironment } from "./state/server";
@@ -100,6 +104,94 @@ function startRememberedThreadPreopen(): () => void {
   return stop;
 }
 
+// A launch that never hides its splash, as in the background, lets go of its thread after this.
+const LAUNCH_THREAD_LIMIT_MS = 15_000;
+
+/**
+ * Starts loading the thread that a link or a notification tap launched the app into, once the
+ * saved catalog knows its machine. Waiting for its screen puts that load behind the answers of
+ * every machine. Reads the link and the tap without consuming them.
+ */
+function startLinkedThreadPreopen(): () => void {
+  let looking = true;
+  let unsubCatalog: (() => void) | null = null;
+  let stopWatching = () => {};
+  // The screen loads the thread by itself, so a failure here must not reach the launch.
+  const report = (error: unknown) => Observe.reportError(error);
+  const guarded =
+    <Args extends ReadonlyArray<unknown>>(step: (...args: Args) => void) =>
+    (...args: Args) => {
+      try {
+        step(...args);
+      } catch (error) {
+        report(error);
+      }
+    };
+  const stopLooking = guarded(() => {
+    looking = false;
+    stopWatching();
+  });
+  const stop = () => {
+    stopLooking();
+    unsubCatalog?.();
+    unsubCatalog = null;
+  };
+
+  const open = guarded(
+    (find: (link: typeof import("./lib/launchThreadLink")) => ScopedThreadRef | null) => {
+      if (!looking) return;
+      const thread = find(
+        require("./lib/launchThreadLink") as typeof import("./lib/launchThreadLink"),
+      );
+      if (thread === null) return;
+      stopLooking();
+      const onCatalog = guarded(() => {
+        const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+        if (!catalog.isReady) return;
+        stop();
+        const entry = catalog.entries.get(thread.environmentId);
+        if (entry?.enabled !== true || entry.unsupportedReason !== undefined) return;
+        const dropRow = readLaunchThreadRowSync(thread.environmentId, thread.threadId);
+        const screenCanOpen = new Promise<void>((resolve) => {
+          const limit = setTimeout(resolve, LAUNCH_THREAD_LIMIT_MS);
+          whenLaunchSplashHidden(() => {
+            clearTimeout(limit);
+            resolve();
+          });
+        });
+        void Promise.resolve()
+          .then(() => {
+            const { startOpeningLaunchThread } =
+              require("./state/threads") as typeof import("./state/threads");
+            return startOpeningLaunchThread(thread, screenCanOpen);
+          })
+          .catch(report)
+          .finally(dropRow);
+      });
+      unsubCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onCatalog);
+      onCatalog();
+    },
+  );
+
+  guarded(() => {
+    stopWatching = watchLaunchNotification((path) => open((link) => link.threadOfAppPath(path)));
+    // The tap was already there.
+    if (!looking) stopWatching();
+  })();
+  whenLaunchSplashHidden(stopLooking);
+  readLaunchURL().then(
+    guarded((url: string | null) => {
+      // Every dev client launch has a URL of its own, which must not load the parser.
+      if (!url?.includes("threads")) return;
+      // iOS hands the same URL to a JS restart, which updates do in the background.
+      if (Platform.OS === "ios" && AppState.currentState === "background") return;
+      open((link) => link.threadOfLaunchURL(url));
+    }),
+    () => {},
+  );
+  return stop;
+}
+
 /** Loads the saved language while App loads, which draws nothing until it is there. */
 function startSavedLanguage(): () => void {
   let unsubscribe: (() => void) | null = null;
@@ -161,6 +253,7 @@ const startupDisposers = [
   startSavedLanguage(),
   startRelaySessionRestore(),
   startRememberedThreadPreopen(),
+  startLinkedThreadPreopen(),
 ];
 
 const releaseUpdateGroups = holdUpdateGroupsForLaunch(
@@ -172,6 +265,7 @@ const releaseUpdateGroups = holdUpdateGroupsForLaunch(
   }),
 );
 whenLaunchSplashHidden(() => {
+  letFibersGoFirst();
   // In a turn of its own, so that the first frame is not behind the redraw. What the hosts sent
   // meanwhile goes first, and the one redraw then shows it.
   setTimeout(() => {

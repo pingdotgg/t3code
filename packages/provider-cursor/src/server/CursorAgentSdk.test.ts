@@ -486,7 +486,8 @@ describe("CursorAgentSdkRunner", () => {
               return;
             }
             events.push(event);
-            if (!event.stopped) yield* Deferred.succeed(reported, undefined);
+            if (event.type === "ended" && !event.stopped)
+              yield* Deferred.succeed(reported, undefined);
           }),
       });
       yield* run.wait;

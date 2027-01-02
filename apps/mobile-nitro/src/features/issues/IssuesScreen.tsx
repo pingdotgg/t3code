@@ -12,6 +12,7 @@ import {
   type IssueProjectFilter,
 } from "@t3tools/client-runtime/issue-list";
 import { issueKeyIncludesScope } from "@t3tools/client-runtime/issue-presentation";
+import { forgeRowAuthorAndLabelsAreEqual } from "@t3tools/client-runtime/pull-request-list";
 import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -597,7 +598,7 @@ export function IssuesScreen() {
             left.data.entry.state.name === right.data.entry.state.name &&
             left.data.entry.title === right.data.entry.title &&
             left.data.entry.commentCount === right.data.entry.commentCount &&
-            left.data.entry.labels.length === right.data.entry.labels.length,
+            forgeRowAuthorAndLabelsAreEqual(left.data.entry, right.data.entry),
         },
       }),
   );
