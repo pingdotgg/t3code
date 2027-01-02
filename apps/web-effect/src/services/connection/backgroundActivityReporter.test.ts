@@ -170,6 +170,23 @@ describe("startReporting", () => {
     }),
   );
 
+  it.effect("reports the web app on a phone as a mobile client, as apps/web (#70434)", () =>
+    Effect.gen(function* () {
+      vi.stubGlobal("navigator", {
+        userAgent:
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+        platform: "iPhone",
+        maxTouchPoints: 5,
+      });
+      const reports: Array<ClientActivityReportInput> = [];
+      yield* startReporting(
+        yield* registryWith((payload) => Effect.sync(() => void reports.push(payload))),
+      );
+      yield* TestClock.adjust("1 second");
+      expect(reports[0]?.clientKind).toBe("mobile");
+    }),
+  );
+
   it.effect(
     "skips reports to a disconnected environment and reports once it reconnects, as apps/web (#54638)",
     () =>
