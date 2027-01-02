@@ -742,7 +742,18 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
+            return Effect.gen(function* () {
+              // A reply that finished during the deletion can have kept images since.
+              const shown = yield* projectionStore.getThreadAttachmentIds(effect.threadId, {
+                includeShownByLiveFork: true,
+              });
+              const freed = new Set(yield* projectionStore.getThreadAttachmentIds(effect.threadId));
+              yield* resourceCleanup.cleanupMediaCopies(
+                effect.threadId,
+                new Set(shown.filter((id) => !freed.has(id))),
+              );
+              yield* projectionMaintenance.purgeDeletedThread(effect.threadId);
+            }).pipe(
               Effect.asVoid,
               Effect.mapError(
                 (cause) =>

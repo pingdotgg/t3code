@@ -1,3 +1,4 @@
+import type { OrchestrationV2MessageMediaCopies } from "@t3tools/contracts/orchestrationV2";
 import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
@@ -52,6 +53,7 @@ export function resolveMarkdownMediaPreview(
     readonly workspaceRoot: string | null | undefined;
     readonly captured?: boolean;
     readonly imageEmbed?: boolean;
+    readonly mediaCopies?: OrchestrationV2MessageMediaCopies | undefined;
   },
 ):
   | { readonly kind: "image"; readonly source: FilePreviewSource }

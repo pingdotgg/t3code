@@ -364,10 +364,11 @@ const mediaRoute = HttpRouter.add(
   GUEST_MEDIA_ROUTE,
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    const path = new URLSearchParams(request.url.split("?", 2)[1] ?? "").get("path");
+    const query = new URLSearchParams(request.url.split("?", 2)[1] ?? "");
+    const path = query.get("path");
     if (!path) return yield* badRequest;
     const guestShares = yield* GuestShareService;
-    return yield* guestShares.media(yield* sessionToken, path).pipe(
+    return yield* guestShares.media(yield* sessionToken, path, query.get("copy") ?? undefined).pipe(
       Effect.flatMap(({ path, mimeType }) =>
         HttpServerResponse.file(path, { headers: { ...FILE_HEADERS, "content-type": mimeType } }),
       ),

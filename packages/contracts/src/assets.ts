@@ -22,6 +22,11 @@ const ASSET_PATH_MAX_LENGTH = 4096;
 const AssetFilePath = Schema.NonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH));
 const AssetWorkspacePath = NonBlankString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH));
 
+/** A file in the server's folder of message images: a hash of its thread, one of its own, a type. */
+export const MediaCopyName = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{32}-[0-9a-f]{32}\.[a-z0-9]{1,10}$/),
+);
+
 /**
  * The wire tag of a source control host's credentialed media. It names GitHub because GitHub had
  * it first, and servers and clients of different releases must keep understanding each other.
@@ -47,6 +52,8 @@ export const AssetResource = Schema.Union([
     disposition: Schema.optionalKey(Schema.Literal("attachment")),
     // Written relative to the thread's workspace, so only that host's file is meant.
     hostOnly: Schema.optionalKey(Schema.Literal(true)),
+    /** The copy a message kept of the file, served in its place while it exists. */
+    copy: Schema.optionalKey(MediaCopyName),
   }),
   Schema.TaggedStruct("draft-workspace-file", {
     cwd: AssetWorkspacePath,

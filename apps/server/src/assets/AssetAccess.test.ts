@@ -46,6 +46,7 @@ import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
+import { keepImage, removeThreadCopies } from "./MediaCopies.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -786,6 +787,31 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       }).pipe(Effect.flip);
       expect(faviconError._tag).toBe("AssetProjectFaviconNotFoundError");
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "[#54039] serves a message's copy of an image, and the file once the copy is gone",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-copy-" });
+        const file = `${yield* fs.realPath(root)}/shot.png`;
+        yield* fs.writeFileString(file, "first");
+        const threadId = ThreadId.make("thread-1");
+        const copy = (yield* keepImage({ threadId, id: "message-1" }, file))!;
+        yield* fs.writeFileString(file, "second");
+        const served = Effect.gen(function* () {
+          const { relativeUrl } = yield* issueAssetUrl({
+            resource: { _tag: "media-file", threadId, path: file, copy },
+          });
+          const [token, name] = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/");
+          const asset = yield* resolveAsset(token!, name!);
+          return asset?.kind === "file" ? yield* fs.readFileString(asset.path) : null;
+        });
+        expect(yield* served).toBe("first");
+        yield* removeThreadCopies(threadId, new Set());
+        expect(yield* served).toBe("second");
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect.skipIf(!symlinksSupported)(
