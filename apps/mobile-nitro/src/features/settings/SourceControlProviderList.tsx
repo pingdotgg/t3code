@@ -10,7 +10,6 @@ import {
   sourceControlHostStatus,
   sourceControlOfferTargets,
 } from "@t3tools/client-runtime/source-control-hosts";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -20,8 +19,7 @@ import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentsWithScope } from "../../state/server.ts";
+import { useEnvironmentsWithScope } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -32,6 +30,7 @@ import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
 import { Mark } from "./SourceControlScreens.tsx";
+import { saveEnvironmentSettings } from "./settingsWrites.ts";
 
 function useHostRows(targets: ReadonlyArray<SettingsTarget>) {
   const environments = targets.map(
@@ -145,12 +144,7 @@ function OfferSwitch(props: {
       description={m(msg("When you add or publish one"))}
       targets={sourceControlOfferTargets(kind, environments, (id) => writable.has(id))}
       write={({ environmentId }, on) =>
-        runAtomCommand(
-          appAtomRegistry,
-          serverEnvironment.updateSettings,
-          { environmentId, input: { patch: { offeredSourceControlProviders: { [kind]: on } } } },
-          { reportFailure: false },
-        )
+        saveEnvironmentSettings(environmentId, { offeredSourceControlProviders: { [kind]: on } })
       }
     />
   );

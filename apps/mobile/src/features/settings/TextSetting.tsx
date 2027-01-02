@@ -4,6 +4,10 @@ import {
   type TextSettingKey,
   textSettingValue,
 } from "@t3tools/client-runtime/settings-text";
+import {
+  planScopedSettingsPatch,
+  settingsTargetsScope,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard } from "react-native";
@@ -15,45 +19,44 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Sheet } from "../../components/ui/Sheet";
 import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
-import {
-  planServerSettingsWrites,
-  type ScopedMobileSettingsTarget,
-} from "./settings-scoped-server";
+import { canWriteSettingsNow, type ScopedSettings } from "./useScopedSettingsTargets";
 import { useSettingsSave } from "./useSettingsWriter";
 
 /** The text saved on every target, opening its form. */
 export function TextSettingRow(props: {
   readonly icon: AppSymbolName;
   readonly setting: TextSettingKey;
-  readonly targets: readonly ScopedMobileSettingsTarget[];
-  readonly disabled: boolean;
+  readonly page: ScopedSettings;
   readonly onPress: () => void;
 }) {
   const m = useMessages();
+  const { targets, disabled, note } = props.page.availability([props.setting]);
   return (
     <ListRow
       icon={props.icon}
       label={m(TEXT_SETTINGS[props.setting].title)}
-      detail={textSettingValue(props.targets, props.setting, m)}
-      disabled={props.disabled}
+      detail={textSettingValue(targets, props.setting, m)}
+      {...(note === undefined ? {} : { description: note, oneLine: true })}
+      disabled={disabled}
       onPress={props.onPress}
     />
   );
 }
 
-const targetKeys = (targets: readonly ScopedMobileSettingsTarget[]) =>
+const targetKeys = (targets: ScopedSettings["targets"]) =>
   targets.map((target) => `${target.environment.environmentId}:${target.projectId}`);
 
 /** Edits one text setting for everything the Settings filter selected when it opened. */
 export function TextSettingSheet(props: {
   readonly setting: TextSettingKey;
-  readonly targets: readonly ScopedMobileSettingsTarget[];
-  readonly projectSelected: boolean;
+  readonly page: ScopedSettings;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { setting, targets } = props;
+  const { setting } = props;
+  const { availability, projectSelected, selectedTargets } = props.page;
+  const { targets } = availability([setting]);
   const { title, placeholder, footer, multiline } = TEXT_SETTINGS[setting];
   const [opened] = useState(() => ({
     keys: targetKeys(targets),
@@ -86,12 +89,18 @@ export function TextSettingSheet(props: {
     setSaving(true);
     setTried(true);
     setProblem(null);
-    const failure = await save(shown, (current) =>
-      planServerSettingsWrites(current, props.projectSelected, { [setting]: text.trim() }),
+    const failure = await save(selectedTargets, (current) =>
+      planScopedSettingsPatch(
+        settingsTargetsScope(shown, projectSelected),
+        current,
+        { [setting]: text.trim() },
+        { canWrite: canWriteSettingsNow },
+        m,
+      ),
     );
     setSaving(false);
     if (failure === null) setOpen(false);
-    else setProblem(failure);
+    else setProblem(failure.message);
   };
 
   return (

@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+import { agentMcpServerOffPatch } from "@t3tools/client-runtime/state/server";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -34,6 +34,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
 import { RequestError, RequestField } from "./RequestCards.tsx";
+import { saveEnvironmentSettings } from "../settings/settingsWrites.ts";
 
 type McpSignInTarget =
   | {
@@ -302,20 +303,8 @@ function McpSignIn(props: {
           onPress={async () => {
             setBusy(true);
             setError(null);
-            const result = await writeAgentMcpServerOff(
-              props.environmentId,
-              settings.disabledAgentMcpServers,
-              { server: props.target.server, off: true },
-              (disabledAgentMcpServers) =>
-                runAtomCommand(
-                  appAtomRegistry,
-                  serverEnvironment.updateSettings,
-                  {
-                    environmentId: props.environmentId,
-                    input: { patch: { disabledAgentMcpServers } },
-                  },
-                  quiet,
-                ),
+            const result = await saveEnvironmentSettings(props.environmentId, (latest) =>
+              agentMcpServerOffPatch(latest, { server: props.target.server, off: true }),
             );
             if (closed()) return;
             setBusy(false);
@@ -335,17 +324,9 @@ function McpSignIn(props: {
           onPress={async () => {
             setBusy(true);
             setError(null);
-            const result = await runAtomCommand(
-              appAtomRegistry,
-              serverEnvironment.updateSettings,
-              {
-                environmentId: props.environmentId,
-                input: {
-                  patch: { dismissedMcpSignIns: [...dismissedServers, props.target.server] },
-                },
-              },
-              quiet,
-            );
+            const result = await saveEnvironmentSettings(props.environmentId, (latest) => ({
+              dismissedMcpSignIns: [...latest.dismissedMcpSignIns, props.target.server],
+            }));
             if (closed()) return;
             setBusy(false);
             if (result._tag === "Success") close();
