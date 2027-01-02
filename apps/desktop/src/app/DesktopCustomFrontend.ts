@@ -17,7 +17,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 type Selection = DesktopAppSettings.CustomFrontend;
-type DirectoryInput = { readonly directory: string; readonly fallback?: string | undefined };
+type DirectoryInput = { readonly directory: string; readonly fallback?: string };
 type FrontendInput = { readonly server: string } | DirectoryInput;
 export type CustomFrontendSource = Required<ProxySource> | { readonly assetDirectory: string };
 
@@ -58,11 +58,12 @@ const make = Effect.gen(function* () {
 
   const openDirectory = Effect.fn("desktop.customFrontend.openDirectory")(
     function* ({ directory, fallback }: DirectoryInput) {
-      const resolve = (dir?: string) =>
-        dir && path.isAbsolute(dir)
-          ? fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => undefined))
+      const resolve = (candidate: string) =>
+        path.isAbsolute(candidate)
+          ? fileSystem.realPath(candidate).pipe(Effect.orElseSucceed(() => undefined))
           : Effect.undefined;
-      const assetDirectory = (yield* resolve(directory)) ?? (yield* resolve(fallback));
+      const assetDirectory =
+        (yield* resolve(directory)) ?? (fallback && (yield* resolve(fallback)));
       if (!assetDirectory) return;
       const index = path.join(assetDirectory, "index.html");
       // Every build rewrites index.html; reads never touch it. Windows reports NTFS

@@ -125,14 +125,16 @@ export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(f
           ),
         );
       } else if (target.pathname === "/use") {
-        const raw = target.searchParams.get("source") ?? "";
-        const trimmed = raw.trim();
-        const value = /^https?:\/\//i.test(trimmed) || !trimmed ? trimmed : raw;
-        const expand = (p: string) =>
-          /^~[\\/]/.test(p) ? environment.path.join(environment.homeDirectory, p.slice(2)) : p;
-        const input = /^https?:\/\//i.test(value)
-          ? { server: value }
-          : { directory: expand(value), fallback: value !== trimmed ? expand(trimmed) : undefined };
+        const value = target.searchParams.get("source") ?? "";
+        const trimmed = value.trim();
+        const expandHome = (directory: string) =>
+          /^~[\\/]/.test(directory)
+            ? environment.path.join(environment.homeDirectory, directory.slice(2))
+            : directory;
+        // Folder names may end in spaces, but pasted paths often carry stray ones.
+        const input = /^https?:\/\//i.test(trimmed)
+          ? { server: trimmed }
+          : { directory: expandHome(value), fallback: expandHome(trimmed) };
         runSubmit(
           choose(input, approve).pipe(
             Effect.map((error) => {
