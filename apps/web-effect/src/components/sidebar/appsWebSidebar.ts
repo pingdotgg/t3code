@@ -40,11 +40,16 @@ export const scopeKeysOf = (
 export const scopeRefsOf = (
   keys: ReadonlyArray<string>,
   projects: ReadonlyArray<LayoutProject>,
-): ReadonlyArray<ScopedProjectRef> =>
-  keys.flatMap((key) => {
-    const project = projects.find((candidate) => candidate.layoutKeys?.project === key);
-    return project === undefined ? [] : [project.ref];
-  });
+): ReadonlyArray<ScopedProjectRef> => {
+  if (keys.length === 0) return [];
+  // One pass over the projects, so many filtered projects do not rescan them per key.
+  const byKey = new Map<string, ScopedProjectRef>();
+  for (const project of projects) {
+    const key = project.layoutKeys?.project;
+    if (key !== undefined && !byKey.has(key)) byKey.set(key, project.ref);
+  }
+  return keys.flatMap((key) => byKey.get(key) ?? []);
+};
 
 /**
  * apps/web's filterSidebarProjectScopeKeysByEnvironment: the project filter once `excluded` hides
@@ -77,13 +82,19 @@ type ScopeProject = Pick<
   "id" | "environmentId" | "archived" | "layoutKeys" | "groupMembers"
 >;
 
-const scopedGroupsOf = (scopeKeys: ReadonlyArray<string>, projects: ReadonlyArray<ScopeProject>) =>
-  projects.filter(
+const scopedGroupsOf = (
+  scopeKeys: ReadonlyArray<string>,
+  projects: ReadonlyArray<ScopeProject>,
+) => {
+  if (scopeKeys.length === 0) return [];
+  const keys = new Set(scopeKeys);
+  return projects.filter(
     (project) =>
       project.archived !== true &&
       project.layoutKeys !== undefined &&
-      scopeKeys.includes(project.layoutKeys.project),
+      keys.has(project.layoutKeys.project),
   );
+};
 
 /**
  * apps/web's resolveSidebarProjectScope `scopedProjectKeys`: every member project of the filtered
