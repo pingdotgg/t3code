@@ -3101,16 +3101,17 @@ const make = Effect.gen(function* () {
     ]);
   };
 
+  const showsPointer = (tab: ServerTab) =>
+    hasActiveViewer(tab) ||
+    tab.recording !== null ||
+    (tab.desktop !== null && (desktopChannel.isShown(tab) || desktopChannel.isRecording(tab)));
+
   let pointerSequence = 0;
   const pointerFor = (tab: ServerTab): ServerBrowserPage.PointerReporter | undefined => {
-    if (!hasActiveViewer(tab) && !tab.recording && !tab.desktop) return undefined;
+    if (!showsPointer(tab)) return undefined;
     return async ({ x, y }, phase) => {
+      if (!showsPointer(tab)) return;
       const encoder = tab.recording?.encoder;
-      const hasViewer = hasActiveViewer(tab);
-      if (!hasViewer && !encoder && !tab.desktop) return;
-      // A desktop tab off screen still gets the cursor's position, but nobody sees it glide there.
-      const watched =
-        hasViewer || encoder || desktopChannel.isShown(tab) || desktopChannel.isRecording(tab);
       const show = (next: "move" | "click") => {
         const sequence = ++pointerSequence;
         for (const viewer of tab.viewers) {
@@ -3136,13 +3137,11 @@ const make = Effect.gen(function* () {
       // A closing or stalled encoder never answers, so that wait is capped at one glide.
       const glideMs = encoder ? ServerBrowserPage.RECORDING_CURSOR_GLIDE_MS : AGENT_CURSOR_MOVE_MS;
       const moved = show("move");
-      if (watched) {
-        await Promise.race([moved, sleepUntil(Date.now() + glideMs)]);
-        await sleepUntil(Date.now() + glideMs);
-      }
+      await Promise.race([moved, sleepUntil(Date.now() + glideMs)]);
+      await sleepUntil(Date.now() + glideMs);
       if (phase !== "click") return;
       void show("click");
-      if (watched) await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
+      await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
     };
   };
 
