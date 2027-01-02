@@ -915,7 +915,13 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
       if (waited.queueHeld === true && thread.activeRunId === null) {
         const now = yield* Clock.currentTimeMillis;
         heldSince ??= now;
-        if (now - heldSince >= RUN_END_GRACE_MS) return { type: "held" } satisfies WaitOutcome;
+        if (now - heldSince >= RUN_END_GRACE_MS) {
+          // Recheck in case the run ended or its hold released between the slice and the read.
+          const recheck = yield* waitSlice(1);
+          if (!recheck.timedOut) return ended(recheck);
+          if (recheck.queueHeld === true) return { type: "held" } satisfies WaitOutcome;
+          heldSince = undefined;
+        }
       } else {
         heldSince = undefined;
       }
@@ -1602,7 +1608,7 @@ const threadSendCommand = Command.make("send", {
   ),
   mode: Flag.Literals("mode", OrchestratorMcpThreadSendMode.literals).pipe(
     Flag.withDescription(
-      "queue: run it as the next turn. steer: add it to the running turn. restart: stop the running turn and restart it with this message. auto: start an idle thread, else steer when possible or queue. With --output-schema or --fresh, auto queues on a busy thread. Without --output-schema, queue and auto answer a pending question; steer fails on it and restart interrupts it.",
+      "queue: run it as the next turn. steer: add it to the running turn, or start/queue like auto when no turn is steerable. restart: stop the running turn and restart it with this message (fails when idle). auto: start an idle thread, else steer when possible or queue. With --output-schema or --fresh, auto queues on a busy thread. Without --output-schema, queue and auto answer a pending question; steer fails on it and restart interrupts it.",
     ),
     Flag.withDefault("queue"),
   ),
@@ -1635,9 +1641,10 @@ const threadSendCommand = Command.make("send", {
         flags,
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
-          // A steer or restart needs a running turn, so the thread is never idle then.
+          // Restart fails when no turn is running, so queue, auto, and steer can start from idle.
           const queues = mode === "queue" || mode === "auto";
-          const wasIdle = flags.wait && queues ? yield* threadIsIdle(tools, threadId) : false;
+          const wasIdle =
+            flags.wait && mode !== "restart" ? yield* threadIsIdle(tools, threadId) : false;
           // Steer must reach the server, which rejects steering a turn blocked on a question;
           // restart must interrupt the turn rather than answer it.
           // --output-schema always queues a new turn, so it never answers a question.
@@ -1683,7 +1690,7 @@ const threadSendCommand = Command.make("send", {
               threadId,
               runId: sent.runId,
               json: flags.json,
-              // Auto steers into a turn another client started after the idle check.
+              // Auto or steer can join a turn another client started after the idle check.
               followWakes: wasIdle && !steered,
               ...(steered ? { steerMessageId: sent.messageId } : {}),
             });

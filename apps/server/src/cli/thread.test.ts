@@ -1034,9 +1034,9 @@ it.effect("--wait stops on a hold only once no running turn can release it", () 
 
     let slices = 0;
     const stuck = {
-      call: ((tool: string) =>
+      call: ((tool: string, args?: Record<string, unknown>) =>
         tool === "t3_thread_wait"
-          ? TestClock.adjust("15 seconds").pipe(
+          ? (args?.timeoutMs === 1 ? Effect.void : TestClock.adjust("15 seconds")).pipe(
               Effect.map(() => {
                 slices += 1;
                 return held;
@@ -1045,8 +1045,29 @@ it.effect("--wait stops on a hold only once no running turn can release it", () 
           : Effect.succeed(idle)) as ThreadTools["call"],
     } satisfies ThreadTools;
     assert.deepStrictEqual(yield* waitForRun(stuck, threadId, runId), { type: "held" });
-    // Two minutes of slices after the first one that saw the hold.
-    assert.strictEqual(slices, 9);
+    // Two minutes of slices after the first one that saw the hold, plus the final recheck.
+    assert.strictEqual(slices, 10);
+
+    let recheckSlices = 0;
+    const releasedOnRecheck = {
+      call: ((tool: string, args?: Record<string, unknown>) =>
+        tool === "t3_thread_wait"
+          ? (args?.timeoutMs === 1 ? Effect.void : TestClock.adjust("2 minutes")).pipe(
+              Effect.map(() => {
+                recheckSlices += 1;
+                return args?.timeoutMs === 1
+                  ? { threadId, runId, status: "completed", timedOut: false }
+                  : held;
+              }),
+            )
+          : Effect.succeed(idle)) as ThreadTools["call"],
+    } satisfies ThreadTools;
+    assert.deepStrictEqual(yield* waitForRun(releasedOnRecheck, threadId, runId), {
+      type: "ended",
+      runId,
+      status: "completed",
+    });
+    assert.strictEqual(recheckSlices, 3);
   }),
 );
 
@@ -1091,6 +1112,37 @@ it.effect("send refuses --output-schema with --mode steer or restart before any 
   }),
 );
 
+const makeThreadDetail = (latestRunId: RunId) => ({
+  threadId,
+  projectId: "project-1",
+  title: "Thread",
+  createdBy: "user",
+  creationSource: "web",
+  status: "completed",
+  latestRunId,
+  activeRunId: null,
+  providerInstanceId: "codex",
+  model: "test",
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  linkedPullRequest: null,
+  titleRegeneration: null,
+  branch: null,
+  worktreePath: null,
+  parentThreadId: null,
+  relationshipToParent: null,
+  runCount: 2,
+  itemCount: 4,
+  pendingRequestCount: 0,
+  archived: false,
+  settled: false,
+  settledAt: null,
+  snoozed: false,
+  snoozedUntil: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+});
+
 it.effect(
   "send --mode steer --wait waits for the run that holds the steer and prints its reply",
   () =>
@@ -1110,36 +1162,7 @@ it.effect(
         updatedAt: "2026-01-01T00:00:00.000Z",
         ...fields,
       });
-      const thread = {
-        threadId,
-        projectId: "project-1",
-        title: "Thread",
-        createdBy: "user",
-        creationSource: "web",
-        status: "completed",
-        latestRunId: runningRun,
-        activeRunId: null,
-        providerInstanceId: "codex",
-        model: "test",
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        linkedPullRequest: null,
-        titleRegeneration: null,
-        branch: null,
-        worktreePath: null,
-        parentThreadId: null,
-        relationshipToParent: null,
-        runCount: 2,
-        itemCount: 4,
-        pendingRequestCount: 0,
-        archived: false,
-        settled: false,
-        settledAt: null,
-        snoozed: false,
-        snoozedUntil: null,
-        createdAt: "2026-01-01T00:00:00.000Z",
-        updatedAt: "2026-01-01T00:00:00.000Z",
-      };
+      const thread = makeThreadDetail(runningRun);
       const requeued = RunId.make("run-requeued");
       const otherRun = RunId.make("run-other");
       const before = item(0, {
@@ -1242,7 +1265,7 @@ it.effect(
               runs: [requeuedRun("queued")],
             },
           ],
-          waited: [runningRun, requeued, requeued],
+          waited: [runningRun, requeued, requeued, requeued],
           runStatus: { [runningRun]: "failed" },
           stillQueued: requeued,
           fails: { tag: "ThreadSteerNotDeliveredError", message: "Login expired" },
@@ -1250,7 +1273,7 @@ it.effect(
         {
           name: "requeued, then held while the CLI waits on it",
           views: [queuedRequeue],
-          waited: [runningRun, requeued, requeued],
+          waited: [runningRun, requeued, requeued, requeued],
           stillQueued: requeued,
           json: true,
           fails: {
@@ -1320,19 +1343,32 @@ it.effect(
               case "t3_thread_send":
                 return Effect.succeed(sendResult("steered", runningRun));
               case "t3_thread_wait": {
+                if (args.runId === undefined) {
+                  return Effect.succeed({
+                    structuredContent: {
+                      threadId,
+                      runId: runningRun,
+                      status: "running",
+                      timedOut: true,
+                    },
+                  });
+                }
                 const queued = args.runId === scenario.stillQueued;
                 // Two held slices span the two minutes a finished turn has to release the hold.
-                return Effect.as(queued ? TestClock.adjust("2 minutes") : Effect.void, {
-                  structuredContent: {
-                    threadId,
-                    runId: args.runId,
-                    status: queued
-                      ? "queued"
-                      : (scenario.runStatus?.[String(args.runId)] ?? "completed"),
-                    timedOut: queued,
-                    ...(queued ? { queueHeld: true } : {}),
+                return Effect.as(
+                  queued && args.timeoutMs !== 1 ? TestClock.adjust("2 minutes") : Effect.void,
+                  {
+                    structuredContent: {
+                      threadId,
+                      runId: args.runId,
+                      status: queued
+                        ? "queued"
+                        : (scenario.runStatus?.[String(args.runId)] ?? "completed"),
+                      timedOut: queued,
+                      ...(queued ? { queueHeld: true } : {}),
+                    },
                   },
-                });
+                );
               }
               case "t3_thread_read": {
                 const view = scenario.views[Math.min(reads++, scenario.views.length - 1)]!;
@@ -1361,7 +1397,9 @@ it.effect(
         const { error, calls, logs } = yield* Fiber.join(fiber);
 
         assert.deepStrictEqual(
-          calls.filter((entry) => entry.tool === "t3_thread_wait").map((entry) => entry.args.runId),
+          calls
+            .filter((entry) => entry.tool === "t3_thread_wait" && entry.args.runId !== undefined)
+            .map((entry) => entry.args.runId),
           [...scenario.waited],
           scenario.name,
         );
@@ -1384,10 +1422,10 @@ it.effect(
     }),
 );
 
-it.effect("send --mode steer on an idle thread fails with the server's one-line reason", () =>
+it.effect("send --mode restart on an idle thread fails with the server's one-line reason", () =>
   Effect.gen(function* () {
-    const reason = `Thread ${threadId} has no running turn that can be steered.`;
-    const { error, errors } = yield* runSend(["--mode", "steer"], () =>
+    const reason = `Thread ${threadId} has no running turn that can be steered. Send with mode: "auto" or "queue" to start a new turn there.`;
+    const { error, errors } = yield* runSend(["--mode", "restart"], () =>
       Effect.succeed({
         isError: true,
         content: [
@@ -1405,6 +1443,101 @@ it.effect("send --mode steer on an idle thread fails with the server's one-line 
 
     assert.strictEqual(error?._tag, "ThreadToolFailedError");
     assert.deepStrictEqual(errors, [reason]);
+  }),
+);
+
+it.effect("send --mode steer --wait on an idle thread follows background wakes", () =>
+  Effect.gen(function* () {
+    const wakeRun = RunId.make("run-wake");
+    const { error, calls, logs } = yield* runSend(["--mode", "steer", "--wait"], (tool, args) => {
+      switch (tool) {
+        case "t3_thread_send":
+          return Effect.succeed(sendResult("started", runId));
+        case "t3_thread_wait":
+          if (args.runId === undefined) {
+            return Effect.succeed({
+              structuredContent: { threadId, runId: null, status: "idle", timedOut: false },
+            });
+          }
+          return Effect.succeed({
+            structuredContent: {
+              threadId,
+              runId: args.runId,
+              status: "completed",
+              timedOut: false,
+              ...(args.untilDelegatedWorkSettled === true
+                ? { resultRun: { runId: wakeRun, status: "completed" } }
+                : {}),
+            },
+          });
+        case "t3_thread_read":
+          return Effect.succeed({
+            structuredContent: {
+              thread: makeThreadDetail(wakeRun),
+              recentRuns: [
+                {
+                  runId,
+                  ordinal: 1,
+                  status: "completed",
+                  providerInstanceId: "codex",
+                  model: "test",
+                  requestedAt: "2026-01-01T00:00:00.000Z",
+                  startedAt: "2026-01-01T00:00:00.000Z",
+                  completedAt: "2026-01-01T00:00:01.000Z",
+                  userMessageId: "message-1",
+                },
+                {
+                  runId: wakeRun,
+                  ordinal: 2,
+                  status: "completed",
+                  providerInstanceId: "codex",
+                  model: "test",
+                  requestedAt: "2026-01-01T00:00:02.000Z",
+                  startedAt: "2026-01-01T00:00:02.000Z",
+                  completedAt: "2026-01-01T00:00:03.000Z",
+                },
+              ],
+              items:
+                args.runLimit === 1
+                  ? [
+                      {
+                        position: 0,
+                        visibility: "local",
+                        sourceThreadId: threadId,
+                        itemId: "item-0",
+                        runId: wakeRun,
+                        messageId: null,
+                        createdBy: "agent",
+                        creationSource: null,
+                        type: "assistant_message",
+                        status: "completed",
+                        title: null,
+                        text: "WAKE REPLY",
+                        textTruncated: false,
+                        updatedAt: "2026-01-01T00:00:03.000Z",
+                      },
+                    ]
+                  : [],
+              nextPosition: null,
+              hasMore: false,
+            },
+          });
+        default:
+          return Effect.die(`unexpected ${tool} call`);
+      }
+    });
+
+    assert.strictEqual(error, undefined);
+    assert.strictEqual(
+      calls.some(
+        (entry) =>
+          entry.tool === "t3_thread_wait" &&
+          entry.args.runId === runId &&
+          entry.args.untilDelegatedWorkSettled === true,
+      ),
+      true,
+    );
+    assert.strictEqual(logs.at(-1), "WAKE REPLY");
   }),
 );
 
