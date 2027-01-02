@@ -83,6 +83,8 @@ import {
   changeDraftProject,
   createDraft,
   editDraft,
+  hasScheduledTaskDraftChanges,
+  moveScheduledTaskEditorSession,
   readScheduledTaskEditorSession,
   rebaseScheduledTaskEditorSession,
   resolveWorktreeBranchLabel,
@@ -105,6 +107,7 @@ import {
   type ScheduleDraft,
   toggleWeekday,
 } from "./scheduledTaskForm.ts";
+import { useLeaveGuard } from "./useGuardedDraft.ts";
 import {
   useScheduledTaskBranches,
   useScheduledTaskDestinationLabel,
@@ -589,6 +592,16 @@ function ScheduledTaskEditor(props: {
   const [checkoutPathRevision, setCheckoutPathRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const submissionPending = useRef(false);
+  // Discarding would not stop a save that has started, so leaving meanwhile does not offer it.
+  const leave = useLeaveGuard(!saving && hasScheduledTaskDraftChanges(base, draft), () => {
+    // The pickers edit this session too, so the page opens again on it.
+    setScheduledTaskEditorSession(activeSession);
+    navigation.push("ScheduledTask", {
+      environmentId: props.initialEnvironmentId,
+      taskId: task?.id ?? null,
+      ...(props.template === undefined ? {} : { templateId: props.template.id }),
+    });
+  });
 
   const disabled = !canOperate || saving || environmentUnavailable;
   const webhookDenial = managedCapabilityDenial(config?.managedPolicy, "webhookTasks", m);
@@ -603,25 +616,15 @@ function ScheduledTaskEditor(props: {
     updateDraft((current) => ({ ...current, schedule: { ...current.schedule, ...patch } }));
 
   const switchEnvironment = (nextEnvironmentId: EnvironmentId) => {
-    if (task !== null || nextEnvironmentId === environmentId) return;
+    if (task !== null || activeSession === null || nextEnvironmentId === environmentId) return;
     const nextConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(nextEnvironmentId));
     const nextProject = defaultProjectForEnvironment(allProjects, nextEnvironmentId);
-    const nextModel = scheduledTaskDefaultModel(nextConfig, nextProject);
-    const nextDraft = {
-      ...draft,
-      projectId: nextProject?.id ?? null,
-      threadId: null,
-      modelSelection: nextModel,
-      modelSelectionIsExplicit: false,
-      baseRef: "",
-      checkoutPath: "",
-    };
-    setScheduledTaskEditorSession({
-      key: sessionKey,
-      environmentId: nextEnvironmentId,
-      draft: nextDraft,
-      base: nextDraft,
-    });
+    setScheduledTaskEditorSession(
+      moveScheduledTaskEditorSession(activeSession, nextEnvironmentId, {
+        projectId: nextProject?.id ?? null,
+        modelSelection: scheduledTaskDefaultModel(nextConfig, nextProject),
+      }),
+    );
     setCheckoutPathRevision((revision) => revision + 1);
   };
 
@@ -768,7 +771,7 @@ function ScheduledTaskEditor(props: {
       alertFailure(m(msg("Could not save task")), result);
       return;
     }
-    if (navigation.isFocused()) navigation.goBack();
+    if (navigation.isFocused()) leave();
     // A covered editor now edits the task it created, so saving again does not create another.
     else if (task === null)
       navigation.setParams({ environmentId: currentEnvId, taskId: result.value.task.id });

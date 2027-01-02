@@ -142,6 +142,27 @@ export function hasScheduledTaskDraftChanges(
   return draftSignature(initial) !== draftSignature(current);
 }
 
+/** Moves a new task's session to another environment. What was typed still counts as unsaved. */
+export function moveScheduledTaskEditorSession(
+  session: ScheduledTaskEditorSession,
+  environmentId: EnvironmentId,
+  target: Pick<ScheduledTaskDraft, "projectId" | "modelSelection">,
+): ScheduledTaskEditorSession {
+  const moved = {
+    ...target,
+    threadId: null,
+    modelSelectionIsExplicit: false,
+    baseRef: "",
+    checkoutPath: "",
+  };
+  return {
+    ...session,
+    environmentId,
+    draft: { ...session.draft, ...moved },
+    base: { ...session.base, ...moved },
+  };
+}
+
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */
 export function unbindDraftFromThread(draft: ScheduledTaskDraft): ScheduledTaskDraft {
   if (draft.threadId === null) return draft;

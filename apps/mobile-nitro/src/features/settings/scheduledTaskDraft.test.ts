@@ -14,6 +14,7 @@ import {
   createDraft,
   editDraft,
   hasScheduledTaskDraftChanges,
+  moveScheduledTaskEditorSession,
   rebaseScheduledTaskEditorSession,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
@@ -55,6 +56,24 @@ function editorSession(saved: ScheduledTask) {
 }
 
 describe("scheduledTaskDraft", () => {
+  it("still counts typed text as unsaved after the new task moves to another environment", () => {
+    const base = createDraft(projectA, selection);
+    const session = { key: "session", environmentId: EnvironmentId.make("env"), draft: base, base };
+    const move = (draft: typeof base) =>
+      moveScheduledTaskEditorSession({ ...session, draft }, EnvironmentId.make("other"), {
+        projectId: projectB,
+        modelSelection: null,
+      });
+    const typed = move({ ...base, prompt: "Review open issues", baseRef: "main" });
+    expect(typed).toMatchObject({
+      environmentId: "other",
+      draft: { prompt: "Review open issues", projectId: projectB, baseRef: "" },
+    });
+    expect(hasScheduledTaskDraftChanges(typed.base, typed.draft)).toBe(true);
+    const untouched = move(base);
+    expect(hasScheduledTaskDraftChanges(untouched.base, untouched.draft)).toBe(false);
+  });
+
   it("defaults new drafts to a new worktree starting from origin in full-access mode", () => {
     const draft = createDraft(projectA, selection);
     expect(draft.workspace).toBe("worktree");
