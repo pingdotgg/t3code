@@ -10,11 +10,20 @@ const harness = vi.hoisted(() => ({
   getState: (): unknown => undefined,
   getRoute: (): unknown => undefined,
   inspectorSupported: true,
+  launchedFrom: undefined as { readonly threadId: string } | undefined,
 }));
 
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   useWorkspacePaneState: () => ({ fileInspector: { supported: harness.inspectorSupported } }),
+}));
+vi.mock("../../state/threads", () => ({
+  environmentThreadDetails: { quietThreadAtom: () => null },
+}));
+vi.mock("../../state/atom-registry", () => ({
+  appAtomRegistry: {
+    get: () => ({ projection: { thread: { launchedFrom: harness.launchedFrom } } }),
+  },
 }));
 vi.mock("@react-navigation/native", async () => {
   const { createRequire } = await import("node:module");
@@ -45,6 +54,7 @@ const { StackRouter, StackActions } = requireNavigation("@react-navigation/route
 
 function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = true) {
   harness.inspectorSupported = inspectorSupported;
+  harness.launchedFrom = undefined;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const router = StackRouter({});
   const options = {
@@ -146,6 +156,21 @@ it("opens a subagent from the Agents sheet without replacing the parent thread",
     key: screen.parentKey,
     params: { ...screen.source, inspector },
   });
+});
+
+it("opens the thread that launched this one in the main view, even when the inspector shows it", () => {
+  using screen = setup(false);
+  harness.launchedFrom = { threadId: "launcher" };
+  const launcher = { environmentId: screen.source.environmentId, threadId: "launcher" };
+  screen.openLinked("other");
+  expect(screen.state.routes.at(-1)).toMatchObject({
+    key: screen.parentKey,
+    params: { inspector: { type: "thread", threadId: "other" } },
+  });
+  screen.open({ type: "thread", ...launcher });
+  screen.openLinked("launcher");
+  expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread", "Thread"]);
+  expect(screen.state.routes.at(-1)?.params).toEqual(launcher);
 });
 
 it.each(["main chat", "parent chat", "delegate"])(

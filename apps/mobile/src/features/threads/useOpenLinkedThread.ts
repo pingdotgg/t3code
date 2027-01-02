@@ -1,14 +1,24 @@
 import { StackActions, useNavigation, useRoute, type Route } from "@react-navigation/native";
 import { use } from "react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { linkedThreadStep } from "../../lib/android-workspace-navigation";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadDetails } from "../../state/threads";
 import { linkedThreadRouteParams } from "./linkedThreadRoute";
 import {
   ThreadInspectorNavigationContext,
   type ThreadInspectorTarget,
   useOpenThreadInspector,
 } from "./thread-inspector-navigation";
+
+const launcherThreadId = (environmentId: string, threadId: string) =>
+  appAtomRegistry.get(
+    environmentThreadDetails.quietThreadAtom(
+      scopeThreadRef(EnvironmentId.make(environmentId), ThreadId.make(threadId)),
+    ),
+  )?.projection.thread.launchedFrom?.threadId;
 
 export function useOpenLinkedThread() {
   const navigation = useNavigation();
@@ -27,6 +37,8 @@ export function useOpenLinkedThread() {
       route.name === "Thread" &&
       route.params?.environmentId &&
       route.params.threadId &&
+      // The thread that launched this one is the way back, so it takes the main view.
+      launcherThreadId(route.params.environmentId, route.params.threadId) !== target.threadId &&
       openInspector(
         { environmentId: route.params.environmentId, threadId: route.params.threadId },
         { type: "thread", ...target },
