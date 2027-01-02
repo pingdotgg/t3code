@@ -1174,17 +1174,17 @@ function UserMessageMedia(props: {
         <View
           // oxlint-disable-next-line react/no-array-index-key -- delivery re-ids attachments; a new key would remount the media
           key={index}
-          className={loneVideo ? undefined : "overflow-hidden rounded-[20px]"}
+          className={item.image ? "overflow-hidden rounded-[20px]" : undefined}
           style={{ width: item.image ? undefined : 320, maxWidth: "100%" }}
         >
           {item.content}
-          {/* A lone video draws its own edge; its frame can be narrower than its actions. */}
-          {loneVideo ? null : (
+          {/* A video draws its own edge; its frame can be narrower than its actions. */}
+          {item.image ? (
             <View
               pointerEvents="none"
               className="absolute inset-0 rounded-[20px] border border-border"
             />
-          )}
+          ) : null}
         </View>
       ))}
     </View>
