@@ -54,6 +54,7 @@ import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequest
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import { threadPullRequestKeyOf } from "../../../sourceControl/threadPullRequests.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -1475,6 +1476,40 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           },
         ]);
       }),
+    );
+
+    it.effect(
+      "keeping a thread open covers its link when the checkout has the old repository name",
+      () =>
+        Effect.gen(function* () {
+          const link = makeLink(42, {
+            repository: "t3tools/renamed",
+            url: "https://github.com/t3tools/renamed/pull/42",
+            source: "created",
+          });
+          // Auto-merge and a merge queue reply without a summary, so the name comes from the read after.
+          for (const replies of [true, false]) {
+            const harness = yield* makeHarness({
+              thread: makeThread([link]),
+              pullRequests: {
+                runAction: () =>
+                  Effect.succeed(
+                    replies ? makeSummary({ state: "merged", url: link.url }) : undefined,
+                  ),
+                summary: () => Effect.succeed(makeSummary({ state: "open", url: link.url })),
+              },
+            });
+            yield* harness.call("pull_request_merge", {
+              number: 42,
+              expectedHeadSha: "abc123",
+              settleThread: false,
+            });
+            const saved = (yield* Ref.get(harness.commands)).flatMap((command) =>
+              command.type === "thread.pull-request.merge-settlement" ? command.pullRequests : [],
+            );
+            expect(saved.map(threadPullRequestKeyOf)).toContain(threadPullRequestKeyOf(link));
+          }
+        }),
     );
 
     it.effect("a settlement write defect never turns an accepted merge into a failed merge", () =>
