@@ -11,6 +11,7 @@ import {
   htmlRenderFitHeight,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
+import { useAdaptiveRender } from "@legendapp/list/react";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";
@@ -91,7 +92,9 @@ export function HtmlRenderFrame(props: {
   // The frame keeps the first URL it loads, so later mints do not reload the page.
   const [loaded, setLoaded] = useState<{ src: string; expiresAt: number } | null>(null);
   const assetUrl = useLongLivedAssetUrl(loaded === null ? props.environmentId : null, resource);
-  if (loaded === null && assetUrl._tag === "Success") {
+  // A page can inline many megabytes of images, so cards a fast scroll passes never load theirs.
+  const scrollingFast = useAdaptiveRender() === "light";
+  if (loaded === null && !scrollingFast && assetUrl._tag === "Success") {
     setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
   }
   const src = loaded?.src ?? null;

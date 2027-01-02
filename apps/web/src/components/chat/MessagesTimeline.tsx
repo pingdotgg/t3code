@@ -253,6 +253,8 @@ function TimelineListFooter({
 }
 
 const EMPTY_TIMELINE_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
+// In px/ms: past 2 a screenful goes by in under half a second, too fast to read.
+const TIMELINE_ADAPTIVE_RENDER = { enterVelocity: 2, exitVelocity: 2, exitDelay: 150 };
 const TIMELINE_MAINTAIN_SCROLL_AT_END = {
   animated: false,
   on: {
@@ -2070,6 +2072,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                     : maintainVisibleContentPosition
                 }
                 maintainScrollAtEndThreshold={1}
+                experimental_adaptiveRender={TIMELINE_ADAPTIVE_RENDER}
                 onScroll={handleScroll}
                 onItemSizeChanged={handleItemSizeChanged}
                 onMetricsChange={handleListMetricsChange}

@@ -135,6 +135,23 @@ vi.mock(import("~/assets/assetUrls"), async (original) => {
   };
 });
 
+vi.mock(import("~/assets/longLivedAssetUrls"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useLongLivedAssetUrl: ((...args: Parameters<typeof actual.useLongLivedAssetUrl>) =>
+      !stubbedAsset.url
+        ? actual.useLongLivedAssetUrl(...args)
+        : args[0] === null
+          ? { _tag: "Loading" }
+          : {
+              _tag: "Success",
+              url: stubbedAsset.url,
+              expiresAt: Infinity,
+            }) as typeof actual.useLongLivedAssetUrl,
+  };
+});
+
 const previewAccess = vi.hoisted(() => ({ granted: false }));
 vi.mock(import("~/browser/previewRuntime"), async (original) => {
   const actual = await original();
@@ -2280,6 +2297,39 @@ describe("MessagesTimeline attachments", () => {
       void props.listRef.current!.scrollToIndex({ index: 20, animated: false });
     });
     await vi.waitFor(() => expect(one!.isConnected).toBe(false));
+  });
+
+  it("loads an HTML page only once a fast scroll slows down on it", async () => {
+    setup();
+    stubbedAsset.url = "data:text/html,page";
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
+    const entries = Array.from({ length: 24 }, (_, index): Entry[] => [
+      message(`Question ${index}`, {}, `page-question-${index}`),
+      {
+        id: `page-${index}`,
+        kind: "html-render",
+        createdAt: CREATED_AT,
+        runId: null,
+        htmlRender: { attachmentId: `page-${index}`, title: `Page ${index}`, height: 600 },
+      },
+    ]).flat();
+    await using screen = await renderTimeline(entries);
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const page = (index: number) => viewport.querySelector(`iframe[title="Page ${index}"]`);
+    await vi.waitFor(() => expect(page(23)).not.toBeNull());
+
+    using _timers = fakeTimers();
+    viewport.scrollTop = 0;
+    // waitFor advances fake time by its interval, which must stay under the scroll's settle delay.
+    await vi.waitFor(
+      () => expect(viewport.querySelector('[data-timeline-row-id="page-0"]')).not.toBeNull(),
+      { interval: 1 },
+    );
+    expect(page(0)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(page(0)).not.toBeNull();
   });
 
   it("opens a viewed image as a gallery of the images beside it", async () => {
