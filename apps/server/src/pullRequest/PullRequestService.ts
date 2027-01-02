@@ -709,9 +709,6 @@ function withRateLimitBackoff(
     ...(api.repositoryKey === undefined ? {} : { repositoryKey: api.repositoryKey }),
     ...(api.credentialScope === undefined ? {} : { credentialScope: api.credentialScope }),
     ...(api.servesHost === undefined ? {} : { servesHost: api.servesHost }),
-    ...(api.readsPublicHostWithoutCheckout === undefined
-      ? {}
-      : { readsPublicHostWithoutCheckout: api.readsPublicHostWithoutCheckout }),
     ...(api.batchesReads === undefined ? {} : { batchesReads: api.batchesReads }),
     getViewer:
       options?.viewerAllowsPause === true
@@ -1486,7 +1483,7 @@ const make = Effect.gen(function* () {
               return Effect.gen(function* () {
                 const publicHost = sourceControlDefinitions.findByPublicHost(host);
                 const api = publicHost === undefined ? null : yield* registry.get(publicHost.kind);
-                if (publicHost !== undefined && api?.readsPublicHostWithoutCheckout) {
+                if (publicHost?.readsPublicHostWithoutCheckout && api !== null) {
                   const selected = yield* projects.getShell(ref.projectId).pipe(
                     Effect.mapError(
                       (cause) =>
@@ -1517,7 +1514,7 @@ const make = Effect.gen(function* () {
                 const readable = owner === undefined ? null : yield* registry.get(owner.kind);
                 if (
                   readable !== null &&
-                  !readable.readsPublicHostWithoutCheckout &&
+                  !owner?.readsPublicHostWithoutCheckout &&
                   readable.servesHost?.(host) !== false
                 ) {
                   // Without repository keys, any checkout on the host routes the read.
