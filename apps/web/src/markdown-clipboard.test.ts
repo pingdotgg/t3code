@@ -444,6 +444,70 @@ describe("serializeRenderedMarkdownFragment", () => {
       "> Note:\n>\n> import os\n>\n>\n> def main():",
     );
   });
+
+  it.each([
+    {
+      label: "start past nine digits",
+      listAttrs: { start: "1000000000" },
+      items: [
+        [{}, "alpha"],
+        [{}, "beta"],
+      ] as const,
+      expectedMarkdown: "999999999. alpha\n999999999. beta",
+      expectedStart: "999999999",
+      expectedTexts: ["alpha", "beta"],
+    },
+    {
+      label: "explicit value past nine digits",
+      listAttrs: {},
+      items: [
+        [{}, "alpha"],
+        [{ value: "1000000000" }, "beta"],
+        [{}, "gamma"],
+      ] as const,
+      expectedMarkdown: "1. alpha\n999999999. beta\n999999999. gamma",
+      expectedStart: undefined,
+      expectedTexts: ["alpha", "beta", "gamma"],
+    },
+    {
+      label: "negative start",
+      listAttrs: { start: "-1" },
+      items: [
+        [{}, "alpha"],
+        [{}, "beta"],
+      ] as const,
+      expectedMarkdown: "0. alpha\n0. beta",
+      expectedStart: "0",
+      expectedTexts: ["alpha", "beta"],
+    },
+    {
+      label: "negative explicit value",
+      listAttrs: {},
+      items: [
+        [{}, "alpha"],
+        [{ value: "-1" }, "beta"],
+        [{}, "gamma"],
+      ] as const,
+      expectedMarkdown: "1. alpha\n0. beta\n0. gamma",
+      expectedStart: undefined,
+      expectedTexts: ["alpha", "beta", "gamma"],
+    },
+  ])(
+    "keeps copied ordered list markers in CommonMark's nine-digit range for $label",
+    ({ listAttrs, items, expectedMarkdown, expectedStart, expectedTexts }) => {
+      const list = new FakeElement("OL", [], listAttrs).append(
+        ...items.map(([attrs, text]) =>
+          new FakeElement("LI", [], attrs).append(new FakeText(text)),
+        ),
+      );
+      const copied = serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)));
+      expect(copied).toBe(expectedMarkdown);
+      const parsed = readBack(copied);
+      expect(parsed.tagName).toBe("ol");
+      expect(parsed.properties.start).toBe(expectedStart);
+      expect(elementsOf(parsed).map(textOf)).toEqual(expectedTexts);
+    },
+  );
 });
 
 function renderedFormula(tex: string): FakeElement {
