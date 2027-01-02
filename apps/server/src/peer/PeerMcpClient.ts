@@ -298,7 +298,7 @@ const make = Effect.gen(function* () {
       }
       return sessionId;
     },
-    // Only the handshake is bounded: a forwarded tool call may wait for minutes.
+    // The handshake has a shorter deadline than a forwarded tool call.
     (effect, { url }) =>
       effect.pipe(
         Effect.timeout(PeerLinks.probeTimeout(url)),
@@ -360,6 +360,18 @@ const make = Effect.gen(function* () {
             "mcp-session-id": sessionId,
             "mcp-protocol-version": PROTOCOL_VERSION,
           },
+        ).pipe(
+          // Headers can arrive while the body stalls. Give both one deadline per attempt.
+          Effect.flatMap((response) =>
+            Effect.gen(function* () {
+              return {
+                status: response.status,
+                headers: response.headers,
+                text: response.status === 200 ? yield* response.text : "",
+              };
+            }),
+          ),
+          Effect.timeout("2 minutes"),
         );
       const existing = (yield* Ref.get(sessions)).get(sessionKey);
       const sessionId = existing ?? (yield* openSession(resolved, callHeaders));
@@ -392,7 +404,7 @@ const make = Effect.gen(function* () {
       }
       yield* recordLinkExpiry(resolved.link, response.headers);
       const body = yield* decodeToolCallResponse(
-        responseJson(response.headers["content-type"], yield* response.text),
+        responseJson(response.headers["content-type"], response.text),
       ).pipe(
         Effect.mapError(() =>
           ToolFailures.orchestrationFailure(
@@ -448,6 +460,7 @@ const make = Effect.gen(function* () {
           // Listing checks again whether the peer answers, so a stored
           // "did not answer" would only outlast the peer waking up.
           error._tag === "HttpClientError" ||
+          error._tag === "TimeoutError" ||
           error._tag === "PeerSessionNotStarted" ||
           error._tag === "PeerGatewayError" ||
           (error._tag === "PeerLinkError" && error.reason === "unreachable")
@@ -466,6 +479,7 @@ const make = Effect.gen(function* () {
             Effect.fail(PeerTransportFailure.from({ kind: "gateway", status, toolRequestSent })),
           // Past the handshake, so the tool request left before the transport dropped.
           HttpClientError: () => Effect.fail(PeerTransportFailure.from({ kind: "replyLost" })),
+          TimeoutError: () => Effect.fail(PeerTransportFailure.from({ kind: "replyLost" })),
         }),
         Effect.flatMap(Effect.fromResult),
       ),
