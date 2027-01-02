@@ -12,15 +12,14 @@ import {
   PullRequestMediaContext,
   usePullRequestMediaUrl,
 } from "./PullRequestMedia";
-import { videoMimeType } from "@t3tools/shared/video";
+import { usePullRequestImageSource } from "./usePullRequestImageSource";
 import { createContext, useContext, useMemo, useState } from "react";
 import {
   changeRequestReferenceAutolinker,
-  resolveChangeRequestMediaUrl,
   resolveRelativeArtifactLink,
-  withHttpsScheme,
 } from "@t3tools/client-runtime/pull-request-references";
 import {
+  changeRequestMediaHost,
   sourceControlClients,
   type ReferenceAutolink,
 } from "@t3tools/client-runtime/source-control-clients";
@@ -30,10 +29,14 @@ import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
-import { markdownImageSources } from "../../lib/markdownImageSources";
 import { markdownReferenceDefinitions } from "../../lib/markdownDocument";
+import { normalizeNativeMarkdownUrl } from "../../lib/markdownLinks";
 import { FilePreviewGallery, useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
-import { pullRequestImageSource } from "./pullRequestMediaSource";
+import {
+  pullRequestImageGallery,
+  pullRequestImageSource,
+  resolvePullRequestMediaUrl,
+} from "./pullRequestMediaSource";
 import {
   FilePreviewModal,
   type FilePreviewSource,
@@ -73,7 +76,12 @@ export function PullRequestMarkdownRepository(props: {
   });
   const cwd = project?.workspaceRoot;
   const media = cwd
-    ? { environmentId: target.environmentId, cwd, repository: target.input.repository }
+    ? {
+        environmentId: target.environmentId,
+        cwd,
+        repository: target.input.repository,
+        host: changeRequestMediaHost(props.changeRequest),
+      }
     : null;
   return (
     <AutolinksContext value={autolinks}>
@@ -90,33 +98,26 @@ export function PullRequestMarkdownRepository(props: {
   );
 }
 
-export function resolvePullRequestMediaUrl(
-  href: string,
-  changeRequest: { readonly provider: string; readonly url: string } | null,
-) {
-  const url = withHttpsScheme(href);
-  return changeRequest ? resolveChangeRequestMediaUrl(url, changeRequest) : url;
-}
-
 function MarkdownImage(props: {
   readonly href: string;
   readonly alt: string | null;
   readonly onPreview: (source: FilePreviewSource) => void;
 }) {
-  const media = usePullRequestMediaUrl(props.href);
+  const href = normalizeNativeMarkdownUrl(props.href);
+  const media = usePullRequestMediaUrl(href);
   const context = useContext(PullRequestMediaContext);
   const withGallery = useFilePreviewGallery();
   return (
     <ThreadMarkdownImageView
       uri={media.uri}
-      sourceKey={props.href}
+      sourceKey={href}
       cacheKey={media.cacheKey}
-      unavailable={media.unavailable || !/^https?:\/\//i.test(props.href)}
+      unavailable={media.unavailable || !/^https?:\/\//i.test(href)}
       alt={props.alt}
       onPressPreview={(source) =>
         props.onPreview(
           withGallery({
-            ...pullRequestImageSource(props.href, context),
+            ...pullRequestImageSource(href, context),
             name: source.name,
             sourceIdentifier: source.sourceIdentifier,
           }),
@@ -144,22 +145,20 @@ export function PullRequestMarkdown(props: {
   const changeRequest = useContext(ChangeRequestContext);
   const segments = useMemo(
     () =>
-      splitPullRequestBody(props.markdown, markdownReferenceDefinitions, (url) =>
-        resolvePullRequestMediaUrl(url, changeRequest),
+      splitPullRequestBody(
+        props.markdown,
+        markdownReferenceDefinitions,
+        (url) => resolvePullRequestMediaUrl(url, changeRequest),
+        mediaContext?.host,
       ),
-    [props.markdown, changeRequest],
+    [props.markdown, changeRequest, mediaContext?.host],
   );
   const [undoneTicks, setUndoneTicks] = useState(0);
-  const gallery: FilePreviewItem[] = markdownImageSources(
+  const gallery = pullRequestImageGallery(
     props.imageGroupMarkdown ?? props.markdown,
-  )
-    .map((href) => resolvePullRequestMediaUrl(href, changeRequest))
-    .filter(
-      (uri) =>
-        /^https?:\/\//i.test(uri) &&
-        videoMimeType({ name: uri.split(/[?#]/)[0] ?? uri, mimeType: "" }) === null,
-    )
-    .map((uri) => pullRequestImageSource(uri, mediaContext));
+    mediaContext,
+    changeRequest,
+  );
   const segmentProps = {
     gallery,
     artifactUrl: props.artifactUrl,
@@ -272,6 +271,7 @@ function PullRequestMarkdownContent(props: {
   const renderImage: MarkdownImageRenderer = (image) => (
     <MarkdownImage href={resolveMediaUrl(image.href)} alt={image.alt} onPreview={setPreview} />
   );
+  const resolveImageSource = usePullRequestImageSource(resolveMediaUrl);
   const styles = useMarkdownPreviewStyles();
   return (
     <FilePreviewGallery value={props.gallery}>
@@ -282,6 +282,7 @@ function PullRequestMarkdownContent(props: {
         textStyle={styles.nativeTextStyle}
         onLinkPress={openLink}
         renderImage={renderImage}
+        resolveImageSource={resolveImageSource}
         onImagePress={(href) =>
           setPreview(pullRequestImageSource(resolveMediaUrl(href), mediaContext))
         }

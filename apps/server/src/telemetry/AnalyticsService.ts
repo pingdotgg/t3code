@@ -20,6 +20,7 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -79,6 +80,8 @@ interface DeliveryState {
 
 // Retry delays shorter than this still wait for the next background check.
 const FLUSH_INTERVAL_MS = 10_000;
+// An install ID that stays unreadable is not read and logged again for every event.
+const IDENTITY_RETRY_DELAY = "1 minute";
 // A hung send would hold the flush lock for the next background flush.
 const SEND_TIMEOUT = "10 seconds";
 // One report per error fingerprint in this window; repeats are counted and sent with the next.
@@ -246,8 +249,13 @@ export const make = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   // A disabled or paused host has no reason to read or create an install ID.
   const identityServices = yield* Effect.context<Effect.Services<typeof getTelemetryIdentity>>();
-  const identity = yield* Effect.cached(
-    getTelemetryIdentity.pipe(Effect.provide(identityServices)),
+  const identity = yield* getTelemetryIdentity.pipe(
+    Effect.provide(identityServices),
+    Effect.cachedWithTTL((exit) =>
+      Exit.isSuccess(exit) && exit.value.installId !== null
+        ? Duration.infinity
+        : IDENTITY_RETRY_DELAY,
+    ),
   );
   const crypto = yield* SecureRandom.SecureRandom;
   const bufferRef = yield* Ref.make<ReadonlyArray<BufferedAnalyticsEvent>>([]);
@@ -475,6 +483,36 @@ export const make = Effect.gen(function* () {
       const dropped = yield* Ref.modify(bufferRef, (current) => {
         // The tier dropped while this event was being prepared, so it is not queued.
         if (revokedSince(before, tier)) return [undefined, current] as const;
+        // Coalesce only unsent reads. A retry must keep the original counts and UUID.
+        const fields = projected.properties;
+        if (
+          event === "mcp.tool.invoked" &&
+          fields.tool === "t3_thread_read" &&
+          fields.batchSize === 1
+        ) {
+          const index = current.findLastIndex(
+            (entry) =>
+              entry.event === event &&
+              entry.tier === tier &&
+              entry.properties.tool === fields.tool &&
+              entry.properties.callerProvider === fields.callerProvider &&
+              entry.properties.callerOrigin === fields.callerOrigin &&
+              entry.properties.delivery === fields.delivery &&
+              entry.properties.outcome === fields.outcome &&
+              entry.properties.errorCode === fields.errorCode &&
+              entry.properties.mode === fields.mode,
+          );
+          const previous = current[index];
+          if (previous && typeof previous.properties.batchSize === "number") {
+            return [
+              false,
+              current.with(index, {
+                ...previous,
+                properties: { ...fields, batchSize: previous.properties.batchSize + 1 },
+              }),
+            ] as const;
+          }
+        }
         const next = [
           ...current,
           {

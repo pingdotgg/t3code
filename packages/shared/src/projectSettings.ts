@@ -5,7 +5,7 @@ import type {
   McpServerProjectOverrides,
   McpServers,
 } from "@t3tools/contracts/agentTools";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -247,10 +247,16 @@ export function mergeProjectDisabledSkills(
   return [...disabled.values()].sort();
 }
 
+// A projects folder the user chose also holds repos they added, so only the ID marks a named project.
+const NAMED_PROJECT_PREFIX = "named-project-";
+export const namedProjectId = (uuid: string) => ProjectId.make(`${NAMED_PROJECT_PREFIX}${uuid}`);
+
 /** New name-only projects use their checkout until the first thread, even when the default is worktree. */
 export function resolveNewThreadEnvMode(input: {
+  readonly projectId: ProjectId | null;
   readonly projectSettings: ResolvedProjectSettings<ResolvedServerSettings>;
   readonly workspaceRoot: string | null;
+  /** T3's own projects folder, which identifies named projects created before `namedProjectId`. */
   readonly newProjectsRoot: string | null | undefined;
   readonly projectHasThreads: boolean;
 }): ThreadEnvMode {
@@ -259,11 +265,12 @@ export function resolveNewThreadEnvMode(input: {
     configured === "local" ||
     input.projectHasThreads ||
     input.projectSettings.sources.defaultThreadEnvMode !== "environment" ||
-    input.workspaceRoot === null ||
-    input.newProjectsRoot == null
+    input.workspaceRoot === null
   ) {
     return configured;
   }
+  if (input.projectId?.startsWith(NAMED_PROJECT_PREFIX)) return "local";
+  if (input.newProjectsRoot == null) return configured;
   const root = normalizeProjectPathForComparison(input.newProjectsRoot);
   const folder = normalizeProjectPathForComparison(input.workspaceRoot);
   const separator = isWindowsAbsolutePath(root) ? "\\" : "/";

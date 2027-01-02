@@ -1,7 +1,7 @@
 import {
   filterSearchableThreads,
-  groupProjectIdsByEnvironment,
   leadFor,
+  makeThreadListSearchScope,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
@@ -25,12 +25,14 @@ const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch & { readonly 
 
 /**
  * Shared thread-list search state: scopes multi-environment server search,
- * matches non-scratch project titles and environment labels, and returns a
- * stable map of settled message matches for list rows and `useThreadList`.
+ * matches the project names rows show (scratch projects aside) and environment
+ * labels, and returns a stable map of settled message matches for list rows and
+ * `useThreadList`.
  */
 export function useThreadListSearchMatches(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
   readonly environmentLabelsById: ReadonlyMap<EnvironmentId, string>;
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   readonly projectRefs: ReadonlyArray<{
@@ -44,33 +46,24 @@ export function useThreadListSearchMatches(input: {
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
   const environmentLabelById =
     input.environmentLabelsById.size <= 1 ? undefined : input.environmentLabelsById;
+  const { projects, projectDisplayNameByKey } = input;
   const projectTitleByKey = useMemo(
     () =>
       new Map(
-        input.projects
+        projects
           .filter((project) => !project.isScratch)
-          .map(
-            (project) =>
-              [scopedProjectKey(project.environmentId, project.id), project.title] as const,
-          ),
-      ),
-    [input.projects],
-  );
-  const environmentLabels =
-    environmentLabelById === undefined
-      ? undefined
-      : Object.fromEntries(
-          input.environmentIds.flatMap((environmentId) => {
-            const label = environmentLabelById.get(environmentId);
-            return label === undefined ? [] : [[environmentId, label]];
+          .map((project) => {
+            const key = scopedProjectKey(project.environmentId, project.id);
+            return [key, projectDisplayNameByKey.get(key) ?? project.title] as const;
           }),
-        );
-  const search = useThreadSearch(input.environmentIds, input.query, {
-    ...(input.projectRefs === null
-      ? {}
-      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(input.projectRefs) }),
-    ...(environmentLabels === undefined ? {} : { environmentLabels }),
-  });
+      ),
+    [projects, projectDisplayNameByKey],
+  );
+  const search = useThreadSearch(
+    input.environmentIds,
+    input.query,
+    makeThreadListSearchScope(input.environmentIds, environmentLabelById, input.projectRefs),
+  );
   const hasMatches = search.matches.length > 0;
   const subjectByKey = useMemo(
     () =>

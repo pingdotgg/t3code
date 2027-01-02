@@ -46,15 +46,15 @@ function DeliveryPage(props: {
           />
         }
       >
+        {query.data === null && query.error === null ? (
+          <Text className="px-2 text-base text-foreground-muted">{gt`Loading…`}</Text>
+        ) : null}
+        {props.children}
         {query.error !== null ? (
           <SettingsSection>
             <ProblemRow title={gt`Could not load deliveries`} reason={query.error} />
           </SettingsSection>
         ) : null}
-        {query.data === null && query.error === null ? (
-          <Text className="px-2 text-base text-foreground-muted">{gt`Loading…`}</Text>
-        ) : null}
-        {props.children}
       </ScrollView>
     </SettingsScreen>
   );

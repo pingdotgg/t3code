@@ -168,6 +168,10 @@ export type OrchestratorFixtureInputStep =
       readonly targetRunIndex: number;
       readonly status: OrchestrationV2RunStatus;
       readonly waitForTurnItemType?: OrchestrationV2TurnItem["type"];
+      readonly waitForTurnItemStatus?: OrchestrationV2TurnItem["status"];
+    }
+  | {
+      readonly type: "await_no_background_work";
     }
   | {
       /** Replay finishes background-held runs through the adapter's debounce receipt. */
@@ -623,8 +627,14 @@ export function materializeFixtureInput(input: {
               threadId: ids.threadId,
               runId: runIdFor(step.targetRunIndex),
               itemType: step.waitForTurnItemType,
+              ...(step.waitForTurnItemStatus === undefined
+                ? {}
+                : { itemStatus: step.waitForTurnItemStatus }),
             });
           }
+          break;
+        case "await_no_background_work":
+          steps.push({ type: "await_no_background_work", threadId: ids.threadId });
           break;
         case "finish_held_run":
           steps.push({
@@ -959,6 +969,7 @@ export function projectionFor(
 }
 
 export function assertBaseProjection(input: {
+  readonly beforeRestart?: OrchestratorV2ScenarioResult;
   readonly result: OrchestratorV2ScenarioResult;
   readonly transcript: ProviderReplayTranscript;
   readonly runCount: number;
@@ -979,9 +990,29 @@ export function assertBaseProjection(input: {
     `expected provider turns; runs=${projection.runs.map((run) => `${run.id}:${run.status}`).join(",")}; sessions=${projection.providerSessions.map((session) => `${session.id}:${session.status}`).join(",")}; items=${projection.turnItems.map((item) => (item.type === "error" ? `${item.type}:${item.failure.message}` : item.type)).join(",")}`,
   );
   assert.isAtLeast(input.result.domainEvents.length, 1);
+  // Only progress from the previous process can be absent after restart.
+  const previous = input.beforeRestart?.storedEvents ?? [];
+  const resumed = new Map(
+    input.result.storedEvents.map(({ sequence, event }) => [sequence, event.id]),
+  );
+  const omitted = new Set<number>();
+  for (const { sequence, event } of previous) {
+    if (
+      !resumed.has(sequence) &&
+      (event.type === "turn-item.updated" ||
+        event.type === "node.updated" ||
+        event.type === "message.updated" ||
+        event.type === "provider-turn.updated")
+    )
+      omitted.add(sequence);
+    else assert.equal(resumed.get(sequence), event.id);
+  }
   assert.deepEqual(
     input.result.storedEvents.map((stored) => stored.sequence),
-    input.result.storedEvents.map((_, index) => index + 1),
+    Array.from(
+      { length: input.result.storedEvents.length + omitted.size },
+      (_, index) => index + 1,
+    ).filter((sequence) => !omitted.has(sequence)),
   );
   assert.deepEqual(
     input.result.storedEvents.map((stored) => stored.event.id),

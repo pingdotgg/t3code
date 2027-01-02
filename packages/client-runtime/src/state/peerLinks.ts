@@ -325,8 +325,8 @@ export const threadCanMoveNow = (
   !thread.pendingBackgroundTasks.some((task) => task.kind === "subagent");
 
 /**
- * The machine a move starts on before the user picks: `preferred` while it can take the thread,
- * else the only one that can. Several with no preference leave the choice blank.
+ * The machine a move goes to: the user's pick while it can take the thread, never another in its
+ * place. Before they pick, the only one that can; several leave the choice blank.
  */
 export const defaultHandoffTarget = <
   Option extends {
@@ -336,15 +336,13 @@ export const defaultHandoffTarget = <
   },
 >(
   options: ReadonlyArray<Option>,
-  preferred: EnvironmentId | null | undefined,
+  picked: EnvironmentId | null,
 ): Option | undefined => {
   const movable = options.filter(
     (option) => option.reason === null || option.projectSelectionRequired,
   );
-  return (
-    movable.find((option) => option.environmentId === preferred) ??
-    (movable.length === 1 ? movable[0] : undefined)
-  );
+  if (picked !== null) return movable.find((option) => option.environmentId === picked);
+  return movable.length === 1 ? movable[0] : undefined;
 };
 
 /** The copy left behind takes no messages once the move is under way. */

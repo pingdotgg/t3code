@@ -6,7 +6,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
@@ -119,6 +121,62 @@ const TURN = {
 };
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService", (it) => {
+  it.effect("batches thread reads by route, provider and result only at Full", () =>
+    Effect.gen(function* () {
+      const read = {
+        tool: "t3_thread_read",
+        callerProvider: "codex",
+        delivery: "local",
+        outcome: "ok",
+      };
+      const miss = {
+        ...read,
+        outcome: "error",
+        errorCode: "thread_not_found",
+        mode: "environment_id",
+      };
+      const batches = yield* sentBy(
+        (analytics) =>
+          Effect.gen(function* () {
+            for (const properties of [
+              read,
+              miss,
+              { ...read, delivery: "linked" },
+              read,
+              miss,
+              { ...miss, mode: "missing_prefix" },
+              { ...read, callerProvider: "claudeAgent" },
+              { ...read, callerOrigin: "cli" },
+            ]) {
+              yield* analytics.record("mcp.tool.invoked", {
+                ...properties,
+                durationMs: 42,
+                threadId: "private",
+              });
+            }
+            yield* analytics.flush;
+            yield* analytics.record("mcp.tool.invoked", read);
+            yield* analytics.setTier({ tier: "minimal" });
+            assert.isFalse(yield* analytics.record("mcp.tool.invoked", read));
+            yield* analytics.record("mcp.tool.invoked", miss);
+          }),
+        { settings: { telemetryTier: "full" } },
+      );
+      assert.deepEqual(
+        batches.flatMap((batch) => batch.events.map((event) => event.properties)),
+        [
+          { ...read, batchSize: 2 },
+          { ...miss, batchSize: 2 },
+          { ...read, delivery: "linked", batchSize: 1 },
+          { ...miss, mode: "missing_prefix", batchSize: 1 },
+          { ...read, callerProvider: "claudeAgent", batchSize: 1 },
+          { ...read, callerOrigin: "cli", batchSize: 1 },
+          miss,
+        ],
+      );
+    }),
+  );
+
   it.effect("Minimal keeps only the listed fields and sends them in batches of one tier", () =>
     Effect.gen(function* () {
       const batches = yield* sentBy((analytics) =>
@@ -468,6 +526,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         yield* sentBy(record, { env: { CI: "true", T3CODE_TELEMETRY_TIER: "full" } }),
         1,
       );
+    }),
+  );
+
+  it.effect("records again once an install id that could not be read becomes readable", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      let failures = 1;
+      const flakyFileSystem: FileSystem.FileSystem = {
+        ...fileSystem,
+        readFileString: (path, encoding) =>
+          path.endsWith("anonymous-id") && failures-- > 0
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "readFileString",
+                  pathOrDescriptor: path,
+                }),
+              )
+            : fileSystem.readFileString(path, encoding),
+      };
+      const batches = yield* sentBy((analytics) =>
+        Effect.gen(function* () {
+          assert.isFalse(yield* analytics.record("feature.used", { feature: "terminal.open" }));
+          yield* TestClock.adjust("1 hour");
+          assert.isTrue(yield* analytics.record("feature.used", { feature: "terminal.open" }));
+          yield* analytics.flush;
+        }),
+      ).pipe(Effect.provideService(FileSystem.FileSystem, flakyFileSystem));
+      assert.deepEqual(batches.map(eventNames), [["feature.used"]]);
     }),
   );
 

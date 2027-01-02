@@ -49,15 +49,15 @@ function DeliveryPage(props: {
         onRefresh: query.refresh,
       }}
     >
+      {query.data === null && query.error === null ? (
+        <Note key="loading">{m(msg("Loading…"))}</Note>
+      ) : null}
+      {props.children}
       {query.error === null ? null : (
         <GroupedSection key="error">
           <ProblemRow title={m(msg("Could not load deliveries"))} reason={query.error} />
         </GroupedSection>
       )}
-      {query.data === null && query.error === null ? (
-        <Note key="loading">{m(msg("Loading…"))}</Note>
-      ) : null}
-      {props.children}
     </SettingsPage>
   );
 }

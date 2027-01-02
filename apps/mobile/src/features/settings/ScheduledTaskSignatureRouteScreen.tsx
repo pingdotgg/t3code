@@ -88,7 +88,7 @@ function SignatureForm(props: {
           />
         </SettingsSection>
         {signature === null ? null : (
-          <SettingsSection>
+          <SettingsSection separated>
             <ListInputRow
               label={gt`Header`}
               value={signature.header}

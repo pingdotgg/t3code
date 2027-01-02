@@ -1,9 +1,14 @@
+import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRuntime";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, fakeTimers, render } from "../../../test/render";
+import { WorkflowOpeningBlock } from "../chat/WorkflowOpeningBlock";
+import { DeviceControlsRail } from "../device/DeviceControlsRail";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
 
@@ -199,6 +204,90 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
   expect(popup.getBoundingClientRect().left).toBeCloseTo(popupLeft, 0);
 });
 
+it("does not swallow the wheel when the pointer rests on a tooltip over a scrolling list", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div data-testid="list" className="h-48 w-64 overflow-y-auto">
+        <div className="h-24" />
+        <SharedTooltipTrigger label="Snooze thread" render={<button type="button" />}>
+          Snooze
+        </SharedTooltipTrigger>
+        <div className="h-96" />
+      </div>
+    </SharedTooltipProvider>,
+  );
+  const list = screen.getByTestId("list").element();
+  const label = page.getByText("Snooze thread");
+  await userEvent.hover(screen.getByRole("button", { name: "Snooze" }));
+  await expect.element(label).toBeVisible();
+
+  // Forced, because a popup that lets the pointer through is a valid fix.
+  await userEvent.hover(label, { force: true });
+  await commands.pointerWheel(60);
+
+  // Either the list scrolls, or the tooltip gets out of the way of the next notch.
+  await vi.waitFor(() => expect(list.scrollTop > 0 || label.query() === null).toBe(true));
+});
+
+it("keeps a click-through tooltip open under the pointer and lets the row it covers take the click", async () => {
+  const onPick = vi.fn();
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="w-64 p-10">
+        {["docs-site", "web-shop"].map((name) => (
+          <div key={name} data-testid={name} className="h-8" onClick={() => onPick(name)}>
+            <SharedTooltipTrigger label={`On ${name} machine`} clickThrough render={<span />}>
+              {name}
+            </SharedTooltipTrigger>
+          </div>
+        ))}
+      </div>
+    </SharedTooltipProvider>,
+  );
+  await userEvent.hover(screen.getByText("web-shop", { exact: true }));
+  const label = page.getByText("On web-shop machine");
+  await expect.element(label).toBeVisible();
+  await vi.waitFor(() => expect(document.getAnimations()).toEqual([]));
+
+  {
+    using _timers = fakeTimers();
+    await userEvent.hover(label, { force: true });
+    expect(screen.getByTestId("docs-site").element().matches(":hover")).toBe(true);
+    await act(() => vi.advanceTimersByTime(1_000));
+    expect(label.element().closest("[data-open]")).not.toBeNull();
+  }
+
+  await userEvent.click(label, { force: true });
+  expect(onPick).toHaveBeenCalledExactlyOnceWith("docs-site");
+});
+
+it("keeps a tooltip open while the wheel scrolls its own content", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger
+        label={
+          <div data-testid="links" className="h-16 overflow-y-auto">
+            <div className="h-96">Linked pull requests</div>
+          </div>
+        }
+        render={<button type="button" />}
+      >
+        Badge
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>,
+  );
+  await userEvent.hover(screen.getByRole("button", { name: "Badge" }));
+  const links = page.getByTestId("links");
+  await expect.element(links).toBeVisible();
+
+  await userEvent.hover(links);
+  await commands.pointerWheel(60);
+
+  await vi.waitFor(() => expect(links.element().scrollTop).toBeGreaterThan(0));
+  await expect.element(links).toBeVisible();
+  expect(links.element().closest("[data-open]")).not.toBeNull();
+});
+
 it("shows a disabled-reason tooltip on a disabled trigger that opts in", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
@@ -251,4 +340,195 @@ it("waits for the pointer to move before opening on a trigger that appears under
     position: { x: 10, y: 10 },
   });
   await expect.element(page.getByText("Save to composer")).toBeVisible();
+});
+
+it("does not leave a focused trigger's tooltip as loose text after the page for screen readers", async () => {
+  await using screen = await render(
+    <main>
+      <Tooltip>
+        <TooltipTrigger>Context</TooltipTrigger>
+        <TooltipPopup>91,325 of 1,000,000 tokens</TooltipPopup>
+      </Tooltip>
+      <p>End of page</p>
+    </main>,
+  );
+
+  await userEvent.keyboard("{Tab}");
+  await expect.element(screen.getByRole("button", { name: "Context" })).toHaveFocus();
+  const details = page.getByText("91,325 of 1,000,000 tokens");
+  await expect.element(details).toBeVisible();
+
+  const popup = details.element();
+  const end = screen.getByText("End of page").element();
+  const followsPage = Boolean(
+    end.compareDocumentPosition(popup) & Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  const exposed = popup.closest('[aria-hidden="true"]') === null;
+  expect(followsPage && exposed).toBe(false);
+});
+
+it("describes a focused trigger with its tooltip, next to the trigger's own description", async () => {
+  await using screen = await render(
+    <>
+      <p id="own">Own hint.</p>
+      <Tooltip>
+        <TooltipTrigger render={<button type="button" aria-describedby="own" />}>
+          Context
+        </TooltipTrigger>
+        <TooltipPopup>
+          <div className="flex flex-col">
+            <span>14,102 cached</span>
+            <span>Output: 4</span>
+          </div>
+        </TooltipPopup>
+      </Tooltip>
+      <button type="button">Next</button>
+    </>,
+  );
+
+  const trigger = screen.getByRole("button", { name: "Context" });
+  await userEvent.keyboard("{Tab}");
+  await expect
+    .element(trigger)
+    .toHaveAccessibleDescription(/^Own hint\. 14,102 cached ?Output: 4$/);
+
+  await userEvent.keyboard("{Tab}");
+  await expect.element(trigger).toHaveAccessibleDescription("Own hint.");
+});
+
+function DeviceRail({ phoneUnavailableReason }: { phoneUnavailableReason: string | null }) {
+  const noop = () => undefined;
+  return (
+    <div className="relative h-150 w-96">
+      <DeviceControlsRail
+        platform="ios"
+        hostKind="simlock"
+        handle={null}
+        view={{
+          phone: false,
+          streaming: true,
+          phoneUnavailableReason,
+          showPhone: noop,
+          showFlat: noop,
+          resetView: noop,
+          keyboard: null,
+          handle: null,
+        }}
+        controls={{
+          detail: null,
+          error: null,
+          pending: false,
+          disabled: true,
+          act: async () => false,
+          foregroundApp: null,
+        }}
+        screenshotPending={false}
+        onScreenshot={noop}
+        toolsOpen={false}
+        onTools={noop}
+        onFloat={noop}
+        onClose={noop}
+        onPowerOff={noop}
+      />
+    </div>
+  );
+}
+
+it("opens a device rail button's tooltip on hover after its disabled reason clears", async () => {
+  await using screen = await render(<DeviceRail phoneUnavailableReason="3D is unavailable" />);
+  await screen.rerender(<DeviceRail phoneUnavailableReason={null} />);
+
+  await userEvent.hover(screen.getByRole("button", { name: "3D view" }));
+  await expect.element(page.getByText("3D view", { exact: true })).toBeVisible();
+});
+
+const workflowMember: RuntimeSubagent = {
+  id: "member",
+  kind: "workflow_agent",
+  title: "Check the links",
+  role: null,
+  model: null,
+  effort: null,
+  status: "running",
+  activationCount: 1,
+  usage: null,
+  progress: null,
+  lastToolName: null,
+  result: null,
+  error: null,
+  outputFile: null,
+  parentAgentId: "workflow",
+  agentIndex: 0,
+  phaseIndex: null,
+  phaseTitle: null,
+  attempt: null,
+  workflowName: null,
+  phases: [],
+  runHandles: null,
+  childThreadId: null,
+  recentActivity: [],
+  firstSeenAt: "2026-01-01T00:00:00.000Z",
+  startedAt: null,
+  completedAt: null,
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+function WorkflowMember({ childThreadId }: { childThreadId: string | null }) {
+  return (
+    <div className="w-96 p-20">
+      <WorkflowOpeningBlock
+        opening={{
+          messageId: "message",
+          script: "agent()",
+          name: "links",
+          description: null,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          group: {
+            workflow: { ...workflowMember, id: "workflow", kind: "workflow", parentAgentId: null },
+            phases: [],
+            unphasedMembers: [{ ...workflowMember, childThreadId }],
+          },
+        }}
+        environmentId={EnvironmentId.make("environment")}
+        onOpenThread={() => undefined}
+      />
+    </div>
+  );
+}
+
+it("opens a workflow member's tooltip on hover after the member gets a thread", async () => {
+  await using screen = await render(<WorkflowMember childThreadId={null} />);
+  await screen.rerender(<WorkflowMember childThreadId="thread" />);
+
+  await userEvent.hover(screen.getByRole("button", { name: "Open Check the links" }));
+  // The row shows the title too; the tooltip repeats it.
+  await expect.element(page.getByText("Check the links").nth(1)).toBeVisible();
+});
+
+it("closes a tooltip when the pointer leaves the page from the trigger's edge", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="p-20">
+        <SharedTooltipTrigger label="Copy message" render={<button type="button" />}>
+          Copy
+        </SharedTooltipTrigger>
+      </div>
+    </SharedTooltipProvider>,
+  );
+  const trigger = screen.getByRole("button", { name: "Copy" });
+  await userEvent.hover(trigger);
+  await expect.element(page.getByText("Copy message")).toBeVisible();
+
+  const rect = trigger.element().getBoundingClientRect();
+  trigger.element().dispatchEvent(
+    new PointerEvent("pointerout", {
+      bubbles: true,
+      pointerType: "mouse",
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top,
+      relatedTarget: null,
+    }),
+  );
+  await expect.element(page.getByText("Copy message")).not.toBeInTheDocument();
 });

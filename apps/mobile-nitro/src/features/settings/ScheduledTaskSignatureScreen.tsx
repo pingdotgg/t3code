@@ -10,8 +10,7 @@ import { msg } from "gt-i18n";
 import { useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { FieldRow, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
+import { ChoiceMenuRow, FieldRow, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   scheduledTaskEditorAtom,
   type ScheduledTaskEditorSession,
@@ -36,7 +35,6 @@ function SignatureForm({ session }: { readonly session: ScheduledTaskEditorSessi
   const { signature, savedSignature, signatureSecret } = session.draft.schedule;
   const base = session.base.schedule.signature;
   const disabled = !useEnvironmentScope(session.environmentId, AuthOrchestrationOperateScope);
-  const encodingLabel = m(msg("Encoding"));
   return (
     <SettingsPage>
       <GroupedSection
@@ -76,27 +74,13 @@ function SignatureForm({ session }: { readonly session: ScheduledTaskEditorSessi
             disabled={disabled}
             onChange={(prefix) => change({ signature: { ...signature, prefix } })}
           />
-          <ValueRow
+          <ChoiceMenuRow
             key="encoding"
-            label={encodingLabel}
-            value={signature.encoding}
-            chevron="down"
+            label={m(msg("Encoding"))}
+            options={WEBHOOK_SIGNATURE_ENCODINGS.map((id) => ({ id, title: id }))}
+            selected={signature.encoding}
             disabled={disabled}
-            menu={
-              <MenuOverlay
-                accessibilityTitle={encodingLabel}
-                items={WEBHOOK_SIGNATURE_ENCODINGS.map((encoding) => ({
-                  id: encoding,
-                  title: encoding,
-                  group: "encoding",
-                  on: encoding === signature.encoding,
-                }))}
-                onSelect={(id) => {
-                  const encoding = WEBHOOK_SIGNATURE_ENCODINGS.find((entry) => entry === id);
-                  if (encoding) change({ signature: { ...signature, encoding } });
-                }}
-              />
-            }
+            onSelect={(encoding) => change({ signature: { ...signature, encoding } })}
           />
           <FieldRow
             key="secret"

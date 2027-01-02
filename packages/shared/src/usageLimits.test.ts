@@ -7,12 +7,15 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  collectExternalUsageLinks,
+  collectLimitNotices,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
+  limitPageWindows,
   elapsedShare,
   exhaustedUsageWindow,
   paceOf,
@@ -143,18 +146,23 @@ describe("new thread model fallback", () => {
     );
     expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
   });
-  it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
+  it("keeps a full allowance usable when it can go over", () => {
+    const windows = [{ ...window, usedPercent: 100, overageAllowed: true }];
     expect(
       exhaustedUsageWindow(
-        provider({
-          usageLimits: {
-            checkedAt: limited.checkedAt,
-            windows: [{ ...window, usedPercent: 100, resetsAt }],
-          },
-        }),
+        provider({ usageLimits: { checkedAt: limited.checkedAt, windows } }),
         now,
       ),
-    ).toBeDefined();
+    ).toBeUndefined();
+  });
+  it("treats an unknown reset as exhausted", () => {
+    const exhausted = { ...window, usedPercent: 100, resetsAt: undefined };
+    expect(
+      exhaustedUsageWindow(
+        provider({ usageLimits: { checkedAt: limited.checkedAt, windows: [exhausted] } }),
+        now,
+      ),
+    ).toEqual(exhausted);
   });
   it.each([
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
@@ -1132,6 +1140,42 @@ describe("pooled account columns", () => {
       `${secondId}-weekly`,
     ]);
   });
+
+  it("hides Antigravity's other models only while untouched beside Gemini", () => {
+    const shown = (
+      gemini: readonly number[],
+      other: readonly number[],
+      showOther = false,
+      reset: { readonly resetsAt?: string } = {},
+    ) => {
+      const windows = [
+        ...gemini.map((usedPercent, index) => ({ id: `gemini-${index}`, usedPercent })),
+        ...other.map((usedPercent, index) => ({ id: `3p-${index}`, usedPercent, ...reset })),
+      ].map((entry) => ({ ...entry, kind: "weekly" as const, label: "Quota" }));
+      const agy = provider({
+        driver: ProviderDriverKind.make("antigravity"),
+        instanceId: ProviderInstanceId.make("antigravity"),
+        usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
+      });
+      const report = new Map([
+        [
+          EnvironmentId.make("env-a"),
+          { entry: { target: { label: "A" } }, serverConfig: { providers: [agy] } },
+        ],
+      ]);
+      const [pool] = collectLimitPools(collectLimitAccounts(report), now);
+      const page = limitPageWindows(pool!, showOther);
+      return [page.windows.length, page.hasOtherModels];
+    };
+    // agy reports float dust such as 0.0003% on quotas nobody has touched.
+    expect(shown([40, 10], [0, 0.0003])).toEqual([2, true]);
+    expect(shown([40, 10], [0, 0.0003], true)).toEqual([4, true]);
+    expect(shown([40, 10], [0, 12])).toEqual([4, false]);
+    // A weekly window that rounds to 100% left has still started once it has a reset time.
+    const started = { resetsAt: "2026-09-08T11:00:00.000Z" };
+    expect(shown([40, 10], [0, 0.2], false, started)).toEqual([4, false]);
+    expect(shown([], [0, 0])).toEqual([2, false]);
+  });
 });
 
 describe("/usage-limits", () => {
@@ -1317,5 +1361,40 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("external usage links", () => {
+  const managed = (auth: ServerProvider["auth"]) =>
+    new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          entry: { target: { label: "Laptop" } },
+          serverConfig: {
+            providers: [
+              provider({
+                auth,
+                usageLimits: {
+                  checkedAt: "2026-09-03T11:00:00.000Z",
+                  windows: [],
+                  unavailable: { reason: "unsupported", message: "Ask your administrator." },
+                  externalUsage: { label: "Quota", url: "https://example.com/quota" },
+                },
+              }),
+            ],
+          },
+        },
+      ],
+    ]);
+
+  it.each([
+    ["authenticated", 1, 0],
+    ["unknown", 1, 0],
+    ["unauthenticated", 0, 1],
+  ] as const)("shows a %s account's guidance exactly once", (status, links, notices) => {
+    const presentations = managed({ status });
+    expect(collectExternalUsageLinks(presentations)).toHaveLength(links);
+    expect(collectLimitNotices(presentations)).toHaveLength(notices);
   });
 });

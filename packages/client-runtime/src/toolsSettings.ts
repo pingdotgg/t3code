@@ -19,6 +19,7 @@ import { msg, type Msg } from "gt-i18n";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
+import type { EnvironmentSettingsChange } from "./state/scopedSettingsWriter.ts";
 
 const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
 export type McpServerGroup = (typeof MCP_SERVER_GROUPS)[number];
@@ -189,7 +190,9 @@ export function mcpFailureSettingPath({ name, definedBy, projectId }: McpServerF
 /** The client's commands for one environment, as removing and saving a server use them. */
 export interface McpServerCommands {
   readonly signOut: (input: McpGatewaySignOutInput) => Promise<AtomCommandResult<unknown, unknown>>;
-  readonly save: (patch: ServerSettingsPatch) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly save: (
+    change: EnvironmentSettingsChange,
+  ) => Promise<AtomCommandResult<unknown, unknown>>;
 }
 
 /** Signs out of a server at an address, then removes it; a failed sign-out keeps the server. */

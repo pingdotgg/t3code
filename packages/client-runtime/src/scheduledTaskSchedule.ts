@@ -1,12 +1,14 @@
 // oxlint-disable effecttsgo/global-date -- A one-time run is a wall-clock time the user picked.
 import {
   isWebhookDedupeTemplate,
+  scheduledTaskEffectiveIntervalMs,
   type ScheduledTask,
   type ScheduledTaskUpsertSchedule,
   type ScheduledTaskWebhookSignature,
 } from "@t3tools/contracts/scheduledTask";
 import { type M, msg } from "gt-i18n";
 
+import { toAsciiDigits } from "./asciiDigits.ts";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -70,7 +72,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
       return {
         ...DEFAULT_SCHEDULE,
         mode: "interval",
-        intervalMinutes: String(Math.max(1, task.schedule.everyMs / 60_000)),
+        intervalMinutes: String(scheduledTaskEffectiveIntervalMs(task.schedule.everyMs) / 60_000),
       };
     case "webhook":
       return {
@@ -90,7 +92,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
 }
 
 export function parseIntervalMinutes(value: string): number {
-  return Number(value.trim().replace(",", "."));
+  return Number(toAsciiDigits(value.trim()).replace(/[,\u066b]/, "."));
 }
 
 export const WEBHOOK_SIGNATURE_ENCODINGS = ["hex", "base64"] as const;
@@ -151,7 +153,7 @@ export function scheduleFromDraft(
     const coalesceKey = draft.coalesceKey.trim();
     if ([replayKey, coalesceKey].some((key) => key && !isWebhookDedupeTemplate(key))) return null;
     const coalesceWindowSeconds = draft.coalesceWindowSeconds?.trim()
-      ? Number(draft.coalesceWindowSeconds)
+      ? Number(toAsciiDigits(draft.coalesceWindowSeconds))
       : undefined;
     if (
       coalesceWindowSeconds !== undefined &&

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -14,11 +15,10 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { threadOutboxAtom } from "../../state/threadOutbox.ts";
+import { threadHasUnsentAtom } from "../../state/threadOutbox.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -36,7 +36,6 @@ export function ThreadHandoffSheet() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const focused = useIsFocused();
   const params = useRoute().params as DetailRoutes["ThreadHandoff"];
   const { environmentId, threadId } = params;
   const targets = useAtomValue(
@@ -51,8 +50,8 @@ export function ThreadHandoffSheet() {
   const [picked, setPicked] = useState<EnvironmentId>();
   const [starting, setStarting] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const outboxWaiting = useAtomValue(threadOutboxAtom, (entries) =>
-    entries.some((entry) => entry.environmentId === environmentId && entry.threadId === threadId),
+  const outboxWaiting = useAtomValue(
+    threadHasUnsentAtom(scopedThreadKey({ environmentId, threadId })),
   );
 
   const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
@@ -74,7 +73,7 @@ export function ThreadHandoffSheet() {
     );
     setStarting(null);
     if (result._tag === "Success") {
-      if (focused) navigation.goBack();
+      if (navigation.isFocused()) navigation.goBack();
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
