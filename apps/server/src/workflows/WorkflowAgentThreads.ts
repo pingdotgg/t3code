@@ -279,9 +279,7 @@ const make = Effect.gen(function* () {
           workflowRun: { environmentId: here, ...input.origin },
         })
         .pipe(Effect.mapError(failed("Could not start the thread")));
-      const run = launched.projection.runs.find(
-        (candidate) => candidate.userMessageId === messageId,
-      );
+      const run = ThreadLaunch.initialRun(launched, messageId);
       if (run === undefined) {
         return yield* new WorkflowAgentError({
           reason: `Thread ${launched.threadId} started without a turn for its first message.`,

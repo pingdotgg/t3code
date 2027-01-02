@@ -77,6 +77,8 @@ export interface AcpPatchedProtocolOptions {
   readonly rawNotifications?: boolean;
   readonly terminationError?: Effect.Effect<AcpError.AcpError>;
   readonly serverRequestMethods: ReadonlySet<string>;
+  /** Interrupts the handler of a request the agent withdraws with `$/cancel_request`. */
+  readonly interruptCancelledRequests?: boolean;
   readonly logIncoming?: boolean;
   readonly logOutgoing?: boolean;
   readonly logger?: (event: AcpProtocolLogEvent) => Effect.Effect<void, never>;
@@ -284,10 +286,12 @@ const decodeSessionUpdate: DecodeSessionUpdate = (payload) => {
 const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.CompleteElicitationNotification,
 );
+const CANCEL_REQUEST_METHOD = "$/cancel_request";
+const decodeCancelRequest = Schema.decodeUnknownEffect(AcpSchema.CancelRequestNotification);
 const parserFactory = RpcSerialization.ndJsonRpc();
 // ndJsonRpc skips lines that are not JSON. A malformed agent line has to end the
 // session, so frames are split here and each nonblank one goes through the strict codec.
-const makeStrictNdJsonRpcParser = () => {
+const makeStrictNdJsonRpcParser = (answerCancelled = false) => {
   const codec = RpcSerialization.jsonRpc().makeUnsafe();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -327,7 +331,7 @@ const makeStrictNdJsonRpcParser = () => {
       if (encoded === undefined) return undefined;
       const json = typeof encoded === "string" ? encoded : new TextDecoder().decode(encoded);
       if (!json.includes('"_tag":"Cause"')) return `${json}\n`;
-      return `${JSON.stringify(normalizeOutgoingFrame(JSON.parse(json)))}\n`;
+      return `${JSON.stringify(normalizeOutgoingFrame(JSON.parse(json), answerCancelled))}\n`;
     },
   };
 };
@@ -340,15 +344,20 @@ const isProtocolFailure = Schema.is(Schema.TaggedStruct("Fail", { error: AcpSche
 const isInterruptReason = Schema.is(Schema.TaggedStruct("Interrupt", {}));
 
 // Normalize only Effect's error envelope after the codec has completed batch tracking.
-function normalizeOutgoingFrame(frame: unknown): unknown {
-  if (Array.isArray(frame)) return frame.map(normalizeOutgoingFrame);
+function normalizeOutgoingFrame(frame: unknown, answerCancelled: boolean): unknown {
+  if (Array.isArray(frame)) {
+    return frame.map((entry) => normalizeOutgoingFrame(entry, answerCancelled));
+  }
   if (!isCauseResponse(frame)) return frame;
   const reasons = frame.error.data.filter((reason) => !isInterruptReason(reason));
   const [failure] = reasons;
   const error =
     reasons.length === 1 && isProtocolFailure(failure)
       ? failure.error
-      : AcpError.AcpRequestError.internalError().toProtocolError();
+      : (answerCancelled && reasons.length === 0 && frame.error.data.length > 0
+          ? AcpError.AcpRequestError.requestCancelled()
+          : AcpError.AcpRequestError.internalError()
+        ).toProtocolError();
   return {
     ...frame,
     error: {
@@ -422,7 +431,7 @@ function normalizeAcpJsonRpcError(
 export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(function* (
   options: AcpPatchedProtocolOptions,
 ): Effect.fn.Return<AcpPatchedProtocol, never, Scope.Scope> {
-  const parser = makeStrictNdJsonRpcParser();
+  const parser = makeStrictNdJsonRpcParser(options.interruptCancelledRequests);
   const serverQueue = yield* Queue.unbounded<RpcMessage.FromClientEncoded>();
   const clientQueue = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
   const rawNotifications =
@@ -822,6 +831,18 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
             onFailure: dropUndecodableNotification(method, message.payload),
             onSuccess: (params) =>
               dispatchNotification({ _tag: "ElicitationComplete", method, params }, lineLength),
+          }),
+        );
+      }
+      if (options.interruptCancelledRequests && message.tag === CANCEL_REQUEST_METHOD) {
+        return decodeCancelRequest(message.payload).pipe(
+          Effect.matchEffect({
+            onFailure: dropUndecodableNotification(CANCEL_REQUEST_METHOD, message.payload),
+            // Queued behind its request, so a cancel sent right after it still finds the handler.
+            onSuccess: ({ requestId }) =>
+              requestId === null
+                ? Effect.void
+                : Queue.offer(serverQueue, { _tag: "Interrupt", requestId }).pipe(Effect.asVoid),
           }),
         );
       }

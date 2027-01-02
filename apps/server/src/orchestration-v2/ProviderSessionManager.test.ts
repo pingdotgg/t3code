@@ -332,7 +332,7 @@ const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
 interface TestProviderRuntimeState {
   readonly openCount: number;
   readonly closeCount: number;
-  readonly interruptCount: number;
+  readonly interrupts: ReadonlyArray<ProviderAdapter.ProviderAdapterInterruptInput>;
   readonly resumeCount: number;
   readonly unloadedNativeThreadIds: ReadonlyArray<string>;
   readonly eventQueues: ReadonlyMap<
@@ -344,7 +344,7 @@ interface TestProviderRuntimeState {
 const emptyState: TestProviderRuntimeState = {
   openCount: 0,
   closeCount: 0,
-  interruptCount: 0,
+  interrupts: [],
   resumeCount: 0,
   unloadedNativeThreadIds: [],
   eventQueues: new Map(),
@@ -681,10 +681,10 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
                 discardPreparedCompaction: () => Effect.void,
               }),
           steerTurn: () => Effect.void,
-          interruptTurn: () =>
+          interruptTurn: (input) =>
             Ref.update(state, (current) => ({
               ...current,
-              interruptCount: current.interruptCount + 1,
+              interrupts: [...current.interrupts, input],
             })).pipe(Effect.andThen(options.interruptTurn ?? Effect.void)),
           unloadThread: ({ providerThread, archive }) =>
             (options.beforeUnload ?? Effect.void).pipe(
@@ -2959,7 +2959,7 @@ it.effect("ProviderSessionManagerV2 honors a project browser-access opt-out", ()
   }),
 );
 
-it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP credential", () =>
+it.effect("a terminal detach and feedback on a deleted thread revoke the MCP credential", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
     const mcpConfigs = yield* Ref.make<
@@ -2994,9 +2994,45 @@ it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP cre
       });
       assert.isUndefined(yield* registry.resolve(token!));
       assert.isUndefined(yield* mcpSessions.read(threadId));
+
+      yield* manager.release({ providerSessionId, reason: "idle_timeout" });
+      const getOrReopen = manager.getOrReopen({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy: Effect.succeed(runtimePolicy),
+        expectedDriver: CODEX_DRIVER,
+      });
+      const reopened = yield* getOrReopen;
+      assert.strictEqual(yield* getOrReopen, reopened);
+      const { openCount, resumeCount } = yield* Ref.get(state);
+      assert.deepEqual({ openCount, resumeCount }, { openCount: 2, resumeCount: 0 });
+      const reissued = (yield* Ref.get(mcpConfigs)).at(-1);
+      const reopenedToken = reissued?.authorizationHeader.replace(/^Bearer\s+/, "");
+      assert.isDefined(yield* registry.resolve(reopenedToken!));
+
+      const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+      yield* eventSink.write({
+        events: [
+          { ...created, type: "thread.deleted", payload: { ...created.payload, deletedAt: now } },
+        ],
+      });
+      const refused = yield* Effect.flip(getOrReopen);
+      assert.equal(refused._tag, "ProviderSessionOpenError");
+      assert.isUndefined(yield* registry.resolve(reopenedToken!));
+      assert.isUndefined(yield* mcpSessions.read(threadId));
     });
 
-    yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
+    yield* effect.pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 1_000,
+          mcpConfigs,
+          startTurn: Effect.die("Unexpected turn"),
+        }),
+      ),
+    );
   }),
 );
 
@@ -3270,10 +3306,59 @@ it.effect.each([
         yield* manager.detach({ providerSessionId, threadId: firstThreadId });
         assert.isTrue(Option.isSome(yield* manager.get(providerSessionId)));
         assert.equal((yield* Ref.get(state)).closeCount, 0);
-        assert.equal((yield* Ref.get(state)).interruptCount, 1);
+        const [detachInterrupt, ...afterDetach] = (yield* Ref.get(state)).interrupts;
+        assert.isUndefined(detachInterrupt?.requestRuntimeRestart);
+        assert.isEmpty(afterDetach);
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
 
+        // Deleting a thread records its turn as cancelled before the detach runs.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: secondThreadId }),
+              type: "provider-thread.updated",
+              threadId: secondThreadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: secondProviderThread,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId: secondThreadId }),
+              type: "provider-turn.updated",
+              threadId: secondThreadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: idAllocator.derive.providerTurn({
+                  driver: CODEX_DRIVER,
+                  nativeTurnId: "native-turn-shared-runtime-b",
+                }),
+                providerThreadId: secondProviderThread.id,
+                nodeId: idAllocator.derive.rootNode({
+                  runId: idAllocator.derive.run({ threadId: secondThreadId, ordinal: 1 }),
+                }),
+                runAttemptId: null,
+                nativeTurnRef: null,
+                ordinal: 1,
+                status: "cancelled",
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId: secondThreadId }),
+              type: "thread.deleted",
+              threadId: secondThreadId,
+              occurredAt: now,
+              payload: { ...appThread, deletedAt: now },
+            },
+          ],
+        });
         yield* manager.detach({ providerSessionId, threadId: secondThreadId });
+        const [, deleteInterrupt, ...afterDelete] = (yield* Ref.get(state)).interrupts;
+        assert.equal(deleteInterrupt?.providerThread.id, secondProviderThread.id);
+        assert.isTrue(deleteInterrupt?.requestRuntimeRestart);
+        assert.isEmpty(afterDelete);
         yield* TestClock.adjust("2 minutes");
         assert.equal((yield* Ref.get(state)).closeCount, 1);
       });
