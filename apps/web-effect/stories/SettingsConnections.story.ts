@@ -11,7 +11,10 @@ import * as Layer from "effect/Layer";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { CLIENT_VERSION } from "../src/components/settings/connections/ServerUpdate.ts";
-import { DEFAULT_CAPABILITIES, makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+import { DesktopBridgeRef } from "../src/lib/desktop.ts";
+import * as DesktopConnection from "../src/services/connection/desktop.ts";
+import { DEFAULT_CAPABILITIES, makePlayApp, PlayDevice, PlayServers } from "../testkit/PlayApp.ts";
+import { DESKTOP_WINDOW } from "../testkit/FakeDesktop.ts";
 
 const connectionsApp = Layer.mergeAll(
   makePlayApp({
@@ -244,4 +247,49 @@ it.effect("a pairing link pasted into the code field fills both fields, as apps/
     yield* play.type(code, "replacement-code");
     yield* play.expect(code).toHaveValue("replacement-code");
   }).pipe(Effect.provide(connectionsApp)),
+);
+
+it.effect(
+  "an SSH host that fails to connect shows no Electron IPC text, as apps/web (#69509)",
+  () =>
+    Effect.gen(function* () {
+      // The desktop's own SSH gateway, over the faked bridge, is what reads its IPC errors.
+      const bridge = yield* DesktopBridgeRef;
+      const gateway = yield* DesktopConnection.makeSshEnvironmentGateway(bridge!);
+      (yield* PlayDevice).ssh.setProvisionHandler(gateway.provision);
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Add environment" }));
+      yield* play.click(HtmlLocator.role("button", { name: /^SSH/ }));
+      yield* play.type(HtmlLocator.label("SSH host or alias"), "devbox");
+      yield* play.keydown(HtmlLocator.label("Port"), "Enter");
+      yield* play
+        .expect(
+          Locator.text("Could not prepare the SSH environment: Permission denied (publickey).", {
+            exact: false,
+          }),
+        )
+        .toExist();
+      yield* play
+        .expect(Locator.text("Error invoking remote method", { exact: false }))
+        .toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/connections",
+            desktop: {
+              ...DESKTOP_WINDOW,
+              discoverSshHosts: async () => [],
+              ensureSshEnvironment: () =>
+                Promise.reject(
+                  new Error(
+                    "Error invoking remote method 'desktop:ensure-ssh-environment': SshCommandError: Permission denied (publickey).",
+                  ),
+                ),
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );
