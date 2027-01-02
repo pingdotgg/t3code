@@ -191,10 +191,16 @@ internal class CodeSegment(
   private fun withLinesAtLeftEdge(text: CharSequence): CharSequence {
     val lines = SpannableString(text)
     var start = 0
+    // One span per run of such lines: adding one reads all the others.
+    var runStart = -1
     while (start < text.length) {
       val end = text.indexOf('\n', start).let { if (it < 0) text.length else it + 1 }
-      if (TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, start, end - start)) {
-        lines.setSpan(AlignmentSpan.Standard(Layout.Alignment.ALIGN_OPPOSITE), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      val rightToLeft = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, start, end - start)
+      if (rightToLeft && runStart < 0) runStart = start
+      if (runStart >= 0 && (!rightToLeft || end == text.length)) {
+        val runEnd = if (rightToLeft) end else start
+        lines.setSpan(AlignmentSpan.Standard(Layout.Alignment.ALIGN_OPPOSITE), runStart, runEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        runStart = -1
       }
       start = end
     }
