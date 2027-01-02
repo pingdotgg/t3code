@@ -798,15 +798,18 @@ function mergeSkippedEntries(
   ]);
 }
 
-/** Retired keys whose values loading moves elsewhere; a write must drop them, not keep them. */
-const MIGRATED_SETTINGS_KEYS: ReadonlySet<string> = new Set(["providers", "bitbucket", "github"]);
-
-/** Top-level settings only a newer build knows. Writes keep them, so a downgrade loses nothing. */
-function unknownSettings(stored: unknown): Record<string, unknown> {
+/**
+ * Top-level settings of the stored file that `settings` does not hold: those only a newer build
+ * knows, and a retired source control key whose move failed and is tried again on the next load.
+ */
+function unknownSettings(stored: unknown, settings: ServerSettings): Record<string, unknown> {
   if (!isPlainRecord(stored)) return {};
+  const moved = (key: string) =>
+    key === "providers" ||
+    ((key === "bitbucket" || key === "github") && settings.sourceControlHosts[key] !== undefined);
   return Object.fromEntries(
     Object.entries(stored).filter(
-      ([key]) => !Object.hasOwn(ServerSettings.fields, key) && !MIGRATED_SETTINGS_KEYS.has(key),
+      ([key]) => !Object.hasOwn(ServerSettings.fields, key) && !moved(key),
     ),
   );
 }
@@ -1253,11 +1256,11 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // The file before this write, parsed.
+  // The file before this write, parsed. One caught half written by another program fails the
+  // write, which would otherwise drop the settings it cannot see.
   const readStoredSettings = Effect.gen(function* () {
     if (!(yield* readConfigExists)) return undefined;
-    const parsed = decodeSettingsFileJsonExit(yield* readRawConfig);
-    return Exit.isSuccess(parsed) ? parsed.value : undefined;
+    return yield* decodeSettingsFileJsonExit(yield* readRawConfig);
   });
 
   const writeSettingsAtomically = Effect.fnUntraced(
@@ -1271,7 +1274,7 @@ const make = Effect.gen(function* () {
         managed.keepStored === undefined
           ? stripped
           : managed.keepStored(stripped, settings, stored, (key) => ATOMIC_SETTINGS_KEYS.has(key));
-      const unknown = unknownSettings(stored);
+      const unknown = unknownSettings(stored, settings);
       const sparseSettingsJson =
         skippedProviderInstances.ids.length === 0 && Object.keys(unknown).length === 0
           ? yield* encodeServerSettingsJson(sparseSettings)

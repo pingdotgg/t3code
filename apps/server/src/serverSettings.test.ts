@@ -2805,6 +2805,110 @@ it.effect("keeps settings only a newer build knows when an older build saves", (
   ),
 );
 
+it.effect("a save keeps a retired github key whose secret could not be moved yet", () => {
+  let failCopies = true;
+  const layerSecrets = Layer.effect(
+    ServerSecretStore.ServerSecretStore,
+    Effect.gen(function* () {
+      const store = yield* ServerSecretStore.make;
+      return ServerSecretStore.ServerSecretStore.of({
+        ...store,
+        set: (name, value) =>
+          failCopies
+            ? Effect.fail(
+                new ServerSecretStore.SecretStorePersistError({
+                  resource: `secret ${name}`,
+                  cause: new Error("Forced secret write failure."),
+                }),
+              )
+            : store.set(name, value),
+      });
+    }),
+  );
+  return Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const service = yield* ServerSettingsModule.ServerSettingsService;
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const from = `github-token-${Buffer.from("github.com", "utf8").toString("base64url")}`;
+    failCopies = false;
+    yield* secrets.set(from, new TextEncoder().encode("test-token"));
+    failCopies = true;
+    const github = { tokens: { "github.com": "\u2022\u2022\u2022\u2022\u2022\u2022" } };
+    yield* fs.writeFileString(config.settingsPath, JSON.stringify({ github }));
+
+    yield* service.updateSettings({ defaultAutoPull: true });
+    const readFile = fs
+      .readFileString(config.settingsPath)
+      .pipe(Effect.map((raw) => JSON.parse(raw)));
+    assert.deepEqual((yield* readFile).github, github);
+
+    failCopies = false;
+    yield* service.updateSettings({ defaultAutoPull: false });
+    assert.notProperty(yield* readFile, "github");
+    assert.deepEqual((yield* service.getSettings).sourceControlHosts.github?.tokens, {
+      "github.com": "test-token",
+    });
+  }).pipe(
+    Effect.provide(
+      ServerSettingsModule.layer.pipe(
+        Layer.provideMerge(layerSecrets),
+        Layer.provide(ManagedPolicy.layerTest()),
+        Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+        Layer.provideMerge(
+          Layer.fresh(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3code-server-settings-test-" }),
+          ),
+        ),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  );
+});
+
+it.effect("a save fails and leaves the file alone when another program is still writing it", () => {
+  let torn: string | undefined;
+  let reads = 0;
+  return Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const service = yield* ServerSettingsModule.ServerSettingsService;
+    const file = JSON.stringify({ fromNewerBuild: true });
+    yield* fs.writeFileString(config.settingsPath, file);
+    torn = config.settingsPath;
+    const result = yield* service.updateSettings({ defaultAutoPull: true }).pipe(Effect.result);
+    torn = undefined;
+    assert.isAbove(reads, 1);
+    assert.equal(result._tag, "Failure");
+    assert.equal(yield* fs.readFileString(config.settingsPath), file);
+  }).pipe(
+    Effect.provide(
+      layerServerSettings().pipe(
+        Layer.provideMerge(
+          Layer.effect(
+            FileSystem.FileSystem,
+            Effect.map(FileSystem.FileSystem, (fs) =>
+              FileSystem.FileSystem.of({
+                ...fs,
+                // The load reads the whole file, the save right after it only the first half.
+                readFileString: (path, encoding) =>
+                  fs
+                    .readFileString(path, encoding)
+                    .pipe(
+                      Effect.map((raw) =>
+                        path === torn && ++reads > 1 ? raw.slice(0, raw.length / 2) : raw,
+                      ),
+                    ),
+              }),
+            ),
+          ),
+        ),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  );
+});
+
 it.effect(
   "skips invalid provider instance keys on load and preserves their raw entries across migrations and saves",
   () =>
