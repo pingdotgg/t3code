@@ -503,6 +503,8 @@ function ComposerNotice(props: {
   readonly text: string;
   readonly detail?: string;
   readonly tone?: "danger";
+  readonly actionLabel?: string | undefined;
+  readonly onAction?: (() => void) | undefined;
   readonly onRetry?: (() => void) | undefined;
   readonly onDismiss?: () => void;
 }) {
@@ -530,6 +532,11 @@ function ComposerNotice(props: {
           </Text>
         ) : null}
       </View>
+      {props.actionLabel && props.onAction ? (
+        <View>
+          <Button label={props.actionLabel} compact onPress={props.onAction} />
+        </View>
+      ) : null}
       {props.onRetry ? (
         <View>
           <Button label={m(msg("Retry"))} compact onPress={props.onRetry} />
@@ -2199,13 +2206,20 @@ export const Composer = memo(function Composer(props: {
       )}
       <ComposerFeedback composerKey={composerKey} />
       {dictation.state.error !== null ? (
-        dictation.state.errorCode === "no-speech" ? (
+        dictation.state.errorCode === "no-speech" &&
+        dictation.silentBluetoothMicrophone === null ? (
           <ComposerNotice icon="mic" text={dictation.state.error} />
         ) : (
           <ComposerNotice
             icon="exclamationmark.circle"
             text={dictation.state.error}
             tone="danger"
+            actionLabel={
+              dictation.silentBluetoothMicrophone ? m(msg("Use built-in mic")) : undefined
+            }
+            onAction={
+              dictation.silentBluetoothMicrophone ? dictation.switchToBuiltInMicrophone : undefined
+            }
             onRetry={dictation.canRetry ? dictation.start : undefined}
             onDismiss={dictation.cancel}
           />

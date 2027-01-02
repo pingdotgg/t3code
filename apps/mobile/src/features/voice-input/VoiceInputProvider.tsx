@@ -13,8 +13,11 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { makeMutable } from "react-native-reanimated";
 
 import {
+  allowsBluetoothMicrophone,
+  isBluetoothMicrophoneInput,
   type MicrophoneEntry,
   microphoneOrder,
+  preferBuiltInOverBluetooth,
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "../../lib/microphonePriority";
@@ -29,7 +32,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
-import { VoiceInputSession } from "./voiceInputSession";
+import { VoiceInputSession, type SilentBluetoothMicrophone } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
   cloudVoiceKeysAtom,
@@ -137,6 +140,7 @@ export const voiceInputAtom = Atom.make((get) => {
   let keepAwakeSequence = 0;
   let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
+  let selectedBluetoothMicrophone: SilentBluetoothMicrophone | null = null;
   const permission = createVoiceRecordingPermission(() => {
     void session.controller.appMovedToBackground();
   });
@@ -170,6 +174,12 @@ export const voiceInputAtom = Atom.make((get) => {
       }
       return preferredMicrophoneInput(inputs, order);
     },
+    onInputSelected: (selected) => {
+      selectedBluetoothMicrophone =
+        selected && isBluetoothMicrophoneInput(selected)
+          ? { uid: selected.uid, name: selected.name }
+          : null;
+    },
   });
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
@@ -187,6 +197,7 @@ export const voiceInputAtom = Atom.make((get) => {
     },
     requestPermission: permission.requestPermission,
     configureRecording: async () => {
+      selectedBluetoothMicrophone = null;
       const token = acquireAudioSession("recording");
       audioToken = token;
       try {
@@ -201,11 +212,13 @@ export const voiceInputAtom = Atom.make((get) => {
         recordingMicrophoneOrder = preferences
           ? deviceMicrophoneOrder(preferences.microphones)
           : null;
-        const builtInMicFirst =
-          Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
+        const allowBluetoothRecording =
+          Platform.OS !== "ios" ||
+          (recordingMicrophoneOrder !== null &&
+            allowsBluetoothMicrophone(recordingMicrophoneOrder));
         // iOS doNotMix adds ~800 ms to AVAudioSession.setActive(true) even when idle.
         await activateAudioSession(token, {
-          allowBluetoothRecording: !builtInMicFirst,
+          allowBluetoothRecording,
           mixWithOthers: Platform.OS === "ios",
         });
       } catch (error) {
@@ -226,6 +239,14 @@ export const voiceInputAtom = Atom.make((get) => {
     },
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
+    getActiveBluetoothMicrophone: () => selectedBluetoothMicrophone,
+    switchToBuiltInMicrophone: () => {
+      void runAtomCommand(registry, saveMobilePreferences, {
+        transform: (current) => ({
+          microphones: preferBuiltInOverBluetooth(deviceMicrophoneOrder(current.microphones)),
+        }),
+      });
+    },
   });
   // A reconnect changes the route; only a new choice ends the recording.
   get.subscribe(voiceRouteAtom, () => session.controller.connectionChanged());
@@ -272,6 +293,7 @@ export function useGlobalVoiceInput() {
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,
     stop: () => session.controller.stop(),
+    switchToBuiltInMicrophone: useCallback(() => session.switchToBuiltInMicrophone(), [session]),
     cancel: useCallback(() => {
       if (snapshot.state.phase === "error" && session.getSnapshot().state !== snapshot.state)
         return;

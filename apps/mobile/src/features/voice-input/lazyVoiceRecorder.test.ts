@@ -63,4 +63,28 @@ describe("createLazyVoiceRecorder", () => {
     expect(encoded.release).toHaveBeenCalledOnce();
     recorder.release();
   });
+
+  it("reports the selected input only when setInput succeeds", async () => {
+    const native = createNativeRecorder("file:///bt.m4a");
+    const bt: VoiceRecordingInput = { uid: "bt-1", name: "C30", type: "BluetoothSCO" };
+    const onInputSelected = vi.fn();
+    const recorder = createLazyVoiceRecorder({
+      getDestination: () => "local",
+      create: () => native,
+      onStatus: () => {},
+      selectInput: () => bt,
+      onInputSelected,
+    });
+
+    await recorder.prepareToRecordAsync();
+    expect(onInputSelected).toHaveBeenNthCalledWith(1, null);
+    expect(onInputSelected).toHaveBeenNthCalledWith(2, bt);
+
+    onInputSelected.mockClear();
+    await recorder.stop();
+    native.setInput.mockRejectedValueOnce(new Error("routing failed"));
+    await recorder.prepareToRecordAsync();
+    expect(onInputSelected).toHaveBeenCalledExactlyOnceWith(null);
+    recorder.release();
+  });
 });

@@ -93,3 +93,47 @@ it.each([
   expect(controller.currentState.error).toMatch(expected);
   expect(prepareToRecordAsync).toHaveBeenCalledTimes(phase === "preparation" ? 0 : 1);
 });
+
+it("preserves the no-speech error code without retaining the recording for retry", async () => {
+  vi.resetAllMocks();
+  resetVoiceInputGlobalsForTests();
+  mocks.checkAvailability.mockResolvedValue(true);
+  mocks.prepare.mockResolvedValue({ locale: "en-US", mode: 0 });
+  mocks.cancel.mockResolvedValue(undefined);
+  mocks.transcribe.mockRejectedValue(
+    Object.assign(new Error("NO_SPEECH_DETECTED"), { code: "no-speech" }),
+  );
+  const transcriber = await getLocalVoiceTranscriber();
+  const deleteRecording = vi.fn();
+  const controller = new VoiceInputController({
+    retryFailedRecording: true,
+    recorder: {
+      uri: "file:///silent.m4a",
+      prepareToRecordAsync: async () => {},
+      record: () => {},
+      stop: async () => {},
+    },
+    getTranscriber: () => transcriber,
+    requestPermission: async () => ({ granted: true, canAskAgain: true }),
+    configureRecording: async () => {},
+    releaseRecording: async () => {},
+    deleteRecording,
+    readDraft: () => ({
+      ownerKey: "acceptance:dictation",
+      text: "",
+      selection: { start: 0, end: 0 },
+    }),
+    commitDraft: vi.fn(),
+    onStateChange: () => {},
+  });
+  await controller.start();
+  await controller.stop();
+
+  expect(controller.currentState).toMatchObject({
+    phase: "error",
+    errorCode: "no-speech",
+    errorAction: "retry",
+  });
+  expect(controller.currentState.hasRetainedRetry).toBeUndefined();
+  expect(deleteRecording).toHaveBeenCalledWith("file:///silent.m4a");
+});

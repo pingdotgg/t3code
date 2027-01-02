@@ -677,11 +677,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request");
   const dictationError =
     voiceInput.state.phase === "error" &&
-    (!showsCommandMenu || voiceInput.state.errorCode !== "no-speech") ? (
+    (!showsCommandMenu ||
+      voiceInput.state.errorCode !== "no-speech" ||
+      voiceInput.silentBluetoothMicrophone !== null) ? (
       <ComposerDictationError
         floating={!showsCommandMenu}
         error={voiceInput.state.error}
         code={voiceInput.state.errorCode}
+        onUseBuiltInMic={
+          voiceInput.silentBluetoothMicrophone ? voiceInput.switchToBuiltInMicrophone : undefined
+        }
         onRetry={voiceInput.retry}
         onDismiss={voiceInput.cancel}
       />

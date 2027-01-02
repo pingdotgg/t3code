@@ -62,11 +62,18 @@ function EdgeDictationPill() {
 
   if (isError && voice.state.errorCode === "no-speech") {
     return (
-      <View pointerEvents="none" className="absolute inset-x-4 items-center" style={{ bottom }}>
+      <View
+        pointerEvents={voice.silentBluetoothMicrophone ? "box-none" : "none"}
+        className="absolute inset-x-4 items-center"
+        style={{ bottom }}
+      >
         <ComposerDictationError
           floating
           error={voice.state.error}
           code={voice.state.errorCode}
+          onUseBuiltInMic={
+            voice.silentBluetoothMicrophone ? voice.switchToBuiltInMicrophone : undefined
+          }
           onDismiss={voice.cancel}
         />
       </View>

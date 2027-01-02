@@ -32,6 +32,8 @@ export type Dictation = {
   readonly canRetry: boolean;
   readonly stop: () => void;
   readonly cancel: () => void;
+  readonly silentBluetoothMicrophone: { readonly uid: string; readonly name: string } | null;
+  readonly switchToBuiltInMicrophone: () => void;
   /** A send tapped while dictating waits for the transcript. */
   readonly sendQueued: boolean;
   /** The queued send's transcript is in the draft; claim it with `takeQueuedSend`. */
@@ -108,6 +110,8 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
     canRetry: state.hasRetainedRetry === true && isAvailable && !draft.disabled,
     stop: () => globalVoiceSession.stop(),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),
+    silentBluetoothMicrophone: isOwner ? global.silentBluetoothMicrophone : null,
+    switchToBuiltInMicrophone: global.switchToBuiltInMicrophone,
     sendQueued: pendingSend !== null,
     sendReady:
       pendingSend !== null &&

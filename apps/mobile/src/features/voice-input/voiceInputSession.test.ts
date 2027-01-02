@@ -30,7 +30,13 @@ function createSession(
   overrides?: Partial<
     Pick<
       VoiceInputSessionDependencies,
-      "canStart" | "configureRecording" | "deleteRecording" | "releaseRecording" | "sampleRecording"
+      | "canStart"
+      | "configureRecording"
+      | "deleteRecording"
+      | "releaseRecording"
+      | "sampleRecording"
+      | "getActiveBluetoothMicrophone"
+      | "switchToBuiltInMicrophone"
     >
   >,
 ) {
@@ -512,4 +518,53 @@ describe("global voice input", () => {
     expect(transcribe).toHaveBeenCalledTimes(3);
     expect(commit).toHaveBeenCalledOnce();
   });
+
+  it("warns with the silent Bluetooth microphone name and switches to built-in mic without auto-dismissing", async () => {
+    vi.useFakeTimers();
+    try {
+      const switchToBuiltInMicrophone = vi.fn();
+      const { session, prepare } = createSession({
+        sampleRecording: () => ({ durationMillis: 1_200, metering: -160 }),
+        getActiveBluetoothMicrophone: () => ({ uid: "bt-c30", name: "C30" }),
+        switchToBuiltInMicrophone,
+      });
+      prepare.mockResolvedValue({ locale: "en-US", transcribe: async () => "" });
+      await session.start(createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }));
+      await session.controller.stop();
+
+      const snapshot = session.getSnapshot();
+      expect(snapshot.silentBluetoothMicrophone).toEqual({ uid: "bt-c30", name: "C30" });
+      expect(snapshot.state.phase).toBe("error");
+      expect(snapshot.state.errorCode).toBe("no-speech");
+      expect(snapshot.state.error).toContain("C30");
+      expect(session.showSilenceNote()).toBe(false);
+      vi.advanceTimersByTime(5_000);
+      expect(session.getSnapshot().state.phase).toBe("error");
+
+      session.switchToBuiltInMicrophone();
+      expect(switchToBuiltInMicrophone).toHaveBeenCalledOnce();
+      expect(session.getSnapshot().state.phase).toBe("idle");
+      expect(session.getSnapshot().silentBluetoothMicrophone).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([-20, undefined])(
+    "keeps normal no-speech behavior when Bluetooth metering is %s",
+    async (metering) => {
+      const { session, prepare } = createSession({
+        sampleRecording: () => ({ durationMillis: 1_200, metering }),
+        getActiveBluetoothMicrophone: () => ({ uid: "bt-c30", name: "C30" }),
+      });
+      prepare.mockResolvedValue({ locale: "en-US", transcribe: async () => "" });
+      await session.start(createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }));
+      await session.controller.stop();
+
+      expect(session.getSnapshot().silentBluetoothMicrophone).toBeNull();
+      expect(session.getSnapshot().state.errorCode).toBe("no-speech");
+      expect(session.getSnapshot().state.error).toBe("No speech was detected.");
+      session.cancel("draft");
+    },
+  );
 });
