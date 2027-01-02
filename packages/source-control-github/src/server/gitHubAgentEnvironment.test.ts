@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -115,4 +116,85 @@ describe("GitHubAgentEnvironment", () => {
       ).toEqual({});
     }),
   );
+
+  // regression: #69097 a git that did not answer must not read as "no login chosen"
+  it.effect("keeps the checkout's repository while git does not answer", () => {
+    const host = "github.com";
+    const remote = (path: string, name = "origin") =>
+      `${name}\thttps://github.com/${path}.git (fetch)\n`;
+    // What git answers next. Null times out.
+    let remotes: string | null = remote("me/web") + remote("acme/web", "upstream");
+    let marks: string | null = "remote.origin.gh-resolved base\n";
+    let duringGh: Effect.Effect<void> = Effect.void;
+
+    return Effect.gen(function* () {
+      const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+      const choose = (owners: Record<string, string>) =>
+        settings.update({
+          sourceControlHosts: { github: { hosts: { [host]: { enabled: true, owners } } } },
+        });
+      const make = yield* GitHubAgentEnvironment.make;
+      const token = make("/repo").pipe(
+        Effect.map(({ GH_TOKEN }) => GH_TOKEN && Redacted.value(GH_TOKEN)),
+      );
+      yield* choose({ me: "personal", acme: "work" });
+      expect(yield* token).toBe("personal-token");
+      remotes = null;
+      // Marks without the remotes they belong to would pick upstream here.
+      marks = "";
+      expect(yield* token).toBe("personal-token");
+      marks = null;
+      expect(yield* token).toBe("personal-token");
+
+      // Remotes that did answer count, even when the marks did not.
+      remotes = remote("acme/web");
+      expect(yield* token).toBe("work-token");
+
+      // A login removed while gh ran is not handed over.
+      duringGh = choose({ me: "personal" });
+      expect(yield* token).toBeUndefined();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            process: {
+              run: ({ args }) =>
+                Effect.suspend(() => {
+                  const stdout = args[0] === "remote" ? remotes : marks;
+                  return stdout === null
+                    ? Effect.fail(
+                        new VcsProcessTimeoutError({
+                          operation: "test",
+                          command: "git",
+                          cwd: "/",
+                          timeoutMs: 5_000,
+                        }),
+                      )
+                    : Effect.succeed(TestSourceControlHost.processOutput(stdout));
+                }),
+            },
+          }),
+          Layer.succeed(
+            GitHubCredentials.GitHubCredentials,
+            GitHubCredentials.GitHubCredentials.of({
+              get: (_host, repository) =>
+                Effect.suspend(() => duringGh).pipe(
+                  Effect.as({
+                    host,
+                    fingerprint: "fp",
+                    source: "gh" as const,
+                    account: repository === "me/web" ? "personal" : "work",
+                    token: Redacted.make(repository === "me/web" ? "personal-token" : "work-token"),
+                  }),
+                ),
+              saved: () => Effect.succeedNone,
+              fingerprint: () => Effect.succeed("fp"),
+              invalidate: () => Effect.void,
+            }),
+          ),
+        ),
+      ),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+  });
 });

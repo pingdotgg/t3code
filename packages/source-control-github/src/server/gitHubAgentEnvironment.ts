@@ -5,6 +5,7 @@ import {
   hostAccountsFor,
   readSourceControlHostSettings,
 } from "@t3tools/source-control-core/shared/definition";
+import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -32,6 +33,17 @@ export const make = Effect.gen(function* () {
   const credentials = yield* GitHubCredentials.GitHubCredentials;
   const environment = yield* HostProcess.Environment;
 
+  // A git that does not answer says nothing about the repository, so its last answer stands.
+  const lastGit = yield* Cache.make({
+    capacity: 512,
+    lookup: (_cwd: string) => Effect.succeed({ remotes: "", resolved: "" }),
+  });
+  const readHosts = sourceControlHost.settings.get.pipe(
+    Effect.map((settings) => settings.sourceControlHosts[GitHubClient.definition.kind]),
+    Effect.map((stored) => readSourceControlHostSettings(GitHubClient.settings, stored).hosts),
+    Effect.orElseSucceed((): Readonly<Record<string, HostAccountChoice>> => ({})),
+  );
+
   const gitRead = (cwd: string, args: ReadonlyArray<string>) =>
     sourceControlHost.process
       .run({
@@ -44,7 +56,7 @@ export const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.map((result) => (result.exitCode === 0 ? result.stdout : "")),
-        Effect.orElseSucceed(() => ""),
+        Effect.orElseSucceed(() => undefined),
       );
 
   /** The repository `gh` would act on in `cwd`: GH_REPO, then the remotes. */
@@ -53,23 +65,25 @@ export const make = Effect.gen(function* () {
     const override = environment.GH_REPO?.trim();
     const fromEnvironment = override ? parseGitHubRepositorySelector(override, defaultHost) : null;
     if (fromEnvironment !== null) return fromEnvironment;
-    const [remotes, resolved] = yield* Effect.all(
+    const [remotes, marks] = yield* Effect.all(
       [
         gitRead(cwd, ["remote", "-v"]),
         gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
       ],
       { concurrency: 2 },
     );
-    return resolveGitHubRepository({ remotes, resolved, hostHint: undefined, defaultHost }).locator;
+    // Read after git, so another turn's newer answer counts.
+    let git = yield* Cache.get(lastGit, cwd);
+    if (remotes !== undefined) {
+      // Marks belong to the remotes they were read with.
+      git = { remotes, resolved: marks ?? (remotes === git.remotes ? git.resolved : "") };
+      yield* Cache.set(lastGit, cwd, git);
+    }
+    return resolveGitHubRepository({ ...git, hostHint: undefined, defaultHost }).locator;
   });
 
   return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (cwd: string) {
-    const settings = yield* sourceControlHost.settings.get.pipe(Effect.option);
-    if (Option.isNone(settings)) return NONE;
-    const { hosts } = readSourceControlHostSettings(
-      GitHubClient.settings,
-      settings.value.sourceControlHosts[GitHubClient.definition.kind],
-    );
+    const hosts = yield* readHosts;
     // Runs on every turn start: don't spawn git unless a chosen login could apply.
     const mayApply = Object.entries(hosts).some(
       ([host, choice]) => GitHubCredentials.isGitHubDotCom(host) && choosesLogin(choice),
@@ -81,15 +95,16 @@ export const make = Effect.gen(function* () {
     const chosen = hostAccountsFor(hosts[locator.host], repository);
     if (chosen.length === 0) return NONE;
     const credential = yield* credentials.get(locator.host, repository).pipe(Effect.option);
-    return Option.isSome(credential) &&
-      credential.value.source === "gh" &&
-      credential.value.account !== undefined &&
-      chosen.includes(credential.value.account)
-      ? {
-          GH_TOKEN: Redacted.make(Redacted.value(credential.value.token), {
-            label: `${locator.host}/${credential.value.account}`,
-          }),
-        }
+    if (Option.isNone(credential)) return NONE;
+    const { account, source, token } = credential.value;
+    // Settings may have changed while git or gh ran.
+    const now = (yield* readHosts)[locator.host];
+    return source === "gh" &&
+      account !== undefined &&
+      chosen.includes(account) &&
+      now?.enabled !== false &&
+      hostAccountsFor(now, repository).includes(account)
+      ? { GH_TOKEN: Redacted.make(Redacted.value(token), { label: `${locator.host}/${account}` }) }
       : NONE;
   });
 });

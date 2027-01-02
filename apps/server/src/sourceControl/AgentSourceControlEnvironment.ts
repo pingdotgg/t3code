@@ -1,3 +1,5 @@
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -36,12 +38,17 @@ export const layer = Layer.effect(
     if (Option.isNone(identities) || Option.isNone(drivers)) {
       return none;
     }
+    const lastIdentities = yield* Cache.make<string, RepositoryIdentity | null>({
+      capacity: 512,
+      lookup: () => Effect.succeed(null),
+    });
     return AgentSourceControlEnvironment.of({
       forCheckout: Effect.fn("AgentSourceControlEnvironment.forCheckout")(function* (cwd) {
-        // A checkout whose repository cannot be read gets nothing from its forge.
-        const identity = yield* identities.value
-          .resolve(cwd)
-          .pipe(Effect.orElseSucceed(() => null));
+        // It fails only when Git did not answer, which says nothing about the forge.
+        const identity = yield* identities.value.resolve(cwd).pipe(
+          Effect.tap((answer) => Cache.set(lastIdentities, cwd, answer)),
+          Effect.catch(() => Cache.get(lastIdentities, cwd)),
+        );
         if (identity?.provider === undefined) return NONE;
         const driver = yield* drivers.value.get(identity.provider);
         if (driver?.agentEnvironment === undefined) return NONE;

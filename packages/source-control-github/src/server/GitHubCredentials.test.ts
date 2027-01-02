@@ -46,6 +46,8 @@ function harness(
   loginAtDefaultLookup = activeLogin,
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
+  /** Logins whose named lookup times out. */
+  const stalled = new Set<string>();
   const answer: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
     Effect.sync(() => {
       calls.push(input.args);
@@ -108,7 +110,8 @@ function harness(
       };
     });
   const run: typeof answer = (input) =>
-    tokenFailure === "timeout" && input.args[0] === "auth"
+    (tokenFailure === "timeout" && input.args[0] === "auth") ||
+    input.args.some((arg) => stalled.has(arg))
       ? Effect.sync(() => calls.push(input.args)).pipe(
           Effect.andThen(
             new VcsProcessTimeoutError({
@@ -138,7 +141,7 @@ function harness(
       ),
     ),
   );
-  return { layer, calls };
+  return { layer, calls, stalled };
 }
 
 describe("GitHubCredentials", () => {
@@ -335,6 +338,55 @@ describe("GitHubCredentials", () => {
       expect(tokenRuns()).toBe(2);
     }).pipe(Effect.provide(layer));
   });
+
+  // regression: #69097 a stalled gh says nothing about the chosen login
+  it.effect(
+    "keeps a chosen login's token while gh stalls, unless gh lost it or it was refused",
+    () => {
+      const signedOut = ["docs"];
+      const { layer, stalled } = harness(
+        {
+          "github.com": {
+            account: "personal",
+            owners: { acme: "work" },
+            repositories: { "acme/docs": "docs" },
+          },
+        },
+        signedOut,
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const accountFor = (repository: string) =>
+          credentials.get("github.com", repository).pipe(
+            Effect.map((held) => held.account),
+            Effect.catchTags({ GitHubCliTimeoutError: () => Effect.succeed("timeout") }),
+          );
+        expect(yield* accountFor("acme/web")).toBe("work");
+        yield* TestClock.adjust("4 minutes");
+        expect(yield* accountFor("acme/docs")).toBe("work");
+        yield* TestClock.adjust("1 minute");
+        stalled.add("work");
+        expect(yield* accountFor("acme/web")).toBe("work");
+
+        // The kept token is short-lived, so a recovered gh is soon asked again.
+        yield* TestClock.adjust("10 seconds");
+        stalled.clear();
+        signedOut.push("work");
+        expect(yield* accountFor("acme/web")).toBe("personal");
+
+        // Another repository's cached answer predates the sign-out and must not undo it.
+        expect(yield* accountFor("acme/docs")).toBe("work");
+        yield* TestClock.adjust("5 minutes");
+        stalled.add("work");
+        expect(yield* accountFor("acme/docs")).toBe("timeout");
+
+        stalled.add("personal");
+        expect(yield* accountFor("other/web")).toBe("personal");
+        yield* credentials.invalidate("github.com");
+        expect(yield* accountFor("other/web")).toBe("timeout");
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("uses a token saved in Settings before GH_TOKEN and gh", () => {
     vi.stubEnv("GH_TOKEN", "env-token");
