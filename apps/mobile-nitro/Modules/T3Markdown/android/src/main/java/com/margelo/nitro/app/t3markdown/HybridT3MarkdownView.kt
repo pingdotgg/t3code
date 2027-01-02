@@ -2384,12 +2384,12 @@ internal class MarkdownImageSpan(
   private val maxHeightPx: Float,
   private val inlineSizePx: Float,
   private val density: Float,
-  placeholderBg: Int,
-  placeholderFg: Int,
+  private val placeholderBg: Int,
+  private val placeholderFg: Int,
+  private val availablePx: Int = 0,
 ) : ReplacementSpan() {
-  /** What its line loses to the margins around it, and the width its text view was last offered. */
+  /** What its line loses to the margins around it. */
   var leadingPx = 0
-  var availablePx = 0
   private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -2400,6 +2400,20 @@ internal class MarkdownImageSpan(
     textPaint.color = placeholderFg
     textPaint.textSize = 12f * density
   }
+
+  fun withAvailableWidth(widthPx: Int): MarkdownImageSpan =
+    MarkdownImageSpan(
+      url = url,
+      alt = alt,
+      bitmap = bitmap,
+      block = block,
+      maxHeightPx = maxHeightPx,
+      inlineSizePx = inlineSizePx,
+      density = density,
+      placeholderBg = placeholderBg,
+      placeholderFg = placeholderFg,
+      availablePx = widthPx,
+    ).also { it.leadingPx = leadingPx }
 
   private fun inlineTop(baseline: Int, paint: Paint, height: Float): Float =
     baseline + (paint.ascent() + paint.descent() - height) / 2f

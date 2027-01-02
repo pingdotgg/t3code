@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.text.Layout
 import android.text.Selection
 import android.text.Spannable
+import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
@@ -64,6 +65,22 @@ internal sealed class MarkdownSegment {
   abstract fun sameContent(other: MarkdownSegment): Boolean
 }
 
+// StaticLayout can be shared across views; each measured layout owns its fitted image spans.
+internal fun fitImages(text: CharSequence, availablePx: Int): CharSequence {
+  if (text !is Spanned || availablePx <= 0) return text
+  val spans = text.getSpans(0, text.length, MarkdownImageSpan::class.java)
+  if (spans.isEmpty()) return text
+  val result = SpannableString(text)
+  for (span in spans) {
+    val start = text.getSpanStart(span)
+    val end = text.getSpanEnd(span)
+    val flags = text.getSpanFlags(span)
+    result.removeSpan(span)
+    result.setSpan(span.withAvailableWidth(availablePx), start, end, flags)
+  }
+  return result
+}
+
 /** `images` are the segment's images, which need the line width before they are measured. */
 internal class TextSegment(
   val text: CharSequence,
@@ -108,9 +125,6 @@ internal class TextSegment(
       ) {
         return recheck
       }
-      if (images.isNotEmpty()) {
-        for (image in images) image.availablePx = availablePx
-      }
       val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
       paint.density = density
       paint.textSize = textSizePx
@@ -121,7 +135,8 @@ internal class TextSegment(
       } else {
         ceil(Layout.getDesiredWidth(text, paint)).toInt().coerceAtLeast(1)
       }
-      val fitted = if (hasMath) fitFormulas(text, layoutWidth, paint, style) else text
+      val imageFitted = if (images.isNotEmpty()) fitImages(text, availablePx) else text
+      val fitted = if (hasMath) fitFormulas(imageFitted, layoutWidth, paint, style) else imageFitted
       var built = StaticLayout.Builder.obtain(fitted, 0, fitted.length, paint, layoutWidth)
         .setIncludePad(false)
         .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
