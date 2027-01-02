@@ -254,7 +254,6 @@ export function usePullRequestDetail(
     activityQuery,
     activity,
     sharedSummary,
-    coreDetail,
     detail: stableDetail,
     observedAt: detail?.observedAt,
   };

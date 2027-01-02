@@ -1,7 +1,9 @@
+import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestActivity,
   PullRequestDetail,
+  PullRequestListEntry,
   PullRequestRef,
 } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -187,7 +189,11 @@ const makeActivity = (body: string): PullRequestActivity => ({
   reactions: [],
 });
 
-const renderPanel = (number: number, background: boolean) => (
+const renderPanel = (
+  number: number,
+  background: boolean,
+  listEntry: PullRequestListEntry | null = null,
+) => (
   <BackgroundThreadContext value={background}>
     <PullRequestDetailPanel
       environmentId={environmentId}
@@ -197,6 +203,7 @@ const renderPanel = (number: number, background: boolean) => (
         repository: "owner/repo",
         number,
       }}
+      listEntry={listEntry}
       context="thread"
       shortcutsEnabled={false}
       getShortcutContext={() => ({
@@ -307,4 +314,65 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
   await screen.rerender(renderPanel(2, false));
   await expect.element(screen.getByRole("heading", { name: "Pull request #2" })).toBeVisible();
   await expect.element(screen.getByText("Original comment body")).not.toBeInTheDocument();
+});
+
+it("reads comments again when the detail moves, not when a list row is ahead of it", async () => {
+  const movedAt = "2026-09-02T00:00:00Z";
+  const detail = makeDetail(3);
+  const detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+    AsyncResult.success(detail),
+  );
+  // As the server does, serve the old comments until this detail has moved.
+  let activityReads = 0;
+  const activityAtom = Atom.writable(
+    (get): AsyncResult.AsyncResult<PullRequestActivity, unknown> => {
+      activityReads += 1;
+      const read = AsyncResult.getOrElse(get.once(detailAtom), () => null);
+      return AsyncResult.success(
+        makeActivity(read?.updatedAt === movedAt ? "New comment" : "Old comment"),
+      );
+    },
+    () => {},
+  );
+  harness.detailAtoms.set(3, detailAtom);
+  harness.activityAtoms.set(3, activityAtom);
+
+  const panel = (listEntry: PullRequestListEntry | null) => (
+    <RegistryContext value={appAtomRegistry}>{renderPanel(3, false, listEntry)}</RegistryContext>
+  );
+  await using screen = await render(panel(null));
+  await expect.element(screen.getByText("Old comment")).toBeVisible();
+  const readsOnOpen = activityReads;
+
+  await screen.rerender(
+    panel({
+      provider: detail.provider,
+      host: "github.com",
+      projectId,
+      projectTitle: detail.projectTitle,
+      repository: detail.repository,
+      number: 3,
+      title: "Title from the list",
+      url: detail.url,
+      author: detail.author,
+      headBranch: detail.headBranch,
+      baseBranch: detail.baseBranch,
+      state: "open",
+      isDraft: false,
+      mergeability: "mergeable",
+      additions: 1,
+      deletions: 0,
+      createdAt: detail.createdAt,
+      updatedAt: movedAt,
+      viewerReviewRequested: false,
+      labels: detail.labels,
+    }),
+  );
+  await expect.element(screen.getByRole("heading", { name: "Title from the list" })).toBeVisible();
+  expect(activityReads).toBe(readsOnOpen);
+
+  await act(() => {
+    appAtomRegistry.set(detailAtom, AsyncResult.success({ ...detail, updatedAt: movedAt }));
+  });
+  await expect.element(screen.getByText("New comment")).toBeVisible();
 });
