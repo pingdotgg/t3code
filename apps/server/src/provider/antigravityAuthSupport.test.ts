@@ -549,37 +549,21 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.makeDirectory(path.join(root, name), { recursive: true });
         yield* fs.writeFileString(path.join(root, name, "SKILL.md"), `---\nname: ${name}\n---\n`);
       });
-      const directoryReads: Array<string> = [];
       const discover = discoverAntigravitySkills({
         cwd: path.join(temporaryDirectory, "workspace"),
         userHome,
         profileDirectory,
         expandsHome: true,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          readDirectoryEntries: (target) => {
-            directoryReads.push(target);
-            return fs.readDirectoryEntries(target);
-          },
-        }),
-        Effect.map((skills) => skills.map((skill) => path.relative(userHome, skill.path))),
-      );
+      }).pipe(Effect.map((skills) => skills.map((skill) => path.relative(userHome, skill.path))));
       for (const name of ["agents-only", "filtered", "in-gemini", "in-manifest"]) {
         yield* addSkill(agentsSkills, name);
       }
       yield* addSkill(configSkills, "in-gemini");
       yield* addSkill(sharedSkills, "in-manifest");
       yield* addSkill(sharedSkills, "filtered");
-      // The user's own filter on the folder makes two filtered scans of it.
       yield* fs.writeFileString(
         userSkillsJson,
-        JSON.stringify({
-          entries: [
-            { path: "~/shared-skills", exclude: ["filtered"] },
-            { path: "~/.agents/skills", include_only: ["filtered"] },
-          ],
-        }),
+        JSON.stringify({ entries: [{ path: "~/shared-skills", exclude: ["filtered"] }] }),
       );
       const expected = [
         path.join(agentsSkills, "agents-only"),
@@ -595,12 +579,22 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         entries: [{ path: configSkills }],
       });
       expect(yield* readJson(agentsSkillsJson)).toEqual({
-        entries: [{ path: agentsSkills, exclude: ["filtered", "in-gemini", "in-manifest"] }],
+        entries: [{ path: agentsSkills, exclude: ["in-gemini", "in-manifest"] }],
       });
-      // Reading a folder twice would spend the scan budget twice and can fail the whole scan.
-      directoryReads.length = 0;
       expect(yield* discover).toEqual(expected);
-      expect(directoryReads).toHaveLength(new Set(directoryReads).size);
+
+      yield* fs.writeFileString(
+        userSkillsJson,
+        JSON.stringify({ entries: [{ path: "~/.agents/skills", include_only: ["filtered"] }] }),
+      );
+      const userFiltered = [expected[1], expected[2]];
+      expect(yield* discover).toEqual(userFiltered);
+      yield* prepareAntigravityProfile({ profileDirectory, userHome, expandsHome: true });
+      expect(yield* readJson(profileSkillsJson)).toEqual({
+        inherits: [{ path: userSkillsJson }],
+        entries: [{ path: configSkills }],
+      });
+      expect(yield* discover).toEqual(userFiltered);
 
       yield* fs.remove(path.join(userHome, ".gemini"), { recursive: true });
       yield* prepareAntigravityProfile({ profileDirectory, userHome });

@@ -27,7 +27,7 @@ import {
   antigravityUserSkillDirectories,
   encodeProfileSkillsConfig,
   findAntigravityGeminiSkillNames,
-  generatedProfileSkillsInherits,
+  isGeneratedProfileSkillsConfig,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
 
@@ -428,6 +428,7 @@ const writeAntigravityAgentsSkillsConfig = Effect.fn("writeAntigravityAgentsSkil
       userHome: input.userHome,
       expandsHome: input.expandsHome,
     });
+    if (exclude === undefined) return false;
     const contents = `${encodeAgentsSkillsConfig({
       entries: [{ path: agentsSkills, ...(exclude.length > 0 ? { exclude } : {}) }],
     })}\n`;
@@ -511,7 +512,7 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
             ),
             Effect.orElseSucceed(() => undefined),
           );
-        const isGenerated = generatedProfileSkillsInherits(path, input, current) !== undefined;
+        const isGenerated = isGeneratedProfileSkillsConfig(path, input, current);
         if (!isGenerated && current !== legacyCopy) return "profile-owned" as const;
       }
 
