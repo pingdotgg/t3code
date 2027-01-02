@@ -272,6 +272,7 @@
     "./state/composer-dispatch": "./src/state/composerDispatch.ts",
     "./state/context-window": "./src/state/contextWindow.ts",
     "./state/thread-subagents": "./src/state/threadSubagents.ts",
+    "./state/threadDetailsItems": "./src/state/threadDetailsItems.ts",
     "./state/thread-undo": "./src/state/threadUndo.ts",
     "./state/thread-settled": "./src/state/threadSettled.ts",
     "./state/thread-search": "./src/state/threadSearch.ts",

@@ -11,22 +11,36 @@ import {
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { useGT, useMessages } from "gt-react";
-import { GripVerticalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, GripVerticalIcon } from "lucide-react";
 import { memo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePortalContainer } from "../ui/portal-container";
 
-import { updateClientSettings } from "../../hooks/useSettings";
+import {
+  getClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
 import {
   moveThreadDetailsBlock,
+  resolveThreadDetailsCardRuns,
+  resolveThreadDetailsCollapsedGroups,
+  resolveThreadDetailsGroupCounts,
+  resolveThreadDetailsVisibility,
+  setThreadDetailsCollapsedGroup,
   THREAD_DETAILS_BLOCKS,
+  THREAD_DETAILS_GROUPS,
   type ThreadDetailsBlockId,
+  type ThreadDetailsGroupId,
 } from "./threadDetailsItems";
 
 type Block = (typeof THREAD_DETAILS_BLOCKS)[number];
+
+const GROUP_BY_ID = new Map(THREAD_DETAILS_GROUPS.map((group) => [group.id, group]));
+const GROUP_ORDER = new Map(THREAD_DETAILS_GROUPS.map((group, index) => [group.id, index]));
 
 // A new items array re-renders every grip through the sortable context, and the card renders
 // often, so each list of ids is reused while it stays the same.
@@ -42,6 +56,7 @@ function sameIdsAsBefore(ids: string[]) {
 
 /** Renders the card's blocks in the saved order; each one drags by the grip in its left gutter. */
 export function ThreadDetailsBlocks(props: {
+  readonly summaries: Record<ThreadDetailsGroupId, ReactNode>;
   readonly order: ReadonlyArray<ThreadDetailsBlockId>;
   readonly blocks: Readonly<Record<ThreadDetailsBlockId, ReactNode>>;
 }) {
@@ -55,15 +70,25 @@ export function ThreadDetailsBlocks(props: {
   const listRef = useRef<HTMLDivElement>(null);
   const [hiddenWhileDragging, setHiddenWhileDragging] = useState<ReadonlySet<string>>(new Set());
   const [dragged, setDragged] = useState<Block | null>(null);
+  const collapsedByGroup = useClientSettings(resolveThreadDetailsCollapsedGroups);
+  const visibility = useClientSettings(resolveThreadDetailsVisibility);
+  const groupCounts = resolveThreadDetailsGroupCounts(visibility);
   const shown = props.order
     .filter((id) => props.blocks[id] !== null)
     .map((id) => THREAD_DETAILS_BLOCKS.find((block) => block.id === id)!);
-  // Neighbors of one group share a section, as the card laid them out before blocks could move.
-  const runs: Block[][] = [];
-  for (const block of shown) {
-    const last = runs.at(-1);
-    if (last && block.group !== null && last[0]!.group === block.group) last.push(block);
-    else runs.push([block]);
+  // Blocks render in saved order as consecutive card-group runs, so a block dragged across
+  // groups lands at its drop destination under that group's header. Collapsed groups stay
+  // mounted but hidden, so the drag layer's zero-size skip keeps them out of the way.
+  const runs = resolveThreadDetailsCardRuns(shown.map((block) => block.id)).map((run) => ({
+    group: GROUP_BY_ID.get(run.groupId)!,
+    blocks: run.blockIds.map((id) => shown.find((block) => block.id === id)!),
+  }));
+  // Keep a header-only run when a group has visible items even if their blocks render nothing,
+  // so its collapse control stays reachable and the expanded state can be undone in place.
+  for (const group of THREAD_DETAILS_GROUPS) {
+    if (runs.some((run) => run.group.id === group.id) || groupCounts[group.id].on === 0) continue;
+    const at = runs.findIndex((run) => GROUP_ORDER.get(run.group.id)! > GROUP_ORDER.get(group.id)!);
+    runs.splice(at === -1 ? runs.length : at, 0, { group, blocks: [] });
   }
   // A block that renders nothing is hidden by CSS. Left in the list, its zero-size box throws
   // its neighbors' drag offsets off the card, so a drag skips it. Content can come and go mid-drag.
@@ -90,7 +115,6 @@ export function ThreadDetailsBlocks(props: {
       ),
     });
   };
-  const groupTitles = { workspace: gt`Workspace`, versionControl: gt`Version Control` };
   const sortableIds = sameIdsAsBefore(
     shown.map((block) => block.id).filter((id) => !hiddenWhileDragging.has(id)),
   );
@@ -142,10 +166,15 @@ export function ThreadDetailsBlocks(props: {
         // shifting blocks across sections cannot show. A line marks where the block lands.
         strategy={() => null}
       >
-        <div ref={listRef} className="contents">
-          {runs.map((run, index) => {
-            const group = run[0]!.group;
-            const rows = run.map((block) => (
+        <div ref={listRef} className="block pb-1.5">
+          {runs.map((entry, index) => {
+            const { group, blocks } = entry;
+            // A group split by a cross-group drag renders one header per run; later runs suffix theirs.
+            const occurrence = runs
+              .slice(0, index)
+              .filter((other) => other.group.id === group.id).length;
+            const collapsed = collapsedByGroup[group.id];
+            const rows = blocks.map((block, blockIndex) => (
               // Plain DOM around the block: a wrapper component would re-render with every card render,
               // since the block's content is a new element each time. Only the grip uses the drag state.
               <div
@@ -155,7 +184,7 @@ export function ThreadDetailsBlocks(props: {
               >
                 <BlockGrip
                   block={block}
-                  inset={group === null ? "section" : "row"}
+                  inset={blockIndex === 0 ? "section" : "row"}
                   disabled={hiddenWhileDragging.has(block.id)}
                 />
                 <div data-thread-details-block>{props.blocks[block.id]}</div>
@@ -163,32 +192,66 @@ export function ThreadDetailsBlocks(props: {
             ));
             return (
               <div
-                // Stable while blocks move within a run, so the section keeps its children's state.
-                key={
-                  group === null
-                    ? run[0]!.id
-                    : `${group}-${runs.slice(0, index).filter((other) => other[0]!.group === group).length}`
-                }
+                key={`${group.id}-${occurrence}`}
                 data-thread-details-unit
-                // A unit hides when its blocks render nothing; a divider follows only a unit that shows.
-                // `:not(:empty)` instead of `>*` makes WebKit restyle the page for each added icon.
-                className={cn(
-                  "not-has-[[data-thread-details-block]>*]:hidden",
-                  "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]>*)~&]:border-t",
-                )}
+                // A divider follows only a run that shows; the inner section hides itself when
+                // its blocks render nothing, while this header stays reachable (see runs above).
+                className={cn(index > 0 && "border-t border-border/65")}
               >
-                {group === null ? (
-                  rows
-                ) : (
+                <button
+                  type="button"
+                  aria-expanded={!collapsed}
+                  onClick={() =>
+                    updateClientSettings({
+                      threadDetailsCollapsedGroups: setThreadDetailsCollapsedGroup(
+                        getClientSettings(),
+                        group.id,
+                        !collapsed,
+                      ),
+                    })
+                  }
+                  className="flex min-h-14.5 w-full items-center gap-3 px-4 py-2 text-left hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.065] text-foreground/85">
+                    <group.Icon className="size-4" aria-hidden />
+                  </span>
+                  <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 text-xs text-muted-foreground">
+                    <span className="truncate text-sm font-semibold leading-5 text-foreground">
+                      {m(group.label)}
+                    </span>
+                    {collapsed && props.summaries[group.id]}
+                  </span>
+                  {collapsed ? (
+                    <ChevronRightIcon
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                  ) : (
+                    <ChevronDownIcon
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                  )}
+                </button>
+                <div hidden={collapsed}>
                   <ThreadDetailsSection
-                    headingId={`thread-details-${run[0]!.id}-group-heading`}
-                    title={groupTitles[group]}
+                    headingId={
+                      occurrence === 0
+                        ? `thread-details-${group.id}-group-heading`
+                        : `thread-details-${group.id}-${occurrence + 1}-group-heading`
+                    }
+                    title={m(group.label)}
                     showHeading={false}
                     separated={false}
                   >
-                    <div className="flex flex-col">{rows}</div>
+                    <div className="group/details-items flex flex-col">
+                      {rows}
+                      <span className="ps-3 pb-1 text-xs text-muted-foreground group-has-[[data-thread-details-block]>*]/details-items:hidden">
+                        {gt`Unavailable`}
+                      </span>
+                    </div>
                   </ThreadDetailsSection>
-                )}
+                </div>
               </div>
             );
           })}
