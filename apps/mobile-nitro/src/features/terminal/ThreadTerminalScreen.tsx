@@ -31,7 +31,7 @@ import {
   normalizeTerminalFontSize,
   TERMINAL_FONT_SIZE_STEP,
 } from "../../state/preferences.logic.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
 import {
@@ -132,9 +132,12 @@ function useTerminalThread(threadRef: {
   readonly threadId: ThreadId;
 }) {
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
+  const detailProjectId = useAtomValue(
+    environmentThreadDetails.threadOutlineAtom(threadRef),
+    (thread) => thread?.projection.thread.projectId,
+  );
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
-  const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
+  const projectId = shell?.projectId ?? detailProjectId ?? null;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
   return {
     project,
@@ -243,8 +246,9 @@ function ThreadTerminal(props: {
   const activeThemeId = useAtomValue(preferencesAtom, (p) =>
     appearance === "dark" ? p.darkThemeId : p.lightThemeId,
   );
+  const customThemes = useAtomValue(preferencesAtom, (p) => p.customThemes);
   const fontSize = typography.appearance.terminalFontSize;
-  const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance);
+  const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance, customThemes);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const isEnvironmentReady = presentation?.connection.phase === "connected";
   const environmentLabel = presentation?.entry.target.label ?? m(msg("Environment"));
@@ -499,12 +503,14 @@ function ThreadTerminal(props: {
   };
 
   const closeTerminal = async () => {
-    const confirmed = await confirm({
-      title: m(msg`Close terminal "${{ label: terminalLabel }}"?`),
-      message: m(msg("This stops the running process and clears its history.")),
-      confirmText: m(msg("Confirm")),
-      destructive: true,
-    });
+    const confirmed =
+      !readPreferences().confirmTerminalClose ||
+      (await confirm({
+        title: m(msg`Close terminal "${{ label: terminalLabel }}"?`),
+        message: m(msg("This stops the running process and clears its history.")),
+        confirmText: m(msg("Confirm")),
+        destructive: true,
+      }));
     if (!confirmed || !readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
     const result = await runAtomCommand(appAtomRegistry, terminalEnvironment.close, {
       environmentId,

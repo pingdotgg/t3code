@@ -1,4 +1,5 @@
 import {
+  gitCommandErrorDetail,
   markedTextEnglish,
   type MarkedText,
   thrownErrorMessage,
@@ -488,7 +489,10 @@ export function useThreadActions() {
     return result;
   };
 
-  const archiveThread = async (target: ScopedThreadRef, opts: { onArchived?: () => void } = {}) => {
+  const archiveThread = async (
+    target: ScopedThreadRef,
+    opts: { onArchived?: () => void; beforeNavigate?: (() => void) | undefined } = {},
+  ) => {
     const resolved = resolveThreadTarget(target);
     if (!resolved) return AsyncResult.success(undefined);
     const { thread, threadRef } = resolved;
@@ -537,6 +541,7 @@ export function useThreadActions() {
     });
 
     if (shouldNavigateToDraft && !navigatedDuringArchive) {
+      opts.beforeNavigate?.();
       const navigationResult = await settlePromise(() =>
         handleNewThread(
           readNewThreadProjectRef(scopeProjectRef(thread.environmentId, thread.projectId)),
@@ -553,7 +558,10 @@ export function useThreadActions() {
 
   const deleteThread = async (
     target: ScopedThreadRef,
-    opts: { deletedThreadKeys?: ReadonlySet<string> } = {},
+    opts: {
+      deletedThreadKeys?: ReadonlySet<string>;
+      beforeNavigate?: (() => void) | undefined;
+    } = {},
   ) => {
     const permissionFailure = threadOperationFailure(target, m);
     if (permissionFailure) return permissionFailure;
@@ -826,6 +834,7 @@ export function useThreadActions() {
     clearDeletedThreadPanelState(threadRef);
 
     if (shouldNavigateToFallback && !navigatedDuringDelete) {
+      opts.beforeNavigate?.();
       const fallbackThread = fallbackThreadId
         ? readThreadShell(scopeThreadRef(threadRef.environmentId, fallbackThreadId))
         : null;
@@ -895,7 +904,10 @@ export function useThreadActions() {
     if (cleanupFailure) {
       const removalFailed = removeResult._tag === "Failure";
       const error = squashAtomCommandFailure(cleanupFailure);
-      const message = thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
+      const message =
+        gitCommandErrorDetail(error) ??
+        thrownErrorMessage(error, m) ??
+        m(msg("An error occurred."));
       console.error("Worktree cleanup failed after thread deletion", {
         threadId: threadRef.threadId,
         projectCwd: threadProject.workspaceRoot,

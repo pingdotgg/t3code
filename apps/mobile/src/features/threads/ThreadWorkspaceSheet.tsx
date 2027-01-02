@@ -3,6 +3,7 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { isMoveThreadTarget } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -23,7 +24,8 @@ import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useCanMoveThreadWorkspace, type useMissingWorkspace } from "./useThreadWorkspace";
+import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
+import { useScratchRecoverySupport, type useMissingWorkspace } from "./useThreadWorkspace";
 
 type WorkspaceTarget = {
   readonly environmentId: EnvironmentId;
@@ -40,9 +42,10 @@ export function MissingWorkspaceCard({
 }) {
   const gt = useGT();
   const navigation = useNavigation();
-  const permitted = useCanMoveThreadWorkspace(thread.environmentId);
+  const support = useScratchRecoverySupport(thread.environmentId);
+  const canLeaveProject = support === "all" || thread.lineage.sideChat !== true;
   const canMove =
-    permitted &&
+    support !== "none" &&
     thread.archivedAt === null &&
     thread.lineage.relationshipToParent !== "subagent" &&
     threadCanStartHandoff(thread.handoff);
@@ -73,7 +76,7 @@ export function MissingWorkspaceCard({
               )
             }
           />
-          {thread.lineage.sideChat !== true ? (
+          {canLeaveProject ? (
             <Button label={gt`Continue without project`} onPress={() => open("scratch")} />
           ) : null}
         </View>
@@ -98,12 +101,10 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
     environmentThreadShells.threadWorkspaceAtom({ environmentId, threadId }),
   );
   const current = useProject(thread ? scopeProjectRef(environmentId, thread.projectId) : null);
-  const projects = useProjects().filter(
-    (project) =>
-      project.environmentId === environmentId &&
-      project.archivedAt == null &&
-      !project.isScratch &&
-      (project.id !== thread?.projectId || thread.worktreePath !== null),
+  const projects = useProjectsInSidebarOrder(
+    useProjects().filter(
+      (project) => !project.isScratch && isMoveThreadTarget(project, environmentId, thread),
+    ),
   );
   const move = useAtomCommand(projectEnvironment.moveThreadWorkspace, { reportFailure: false });
   const [selection, setSelection] = useState<ProjectId | "scratch" | null>(null);

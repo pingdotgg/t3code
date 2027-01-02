@@ -19,4 +19,10 @@ describe("videoMimeType", () => {
       "video/mp2t",
     );
   });
+
+  it("keeps text files out of video when Windows labels them as video", () => {
+    expect(videoMimeType({ name: "go.mod", mimeType: "video/mpeg" })).toBeNull();
+    expect(videoMimeType({ name: "radio.asx", mimeType: "video/x-ms-asf" })).toBeNull();
+    expect(videoMimeType({ name: "movie.asf", mimeType: "video/x-ms-asf" })).toBe("video/x-ms-asf");
+  });
 });

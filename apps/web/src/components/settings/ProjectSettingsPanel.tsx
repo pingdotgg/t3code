@@ -1,29 +1,18 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
-import {
-  checkProjectAccess,
-  reportProjectFailure,
-  useProjectGroupUpdate,
-  type ProjectGroupUpdate,
-} from "../../hooks/useProjectGroupUpdate";
-import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
+import { useProjectGroupUpdate, type ProjectGroupUpdate } from "../../hooks/useProjectGroupUpdate";
+import { useRemoveProjectMembers } from "../../hooks/useRemoveProjectMembers";
+import { Link, Navigate, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
-import { readLocalApi } from "../../localApi";
 import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import { SCRATCH_PROJECT_TITLE } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
@@ -33,9 +22,7 @@ import {
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
-import { readThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
-import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -64,10 +51,7 @@ import {
   scopeProjectSettingsGroup,
 } from "./ProjectSettingsPanel.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
-import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { environmentShell } from "../../state/shell";
-import { shellSnapshotSequence } from "@t3tools/client-runtime/state/shell";
+import { textDirection } from "../../textDirection";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipPath } from "../ui/tooltip";
@@ -274,25 +258,34 @@ function ProjectDetail({
   allMembers: ReadonlyArray<SidebarProjectGroupMember>;
   hasOtherMembers: boolean;
 }) {
-  const resolveMessage = useMessages();
   const gt = useGT();
   const navigate = useNavigate({ from: "/settings" });
+  const router = useRouter();
+  const isViewingGroup = () =>
+    router.state.location.pathname === "/settings/projects" &&
+    router.state.location.search.project === group.projectKey;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
   );
-  const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
+  const editableIds = useEnvironmentsWithScope(
+    allMembers.filter((member) => !member.offline),
+    AuthOrchestrationOperateScope,
+  );
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
   );
+  const offlineMember = group.memberProjects.find((member) => member.offline);
+  const offlineLabel = offlineMember?.environmentLabel ?? gt`Environment`;
+  const offlineName = <bdi dir={textDirection(offlineLabel)}>{offlineLabel}</bdi>;
+  // `group` is also its preferred checkout; its members can start with another machine.
   const filePickerProject =
-    group.memberProjects.find(
-      (member) => environmentById.get(member.environmentId)?.serverConfig != null,
-    ) ?? group.memberProjects[0]!;
-  const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
-    reportFailure: false,
-  });
+    [group, ...group.memberProjects].find((checkout) => {
+      const environment = environmentById.get(checkout.environmentId);
+      return environment?.connection.phase === "connected" && environment.serverConfig !== null;
+    }) ?? group;
+  const removeProjectMembers = useRemoveProjectMembers();
   const projectNameEditedRef = useRef(false);
 
   const faviconPath = group.faviconPath ?? null;
@@ -361,90 +354,7 @@ function ProjectDetail({
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
   const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
-    if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return;
-    const api = readLocalApi();
-    if (!api) return;
-
-    const threads = readThreadShells();
-    const { projectThreads, isWholeGroup, confirmationMessage, confirmedThreads } =
-      planProjectRemoval(
-        {
-          members,
-          groupMemberCount: group.memberProjects.length,
-          hasOtherMembers,
-          displayName: group.displayName,
-          threads,
-          unloadedThreadCount: readUnloadedThreadCount(members, threads),
-          snapshotSequence: (environmentId) =>
-            shellSnapshotSequence(
-              appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)),
-            ),
-        },
-        resolveMessage,
-      );
-    const confirmed = await settlePromise(() =>
-      api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
-    );
-    if (confirmed._tag === "Failure" || !confirmed.value) return;
-    if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return;
-
-    const draftStore = useComposerDraftStore.getState();
-    const remainingMember = allMembers.find(
-      (candidate) =>
-        !members.some(
-          (member) =>
-            member.environmentId === candidate.environmentId && member.id === candidate.id,
-        ),
-    );
-    for (const member of members) {
-      if (checkProjectAccess([member], gt`Failed to remove project`, resolveMessage)) return;
-      const memberThreads = projectThreads.filter(
-        (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
-      );
-      const result = mapAtomCommandResult(
-        await deleteProject({
-          environmentId: member.environmentId,
-          input: {
-            projectId: member.id,
-            force: true,
-            ...confirmedThreads(member),
-          },
-        }),
-        () => undefined,
-      );
-      if (result._tag === "Failure") {
-        reportProjectFailure(
-          gt`Failed to remove "${{ title: member.title }}"`,
-          result,
-          resolveMessage,
-        );
-        return;
-      }
-      const projectRef = scopeProjectRef(member.environmentId, member.id);
-      await waitForProjectRemoval(projectRef);
-      releaseProjectDraftUploads(
-        projectRef,
-        memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
-      );
-      // A checkout holds its ordinary draft plus one draft per thread group; move them all.
-      if (remainingMember) {
-        const drafts = Object.entries(useComposerDraftStore.getState().draftThreadsByThreadKey);
-        for (const [draftId, draft] of drafts) {
-          if (draft.environmentId !== member.environmentId || draft.projectId !== member.id) {
-            continue;
-          }
-          if (draft.promotedTo) continue;
-          draftStore.setDraftThreadContext(DraftId.make(draftId), {
-            projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
-            environmentSelection: "manual",
-            loadBalancedEnvironmentId: null,
-          });
-        }
-      }
-      draftStore.clearProjectDraftThreadId(projectRef);
-    }
-
-    if (isWholeGroup && !hasOtherMembers) {
+    if ((await removeProjectMembers(members, group, allMembers)) && isViewingGroup()) {
       void navigate({
         to: "/settings/projects",
         search: ({ machine }) => ({ project: undefined, machine, checkout: undefined }),
@@ -570,7 +480,18 @@ function ProjectDetail({
           </AlertDescription>
         </Alert>
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
-          {!canEditGroup ? (
+          {offlineMember ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
+              <p className="text-sm text-muted-foreground">
+                <T>
+                  <Var>{offlineName}</Var> is not connected.
+                </T>
+              </p>
+              <Button size="xs" variant="outline" render={<Link to="/settings/connections" />}>
+                <T>Open Environments</T>
+              </Button>
+            </div>
+          ) : !canEditGroup ? (
             <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">
               {group.memberProjects.length > 1
                 ? gt`Shared settings require permission to change every checkout in this group.`
@@ -689,7 +610,7 @@ function ProjectDetail({
                 }
               />
               <SettingsRow
-                title={gt`Archive`}
+                title={gt({ context: "verb, archives a project" })`Archive`}
                 description={
                   group.archived
                     ? gt`Hidden from project pickers. Threads and files are kept.`
@@ -764,7 +685,8 @@ function ProjectDetail({
       </SettingsPageContainer>
 
       <ProjectFaviconPickerDialog
-        key={`${filePickerProject.environmentId}:${filePickerProject.workspaceRoot}:${faviconPickerOpen}`}
+        // Not keyed by checkout: a machine that drops or reconnects must not clear the search.
+        key={String(faviconPickerOpen)}
         cwd={filePickerProject.workspaceRoot}
         environmentId={filePickerProject.environmentId}
         onOpenChange={setFaviconPickerOpen}

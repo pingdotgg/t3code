@@ -1,5 +1,7 @@
+import { getThemeColorsForAppearance, T3_CHAT_THEME } from "@t3tools/shared/themePalettes";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import {
   decodePreferences,
@@ -7,6 +9,8 @@ import {
   encodePreferences,
   resolveAppearance,
 } from "./preferences.logic.ts";
+
+const T3_CHAT_DARK = getThemeColorsForAppearance(T3_CHAT_THEME, "dark")!;
 
 describe("decodePreferences", () => {
   it("defaults a missing or unreadable file", () => {
@@ -48,19 +52,24 @@ describe("decodePreferences", () => {
       language: "de",
       theme: "light",
       lightThemeId: "grove",
-      darkThemeId: "material-you",
+      darkThemeId: "custom:mine",
+      customThemes: [
+        { id: "mine", label: "Mine", appearance: "dark", colors: T3_CHAT_DARK, managed: true },
+      ],
       toolCallVisibility: "hideSuccessful",
       fontId: "dm-sans",
       monoFontId: "meslo",
       baseFontSize: 18,
       codeFontSize: 14,
       codeWordBreak: true,
+      diffIgnoreWhitespace: true,
+      diffFilesCollapsed: true,
+      diffColorScheme: "blue-orange",
       terminalFontSize: 12.5,
       followUpBehavior: "queue",
       reviewDefaultSection: "latest-turn",
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
-      sidebarThreadGroupTint: true,
       threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },
       threadSearchHistory: ["flaky deploy", "sidebar"],
       pullRequestListFilters: {
@@ -68,6 +77,7 @@ describe("decodePreferences", () => {
         controls: { "": { state: "all", involvement: "authored", filters: {}, sort: "oldest" } },
       },
       pullRequestMergeMethod: "rebase",
+      pullRequestNewestFirst: false,
       pullRequestSavedViews: [
         {
           id: "view-1",
@@ -103,9 +113,16 @@ describe("decodePreferences", () => {
       ],
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
+      foldBackgroundUpdates: true,
       labsWarningAccepted: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
+      lastModelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "fable",
+        options: [{ id: "effort", value: "max" }],
+      },
+      modelOptionMemory: { claudeAgent: { fable: [{ id: "effort", value: "max" }] } },
       navigationTabOrder: ["threads", "issues", "pullRequests", "usage"],
       hiddenNavigationTabs: ["usage"],
       threadSwipes: { full: "pin", secondary: "copy-thread" },
@@ -134,6 +151,7 @@ describe("decodePreferences", () => {
         },
       ],
       dismissedStoreUpdate: "2.7.0",
+      openedWrapped2026: true,
       reviewPrompt: {
         startedAt: 1_750_000_000_000,
         finishedRunIds: ["run-1"],
@@ -145,10 +163,18 @@ describe("decodePreferences", () => {
       rawAudioEnabled: true,
       liveActivitiesEnabled: false,
       notificationsOnlyWhenNeeded: true,
+      inAppNotificationsEnabled: false,
+      timestampFormat: "24-hour",
+      projectSortOrder: "created_at",
+      confirmThreadUnpin: true,
+      confirmThreadArchive: true,
+      confirmThreadDelete: false,
+      confirmTerminalClose: false,
       streamingHapticsEnabled: true,
       resizeImageAttachments: false,
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
+      usageLimitsShowOtherModels: true,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

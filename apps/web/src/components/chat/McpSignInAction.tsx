@@ -2,9 +2,9 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { McpStartupFailure } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
-import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+import { agentMcpServerOffPatch } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
-import { getMessages, T, useGT } from "gt-react";
+import { getMessages, T, useGT, useMessages } from "gt-react";
 import { type KeyboardEvent } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
@@ -14,6 +14,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { InlineButton } from "../ui/button";
 import { useMcpSignInDialog } from "./McpSignInDialog";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 
@@ -48,7 +49,7 @@ export function McpSignInAction({
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
   const ownServer = settings != null && !isT3McpServer(settings, server) && !server.includes(".");
   const turnedOff = settings != null && isAgentMcpServerOff(settings, server);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const m = useMessages();
   if (!allowed) return null;
 
   return (
@@ -73,15 +74,10 @@ export function McpSignInAction({
               aria-label={gt`Turn off ${{ server }} for agents in T3 Code`}
               onClick={(event) => {
                 event.stopPropagation();
-                void writeAgentMcpServerOff(
+                void saveEnvironmentSettings(
                   environmentId,
-                  settings.disabledAgentMcpServers,
-                  { server, off: true },
-                  (disabledAgentMcpServers) =>
-                    updateSettings({
-                      environmentId,
-                      input: { patch: { disabledAgentMcpServers } },
-                    }),
+                  (latest) => agentMcpServerOffPatch(latest, { server, off: true }),
+                  m,
                 );
               }}
               onKeyDown={stopRowToggle}
@@ -93,10 +89,13 @@ export function McpSignInAction({
               aria-label={gt`Don't ask to sign in to ${{ server }} again`}
               onClick={(event) => {
                 event.stopPropagation();
-                void updateSettings({
+                void saveEnvironmentSettings(
                   environmentId,
-                  input: { patch: { dismissedMcpSignIns: [...dismissedServers, server] } },
-                });
+                  (latest) => ({
+                    dismissedMcpSignIns: [...latest.dismissedMcpSignIns, server],
+                  }),
+                  m,
+                );
               }}
               onKeyDown={stopRowToggle}
             >

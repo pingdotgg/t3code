@@ -1,184 +1,191 @@
-import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import {
+  backgroundCompactionDescription,
+  deleteOldToolCallsConfirmation,
+  managedCapabilityDenial,
+} from "@t3tools/client-runtime/contract-labels";
 import { msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
+import type { ComponentProps } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import {
   preferencesAtom,
   preferencesLoadedAtom,
   savePreferences,
 } from "../../state/preferences.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { confirm } from "../../ui/uikit.ts";
+import { Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
+import { SettingsFilterBar } from "./EnvironmentPicker.tsx";
+import { SettingSwitch } from "./SettingSwitch.tsx";
+import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { type ScopedSettings, useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
 
-interface LabsEnvironment {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly config: EnvironmentServerConfig;
-}
-
-type MachineBetaSetting =
-  | "fastWorktreeCheckout"
-  | "deleteOldToolCalls"
-  | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled";
-
-const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
-  void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-    environmentId,
-    input: { patch },
-  });
-
-function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const environments: LabsEnvironment[] = [];
-  for (const [environmentId, presentation] of presentations) {
-    if (presentation.connection.phase !== "connected" || presentation.serverConfig === null) {
-      continue;
-    }
-    environments.push({
-      environmentId,
-      label: presentation.entry.target.label,
-      config: presentation.serverConfig,
-    });
-  }
-  return environments;
-}
-
-/** apps/mobile's Labs page: per-machine betas, each machine's own setting deciding. */
+/** apps/mobile's Labs page: one switch per beta for the environments in the filter. */
 export function LabsScreen() {
   const m = useMessages();
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
-  const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
-  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
-  const environments = useConnectedEnvironments();
-  const threadGroups = environments.filter(
-    (entry) => entry.config.environment.capabilities.threadGroups,
-  );
-  const fastCheckout = environments.filter(
-    (entry) => entry.config.environment.capabilities.fastWorktreeCheckout === true,
-  );
-  const oldToolCalls = environments.filter(
-    (entry) => entry.config.environment.capabilities.deleteOldToolCalls === true,
-  );
+  const page = useScopedSettingsTargets();
   return (
-    <SettingsPage>
-      {preferencesLoaded && !noticeDismissed ? <LabsNotice key="labs-notice" /> : null}
-      <GroupedSection
-        key="sidebar"
-        title={m(msg("Sidebar"))}
-        footer={m(
-          msg(
-            "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-          ),
-        )}
-      >
-        <ToggleRow
-          title={m(msg("Boring sidebar (group by project)"))}
-          value={boringSidebarEnabled}
-          onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
+    <View layout={{ flex: 1 }}>
+      <SettingsFilterBar title={m(msg("Labs"))} />
+      <SettingsPage>
+        {preferencesLoaded && !noticeDismissed ? <LabsNotice key="labs-notice" /> : null}
+        <BetaSection
+          key="groups"
+          page={page}
+          icon="square.grid.2x2"
+          title={m(msg("Thread groups"))}
+          capability="threadGroups"
+          setting="threadGroupsEnabled"
+          footer={m(msg("Group related threads together by long-pressing any thread."))}
         />
-        <ToggleRow
-          title={m(msg("Group color background"))}
-          value={groupTint}
-          onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
+        <GuestLinksSection key="guest-links" page={page} />
+        <BetaSection
+          key="workflows"
+          page={page}
+          icon="flowchart"
+          title={m(msg("Workflows"))}
+          setting="workflowsEnabled"
+          footer={m(msg("Runs multi-step workflows from server files. While off, runs wait."))}
+        />
+        <BetaSection
+          key="old-tool-calls"
+          page={page}
+          icon="trash"
+          title={m(msg("Delete old tool calls"))}
+          capability="deleteOldToolCalls"
+          setting="deleteOldToolCalls"
+          footer={m(msg("Permanently delete outdated tool calls from old threads."))}
+          confirmOn={(environments, turnOn) =>
+            void confirm({
+              ...deleteOldToolCallsConfirmation(environments, m),
+              destructive: true,
+            }).then((confirmed) => {
+              if (confirmed) turnOn();
+            })
+          }
+        />
+        <BetaSection
+          key="compaction"
+          page={page}
+          icon="arrow.down.right.and.arrow.up.left"
+          title={m(msg("Background compaction"))}
+          setting="backgroundCompactionEnabled"
+          footer={m(backgroundCompactionDescription)}
+        />
+        {page.targets.length > 0 || page.scopeConfigPending ? null : (
+          <Note key="empty">
+            {page.availableTargets.length === 0
+              ? m(msg("Connect an environment to try its betas."))
+              : page.projectSelected
+                ? m(msg("Select a project with a checkout on a connected environment."))
+                : m(msg("Use the filter above to select a connected environment."))}
+          </Note>
+        )}
+        <ReallyEarlySection key="really-early" />
+      </SettingsPage>
+    </View>
+  );
+}
+
+type SettingSwitchProps = ComponentProps<typeof SettingSwitch>;
+
+/** A beta's switch, on the environments in the filter that offer it. */
+function BetaSection(props: {
+  readonly page: ScopedSettings;
+  readonly icon: string;
+  readonly title: string;
+  readonly footer: string;
+  readonly capability?: "deleteOldToolCalls" | "threadGroups";
+  readonly setting:
+    | "backgroundCompactionEnabled"
+    | "deleteOldToolCalls"
+    | "guestSharingEnabled"
+    | "threadGroupsEnabled"
+    | "workflowsEnabled";
+  readonly denied?: NonNullable<SettingSwitchProps["denied"]>;
+  readonly confirmOn?: NonNullable<SettingSwitchProps["confirmOn"]>;
+}) {
+  const { capability, footer, page, ...row } = props;
+  const targets =
+    capability === undefined
+      ? page.targets
+      : page.targets.filter(
+          ({ environment }) =>
+            environment.serverConfig.environment.capabilities[capability] === true,
+        );
+  if (targets.length === 0) return null;
+  return (
+    <GroupedSection footer={footer}>
+      <SettingSwitch {...row} page={page} targets={targets} />
+    </GroupedSection>
+  );
+}
+
+function GuestLinksSection({ page }: { readonly page: ScopedSettings }) {
+  const m = useMessages();
+  const account = useAtomValue(cloudAccountAtom);
+  const accountLoaded = useAtomValue(cloudAccountLoadedAtom);
+  const signedOut = accountLoaded && account === null;
+  const inUse = page.targets.some(({ settings }) => settings.guestSharingEnabled);
+  // Turning guest links off works without T3 Connect.
+  if (signedOut && !inUse) {
+    return page.targets.length === 0 ? null : (
+      <GroupedSection
+        footer={m(msg("Let guests watch and suggest messages. Sign in to T3 Connect to enable."))}
+      >
+        <ValueRow
+          icon="person.2"
+          label={m(msg("Guest links"))}
+          value={m(msg("Sign in"))}
+          chevron="right"
+          onPress={() => openAccount()}
         />
       </GroupedSection>
-      {threadGroups.length === 0 ? null : (
-        <GroupedSection
-          key="groups"
-          title={m(msg`Beta: ${{ feature: m(msg("Thread groups")) }}`)}
-          footer={m(
-            Platform.OS === "ios"
-              ? msg(
-                  "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
-                )
-              : msg(
-                  "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
-                ),
-          )}
-        >
-          {threadGroups.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="threadGroupsEnabled"
-            />
-          ))}
-        </GroupedSection>
+    );
+  }
+  return (
+    <BetaSection
+      page={page}
+      icon="person.2"
+      title={m(msg("Guest links"))}
+      setting="guestSharingEnabled"
+      footer={m(
+        msg("Let guests watch and suggest messages. Turning it off stops every guest link."),
       )}
-      {fastCheckout.length === 0 ? null : (
-        <GroupedSection
-          key="checkout"
-          title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
-          footer={m(
-            msg(
-              "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
-            ),
-          )}
-        >
-          {fastCheckout.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="fastWorktreeCheckout"
-            />
-          ))}
-        </GroupedSection>
-      )}
-      {oldToolCalls.length === 0 ? null : (
-        <GroupedSection
-          key="old-tool-calls"
-          title={m(msg`Beta: ${{ feature: m(msg("Delete old tool calls")) }}`)}
-          footer={m(
-            msg(
-              "Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.",
-            ),
-          )}
-        >
-          {oldToolCalls.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="deleteOldToolCalls"
-            />
-          ))}
-        </GroupedSection>
-      )}
-      {environments.length === 0 ? null : (
-        <GroupedSection
-          key="compaction"
-          title={m(msg`Beta: ${{ feature: m(msg("Background compaction")) }}`)}
-          footer={m(backgroundCompactionDescription)}
-        >
-          {environments.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="backgroundCompactionEnabled"
-            />
-          ))}
-        </GroupedSection>
-      )}
-      {environments.length === 0 ? (
-        <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
-      ) : null}
-    </SettingsPage>
+      // Guests arrive through T3 Connect, so a policy that turns Connect off turns this off too.
+      denied={({ environment }) =>
+        managedCapabilityDenial(environment.serverConfig.managedPolicy, "connect", m) ??
+        (signedOut ? m(msg("Sign in to T3 Connect")) : undefined)
+      }
+    />
+  );
+}
+
+function ReallyEarlySection() {
+  const m = useMessages();
+  const foldBackgroundUpdates = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.foldBackgroundUpdates,
+  );
+  return (
+    <GroupedSection
+      title={m(msg("REALLY EARLY BE WARNED"))}
+      footer={m(msg("Collapse short subagent and PR updates once a newer reply arrives."))}
+    >
+      <ToggleRow
+        title={m(msg("Fold background updates"))}
+        value={foldBackgroundUpdates}
+        onChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
+      />
+    </GroupedSection>
   );
 }
 
@@ -215,6 +222,7 @@ function LabsNotice() {
       </View>
       <Pressable
         onPress={() => void savePreferences({ labsWarningAccepted: true })}
+        accessibilityTitle={m(msg("Dismiss"))}
         layout={{
           width: 40,
           height: 40,
@@ -226,29 +234,5 @@ function LabsNotice() {
         <Icon name="xmark" size={14} color={theme.warningForeground} />
       </Pressable>
     </View>
-  );
-}
-
-function MachineBetaRow(props: {
-  readonly environment: LabsEnvironment;
-  readonly setting: MachineBetaSetting;
-}) {
-  const { environment, setting } = props;
-  const m = useMessages();
-  const writable = useEnvironmentScope(environment.environmentId, AuthSettingsWriteScope);
-  const policy = environment.config.managedPolicy;
-  const managed = isManagedSettingPath(policy, setting);
-  return (
-    <ToggleRow
-      title={environment.label}
-      {...(managed
-        ? {
-            description: m(msg`Managed by ${{ organization: policy?.organization }}.`),
-          }
-        : {})}
-      value={environment.config.settings[setting] === true}
-      disabled={managed || !writable}
-      onChange={(value) => updateSettings(environment.environmentId, { [setting]: value })}
-    />
   );
 }

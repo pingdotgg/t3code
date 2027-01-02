@@ -46,8 +46,8 @@ export function findProjectOnChangeRequestHost<Project extends ChangeRequestProj
 
 /**
  * Where every client opens a change request link in the app, or null for the browser. A link
- * opened into a pull request view may borrow any project on its host, so a mirror's or a
- * sibling repository's link still opens in the app.
+ * opened into a pull request view may borrow any project on its host, or its own project when the
+ * host needs no checkout, so a mirror's or a sibling repository's link still opens in the app.
  */
 export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProject>({
   url,
@@ -92,7 +92,12 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
       ? (findProjectOnChangeRequestHost(candidates, link) ??
         // A folder of several repositories has no remote of its own; the server reads its
         // pull requests through its tracked folders.
-        candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity))
+        candidates.find(
+          (candidate) =>
+            candidate.id === projectId &&
+            (!candidate.repositoryIdentity ||
+              sourceControlClients.findByPublicHost(link.host)?.readsPublicHostWithoutCheckout),
+        ))
       : undefined);
   if (project === undefined || !configLoaded(project.environmentId)) return null;
   return {
@@ -172,7 +177,7 @@ export function projectChangeRequestUrl(
   // `org/project/_git/web`), so the project's own repository uses its full key. A host
   // mounted under a path prefix names it with that prefix, which only its webUrl carries.
   const ownRepository =
-    sourceControlClients.repositorySelector(identity) === repository ||
+    sourceControlClients.repositorySelector(identity)?.toLowerCase() === repository.toLowerCase() ||
     webUrlRepositoryPath(identity.webUrl) === trimmedRepositoryPath(repository);
   return sourceControlClients.get(identity.provider).changeRequestUrl({
     host,
@@ -191,13 +196,18 @@ export function pullRequestReferenceHostTarget(
   reference: Pick<PullRequestRef, "host" | "repository" | "number">,
   identity: RepositoryIdentity | null | undefined,
 ): { readonly provider: SourceControlProviderKind | undefined; readonly url: string | null } {
-  // Only another forge's own public host is foreign: a self-hosted project host has no public
-  // definition, and stays the project's.
+  // Only a forge's public host can be foreign: a self-hosted host has no public definition, and
+  // stays the project's.
   const definition =
     reference.host === undefined
       ? undefined
       : sourceControlClients.findByPublicHost(reference.host);
-  if (reference.host === undefined || !definition || definition.kind === identity?.provider) {
+  if (
+    reference.host === undefined ||
+    !definition ||
+    (definition.kind === identity?.provider &&
+      sourceControlClients.changeRequestHost(identity, definition.kind) === definition.publicHost)
+  ) {
     return {
       provider: identity?.provider,
       url: projectChangeRequestUrl(identity, reference.repository, reference.number),

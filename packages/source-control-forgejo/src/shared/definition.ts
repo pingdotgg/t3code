@@ -15,9 +15,45 @@ import {
   projectChangeRequestHost,
   remoteWebOrigin,
 } from "@t3tools/source-control-core/shared/definition";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { icon } from "./icon.ts";
 
-const CHECKOUT_COMMAND = /^(?:(?:fj|gt)\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
+const CHECKOUT_COMMAND = /^(?:(fj|gt)\s+pr|(tea)\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
+
+// The options of each program that only affect the local checkout. tea's `--branch` takes no value.
+const CHECKOUT_OPTIONS = {
+  fj: {
+    skip: /^(?:-S|--ssh(?:=.+)?|--(?:branch-name|identity-file)=.+)$/,
+    skipWithValue: /^(?:--branch-name|-I|--identity-file)$/,
+  },
+  gt: {
+    skip: /^(?:-f|--force|--detach|--update|--branch=.+)$/,
+    skipWithValue: /^(?:-b|--branch)$/,
+  },
+  tea: { skip: /^(?:-b|--branch(?:=.+)?)$/, skipWithValue: null },
+};
+
+function checkoutCommandArgument(input: string) {
+  const command = CHECKOUT_COMMAND.exec(input);
+  if (!command) return null;
+  const program = (command[1] ?? command[2])?.toLowerCase() as keyof typeof CHECKOUT_OPTIONS;
+  const options = CHECKOUT_OPTIONS[program];
+  const args = tokenizeCliArgs(command[3]).values();
+  let reference: string | null = null;
+  for (const arg of args) {
+    if (options.skip.test(arg)) continue;
+    if (options.skipWithValue?.test(arg)) {
+      const value = args.next().value;
+      if (!value || value.startsWith("-")) return null;
+      continue;
+    }
+    // Never drop a repository override and resolve its number against the current project.
+    if (arg.startsWith("-") || reference !== null) return null;
+    reference = arg;
+  }
+  return reference;
+}
+
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/\s]+\/(?:[^/\s]+\/)+[^/\s]+\/pulls\/(\d+)(?:[/?#].*)?$/i;
 
@@ -28,9 +64,14 @@ const COMMIT_PATH =
   /^\/([^/]+(?:\/[^/]+)*\/(?!-\/)[^/]+)\/(?:commit|pulls\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+(?:\/[^/]+)+)\/issues\/(\d+)(?:\/|$)/u;
 const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u;
-// Codeberg has no mount path, so a repository is exactly two segments here.
-const CODEBERG_PAGE_PATH =
-  /^\/(?!(?:org|user|-)\/)([^/]+\/[^/]+)\/(?:src|raw|blame|commits?|issues|pulls|compare|releases|tags|branches|labels|milestones|activity|actions|wiki)(?:\/|$)/u;
+// These public servers have no mount path, so a repository is exactly two segments here.
+const ROOT_MOUNTED_HOSTS = new Set(["codeberg.org", "gitea.com"]);
+// An owner's own boards are at `/owner/-/projects`, which names no repository.
+const ROOT_MOUNTED_PAGE_PATH =
+  /^\/(?!(?:org|user|-)\/)([^/]+\/(?!-\/)[^/]+)\/(?:src|raw|media|blame|find|archive|rss|atom|search|commits?|graph|issues|pulls|compare|releases|tags|branches|labels|milestones?|activity|actions|projects|packages|forks|stars|watchers|settings|wiki)(?:\/|$)/u;
+// The repository's own page, which a README heading's link opens with a fragment.
+const REPOSITORY_HOME_PATH =
+  /^\/(?!(?:explore|notifications|org|repo|user|-)\/)([^/]+\/[^/]+)\/?$/u;
 
 const KIND = SourceControlProviderKind.make("forgejo");
 
@@ -89,6 +130,7 @@ export const definition = defineSourceControl({
   repositoryPathHint: "owner/repo",
   // Codeberg is the public Forgejo; any other server is self-hosted.
   publicHost: "codeberg.org",
+  readsPublicHostWithoutCheckout: true,
   publishDescription: "Your signed-in server",
   publishHost: (signedInHost) => signedInHost ?? "your server",
   newRepositoryOwner: (account) => (account ? { owner: account } : null),
@@ -114,8 +156,12 @@ export const definition = defineSourceControl({
   repositoryUrlFromPage: (url, known) => {
     // A mount path may itself contain `src/branch/`, so a `.git` path is always the clone URL.
     if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
-    const route = url.hostname === "codeberg.org" ? CODEBERG_PAGE_PATH : REPOSITORY_PAGE_PATH;
-    const repositoryUrl = repositoryUrlFromPagePath(url, route);
+    const route = ROOT_MOUNTED_HOSTS.has(url.hostname)
+      ? ROOT_MOUNTED_PAGE_PATH
+      : REPOSITORY_PAGE_PATH;
+    const repositoryUrl =
+      repositoryUrlFromPagePath(url, route) ??
+      (known ? repositoryUrlFromPagePath(url, REPOSITORY_HOME_PATH) : null);
     // Elsewhere the same path is a GitLab project nested under groups named `src` and `branch`.
     return repositoryUrl === null || known ? repositoryUrl : url.href;
   },
@@ -141,7 +187,7 @@ export const definition = defineSourceControl({
   githubEmoji: true,
   // Forgejo refuses a change request review without a summary, even with inline comments.
   reviewSummaryRequired: (verdict) => verdict === "request-changes",
-  checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
+  checkoutCommandArgument,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
   checkoutChangeRequestHost: () => null,
   changeRequestHeadRef,

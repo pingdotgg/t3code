@@ -31,7 +31,7 @@ const MEDIA_WIDTH = 320;
 const MEDIA_RADIUS = 20;
 const COLLAGE_HEIGHT = 192;
 const HAIRLINE = 1 / 3;
-export const FILE_CARD_WIDTH = 280;
+const FILE_CARD_WIDTH = 280;
 const SHARE_FILE_MAX_BYTES = 50 * 1024 * 1024;
 
 export function isImageAttachment(attachment: ChatAttachment): boolean {
@@ -155,6 +155,7 @@ function AttachmentVideo(props: {
   readonly environmentId: EnvironmentId;
   readonly attachment: ChatAttachment;
   readonly width: number;
+  readonly lone: boolean;
 }) {
   const state = useAssetUrlState(props.environmentId, attachmentResource(props.attachment));
   return (
@@ -164,6 +165,7 @@ function AttachmentVideo(props: {
         inline
         media={{ name: props.attachment.name, mimeType: props.attachment.mimeType }}
         cornerRadius={MEDIA_RADIUS}
+        {...(props.lone ? { loneMaxWidth: props.width } : {})}
       />
     </View>
   );
@@ -270,6 +272,7 @@ export function UserMessageMedia(props: {
             environmentId={props.threadRef.environmentId}
             attachment={attachment}
             width={width}
+            lone={attachments.length === 1}
           />
         ),
       )}
