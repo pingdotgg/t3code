@@ -112,6 +112,7 @@ import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
 import { withParentLink } from "../thread/parentLink.ts";
 import { MarkdownMentionScope } from "../../lib/markdown/mentionScope.ts";
 import { recallableComposerPrompt } from "../../lib/recallablePrompt.ts";
+import { isShortcutBlockedByOpenLayer } from "../composer/promptEditor/typeToFocus.ts";
 
 // apps/web's SideThreadPane for a side chat: a header that names, adds and deletes it, then the
 // thread's own timeline and composer.
@@ -1410,7 +1411,9 @@ const SideChatPaneBase = Html.component({
                 turnRunning: isRunning,
                 draftThreadRoute: false,
               }),
-            }) === "chat.find" && findEnabled(h.queries.config)
+            }) === "chat.find" &&
+              findEnabled(h.queries.config) &&
+              !isShortcutBlockedByOpenLayer("chat.find")
               ? SideChatPaneMessage.PressedFindShortcut()
               : undefined;
           },

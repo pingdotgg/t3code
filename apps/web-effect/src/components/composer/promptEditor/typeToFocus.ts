@@ -86,6 +86,7 @@ export const escapeTakenBeforeDictation = (
 };
 
 const LAYER_BLOCKED_COMMANDS: ReadonlySet<string> = new Set([
+  "chat.find",
   "rightPanel.close",
   "rightPanel.toggle",
   "rightPanel.toggleMaximized",
