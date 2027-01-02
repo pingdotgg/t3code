@@ -161,6 +161,7 @@ import {
   delegatedTaskResultRun,
   delegatedTaskRuns,
   isQuietFollowup,
+  originalTaskWork,
   parentJoinedFollowup,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
@@ -873,7 +874,7 @@ function delegatedTaskWork(
   limitedRunIds: ReadonlySet<RunId>,
 ) {
   const childRun = delegatedTaskRun(child, task);
-  const progress = delegatedTaskProgress(child, {
+  const progress = delegatedTaskProgress(task.result === null ? originalTaskWork(child) : child, {
     unsettled: task.result === null && task.cancelledRunId === undefined,
     limitedRunIds,
   });
@@ -2696,7 +2697,10 @@ const make = Effect.gen(function* () {
       task.result === null &&
       taskWorkState === "result_available" &&
       (yield* threadManagement
-        .delegatedTaskResultPending(task.childThreadId, childRun?.delegatedTaskId)
+        .delegatedTaskResultPending(
+          task.childThreadId,
+          childRun?.delegatedTaskId ?? originalTaskId(childControls.thread),
+        )
         .pipe(Effect.mapError(threadManagementFailure)));
     const recoveredQuestion =
       taskResultRun !== undefined &&

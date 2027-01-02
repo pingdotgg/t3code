@@ -843,10 +843,14 @@ describe("limitRecoveryCommand arming", () => {
               commandId: CommandId.make("cancel-parent-auto-resume"),
               limitRecovery: { runId, resetAt, autoResume: false },
             });
-            // A timeout rereads the projection. The metadata change must wake this wait first.
+            // The queued job still owes the parent its answer, so the wait ends with its cancel.
+            yield* TestClock.adjust(0);
+            assert.isUndefined(waiter.pollUnsafe());
+            cancelled = yield* cancelTask;
+            // A timeout rereads the projection. The cancel must wake this wait first.
             assert.deepInclude(yield* Fiber.join(waiter), { status: "failed", timedOut: false });
           }
-          if (cancel === "after its limit" || longLimit) cancelled = yield* cancelTask;
+          if (longLimit) cancelled = yield* cancelTask;
           if (longLimit) {
             // Only a provider turn that actually used the limited model can reopen it.
             yield* TestClock.adjust(1);

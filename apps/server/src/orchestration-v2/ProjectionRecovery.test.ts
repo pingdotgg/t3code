@@ -2266,6 +2266,69 @@ it.effect.each(["completed", "stopped and retried"] as const)(
     ),
 );
 
+// regression: #71819 the queued message's own task ended as cancelled, which woke the parent
+it.effect("a queued message steered into the first job does not wake the parent as cancelled", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const parentThreadId = ThreadId.make("a-parent");
+    yield* startThread(parentThreadId);
+    const childThreadId = yield* delegate(parentThreadId);
+    const messageId = MessageId.make("second-job");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("second-job"),
+      threadId: childThreadId,
+      messageId,
+      senderThreadId: parentThreadId,
+      text: "also list open ports",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const child = yield* orchestrator.getThreadProjection(childThreadId);
+    const queued = child.runs.find((run) => run.userMessageId === messageId)!;
+    const first = child.runs.find((run) => run.id !== queued.id)!;
+    const message = child.messages.find((row) => row.id === messageId)!;
+    const now = yield* DateTime.now;
+    const common = { threadId: childThreadId, occurredAt: now };
+    yield* eventSink.write({
+      events: [
+        {
+          ...common,
+          id: EventId.make("steered-run"),
+          type: "run.updated",
+          runId: queued.id,
+          payload: { ...queued, status: "cancelled", completedAt: now },
+        },
+        {
+          ...common,
+          id: EventId.make("steered-message"),
+          type: "message.updated",
+          runId: first.id,
+          payload: { ...message, runId: first.id },
+        },
+      ],
+    });
+    yield* orchestrator.recoverDelegatedTasks;
+
+    const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+    const steered = subagents.find((task) => task.id === queued.delegatedTaskId);
+    assert.equal(steered?.status, "cancelled");
+    assert.equal(steered?.completionDelivery?.state, "disposed");
+    assert.isNull(subagents.find((task) => task.id !== queued.delegatedTaskId)?.result);
+  }).pipe(
+    Effect.provide(
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "queued-steered-into-first-job" },
+        ProviderAdapterRegistry.layerFromAdapters([adapter]),
+        { runEffectWorker: false },
+      ),
+    ),
+  ),
+);
+
 it.effect("a parent resumes its cut turn before it gets a delegated result after a restart", () => {
   const activated = Deferred.makeUnsafe<void>();
   return Effect.gen(function* () {

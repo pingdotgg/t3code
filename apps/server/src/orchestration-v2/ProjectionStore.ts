@@ -8392,6 +8392,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                            AND NOT (status = 'queued' AND CASE WHEN json_valid(payload_json)
                              THEN json_extract(payload_json, '$.queueHeld') IS 1
                              ELSE 0 END)
+                           -- A follow-up queued behind the original task is not its work.
+                           AND CASE WHEN json_valid(payload_json)
+                             THEN json_extract(payload_json, '$.delegatedTaskId') IS NULL
+                             ELSE 1 END
                          ORDER BY ordinal DESC LIMIT 1
                     ) IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
                   ))

@@ -550,6 +550,31 @@ export function delegatedTaskRuns(
 }
 
 /**
+ * The thread's work without its follow-up tasks' runs and what those started: what the original
+ * task waits on and reports while follow-ups queued behind it have tasks of their own.
+ */
+export function originalTaskWork<
+  T extends Parameters<typeof delegatedTaskRuns>[0] & Parameters<typeof delegatedTaskAwaitsWork>[1],
+>(child: T) {
+  const followupRunIds = new Set<string | null>(
+    [...new Set(child.runs.flatMap((run) => run.delegatedTaskId ?? []))].flatMap((taskId) =>
+      delegatedTaskRuns(child, taskId).map((run) => run.id),
+    ),
+  );
+  return {
+    ...child,
+    runs: child.runs.filter((run) => !followupRunIds.has(run.id)),
+    subagents: child.subagents.filter((task) => !followupRunIds.has(task.runId)),
+    providerThreads: child.providerThreads.map((thread) => ({
+      ...thread,
+      pendingBackgroundTasks: (thread.pendingBackgroundTasks ?? []).filter(
+        (task) => task.runId === undefined || !followupRunIds.has(task.runId),
+      ),
+    })),
+  };
+}
+
+/**
  * A follow-up task's runs still owe a subagent they started its result, or still await
  * background work they started, as the original task waits on both.
  */
