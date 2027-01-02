@@ -5029,7 +5029,7 @@ it.effect("closes approvals and their cards stored after the session closed", ()
   }),
 );
 
-it.effect("Force stop ends a late command, but not one an external server still runs", () =>
+it.effect("Force stop ends a late command, but not one a shared server still runs", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
     yield* Effect.gen(function* () {
@@ -5075,7 +5075,14 @@ it.effect("Force stop ends a late command, but not one an external server still 
       const { providerThreads } = yield* store.getThreadRecords(threadId, ["providerThreads"]);
       assert.lengthOf(providerThreads[0]!.pendingBackgroundTasks!, 2);
     }).pipe(
-      Effect.provide(layerTest({ state, backgroundTasksEndWithProcess: false })),
+      Effect.provide(
+        layerTest({
+          state,
+          backgroundTasksEndWithProcess: false,
+          // Another session still borrows the retired server, so it never exits.
+          runtime: { processExit: Effect.never },
+        }),
+      ),
       Effect.scoped,
     );
   }),

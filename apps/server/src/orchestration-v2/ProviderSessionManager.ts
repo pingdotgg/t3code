@@ -1621,8 +1621,8 @@ export const layerWithOptions = (
       });
 
       // Read the session's provider threads as soon as it leaves the live map, before a
-      // replacement reports its own tasks. Keep OpenCode's background work unless Force stop
-      // ends its process: its background subagents share a server and can outlive the session.
+      // replacement reports its own tasks. Keep OpenCode's background work: its background
+      // subagents share a server and can outlive the session, even one Force stop retired.
       const readReleasedProviderThreads = Effect.fn(
         "ProviderSessionManager.readReleasedProviderThreads",
       )(
@@ -1632,12 +1632,10 @@ export const layerWithOptions = (
           readonly retireProcess?: boolean;
           readonly detachedThreadId?: ThreadId;
         }) {
-          const processEndsBackgroundWork =
-            input.entry.runtime.backgroundTasksEndWithProcess === true ||
-            (input.retireProcess === true && input.entry.runtime.processExit !== undefined);
+          const endsBackgroundWork = input.entry.runtime.backgroundTasksEndWithProcess === true;
           if (
             input.reason === "server_shutdown" ||
-            (!processEndsBackgroundWork && input.retireProcess !== true)
+            (!endsBackgroundWork && input.retireProcess !== true)
           ) {
             return [];
           }
@@ -1666,11 +1664,11 @@ export const layerWithOptions = (
                 providerSessionId,
                 providerThreadId: providerThread.id,
                 driver: providerThread.driver,
-                // Without an owned process, background tasks can outlive Force stop, so only the
-                // stopped runs' own tool calls are known to have ended.
-                interruptedRunsOnly: !processEndsBackgroundWork,
+                // Background tasks can outlive Force stop here, so only the stopped runs' own
+                // tool calls are known to have ended.
+                interruptedRunsOnly: !endsBackgroundWork,
                 taskIds: new Set(
-                  processEndsBackgroundWork
+                  endsBackgroundWork
                     ? (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId)
                     : [],
                 ),
@@ -1786,7 +1784,7 @@ export const layerWithOptions = (
             ["providerThreads"],
             { providerThreadIds: [providerThreadId] },
           );
-          // Force stop keeps tasks the external server still runs in the roster.
+          // Force stop keeps tasks the provider still runs in the roster.
           const runningNativeIds = new Set(
             providerThreads.flatMap((thread) =>
               (thread.pendingBackgroundTasks ?? []).flatMap((task) => [
