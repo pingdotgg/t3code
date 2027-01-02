@@ -198,7 +198,6 @@ import {
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
   CanRememberProjectApproval,
-  canForkLiveConversation,
   CommandPolicyV2,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
@@ -12104,42 +12103,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
+    // The start checks the rest against the parent's state right before it copies.
     const startedParentRuns =
-      !sideChatWithoutSource || sourceProjection === null
-        ? []
-        : sourceProjection.runs.filter(
+      sideChatWithoutSource &&
+      sourceProjection !== null &&
+      forkCapabilities.threads.canForkRunningTurn === true &&
+      modelSelectionsEqual(sourceProjection.thread.modelSelection, modelSelection)
+        ? sourceProjection.runs.filter(
             (run) => run.status !== "queued" && !cancelledBeforeStart(run),
-          );
+          )
+        : [];
     const liveRun = startedParentRuns.some(
       (run) => run.freshContext === true || run.status === "rolled_back",
     )
       ? undefined
       : startedParentRuns.at(-1);
-    const liveProviderThread =
-      sourceProjection === null || !liveRun?.providerThreadId
-        ? undefined
-        : (yield* projectionStore
-            .getThreadRecords(sourceProjection.thread.id, ["providerThreads"], {
-              providerThreadIds: [liveRun.providerThreadId],
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestratorProjectionError({ threadId: sourceProjection.thread.id, cause }),
-              ),
-            )).providerThreads[0];
     const liveForkSource =
-      sourceProjection !== null &&
-      liveRun?.activeAttemptId &&
-      liveProviderThread !== undefined &&
-      canForkLiveConversation(
-        forkCapabilities,
-        sourceProjection.thread,
-        liveRun,
-        liveProviderThread,
-        modelSelection,
-      )
-        ? { providerThreadId: liveProviderThread.id, runAttemptId: liveRun.activeAttemptId }
+      liveRun?.activeAttemptId && liveRun.providerThreadId
+        ? { providerThreadId: liveRun.providerThreadId, runAttemptId: liveRun.activeAttemptId }
         : null;
 
     const ensuredProviderThread: OrchestrationV2ProviderThread =

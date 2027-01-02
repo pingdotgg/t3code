@@ -151,13 +151,18 @@ describe("Spec: Provider turn startup", () => {
       Thread.send(side, sideQuestion, modelSelection === undefined ? {} : { modelSelection }),
     ),
   ];
-  // The saved summary goes out either way, so losing the native fork loses only tool output.
+  // The saved summary goes out either way, so losing the native fork loses only tool output,
+  // which the side chat says once.
   const sideStarts = (side: ThreadId, forkedLive: boolean) => [
     Story.turnStarts(side, /SHARED_FINDING[\s\S]*What did the parent find\?$/),
-    Story.projection(side, ({ providerThreads }) => {
+    Story.projection(side, ({ providerThreads, turnItems }) => {
       const forkedFrom = providerThreads.at(-1)?.forkedFrom;
       assert.equal(forkedFrom != null, forkedLive);
       assert.isUndefined(forkedFrom?.runAttemptId);
+      assert.lengthOf(
+        turnItems.filter((item) => item.type === "system_notice"),
+        forkedLive ? 0 : 1,
+      );
     }),
   ];
   it.effect.each(["succeeds", "fails", "never answers"])(
@@ -207,43 +212,6 @@ describe("Spec: Provider turn startup", () => {
       );
     },
   );
-
-  it.effect("[#55369] keeps a side chat's session open when a slow fork is not used", () => {
-    const parent = Thread.ref("late-change-parent");
-    const side = Thread.ref("late-change-side");
-    let parentReads = 0;
-    return Story.make({
-      name: "side-chat-late-change",
-      providers: { claude: { driver: "claudeAgent" } },
-      wrapProjectionStore: (store) => ({
-        ...store,
-        getThreadRecords: (threadId, fields, filter) =>
-          store.getThreadRecords(threadId, fields, filter).pipe(
-            Effect.map((records) =>
-              // The copy was already checked, but the next start has not picked it up yet.
-              threadId !== parent || !filter?.latestStartedRunOnly || ++parentReads < 4
-                ? records
-                : { ...records, runs: [] },
-            ),
-          ),
-      }),
-    })(
-      ...parentWorks(parent),
-      ...askSide(parent, side),
-      Story.call(Provider.forkThread, { threadId: side }),
-      Story.advance("6 seconds"),
-      Story.succeed(Provider.forkThread),
-      Story.advance("1 second"),
-      ...sideStarts(side, false),
-      // Only the side chat is left working on the session.
-      Story.emit(Provider.turnCompleted(parent)),
-      Story.advance("5 minutes"),
-      Story.projection(side, ({ providerSessions }) => {
-        assert.notEqual(providerSessions.at(-1)?.status, "stopped");
-        assert.equal(parentReads, 4);
-      }),
-    );
-  });
 
   it.effect.each(["uses another model", "failed", "was cleared", "was rewound"])(
     "[#55369] starts a side chat from the summary when the parent %s",

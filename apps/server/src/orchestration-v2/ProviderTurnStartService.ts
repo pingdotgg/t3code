@@ -326,10 +326,6 @@ const makeNativeFork = Effect.fnUntraced(function* (
       if (Option.isSome(settled)) yield* Fiber.interrupt(fiber);
       return settled;
     }),
-    /** Lets go of a copy no start picked up, whose session hold would otherwise end mid-turn. */
-    drop: Effect.suspend(() =>
-      current === undefined ? Effect.void : Fiber.interrupt(current.fiber),
-    ),
     settled: Effect.suspend(() =>
       current === undefined ? Effect.void : Deferred.await(current.result).pipe(Effect.exit),
     ),
@@ -3303,6 +3299,42 @@ export const layer: Layer.Layer<
         session.hasPendingBackgroundWorkForThread?.(thread, { includeSubagents: true }) ??
         session.hasPendingBackgroundWork ??
         Effect.succeed(false);
+      const forkFallbackNotice = Effect.fnUntraced(function* (
+        notice: { readonly title: string; readonly message: string },
+        at: DateTime.Utc,
+      ) {
+        return {
+          id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+          type: "turn-item.updated" as const,
+          threadId: projection.thread.id,
+          runId: run.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: at,
+          payload: {
+            id: idAllocator.derive.runSignalTurnItem({ runId, signal: "native-fork-fallback" }),
+            threadId: projection.thread.id,
+            runId,
+            nodeId: rootNode.id,
+            providerThreadId: providerThread.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal:
+              Math.max(
+                0,
+                ...projection.turnItems
+                  .filter((item) => item.runId === runId)
+                  .map((item) => item.ordinal),
+              ) + 1,
+            status: "completed" as const,
+            startedAt: at,
+            completedAt: at,
+            updatedAt: at,
+            type: "system_notice" as const,
+            ...notice,
+          },
+        };
+      });
       let forkedLiveSource = false;
       /**
        * Copies the parent's running turn into a side chat opened during it, so the side chat sees its
@@ -3319,45 +3351,39 @@ export const layer: Layer.Layer<
         ) {
           return undefined;
         }
+        const forkError = (cause: unknown) =>
+          new ProviderAdapter.ProviderAdapterForkThreadError({
+            driver: session.driver,
+            providerThreadId: source.providerThreadId,
+            cause,
+          });
         // The parent may be restarted, cleared, rewound or continued before or during the copy.
-        const readSource = projectionStore
+        const readLiveSource = projectionStore
           .getThreadRecords(sourceThreadId, ["runs", "providerThreads"], {
             latestStartedRunOnly: true,
             providerThreadIds: [source.providerThreadId],
           })
           .pipe(
-            Effect.map(({ thread, runs: [liveRun], providerThreads: [sourceProviderThread] }) => ({
-              sourceProviderThread,
-              unchanged:
-                sourceProviderThread !== undefined &&
-                liveRun !== undefined &&
-                liveRun.activeAttemptId === source.runAttemptId &&
-                canForkLiveConversation(
-                  session.providerSession.capabilities,
-                  thread,
-                  liveRun,
-                  sourceProviderThread,
-                  run.modelSelection,
-                ),
-            })),
+            Effect.mapError(forkError),
+            Effect.flatMap(({ thread, runs: [liveRun], providerThreads: [liveThread] }) =>
+              liveThread !== undefined &&
+              liveRun !== undefined &&
+              liveRun.activeAttemptId === source.runAttemptId &&
+              canForkLiveConversation(
+                session.providerSession.capabilities,
+                thread,
+                liveRun,
+                liveThread,
+                run.modelSelection,
+              )
+                ? Effect.succeed(liveThread)
+                : Effect.fail(forkError("The parent's conversation cannot be copied.")),
+            ),
           );
-        const { sourceProviderThread, unchanged } = yield* readSource.pipe(
-          Effect.tapError((cause) =>
-            Effect.logWarning("Could not read a side chat's parent", { runId, cause }),
-          ),
-          Effect.orElseSucceed(() => ({ sourceProviderThread: undefined, unchanged: false })),
-        );
-        if (sourceProviderThread === undefined || !unchanged) return undefined;
-        const forkError = (cause: unknown) =>
-          new ProviderAdapter.ProviderAdapterForkThreadError({
-            driver: session.driver,
-            providerThreadId: sourceProviderThread.id,
-            cause,
-          });
         // Claude can move a running turn to a new session, and a steer can use up more attachments.
-        const nativeHistory = (thread: OrchestrationV2ProviderThread | undefined) => [
-          thread?.nativeThreadRef?.nativeId,
-          thread?.nativeMetadata?.claudeAttachmentBudget,
+        const nativeHistory = (thread: OrchestrationV2ProviderThread) => [
+          thread.nativeThreadRef?.nativeId,
+          thread.nativeMetadata?.claudeAttachmentBudget,
         ];
         const settledFork = yield* nativeFork.run(
           session,
@@ -3366,35 +3392,29 @@ export const layer: Layer.Layer<
             providerThreadId: providerThread.id,
             runOrdinal: run.ordinal,
           },
-          session
-            .forkThread({
-              sourceProviderThread,
-              sourceProviderTurns: [],
-              targetThreadId: projection.thread.id,
-              modelSelection: run.modelSelection,
-              runtimePolicy: resolvedRuntimePolicy,
-            })
-            .pipe(
-              Effect.timeoutOrElse({
-                duration: "2 minutes",
-                orElse: () => Effect.fail(forkError("The provider did not answer in time.")),
-              }),
-              // Checked with the copy, which can outlast this start and be picked up by the next one.
-              Effect.tap(() =>
-                readSource.pipe(
-                  Effect.mapError(forkError),
-                  Effect.filterOrFail(
-                    (after) =>
-                      after.unchanged &&
-                      Equal.equals(
-                        nativeHistory(after.sourceProviderThread),
-                        nativeHistory(sourceProviderThread),
-                      ),
-                    () => forkError("The parent's conversation changed during the copy."),
-                  ),
-                ),
-              ),
-            ),
+          // Both checks run with the copy, which can outlast this start and be picked up by the next.
+          Effect.gen(function* () {
+            const before = yield* readLiveSource;
+            const forked = yield* session
+              .forkThread({
+                sourceProviderThread: before,
+                sourceProviderTurns: [],
+                targetThreadId: projection.thread.id,
+                modelSelection: run.modelSelection,
+                runtimePolicy: resolvedRuntimePolicy,
+              })
+              .pipe(
+                Effect.timeoutOrElse({
+                  duration: "2 minutes",
+                  orElse: () => Effect.fail(forkError("The provider did not answer in time.")),
+                }),
+              );
+            const after = yield* readLiveSource;
+            if (!Equal.equals(nativeHistory(after), nativeHistory(before))) {
+              return yield* forkError("The parent's conversation changed during the copy.");
+            }
+            return forked;
+          }),
         );
         if (Option.isNone(settledFork)) return NATIVE_FORK_PENDING;
         const forked = settledFork.value;
@@ -3402,7 +3422,7 @@ export const layer: Layer.Layer<
           yield* Effect.logWarning("Starting a side chat without its parent's live conversation", {
             driver: session.driver,
             providerThreadId: providerThread.id,
-            sourceProviderThreadId: sourceProviderThread.id,
+            sourceProviderThreadId: source.providerThreadId,
             runId,
             errorTag: forked.failure._tag,
           });
@@ -3623,41 +3643,13 @@ export const layer: Layer.Layer<
               ...(nativeForkFailure === undefined
                 ? []
                 : [
-                    {
-                      id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
-                      type: "turn-item.updated" as const,
-                      threadId: projection.thread.id,
-                      runId: run.id,
-                      providerInstanceId: run.providerInstanceId,
-                      occurredAt: createdAt,
-                      payload: {
-                        id: idAllocator.derive.runSignalTurnItem({
-                          runId,
-                          signal: "native-fork-fallback",
-                        }),
-                        threadId: projection.thread.id,
-                        runId,
-                        nodeId: rootNode.id,
-                        providerThreadId: providerThread.id,
-                        providerTurnId: null,
-                        nativeItemRef: null,
-                        parentItemId: null,
-                        ordinal:
-                          Math.max(
-                            0,
-                            ...projection.turnItems
-                              .filter((item) => item.runId === runId)
-                              .map((item) => item.ordinal),
-                          ) + 1,
-                        status: "completed" as const,
+                    yield* forkFallbackNotice(
+                      {
                         title: "Native fork failed",
-                        startedAt: createdAt,
-                        completedAt: createdAt,
-                        updatedAt: createdAt,
-                        type: "system_notice" as const,
                         message: `Could not fork the source conversation natively (${nativeForkFailure}). Started a fresh session with its history.`,
                       },
-                    },
+                      createdAt,
+                    ),
                   ]),
             ],
           });
@@ -4180,6 +4172,15 @@ export const layer: Layer.Layer<
         createdAt: providerThread.createdAt,
         updatedAt: now,
       };
+      // A side chat opened before its parent finished a turn, in the session this start created.
+      const startsFromSummaryOnly =
+        sideChatHandoff !== undefined &&
+        providerThread.nativeThreadRef === null &&
+        !forkedLiveSource &&
+        projection.contextTransfers.some(
+          (transfer) =>
+            transfer.id === sideChatHandoff.transferId && transfer.sourcePoint.runId === undefined,
+        );
       const runningRun: OrchestrationV2Run = {
         ...run,
         // A summary with nothing left to send was dropped above.
@@ -4257,6 +4258,18 @@ export const layer: Layer.Layer<
                 },
               },
             ]),
+        ...(startsFromSummaryOnly
+          ? [
+              yield* forkFallbackNotice(
+                {
+                  title: "Side chat started from a summary",
+                  message:
+                    "The main thread's conversation could not be copied, so this side chat started with only a summary of it. Earlier tool results may be missing.",
+                },
+                now,
+              ),
+            ]
+          : []),
         // Shown only once the replacement session commits with the running transition.
         ...(recoveryTurnItem === undefined
           ? []
@@ -5076,7 +5089,6 @@ export const layer: Layer.Layer<
             } else if (!(yield* providerTurn.worktreeSetup)) return;
             providerTurn = yield* withLease;
           }
-          yield* nativeFork.drop;
           if (providerTurn !== undefined) {
             // Run execution owns finalization after the running write. A later
             // failure must not settle a replacement attempt committed by steering.
