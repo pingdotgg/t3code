@@ -59,6 +59,7 @@ import * as RuntimePolicy from "./orchestration-v2/RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
@@ -201,6 +202,7 @@ const layerStartupDependencies = (options: {
   readonly launchThread?: ThreadLaunch.ThreadLaunchService["Service"]["launch"];
   readonly launcherClient?: ServiceLauncherClient.ServiceLauncherClient["Service"];
   readonly providers?: ReadonlyArray<ServerProvider>;
+  readonly startMilestones?: OrchestrationMilestones.OrchestrationMilestones["Service"]["start"];
 }) => {
   const layerDatabase = Sqlite.layerMemory;
   const layerConfig = Layer.effect(
@@ -365,6 +367,11 @@ const layerStartupDependencies = (options: {
     }),
   );
 
+  const layerBackgroundPolicy = BackgroundPolicy.layer.pipe(
+    Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+    Layer.provide(layerCoreBase),
+  );
+
   return Layer.mergeAll(
     layerCoreBase,
     layerProjectService,
@@ -385,10 +392,7 @@ const layerStartupDependencies = (options: {
     layerGit,
     layerWorkflow,
     Keybindings.layer.pipe(Layer.provide(layerCoreBase)),
-    BackgroundPolicy.layer.pipe(
-      Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
-      Layer.provide(layerCoreBase),
-    ),
+    layerBackgroundPolicy,
     Layer.effect(DeviceService.DeviceService, DeviceService.makeWithHosts(new Map())).pipe(
       Layer.provide(layerCoreBase),
     ),
@@ -405,6 +409,7 @@ const layerStartupDependencies = (options: {
       Layer.provide(layerProjectService),
       Layer.provide(layerServerEnvironment),
       Layer.provide(layerAuth),
+      Layer.provide(layerBackgroundPolicy),
       Layer.provide(layerCoreBase),
     ),
     Layer.succeed(
@@ -422,6 +427,7 @@ const layerStartupDependencies = (options: {
         checkWorktreeBase: () => Effect.void,
         isNonGitProject: () => Effect.succeed(false),
         childWorktreeRepositories: () => Effect.undefined,
+        admitChild: () => Effect.undefined,
         resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
         retryPreparation: () =>
           Effect.fail(
@@ -442,6 +448,13 @@ const layerStartupDependencies = (options: {
           requestUpdate: () => Effect.succeed("unused"),
           prepareTrial: () => Effect.undefined,
         }),
+    ),
+    Layer.succeed(
+      OrchestrationMilestones.OrchestrationMilestones,
+      OrchestrationMilestones.OrchestrationMilestones.of({
+        start: options.startMilestones ?? (() => Effect.void),
+        handle: () => Effect.void,
+      }),
     ),
     layerTestAnalytics,
     ExternalLauncher.layer.pipe(Layer.provide(layerCoreBase)),
@@ -691,6 +704,46 @@ it.effect("parks automatic pull until activation without delaying command readin
       Effect.provideService(ServerActivation, Deferred.await(activation)),
     );
     assert.isTrue(yield* Deferred.isDone(statusInterrupted));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reads pending guest requests before commands are accepted", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-startup-milestones-" });
+    const readAllowed = yield* Deferred.make<void>();
+    const order: Array<string> = [];
+    const record = (step: string) => Effect.sync(() => void order.push(step));
+    yield* Effect.gen(function* () {
+      const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
+      // The welcome event is the last phase before activation.
+      const welcomed = yield* lifecycleEvents.stream.pipe(
+        Stream.filter((event) => event.type === "welcome"),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* startup.markHttpListening;
+      yield* Fiber.join(welcomed);
+      // Lets a startup that does not wait for the read run on to activation.
+      yield* Effect.yieldNow.pipe(Effect.repeat({ times: 100 }));
+      yield* Deferred.succeed(readAllowed, undefined);
+      yield* startup.awaitCommandReady;
+    }).pipe(
+      Effect.provide(
+        ServerRuntimeStartup.layerWithOptions({ activate: record("activated") }).pipe(
+          Layer.provideMerge(
+            layerStartupDependencies({
+              cwd,
+              startMilestones: () =>
+                Deferred.await(readAllowed).pipe(Effect.andThen(record("guest requests read"))),
+            }),
+          ),
+        ),
+      ),
+      Effect.provideService(ServerActivation, Effect.never),
+    );
+    assert.deepEqual(order, ["guest requests read", "activated"]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

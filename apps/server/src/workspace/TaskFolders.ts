@@ -248,6 +248,8 @@ export class TaskFolders extends Context.Service<
       readonly inspect?: (
         checkout: TaskFolderCheckout,
         phase: "teardown" | "remove",
+        /** Whether removal saves what this checkout has checked out, for a resume to bring back. */
+        savesHead: boolean,
       ) => Effect.Effect<{
         readonly keep: string | null;
         readonly force: boolean;
@@ -998,6 +1000,27 @@ const make = Effect.gen(function* () {
       return true;
     });
 
+  /** Whether a removed task folder at `root` has a checkout that comes back on a saved HEAD. */
+  const comesBackTo = Effect.fnUntraced(function* (root: string) {
+    const recorded = yield* store.findContaining(root);
+    if (recorded === null || (yield* comparable(recorded.root)) !== (yield* comparable(root)))
+      return false;
+    const checkouts = [
+      { repositoryPath: recorded.projectRoot, worktreePath: recorded.projectPath },
+      ...recorded.repositories,
+    ];
+    for (const { repositoryPath: cwd, worktreePath } of checkouts) {
+      const saved = yield* (
+        gitDriver
+          .findSavedWorktreeHead({ cwd, path: worktreePath })
+          // A plain project folder, or a repository that is gone, has nothing to bring back.
+          .pipe(Effect.orElseSucceed(() => null))
+      );
+      if (saved !== null) return true;
+    }
+    return false;
+  });
+
   const allocateRoot = Effect.fn("TaskFolders.allocateRoot")(function* (
     taskPlan: TaskFolderPlan,
     branch: string,
@@ -1046,7 +1069,9 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError(allocateFailed),
       );
-      if (claimed) return root;
+      if (!claimed) continue;
+      if (!(yield* comesBackTo(root))) return root;
+      yield* removeEmptyDirectory(root).pipe(Effect.mapError(allocateFailed));
     }
   });
 
@@ -1055,12 +1080,14 @@ const make = Effect.gen(function* () {
     force: boolean,
     deleteBranch: string | undefined,
     allowUntracked = false,
+    headState?: string,
   ) {
     yield* git.removeWorktree({
       cwd: checkout.repositoryPath,
       path: checkout.worktreePath,
       force,
       allowUntracked,
+      headState,
     });
     if (deleteBranch !== undefined) {
       yield* git
@@ -1088,15 +1115,32 @@ const make = Effect.gen(function* () {
     const removed: string[] = [];
     const kept: Array<{ path: string; reason: string }> = [];
     let remaining = taskFolder.repositories;
-    const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
-      input.inspect?.(checkout, phase) ??
-      Effect.succeed({ keep: null, force: input.force, allowUntracked: false });
-    // A project's own layout command rebuilds every checkout on the thread's branch.
-    const resumeBranch =
+    // A project's own layout command rebuilds every checkout on the thread's branch. Git refuses
+    // that while another checkout holds the branch, so a folder removed then could not come back.
+    const usesLayout =
       input.resumeBranch !== undefined &&
-      (yield* worktreeLayout(taskFolder.projectRoot))?.create === undefined
-        ? input.resumeBranch
-        : undefined;
+      (yield* worktreeLayout(taskFolder.projectRoot))?.create !== undefined;
+    const resumeBranch = usesLayout ? undefined : input.resumeBranch;
+    const inspect = Effect.fnUntraced(function* (
+      checkout: TaskFolderCheckout,
+      phase: "teardown" | "remove",
+    ) {
+      const inspection = yield* (
+        input.inspect?.(checkout, phase, resumeBranch !== undefined) ??
+        Effect.succeed({ keep: null, force: input.force, allowUntracked: false })
+      );
+      if (inspection.keep !== null || !usesLayout || !input.resumeBranch) return inspection;
+      const holder = yield* gitDriver
+        .readBranchWorktree(checkout.repositoryPath, input.resumeBranch)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (holder === null) return { ...inspection, keep: "could not check the thread's branch" };
+      if (
+        holder !== "" &&
+        (yield* comparable(holder)) !== (yield* comparable(checkout.worktreePath))
+      )
+        return { ...inspection, keep: "thread's branch is checked out in another worktree" };
+      return inspection;
+    });
     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
     // every checkout may go: the command cannot be told which ones to keep.
     const layout = laidOut
@@ -1154,18 +1198,20 @@ const make = Effect.gen(function* () {
         kept.push({ path: checkout.worktreePath, reason: keep });
         return false;
       }
-      const removal = removeCheckout(
-        checkout,
-        force,
-        keepBranchIn.has(checkout.repositoryPath) ||
-          input.deleteBranchIn?.has(checkout.repositoryPath) === false
-          ? undefined
-          : input.deleteBranch,
-        allowUntracked,
-      );
+      const removal = (headState?: string) =>
+        removeCheckout(
+          checkout,
+          force,
+          keepBranchIn.has(checkout.repositoryPath) ||
+            input.deleteBranchIn?.has(checkout.repositoryPath) === false
+            ? undefined
+            : input.deleteBranch,
+          allowUntracked,
+          headState,
+        );
       return yield* (
         resumeBranch === undefined
-          ? removal
+          ? removal()
           : git.removeKeepingHead({ path: checkout.worktreePath, branch: resumeBranch }, removal)
       ).pipe(
         Effect.as(true),

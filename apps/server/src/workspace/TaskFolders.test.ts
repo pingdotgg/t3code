@@ -441,13 +441,18 @@ it.live("adopts the checkouts a project's own layout command makes, and runs its
       assert.equal(yield* worktreeCount(web), 1);
 
       // Storage cleanup inspects each checkout; the teardown runs once all of them may go.
+      const headSaved: Array<boolean> = [];
       yield* (yield* TaskFolders.TaskFolders).remove({
         root: taskFolder.root,
         force: true,
         forget: true,
+        resumeBranch: "feature",
         projectCommands: "permitted",
-        inspect: () => Effect.succeed({ keep: null, force: true }),
+        inspect: (_checkout, _phase, savesHead) =>
+          Effect.sync(() => headSaved.push(savesHead)).pipe(Effect.as({ keep: null, force: true })),
       });
+      // A layout rebuilds on the thread's branch, so cleanup may not count on a saved commit.
+      assert.deepEqual(new Set(headSaved), new Set([false]));
       assert.isTrue(yield* fileSystem.exists(path.join(shop, "torn-down")));
       // What the teardown left is removed as usual.
       assert.equal(yield* worktreeCount(api), 1);
@@ -1662,6 +1667,50 @@ const layoutProject = Effect.gen(function* () {
   );
   return { fileSystem, path, run, project, ran, writeLayout, createFor, approved };
 });
+
+it.live("keeps a detached layout checkout while its thread's branch is in use elsewhere", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, run, project, ran, writeLayout, createFor } = yield* layoutProject;
+      yield* writeLayout("create", "remove");
+      state.workspaceRoot = project;
+      yield* approveLayoutCommands;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const created = yield* createFor("task");
+      const taskFolder = (yield* taskFolders.find(created!.worktree.path))!;
+      const { root, projectPath } = taskFolder;
+      yield* run(projectPath, "switch", "--detach");
+      yield* run(project, "switch", "task");
+      const cleanup = taskFolders.remove({
+        root,
+        force: false,
+        forget: false,
+        resumeBranch: "task",
+        projectCommands: "permitted",
+      });
+
+      const { kept } = yield* cleanup;
+      assert.deepEqual(
+        kept.map((entry) => entry.path),
+        [projectPath],
+      );
+      assert.isFalse(yield* ran("remove"));
+      assert.isTrue(yield* fileSystem.exists(projectPath));
+
+      yield* run(project, "switch", "main");
+      assert.deepEqual((yield* cleanup).kept, []);
+      assert.isTrue(yield* ran("remove"));
+      assert.isFalse(yield* fileSystem.exists(projectPath));
+      yield* taskFolders.restore({
+        taskFolder,
+        branch: "task",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("the layout command rebuilds the folder"),
+      });
+      assert.equal(yield* run(projectPath, "symbolic-ref", "--short", "HEAD"), "task");
+    }),
+  ),
+);
 
 it.live("runs a project's layout command only once its exact text is approved", () =>
   withState((state) =>
