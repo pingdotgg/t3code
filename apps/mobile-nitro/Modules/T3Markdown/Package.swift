@@ -23,7 +23,8 @@ let cxxSources = ["\(generated)/shared/c++"]
 // component and shims the React Native helpers the rest still calls.
 let enrm = "vendor/enrm"
 // Syntax highlighting: the fork's default languages, the set apps/mobile compiles. scripts/vendor.sh
-// fetches the pinned tree-sitter runtime and grammars into vendor/enrm/cpp/highlight/vendor.
+// fetches the pinned tree-sitter runtime and grammars into vendor/enrm/cpp/highlight/vendor. Fences in
+// other languages use T3Highlights (native/T3CodeBlockHighlighter.mm).
 let highlightVendor = "\(enrm)/cpp/highlight/vendor"
 let highlightLanguages = [
   "bash", "c", "css", "go", "html", "java", "javascript", "json", "markdown", "python", "rust", "tsx",
@@ -63,6 +64,8 @@ let reactOnlySources = [
   "slots/EnrichedMarkdownBlockSlot.h", "slots/EnrichedMarkdownBlockSlot.mm",
   "utils/StylePropsUtils.h", "utils/LinkPillContentUtils.h", "utils/SelectionColorUtils.h",
   "utils/ENRMStreamingEffectsProps.h", "utils/HeightUpdateUtils.h",
+  // native/T3CodeBlockHighlighter.mm defines the same functions.
+  "utils/ENRMCodeBlockHighlighter.mm",
 ].map { "\(enrm)/ios/\($0)" }.filter(exists)
 // The shims come first so they win over the fork's React-coupled header of the same name.
 let coreHeaderSearchPaths = [
@@ -111,7 +114,9 @@ let mathTargets: [Target] = enableMath
       ),
     ]
   : []
-let coreDependencies: [Target.Dependency] = enableMath ? [.target(name: "ReactNativeEnrichedMarkdownMath")] : []
+let coreDependencies: [Target.Dependency] =
+  [.product(name: "T3Highlights", package: "app-t3highlights")]
+  + (enableMath ? [.target(name: "ReactNativeEnrichedMarkdownMath")] : [])
 
 // Bare-host integration. Nitrogen generates the bindings; this manifest owns the targets.
 let package = Package(
@@ -124,6 +129,7 @@ let package = Package(
     .package(path: "../nitro-core"),
     .package(path: "../nitro-ui-renderer"),
     .package(path: "../nitro-ui-layout"),
+    .package(path: "../app-t3highlights"),
   ],
   targets: mathTargets + [
     .target(

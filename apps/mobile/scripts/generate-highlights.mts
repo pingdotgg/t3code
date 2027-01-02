@@ -18,12 +18,25 @@ const THEMES = { light: "pierre-light", dark: "pierre-dark" } as const;
 
 const mobileRoot = NodePath.resolve(import.meta.dirname, "..");
 const moduleRoot = NodePath.join(mobileRoot, "modules/t3-highlights");
-const generatedDataPath = NodePath.join(mobileRoot, "src/lib/highlights.generated.ts");
+// Both apps link the same native lexer, so their tables must change together.
+const generatedDataPaths = [
+  NodePath.join(mobileRoot, "src/lib/highlights.generated.ts"),
+  NodePath.join(mobileRoot, "../mobile-nitro/src/lib/highlights.generated.ts"),
+];
+
+export const nitroKotlinTablesPath = NodePath.join(
+  mobileRoot,
+  "../mobile-nitro/Modules/T3Markdown/android/src/main/java/com/margelo/nitro/app/t3markdown/HighlightsTables.kt",
+);
+export const nitroIosTablesPath = NodePath.join(
+  mobileRoot,
+  "../mobile-nitro/Modules/T3Markdown/native/HighlightsTables.h",
+);
 
 interface ThemeStyle {
   readonly color?: string;
-  readonly italic?: boolean;
-  readonly weight?: number;
+  /** Bits: italic 1, bold 2, underline 4, strikethrough 8. */
+  readonly fontStyle?: number;
 }
 
 interface PreparedTheme {
@@ -76,7 +89,7 @@ export async function computeHighlightsData() {
       if (!/^#[0-9a-f]{6}([0-9a-f]{2})?$/iu.test(color)) {
         throw new Error(`${name} token ${tokenId} has a color React Native cannot draw: ${color}`);
       }
-      const fontStyle = (style?.italic === true ? 1 : 0) | ((style?.weight ?? 0) >= 600 ? 2 : 0);
+      const fontStyle = (style?.fontStyle ?? 0) & 3;
       return [color, fontStyle] as const;
     });
   }
@@ -92,6 +105,88 @@ function renderHighlightsData(data: Awaited<ReturnType<typeof computeHighlightsD
     "",
     "/** `[color, fontStyle]` by token ID. fontStyle bits: italic 1, bold 2. */",
     `export const HIGHLIGHTS_THEME_STYLES: Readonly<Record<"light" | "dark", ReadonlyArray<readonly [string, number]>>> = ${JSON.stringify(data.themeStyles)};`,
+    "",
+  ].join("\n");
+}
+
+// Nitro's native Markdown views lex fences without going through JavaScript.
+function tableRows(values: ReadonlyArray<string>, perRow: number): ReadonlyArray<string> {
+  return Array.from(
+    { length: Math.ceil(values.length / perRow) },
+    (_, row) => `    ${values.slice(row * perRow, (row + 1) * perRow).join(", ")},`,
+  );
+}
+
+function argb(color: string): string {
+  return `0x${(color.slice(7) || "ff").toUpperCase()}${color.slice(1, 7).toUpperCase()}`;
+}
+
+export function renderKotlinTables(
+  data: Awaited<ReturnType<typeof computeHighlightsData>>,
+): string {
+  const palettes = Object.entries(data.themeStyles).flatMap(([scheme, styles]) => [
+    "",
+    `  val ${scheme.toUpperCase()}_COLORS = intArrayOf(`,
+    ...tableRows(
+      styles.map(([color]) => `${argb(color)}.toInt()`),
+      4,
+    ),
+    "  )",
+    "",
+    "  /** Bits: italic 1, bold 2. */",
+    `  val ${scheme.toUpperCase()}_FONT_STYLES = intArrayOf(`,
+    ...tableRows(
+      styles.map(([, fontStyle]) => String(fontStyle)),
+      16,
+    ),
+    "  )",
+  ]);
+  return [
+    `// ${generatedBanner(data.source)}`,
+    "package com.margelo.nitro.app.t3markdown",
+    "",
+    "internal object HighlightsTables {",
+    "  val LANGUAGE_IDS: Map<String, Int> = mapOf(",
+    ...tableRows(
+      Object.entries(data.languageIds).map(([name, id]) => `${JSON.stringify(name)} to ${id}`),
+      4,
+    ),
+    "  )",
+    ...palettes,
+    "}",
+    "",
+  ].join("\n");
+}
+
+/** Colors only: the iOS renderer measures a block from its unstyled text. */
+export function renderIosTables(data: Awaited<ReturnType<typeof computeHighlightsData>>): string {
+  return [
+    `// ${generatedBanner(data.source)}`,
+    "#pragma once",
+    "",
+    "#include <cstdint>",
+    "",
+    "struct T3HighlightsLanguage {",
+    "  const char *name;",
+    "  uint8_t id;",
+    "};",
+    "",
+    "static constexpr T3HighlightsLanguage kHighlightsLanguages[] = {",
+    ...tableRows(
+      Object.entries(data.languageIds).map(([name, id]) => `{${JSON.stringify(name)}, ${id}}`),
+      4,
+    ),
+    "};",
+    ...(["light", "dark"] as const).flatMap((scheme) => [
+      "",
+      "/** ARGB by token ID. */",
+      `static constexpr uint32_t kHighlights${scheme === "light" ? "Light" : "Dark"}Colors[] = {`,
+      ...tableRows(
+        data.themeStyles[scheme]!.map(([color]) => argb(color)),
+        6,
+      ),
+      "};",
+    ]),
     "",
   ].join("\n");
 }
@@ -180,8 +275,11 @@ async function generate() {
   }
 
   NodeFS.writeFileSync(NodePath.join(moduleRoot, "cpp/generated/id_ranges.inc"), renderIdRanges());
-  NodeFS.writeFileSync(generatedDataPath, renderHighlightsData(await computeHighlightsData()));
-  NodeChildProcess.execFileSync("vp", ["fmt", generatedDataPath], { stdio: "inherit" });
+  const data = await computeHighlightsData();
+  for (const path of generatedDataPaths) NodeFS.writeFileSync(path, renderHighlightsData(data));
+  NodeFS.writeFileSync(nitroKotlinTablesPath, renderKotlinTables(data));
+  NodeFS.writeFileSync(nitroIosTablesPath, renderIosTables(data));
+  NodeChildProcess.execFileSync("vp", ["fmt", ...generatedDataPaths], { stdio: "inherit" });
 }
 
 if (import.meta.main) {
