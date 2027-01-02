@@ -387,7 +387,9 @@ it.effect("waits briefly on a peer that did not answer the last listing, until i
       const pairing = yield* b.auth.issuePairingCredential();
       yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
       yield* a.sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify([held])}`;
-      const statuses = a.links.list.pipe(Effect.map((links) => links.map((link) => link.status)));
+      const statuses = a.links.listBriefly.pipe(
+        Effect.map((links) => links.map((link) => link.status)),
+      );
 
       const first = yield* Effect.forkScoped(statuses);
       yield* Queue.take(asked);
@@ -401,11 +403,13 @@ it.effect("waits briefly on a peer that did not answer the last listing, until i
       yield* TestClock.adjust(Duration.millis(300));
       expect(yield* Fiber.join(repeated)).toEqual(["unreachable"]);
 
-      // A move reads the link by itself and keeps its label, so it still gives the peer the full wait.
+      // A move offers its destinations from `list` and keeps the label from `summary`: both wait in full.
+      const offered = yield* Effect.forkScoped(a.links.list);
       const moving = yield* Effect.forkScoped(a.links.summary(box.environmentId));
-      const woken = yield* Queue.take(asked);
+      const woken = [yield* Queue.take(asked), yield* Queue.take(asked)];
       yield* TestClock.adjust(Duration.seconds(2));
-      yield* Deferred.succeed(woken, undefined);
+      yield* Effect.forEach(woken, (answer) => Deferred.succeed(answer, undefined));
+      expect((yield* Fiber.join(offered)).map((link) => link.status)).toEqual(["reachable"]);
       expect(Option.getOrThrow(yield* Fiber.join(moving)).status).toBe("reachable");
 
       // Once it has answered, a slow answer gets the full wait again.

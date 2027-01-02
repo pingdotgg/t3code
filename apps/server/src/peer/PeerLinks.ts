@@ -64,7 +64,7 @@ export const probeTimeout = (origin: string) =>
   isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
-/** How long a listing waits on a link that did not answer the last one; its probe goes on without it. */
+/** How long `listBriefly` waits on a link that did not answer last time; its probe goes on without it. */
 const SILENT_PROBE_WAIT = Duration.millis(300);
 /**
  * One failing peer holds up the whole listing, so this is shorter than a real call's retry delay.
@@ -121,7 +121,13 @@ export class PeerLinks extends Context.Service<
     readonly linkUnlessLinked: (
       input: PeerLinkCreateInput,
     ) => Effect.Effect<{ readonly link: PeerLink; readonly alreadyLinked: boolean }, PeerLinkError>;
+    /** Every link and whether its peer answers. Each peer gets the full wait, so a choice can rest on it. */
     readonly list: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
+    /**
+     * `list` for showing only: a peer that did not answer last time gets a short wait,
+     * so one that is just back but slow can still read as unreachable.
+     */
+    readonly listBriefly: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
     /** One link as `list` shows it, asking only that peer. */
     readonly summary: (
       environmentId: EnvironmentId,
@@ -821,10 +827,19 @@ const make = Effect.gen(function* () {
     return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
   });
 
-  const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
+  const listWith = Effect.fn("PeerLinks.list")(function* (waitBriefly: boolean) {
     const links = yield* Effect.forEach(yield* readRows, toLink);
     const now = yield* DateTime.now;
-    return yield* Effect.forEach(links, (link) => statusOf(link, now, true), {
+    // Only links that are still probed can answer and clear their own mark.
+    const probed = new Set(
+      links.flatMap((link) =>
+        DateTime.isGreaterThan(link.expiresAt, now) ? [link.environmentId] : [],
+      ),
+    );
+    for (const environmentId of silent) {
+      if (!probed.has(environmentId)) silent.delete(environmentId);
+    }
+    return yield* Effect.forEach(links, (link) => statusOf(link, now, waitBriefly), {
       concurrency: "unbounded",
     });
   });
@@ -1023,7 +1038,8 @@ const make = Effect.gen(function* () {
     disabled,
     link,
     linkUnlessLinked,
-    list,
+    list: listWith(false),
+    listBriefly: listWith(true),
     summary,
     names,
     get,
