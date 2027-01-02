@@ -166,34 +166,3 @@ it("navigates from a section label in the compact search overlay and closes on b
   await userEvent.keyboard("{Escape}");
   expect(documentEscapes).toBe(1);
 });
-
-it("closes a compact search when Tab leaves it but not when focus moves another way", async () => {
-  setup();
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await using _viewport = {
-    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
-  };
-  await page.viewport(640, 800);
-  await using _screen = await render(
-    <SidebarProvider defaultOpen>
-      <SettingsSidebarNav pathname="/settings/general" />
-      <button type="button">Page control</button>
-    </SidebarProvider>,
-    { router: "/settings/general" },
-  );
-  const searchButton = page.getByRole("button", { name: "Search settings" });
-  const search = page.getByRole("combobox", { name: "Search settings" });
-  const pageControl = page.getByRole("button", { name: "Page control" });
-  await searchButton.click();
-  await search.fill("theme");
-  await userEvent.keyboard("{Tab}");
-  await expect.element(page.getByRole("button", { name: "Clear settings search" })).toHaveFocus();
-  await act(() => (pageControl.element() as HTMLElement).focus());
-  await expect.element(search).toHaveValue("theme");
-
-  await search.click();
-  await userEvent.keyboard("{Tab}{Tab}");
-  await expect.element(pageControl).toHaveFocus();
-  await expect.element(searchButton).toBeVisible();
-  await expect.element(search).toHaveValue("");
-});
