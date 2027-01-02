@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { View } from "react-native";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import { captainAvatarMenu, supportsCaptainAvatars } from "@t3tools/client-runtime/state/captain";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadTitleSnoozes,
@@ -24,6 +25,8 @@ import {
 import { useNowAfter } from "../../lib/clock";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
+import { CaptainAvatar } from "./CaptainAvatar";
+import { changeCaptainAvatar } from "./threadCaptainActions";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -72,6 +75,7 @@ export function ThreadHeader(props: {
     terminalMenu !== null,
   );
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const thread = !denied && serverConfig ? props.thread : undefined;
   const triage = useThreadListActions();
@@ -139,8 +143,18 @@ export function ThreadHeader(props: {
         onPress: () => void triage.settleThread(thread),
       });
     }
+    for (const item of captainAvatarMenu(
+      thread.captain,
+      canOperate && supportsCaptainAvatars(serverConfig),
+      m,
+    )) {
+      titleMenu.push({
+        ...item,
+        icon: item.id === "clear-captain-avatar" ? "trash" : "photo",
+        onPress: () => void changeCaptainAvatar(thread, item.id === "clear-captain-avatar", m),
+      });
+    }
   }
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
@@ -188,6 +202,15 @@ export function ThreadHeader(props: {
   const bar = (
     <AppBar
       title={props.title}
+      titleIcon={
+        props.thread?.captain?.avatarAttachmentId ? (
+          <CaptainAvatar
+            environmentId={props.thread.environmentId}
+            attachmentId={props.thread.captain.avatarAttachmentId}
+            size={32}
+          />
+        ) : undefined
+      }
       titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}

@@ -8,6 +8,7 @@ export {
   createThreadMovePlanner,
   reconcilePendingThreadOrder,
   threadDropLifecycle,
+  threadReorderLifecycle,
   threadOrderAfterMove,
   type OrderRow,
   type PendingThreadOrder,

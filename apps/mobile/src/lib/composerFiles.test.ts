@@ -108,6 +108,7 @@ import {
   convertPastedFilesToAttachments,
   isComposerImageAttachment,
   isPastedFileUri,
+  pickCaptainAvatar,
   pickComposerFiles,
   pickComposerImages,
   pickComposerMedia,
@@ -207,6 +208,20 @@ describe("composer file attachments", () => {
         };
         return context;
       });
+    });
+
+    it("bounds captain photos even if native decoding returns the full image, and releases both copies", async () => {
+      const uri = "file:///caches/ImagePicker/11111111-1111-4111-8111-111111111111.heic";
+      native.size = photo;
+      mocks.pickMedia.mockResolvedValueOnce({ canceled: false, assets: [{ ...photo, uri }] });
+      expect(await pickCaptainAvatar()).toBe(`data:image/jpeg;base64,${rendered.base64}`);
+      expect(native.resizes).toEqual([{ width: 192, height: 144 }]);
+      expect(mocks.delete.mock.calls).toEqual([[rendered.uri], [uri]]);
+      expect(isForegroundHandoffActive()).toBe(false);
+
+      mocks.pickMedia.mockResolvedValueOnce({ canceled: true, assets: null });
+      expect(await pickCaptainAvatar()).toBeUndefined();
+      expect(isForegroundHandoffActive()).toBe(false);
     });
 
     it.each(["image/heic"])(

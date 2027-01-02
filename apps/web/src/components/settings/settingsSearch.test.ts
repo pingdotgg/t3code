@@ -225,21 +225,29 @@ describe("searchSettings", () => {
     expect(movedSettingsPath("/settings/labs", "")).toBeNull();
     expect(movedSettingsPath("/settings/labs", "guest-links")).toBeNull();
 
-    const found = (hiddenSettingsVisible: boolean) =>
-      searchSettings(
-        "fold background updates",
-        filterAvailableSettingsSearchItems({
-          hasCloudPublicConfig: false,
-          hasEnvironment: false,
-          hasProviderSettingsEnvironment: false,
-          canManageLocalBackend: false,
-          isWslSettingsRowVisible: false,
-          hasThreadAutoSettlement: false,
-          hiddenSettingsVisible,
-        }),
-      ).map((item) => item.id);
-    expect(found(false)).toEqual([]);
-    expect(found(true)).toEqual(["fold-background-updates"]);
+    const available = (hiddenSettingsVisible: boolean, captainsShelfEnabled = false) =>
+      filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: false,
+        hasProviderSettingsEnvironment: false,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        hiddenSettingsVisible,
+        captainsShelfEnabled,
+      });
+    expect(searchSettings("fold background updates", available(false))).toEqual([]);
+    expect(
+      searchSettings("fold background updates", available(true)).map((item) => item.id),
+    ).toEqual(["fold-background-updates"]);
+    expect(searchSettings("captains", available(false))).toEqual([]);
+    expect(searchSettings("captains section", available(true))[0]).toMatchObject({
+      id: "captains-shelf",
+      to: "/settings/appearance",
+    });
+    expect(searchSettings("captains", available(false, true)).map((item) => item.id)).toEqual([
+      "captains-shelf",
+    ]);
   });
 
   it("opens commit and pull request writing targets from project and checkout scopes", () => {

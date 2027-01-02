@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 
 import {
   buildSidebarThreadMenuItems,
@@ -30,6 +31,27 @@ const baseState: ThreadActionMenuState = {
     { id: "hour", label: "In 1 hour", whenLabel: "3:00 PM", snoozedUntil: "2026-08-07T15:00:00Z" },
   ],
 };
+
+it("keeps captain actions on older hosts but only offers avatar edits on hosts that support them", () => {
+  const captain = {
+    promotedAt: "2026-01-01T00:00:00.000Z",
+    avatarAttachmentId: ChatAttachmentId.make("avatar"),
+  };
+  for (const menu of [buildThreadActionMenuItems, buildSidebarThreadMenuItems]) {
+    const state = { ...baseState, captain, confirmsDelete: true };
+    const legacy = menu(state).map((item) => item.id);
+    expect(legacy).toContain("end-captain");
+    expect(legacy).not.toContain("set-captain-avatar");
+    expect(legacy).not.toContain("clear-captain-avatar");
+
+    const supports = { ...state.supports, captainAvatars: true };
+    const current = menu({ ...state, supports });
+    expect(current.map((item) => item.id)).toContain("set-captain-avatar");
+    expect(current.map((item) => item.id)).toContain("clear-captain-avatar");
+    const readOnly = menu({ ...state, supports, canOperate: false });
+    expect(readOnly.find((item) => item.id === "set-captain-avatar")?.disabled).toBe(true);
+  }
+});
 
 describe("buildThreadActionMenuItems", () => {
   it.each([false, true])(

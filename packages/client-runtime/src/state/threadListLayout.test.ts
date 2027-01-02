@@ -11,6 +11,7 @@ import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
 import {
   buildThreadListItems,
   buildThreadListRowItems,
+  captainsShelfSetting,
   changeThreadSwipe,
   DEFAULT_THREAD_SWIPES,
   getThreadListOrderedSection,
@@ -30,6 +31,16 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   now: Date.parse(NOW),
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
+
+it("shows the Captains switch only for enabled hosts or to turn the section back off", () => {
+  const target = (captainsEnabled: boolean) => ({
+    serverConfig: { settings: { captainsEnabled } },
+  });
+  expect(captainsShelfSetting(undefined, [])).toBeNull();
+  expect(captainsShelfSetting(false, [target(false)])).toBeNull();
+  expect(captainsShelfSetting(false, [target(false), target(true)])).toBe(false);
+  expect(captainsShelfSetting(true, [])).toBe(true);
+});
 
 it("offers the matching pin action in the title menu only for eligible threads", () => {
   const thread = active!;
@@ -84,8 +95,49 @@ it("swaps Snooze into full swipe without promoting the second button when snooze
 });
 
 describe("buildThreadListItems", () => {
+  it("does not hide a collapsed captain from search or project folders", () => {
+    const lead = { ...active!, title: "Fleet lead", captain: { promotedAt: NOW } };
+    const input = {
+      threads: [lead],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      captainsShelfEnabled: true,
+      captainsShelfExpanded: false,
+    };
+    const closed = buildThreadListItems(input);
+    expect(closed.captainCount).toBe(1);
+    expect(closed.items).toHaveLength(0);
+    const selected = buildThreadListItems({
+      ...input,
+      selectedThreadKey: `${lead.environmentId}:${lead.id}`,
+    });
+    expect(selected.items.map((item) => item.thread.id)).toEqual([lead.id]);
+    const projectFolders = {
+      groups: [
+        {
+          key: "repo",
+          memberProjectRefs: [{ environmentId: lead.environmentId, projectId: lead.projectId }],
+        },
+      ],
+      collapsedKeys: new Set<string>(),
+      showAllKeys: new Set<string>(),
+    };
+    for (const options of [
+      { searchQuery: "Fleet lead" },
+      { projectFolders },
+      { captainsShelfEnabled: false },
+    ]) {
+      const layout = buildThreadListItems({ ...input, ...options });
+      expect(layout.captainsShelfHeaderIndex).toBeNull();
+      expect(layout.items.map((item) => item.thread.id)).toEqual([lead.id]);
+    }
+  });
+
   it("starts each shelf where its rows begin and keeps the open thread under a collapsed one", () => {
+    const captain = { ...active!, id: ThreadId.make("captain"), captain: { promotedAt: NOW } };
     const threads = [
+      captain,
       { ...settledOther!, settledOverride: "settled" as const },
       working!,
       active!,
@@ -97,6 +149,7 @@ describe("buildThreadListItems", () => {
       environmentId: null,
       searchQuery: "",
       now: NOW,
+      captainsShelfEnabled: true,
       workingShelfEnabled: true,
       isWorking: (thread) => thread.id === working!.id,
       workingShelfExpanded: true,
@@ -106,16 +159,19 @@ describe("buildThreadListItems", () => {
 
     expect(layout.items.map((item) => [item.thread.id, item.variant, item.pinned])).toEqual([
       [pinned!.id, "card", true],
+      [captain.id, "card", false],
       [active!.id, "card", false],
       [working!.id, "card", false],
       [settledOpen!.id, "slim", false],
     ]);
     expect(layout).toMatchObject({
+      captainCount: 1,
+      captainsShelfHeaderIndex: 1,
       workingCount: 1,
-      workingShelfHeaderIndex: 2,
+      workingShelfHeaderIndex: 3,
       snoozedShelfHeaderIndex: null,
       settledCount: 2,
-      settledShelfHeaderIndex: 3,
+      settledShelfHeaderIndex: 4,
     });
 
     const rows = buildThreadListRowItems({
@@ -124,9 +180,13 @@ describe("buildThreadListItems", () => {
       workingShelfExpanded: true,
       settledShelfExpanded: false,
     });
+    expect(rows[3]).toMatchObject({ type: "list-active-header", idle: true, count: 1 });
     expect(rows.map((row) => (row.type === "list-thread" ? row.item.thread.id : row.type))).toEqual(
       [
         pinned!.id,
+        "list-captains-shelf",
+        captain.id,
+        "list-active-header",
         active!.id,
         "list-working-shelf",
         working!.id,

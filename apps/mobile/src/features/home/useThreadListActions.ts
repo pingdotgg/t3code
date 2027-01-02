@@ -8,7 +8,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import { getThreadListMoveOrder } from "@t3tools/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -47,6 +47,7 @@ import {
   createPendingThreadOrder,
   createThreadMovePlanner,
   threadDropLifecycle,
+  threadReorderLifecycle,
 } from "../threads/threadOrder";
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
@@ -937,33 +938,43 @@ export function useThreadListActions(): {
       );
       return false;
     }
-    const ordered = getThreadListOrderedSection({
+    const preferences = readMobilePreferences();
+    const nowIso = new Date().toISOString();
+    const { ordered, captainCount } = getThreadListMoveOrder({
       threads: shells,
       section,
-      now: new Date().toISOString(),
+      captainsShelfEnabled:
+        preferences.captainsShelfEnabled === true && !preferences.boringSidebarEnabled,
+      now: nowIso,
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
     });
     const assignments = createThreadMovePlanner({
       allThreads: shells,
       ordered,
+      captainCount,
       section,
       reorderableEnvironmentIds: new Set(
         [...configs.keys()].filter((environmentId) => connectedEnvironmentIds.has(environmentId)),
       ),
     })(scopedThreadKey(thread.environmentId, thread.id), direction);
     if (assignments === null) return false;
-    const lifecycle = threadDropLifecycle(thread, section, new Date().toISOString());
-    const crossSection = !ordered.some(
-      (row) => row.id === thread.id && row.environmentId === thread.environmentId,
-    );
     const shellByKey = new Map(
       shells.map((shell) => [scopedThreadKey(shell.environmentId, shell.id), shell]),
     );
+    const targets = [];
     for (const assignment of assignments) {
       const target = shellByKey.get(assignment.id);
-      if (target && !checkThreadOperationPermission(m, target, m(msg("Could not move thread"))))
+      if (!target || !checkThreadOperationPermission(m, target, m(msg("Could not move thread"))))
         return false;
+      targets.push(target);
     }
+    const { lifecycle, crossSection, reopen } = threadReorderLifecycle(
+      thread,
+      section,
+      nowIso,
+      ordered,
+      targets,
+    );
     selectionHaptic();
     appAtomRegistry.set(threadDropBusyAtom, true);
     const pending = crossSection
@@ -998,7 +1009,9 @@ export function useThreadListActions(): {
           }
         } else {
           if (lifecycle.unpin && !(await unpinThread(thread))) return false;
-          if (lifecycle.unsettle && !(await unsettleThread(thread))) return false;
+          for (const { target, restoreUnsettledAt } of reopen) {
+            if (!(await unsettleThread(target, restoreUnsettledAt))) return false;
+          }
           if (lifecycle.unsnooze && !(await unsnoozeThread(thread))) return false;
         }
       }

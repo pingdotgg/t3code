@@ -38,6 +38,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
@@ -97,6 +98,7 @@ import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ThreadGroupIcon } from "./ThreadGroupEditSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { RelativeTime } from "../../components/RelativeTime";
 import { groupIconFallbacks, sameProjects } from "@t3tools/client-runtime/state/project-grouping";
 import type {
   ProjectFolderDot,
@@ -145,7 +147,9 @@ import {
   type ThreadGroupHeadingChoice,
 } from "./threadGroupActions";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
+import { CaptainAvatar } from "./CaptainAvatar";
 import {
+  captainAvatarMenu,
   captainMenuState,
   captainMoveMenu,
   captainOfMenu,
@@ -159,6 +163,7 @@ import {
 } from "@t3tools/client-runtime/state/captain";
 import {
   captainClaimEnvironmentsAtom,
+  changeCaptainAvatar,
   moveThreadToCaptain,
   setThreadCaptain,
 } from "./threadCaptainActions";
@@ -202,6 +207,7 @@ import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
+  captainAvatarRowLayout,
   resolveSidebarRowLines,
   type SidebarRowLayout,
   type SidebarRowToken,
@@ -517,6 +523,19 @@ type ThreadListShelfHeaderProps = {
 const TRIAGE_MENU_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
 
 const SHELF_COPY = {
+  captains: {
+    label: msg({ context: "thread list section" })`Captains`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} captain`,
+          other: part`${{ count }} captains`,
+        },
+      )}`,
+    collapse: msg("Collapses the captains."),
+    expand: msg("Expands the captains."),
+  },
   working: {
     label: msg({ context: "thread list section" })`Working`,
     count: ({ count }: { count: number }) =>
@@ -598,6 +617,35 @@ function ThreadListShelfHeader(
     </Pressable>
   );
 }
+
+export const ThreadListActiveHeader = memo(function ThreadListActiveHeader(props: {
+  readonly count: number;
+  readonly idle: boolean;
+  readonly pane: "screen" | "sidebar";
+}) {
+  const gt = useGT();
+  const sidebar = props.pane === "sidebar";
+  const tone = sidebar ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  return (
+    <View
+      accessibilityRole="header"
+      className={cn("min-h-8 flex-row items-center gap-2", sidebar ? "px-3" : "px-5")}
+    >
+      <Text className={cn("min-w-0 flex-1 text-xs font-t3-medium", tone)} numberOfLines={1}>
+        {props.idle
+          ? gt({ context: "thread list section" })`Idle`
+          : gt({ context: "thread list section" })`Active`}
+      </Text>
+      <Text className={cn("shrink-0 text-xs tabular-nums", tone)}>{props.count}</Text>
+    </View>
+  );
+});
+
+export const ThreadListCaptainsShelfHeader = memo(function ThreadListCaptainsShelfHeader(
+  props: ThreadListShelfHeaderProps,
+) {
+  return <ThreadListShelfHeader {...props} kind="captains" />;
+});
 
 export const ThreadListWorkingShelfHeader = memo(function ThreadListWorkingShelfHeader(
   props: ThreadListShelfHeaderProps,
@@ -1565,6 +1613,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   /** The thread's machine has Thread groups on and this connection may change its threads. */
   readonly canGroupThreads?: boolean;
   readonly captainsEnabled?: boolean;
+  readonly canEditCaptainAvatar?: boolean;
   /** The listed groups by name, for Add to group. */
   readonly threadGroups?: ReadonlyArray<ThreadGroup>;
   readonly reorderSupported?: boolean;
@@ -1673,7 +1722,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const { status, workingSince } = thread.captain
     ? captainRowStatus(ownStatus, thread, captainWork(captainWorkers, captainNeeds))
     : { status: ownStatus, workingSince: null };
-  const captainLine = captainRowLine(thread, captainNeeds, m);
+  const avatarId = selectionMode ? undefined : thread.captain?.avatarAttachmentId;
+  const avatarCard = avatarId && (variant === "card" || grouped);
+  const captainLine =
+    captainRowLine(thread, captainNeeds, m) ??
+    (avatarCard
+      ? { text: props.projectDisplayName ?? props.project?.title ?? gt`Captain`, working: 0 }
+      : null);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
@@ -1741,7 +1796,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     },
     m,
   );
-  const rowAccessibilityLabel = [baseAccessibilityLabel, captainLine?.text, hostPressure?.title]
+  const runError =
+    (rawStatus === "failed" || rawStatus === "limited") && !(avatarCard && props.searchMatch)
+      ? thread.runtime?.lastError
+      : null;
+  const rowAccessibilityLabel = [
+    baseAccessibilityLabel,
+    avatarCard && runError ? runError : captainLine?.text,
+    hostPressure?.title,
+  ]
     .filter(Boolean)
     .join(", ");
 
@@ -2035,6 +2098,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ...(linkedCaptain === null
         ? []
         : [{ id: "leave-captain", title: gt`Remove from captain`, image: "square.stack.3d.up" }]),
+      ...captainAvatarMenu(thread.captain, props.canEditCaptainAvatar, m).map((item) => ({
+        ...item,
+        image: item.id === "clear-captain-avatar" ? "trash" : "photo",
+      })),
       ...(captain === undefined
         ? []
         : [
@@ -2047,6 +2114,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ],
     [
       canMarkUnread,
+      props.canEditCaptainAvatar,
+      thread.captain,
       captain,
       captainMove,
       linkedCaptain,
@@ -2264,6 +2333,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "rename") handleRename();
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
+      if (
+        nativeEvent.event === "set-captain-avatar" ||
+        nativeEvent.event === "clear-captain-avatar"
+      ) {
+        void changeCaptainAvatar(thread, nativeEvent.event === "clear-captain-avatar", m);
+        return;
+      }
       if (nativeEvent.event === "make-captain" || nativeEvent.event === "end-captain") {
         void setThreadCaptain(thread, nativeEvent.event === "make-captain", m);
         return;
@@ -2498,7 +2574,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     title: thread.title,
     // One weight in every state: a heavier selected or unread title can wrap and resize the row.
     titleClassName: cn("text-base", titleColor, isRegeneratingTitle && "opacity-55"),
-    project: props.project,
+    project: avatarId ? null : props.project,
     projectDisplayName: props.projectDisplayName,
     projectIconFallbacks,
     branch: thread.branch,
@@ -2541,9 +2617,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       providerSurfaceColor: rowAppearance.providerIconSurfaceColor,
     },
   };
-  const showsError =
-    (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const avatarStatus = avatarCard && !pendingSync && !showsWoke ? statusEntry : undefined;
+  const timerStartedAt =
+    workingSince ??
+    (status === "preparing" || status === "working"
+      ? resolveThreadWorkingStartedAt(thread)
+      : status === "waiting"
+        ? (thread.latestRun?.completedAt ?? null)
+        : null);
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -2552,6 +2634,18 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       selected={selected}
       value={{ kind: "woke", onDismiss: handleAcknowledgeWoke }}
     />
+  ) : avatarStatus ? (
+    <Text className={cn("text-xs tabular-nums", rowItemContent.tone.time)} numberOfLines={1}>
+      {timerStartedAt ? (
+        <ThreadListDuration
+          environmentId={thread.environmentId}
+          startedAt={timerStartedAt}
+          leadingSpace={false}
+        />
+      ) : (
+        <RelativeTime timestamp={resolveThreadActivityTimestamp(thread) ?? thread.createdAt} />
+      )}
+    </Text>
   ) : statusEntry ? (
     <ThreadRowStatus
       environmentId={thread.environmentId}
@@ -2559,13 +2653,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       value={{
         kind: "run",
         label: statusEntry,
-        timerStartedAt:
-          workingSince ??
-          (status === "preparing" || status === "working"
-            ? resolveThreadWorkingStartedAt(thread)
-            : status === "waiting"
-              ? (thread.latestRun?.completedAt ?? null)
-              : null),
+        timerStartedAt,
       }}
     />
   ) : undefined;
@@ -2613,17 +2701,19 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   ) : null;
 
+  const cardLayout = props.outline
+    ? threadGroupRowLayout(props.outline.differences, rowLayout)
+    : rowLayout;
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
-      layout={
-        props.outline ? threadGroupRowLayout(props.outline.differences, rowLayout) : rowLayout
-      }
+      layout={avatarCard ? captainAvatarRowLayout(cardLayout) : cardLayout}
+      inlineBelowTitle={Boolean(avatarCard)}
       projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
       error={
-        showsError
+        runError
           ? {
-              text: thread.runtime?.lastError ?? "",
+              text: runError,
               className: selected
                 ? selectedThreadRowColors.mutedForegroundClassName
                 : status === "limited"
@@ -2698,7 +2788,31 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       collapsable={false}
       style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}
     >
-      {cardContent}
+      {avatarId ? (
+        <View className="flex-row items-start gap-2">
+          <View>
+            <CaptainAvatar
+              environmentId={thread.environmentId}
+              attachmentId={avatarId}
+              size={metrics.titleLineHeight + 4 + metrics.metadataLineHeight}
+            />
+            {avatarStatus ? (
+              <View className="absolute -bottom-1 -right-1 rounded-full bg-screen p-px">
+                <SymbolView
+                  name={avatarStatus.icon}
+                  size={STATUS_ICON_SIZE}
+                  tintColorClassName={avatarStatus.iconTintClassName}
+                  type="monochrome"
+                  weight="semibold"
+                />
+              </View>
+            ) : null}
+          </View>
+          <View className="min-w-0 flex-1">{cardContent}</View>
+        </View>
+      ) : (
+        cardContent
+      )}
     </View>
   );
 
@@ -2868,7 +2982,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               : cn("min-h-[44px] py-2", THREAD_LIST_ROW_CONTENT_CLASS_NAME, sidebarPane && "px-3"),
           )}
         >
-          {selectionMode && !inFolder && props.project ? (
+          {avatarId ? (
+            <CaptainAvatar
+              environmentId={thread.environmentId}
+              attachmentId={avatarId}
+              size={metrics.projectIconSize}
+            />
+          ) : selectionMode && !inFolder && props.project ? (
             selectionCheckbox
           ) : (
             <>
@@ -3382,6 +3502,8 @@ export function ThreadRowLines(props: {
   readonly status?: ReactNode;
   readonly topTrailing?: ReactNode;
   readonly belowTitle?: ReactNode;
+  /** Place the caption in the layout's spacer instead of adding another line. */
+  readonly inlineBelowTitle?: boolean;
 }) {
   const m = useMessages();
   const { content, layout } = props;
@@ -3438,7 +3560,8 @@ export function ThreadRowLines(props: {
     : 0;
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
     tokens.map((token) => {
-      const node = itemNode(token);
+      const node =
+        props.inlineBelowTitle && token.id === "spacer" ? props.belowTitle : itemNode(token);
       if (node === null) return null;
       const grows =
         token.id === "spacer" ||
@@ -3507,7 +3630,7 @@ export function ThreadRowLines(props: {
                 </View>
               ) : null}
             </View>
-            {isTitleLine && props.belowTitle ? (
+            {isTitleLine && !props.inlineBelowTitle && props.belowTitle ? (
               <View className="mt-1" style={{ paddingLeft: titleTextInset }}>
                 {props.belowTitle}
               </View>

@@ -7,6 +7,7 @@ import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
+import { useClientSettings } from "~/hooks/useSettings";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
@@ -69,6 +70,9 @@ export function useAvailableSettingsSearchItems() {
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
   const showsHiddenSettings = hiddenSettingsVisible(useHiddenSettingsState());
+  const captainsShelfEnabled = useClientSettings(
+    (settings) => settings.sidebarCaptainsShelfEnabled,
+  );
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -110,6 +114,7 @@ export function useAvailableSettingsSearchItems() {
     hasDeleteOldToolCallsEnvironment,
     hasPhoneAlertHoldEnvironment,
     hiddenSettingsVisible: showsHiddenSettings,
+    captainsShelfEnabled,
     hasAgentFeedbackEnvironment,
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,

@@ -6,8 +6,15 @@ export interface ImageDimensions {
 /** Allows several 64 KiB JPEG metadata segments before the dimensions header. */
 export const IMAGE_DIMENSIONS_HEADER_BYTES = 256 * 1024;
 
-export function readImageDimensions(bytes: Uint8Array): ImageDimensions | null {
-  const dimensions = readPng(bytes) ?? readGif(bytes) ?? readWebp(bytes) ?? readJpeg(bytes);
+export function readImageDimensions(
+  bytes: Uint8Array,
+  options?: { readonly requireJpegScan?: boolean },
+): ImageDimensions | null {
+  const dimensions =
+    readPng(bytes) ??
+    readGif(bytes) ??
+    readWebp(bytes) ??
+    readJpeg(bytes, options?.requireJpegScan === true);
   return dimensions && dimensions.width > 0 && dimensions.height > 0 ? dimensions : null;
 }
 
@@ -88,7 +95,7 @@ function readWebp(bytes: Uint8Array): ImageDimensions | null {
   }
 }
 
-function readJpeg(bytes: Uint8Array): ImageDimensions | null {
+function readJpeg(bytes: Uint8Array, requireScan: boolean): ImageDimensions | null {
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
   const data = view(bytes);
   let offset = 2;
@@ -107,7 +114,13 @@ function readJpeg(bytes: Uint8Array): ImageDimensions | null {
       const width = data.getUint16(offset + 7);
       frame ??= { width, height };
     }
-    if (marker === 0xd9 || marker === 0xda) break;
+    if (marker === 0xda) {
+      // A header probe can stop at the frame. An upload needs scan data before the end marker.
+      const length = data.getUint16(offset + 2);
+      if (requireScan && (length < 8 || offset + 2 + length >= bytes.length - 2)) return null;
+      return frame && rotated ? { width: frame.height, height: frame.width } : frame;
+    }
+    if (marker === 0xd9) break;
     // TEM and the restart markers stand alone, with no length field.
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
       offset += 2;
@@ -118,11 +131,11 @@ function readJpeg(bytes: Uint8Array): ImageDimensions | null {
     if (marker === 0xe1 && !rotated) {
       rotated = exifOrientationSwapsAxes(bytes, offset + 4, offset + 2 + length);
     }
-    if (frame && rotated) return { width: frame.height, height: frame.width };
+    if (!requireScan && frame && rotated) return { width: frame.height, height: frame.width };
     if (length < 2) break;
     offset += 2 + length;
   }
-  return frame;
+  return requireScan ? null : frame;
 }
 
 function exifOrientationSwapsAxes(bytes: Uint8Array, start: number, end: number): boolean {

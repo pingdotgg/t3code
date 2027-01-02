@@ -6,11 +6,12 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import { getThreadListMoveOrder } from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
   threadDropLifecycle,
+  threadReorderLifecycle,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
 import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -25,6 +26,7 @@ import { m } from "../../i18n/messages.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { queuedThreadKeysAtom } from "../../state/threadOutbox.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
 import {
   connectedEnvironmentIdsAtom,
@@ -828,29 +830,37 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const shells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const loaded = new Set(configs.keys());
   const nowIso = new Date().toISOString();
-  const ordered = getThreadListOrderedSection({
+  const { ordered, captainCount } = getThreadListMoveOrder({
     threads: appAtomRegistry.get(steadyNavigationThreadShellsAtom),
     section,
+    captainsShelfEnabled: prefs.captainsShelfEnabled,
+    queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
     now: nowIso,
   });
   const assignments = createThreadMovePlanner({
     allThreads: shells,
     ordered,
+    captainCount,
     section,
     reorderableEnvironmentIds: new Set(
       [...loaded].filter((id) => connected.has(id) && !holding.has(id)),
     ),
   })(threadKey(thread), direction);
   if (assignments === null) return false;
-  const lifecycle = threadDropLifecycle(thread, section, nowIso);
-  const crossSection = !ordered.some(
-    (row) => row.id === thread.id && row.environmentId === thread.environmentId,
-  );
   const shellByKey = new Map(shells.map((shell) => [threadKey(shell), shell]));
+  const targets = [];
   for (const assignment of assignments) {
     const target = shellByKey.get(assignment.id);
-    if (target !== undefined && !checkPermission(target, title)) return false;
+    if (!target || !checkPermission(target, title)) return false;
+    targets.push(target);
   }
+  const { lifecycle, crossSection, reopen } = threadReorderLifecycle(
+    thread,
+    section,
+    nowIso,
+    ordered,
+    targets,
+  );
   impactHaptic();
   appAtomRegistry.set(threadDropBusyAtom, true);
   const pending = crossSection
@@ -888,7 +898,9 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
         }
       } else {
         if (lifecycle.unpin && !(await unpinNow(thread))) return false;
-        if (lifecycle.unsettle && !(await unsettleThread(thread))) return false;
+        for (const { target, ...options } of reopen) {
+          if (!(await executeAction("unsettle", liveThread(target), options))) return false;
+        }
         if (lifecycle.unsnooze && !(await unsnoozeThread(thread))) return false;
       }
     }

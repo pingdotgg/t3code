@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { toggleSettingsEnvironment } from "@t3tools/client-runtime/state/scoped-server-settings";
+import { captainsShelfSetting } from "@t3tools/client-runtime/state/thread-list";
 import {
   isSettingsConfigPending,
   isSettingsScopeConfigPending,
@@ -46,6 +47,10 @@ export const settingsTargetsAtom = Atom.make((get): ReadonlyArray<SettingsTarget
   }
   return targets;
 }).pipe(Atom.withLabel("nitro:settings-targets"));
+
+export const captainsShelfSettingAtom = Atom.make((get) =>
+  captainsShelfSetting(get(preferencesAtom).captainsShelfEnabled, get(settingsTargetsAtom)),
+);
 
 export const settingsConfigPendingAtom = Atom.make((get): boolean =>
   isSettingsConfigPending(get(environmentPresentations.presentationsAtom).values()),

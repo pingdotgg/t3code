@@ -69,6 +69,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -769,6 +770,152 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         assert.deepEqual(yield* devices.sessionsForThread(otherThreadId), otherSessions);
         assert.isTrue((yield* devices.state).devices[0]?.booted);
       }),
+  );
+
+  it.effect("keeps only the current captain avatar on disk and its id on shells", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const threadId = ThreadId.make("avatar");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("avatar-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("avatar-project"),
+        title: "Release",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const set = (key: string, avatar: string | null) =>
+        orchestrator.dispatch({
+          type: "thread.captain-avatar.set",
+          commandId: CommandId.make(key),
+          threadId,
+          avatar,
+        });
+      const image =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+      assert.instanceOf(
+        yield* set("ordinary", image).pipe(Effect.flip),
+        Orchestrator.OrchestratorDispatchError,
+      );
+      const thread = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      const now = yield* DateTime.now;
+      const captain = { promotedAt: DateTime.formatIso(now), status: "Reviewing" };
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("avatar-promote"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...thread, captain },
+          },
+        ],
+      });
+      const first = yield* set("first", image);
+      assert.notInclude(JSON.stringify(first.storedEvents), "base64");
+      const read = () =>
+        orchestrator.getThreadShell(threadId).pipe(Effect.map((shell) => shell?.captain));
+      const original = (yield* read())!.avatarAttachmentId!;
+      const exists = (id: string, extension: string) =>
+        fs.exists(path.join(attachmentsDir, id + extension));
+      assert.isTrue(yield* exists(original, ".png"));
+      const bytes = Buffer.from(image.split(",")[1]!, "base64");
+      // Keep the valid IHDR and IEND chunks, including their checksums, but strip the pixel data.
+      const empty = Buffer.concat([bytes.subarray(0, 33), bytes.subarray(-12)]);
+      const corrupt = Buffer.from(bytes);
+      corrupt[43] = corrupt[43]! ^ 1;
+      const frame = Buffer.from("ffd8ffc0000b080001000101011100ffd9", "hex");
+      // A complete VP8X canvas header with no image or frame chunk.
+      const canvas = Buffer.from(
+        "524946461600000057454250565038580a00000000000000000000000000",
+        "hex",
+      );
+      for (const [key, format, invalid] of [
+        ["wrong-type", "jpeg", bytes],
+        ["truncated", "png", bytes.subarray(0, 24)],
+        ["empty", "png", empty],
+        ["corrupt", "png", corrupt],
+        ["no-scan", "jpeg", frame],
+        ["no-frame", "webp", canvas],
+      ] as const) {
+        assert.instanceOf(
+          yield* set(key, `data:image/${format};base64,${invalid.toString("base64")}`).pipe(
+            Effect.flip,
+          ),
+          Orchestrator.OrchestratorDispatchError,
+        );
+      }
+      assert.isTrue((yield* set("first", image)).replayed);
+      assert.deepEqual(yield* read(), { ...captain, avatarAttachmentId: original });
+      const interrupted = PlatformError.systemError({
+        _tag: "Unknown",
+        module: "FileSystem",
+        method: "write",
+      });
+      const beforeWrite = yield* fs.readDirectory(attachmentsDir);
+      const open = fs.open;
+      const openSpy = vi.spyOn(fs, "open").mockImplementationOnce((file, options) =>
+        open(file, options).pipe(
+          Effect.map((handle) => {
+            const write = handle.writeAll.bind(handle);
+            vi.spyOn(handle, "writeAll").mockImplementationOnce((data) =>
+              write(data.subarray(0, 4)).pipe(Effect.andThen(Effect.fail(interrupted))),
+            );
+            return handle;
+          }),
+        ),
+      );
+      try {
+        yield* set("partial", image).pipe(Effect.flip);
+        assert.sameMembers(yield* fs.readDirectory(attachmentsDir), beforeWrite);
+      } finally {
+        openSpy.mockRestore();
+      }
+      const writeError = new EventSink.EventSinkWriteError({ eventCount: 1 });
+      const commit = sink.commitCommand;
+      const spy = vi.spyOn(sink, "commitCommand");
+      try {
+        spy.mockReturnValueOnce(Effect.fail(writeError));
+        const before = yield* fs.readDirectory(attachmentsDir);
+        yield* set("before-commit", image).pipe(Effect.flip);
+        assert.sameMembers(yield* fs.readDirectory(attachmentsDir), before);
+        spy.mockImplementationOnce((input) =>
+          commit(input).pipe(Effect.andThen(Effect.fail(writeError))),
+        );
+        const webp = "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
+        yield* set("replace", webp).pipe(Effect.flip);
+      } finally {
+        spy.mockRestore();
+      }
+      yield* worker.drain();
+      const replacement = (yield* read())!.avatarAttachmentId!;
+      assert.isFalse(yield* exists(original, ".png"));
+      assert.isTrue(yield* exists(replacement, ".webp"));
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        threadId,
+        commandId: CommandId.make("stop-avatar"),
+      });
+      assert.deepEqual(yield* read(), {
+        promotedAt: captain.promotedAt,
+        avatarAttachmentId: replacement,
+      });
+      yield* set("clear", null);
+      yield* worker.drain();
+      assert.isFalse(yield* exists(replacement, ".webp"));
+      assert.deepEqual(yield* read(), { promotedAt: captain.promotedAt });
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect.each(["no fork", "a live fork"] as const)(

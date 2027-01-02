@@ -19,6 +19,8 @@ import {
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   OrchestrationV2CheckpointScopeJson,
+  OrchestrationV2Command,
+  ThreadCaptain,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
@@ -50,7 +52,26 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
   OrchestrationV2ProviderCapabilities,
 );
 
+const isCaptain = Schema.is(ThreadCaptain);
+const isCommand = Schema.is(OrchestrationV2Command);
+
 describe("orchestration V2 contracts", () => {
+  it("accepts bounded avatar uploads only on commands and attachment ids on captains", () => {
+    const command = { type: "thread.captain-avatar.set", commandId: "upload", threadId: "captain" };
+    const captain = { promotedAt: DateTime.formatIso(now) };
+    expect(isCaptain(captain)).toBe(true);
+    expect(isCommand({ ...command, avatar: null })).toBe(true);
+    for (const format of ["png", "jpeg", "webp"]) {
+      const avatar = `data:image/${format};base64,AAAA`;
+      expect(isCommand({ ...command, avatar })).toBe(true);
+      expect(isCaptain({ ...captain, avatarAttachmentId: avatar })).toBe(false);
+    }
+    expect(isCommand({ ...command, avatar: "data:image/svg+xml;base64,AAAA" })).toBe(false);
+    expect(isCommand({ ...command, avatar: "data:image/png;base64," + "A".repeat(350_000) })).toBe(
+      false,
+    );
+  });
+
   it("preserves trailing spaces in picked repository paths", () => {
     const codec = Schema.toCodecJson(OrchestrationV2ThreadLaunchWorkspaceStrategy);
     const decode = Schema.decodeUnknownSync(codec);

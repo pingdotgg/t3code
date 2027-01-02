@@ -50,11 +50,13 @@ import {
   type ThreadRowProviderInstance,
 } from "@t3tools/client-runtime/state/thread-provider-instance";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
+  captainAvatarRowLayout,
   isDefaultSidebarRowLayout,
   MOBILE_DEFAULT_STORED_LAYOUT,
   type SidebarRowLayout,
@@ -93,12 +95,14 @@ import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { AccessibilityTitle, Pressable } from "../../ui/Pressable.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption, copyText } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
+import { CaptainAvatar } from "../thread/CaptainAvatar.tsx";
 import {
   ThreadHostPressureIcon,
   type ThreadHostPressureNote,
@@ -111,6 +115,8 @@ import {
   removeThreadFromGroup,
 } from "./threadGroupActions.ts";
 import {
+  captainAvatarMenu,
+  supportsCaptainAvatars,
   captainMenuState,
   captainMoveMenu,
   captainOfMenu,
@@ -123,6 +129,7 @@ import {
   withCaptainRequests,
 } from "@t3tools/client-runtime/state/captain";
 import {
+  changeCaptainAvatar,
   moveThreadToCaptain,
   readCaptainClaims,
   setThreadCaptain,
@@ -302,7 +309,8 @@ const SUB_ROW_FLUSH_LAYOUT = {
 const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
 const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
 const CAPTAIN_INSET_LAYOUT = { ...SEARCH_INSET_LAYOUT, flexDirection: "row", gap: 8 } as const;
-const CAPTAIN_FLUSH_LAYOUT = { ...SEARCH_FLUSH_LAYOUT, flexDirection: "row", gap: 8 } as const;
+const CAPTAIN_INLINE_LAYOUT = { flexDirection: "row", gap: 8 } as const;
+const CAPTAIN_FLUSH_LAYOUT = { ...SEARCH_FLUSH_LAYOUT, ...CAPTAIN_INLINE_LAYOUT } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
 const SELECTION_WRAP_LAYOUT = {
@@ -848,11 +856,14 @@ const SLIM_ISSUES_TOKEN = { id: "issues", form: null, key: "issues" } as const;
 
 function renderCaptainLine(
   { thread, context }: Pick<ThreadCardProps, "thread" | "context">,
-  layout: typeof CAPTAIN_FLUSH_LAYOUT | typeof CAPTAIN_INSET_LAYOUT,
+  layout: typeof CAPTAIN_INLINE_LAYOUT,
   tone: ThreadRowTone,
   m: MessageResolver,
+  fallback?: string,
 ) {
-  const line = captainRowLine(thread, context.captainNeeds ?? NO_THREADS, m);
+  const line =
+    captainRowLine(thread, context.captainNeeds ?? NO_THREADS, m) ??
+    (fallback ? { text: fallback, working: 0 } : null);
   if (line === null) return null;
   return (
     <View layout={layout}>
@@ -940,11 +951,15 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const statusColor =
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
-  return (
+  const avatarId = props.projectIconReplacement ? undefined : thread.captain?.avatarAttachmentId;
+  const avatarStatus = avatarId && !card.showsWoke ? card.entry : undefined;
+  const cardLayout = outline
+    ? threadGroupRowLayout(outline.differences, context.rowLayout)
+    : context.rowLayout;
+  const lines = (
     <ThreadRowLines
-      layout={
-        outline ? threadGroupRowLayout(outline.differences, context.rowLayout) : context.rowLayout
-      }
+      layout={avatarId ? captainAvatarRowLayout(cardLayout) : cardLayout}
+      inlineBelowTitle={Boolean(avatarId)}
       projectIconReplacement={props.projectIconReplacement}
       content={{
         tone,
@@ -955,7 +970,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         searchQuery: context.titleQuery,
         fade: card.fade,
         project:
-          project === null
+          project === null || avatarId
             ? null
             : {
                 title: project.title,
@@ -986,7 +1001,22 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         timeLabel: props.timeLabel,
       }}
       status={
-        card.showsWoke || card.entry !== undefined ? (
+        avatarStatus ? (
+          card.timerStartedAt ? (
+            <Duration
+              environmentId={thread.environmentId}
+              startedAt={card.timerStartedAt}
+              color={tone.time}
+            />
+          ) : (
+            <RelativeTimeText
+              timestamp={resolveThreadActivityTimestamp(thread) ?? thread.createdAt}
+              fontSize={13}
+              color={tone.time}
+              numberOfLines={1}
+            />
+          )
+        ) : card.showsWoke || card.entry !== undefined ? (
           <Pressable
             isUserInteractionEnabled={card.showsWoke && live !== undefined}
             onPress={() => {
@@ -1043,12 +1073,22 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
           </>
         ) : undefined
       }
-      error={threadCardError(thread, card.status, theme, tone)}
+      error={
+        avatarId && context.searchMatch ? null : threadCardError(thread, card.status, theme, tone)
+      }
       belowTitle={
         context.searchMatch === undefined ? (
-          renderCaptainLine(props, CAPTAIN_FLUSH_LAYOUT, tone, m)
+          renderCaptainLine(
+            props,
+            avatarId ? CAPTAIN_INLINE_LAYOUT : CAPTAIN_FLUSH_LAYOUT,
+            tone,
+            m,
+            avatarId
+              ? (context.projectDisplayName ?? project?.title ?? m(msg("Captain")))
+              : undefined,
+          )
         ) : (
-          <View layout={SEARCH_FLUSH_LAYOUT}>
+          <View layout={avatarId ? undefined : SEARCH_FLUSH_LAYOUT}>
             <SearchMatchExcerpt
               match={context.searchMatch}
               query={context.searchQuery}
@@ -1060,6 +1100,29 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         )
       }
     />
+  );
+  return avatarId ? (
+    <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+      <View>
+        <CaptainAvatar
+          environmentId={thread.environmentId}
+          attachmentId={avatarId}
+          size={TITLE_LINE_HEIGHT + 4 + METADATA_LINE_HEIGHT}
+        />
+        {avatarStatus ? (
+          <View
+            layout={{ position: "absolute", bottom: -4, right: -4, padding: 1 }}
+            style={{ background: theme.screen, cornerRadius: 8 }}
+          >
+            <Icon name={avatarStatus.icon} size={13} color={avatarStatus.color(theme)} />
+            <AccessibilityTitle title={m(avatarStatus.label)} />
+          </View>
+        ) : null}
+      </View>
+      <View layout={FLEX_ONE_LAYOUT}>{lines}</View>
+    </View>
+  ) : (
+    lines
   );
 }
 
@@ -1516,6 +1579,13 @@ function ThreadListRowView(props: ThreadRowData) {
       case "mark-unread":
         Actions.markThreadUnread(thread);
         return;
+      case "set-captain-avatar":
+      case "clear-captain-avatar":
+        void changeCaptainAvatar(
+          { environmentId: thread.environmentId, threadId: thread.id },
+          id === "clear-captain-avatar",
+        );
+        return;
       case "make-captain":
       case "end-captain":
         void setThreadCaptain(
@@ -1666,6 +1736,7 @@ function ThreadListRowView(props: ThreadRowData) {
         config?.environment.capabilities.threadProjectFromScratch === true,
       canGroupThreads,
       captain: captainMenuState(thread, config?.settings.captainsEnabled === true),
+      canEditCaptainAvatar: canOperate && supportsCaptainAvatars(config),
       captainMove:
         canOperate && config?.settings.captainsEnabled === true
           ? captainMoveMenu(
@@ -1829,7 +1900,8 @@ function ThreadListRowView(props: ThreadRowData) {
   const syncStyle = syncDimmed ? OPACITY_SYNC_STYLE : OPACITY_FULL_STYLE;
   const usesCustomLayout =
     variant === "card" &&
-    !isDefaultSidebarRowLayout(context.rowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
+    (thread.captain?.avatarAttachmentId !== undefined ||
+      !isDefaultSidebarRowLayout(context.rowLayout, MOBILE_DEFAULT_STORED_LAYOUT));
   const showsSlimIssues =
     variant !== "card" &&
     firstIssue !== undefined &&
@@ -1913,7 +1985,13 @@ function ThreadListRowView(props: ThreadRowData) {
         }
         style={syncStyle}
       >
-        {replacesProjectIcon ? (
+        {thread.captain?.avatarAttachmentId && !selectionMode ? (
+          <CaptainAvatar
+            environmentId={thread.environmentId}
+            attachmentId={thread.captain.avatarAttachmentId}
+            size={PROJECT_ICON_SIZE}
+          />
+        ) : replacesProjectIcon ? (
           selectionCheckbox
         ) : (
           <>
@@ -2161,6 +2239,7 @@ function threadRowMenu(input: {
   readonly canGroupThreads: boolean;
   /** True offers ending the role, false offers taking it. */
   readonly captain: boolean | undefined;
+  readonly canEditCaptainAvatar: boolean;
   readonly captainMove: ReturnType<typeof captainMoveMenu>;
   readonly threadGroups: ReadonlyArray<ThreadGroup>;
   readonly resolve: MessageResolver;
@@ -2276,6 +2355,10 @@ function threadRowMenu(input: {
             image: "square.stack.3d.up",
           },
         ]),
+    ...captainAvatarMenu(thread.captain, input.canEditCaptainAvatar, m).map((item) => ({
+      ...item,
+      image: item.id === "clear-captain-avatar" ? "trash" : "photo",
+    })),
     ...(input.captain === undefined
       ? []
       : [

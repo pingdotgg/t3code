@@ -51,6 +51,7 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentSupportsCaptainAvatars,
   readEnvironmentCaptainsEnabled,
   readProjects,
   readThreadShell,
@@ -78,6 +79,7 @@ import {
   linkedCaptainOf,
 } from "@t3tools/client-runtime/state/captain";
 import { captainRefOf, readCaptainsFor, useMoveToCaptain } from "./useMoveToCaptain";
+import { useSetCaptainAvatar } from "./useSetCaptainAvatar";
 import { useSetThreadCaptain } from "./useSetThreadCaptain";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
@@ -109,6 +111,11 @@ export async function newThreadOnBranch(
   if (result._tag === "Failure") {
     failureToast(m(msg("Could not create thread")), squashAtomCommandFailure(result), m);
   }
+}
+
+export function readMenuCaptain(thread: EnvironmentThreadShell) {
+  const enabled = readEnvironmentCaptainsEnabled(thread.environmentId);
+  return captainMenuState(thread, enabled) === undefined ? undefined : (thread.captain ?? null);
 }
 
 export function useThreadActionMenu(input: {
@@ -152,6 +159,7 @@ export function useThreadActionMenu(input: {
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
   const setThreadCaptain = useSetThreadCaptain();
+  const setCaptainAvatar = useSetCaptainAvatar();
   const moveToCaptain = useMoveToCaptain();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
@@ -186,6 +194,7 @@ export function useThreadActionMenu(input: {
     const supports = {
       settlement: configLoaded,
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
+      captainAvatars: readEnvironmentSupportsCaptainAvatars(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
       titleRegeneration: configLoaded,
@@ -222,7 +231,7 @@ export function useThreadActionMenu(input: {
         isPoppedOut: wasPoppedOut,
         canRename: onStartRename !== undefined,
         ...(groups ? { grouped: !!thread.group, groups } : {}),
-        captain: captainMenuState(thread, readEnvironmentCaptainsEnabled(thread.environmentId)),
+        captain: readMenuCaptain(thread),
         captains: readCaptainsFor([thread]),
         canLeaveCaptain: runBy !== null,
         branch: thread.branch ?? null,
@@ -308,6 +317,10 @@ export function useThreadActionMenu(input: {
           return;
         case "ungroup":
           void setThreadGroups(ungrouped([thread]));
+          return;
+        case "set-captain-avatar":
+        case "clear-captain-avatar":
+          setCaptainAvatar(threadRef, action);
           return;
         case "make-captain":
         case "end-captain":

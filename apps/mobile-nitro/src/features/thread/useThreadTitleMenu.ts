@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { captainAvatarMenu, supportsCaptainAvatars } from "@t3tools/client-runtime/state/captain";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadTitleSnoozes,
@@ -15,10 +16,12 @@ import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
 import * as Actions from "../home/threadListActions.ts";
+import { changeCaptainAvatar } from "./threadCaptainActions.ts";
 
 export function useThreadTitleMenu(
   environmentId: EnvironmentId,
   thread: EnvironmentThreadShell | null,
+  canOperate: boolean,
 ) {
   const m = useMessages();
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
@@ -55,10 +58,17 @@ export function useThreadTitleMenu(
     ...(menu.snooze ? [snooze] : []),
     primary,
     ...(menu.settleSnoozed ? [settle] : []),
+    ...captainAvatarMenu(thread.captain, canOperate && supportsCaptainAvatars(config), m),
   ];
   return {
     items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
     onSelect: async (id: string) => {
+      if (id === "set-captain-avatar" || id === "clear-captain-avatar") {
+        return changeCaptainAvatar(
+          { environmentId, threadId: thread.id },
+          id === "clear-captain-avatar",
+        );
+      }
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id === settle.id) return void Actions.settleThread(thread);

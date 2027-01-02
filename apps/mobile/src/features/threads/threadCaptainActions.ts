@@ -2,6 +2,8 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type CaptainGroupOffer,
   makeCaptain,
+  prepareCaptainAvatar,
+  supportsCaptainAvatars,
   moveThreadsWithOneUndo,
 } from "@t3tools/client-runtime/state/captain";
 import {
@@ -18,6 +20,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
@@ -26,6 +29,7 @@ import { msg, type M } from "gt-react-native";
 import { Platform } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { pickCaptainAvatar } from "../../lib/composerImages";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { linkDraftAtom } from "../../state/linkDraft";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
@@ -33,6 +37,7 @@ import { peerLinkEnvironment } from "../../state/peerLinks";
 import { environmentPresentations } from "../../state/presentation";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { readEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { showThreadUndoNotice } from "../home/thread-undo-notice";
@@ -43,6 +48,38 @@ export const captainClaimEnvironmentsAtom = Atom.make((get) =>
 ).pipe(Atom.withLabel("mobile-captain-claim-environments"));
 
 type ThreadRef = Pick<EnvironmentThreadShell, "environmentId" | "id">;
+
+export async function changeCaptainAvatar(thread: ThreadRef, clear: boolean, m: M) {
+  const { environmentId, id: threadId } = thread;
+  const title = m(msg("Could not update captain avatar"));
+  let avatar: string | null | undefined;
+  try {
+    avatar = await prepareCaptainAvatar(
+      { environmentId, threadId },
+      clear ? null : pickCaptainAvatar,
+      (id) =>
+        readEnvironmentScope(id, AuthOrchestrationOperateScope) &&
+        supportsCaptainAvatars(appAtomRegistry.get(environmentServerConfigsAtom).get(id)),
+    );
+  } catch {
+    Dialog.alert(title, m(msg("Choose another image and try again.")));
+    return;
+  }
+  if (avatar === undefined) return;
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.setCaptainAvatar,
+    { environmentId, input: { threadId, avatar } },
+    { reportFailure: false, reportDefect: false },
+  );
+  if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+    Dialog.alert(
+      title,
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+        m(msg("Check the connection and try again.")),
+    );
+  }
+}
 
 async function sendCaptain(thread: ThreadRef, captain: boolean, m: M): Promise<boolean> {
   const result = await runAtomCommand(

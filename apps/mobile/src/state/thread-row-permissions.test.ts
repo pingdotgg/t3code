@@ -23,11 +23,15 @@ function sessionState(scopes: ReadonlyArray<string>): AuthSessionState {
   } as unknown as AuthSessionState;
 }
 
-function serverConfig(options: { readonly guestSharingEnabled?: boolean }): ServerConfig {
+function serverConfig(options: {
+  readonly guestSharingEnabled?: boolean;
+  readonly captainAvatars?: boolean;
+}): ServerConfig {
   return {
     environment: {
       capabilities: {
         peerLinks: true,
+        captainAvatars: options.captainAvatars,
       },
     },
     settings: {
@@ -85,6 +89,7 @@ describe("createThreadRowPermissionsAtom", () => {
       canMoveThreads: true,
       canGroupThreads: false,
       captainsEnabled: false,
+      canEditCaptainAvatar: false,
     });
     expect(granted.get(ENV_B)).toBe(previousB);
 
@@ -98,8 +103,19 @@ describe("createThreadRowPermissionsAtom", () => {
       canMoveThreads: false,
       canGroupThreads: false,
       captainsEnabled: false,
+      canEditCaptainAvatar: false,
     });
     expect(deniedB.get(ENV_A)).toBe(granted.get(ENV_A));
+
+    registry.set(
+      configs,
+      new Map([
+        [ENV_A, serverConfig({ guestSharingEnabled: true, captainAvatars: true })],
+        [ENV_B, serverConfig({ captainAvatars: true })],
+      ]),
+    );
+    expect(registry.get(permissionsAtom).get(ENV_A)?.canEditCaptainAvatar).toBe(true);
+    expect(registry.get(permissionsAtom).get(ENV_B)?.canEditCaptainAvatar).toBe(false);
   });
 
   it("asks for no session until the launch is fresh, then follows each of them", () => {

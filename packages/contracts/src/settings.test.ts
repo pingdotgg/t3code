@@ -172,6 +172,16 @@ describe("resolveIdleCompaction", () => {
   });
 });
 
+it("keeps existing sidebars unchanged and persists the Captains section independently of Working", () => {
+  const previous = decodeClientSettings({ sidebarWorkingShelfEnabled: false });
+  expect(previous.sidebarCaptainsShelfEnabled).toBe(false);
+  const saved = encodeClientSettings({ ...previous, sidebarCaptainsShelfEnabled: true });
+  expect(decodeClientSettings(saved)).toMatchObject({
+    sidebarCaptainsShelfEnabled: true,
+    sidebarWorkingShelfEnabled: false,
+  });
+});
+
 describe("ClientSettings quit confirmation", () => {
   it.each([
     [true, "hold"],

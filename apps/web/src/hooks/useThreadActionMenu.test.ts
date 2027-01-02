@@ -16,6 +16,8 @@ function deferred<T>() {
 
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
+  captain: false,
+  avatarHost: "primary",
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
@@ -62,11 +64,13 @@ vi.mock("../state/entities", () => ({
   readEnvironmentCaptainsEnabled: () => false,
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
+  readEnvironmentSupportsCaptainAvatars: (id: string) => id === state.avatarHost,
   readThreadShell: () => ({
     id: "thread",
     environmentId: "secondary",
     projectId: "project",
     title: "Thread",
+    captain: state.captain ? { promotedAt: "2026-01-01T00:00:00.000Z" } : null,
     branch: "main",
     worktreePath: null,
     lineage: { relationshipToParent: null },
@@ -151,6 +155,7 @@ vi.mock("./useMoveToCaptain", () => ({
   readCaptainsFor: () => [],
   useMoveToCaptain: () => vi.fn(),
 }));
+vi.mock("./useSetCaptainAvatar", () => ({ useSetCaptainAvatar: () => vi.fn() }));
 vi.mock("./useThreadActions", () => ({
   canTurnThreadIntoProject: () => false,
   useThreadActions: () =>
@@ -194,6 +199,8 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
 
 beforeEach(() => {
   state.granted = new Set(["primary"]);
+  state.captain = false;
+  state.avatarHost = "primary";
   state.effects = [];
   state.latestRun = null;
   state.completed = deferred<void>();
@@ -201,6 +208,16 @@ beforeEach(() => {
 });
 
 describe("thread menu permissions", () => {
+  it("uses the captain's host for avatar support when it differs from the primary host", () => {
+    state.granted.add("secondary");
+    state.captain = true;
+    const menu = createMenu();
+    const actions = () => menu.readMenu()?.items.map((item) => item.id);
+    expect(actions()).not.toContain("set-captain-avatar");
+    state.avatarHost = "secondary";
+    expect(actions()).toContain("set-captain-avatar");
+  });
+
   it.each(["delete"] as const)("%s rechecks after the menu closes", async (action) => {
     state.granted.add("secondary");
     const choice = deferred<ThreadActionMenuId | null>();

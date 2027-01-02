@@ -639,6 +639,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         case "unsettle":
           command = { ...common, type: `thread.${input.action}`, reason: "user" };
           break;
+        case "clear_captain_avatar":
+          command = { ...common, type: "thread.captain-avatar.set", avatar: null };
+          break;
+        case "set_captain_avatar":
+          if (!input.avatar) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "set_captain_avatar requires an avatar.",
+            });
+          }
+          command = { ...common, type: "thread.captain-avatar.set", avatar: input.avatar };
+          break;
         case "mark_unread":
           command = { ...common, type: "thread.mark-unread" };
           break;

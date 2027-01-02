@@ -5,7 +5,12 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
-import { threadArrangementPreviewTops } from "@t3tools/client-runtime/state/thread-order";
+import {
+  activeThreadMoveOrder,
+  threadArrangementPreviewTops,
+  threadArrangementRows,
+  type ThreadArrangementRow as Row,
+} from "@t3tools/client-runtime/state/thread-order";
 import {
   getThreadListOrderedSection,
   partitionThreadList,
@@ -61,15 +66,6 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 const keyOf = (thread: EnvironmentThreadShell) => scopedThreadKey(thread.environmentId, thread.id);
 type Section = "pinned" | "active" | "snoozed" | "settled";
 type Destination = Exclude<ThreadMoveDestination, string>;
-type Row = {
-  key: string;
-  section: Section;
-  thread?: EnvironmentThreadShell;
-  /** The Settled section's "Show more" row. */
-  more?: true;
-  offset: number;
-  height: number;
-};
 type Drag = {
   orderVersion: string;
   sourceSection: Section;
@@ -81,6 +77,7 @@ type Drag = {
 };
 
 const SECTION_LABELS = {
+  captains: msg({ context: "thread list section" })`Captains`,
   pinned: msg({ context: "thread list section" })`Pinned`,
   active: msg({ context: "thread list section" })`Active`,
   snoozed: msg({ context: "thread list section" })`Snoozed`,
@@ -206,7 +203,8 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   useLiveThreadRows();
   const holdingRows = useAtomValue(steadyShellsHoldingAtom);
   const { moveThread } = useThreadListActions();
-  const { workingShelfEnabled, boringSidebarEnabled } = useThreadListShelfPreferences();
+  const { captainsShelfEnabled, workingShelfEnabled, boringSidebarEnabled } =
+    useThreadListShelfPreferences();
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
@@ -233,19 +231,32 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     const parked = threads.filter(
       (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
     );
-    return {
-      pinned: adjacentGroupMembers([...pinned, ...followers]),
-      arrangeablePinned: pinned,
-      followers,
-      active: boringSidebarEnabled
+    const moveOrder = activeThreadMoveOrder(
+      boringSidebarEnabled
         ? sortWorkingThreadsBySend(active)
         : workingShelfEnabled
           ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
           : active,
+      captainsShelfEnabled && !boringSidebarEnabled,
+    );
+    return {
+      pinned: adjacentGroupMembers([...pinned, ...followers]),
+      arrangeablePinned: pinned,
+      followers,
+      active: moveOrder.ordered,
+      captainCount: moveOrder.captainCount,
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
-  }, [threads, now, queuedThreadKeys, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
+  }, [
+    threads,
+    now,
+    queuedThreadKeys,
+    pendingOrder,
+    captainsShelfEnabled,
+    workingShelfEnabled,
+    boringSidebarEnabled,
+  ]);
   const listedSettled = sections.settled.filter(olderSettledShelf.isListed);
   const olderSettledFailed = useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
   const visibleSettled = listedSettled.slice(0, settledVisibleCount);
@@ -255,6 +266,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     const planner = (section: "pinned" | "active") =>
       createThreadMovePlanner({
         ordered: section === "pinned" ? sections.arrangeablePinned : sections.active,
+        captainCount: sections.captainCount,
         allThreads: threads,
         section,
         reorderableEnvironmentIds:
@@ -266,25 +278,18 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       });
     return { pinned: planner("pinned"), active: planner("active") };
   }, [sections, threads, listEnvironments, activeAutoSorted]);
-  const rows = useMemo(() => {
-    const result: Row[] = [];
-    let offset = 0;
-    for (const section of ["pinned", "active", "snoozed", "settled"] as const) {
-      if (section === "snoozed" && sections[section].length === 0) continue;
-      result.push({ key: section, section, offset, height: headerHeight });
-      offset += headerHeight;
-      if ((section === "snoozed" || section === "settled") && !expanded[section]) continue;
-      for (const thread of section === "settled" ? visibleSettled : sections[section]) {
-        result.push({ key: keyOf(thread), section, thread, offset, height: rowHeight });
-        offset += rowHeight;
-      }
-      if (section === "settled" && settledCount > visibleSettled.length) {
-        result.push({ key: "settled-more", section, more: true, offset, height: rowHeight });
-        offset += rowHeight;
-      }
-    }
-    return result;
-  }, [sections, expanded, visibleSettled, settledCount, rowHeight, headerHeight]);
+  const rows = useMemo(
+    () =>
+      threadArrangementRows({
+        sections,
+        expanded,
+        visibleSettled,
+        settledCount,
+        rowHeight,
+        headerHeight,
+      }),
+    [sections, expanded, visibleSettled, settledCount, rowHeight, headerHeight],
+  );
   const list = useRef<LegendListRef>(null);
   const geometry = useRef({ height: 0, offset: 0 });
   const drag = useRef<Drag | null>(null);
@@ -349,7 +354,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
         ? { section: "pinned", targetId: anchor.key, placement: "after" }
         : {
             section: target.section,
-            targetId: target.thread ? target.key : null,
+            targetId: target.thread ? target.key : (target.firstId ?? null),
             placement:
               !target.thread || contentY < target.offset + target.height / 2 ? "before" : "after",
           };
@@ -453,6 +458,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
           keys: visiblePreview?.orderKeys ?? new Map(),
           now,
           boringSidebarEnabled,
+          captainsShelfEnabled,
           workingShelfEnabled,
           returnedAt: threadListInboxReturns.returnedAt,
           headerHeight,
@@ -558,9 +564,9 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                         key={item.offset}
                         height={item.height}
                         dragging={visiblePreview !== null}
-                        lifted={item.key === sourceRow?.key}
+                        lifted={item.key === sourceRow?.key || previewTop === null}
                         offset={
-                          previewTop !== undefined
+                          previewTop != null
                             ? previewTop - item.offset
                             : sourceRow && insertionOffset !== undefined
                               ? threadDragGapOffset(
@@ -669,11 +675,8 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                             }}
                           >
                             <Text className="text-sm font-t3-semibold text-foreground-muted">
-                              {gt`${{ section: m(SECTION_LABELS[item.section]) }} (${{
-                                count:
-                                  item.section === "settled"
-                                    ? settledCount
-                                    : sections[item.section].length,
+                              {gt`${{ section: m(SECTION_LABELS[item.key === "captains" ? "captains" : item.section]) }} (${{
+                                count: item.headerCount ?? 0,
                               }})`}
                             </Text>
                           </Pressable>

@@ -2455,7 +2455,7 @@ function ThreadDetailBody(
                           style={{ width: "100%", maxWidth: contentMaxWidth }}
                         >
                           <CaptainWorkerBar
-                            captainTitle={runningCaptain.title}
+                            captainThread={runningCaptain}
                             onRemove={
                               props.canOperateThread &&
                               canRemoveFromCaptain(props.selectedThread.source, runningCaptain.id)

@@ -50,9 +50,11 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts/chatAttachment";
+import { CAPTAIN_AVATAR_MAX_BYTES, CAPTAIN_AVATAR_SIZE } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
@@ -665,6 +667,29 @@ export async function uploadAttachmentsForSend(
 }
 
 let picker: T3UIKit | undefined;
+
+/** Cancellation is distinct from removing the existing avatar. */
+export async function pickCaptainAvatar(): Promise<string | undefined> {
+  picker ??= new T3UIKit();
+  const { attachments, failedNames } = await picker.pickMedia({
+    ...pickerOptions(1),
+    maxImageBytes: CAPTAIN_AVATAR_MAX_BYTES,
+    maxImageEdge: CAPTAIN_AVATAR_SIZE,
+    // The iOS picker keeps other supported formats at their original dimensions.
+    imageMimeTypes: ["image/jpeg", "image/png"],
+  });
+  try {
+    const [photo] = attachments;
+    if (!photo && failedNames.length === 0) return undefined;
+    if (photo?.kind !== "image" || photo.sizeBytes > CAPTAIN_AVATAR_MAX_BYTES) {
+      throw new Error("Invalid avatar image");
+    }
+    const bytes = await t3Platform().readCacheFileBytes(photo.path);
+    return `data:${photo.mimeType};base64,${Base64.encode(new Uint8Array(bytes))}`;
+  } finally {
+    discardAttachmentFiles(attachments);
+  }
+}
 
 // Native T3UIKit treats non-positive maxImageEdge as 0 on iOS and falls back to 2048 on Android;
 // 1,000,000 preserves original dimensions on both without changing the native bridge.

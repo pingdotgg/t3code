@@ -51,6 +51,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { themeFor, useTheme } from "../../ui/theme.ts";
 import { ChoiceMenuRow, Note, ToggleRow } from "./controls.tsx";
 import { AddThemeCard, CustomThemeMenu } from "./CustomThemes.tsx";
+import { captainsShelfSettingAtom } from "./EnvironmentPicker.tsx";
 import { ThemePreviewPane } from "./ThemePreviewPane.tsx";
 
 const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: string | Msg }> = [
@@ -566,6 +567,7 @@ function TerminalPreview(props: { readonly fontSize: number }) {
 
 export function AppearanceScreen() {
   const preferences = useAtomValue(preferencesAtom);
+  const captainsShelfEnabled = useAtomValue(captainsShelfSettingAtom);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const typography = useAppearanceTypography();
   const theme = useTheme();
@@ -769,6 +771,21 @@ export function AppearanceScreen() {
               />
             ) : null}
           </GroupedSection>
+
+          {captainsShelfEnabled !== null ? (
+            <GroupedSection key="sidebar" title={m(msg("Sidebar"))}>
+              <ToggleRow
+                title={m(msg("Captains section"))}
+                description={m(
+                  msg(
+                    "Show captains in a separate section above other active threads. The boring sidebar keeps them in project folders.",
+                  ),
+                )}
+                value={preferencesLoaded ? captainsShelfEnabled : null}
+                onChange={(captainsShelfEnabled) => void savePreferences({ captainsShelfEnabled })}
+              />
+            </GroupedSection>
+          ) : null}
 
           <GroupedSection key="usage-limits">
             <ToggleRow

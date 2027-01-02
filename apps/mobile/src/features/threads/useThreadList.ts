@@ -13,7 +13,7 @@ import type {
 import {
   buildThreadListItems,
   buildThreadListRowItems,
-  getThreadListOrderedSection,
+  getThreadListMoveOrder,
   resolveOlderSettledScopes,
   threadListInboxReturns,
   threadListLayoutTime,
@@ -181,6 +181,8 @@ export function useThreadList(input: {
   readonly pendingOrder: LayoutInput["pendingOrder"];
   readonly shelfPreferencesLoaded: boolean;
   readonly toggledGroupKeys?: ReadonlySet<string>;
+  readonly captainsShelfEnabled: boolean;
+  readonly captainsShelfExpanded: boolean;
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
   readonly projectFolders?: ThreadListProjectFolders | null;
@@ -209,38 +211,53 @@ export function useThreadList(input: {
   // Section order does not depend on reorder permissions, so host readiness updates skip re-sorting.
   const orderedReorderSections = useMemo(
     () => ({
-      pinned: getThreadListOrderedSection({
+      pinned: getThreadListMoveOrder({
         threads,
         section: "pinned",
+        captainsShelfEnabled: false,
         pendingOrder: input.pendingOrder,
         now: layoutTime,
         queuedThreadKeys: input.queuedThreadKeys,
       }),
       active: activeReorderDisabled
-        ? []
-        : getThreadListOrderedSection({
+        ? { ordered: [], captainCount: 0 }
+        : getThreadListMoveOrder({
             threads,
             section: "active",
+            captainsShelfEnabled: input.captainsShelfEnabled,
             pendingOrder: input.pendingOrder,
             now: layoutTime,
             queuedThreadKeys: input.queuedThreadKeys,
           }),
     }),
-    [threads, input.pendingOrder, layoutTime, input.queuedThreadKeys, activeReorderDisabled],
+    [
+      threads,
+      input.pendingOrder,
+      layoutTime,
+      input.queuedThreadKeys,
+      activeReorderDisabled,
+      input.captainsShelfEnabled,
+    ],
   );
   const pinnedReorderMask =
     input.pendingOrder != null
       ? ""
-      : reorderableSectionMask(orderedReorderSections.pinned, input.pinReorderEnvironmentIds);
+      : reorderableSectionMask(
+          orderedReorderSections.pinned.ordered,
+          input.pinReorderEnvironmentIds,
+        );
   const activeReorderMask =
     input.pendingOrder != null || activeReorderDisabled
       ? ""
-      : reorderableSectionMask(orderedReorderSections.active, input.activeReorderEnvironmentIds);
+      : reorderableSectionMask(
+          orderedReorderSections.active.ordered,
+          input.activeReorderEnvironmentIds,
+        );
   // Compute move availability per section; per-row planning is quadratic.
   const moveAvailability = useMemo(() => {
     const sectionAvailability = (
       section: "pinned" | "active",
-      ordered: ReadonlyArray<LayoutInput["threads"][number]>,
+      { ordered, captainCount }: ReturnType<typeof getThreadListMoveOrder>,
       reorderMask: string,
     ) =>
       ordered.length === 0
@@ -251,6 +268,7 @@ export function useThreadList(input: {
             pendingOrder: input.pendingOrder,
             reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(ordered, reorderMask),
             ordered,
+            captainCount,
           });
     return new Map([
       ...sectionAvailability("pinned", orderedReorderSections.pinned, pinnedReorderMask),
@@ -303,6 +321,8 @@ export function useThreadList(input: {
         queuedThreadKeys: input.queuedThreadKeys,
         settledLimit: input.settledLimit,
         now: layoutTime,
+        captainsShelfEnabled: input.captainsShelfEnabled,
+        captainsShelfExpanded: input.captainsShelfExpanded,
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
         projectFolders,
@@ -337,6 +357,8 @@ export function useThreadList(input: {
       input.queuedThreadKeys,
       input.settledLimit,
       layoutTime,
+      input.captainsShelfEnabled,
+      input.captainsShelfExpanded,
       workingShelfEnabled,
       input.workingShelfExpanded,
       projectFolders,
@@ -386,18 +408,12 @@ export function useThreadList(input: {
       visibleReorderMask,
     );
     return buildThreadListRowItems({
-      items: layout.items,
+      ...layout,
       pendingTasks,
-      projectFolders: layout.projectFolders,
-      workingCount: layout.workingCount,
+      captainsShelfExpanded: input.captainsShelfExpanded,
       workingShelfExpanded: input.workingShelfExpanded,
-      workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
-      snoozedCount: layout.snoozedCount,
       snoozedShelfExpanded: input.snoozedShelfExpanded,
-      snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
-      settledCount: layout.settledCount,
       settledShelfExpanded: input.settledShelfExpanded,
-      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
       snoozeLabelNow: threadListMinute(input.now),
       pinReorderEnvironmentIds: visibleReorderEnvironmentIds.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: visibleReorderEnvironmentIds.activeReorderEnvironmentIds,
@@ -405,12 +421,12 @@ export function useThreadList(input: {
       queuedThreadKeys: input.queuedThreadKeys,
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
-      groupHeadings: layout.groupHeadings,
       resolve: messages,
     });
   }, [
     layout,
     pendingTasks,
+    input.captainsShelfExpanded,
     input.workingShelfExpanded,
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,

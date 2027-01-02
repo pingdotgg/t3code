@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  captainAvatarRowLayout,
   insertSidebarRowSpacer,
   MOBILE_DEFAULT_STORED_LAYOUT,
   moveSidebarRowToken,
   newestAgentSidebarRowLayout,
   resolveSidebarRowLayout,
+  resolveSidebarRowLines,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   SIDEBAR_ROW_ITEMS,
@@ -18,6 +20,26 @@ import {
 const ids = (tokens: ReadonlyArray<{ id: string }> | null) => tokens?.map((token) => token.id);
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 const VISIBLE_LINES = ["top", "middle", "bottom"] as const;
+
+it("keeps visible links on the captain avatar's second line, even when the user moved them", () => {
+  const layout = resolveSidebarRowLayout(
+    { top: ["issues", "title:wrap"], middle: ["pullRequest"] },
+    MOBILE_DEFAULT_STORED_LAYOUT,
+  );
+  const avatar = captainAvatarRowLayout(layout);
+  expect(ids(avatar.top)).toEqual(["title", "time"]);
+  expect(ids(avatar.bottom)).toEqual(["spacer", "issues", "pullRequest"]);
+  const hidden = captainAvatarRowLayout(withoutSidebarRowItem(layout, "issues"));
+  expect(ids(hidden.bottom)).toEqual(["spacer", "pullRequest"]);
+  const rows = resolveSidebarRowLines({
+    lines: hidden,
+    titleLine: "top",
+    keepLines: hidden.keepLines,
+    hasContent: () => false,
+  });
+  expect(rows.middle).toBeNull();
+  expect(rows.bottom).toBe(hidden.bottom);
+});
 
 it("drops a chip on the nearest wrapped line from padding, a gap or its own line", () => {
   const chips = [

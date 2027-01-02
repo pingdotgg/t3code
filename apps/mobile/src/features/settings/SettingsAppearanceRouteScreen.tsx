@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { useCaptainsShelfSetting } from "./settings-environment-filter";
 import { CodeAppearanceSection } from "./appearance/sections/CodeAppearanceSection";
 import { TerminalAppearanceSection } from "./appearance/sections/TerminalAppearanceSection";
 import { TextAppearanceSection } from "./appearance/sections/TextAppearanceSection";
@@ -21,6 +22,7 @@ export function SettingsAppearanceRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const showUsed = useAtomValue(usageLimitsShowUsedAtom);
+  const captainsShelfEnabled = useCaptainsShelfSetting();
   const savePreferences = useAtomCommand(saveMobilePreferences);
 
   return (
@@ -48,6 +50,14 @@ export function SettingsAppearanceRouteScreen() {
             value={showUsed === true}
             onValueChange={(value) => void savePreferences({ usageLimitsShowUsed: value })}
           />
+          {captainsShelfEnabled !== null ? (
+            <SettingsSwitchRow
+              label={gt`Captains section`}
+              subtitle={gt`Show captains in a separate section above other active threads. The boring sidebar keeps them in project folders.`}
+              value={captainsShelfEnabled}
+              onValueChange={(value) => void savePreferences({ captainsShelfEnabled: value })}
+            />
+          ) : null}
           <SettingsRow icon="text.alignleft" label={gt`Thread rows`} target="SettingsThreadRows" />
         </SettingsSection>
       </ScrollView>

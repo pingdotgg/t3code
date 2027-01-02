@@ -51,7 +51,7 @@ import {
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { AssetImageDimensions } from "./assets.ts";
-import { ChatAttachment } from "./chatAttachment.ts";
+import { ChatAttachment, ChatAttachmentId } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
@@ -627,12 +627,20 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+export const CAPTAIN_AVATAR_SIZE = 192;
+export const CAPTAIN_AVATAR_MAX_BYTES = 256 * 1024;
+export const CaptainAvatarDataUrl = Schema.String.check(
+  Schema.isMaxLength(4 * Math.ceil(CAPTAIN_AVATAR_MAX_BYTES / 3) + 32),
+  Schema.isPattern(/^data:image\/(png|jpeg|webp);base64,/),
+);
+
 /**
  * Labs "T3 Captains": this thread delegates its work and speaks to the user only through
  * `message_user`. Clients hide what it writes and does from `promotedAt` on.
  */
 export const ThreadCaptain = Schema.Struct({
   promotedAt: IsoDateTime,
+  avatarAttachmentId: Schema.optional(ChatAttachmentId),
   /** Where its work stands, in its own words, for its card in the thread lists. */
   status: Schema.optional(TrimmedNonEmptyString),
 });
@@ -4019,6 +4027,12 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     captain: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.captain-avatar.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    avatar: Schema.NullOr(CaptainAvatarDataUrl),
   }),
   Schema.Struct({
     /**

@@ -312,6 +312,34 @@ describe("sidebar collision detection", () => {
 });
 
 describe("sidebar drag projection", () => {
+  it("reorders captains above Idle without letting regular threads sort into Captains", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      marker("captains-header"),
+      { kind: "thread", key: "one", section: "active", captain: true },
+      { kind: "thread", key: "two", section: "active", captain: true },
+      marker("idle-header"),
+      marker("active-placeholder"),
+      thread("idle", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const result = preview({ items, settledOrder: [], settledExpanded: false }, "one", "two");
+    expect(result.get("two")?.y).toBe(-83);
+    expect(result.get(sidebarMarkerId("captains-header"))).toEqual(stationary);
+    expect(result.get(sidebarMarkerId("idle-header"))).toEqual(stationary);
+    expect(result.get("idle")).toEqual(stationary);
+    expect(resolveSidebarDropTarget(items, "one", "idle")).toBeNull();
+    expect(resolveSidebarDropTarget(items, "idle", "two")).toBeNull();
+    expect(resolveSidebarDropTarget(items, "one", sidebarMarkerId("pinned-divider"))?.section).toBe(
+      "pinned",
+    );
+    expect(resolveSidebarDropTarget(items, "one", sidebarMarkerId("settled-header"))?.section).toBe(
+      "settled",
+    );
+  });
+
   it.each([["a2", "a1"]])(
     "restores every row and marker when dragging %s out after hovering %s",
     (active, over) => {

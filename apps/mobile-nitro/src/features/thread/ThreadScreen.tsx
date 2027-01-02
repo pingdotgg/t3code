@@ -2,6 +2,7 @@ import {
   type CaptainStatus,
   canRemoveFromCaptain,
   captainCounts,
+  captainRowLine,
   composerQuestions,
   captainStatus,
   captainStatusText,
@@ -207,6 +208,7 @@ import { reconnectEnvironment } from "../settings/environmentActions.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
+import { CaptainAvatar } from "./CaptainAvatar.tsx";
 import { CaptainRequests } from "./CaptainRequests.tsx";
 import { CaptainWorkerBar } from "./CaptainWorkerBar.tsx";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
@@ -676,10 +678,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     thread !== null,
   );
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
-  const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell, canOperate);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
   const questions = requests?.userInputs ?? [];
   const userInput = (shell?.captain ? composerQuestions(questions) : questions)[0] ?? null;
@@ -1550,7 +1552,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
         {runningCaptain !== null && shell ? (
           <CaptainWorkerBar
-            captainTitle={runningCaptain.title}
+            captainThread={runningCaptain}
             onRemove={
               canOperate && canRemoveFromCaptain(shell.source, runningCaptain.id)
                 ? () =>
@@ -1607,6 +1609,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       value={canUseInspectorColumn ? openInspectorPreview : null}
     >
       {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
+      {/* On Android every short child of KeyboardInset rides the keyboard. */}
+      {shell?.captain?.avatarAttachmentId ? (
+        <CaptainHeader
+          environmentId={environmentId}
+          attachmentId={shell.captain.avatarAttachmentId}
+          status={captainRowLine(shell, captainRequestThreads, m)?.text ?? m(msg("Captain"))}
+          onOpenThreads={hasSubagents && !inspectorPreview ? openAgents : undefined}
+        />
+      ) : null}
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
       <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
@@ -1758,6 +1769,49 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         )}
       </KeyboardInset>
     </ThreadInspectorPreviewContext.Provider>
+  );
+}
+
+/** The native title accepts text only. Keep the captain's picture and status together below it. */
+function CaptainHeader(props: {
+  readonly environmentId: EnvironmentId;
+  readonly attachmentId: string;
+  readonly status: string;
+  readonly onOpenThreads: (() => void) | undefined;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { top } = useSafeArea("top");
+  const sides = useThreadContentInsets();
+  const content = (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, height: 44 }}>
+      <CaptainAvatar
+        environmentId={props.environmentId}
+        attachmentId={props.attachmentId}
+        size={32}
+      />
+      <Text fontSize={14} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+        {props.status}
+      </Text>
+      {props.onOpenThreads ? <Icon name="chevron.right" size={12} color={theme.muted} /> : null}
+    </View>
+  );
+  return (
+    <View
+      layout={{ paddingTop: top, paddingLeft: sides.left + 16, paddingRight: sides.right + 16 }}
+      style={{ background: theme.screen }}
+    >
+      {props.onOpenThreads ? (
+        <Pressable
+          onPress={props.onOpenThreads}
+          accessibilityTitle={`${props.status}. ${m(msg("Threads"))}`}
+        >
+          {content}
+        </Pressable>
+      ) : (
+        content
+      )}
+    </View>
   );
 }
 

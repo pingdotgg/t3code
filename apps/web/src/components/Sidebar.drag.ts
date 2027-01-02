@@ -326,6 +326,13 @@ export function createSidebarSortingStrategy(input: {
     marker("pinned-header");
     projected.push(...groups.pinned);
     marker("pinned-divider");
+    const { captainRows } = target;
+    if (captainRows) {
+      marker("captains-header");
+      projected.push(...groups.active.filter((item) => captainRows.has(item.key)));
+      groups.active = groups.active.filter((item) => !captainRows.has(item.key));
+      if (indices.has(sidebarMarkerId("idle-header"))) marker("idle-header");
+    }
     section("active");
     if (items.some((item) => item.kind === "marker" && item.marker === "working-header")) {
       marker("working-header");
