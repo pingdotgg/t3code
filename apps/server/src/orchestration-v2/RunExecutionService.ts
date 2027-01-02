@@ -2844,6 +2844,14 @@ export const layer: Layer.Layer<
             // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
               Stream.tap(() => Queue.offer(eventArrivals, undefined)),
+              // The session manager already handled these. They carry no run state or writes.
+              Stream.filter(
+                (event) =>
+                  event.type !== "command_output.delta" &&
+                  event.type !== "background_work.lost" &&
+                  event.type !== "prompt_suggestion.updated" &&
+                  event.type !== "provider_session.updated",
+              ),
               Stream.mapEffect(withMessageMediaSizes),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
@@ -2857,8 +2865,7 @@ export const layer: Layer.Layer<
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
             }),
-            // A streamed snapshot the filter will hold back writes nothing, so it stays out of
-            // the shared commit. Only a hint: ingestion decides again when the snapshot runs.
+            // Keep state transitions that release other work ordered outside the shared commit.
             // Untraced: it runs for every snapshot.
             Effect.fnUntraced(function* (
               event: ProviderAdapter.ProviderAdapterEvent | { readonly type: "idle_flush" },
@@ -2874,9 +2881,16 @@ export const layer: Layer.Layer<
               }
               // A write that may be held must not hold the shared commit with it.
               if (yield* rootTurnReportedEnded) return false;
-              // Tool lifecycles commit as worker mutations. Waiting on the stream's
-              // earlier items here also keeps starts and completions in order.
-              if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
+              // The first root report takes the command lock and proves ownership outside the batch.
+              if (event.type === "provider_turn.updated") {
+                return (
+                  rootTurnOwnershipChecked &&
+                  event.providerTurn.runAttemptId === input.attempt.id &&
+                  event.providerTurn.providerThreadId === input.providerThread.id &&
+                  event.providerTurn.tokenUsage !== undefined &&
+                  event.providerTurn.id === (yield* Ref.get(latestRootProviderTurn))?.id
+                );
+              }
               if (event.type === "turn_item.updated") {
                 // May release held text, which a retried shared commit would find already
                 // counted as delivered.
@@ -2886,12 +2900,6 @@ export const layer: Layer.Layer<
                   Array.from(openTextItems.values()).includes(event.turnItem.threadId)
                 )
                   return false;
-                if (
-                  processBoundToolCallTypes.has(event.turnItem.type) &&
-                  (isSettledTurnItemStatus(event.turnItem.status) ||
-                    !(yield* Ref.get(activeBackgroundTurnItems)).has(event.turnItem.id))
-                )
-                  return false;
                 // Completing an inherited item revokes its route. A later replay must not
                 // coalesce away that transition when unrelated snapshots no longer intervene.
                 if (
@@ -2899,10 +2907,8 @@ export const layer: Layer.Layer<
                   isSettledTurnItemStatus(event.turnItem.status)
                 )
                   return false;
-                // The first held snapshot of a turn item still reserves its position.
-                if (!reservedHeldTurnItemIds.has(event.turnItem.id)) return true;
               }
-              return !assistantStreaming.holds(event, DateTime.toEpochMillis(yield* DateTime.now));
+              return true;
             }),
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
           )

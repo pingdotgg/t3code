@@ -55,6 +55,7 @@ const control: ProviderAdapter.ProviderAdapterEvent = {
 const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
   beforeCommit: Effect.Effect<void> = Effect.void,
   isViewed?: (threadId: string) => boolean,
+  gatherMillis?: number,
 ) {
   const output = yield* Queue.unbounded<ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>>();
   let current: ProviderAdapter.ProviderAdapterEvent[] = [];
@@ -69,6 +70,7 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
     true,
     undefined,
     isViewed,
+    gatherMillis,
   );
   const process = (raw: ProviderAdapter.ProviderAdapterEvent) =>
     raw.type === "background_work.updated"
@@ -78,6 +80,48 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
         });
   return { ...coordinator, process, output };
 });
+
+it.effect("only flushes the due or requested thread and drains the rest on shutdown", () =>
+  Effect.gen(function* () {
+    let open = "viewed";
+    const recorder = yield* recordBatches(Effect.void, (id) => id === open, 5000);
+    const send = Effect.fnUntraced(function* (id: string) {
+      const event = snapshot(id, id, id);
+      yield* recorder
+        .consume(
+          Stream.concat(Stream.make(event), Stream.never),
+          recorder.process,
+          Effect.succeed(false),
+          Effect.succeed(true),
+          { threadId: id, delegated: false },
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      return event;
+    });
+    const background = yield* send("background");
+    const viewed = yield* send("viewed");
+    const stopped = yield* send("stopped");
+    const opened = yield* send("opened");
+    yield* TestClock.adjust(249);
+    assert.equal(yield* Queue.size(recorder.output), 0);
+    yield* TestClock.adjust(1);
+    assert.deepEqual(yield* Queue.takeAll(recorder.output), [[viewed]]);
+    yield* recorder.barrier(Effect.void, ["stopped"], "command");
+    assert.deepEqual(yield* Queue.takeAll(recorder.output), [[stopped]]);
+    open = "opened";
+    recorder.wakeWorker();
+    yield* TestClock.adjust(0);
+    assert.deepEqual(yield* Queue.takeAll(recorder.output), [[opened]]);
+    yield* TestClock.adjust(4749);
+    assert.equal(yield* Queue.size(recorder.output), 0);
+    yield* TestClock.adjust(1);
+    assert.deepEqual(yield* Queue.takeAll(recorder.output), [[background]]);
+    const last = yield* send("last");
+    yield* TestClock.adjust(0);
+    yield* recorder.drain;
+    assert.deepEqual(yield* Queue.takeAll(recorder.output), [[last]]);
+  }),
+);
 
 it.effect("publishes preceding snapshots before a control", () =>
   Effect.gen(function* () {
@@ -545,9 +589,9 @@ it.effect("serves a command's snapshots before resuming a cut batch", () =>
 );
 
 it.effect.each([
-  { keys: ["a", "b", "a", "b", "a", "b"], kept: [0, 4, 5] },
-  // A first appearance between two snapshots of an entity keeps the earlier snapshot.
-  { keys: ["a", "b", "a", "b", "c", "a", "b"], kept: [0, 2, 3, 4, 5, 6] },
+  { keys: ["a", "b", "a", "b", "a", "b"], kept: [4, 5] },
+  // C first appeared after A and B, even though both changed again.
+  { keys: ["a", "b", "a", "b", "c", "a", "b"], kept: [5, 6, 4] },
 ])("combines superseded snapshots queued behind a busy commit: $keys", ({ keys, kept }) =>
   Effect.gen(function* () {
     const writer = yield* blockFirstCommit;

@@ -1118,7 +1118,7 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${runQuery}`))
           .map((row) => row.detail)
           .join("\n"),
-        "USING COVERING INDEX orchestration_v2_projection_turn_items_thread_run_idx (thread_id=? AND run_id=?)",
+        "USING COVERING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
       );
     }
     assert.deepEqual(
@@ -6129,7 +6129,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         )
         SELECT request.payload_json
         FROM orchestration_v2_projection_turn_items AS request
-        WHERE request.run_id IN (
+        WHERE request.inline_work_output >= 0 AND request.run_id IN (
             SELECT run_id FROM selected
             WHERE type = 'run_interrupt_result' AND run_id IS NOT NULL
           )
@@ -6137,7 +6137,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       `;
       assert.isTrue(
         retainedRequestPlan.some((row) =>
-          row.detail.includes("orchestration_v2_projection_turn_items_run_ordinal_idx"),
+          row.detail.includes("orchestration_v2_projection_turn_items_fold_run_idx"),
         ),
       );
 
@@ -15830,7 +15830,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             );
             assert.include(
               bucketPlan,
-              "USING COVERING INDEX orchestration_v2_projection_turn_items_thread_ordinal_idx (thread_id=? AND ordinal>? AND (ordinal,turn_item_id)<(?,?))",
+              "USING COVERING INDEX orchestration_v2_projection_turn_items_window_ordinal_idx (thread_id=? AND ordinal>? AND (ordinal,turn_item_id)<(?,?))",
             );
 
             const windowQuery = traced.statements.find(
