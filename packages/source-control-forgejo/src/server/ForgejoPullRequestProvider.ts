@@ -481,6 +481,7 @@ export const make = Effect.gen(function* () {
         const state = input.state === "merged" ? "closed" : input.state;
         const params = new URLSearchParams({
           state,
+          // Forgejo has no name for newest created; it is the order without `sort`.
           ...(input.sort === "created" ? {} : { sort: "recentupdate" }),
         });
         const filters = input.filters;

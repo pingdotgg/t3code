@@ -177,7 +177,6 @@ function PullRequestRowImpl({
   selected,
   showProjectTitle,
   showProvider,
-  showCreatedAt = false,
   environmentLabel,
   matchedElsewhere,
   statsKey,
@@ -194,7 +193,6 @@ function PullRequestRowImpl({
   selected: boolean;
   showProjectTitle: boolean;
   showProvider: boolean;
-  showCreatedAt?: boolean;
   environmentLabel?: string;
   matchedElsewhere?: boolean;
   /** Visibility key for deferred line-count reads. */
@@ -346,7 +344,7 @@ function PullRequestRowImpl({
             </>
           }
           metaStatus={pullRequestRowStatus(entry, resolve)}
-          updatedAt={showCreatedAt ? entry.createdAt : entry.updatedAt}
+          updatedAt={entry.updatedAt}
           layout="page"
         />
       </button>

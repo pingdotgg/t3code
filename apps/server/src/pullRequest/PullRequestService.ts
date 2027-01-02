@@ -520,6 +520,7 @@ function listSortDate(
 
 // Preserve exclusions across slices sharing a timestamp to avoid redelivery.
 function nextListCursor(
+  sort: PullRequestListSort,
   previous: ListCursor | undefined,
   fetched: ReadonlyArray<ProviderChangeRequest>,
   delivered: ReadonlyArray<ProviderChangeRequest>,
@@ -527,35 +528,34 @@ function nextListCursor(
   cursorAdvance = delivered.length,
   resumeAfter?: string,
   thinned = false,
-  sort: PullRequestListSort = "updated",
 ): string | null {
   if (fetched.length === 0) {
     // A host that filters rows itself can empty a whole slice and still have a place to resume.
     if (resumeAfter === undefined && !thinned) return null;
     const boundary = previous?.updatedBefore ?? "1970-01-01T00:00:00.000Z";
-    return listCursorAt(previous, boundary, fetched, cursorAdvance, resumeAfter, sort);
+    return listCursorAt(sort, previous, boundary, fetched, cursorAdvance, resumeAfter);
   }
   // Use all fetched rows: a slice containing only duplicates must still advance to older rows.
   const oldest = fetched.reduce((left, right) =>
     listSortDate(right, sort) < listSortDate(left, sort) ? right : left,
   );
   return listCursorAt(
+    sort,
     previous,
     listSortDate(oldest, sort),
     fetched,
     cursorAdvance,
     resumeAfter,
-    sort,
   );
 }
 
 function listCursorAt(
+  sort: PullRequestListSort,
   previous: ListCursor | undefined,
   boundary: string,
   fetched: ReadonlyArray<ProviderChangeRequest>,
   deliveredCount: number,
   resumeAfter?: string,
-  sort: PullRequestListSort = "updated",
 ): string {
   const seenAt = new Set([
     ...(previous?.updatedBefore === boundary ? previous.seenAt : []),
@@ -1954,13 +1954,13 @@ const make = Effect.gen(function* () {
                 nextCursor:
                   page.continues && page.truncated
                     ? nextListCursor(
+                        sort,
                         cursor,
                         page.items,
                         items,
                         page.cursorAdvance,
                         page.resumeAfter,
                         page.thinned,
-                        sort,
                       )
                     : null,
               };
@@ -2100,7 +2100,7 @@ const make = Effect.gen(function* () {
                 truncated: page.truncated,
                 nextCursor:
                   page.truncated && boundary !== null
-                    ? listCursorAt(cursorHere, boundary, fetched, items.length, undefined, sort)
+                    ? listCursorAt(sort, cursorHere, boundary, fetched, items.length)
                     : null,
               });
             },

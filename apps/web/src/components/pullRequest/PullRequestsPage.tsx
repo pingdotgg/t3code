@@ -219,7 +219,6 @@ export function PullRequestsPage() {
   const search = useSearch({ from: "/_chat/pull-requests" });
   const sort = search.sort ?? "ready";
   const listSort = sort === "newest" ? ("created" as const) : undefined;
-  const showCreatedAt = sort === "newest" || sort === "oldest";
   const statsPolicy: PullRequestStatsPolicy =
     sort === "ready" || sort === "largest" || sort === "smallest" ? "eager" : "visible";
   const navigate = useNavigate({ from: "/pull-requests" });
@@ -1417,7 +1416,6 @@ export function PullRequestsPage() {
           query={typedParsed.text}
           selected={selected}
           showProvider={showProvider}
-          showCreatedAt={showCreatedAt}
           statsRef={registerStatsRow}
           onSelect={selectEntry}
           onIntent={prefetchEntry}

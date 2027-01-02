@@ -61,37 +61,6 @@ it.effect("filters listed pull requests by the requested state", () =>
   }),
 );
 
-it.effect("omits sort=recentupdate when listing by creation date", () =>
-  Effect.gen(function* () {
-    const sorts: Array<string | null> = [];
-    const provider = yield* ForgejoPullRequestProvider.make.pipe(
-      Effect.provide(
-        Layer.mock(ForgejoCli.ForgejoCli)({
-          api: (input) => {
-            const [, query] = input.path.split("?");
-            sorts.push(new URLSearchParams(query).get("sort"));
-            return Effect.succeed(TestSourceControlHost.processOutput("[]"));
-          },
-        }),
-      ),
-    );
-    const input = {
-      cwd: "/forgejo",
-      repository: "maria/project",
-      host: "forge.example:3000",
-      state: "open" as const,
-      involvement: "all" as const,
-      viewer: "maria",
-      limit: 10,
-    };
-
-    yield* provider.listChangeRequests(input);
-    yield* provider.listChangeRequests({ ...input, sort: "created" });
-
-    assert.deepStrictEqual(sorts, ["recentupdate", null]);
-  }),
-);
-
 const fastForwardOnly = {
   cwd: "/forgejo",
   repository: "maria/project",

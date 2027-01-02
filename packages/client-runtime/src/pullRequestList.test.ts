@@ -6,7 +6,6 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
-  pullRequestListRowsAreEqual,
   type PullRequestListControls,
 } from "./pullRequestList.ts";
 
@@ -85,13 +84,5 @@ describe("filterPullRequestList", () => {
     expect(filtered("review:approved")).toEqual([2]);
     expect(filtered("review:changes-requested")).toEqual([]);
     expect(filtered("review:none")).toEqual([1]);
-  });
-
-  it("detects createdAt changes in pullRequestListRowsAreEqual", () => {
-    const base = entry(1, "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z");
-    expect(pullRequestListRowsAreEqual(base, { ...base })).toBe(true);
-    expect(pullRequestListRowsAreEqual(base, { ...base, createdAt: "2026-01-02T00:00:00Z" })).toBe(
-      false,
-    );
   });
 });

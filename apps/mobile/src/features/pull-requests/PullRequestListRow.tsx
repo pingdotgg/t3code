@@ -61,7 +61,6 @@ export const PullRequestListRow = memo(
     readonly selected: boolean;
     readonly sidebar: boolean;
     readonly busy: boolean;
-    readonly showCreatedAt?: boolean;
     readonly getActions: (item: EnvironmentPullRequestListEntry) => MenuProps["actions"];
     readonly onAction: (item: EnvironmentPullRequestListEntry, action: string) => void;
   }) {
@@ -208,7 +207,7 @@ export const PullRequestListRow = memo(
                   </View>
                 ) : null}
                 <Text className={cn("text-2xs tabular-nums", tertiaryForeground)}>
-                  <RelativeTime timestamp={props.showCreatedAt ? item.createdAt : item.updatedAt} />
+                  <RelativeTime timestamp={item.updatedAt} />
                 </Text>
               </View>
               <Text
@@ -258,7 +257,6 @@ export const PullRequestListRow = memo(
     previous.selected === next.selected &&
     previous.sidebar === next.sidebar &&
     previous.busy === next.busy &&
-    previous.showCreatedAt === next.showCreatedAt &&
     previous.onSelect === next.onSelect &&
     previous.onAction === next.onAction &&
     previous.getActions === next.getActions,

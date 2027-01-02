@@ -182,7 +182,10 @@ export interface ProviderChangeRequestPage {
 }
 
 export interface ProviderListCursor {
-  /** Inclusive boundary of the active sort date (`createdAt` when `sort === "created"`, `updatedAt` otherwise). */
+  /**
+   * Inclusive boundary: equal-time rows can span pages and must not be skipped. Holds the date the
+   * list is sorted by, so the created date when `sort` is `created`.
+   */
   readonly updatedBefore: string;
   readonly delivered: number;
   /**

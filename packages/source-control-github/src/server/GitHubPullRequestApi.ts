@@ -1233,6 +1233,11 @@ function matchesUnsortedListing(
 
 const SEARCH_REPOSITORY = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
+const listSortDate = (
+  item: Pick<GitHubPullRequestListItem, "createdAt" | "updatedAt">,
+  sort: PullRequestListSort | undefined,
+) => (sort === "created" ? item.createdAt : item.updatedAt);
+
 /** Unquoted repo: values must not inject qualifiers. */
 function searchQuery(input: {
   readonly repositories: ReadonlyArray<string>;
@@ -2804,10 +2809,8 @@ export const make = Effect.gen(function* () {
       // Search cannot exclude numbers, so the rows already delivered at the boundary come back
       // first; read past them so they do not use up the limit.
       const seenAt = new Set(input.cursor?.seenAt ?? []);
-      const sortDate = (item: Pick<GitHubPullRequestListItem, "createdAt" | "updatedAt">) =>
-        input.sort === "created" ? item.createdAt : item.updatedAt;
       const isSeen = (item: GitHubPullRequestListItem) =>
-        sortDate(item) === input.cursor?.updatedBefore && seenAt.has(item.number);
+        listSortDate(item, input.sort) === input.cursor?.updatedBefore && seenAt.has(item.number);
       const matches = (items: ReadonlyArray<GitHubPullRequestListItem>) =>
         items.filter((item) => matchesUnsortedListing(item, input));
       // Stack badges come from their own batched read below, for the rows that stay. The listing
@@ -2993,8 +2996,7 @@ export const make = Effect.gen(function* () {
       );
       const items = rawItems.filter(
         (item) =>
-          (input.sort === "created" ? item.createdAt : item.updatedAt) !==
-            input.cursor?.updatedBefore ||
+          listSortDate(item, input.sort) !== input.cursor?.updatedBefore ||
           !seenAt.has(`${item.repository.trim().toLowerCase()}#${item.number}`),
       );
       return {

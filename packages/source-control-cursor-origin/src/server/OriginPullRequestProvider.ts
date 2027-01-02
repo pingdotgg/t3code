@@ -628,7 +628,7 @@ export const make = Effect.gen(function* () {
         const query = new URLSearchParams({
           state: input.state,
           pageSize: String(limit),
-          sortBy: "updated",
+          sortBy: input.sort ?? "updated",
           ...(input.involvement === "authored" ? { author: input.viewer } : {}),
           ...(pageToken === undefined ? {} : { pageToken }),
         });

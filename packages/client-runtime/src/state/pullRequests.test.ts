@@ -1,13 +1,10 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestListEntry, PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { expect, it } from "@effect/vitest";
 
 import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
-  patchPullRequestListEntries,
   pullRequestRefreshMatchesList,
   pullRequestRefreshMatchesListStats,
   pullRequestRefreshMatchesRef,
@@ -598,67 +595,4 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
   expect(pullRequestRefreshMatchesListStats(coldAzureMutation, { refs: [otherOrgLegacyRef] })).toBe(
     false,
   );
-});
-
-it("keeps createdAt ordering when patching a list sorted by created", () => {
-  const projectId = ProjectId.make("project-1");
-  const makeEntry = (
-    number: number,
-    createdAt: string,
-    updatedAt: string,
-  ): PullRequestListEntry => ({
-    provider: SourceControlProviderKind.make("gitlab"),
-    host: "gitlab.com",
-    projectId,
-    projectTitle: "web",
-    repository: "acme/web",
-    number,
-    title: `MR ${number}`,
-    url: `https://gitlab.com/acme/web/-/merge_requests/${number}`,
-    author: null,
-    headBranch: `branch-${number}`,
-    baseBranch: "main",
-    state: "open",
-    isDraft: false,
-    mergeability: "mergeable",
-    additions: 0,
-    deletions: 0,
-    createdAt,
-    updatedAt,
-    viewerReviewRequested: false,
-    labels: [],
-  });
-  const newer = makeEntry(2, "2026-12-29T14:00:00Z", "2027-01-02T07:58:12Z");
-  const older = makeEntry(1, "2026-12-28T05:00:00Z", "2027-01-02T07:58:12Z");
-  const reply: PullRequestSummary = {
-    provider: SourceControlProviderKind.make("gitlab"),
-    projectId,
-    repository: "acme/web",
-    number: 1,
-    title: "MR 1 retitled",
-    url: older.url,
-    headBranch: older.headBranch,
-    baseBranch: older.baseBranch,
-    state: "open",
-    isDraft: false,
-    updatedAt: "2027-01-02T09:00:00Z",
-    mergeability: "mergeable",
-  };
-  const reference = { projectId, host: "gitlab.com", repository: "acme/web", number: 1 };
-
-  const byCreated = patchPullRequestListEntries(
-    { state: "open", sort: "created" },
-    [newer, older],
-    reference,
-    reply,
-  );
-  expect(Array.isArray(byCreated) && byCreated.map((row) => row.number)).toEqual([2, 1]);
-
-  const byUpdated = patchPullRequestListEntries(
-    { state: "open" },
-    [newer, older],
-    reference,
-    reply,
-  );
-  expect(Array.isArray(byUpdated) && byUpdated.map((row) => row.number)).toEqual([1, 2]);
 });

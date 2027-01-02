@@ -63,7 +63,6 @@ export function PullRequestListGroups({
   query,
   selected,
   showProvider,
-  showCreatedAt = false,
   statsRef,
   onSelect,
   onIntent,
@@ -84,7 +83,6 @@ export function PullRequestListGroups({
     readonly number: number;
   } | null;
   showProvider: boolean;
-  showCreatedAt?: boolean;
   statsRef: RefCallback<HTMLDivElement>;
   onSelect: (entry: PullRequestRowTarget) => void;
   onIntent: (entry: PullRequestRowTarget | null) => void;
@@ -121,7 +119,6 @@ export function PullRequestListGroups({
                     entry={entry}
                     showProjectTitle
                     showProvider={showProvider}
-                    showCreatedAt={showCreatedAt}
                     {...(environmentLabel !== undefined ? { environmentLabel } : {})}
                     matchedElsewhere={
                       query.length > 0 &&
