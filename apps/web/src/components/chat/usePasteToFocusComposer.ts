@@ -49,10 +49,10 @@ export function usePasteToFocusComposer(
         event.stopPropagation();
       }
     };
-    view.addEventListener("keydown", keyHandler, true);
+    view.addEventListener("keydown", keyHandler);
     view.addEventListener("paste", handler, true);
     return () => {
-      view.removeEventListener("keydown", keyHandler, true);
+      view.removeEventListener("keydown", keyHandler);
       view.removeEventListener("paste", handler, true);
     };
   }, [activeThreadId, composerRef, view]);

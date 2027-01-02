@@ -1963,6 +1963,117 @@ it("folds large logs containing thread links in both focused and redirected past
   expect(editor.element().textContent).not.toContain("retrying build job");
 });
 
+it("keeps large pastes folded after a shadowed paste-as-text shortcut", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(1280, 800);
+  const thread = threadWithHistory("paste-shadowed-shortcut", 1);
+  const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+  using _environment = installFakeEnvironment([thread], {
+    keybindings: [
+      ...DEFAULT_RESOLVED_KEYBINDINGS,
+      {
+        command: "sidebar.toggle",
+        shortcut: {
+          key: "v",
+          ctrlKey: !mac,
+          shiftKey: true,
+          altKey: false,
+          metaKey: mac,
+          modKey: true,
+        },
+      },
+    ],
+  });
+  using _uploads = acceptAttachmentUploads();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  const pressPasteAsText = (target: EventTarget) =>
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "V",
+        code: "KeyV",
+        ctrlKey: !mac,
+        metaKey: mac,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  const pasteLargeText = (target: EventTarget, label: string) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", `${label}\n` + "shadowed paste payload\n".repeat(2_000));
+    target.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  };
+
+  await userEvent.click(editor);
+  pressPasteAsText(editor.element());
+  pasteLargeText(editor.element(), "focused shadowed");
+  await expect.element(editor.getByText("pasted-text.txt")).toBeVisible();
+  expect(editor.element().textContent).not.toContain("shadowed paste payload");
+
+  (editor.element() as HTMLElement).blur();
+  pressPasteAsText(document.body);
+  pasteLargeText(document.body, "redirected shadowed");
+  await expect.element(editor.getByText("pasted-text-2.txt")).toBeVisible();
+  expect(editor.element().textContent).not.toContain("shadowed paste payload");
+});
+
+it("pastes large text inline after an unshadowed paste-as-text shortcut, unless prevented", async () => {
+  const thread = threadWithHistory("paste-unshadowed-shortcut", 1);
+  const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+  using _environment = installFakeEnvironment([thread]);
+  using _uploads = acceptAttachmentUploads();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  const pressPasteAsText = (target: EventTarget) =>
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "V",
+        code: "KeyV",
+        ctrlKey: !mac,
+        metaKey: mac,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  const pasteLargeText = (target: EventTarget, label: string) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", `${label}\n` + "inline paste payload\n".repeat(2_000));
+    target.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  };
+
+  const preventShortcut = (event: KeyboardEvent) => {
+    event.preventDefault();
+  };
+  document.addEventListener("keydown", preventShortcut);
+  try {
+    await userEvent.click(editor);
+    pressPasteAsText(editor.element());
+    pasteLargeText(editor.element(), "focused prevented");
+    await expect.element(editor.getByText("pasted-text.txt")).toBeVisible();
+
+    (editor.element() as HTMLElement).blur();
+    pressPasteAsText(document.body);
+    pasteLargeText(document.body, "redirected prevented");
+    await expect.element(editor.getByText("pasted-text-2.txt")).toBeVisible();
+  } finally {
+    document.removeEventListener("keydown", preventShortcut);
+  }
+
+  await userEvent.click(editor);
+  pressPasteAsText(editor.element());
+  pasteLargeText(editor.element(), "unshadowed inline");
+  await expect.poll(() => editor.element().textContent).toContain("inline paste payload");
+});
+
 // ChatView calls this once per render, so its calls count the screen's renders.
 vi.mock(import("~/components/ChatView.logic"), async (original) => {
   const logic = await original();

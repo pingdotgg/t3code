@@ -1558,6 +1558,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const hiddenThread = use(HiddenThreadContext);
   // The window that shows this composer: a thread pop-out's keys and focus are its own.
   const view = useOwnerWindow();
+  const isPasteAsTextShortcutBlocked = useEffectEvent(
+    (event: KeyboardEvent) =>
+      resolveChatShortcutCommand(event, keybindings, scriptKeybindings, {
+        readContext: () => getShortcutContext(event.target),
+      }) !== null,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to keydown, window blur and the desktop paste-as-text event to arm plain-text paste
   useEffect(() => {
     // A background composer listens on its own form, so it never hears the main composer's keys.
@@ -1572,9 +1578,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const formWindow = composerFormRef.current?.ownerDocument.defaultView ?? window;
       if (
         event instanceof formWindow.KeyboardEvent &&
+        !event.defaultPrevented &&
         event.target instanceof Node &&
         composerFormRef.current?.contains(event.target) &&
-        isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))
+        isPasteAsTextShortcut(event, isMacPlatform(navigator.platform)) &&
+        !isPasteAsTextShortcutBlocked(event)
       ) {
         armPasteAsTextShortcut();
       }
@@ -1598,12 +1606,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
     };
     target.addEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
-    target.addEventListener("keydown", onKeyDown, true);
+    target.addEventListener("keydown", onKeyDown);
     // An arm lasts a second, so a background composer can skip the window blur reset.
     if (!backgroundThread) view.addEventListener("blur", onBlur);
     return () => {
       target.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
-      target.removeEventListener("keydown", onKeyDown, true);
+      target.removeEventListener("keydown", onKeyDown);
       view.removeEventListener("blur", onBlur);
     };
   }, [backgroundThread, view]);
