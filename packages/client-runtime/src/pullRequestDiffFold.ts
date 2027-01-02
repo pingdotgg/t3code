@@ -3,6 +3,21 @@ export type DiffFoldOverride = "expanded" | "folded" | null;
 /** The reader's own fold choice per file. It is absolute, so a Viewed mark loading later keeps it. */
 export type FileDiffFoldChoices = ReadonlyMap<string, boolean>;
 
+/**
+ * One key per file, which a refreshed diff keeps: its path, and an occurrence index for entries that
+ * share one, such as the deletion and addition when a file becomes a symlink.
+ */
+export function fileDiffFoldKeys(
+  files: ReadonlyArray<{ readonly path: string }>,
+): ReadonlyArray<string> {
+  const seen = new Map<string, number>();
+  return files.map((file) => {
+    const occurrence = seen.get(file.path) ?? 0;
+    seen.set(file.path, occurrence + 1);
+    return `${occurrence}:${file.path}`;
+  });
+}
+
 export function isFileDiffCollapsed(
   fileKey: string,
   foldOverride: DiffFoldOverride,

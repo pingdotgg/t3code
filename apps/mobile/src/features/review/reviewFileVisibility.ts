@@ -1,21 +1,8 @@
+import { fileDiffFoldKeys } from "@t3tools/client-runtime/pull-request-diff-fold";
 import { useCallback, useMemo, useState } from "react";
 
 import { updateReviewExpandedFileIds, updateReviewViewedFileIds } from "./reviewState";
 import type { ReviewRenderableFile } from "./reviewModel";
-
-// File ids are scoped to one diff text, so a refresh renames every file. Expansion is
-// stored by path, which survives a refresh; the occurrence index keeps apart entries
-// that share a path, such as the deletion and addition when a file becomes a symlink.
-function getReviewFileExpansionKeys(
-  files: ReadonlyArray<ReviewRenderableFile>,
-): ReadonlyArray<string> {
-  const seen = new Map<string, number>();
-  return files.map((file) => {
-    const occurrence = seen.get(file.path) ?? 0;
-    seen.set(file.path, occurrence + 1);
-    return `${occurrence}:${file.path}`;
-  });
-}
 
 function getExpandedReviewFileKeys(
   keys: ReadonlyArray<string>,
@@ -91,10 +78,11 @@ export function useReviewFileVisibility(input: {
     threadKey,
   } = input;
 
-  const expansionKeys = useMemo(() => getReviewFileExpansionKeys(files), [files]);
+  // File ids are scoped to one diff text, so a refresh renames every file. Expansion is stored by key.
+  const expansionKeys = useMemo(() => fileDiffFoldKeys(files), [files]);
   // Nothing stored means every file is as it starts, which the first change has to write down.
   const sectionExpansionKeys = useMemo(() => {
-    const keys = getReviewFileExpansionKeys(sectionFiles);
+    const keys = fileDiffFoldKeys(sectionFiles);
     return startsFolded
       ? keys.filter((_, index) => sectionFiles[index]!.path === openedPath)
       : keys;
@@ -106,7 +94,7 @@ export function useReviewFileVisibility(input: {
     (stored: ReadonlyArray<string> | undefined): ReadonlyArray<string> => {
       if (stored === undefined) return sectionExpansionKeys;
       if (openedPath === undefined || openedFileStored) return stored;
-      const openedKeys = getReviewFileExpansionKeys(sectionFiles).filter(
+      const openedKeys = fileDiffFoldKeys(sectionFiles).filter(
         (_, index) => sectionFiles[index]!.path === openedPath,
       );
       return [...new Set([...stored, ...openedKeys])];

@@ -1,5 +1,6 @@
 import {
   type FileDiffFoldChoices,
+  fileDiffFoldKeys,
   isFileDiffCollapsed,
   withFileDiffFold,
 } from "@t3tools/client-runtime/pull-request-diff-fold";
@@ -315,6 +316,13 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
   const startsFolded = useAtomValue(preferencesAtom, (p) => p.diffFilesCollapsed);
   const [folds, setFolds] = useState<FileDiffFoldChoices>(new Map());
+  // File ids are scoped to one diff text, so a refresh renames every file.
+  const foldKeys = useMemo(() => {
+    const keys = fileDiffFoldKeys(data.files);
+    return new Map(data.files.map((file, index) => [file.id, `${sectionKey}:${keys[index]!}`]));
+  }, [data.files, sectionKey]);
+  const setFileFold = (fileId: string, collapsed: boolean) =>
+    setFolds((current) => withFileDiffFold(current, foldKeys.get(fileId)!, collapsed));
   const openedFileId =
     target?.path !== undefined &&
     target.turnCount !== undefined &&
@@ -324,7 +332,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const collapsed = data.files
     .filter((file) =>
       isFileDiffCollapsed(
-        file.id,
+        foldKeys.get(file.id)!,
         startsFolded && file.id !== openedFileId ? "folded" : null,
         folds,
       ),
@@ -461,7 +469,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const scrollToChangedFile = (fileId: string) => {
     setSelectedFileId(fileId);
-    setFolds((current) => withFileDiffFold(current, fileId, false));
+    setFileFold(fileId, false);
     handle.current?.scrollToFile(fileId);
   };
   const jumpToFile = () => {
@@ -635,14 +643,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           onToggleComment={(commentId) =>
             setCollapsedComments((current) => toggled(current, commentId))
           }
-          onToggleFile={(fileId) =>
-            setFolds((current) => withFileDiffFold(current, fileId, !collapsed.includes(fileId)))
-          }
+          onToggleFile={(fileId) => setFileFold(fileId, !collapsed.includes(fileId))}
           onToggleViewedFile={(fileId) => {
             const marking = !viewed.has(fileId);
             setViewed((current) => toggled(current, fileId));
             // Marking a file viewed closes it; unmarking opens it again.
-            setFolds((current) => withFileDiffFold(current, fileId, marking));
+            setFileFold(fileId, marking);
           }}
           onPullToRefresh={pull.onRefresh}
         />
