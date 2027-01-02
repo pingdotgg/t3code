@@ -64,7 +64,8 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 5     | 74 mobile fixes                                                                                             | Ported, 57 commits  |
 | 5b    | libghostty-vt 1.0.2, and the two terminal fixes that wait for it                                            | Ported, 3 commits   |
 | 6     | Eight named small features, with the fixes that wait for them                                               | Ported, 19 commits  |
-| 7     | The missing mobile settings                                                                                 | Open                |
+| 7a    | Mobile settings: add, configure and remove providers, ACP agents, pairing links and clients                 | Ported, 8 commits   |
+| 7b    | Mobile settings: updates, model order, ACP sessions, text generators, automatic updates                     | Open                |
 
 Some commits came forward because later fixes build on them: `#60345`, `#53260` and `#61030` in batch 1a, and `#59604`, `#63508` and `#63601` in batch 1b. Batch 1b also takes `#64395`, which adds migration `153_WorkflowStepMessage`. A commit that leaves out part of its upstream fix has a `Not ported:` line in its message.
 
@@ -216,7 +217,7 @@ Things to know about 5:
 - The shared parser refused a review comment stored as text when its file name came near 200 characters, and `#61450` brings that parser to mobile. `composerContextLegacy.ts` now shortens the label, which also fixes it on the web.
 - `#44708` changes the Legend List patch, so `pnpm-lock.yaml` has a new patch hash. Several fixes change Swift and Kotlin code, so a development client has to be rebuilt.
 - Waiting for later batches: the secret sheet half of `#61676` and `b002407c35` (`#63543`) for `#60929` in batch 6, and the provider half of `8430537c8e` (`#64390`) for the provider screens in batch 7.
-- These do not apply because the code they fix is not here: `f04f0d90b1` (grouped rows), `88314b2f63` and `0797977d0b` (row layout settings), `3f6a5ae1a3` (usage limits), `b6c202376d` (cache savings, which the usage page here does not show), `5b8ded7516` (Move to project), `1741338e68` and `a18bb574b5` (MCP servers and gateway), `c5a0f723eb` (suggested prompts), and `880f4ed84c`, `40c2f88e9d` and `2a616555ee` (`apps/mobile-nitro`). `687a77aa94` was here already. Two settings switches are features nobody asked for yet: `202d1247e8` (`#61215`, suggest the next prompt) and `53c00a40b5` (`#61216`, unload the speech model).
+- These do not apply because the code they fix is not here: `f04f0d90b1` (grouped rows), `88314b2f63` and `0797977d0b` (row layout settings), `3f6a5ae1a3` (usage limits), `b6c202376d` (cache savings, which the usage page here does not show), `5b8ded7516` (Move to project), `1741338e68` and `a18bb574b5` (MCP servers and gateway), `c5a0f723eb` (suggested prompts), and `880f4ed84c`, `40c2f88e9d` and `2a616555ee` (`apps/mobile-nitro`). `687a77aa94` was here already. Two settings switches are features: `202d1247e8` (`#61215`, suggest the next prompt) is not taken, and `53c00a40b5` (`#61216`, unload the speech model) needs the older `c5ba8711d7` (`#41501`), which adds an HTTP endpoint for it.
 
 Things to know about 5b:
 
@@ -245,6 +246,19 @@ These gaps are the same in `v0.1.18` and stay open:
 - On mobile a recognized key is in the saved draft until the question is answered.
 - A file link that needs a slow lookup can open its dialog when the user comes back to a thread they left meanwhile.
 - After a failed backend restart, the recovery window stays open once the backend works if the main window is hidden in the tray.
+
+Things to know about 7a:
+
+- The commits are `#62888`, `#62881`, `#65896`, `#64098`, `#64198`, `#64201`, `#64206` and the provider half of `#64390`. `#62888` and `#62881` move most of the web form logic into `packages/client-runtime`, so `providerStatus.ts`, `providerSettingsForm.ts` and the pairing link code have one copy for both clients.
+- From `#62876` and `#64091`, which manage MCP servers, only the form components are here. `environmentMatrix.ts` has no `found` state, because only MCP servers use it.
+- From the telemetry commit `#56412` only `ServerProviderAuth.endpointUnknown` is here. It is an optional field that the Codex probe sets and the accounts list reads.
+- DeepSeek Harness and Grok are live providers here, so **Add provider** offers both, and `isProviderSwitchFixed` must not be ported: it locks Grok's switch.
+- Only Antigravity and the Codex runtime of a ChatGPT account can be installed while signing in. Claude reports neither `canInstall` nor `canAuthenticate` here, so `install.md` says less than upstream's.
+- Adding a Claude account on mobile needs its config folder, as it did before this batch. Upstream accepts an empty one, and the account then silently uses the default account's sign-in. The web form still accepts it.
+- Six flaws that `v0.1.18` still has are fixed here. Adding a second ChatGPT account in one visit did nothing. A save whose reply was lost was not recognized where an administrator's policy fills in settings, so a retry added the account twice. An API key or variable being typed was lost when the connection dropped. Going back from an agent's page emptied the search on Android. **Sharing & access** could switch to another environment by itself when the shown one disconnected. Two quick taps could create two pairing links.
+- With a project selected in the settings filter, a provider's page hides signing in and out, because those belong to the whole environment. Before this batch mobile showed them.
+- An Android emulator with one local server covered adding DeepSeek Harness and Grok, the check for Claude's config folder, the agent search, a saved key across a dropped connection, turning a provider off, deleting one, and creating and revoking a link, in English and Chinese. Installing a runtime, a real sign-in, a QR code, several environments at once and iOS have not been tried.
+- Left out: the **Sharing & access** redesign for several environments (`#64131`, `#64329`, `#64400`), usage access and usage sources (`#64336`, `#64367`), MCP arguments (`#64285`), and the GitHub Copilot parts.
 
 Older commits that are not taken: `bb93db04cc` (`#56301`) needs the quota code this fork removed, `861a51a6c4` (`#26164`) is a feature this fork removed on purpose, `9c2f55756f` (`#51951`) belongs to Simlock, and `e1b810e48f` (`#48089`) saves little once `#47115` is in.
 
