@@ -809,6 +809,84 @@ it.effect.each(["darwin"] as const)(
   },
 );
 
+it.effect(
+  "drops shortcut bursts during Linux Wayland flight and accepts a fresh capture after landing",
+  () => {
+    const fixture = concurrentCaptureFixture("linux", true);
+    fixture.releaseAll();
+    const firstFlightStarted = Promise.withResolvers<void>();
+    const firstFlight = Promise.withResolvers<void>();
+    const secondFlightStarted = Promise.withResolvers<void>();
+    const secondFlight = Promise.withResolvers<void>();
+    fixture.first.feedback.animateTo = async () => {
+      firstFlightStarted.resolve();
+      await firstFlight.promise;
+      return undefined;
+    };
+    fixture.second.feedback.animateTo = async () => {
+      secondFlightStarted.resolve();
+      await secondFlight.promise;
+      return undefined;
+    };
+    const destination = {
+      frame: { x: 100, y: 400, width: 208, height: 112 },
+      relativeFrame: { x: 100, y: 400, width: 208, height: 112 },
+      backgroundColor: "#fff",
+      borderColor: "#ccc",
+      borderWidth: 1,
+      cornerRadius: 8,
+      scaleFactor: 1,
+    };
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const service = yield* DesktopSnapShot.make;
+        yield* service.configure(fixture.settings);
+        yield* Effect.promise(fixture.trigger);
+        const firstId = fixture.readyIds[0]!;
+        const landing = yield* service
+          .setAnimationDestination(firstId, destination)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.promise(() => firstFlightStarted.promise);
+
+        for (let repeat = 0; repeat < 20; repeat++) {
+          yield* TestClock.adjust("200 millis");
+          yield* Effect.promise(fixture.trigger);
+        }
+        assert.equal(fixture.state.snapshots, 1);
+        assert.lengthOf(fixture.readyIds, 1);
+        assert.lengthOf(fixture.first.feedback.close.mock.calls, 0);
+
+        firstFlight.resolve();
+        yield* Fiber.join(landing);
+        yield* Effect.promise(fixture.trigger);
+        assert.equal(fixture.state.snapshots, 2);
+        assert.lengthOf(fixture.readyIds, 2);
+        assert.isTrue(fixture.second.oldNativeFeedbackClosed);
+
+        const secondId = fixture.readyIds[1]!;
+        const failedLanding = yield* service
+          .setAnimationDestination(secondId, destination)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.promise(() => secondFlightStarted.promise);
+        secondFlight.reject(new Error("feedback failed"));
+        yield* Fiber.join(failedLanding);
+        yield* TestClock.adjust("200 millis");
+        yield* Effect.promise(fixture.trigger);
+        assert.equal(fixture.state.snapshots, 3);
+      }),
+    ).pipe(
+      Effect.provide(fixture.layer),
+      Effect.ensuring(
+        Effect.sync(() => {
+          firstFlight.resolve();
+          secondFlight.resolve();
+          fixture.reset();
+        }),
+      ),
+    );
+  },
+);
+
 it.effect.each([
   { platform: "win32", animations: true },
   { platform: "darwin", animations: false },
