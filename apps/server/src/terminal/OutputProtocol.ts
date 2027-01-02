@@ -272,6 +272,12 @@ function coalesceBatch<A extends TerminalEvent | TerminalAttachStreamEvent>(
   return coalesced as [A, ...A[]];
 }
 
+// History keeps the colour queries it cannot cut out cleanly. A client replays a snapshot without
+// answering them, but would type its answer into the shell if they came as output.
+const KEPT_COLOR_QUERY =
+  /\x1b\][\0-\x1a\x1c-\x1f]*(?:4|1[\0-\x1a\x1c-\x1f]*[0-2])[\0-\x1a\x1c-\x1f]*;[^\x07\x18\x1a\x1b]*\?/;
+const textEncoder = new TextEncoder();
+
 /**
  * Output faster than the link overflows the queue again and again, and each resync sends the whole
  * history. This turns it into a short snapshot and the output that completes it, which the window
@@ -281,7 +287,7 @@ function coalesceBatch<A extends TerminalEvent | TerminalAttachStreamEvent>(
 function splitResyncSnapshot<A extends TerminalEvent | TerminalAttachStreamEvent>(
   event: A,
 ): [A, ...A[]] {
-  if (event.type !== "snapshot" || event.snapshot.history.length <= OUTPUT_PIECE_BYTES) {
+  if (event.type !== "snapshot" || byteLengthOf(event.snapshot.history) <= OUTPUT_PIECE_BYTES) {
     return [event];
   }
   const { history, sequence, ...snapshot } = event.snapshot;
@@ -290,17 +296,21 @@ function splitResyncSnapshot<A extends TerminalEvent | TerminalAttachStreamEvent
     snapshot.incremental === true ||
     snapshot.error !== undefined ||
     snapshot.historySequenceState !== undefined ||
-    sequence === undefined
+    sequence === undefined ||
+    KEPT_COLOR_QUERY.test(history)
   ) {
     return [event];
   }
   const pieces: Array<string> = [];
+  const piece = new Uint8Array(OUTPUT_PIECE_BYTES);
   for (let start = 0; start < history.length;) {
-    let end = Math.min(start + OUTPUT_PIECE_BYTES, history.length);
-    const last = history.charCodeAt(end - 1);
-    if (end < history.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
-    pieces.push(history.slice(start, end));
-    start = end;
+    // Stops before a character that does not fit; the extra code unit keeps a pair in view.
+    const { read } = textEncoder.encodeInto(
+      history.slice(start, start + OUTPUT_PIECE_BYTES + 1),
+      piece,
+    );
+    pieces.push(history.slice(start, start + read));
+    start += read;
   }
   const { threadId, terminalId } = snapshot;
   const events: [TerminalAttachStreamEvent, ...TerminalAttachStreamEvent[]] = [
