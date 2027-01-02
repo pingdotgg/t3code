@@ -8,6 +8,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -113,6 +114,11 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
  */
 const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set(["invalid_grant"]);
 const REQUEST_TIMEOUT = "15 seconds";
+/**
+ * How long `status()` waits for discovery, and for HEAD alongside it. A GET to a Streamable HTTP
+ * MCP endpoint may open an event stream and never send headers; HEAD still answers by then.
+ */
+export const STATUS_WAIT = Duration.seconds(10);
 
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -798,25 +804,39 @@ const make = Effect.gen(function* () {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    if ((yield* discover(url)) !== null) return "signedOut" as const;
+    const now = yield* Clock.currentTimeMillis;
+    const cached = discovered.get(url);
+    if (cached !== undefined && now - cached.at < DISCOVERY_TTL_MS && cached.value !== null) {
+      return "signedOut" as const;
+    }
     // GET may open an event stream. Any HEAD response, even a 405, confirms the server answered.
-    return yield* http.execute(HttpClientRequest.head(url)).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-      Effect.timeout(REQUEST_TIMEOUT),
-      Effect.match({
-        onSuccess: () => "noSignIn" as const,
-        onFailure: (error) => {
-          // Retry discovery on the next check in case the server comes back with OAuth.
-          discovered.delete(url);
-          const code = transportErrorCode(error);
-          return code !== undefined && UNTRUSTED_CERTIFICATE_CODES.has(code)
-            ? ("untrustedCertificate" as const)
-            : ("unreachable" as const);
-        },
-      }),
+    const reachable = yield* Effect.forkChild(
+      http.execute(HttpClientRequest.head(url)).pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+        Effect.timeout(STATUS_WAIT),
+        Effect.match({
+          onSuccess: () => "noSignIn" as const,
+          onFailure: (error) => {
+            const code = transportErrorCode(error);
+            return code !== undefined && UNTRUSTED_CERTIFICATE_CODES.has(code)
+              ? ("untrustedCertificate" as const)
+              : ("unreachable" as const);
+          },
+        }),
+      ),
     );
+    // Discovery that runs out of time caches nothing, so the next check asks again.
+    const discovery = yield* discover(url).pipe(Effect.timeoutOption(STATUS_WAIT));
+    if (Option.isSome(discovery) && discovery.value !== null) {
+      yield* Fiber.interrupt(reachable);
+      return "signedOut" as const;
+    }
+    const answer = yield* Fiber.join(reachable);
+    // Retry discovery on the next check in case the server comes back with OAuth.
+    if (answer !== "noSignIn") discovered.delete(url);
+    return answer;
   });
 
   /** A token a request can carry now; one the upstream just refused is refreshed first. */
