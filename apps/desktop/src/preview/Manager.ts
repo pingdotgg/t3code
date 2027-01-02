@@ -385,6 +385,13 @@ interface PictureInPictureSession {
   readonly initializationScope: Scope.Closeable;
 }
 
+interface RecordingFile {
+  readonly artifact: Omit<DesktopPreviewRecordingArtifact, "sizeBytes">;
+  readonly file: FileSystem.File;
+  readonly scope: Scope.Closeable;
+  sizeBytes: number;
+}
+
 interface PendingRecording {
   readonly tabId: string;
   readonly webContents: Electron.WebContents;
@@ -585,20 +592,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     string,
     { readonly path: string; readonly dev: bigint; readonly ino: bigint; readonly size: bigint }
   >();
-  // Creates the capture exclusively and takes its identity from the writing handle, so a file
-  // swapped in after the write is never registered. It registers only once that handle closed.
-  const writeSavedArtifact = (
+  // Takes the capture's identity from the handle that wrote it, so a file swapped in after the
+  // write is never registered. `writtenFile` must have closed that handle.
+  const registerSavedArtifact = <E>(
     id: string,
-    data: Uint8Array,
+    writtenFile: Effect.Effect<FileSystem.File.Info, E>,
     errorContext: PreviewOperationContext & { readonly artifactPath: string },
   ) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const file = yield* fileSystem.open(errorContext.artifactPath, { flag: "wx" });
-        yield* file.writeAll(data);
-        return yield* file.stat;
-      }),
-    ).pipe(
+    writtenFile.pipe(
       Effect.mapError((cause) => new PreviewOperationError({ ...errorContext, cause })),
       // The platform reports a failed close as a defect; the capture may be incomplete.
       Effect.catchDefect((cause) =>
@@ -615,6 +616,26 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }
       }),
     );
+  const writeSavedArtifact = (
+    id: string,
+    data: Uint8Array,
+    errorContext: PreviewOperationContext & { readonly artifactPath: string },
+  ) =>
+    registerSavedArtifact(
+      id,
+      Effect.scoped(
+        Effect.gen(function* () {
+          const file = yield* fileSystem.open(errorContext.artifactPath, { flag: "wx" });
+          yield* file.writeAll(data);
+          return yield* file.stat;
+        }),
+      ),
+      errorContext,
+    );
+  // Recordings still being written, by id. The lock keeps writes in order and lets an ending
+  // window finish every file, including one whose creation was already under way.
+  const recordingFiles = new Map<string, RecordingFile>();
+  const recordingFilesLock = yield* Semaphore.make(1);
 
   let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
   const annotationThemeRef = yield* Ref.make(DEFAULT_ANNOTATION_THEME);
@@ -925,13 +946,42 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
   });
 
-  const stopAllRecordings = Effect.fn("PreviewManager.stopAllRecordings")(function* () {
+  const closeRecordingFile = Effect.fn("PreviewManager.closeRecordingFile")(function* (
+    recording: RecordingFile,
+  ) {
+    const { artifact, file, scope, sizeBytes } = recording;
+    recordingFiles.delete(artifact.id);
+    yield* registerSavedArtifact(
+      artifact.id,
+      file.stat.pipe(Effect.onExit((exit) => Scope.close(scope, exit))),
+      { operation: "recordingFile.finish", tabId: artifact.tabId, artifactPath: artifact.path },
+    );
+    return { ...artifact, sizeBytes };
+  }, Effect.uninterruptible);
+
+  /** For when the window that records is gone: what it recorded stays on disk. */
+  const endAllRecordings = Effect.fn("PreviewManager.endAllRecordings")(function* () {
     pendingRecording = null;
+    const finishFiles = Effect.suspend(() =>
+      Effect.forEach(
+        [...recordingFiles.values()],
+        (recording) =>
+          closeRecordingFile(recording).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Failed to finish a browser recording file.", { error }),
+            ),
+          ),
+        { discard: true },
+      ),
+    ).pipe(recordingFilesLock.withPermit);
     const sessions = yield* SynchronizedRef.get(frameCaptureSessionsRef);
-    yield* Effect.forEach(sessions.keys(), (tabId) => stopFrameCapture(tabId, "recording"), {
-      concurrency: "unbounded",
-      discard: true,
-    });
+    yield* Effect.all(
+      [
+        finishFiles,
+        ...Array.from(sessions.keys(), (tabId) => stopFrameCapture(tabId, "recording")),
+      ],
+      { concurrency: "unbounded", discard: true },
+    );
   });
 
   const deliverEvent = (
@@ -1918,12 +1968,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           currentMainWindow = undefined;
           frameCaptureWindowOpen = false;
           mainWindowCleanupFiber = runFork(
-            Effect.all([closeAllPictureInPicture(), stopAllRecordings()], {
+            Effect.all([closeAllPictureInPicture(), endAllRecordings()], {
               concurrency: "unbounded",
               discard: true,
             }).pipe(Effect.ignore),
           );
         });
+        // Both events end the page that records, without closing its window.
+        const endRecordings = () => {
+          if (currentMainWindow === window) runFork(endAllRecordings().pipe(Effect.ignore));
+        };
+        window.webContents.on("did-navigate", endRecordings);
+        window.webContents.on("render-process-gone", endRecordings);
         return [undefined, sessions] as const;
       }),
     ).pipe(Effect.uninterruptible);
@@ -3732,41 +3788,109 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
   });
 
-  const saveRecording = Effect.fn("PreviewManager.saveRecording")(function* (
-    tabId: string,
-    mimeType: string,
-    data: Uint8Array,
-  ) {
-    const [createdAt, millis] = yield* Effect.all([currentIso, currentMillis]);
-    const uuid = yield* random.uuidV4();
-    const id = `browser-recording-${millis.toString(36)}-${uuid.slice(0, 8)}`;
-    const extension = recordingFileExtension(mimeType);
-    const artifactPath = path.join(resolvedArtifactDirectory, `${id}.${extension}`);
-    yield* fileSystem.makeDirectory(resolvedArtifactDirectory, { recursive: true }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new PreviewOperationError({
-            operation: "saveRecording.makeDirectory",
-            tabId,
-            artifactPath,
-            cause,
-          }),
-      ),
-    );
-    yield* writeSavedArtifact(id, data, {
-      operation: "saveRecording.writeFile",
-      tabId,
-      artifactPath,
+  const createRecordingFile = Effect.fn("PreviewManager.createRecordingFile")(
+    function* (tabId: string, mimeType: string) {
+      const [createdAt, millis] = yield* Effect.all([currentIso, currentMillis]);
+      const uuid = yield* random.uuidV4();
+      const id = `browser-recording-${millis.toString(36)}-${uuid.slice(0, 8)}`;
+      const extension = recordingFileExtension(mimeType);
+      const artifactPath = path.join(resolvedArtifactDirectory, `${id}.${extension}`);
+      yield* fileSystem.makeDirectory(resolvedArtifactDirectory, { recursive: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new PreviewOperationError({
+              operation: "recordingFile.makeDirectory",
+              tabId,
+              artifactPath,
+              cause,
+            }),
+        ),
+      );
+      const scope = yield* Scope.fork(parentScope, "sequential");
+      const file = yield* fileSystem.open(artifactPath, { flag: "wx" }).pipe(
+        Scope.provide(scope),
+        Effect.onError(() => Scope.close(scope, Exit.void).pipe(Effect.ignore)),
+        Effect.mapError(
+          (cause) =>
+            new PreviewOperationError({
+              operation: "recordingFile.create",
+              tabId,
+              artifactPath,
+              cause,
+            }),
+        ),
+      );
+      recordingFiles.set(id, {
+        artifact: { id, tabId, path: artifactPath, mimeType, createdAt },
+        file,
+        scope,
+        sizeBytes: 0,
+      });
+      return id;
+    },
+    recordingFilesLock.withPermit,
+    Effect.uninterruptible,
+  );
+
+  const requireRecordingFile = (recordingId: string) =>
+    Effect.suspend(() => {
+      const recording = recordingFiles.get(recordingId);
+      return recording
+        ? Effect.succeed(recording)
+        : Effect.fail(new PreviewArtifactUnavailableError({ artifactId: recordingId }));
     });
-    return {
-      id,
-      tabId,
-      path: artifactPath,
-      mimeType,
-      sizeBytes: data.byteLength,
-      createdAt,
-    };
-  });
+
+  const appendRecordingFile = Effect.fn("PreviewManager.appendRecordingFile")(
+    function* (recordingId: string, data: Uint8Array) {
+      const recording = yield* requireRecordingFile(recordingId);
+      yield* recording.file.writeAll(data).pipe(
+        // A full disk can take part of the data; without it the file ends at a whole write and
+        // the write can be repeated.
+        Effect.tapError(() => recording.file.truncate(recording.sizeBytes).pipe(Effect.ignore)),
+        Effect.mapError(
+          (cause) =>
+            new PreviewOperationError({
+              operation: "recordingFile.append",
+              tabId: recording.artifact.tabId,
+              artifactPath: recording.artifact.path,
+              cause,
+            }),
+        ),
+      );
+      recording.sizeBytes += data.byteLength;
+    },
+    recordingFilesLock.withPermit,
+    Effect.uninterruptible,
+  );
+
+  const finishRecordingFile = Effect.fn("PreviewManager.finishRecordingFile")(function* (
+    recordingId: string,
+  ) {
+    return yield* closeRecordingFile(yield* requireRecordingFile(recordingId));
+  }, recordingFilesLock.withPermit);
+
+  const discardRecordingFile = Effect.fn("PreviewManager.discardRecordingFile")(
+    function* (recordingId: string) {
+      const recording = recordingFiles.get(recordingId);
+      if (!recording) return;
+      const { path: artifactPath, tabId } = recording.artifact;
+      recordingFiles.delete(recordingId);
+      yield* Scope.close(recording.scope, Exit.void).pipe(Effect.ignoreCause);
+      yield* fileSystem.remove(artifactPath).pipe(
+        Effect.mapError(
+          (cause) =>
+            new PreviewOperationError({
+              operation: "recordingFile.discard",
+              tabId,
+              artifactPath,
+              cause,
+            }),
+        ),
+      );
+    },
+    recordingFilesLock.withPermit,
+    Effect.uninterruptible,
+  );
 
   const revealArtifact = Effect.fn("PreviewManager.revealArtifact")(function* (
     artifactPath: string,
@@ -4040,7 +4164,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     setZoomFactor: (tabId: string, zoomFactor: number) =>
       applyZoom(tabId, () => normalizeZoomFactor(zoomFactor)),
     revealArtifact,
-    saveRecording,
+    createRecordingFile,
+    appendRecordingFile,
+    finishRecordingFile,
+    discardRecordingFile,
     setAnnotationTheme,
     setAnnotationSendEnabled,
     setAudioMuted,
@@ -4324,11 +4451,20 @@ export class PreviewManager extends Context.Service<
       options?: RecordingInputOptions,
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly stopRecording: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
-    readonly saveRecording: (
+    readonly createRecordingFile: (
       tabId: string,
       mimeType: string,
+    ) => Effect.Effect<string, PreviewManagerError>;
+    readonly appendRecordingFile: (
+      recordingId: string,
       data: Uint8Array,
+    ) => Effect.Effect<void, PreviewManagerError>;
+    readonly finishRecordingFile: (
+      recordingId: string,
     ) => Effect.Effect<DesktopPreviewRecordingArtifact, PreviewManagerError>;
+    readonly discardRecordingFile: (
+      recordingId: string,
+    ) => Effect.Effect<void, PreviewManagerError>;
     readonly subscribeStateChanges: (listener: Listener) => Effect.Effect<void, never, Scope.Scope>;
     readonly subscribePointerEvents: (
       listener: PointerEventListener,
@@ -4488,7 +4624,10 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     closePictureInPicture: operations.closePictureInPicture,
     startRecording: operations.startRecording,
     stopRecording: operations.stopRecording,
-    saveRecording: operations.saveRecording,
+    createRecordingFile: operations.createRecordingFile,
+    appendRecordingFile: operations.appendRecordingFile,
+    finishRecordingFile: operations.finishRecordingFile,
+    discardRecordingFile: operations.discardRecordingFile,
     subscribeStateChanges: operations.subscribeStateChanges,
     subscribePointerEvents: operations.subscribePointerEvents,
     subscribeOpenLinks: operations.subscribeOpenLinks,

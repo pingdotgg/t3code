@@ -6,19 +6,22 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const {
+  appendFile,
   captureScreenshot,
   clientSettings,
+  createFile,
   createRecordingCompositor,
   events,
+  finishFile,
   getDisplayMedia,
   registrySet,
   requestDisplayMediaCapture,
-  save,
   startScreencast,
   stopScreencast,
 } = vi.hoisted(() => {
   const events: string[] = [];
   return {
+    appendFile: vi.fn<DesktopPreviewBridge["recording"]["appendFile"]>(),
     captureScreenshot: vi.fn<DesktopPreviewBridge["captureScreenshot"]>(),
     clientSettings: { browserRecordingFrameRate: 30 as 30 | 60 },
     createRecordingCompositor: vi.fn((stream: MediaStream) => ({
@@ -26,7 +29,16 @@ const {
       ready: Promise.resolve(),
       dispose: vi.fn(),
     })),
+    createFile: vi.fn(async (_tabId: string, _mimeType: string) => "recording-test"),
     events,
+    finishFile: vi.fn(async (id: string) => ({
+      id,
+      tabId: "tab",
+      path: "/tmp/recording-test.webm",
+      mimeType: "video/webm" as const,
+      sizeBytes: 0,
+      createdAt: "2026-06-26T00:00:00.000Z",
+    })),
     getDisplayMedia: vi.fn(),
     requestDisplayMediaCapture: vi.fn((_tabId: string) => undefined),
     registrySet: vi.fn((_atom: unknown, value: { readonly tabIds: ReadonlySet<string> }) => {
@@ -34,14 +46,6 @@ const {
         value.tabIds.size === 0 ? "clear" : `publish:${Array.from(value.tabIds).join(",")}`,
       );
     }),
-    save: vi.fn(async (tabId: string) => ({
-      id: "recording-test",
-      tabId,
-      path: "/tmp/recording-test.webm",
-      mimeType: "video/webm" as const,
-      sizeBytes: 0,
-      createdAt: "2026-06-26T00:00:00.000Z",
-    })),
     startScreencast: vi.fn<DesktopPreviewBridge["recording"]["startScreencast"]>(async (_tabId) => {
       events.push("start-screencast");
     }),
@@ -55,8 +59,10 @@ vi.mock(import("~/components/preview/previewBridge"), async (original) => {
       preview: {
         captureScreenshot,
         recording: {
+          appendFile,
+          createFile,
+          finishFile,
           onFrame: vi.fn(),
-          save,
           startScreencast: async (tabId: string) => {
             const result = await startScreencast(tabId);
             if (result === undefined) requestDisplayMediaCapture(tabId);
@@ -128,6 +134,14 @@ class FakeMediaRecorder {
     this.state = "recording";
   }
 
+  emit(data: Blob): void {
+    for (const listener of this.listeners.get("dataavailable") ?? []) {
+      const event = Object.assign(new Event("dataavailable"), { data });
+      if (typeof listener === "function") listener(event);
+      else listener.handleEvent(event);
+    }
+  }
+
   stop(): void {
     if (FakeMediaRecorder.stopError !== undefined) throw FakeMediaRecorder.stopError;
     this.state = "inactive";
@@ -144,6 +158,7 @@ describe("browser recording", () => {
   beforeEach(() => {
     events.length = 0;
     vi.clearAllMocks();
+    appendFile.mockReset().mockResolvedValue(undefined);
     FakeMediaRecorder.instances.length = 0;
     FakeMediaRecorder.supportedTypes = new Set(["video/webm;codecs=vp9"]);
     FakeMediaRecorder.outputMimeType = undefined;
@@ -208,7 +223,7 @@ describe("browser recording", () => {
     expect(readActiveBrowserRecordingTabIds()).toEqual(new Set(["recording-tab-2"]));
     await stopBrowserRecording("recording-tab-2");
     expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
-    expect(save).toHaveBeenCalledTimes(2);
+    expect(finishFile).toHaveBeenCalledTimes(2);
   });
 
   it("cancels a recording stopped before display capture starts", async () => {
@@ -219,7 +234,7 @@ describe("browser recording", () => {
     await expect(starting).rejects.toThrow();
     expect(startScreencast).not.toHaveBeenCalled();
     expect(getDisplayMedia).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
+    expect(finishFile).not.toHaveBeenCalled();
     expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
   });
 
@@ -249,7 +264,7 @@ describe("browser recording", () => {
 
     await vi.waitFor(() => expect(trackStop).toHaveBeenCalledOnce());
     expect(stopScreencast).toHaveBeenCalledOnce();
-    expect(save).not.toHaveBeenCalled();
+    expect(finishFile).not.toHaveBeenCalled();
   });
 
   it("waits for an in-flight grant before stopping exactly once", async () => {
@@ -316,7 +331,7 @@ describe("browser recording", () => {
 
     await expect(startBrowserRecording("later-recording-tab")).resolves.toEqual(expect.any(String));
     await expect(stopBrowserRecording("later-recording-tab")).resolves.not.toBeNull();
-    expect(save).toHaveBeenCalledOnce();
+    expect(finishFile).toHaveBeenCalledOnce();
   });
 
   it("cancels a queued tab without waiting for the active grant", async () => {
@@ -393,14 +408,68 @@ describe("browser recording", () => {
       expect(dispose).toHaveBeenCalledOnce();
       expect(trackStop).toHaveBeenCalledOnce();
       expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
-      expect(save).not.toHaveBeenCalled();
+      expect(finishFile).not.toHaveBeenCalled();
 
       vi.useRealTimers();
       await startBrowserRecording(tabId);
       ready.resolve();
       await expect(stopBrowserRecording(tabId)).resolves.not.toBeNull();
       expect(dispose).toHaveBeenCalledOnce();
-      expect(save).toHaveBeenCalledOnce();
+      expect(finishFile).toHaveBeenCalledOnce();
     },
   );
+
+  it("writes the video in order while it records, in small messages", async () => {
+    const video = new Uint8Array(9 * 1024 * 1024 + 20).map((_, index) => index % 251);
+    await startBrowserRecording("streamed-tab");
+    const recorder = FakeMediaRecorder.instances[0]!;
+    recorder.emit(new Blob([video.slice(0, 10)]));
+    recorder.emit(new Blob([video.slice(10, 20)]));
+    recorder.emit(new Blob([video.slice(20)]));
+    await stopBrowserRecording("streamed-tab");
+
+    const sent = appendFile.mock.calls.map(([, data]) => data);
+    expect(Math.max(...sent.map((data) => data.byteLength))).toBeLessThanOrEqual(4 * 1024 * 1024);
+    expect(Buffer.concat(sent).equals(video)).toBe(true);
+    expect(createFile.mock.calls).toEqual([["streamed-tab", "video/webm;codecs=vp9"]]);
+    expect(finishFile).toHaveBeenCalledOnce();
+  });
+
+  it("repeats a failed write before the next one", async () => {
+    await startBrowserRecording("retry-tab");
+    const recorder = FakeMediaRecorder.instances[0]!;
+    appendFile.mockRejectedValueOnce(new Error("disk full"));
+    recorder.emit(new Blob(["first"]));
+    await vi.waitFor(() => expect(appendFile).toHaveBeenCalledOnce());
+    recorder.emit(new Blob(["second"]));
+    await expect(stopBrowserRecording("retry-tab")).resolves.not.toBeNull();
+
+    const written = appendFile.mock.calls.slice(1).map(([, data]) => data);
+    expect(Buffer.concat(written).toString()).toBe("firstsecond");
+  });
+
+  it("keeps the part already written when the disk stays full", async () => {
+    await startBrowserRecording("full-disk-tab");
+    const recorder = FakeMediaRecorder.instances[0]!;
+    recorder.emit(new Blob(["first"]));
+    await vi.waitFor(() => expect(appendFile).toHaveBeenCalledOnce());
+    appendFile.mockRejectedValue(new Error("disk full"));
+    recorder.emit(new Blob(["second"]));
+
+    await expect(stopBrowserRecording("full-disk-tab")).rejects.toThrow("/tmp/recording-test.webm");
+    expect(finishFile.mock.calls).toEqual([["recording-test"]]);
+    expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
+  });
+
+  it("keeps the part already written when stopping fails", async () => {
+    await startBrowserRecording("failed-stop-tab");
+    FakeMediaRecorder.instances[0]!.emit(new Blob(["first"]));
+    await vi.waitFor(() => expect(appendFile).toHaveBeenCalledOnce());
+    stopScreencast.mockRejectedValueOnce(new Error("ipc failed"));
+
+    await expect(stopBrowserRecording("failed-stop-tab")).rejects.toMatchObject({
+      operation: "stop-screencast",
+    });
+    expect(finishFile.mock.calls).toEqual([["recording-test"]]);
+  });
 });

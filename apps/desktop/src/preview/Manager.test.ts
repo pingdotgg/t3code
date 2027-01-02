@@ -2,6 +2,7 @@ import * as NodeEvents from "node:events";
 
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type {
   DesktopPreviewFindResultEvent,
@@ -23,6 +24,7 @@ import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -34,7 +36,11 @@ import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
-import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
+import {
+  ELEMENT_PICKED_CHANNEL,
+  RECORDING_CURSOR_CHANNEL,
+  START_PICK_CHANNEL,
+} from "./GuestProtocol.ts";
 
 describe("previewWindowOpenAction", () => {
   const details = (overrides: {
@@ -221,7 +227,7 @@ const managerLayer = (
         ? layerFileSystem
         : Layer.succeed(FileSystem.FileSystem, artifacts.fileSystem),
     ),
-    Layer.provideMerge(Path.layer),
+    Layer.provideMerge(artifacts === undefined ? Path.layer : NodePath.layer),
     Layer.provideMerge(NodeCrypto.layer),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, platform)),
   );
@@ -255,6 +261,7 @@ interface TestHostWebContents {
     readonly isDestroyed: () => boolean;
     visibilityState: string;
   };
+  readonly on: ReturnType<typeof vi.fn<(event: string, listener: () => void) => void>>;
   readonly send: ReturnType<typeof vi.fn<(channel: string, ...args: unknown[]) => void>>;
   readonly executeJavaScript: ReturnType<typeof vi.fn>;
   readonly isDestroyed: () => boolean;
@@ -275,6 +282,7 @@ const makeTestHostWebContents = (): TestHostWebContents => {
     mainFrame: { frameTreeNodeId: 7, isDestroyed: () => false, visibilityState: "visible" },
     executeJavaScript: vi.fn(async () => true),
     isDestroyed: () => false,
+    on: vi.fn(),
     send: vi.fn(),
     session: {
       setDisplayMediaRequestHandler: vi.fn((next: TestDisplayMediaHandler) => {
@@ -2681,10 +2689,128 @@ describe("PreviewManager", () => {
         }),
       );
 
+    const saveRecording = (
+      manager: PreviewManager.PreviewManager["Service"],
+      tabId: string,
+      mimeType: string,
+      data: Uint8Array,
+    ) =>
+      Effect.gen(function* () {
+        const id = yield* manager.createRecordingFile(tabId, mimeType);
+        yield* manager.appendRecordingFile(id, data);
+        return yield* manager.finishRecordingFile(id);
+      });
+
+    effectIt.effect("appends to a recording only until it is finished or discarded", () =>
+      withArtifactManager((manager, dir, fs) =>
+        Effect.gen(function* () {
+          const unavailable = { _tag: "PreviewArtifactUnavailableError" };
+          const id = yield* manager.createRecordingFile("tab_a", "video/webm");
+          const other = yield* manager.createRecordingFile("tab_b", "video/webm");
+          yield* manager.appendRecordingFile(id, new Uint8Array([1, 2]));
+          yield* manager.appendRecordingFile(other, new Uint8Array([9]));
+          yield* manager.appendRecordingFile(id, new Uint8Array([3]));
+          expect(yield* failureOf(manager.readArtifact(id, 1024))).toMatchObject(unavailable);
+
+          const saved = yield* manager.finishRecordingFile(id);
+          expect(saved).toMatchObject({ id, tabId: "tab_a", mimeType: "video/webm", sizeBytes: 3 });
+          expect(
+            yield* failureOf(manager.appendRecordingFile(id, new Uint8Array([4]))),
+          ).toMatchObject(unavailable);
+          yield* manager.discardRecordingFile(other);
+          // A late discard must not reach the finished file.
+          yield* manager.discardRecordingFile(id);
+
+          expect(yield* manager.readArtifact(id, 1024)).toEqual(new Uint8Array([1, 2, 3]));
+          expect(yield* fs.readDirectory(`${dir}/artifacts`)).toEqual([`${id}.webm`]);
+        }),
+      ),
+    );
+
+    effectIt.effect("keeps what was written before a failed write, which can be repeated", () => {
+      let diskFull = false;
+      return withArtifactManager(
+        (manager) =>
+          Effect.gen(function* () {
+            const id = yield* manager.createRecordingFile("tab_a", "video/webm");
+            yield* manager.appendRecordingFile(id, new Uint8Array([1, 2]));
+            diskFull = true;
+            expect(
+              yield* failureOf(manager.appendRecordingFile(id, new Uint8Array([3, 4]))),
+            ).toMatchObject({ _tag: "PreviewOperationError" });
+            diskFull = false;
+            yield* manager.appendRecordingFile(id, new Uint8Array([3, 4]));
+            diskFull = true;
+            yield* failureOf(manager.appendRecordingFile(id, new Uint8Array([5, 6])));
+
+            expect(yield* manager.finishRecordingFile(id)).toMatchObject({ sizeBytes: 4 });
+            expect(yield* manager.readArtifact(id, 1024)).toEqual(new Uint8Array([1, 2, 3, 4]));
+          }),
+        (fs) => ({
+          ...fs,
+          open: (path, options) =>
+            fs.open(path, options).pipe(
+              Effect.map((file) => {
+                const writeAll = file.writeAll.bind(file);
+                const full = PlatformError.systemError({
+                  _tag: "WriteZero",
+                  module: "FileSystem",
+                  method: "writeAll",
+                });
+                return Object.assign(file, {
+                  // A full disk still takes the bytes that fit.
+                  writeAll: (data: Uint8Array) =>
+                    diskFull
+                      ? Effect.andThen(writeAll(data.subarray(0, 1)), Effect.fail(full))
+                      : writeAll(data),
+                });
+              }),
+            ),
+        }),
+      );
+    });
+
+    effectIt.effect.each(["did-navigate", "render-process-gone"] as const)(
+      "ends recordings and keeps their files when the app window emits %s",
+      (event) =>
+        withArtifactManager((manager) =>
+          Effect.gen(function* () {
+            const { host } = yield* setupRecordingRaceTabs(manager);
+            yield* manager.setMainWindow({
+              isDestroyed: () => false,
+              once: vi.fn(),
+              webContents: Object.assign(host, { setBackgroundThrottling: vi.fn() }),
+            } as never);
+            const emit = () => {
+              for (const [name, listener] of host.on.mock.calls) if (name === event) listener();
+            };
+            yield* manager.startRecording("tab_race_a");
+            webviewSend.mockClear();
+            emit();
+            yield* Effect.promise(() =>
+              vi.waitFor(() =>
+                expect(webviewSend.mock.calls).toEqual([[RECORDING_CURSOR_CHANNEL, false]]),
+              ),
+            );
+
+            yield* manager.startRecording("tab_race_b");
+            const id = yield* manager.createRecordingFile("tab_race_b", "video/webm");
+            yield* manager.appendRecordingFile(id, new Uint8Array([1, 2, 3]));
+            emit();
+            // This append waits its turn behind the finish that the event started.
+            expect(
+              yield* failureOf(manager.appendRecordingFile(id, new Uint8Array([4]))),
+            ).toMatchObject({ _tag: "PreviewArtifactUnavailableError" });
+            expect(yield* manager.readArtifact(id, 1024)).toEqual(new Uint8Array([1, 2, 3]));
+          }),
+        ),
+    );
+
     effectIt.effect("reads saved screenshots and recordings back by id, repeatedly", () =>
       withArtifactManager((manager) =>
         Effect.gen(function* () {
-          const recording = yield* manager.saveRecording(
+          const recording = yield* saveRecording(
+            manager,
             "tab_recording",
             "video/webm",
             new Uint8Array([1, 2, 3]),
@@ -2714,15 +2840,15 @@ describe("PreviewManager", () => {
           const outside = `${dir}/outside`;
           yield* fs.makeDirectory(outside);
           // The link points at the saved file itself, so only refusing the link can reject it.
-          const linked = yield* manager.saveRecording("tab_a", "video/webm", new Uint8Array([1]));
+          const linked = yield* saveRecording(manager, "tab_a", "video/webm", new Uint8Array([1]));
           yield* fs.rename(linked.path, `${dir}/saved-capture`);
           yield* fs.symlink(`${dir}/saved-capture`, linked.path);
           expect(yield* failureOf(manager.readArtifact(linked.id, 1024))).toMatchObject({
             _tag: "PreviewArtifactUnavailableError",
           });
 
-          const moved = yield* manager.saveRecording("tab_b", "video/webm", new Uint8Array([2]));
-          const name = moved.path.slice(moved.path.lastIndexOf("/") + 1);
+          const moved = yield* saveRecording(manager, "tab_b", "video/webm", new Uint8Array([2]));
+          const name = `${moved.id}.webm`;
           yield* fs.writeFileString(`${outside}/${name}`, "secret");
           yield* fs.rename(`${dir}/artifacts`, `${dir}/artifacts-old`);
           yield* fs.symlink(outside, `${dir}/artifacts`);
@@ -2738,7 +2864,8 @@ describe("PreviewManager", () => {
       () =>
         withArtifactManager((manager, _dir, fs) =>
           Effect.gen(function* () {
-            const recording = yield* manager.saveRecording(
+            const recording = yield* saveRecording(
+              manager,
               "tab_recording",
               "video/webm",
               new Uint8Array(10),

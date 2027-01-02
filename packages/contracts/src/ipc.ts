@@ -1069,9 +1069,17 @@ export const DesktopPreviewReadArtifactInputSchema = Schema.Struct({
   maxBytes: Schema.Int.check(Schema.isGreaterThan(0)),
 });
 
-export const DesktopPreviewRecordingSaveInputSchema = Schema.Struct({
+export const DesktopPreviewRecordingFileCreateInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   mimeType: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
+});
+
+export const DesktopPreviewRecordingFileInputSchema = Schema.Struct({
+  recordingId: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
+});
+
+export const DesktopPreviewRecordingFileAppendInputSchema = Schema.Struct({
+  ...DesktopPreviewRecordingFileInputSchema.fields,
   data: Schema.Uint8Array,
 });
 
@@ -1498,11 +1506,13 @@ export interface DesktopPreviewBridge {
     onInput: (listener: (event: DesktopPreviewRecordingInputEvent) => void) => () => void;
     startScreencast: (tabId: string) => Promise<void | PreviewCaptureFailureEncoded>;
     stopScreencast: (tabId: string) => Promise<void>;
-    save: (
-      tabId: string,
-      mimeType: string,
-      data: Uint8Array,
-    ) => Promise<DesktopPreviewRecordingArtifact>;
+    /** Opens the file a recording is written to and resolves with the recording's id. */
+    createFile: (tabId: string, mimeType: string) => Promise<string>;
+    /** After a rejection the file holds none of `data`, so the same call can be repeated. */
+    appendFile: (recordingId: string, data: Uint8Array) => Promise<void>;
+    finishFile: (recordingId: string) => Promise<DesktopPreviewRecordingArtifact>;
+    /** Deletes an unfinished recording file. */
+    discardFile: (recordingId: string) => Promise<void>;
   };
   onStateChange: (listener: (tabId: string, state: DesktopPreviewTabState) => void) => () => void;
   onPointerEvent: (listener: (event: DesktopPreviewPointerEvent) => void) => () => void;

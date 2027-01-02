@@ -18,7 +18,9 @@ import {
   DesktopPreviewNavigateInputSchema,
   DesktopPreviewRecordingArtifactSchema,
   DesktopPreviewReadArtifactInputSchema,
-  DesktopPreviewRecordingSaveInputSchema,
+  DesktopPreviewRecordingFileAppendInputSchema,
+  DesktopPreviewRecordingFileCreateInputSchema,
+  DesktopPreviewRecordingFileInputSchema,
   DesktopPreviewRegisterWebviewInputSchema,
   DesktopPreviewScreenshotArtifactSchema,
   DesktopPreviewSetAudioMutedInputSchema,
@@ -554,13 +556,43 @@ const readArtifact = DesktopIpc.makeIpcMethod({
   }),
 });
 
-const saveRecording = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.PREVIEW_RECORDING_SAVE_CHANNEL,
-  payload: DesktopPreviewRecordingSaveInputSchema,
-  result: DesktopPreviewRecordingArtifactSchema,
-  handler: Effect.fn("desktop.ipc.preview.saveRecording")(function* ({ tabId, mimeType, data }) {
+const createRecordingFile = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_RECORDING_FILE_CREATE_CHANNEL,
+  payload: DesktopPreviewRecordingFileCreateInputSchema,
+  result: Schema.String,
+  handler: Effect.fn("desktop.ipc.preview.createRecordingFile")(function* ({ tabId, mimeType }) {
     const manager = yield* PreviewManager.PreviewManager;
-    return yield* manager.saveRecording(tabId, mimeType, data);
+    return yield* manager.createRecordingFile(tabId, mimeType);
+  }),
+});
+
+const appendRecordingFile = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_RECORDING_FILE_APPEND_CHANNEL,
+  payload: DesktopPreviewRecordingFileAppendInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.appendRecordingFile")(function* ({ recordingId, data }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.appendRecordingFile(recordingId, data);
+  }),
+});
+
+const finishRecordingFile = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_RECORDING_FILE_FINISH_CHANNEL,
+  payload: DesktopPreviewRecordingFileInputSchema,
+  result: DesktopPreviewRecordingArtifactSchema,
+  handler: Effect.fn("desktop.ipc.preview.finishRecordingFile")(function* ({ recordingId }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    return yield* manager.finishRecordingFile(recordingId);
+  }),
+});
+
+const discardRecordingFile = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_RECORDING_FILE_DISCARD_CHANNEL,
+  payload: DesktopPreviewRecordingFileInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.discardRecordingFile")(function* ({ recordingId }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.discardRecordingFile(recordingId);
   }),
 });
 
@@ -608,5 +640,8 @@ export const methods = [
   closePictureInPicture,
   startRecording,
   stopRecording,
-  saveRecording,
+  createRecordingFile,
+  appendRecordingFile,
+  finishRecordingFile,
+  discardRecordingFile,
 ] as const;

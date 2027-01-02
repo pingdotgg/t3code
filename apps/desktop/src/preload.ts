@@ -583,12 +583,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         ipcRenderer.invoke(IpcChannels.PREVIEW_RECORDING_START_CHANNEL, { tabId }),
       stopScreencast: (tabId) =>
         ipcRenderer.invoke(IpcChannels.PREVIEW_RECORDING_STOP_CHANNEL, { tabId }),
-      save: (tabId, mimeType, data) =>
-        ipcRenderer.invoke(IpcChannels.PREVIEW_RECORDING_SAVE_CHANNEL, {
-          tabId,
-          mimeType,
+      createFile: (tabId, mimeType) =>
+        ipcRenderer.invoke(IpcChannels.PREVIEW_RECORDING_FILE_CREATE_CHANNEL, { tabId, mimeType }),
+      appendFile: (recordingId, data) =>
+        ipcRenderer.invoke(IpcChannels.PREVIEW_RECORDING_FILE_APPEND_CHANNEL, {
+          recordingId,
           data,
         }),
+      finishFile: (recordingId) =>
+        ipcRenderer.invoke(IpcChannels.PREVIEW_RECORDING_FILE_FINISH_CHANNEL, { recordingId }),
+      discardFile: (recordingId) =>
+        ipcRenderer.invoke(IpcChannels.PREVIEW_RECORDING_FILE_DISCARD_CHANNEL, { recordingId }),
     },
     onStateChange: (listener) => {
       const wrappedListener = (

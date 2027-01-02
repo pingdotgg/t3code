@@ -14,10 +14,12 @@ import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSett
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 import { createRecordingCompositor } from "./recordingCompositor";
+import { createRecordingFile, IncompleteRecordingFileError } from "./recordingFile";
 
 import { acquireBrowserSurfaceActivity } from "./browserSurfaceStore";
 
 const isPreviewCaptureFailure = Schema.is(PreviewCaptureFailure);
+const isIncompleteRecordingFileError = Schema.is(IncompleteRecordingFileError);
 
 export class BrowserRecordingUnavailableError extends Schema.TaggedError<BrowserRecordingUnavailableError>()(
   "BrowserRecordingUnavailableError",
@@ -93,7 +95,7 @@ export class BrowserRecordingOperationError extends Schema.TaggedError<BrowserRe
   },
 ) {
   override get message(): string {
-    if (isPreviewCaptureFailure(this.cause)) {
+    if (isPreviewCaptureFailure(this.cause) || isIncompleteRecordingFileError(this.cause)) {
       return this.cause.message;
     }
     // Stream acquisition stores its primary failure on the aggregate when cleanup also fails.
@@ -145,6 +147,7 @@ interface ActiveRecording {
   readonly serverTabId: string;
   readonly threadRef: ScopedThreadRef | null;
   readonly chunks: Blob[];
+  readonly file: ReturnType<typeof createRecordingFile>;
   readonly startedAt: string;
   readonly startupSettled: Promise<void>;
   releaseSurfaceActivity: (() => void) | null;
@@ -565,6 +568,7 @@ export async function startBrowserRecording(
     serverTabId,
     threadRef,
     chunks,
+    file: createRecordingFile(bridge.recording, tabId),
     startedAt,
     startupSettled,
     releaseSurfaceActivity,
@@ -690,7 +694,9 @@ export async function startBrowserRecording(
       recorder = createMediaRecorder(recording.compositor.stream);
       recording.recorder = recorder;
       recorder.addEventListener("dataavailable", (event) => {
-        if (event.data.size > 0) chunks.push(event.data);
+        if (event.data.size === 0) return;
+        chunks.push(event.data);
+        recording.file.append(event.data, recorder.mimeType || event.data.type);
       });
     } catch (cause) {
       const cleanupCause = await cleanupFailedRecordingStart(bridge, recording);
@@ -784,11 +790,7 @@ const finalizeBrowserRecording = async (
       }
       try {
         const blob = new Blob(recording.chunks, { type: mimeType });
-        const artifact = await bridge.recording.save(
-          tabId,
-          mimeType,
-          new Uint8Array(await blob.arrayBuffer()),
-        );
+        const artifact = await recording.file.finish(mimeType);
         result = {
           _tag: "Success",
           artifact:
@@ -824,6 +826,7 @@ const finalizeBrowserRecording = async (
   } finally {
     clearActiveRecording(recording);
   }
+  if (result._tag === "Failure") await recording.file.close();
   const cleanupError =
     cleanupErrors.length === 0
       ? undefined
@@ -866,6 +869,7 @@ const discardBrowserRecording = async (
     await bridge.recording.stopScreencast(recording.tabId).catch(() => undefined);
     await stopMediaRecorder(recording.recorder).catch(() => undefined);
     stopRecordingStream(recording);
+    await recording.file.discard();
     return null;
   } finally {
     clearActiveRecording(recording);
