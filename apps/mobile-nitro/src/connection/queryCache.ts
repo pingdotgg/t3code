@@ -71,9 +71,8 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
   const memory = new Map<string, MemoryEntry>();
   let memoryCharacters = 0;
   const generations = new Map<EnvironmentId, number>();
-  /** The number of each answer's latest save, so an older one still waiting its turn is dropped. */
-  const latestSaves = new Map<string, number>();
-  let saves = 0;
+  /** Each answer's latest save, so an older one still waiting its turn is dropped. */
+  const latestSaves = new Map<string, { readonly fits: boolean }>();
   const newer = new Map<EnvironmentId, NewerFolder>();
   let queue = Promise.resolve();
 
@@ -151,6 +150,8 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       forget(fullKey);
       const generation = generations.get(environmentId) ?? 0;
       const latestSave = latestSaves.get(fullKey);
+      // Its older copy may still be on disk.
+      if (latestSave?.fits === false) return Option.none<string>();
       const readFolder = (folder: 0 | 1) =>
         backend.readFile(queryFilePath(environmentId, folder, key)).catch(() => undefined);
       const found = (yield* Effect.promise(() => Promise.all([readFolder(0), readFolder(1)])))
@@ -185,10 +186,10 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
         remember(fullKey, known);
         return;
       }
-      const save = ++saves;
-      latestSaves.set(fullKey, save);
       const entry: MemoryEntry = { payload, savedAt: now };
       const fits = new TextEncoder().encode(payload).length <= QUERY_MAX_PAYLOAD_BYTES;
+      const save = { fits };
+      latestSaves.set(fullKey, save);
       if (fits) remember(fullKey, entry);
       else forget(fullKey);
       if (backend.waitUntilIdle !== undefined) yield* backend.waitUntilIdle;

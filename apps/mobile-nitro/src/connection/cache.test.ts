@@ -81,7 +81,7 @@ describe("createEnvironmentQueryStore", () => {
       // Mismatched envelope key returns None safely (protects against hash collisions).
       files.set(
         `${encodeURIComponent(envA)}/queries/0/${hashQueryKey(key)}.json`,
-        JSON.stringify({ key: "different-key", payload: "wrong" }),
+        JSON.stringify({ key: "different-key", payload: "wrong", savedAt: 0 }),
       );
       expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
     }),
@@ -96,6 +96,7 @@ describe("createEnvironmentQueryStore", () => {
         [thread, "{}"],
       ]);
       let writes = 0;
+      let duringSave: Effect.Effect<unknown> = Effect.void;
       const open = () =>
         createEnvironmentQueryStore({
           readFile: async (path) => files.get(path),
@@ -105,6 +106,7 @@ describe("createEnvironmentQueryStore", () => {
           },
           removeFiles: removeFrom(files),
           filesSize: sizeOf(files),
+          waitUntilIdle: Effect.suspend(() => Effect.asVoid(duringSave)),
         }).store;
       const stored = (key: string) => open().load(envA, key);
       const megabytes = (count: number) => "x".repeat(count * 1024 * 1024);
@@ -130,7 +132,9 @@ describe("createEnvironmentQueryStore", () => {
       expect(yield* stored("large-15")).toEqual(Option.some(15 + megabytes(3)));
 
       const last = open();
+      duringSave = last.load(envA, "large-19");
       yield* last.save(envA, "large-19", megabytes(5));
+      duringSave = Effect.void;
       expect(yield* last.load(envA, "large-19")).toEqual(Option.none());
       expect(yield* stored("large-19")).toEqual(Option.none());
 
@@ -145,15 +149,16 @@ describe("createEnvironmentQueryStore", () => {
   it.effect("writes the newest answer even when memory is full, and nothing after a clear", () =>
     Effect.gen(function* () {
       const files = new Map<string, string>();
-      let release = () => {};
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      const writing = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
       const open = () =>
         createEnvironmentQueryStore({
           readFile: async (path) => files.get(path),
           writeFile: async (path, contents) => {
-            await gate;
+            if (path.startsWith(`${envB}/queries/0/`)) {
+              writing.resolve();
+              await gate.promise;
+            }
             files.set(path, contents);
           },
           removeFiles: removeFrom(files),
@@ -163,20 +168,28 @@ describe("createEnvironmentQueryStore", () => {
       const queryStore = open();
       const saves = yield* Effect.forEach(
         [
+          [envB, "under way", "{}"],
           [envA, "a", "old"],
           [envA, "a", "new"],
           [envA, "b", "{}"],
-          [envB, "c", "{}"],
+          [envB, "waiting", "{}"],
         ] as const,
         ([environmentId, key, payload]) => queryStore.store.save(environmentId, key, payload),
         { concurrency: "unbounded" },
       ).pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      const cleared = queryStore.clearEnvironment(envB).then(() => removeFrom(files)(envB));
-      release();
+      yield* Effect.promise(() => writing.promise);
+      const events: string[] = [];
+      const cleared = queryStore.clearEnvironment(envB).then(() => {
+        events.push("cleared");
+        return removeFrom(files)(envB);
+      });
+      yield* Effect.promise(() => Promise.resolve());
+      events.push("released");
+      gate.resolve();
       yield* Fiber.join(saves);
       yield* Effect.promise(() => cleared);
 
+      expect(events).toEqual(["released", "cleared"]);
       expect(yield* open().store.load(envA, "a")).toEqual(Option.some("new"));
       expect(yield* open().store.load(envA, "b")).toEqual(Option.some("{}"));
       expect([...files.keys()].filter((path) => path.startsWith(envB))).toEqual([]);
