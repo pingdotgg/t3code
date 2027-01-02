@@ -470,6 +470,14 @@ export function restoreComposerDraft(
     draftTarget,
     withRestored(current?.threadContexts, snapshot.threadContexts, (record) => record.contextId),
   );
+  store.setThreadGroupContexts(
+    draftTarget,
+    withRestored(
+      current?.threadGroupContexts,
+      snapshot.threadGroupContexts,
+      (record) => record.contextId,
+    ),
+  );
   store.setEnvironmentContexts(
     draftTarget,
     withRestored(

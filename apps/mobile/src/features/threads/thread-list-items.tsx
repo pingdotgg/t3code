@@ -1,5 +1,6 @@
 import * as Atom from "effect/reactivity/Atom";
 import {
+  threadGroupBreadcrumb,
   threadGroupRowLayout,
   type ThreadGroupDestination,
   type ThreadGroupRow,
@@ -138,6 +139,7 @@ import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import {
   addThreadToNewGroup,
+  createThreadSubgroup,
   joinThreadGroup,
   removeThreadFromGroup,
   runThreadGroupHeadingAction,
@@ -727,16 +729,22 @@ const GROUP_RAIL_RADIUS = 4;
  * The web sidebar's group connector: a line under the heading's chevron that branches into the
  * middle of each row with a rounded elbow and ends at the last row's elbow.
  */
+const MAX_MOBILE_GROUP_VISUAL_DEPTH = 6;
+const MOBILE_GROUP_INDENT_STEP = 12;
+
 function ThreadGroupRail(props: {
   readonly end: boolean;
   readonly active: boolean;
   readonly sidebarPane: boolean;
+  readonly depth?: number;
 }) {
   const color = props.sidebarPane ? "border-drawer-foreground" : "border-foreground";
   const opacity =
     useControlTheme().colorScheme === "dark"
       ? { idle: 0.2, active: 0.4 }
       : THREAD_LIST_GROUP_RAIL_LIGHT_OPACITY;
+  const depthIndent =
+    Math.min(props.depth ?? 0, MAX_MOBILE_GROUP_VISUAL_DEPTH) * MOBILE_GROUP_INDENT_STEP;
   return (
     <View
       pointerEvents="none"
@@ -746,7 +754,7 @@ function ThreadGroupRail(props: {
       style={{
         position: "absolute",
         ...(props.sidebarPane ? { left: THREAD_LIST_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
-        marginLeft: 6,
+        marginLeft: 6 + depthIndent,
         top: 0,
         bottom: 0,
         width: GROUP_RAIL_ELBOW_WIDTH,
@@ -785,6 +793,7 @@ function ThreadGroupRail(props: {
 
 const GROUP_MENU_ACTION_IDS = {
   newThread: "group:new-thread",
+  newSubgroup: "group:new-subgroup",
   edit: "group:edit",
   ungroup: "group:ungroup",
   pin: "group:pin",
@@ -871,6 +880,26 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
           image: "square.and.pencil",
           attributes: { disabled: destinations.length === 0 },
         },
+    destinations.length > 1
+      ? {
+          id: GROUP_MENU_ACTION_IDS.newSubgroup,
+          title: gt`New subgroup…`,
+          image: "folder.badge.plus",
+          attributes: { disabled: !props.canEdit },
+          // Native submenus do not inherit the parent's disabled state.
+          subactions: destinations.map(({ projectRef, projectLabel, environmentLabel }) => ({
+            id: `${GROUP_MENU_ACTION_IDS.newSubgroup}:${scopedProjectKey(projectRef)}`,
+            title: projectLabel,
+            ...(environmentLabel ? { subtitle: environmentLabel } : {}),
+            attributes: { disabled: !props.canEdit },
+          })),
+        }
+      : {
+          id: `${GROUP_MENU_ACTION_IDS.newSubgroup}:${destinations[0] ? scopedProjectKey(destinations[0].projectRef) : ""}`,
+          title: gt`New subgroup…`,
+          image: "folder.badge.plus",
+          attributes: { disabled: destinations.length === 0 || !props.canEdit },
+        },
     ...(threadGroupPinnable(heading.section)
       ? [
           {
@@ -938,6 +967,14 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
       if (destination) props.onNewThreadInGroup(heading.group, destination.projectRef);
       return;
     }
+    if (event.startsWith(`${GROUP_MENU_ACTION_IDS.newSubgroup}:`) && props.canEdit) {
+      const key = event.slice(GROUP_MENU_ACTION_IDS.newSubgroup.length + 1);
+      const destination = destinations.find((entry) => scopedProjectKey(entry.projectRef) === key);
+      if (destination) {
+        createThreadSubgroup(heading.group, destination.projectRef, props.onNewThreadInGroup, m);
+      }
+      return;
+    }
     if (event === GROUP_MENU_ACTION_IDS.edit) navigation.navigate("ThreadGroupEdit", heading.group);
     if (event === GROUP_MENU_ACTION_IDS.ungroup) ungroupThreadGroup(heading.group, m);
     if (event === GROUP_MENU_ACTION_IDS.pin && props.canPin) run("pin");
@@ -975,6 +1012,8 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
     ...(props.sharedWakeLabelText ? [props.sharedWakeLabelText] : []),
     ...(heading.pullRequestCount > 0 ? [gt`Pull requests: ${{ count: pullRequestLabel }}`] : []),
   ].join(", ");
+  const visualDepth = Math.min(heading.depth, MAX_MOBILE_GROUP_VISUAL_DEPTH);
+  const depthIndent = visualDepth * MOBILE_GROUP_INDENT_STEP;
   return (
     <View
       className={cn(
@@ -982,7 +1021,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
         !sidebarPane && THREAD_LIST_GROUP_INSETS.headingClassName,
       )}
       style={{
-        marginLeft: THREAD_LIST_GROUP_INSETS.marginLeft,
+        marginLeft: THREAD_LIST_GROUP_INSETS.marginLeft + depthIndent,
         ...(sidebarPane ? { paddingLeft: THREAD_LIST_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
       }}
     >
@@ -1025,6 +1064,9 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
           >
             {heading.group.name}
           </Text>
+          {heading.depth > MAX_MOBILE_GROUP_VISUAL_DEPTH ? (
+            <Text className={cn("text-2xs tabular-nums", mutedText)}>{`L${heading.depth}`}</Text>
+          ) : null}
           {heading.dot ? (
             <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[heading.dot])} />
           ) : null}
@@ -1967,7 +2009,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           title: gt({ context: "submenu, a thread's group actions" })`Group`,
           image: "list.bullet.indent",
           subactions: [
-            ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
+            ...joinable.map((group) => ({
+              id: `group:join:${group.id}`,
+              title: threadGroupBreadcrumb(group),
+            })),
             { id: "group:new", title: gt`New group…`, image: "plus" },
             { id: "group:remove", title: gt`Remove from group`, image: "minus" },
           ],
@@ -1985,7 +2030,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             title,
             image: "list.bullet.indent",
             subactions: [
-              ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
+              ...joinable.map((group) => ({
+                id: `group:join:${group.id}`,
+                title: threadGroupBreadcrumb(group),
+              })),
               { id: "group:new", title: gt`New group…`, image: "plus" },
             ],
           },
@@ -2817,13 +2865,40 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             end={props.groupEnd === true}
             active={props.groupActive === true}
             sidebarPane={sidebarPane}
+            depth={props.outline?.depth}
           />
         ) : null}
         {sidebarPane ? (
-          selectableCardContent
+          props.outline && props.outline.depth > 0 ? (
+            <View
+              style={{
+                paddingLeft:
+                  Math.min(props.outline.depth, MAX_MOBILE_GROUP_VISUAL_DEPTH) *
+                  MOBILE_GROUP_INDENT_STEP,
+              }}
+            >
+              {selectableCardContent}
+            </View>
+          ) : (
+            selectableCardContent
+          )
         ) : (
           <View>
-            <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
+            <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>
+              {props.outline && props.outline.depth > 0 ? (
+                <View
+                  style={{
+                    paddingLeft:
+                      Math.min(props.outline.depth, MAX_MOBILE_GROUP_VISUAL_DEPTH) *
+                      MOBILE_GROUP_INDENT_STEP,
+                  }}
+                >
+                  {selectableCardContent}
+                </View>
+              ) : (
+                selectableCardContent
+              )}
+            </View>
             {THREAD_LIST_ROW_DIVIDERS &&
             props.showTrailingDivider !== false &&
             (!grouped || props.groupEnd) ? (

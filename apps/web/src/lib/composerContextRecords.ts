@@ -25,7 +25,9 @@ import {
   type ReviewCommentContextRecord,
   type TerminalContextRecord,
   type ThreadContextRecord,
+  type ThreadGroupContextRecord,
 } from "@t3tools/contracts/composerContext";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { mSource, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
@@ -379,6 +381,40 @@ export function threadContextReference(record: ThreadContextRecord): ComposerCon
   return { kind: "thread", contextId: record.contextId, label: record.label };
 }
 
+/** One record per group: mentioning the same group twice reuses its chip. */
+export function threadGroupContextRecord(
+  environmentId: EnvironmentId,
+  group: ThreadGroup,
+  breadcrumb: string,
+): ThreadGroupContextRecord {
+  const label = sanitizeComposerContextLabel(group.name, "thread-group");
+  return {
+    version: 1,
+    kind: "thread-group",
+    contextId: toKindScopedComposerContextId("thread-group", `${environmentId}:${group.id}`),
+    label,
+    environmentId,
+    groupId: group.id,
+    name: group.name,
+    breadcrumb: clampContextText(breadcrumb, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS),
+    ...(group.parents && group.parents.length > 0
+      ? {
+          parents: group.parents.map((parent) => ({
+            id: parent.id,
+            name: parent.name,
+            ...(parent.icon !== undefined ? { icon: parent.icon } : {}),
+          })),
+        }
+      : {}),
+  };
+}
+
+export function threadGroupContextReference(
+  record: ThreadGroupContextRecord,
+): ComposerContextReference {
+  return { kind: "thread-group", contextId: record.contextId, label: record.label };
+}
+
 export function isResponseContextRecord(
   record: ComposerContextRecord,
 ): record is ResponseContextRecord {
@@ -626,6 +662,7 @@ export function buildMessageContext(input: {
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
+  threadGroupContexts?: ReadonlyArray<ThreadGroupContextRecord> | undefined;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
@@ -639,6 +676,7 @@ export function buildMessageContext(input: {
     ...input.terminalContexts.map(terminalContextRecord),
     ...input.reviewComments.map(reviewCommentContextRecord),
     ...(input.threadContexts ?? []),
+    ...(input.threadGroupContexts ?? []),
     ...(input.environmentContexts ?? []),
     ...(input.replyTo ? [input.replyTo] : []),
     ...input.previewAnnotations.map((annotation) =>

@@ -43,6 +43,8 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  ThreadGroupId,
+  ThreadGroupName,
   ScheduledTaskId,
   ThreadId,
   NonBlankString,
@@ -607,11 +609,23 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
-// A group is joined across environments by id. A name alone can collide on unrelated machines.
-export const ThreadGroup = Schema.Struct({
-  id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
-  name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
+export { ThreadGroupId, ThreadGroupName };
+
+export const ThreadGroupRef = Schema.Struct({
+  id: ThreadGroupId,
+  name: ThreadGroupName,
   icon: Schema.optional(ProjectIconOverride),
+});
+export type ThreadGroupRef = typeof ThreadGroupRef.Type;
+
+// A group is joined across environments by id. A name alone can collide on unrelated machines.
+// Optional `parents` stores the ancestor chain from top-level root down to immediate parent,
+// supporting unlimited nesting without a separate groups table.
+export const ThreadGroup = Schema.Struct({
+  id: ThreadGroupId,
+  name: ThreadGroupName,
+  icon: Schema.optional(ProjectIconOverride),
+  parents: Schema.optional(Schema.Array(ThreadGroupRef)),
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
 
@@ -622,10 +636,99 @@ const iconKey = (icon: ProjectIconOverride | undefined) =>
       ? `emoji:${icon.emoji}`
       : `${icon.kind}:${icon.kind === "lucide" ? icon.name : icon.text}:${icon.color}`;
 
+const sameThreadGroupRef = (
+  a: ThreadGroupRef | null | undefined,
+  b: ThreadGroupRef | null | undefined,
+) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
+
 export const sameThreadGroup = (
   a: ThreadGroup | null | undefined,
   b: ThreadGroup | null | undefined,
-) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
+) => {
+  if (!sameThreadGroupRef(a, b)) return false;
+  const aParents = a?.parents ?? [];
+  const bParents = b?.parents ?? [];
+  if (aParents.length !== bParents.length) return false;
+  for (let i = 0; i < aParents.length; i += 1) {
+    if (!sameThreadGroupRef(aParents[i], bParents[i])) return false;
+  }
+  return true;
+};
+
+/** Identity equality used by optimistic concurrency: checks ids, names, and ancestor ids/names while ignoring icons. */
+export const sameThreadGroupIdentity = (
+  a: ThreadGroup | null | undefined,
+  b: ThreadGroup | null | undefined,
+) => {
+  if (a?.id !== b?.id || a?.name !== b?.name) return false;
+  const aParents = a?.parents ?? [];
+  const bParents = b?.parents ?? [];
+  if (aParents.length !== bParents.length) return false;
+  for (let i = 0; i < aParents.length; i += 1) {
+    if (aParents[i]?.id !== bParents[i]?.id || aParents[i]?.name !== bParents[i]?.name) {
+      return false;
+    }
+  }
+  return true;
+};
+
+export const threadGroupRefOf = (group: ThreadGroupRef): ThreadGroupRef => ({
+  id: group.id,
+  name: group.name,
+  ...(group.icon !== undefined ? { icon: group.icon } : {}),
+});
+
+/** Ordered path from top-level root group down to `group` itself. */
+export const threadGroupPath = (group: ThreadGroup): readonly ThreadGroupRef[] => [
+  ...(group.parents ?? []),
+  threadGroupRefOf(group),
+];
+
+export const threadGroupParentId = (group: ThreadGroup | null | undefined): string | null =>
+  group?.parents?.at(-1)?.id ?? null;
+
+export const threadGroupContainsId = (
+  group: ThreadGroup | null | undefined,
+  groupId: string,
+): boolean => {
+  if (!group) return false;
+  if (group.id === groupId) return true;
+  return group.parents?.some((parent) => parent.id === groupId) ?? false;
+};
+
+/** True when `group.id` appears in its own `parents` or any ancestor id repeats. */
+export const threadGroupHasCycle = (group: ThreadGroup): boolean => {
+  const parents = group.parents;
+  if (!parents || parents.length === 0) return false;
+  const seen = new Set<string>([group.id]);
+  for (const parent of parents) {
+    if (seen.has(parent.id)) return true;
+    seen.add(parent.id);
+  }
+  return false;
+};
+
+/** Strips empty `parents: []` so top-level groups stay wire-identical to flat groups. */
+export const normalizeThreadGroup = (group: ThreadGroup): ThreadGroup => ({
+  id: group.id,
+  name: group.name,
+  ...(group.icon !== undefined ? { icon: group.icon } : {}),
+  ...(group.parents && group.parents.length > 0
+    ? { parents: group.parents.map(threadGroupRefOf) }
+    : {}),
+});
+
+/**
+ * Serializes a thread group with an explicit `parents` array (`[]` for top-level groups) so the
+ * server distinguishes ancestry-aware clients from legacy flat clients that omit `parents`.
+ */
+export const withExplicitThreadGroupParents = (group: ThreadGroup): ThreadGroup => {
+  const normalized = normalizeThreadGroup(group);
+  return {
+    ...normalized,
+    parents: normalized.parents ?? [],
+  };
+};
 
 /**
  * Labs "T3 Captains": this thread delegates its work and speaks to the user only through

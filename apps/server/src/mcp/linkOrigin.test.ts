@@ -717,6 +717,138 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         group: { id: moved.id, name: "Shipped" },
       });
       assert.deepEqual(yield* groupOf(parent), { id: moved.id, name: "Shipped", icon });
+      // Nested groups preserve parents on same-group rename, update/clear when explicitly passed, and reject cycles.
+      const rootRef = { id: "root-org", name: "Platform" };
+      const childRef = {
+        id: "child-domain",
+        name: "Backend",
+        icon: { kind: "lucide", name: "server", color: "blue" } as const,
+      };
+      const nestedGroup = {
+        id: "nested-leaf",
+        name: "Auth",
+        icon,
+        parents: [rootRef, childRef],
+      };
+      yield* setGroup(parent, null);
+      assert.equal(
+        (yield* call(agent(true), "t3_thread_group", { action: "group", group: nestedGroup }))
+          .isError,
+        false,
+      );
+      assert.deepEqual(yield* groupOf(parent), nestedGroup);
+      assert.deepEqual((yield* listed(agent(true))).group, nestedGroup);
+      yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: nestedGroup.id, name: "Auth v2" },
+      });
+      assert.deepEqual(yield* groupOf(parent), { ...nestedGroup, name: "Auth v2" });
+      yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: nestedGroup.id, name: "Auth v2", parents: [rootRef] },
+      });
+      assert.deepEqual(yield* groupOf(parent), {
+        id: nestedGroup.id,
+        name: "Auth v2",
+        icon,
+        parents: [rootRef],
+      });
+      yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: nestedGroup.id, name: "Auth v2", parents: [] },
+      });
+      assert.deepEqual(yield* groupOf(parent), { id: nestedGroup.id, name: "Auth v2", icon });
+      assert.equal(
+        failureCode(
+          yield* call(agent(true), "t3_thread_group", {
+            action: "group",
+            group: {
+              id: nestedGroup.id,
+              name: "Self loop",
+              parents: [{ id: nestedGroup.id, name: "Self loop" }],
+            },
+          }),
+        ),
+        "invalid_request",
+      );
+      assert.equal(
+        failureCode(
+          yield* call(agent(true), "t3_thread_group", {
+            action: "group",
+            group: {
+              id: nestedGroup.id,
+              name: "Dup anc",
+              parents: [
+                { id: "dup", name: "One" },
+                { id: "dup", name: "Two" },
+              ],
+            },
+          }),
+        ),
+        "invalid_request",
+      );
+
+      // Atomic `group` on `t3_thread_launch` writes the nested group directly and rejects cycles.
+      const atomicRootGroup = { id: "atomic-root", name: "Atomic Root" };
+      const atomicSubGroup = {
+        id: "atomic-sub",
+        name: "Atomic Sub",
+        parents: [atomicRootGroup],
+      };
+      assert.equal(
+        failureCode(
+          yield* call(agent(true), "t3_thread_launch", {
+            title: "Cyclic launch",
+            group: {
+              id: "cyclic-launch",
+              name: "Cyclic",
+              parents: [{ id: "cyclic-launch", name: "Cyclic" }],
+            },
+          }),
+        ),
+        "invalid_request",
+      );
+      const launchedRoot = yield* call(agent(true), "t3_thread_launch", {
+        title: "Atomic Root Worker",
+        group: atomicRootGroup,
+      });
+      assert.equal(launchedRoot.isError, false, JSON.stringify(launchedRoot.content));
+      const launchedRootId = ThreadId.make(
+        (launchedRoot.structuredContent as { threadId: string }).threadId,
+      );
+      assert.deepEqual(yield* groupOf(launchedRootId), atomicRootGroup);
+
+      const launchedSub = yield* call(agent(true), "t3_thread_launch", {
+        title: "Atomic Sub Worker",
+        group: atomicSubGroup,
+      });
+      assert.equal(launchedSub.isError, false, JSON.stringify(launchedSub.content));
+      const launchedSubId = ThreadId.make(
+        (launchedSub.structuredContent as { threadId: string }).threadId,
+      );
+      assert.deepEqual(yield* groupOf(launchedSubId), atomicSubGroup);
+
+      // `t3_thread_list` filters by `groupId` with `includeSubgroups` (default true vs false).
+      const listedWithSubs = yield* call(agent(true), "t3_thread_list", {
+        groupId: atomicRootGroup.id,
+      });
+      assert.equal(listedWithSubs.isError, false, JSON.stringify(listedWithSubs.content));
+      const withSubIds = (
+        listedWithSubs.structuredContent as { threads: Array<{ threadId: string }> }
+      ).threads.map((t) => t.threadId);
+      assert.include(withSubIds, launchedRootId);
+      assert.include(withSubIds, launchedSubId);
+
+      const listedDirectOnly = yield* call(agent(true), "t3_thread_list", {
+        groupId: atomicRootGroup.id,
+        includeSubgroups: false,
+      });
+      assert.equal(listedDirectOnly.isError, false, JSON.stringify(listedDirectOnly.content));
+      const directOnlyIds = (
+        listedDirectOnly.structuredContent as { threads: Array<{ threadId: string }> }
+      ).threads.map((t) => t.threadId);
+      assert.include(directOnlyIds, launchedRootId);
+      assert.notInclude(directOnlyIds, launchedSubId);
 
       // An ungrouped parent joins a new group with its next launch. Earlier ones stay put.
       yield* setGroup(parent, null);

@@ -13,11 +13,13 @@ import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isMovedThreadId,
+  normalizeThreadGroup,
   sideChatContextThreadId,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   liveQuestionRequestIds,
+  threadGroupHasCycle,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -25,6 +27,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
+  type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
@@ -275,7 +278,7 @@ export interface OrchestratorMcpServiceShape {
   ) => Effect.Effect<OrchestratorMcpTaskCancelResult, OrchestratorMcpFailure>;
   readonly createThreads: (
     scope: McpInvocationScope,
-    input: OrchestratorMcpCreateThreadsInput,
+    input: OrchestratorMcpCreateThreadsInput & { readonly group?: ThreadGroup | undefined },
   ) => Effect.Effect<OrchestratorMcpCreateThreadsResult, OrchestratorMcpFailure>;
   readonly scheduleTask: (
     scope: McpInvocationScope,
@@ -300,7 +303,10 @@ export interface OrchestratorMcpServiceShape {
   ) => Effect.Effect<OrchestratorMcpRequestSecretResult, OrchestratorMcpFailure>;
   readonly listThreads: (
     scope: McpInvocationScope,
-    input: OrchestratorMcpThreadListInput,
+    input: OrchestratorMcpThreadListInput & {
+      readonly groupId?: string | undefined;
+      readonly includeSubgroups?: boolean | undefined;
+    },
   ) => Effect.Effect<OrchestratorMcpThreadListResult, OrchestratorMcpFailure>;
   readonly readThread: (
     scope: McpInvocationScope,
@@ -4337,6 +4343,12 @@ const make = Effect.gen(function* () {
         const parentNodeId = parentRun.rootNodeId;
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
+        const requestedGroup = scope.threadGroups === true ? input.group : undefined;
+        if (requestedGroup !== undefined && threadGroupHasCycle(requestedGroup)) {
+          return yield* failure("invalid_request", "Thread group ancestry cannot contain cycles.");
+        }
+        const explicitGroup =
+          requestedGroup === undefined ? undefined : normalizeThreadGroup(requestedGroup);
         const key = yield* requestKey(input.clientRequestId);
         const created = yield* Effect.forEach(
           input.threads,
@@ -4417,6 +4429,7 @@ const make = Effect.gen(function* () {
                   ...(parent.thread.toolOverrides === undefined
                     ? {}
                     : { toolOverrides: parent.thread.toolOverrides }),
+                  ...(explicitGroup === undefined ? {} : { group: explicitGroup }),
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
@@ -4604,6 +4617,8 @@ const make = Effect.gen(function* () {
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       const excludeLocalSubagents = input.excludeLocalSubagents === true;
+      const groupId = scope.threadGroups === true ? input.groupId : undefined;
+      const includeSubgroups = groupId === undefined ? undefined : (input.includeSubgroups ?? true);
       const canPageFromIndex =
         threadId === undefined &&
         input.includeSubagents !== false &&
@@ -4636,6 +4651,9 @@ const make = Effect.gen(function* () {
             cursor,
             limit,
             excludeLocalSubagents,
+            ...(groupId === undefined
+              ? {}
+              : { groupId, includeSubgroups: includeSubgroups ?? true }),
           });
           return {
             total: listing.total,
@@ -4653,6 +4671,7 @@ const make = Effect.gen(function* () {
           // The index can rule out inactive threads. Shells still determine the exact status.
           liveCandidatesOnly,
           statuses: statuses === null || liveCandidatesOnly ? undefined : [...statuses],
+          ...(groupId === undefined ? {} : { groupId, includeSubgroups }),
         });
         const titleContains =
           input.titleContains === undefined ? undefined : foldSearchText(input.titleContains);

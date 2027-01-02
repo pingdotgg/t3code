@@ -21,6 +21,7 @@ import type {
   EnvironmentContextRecord,
   ResponseContextRecord,
   ThreadContextRecord,
+  ThreadGroupContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
@@ -99,6 +100,7 @@ interface QueuedRunEditContent {
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
+  readonly threadGroupContexts?: ReadonlyArray<ThreadGroupContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
@@ -110,6 +112,7 @@ const isOwnedByEditDraft = (
 ) => {
   switch (asKnownContextRecord(record)?.kind) {
     case "thread":
+    case "thread-group":
     case "environment":
     case "terminal":
     case "review-comment":
@@ -186,6 +189,7 @@ async function submitQueuedRunEdit(input: {
         reviewComments: content.reviewComments,
         previewAnnotations: content.previewAnnotations,
         threadContexts: content.threadContexts,
+        threadGroupContexts: content.threadGroupContexts,
         environmentContexts: content.environmentContexts,
         replyTo: content.replyTo ?? null,
         attachments: newAttachments.map((attachment, index) => ({
@@ -374,6 +378,7 @@ export function useQueuedRunEdit(input: {
           replaceOptions: true,
         });
       store.setThreadContexts(target, hydrated.threadContexts);
+      store.setThreadGroupContexts(target, hydrated.threadGroupContexts);
       store.setEnvironmentContexts(target, hydrated.environmentContexts);
       store.setTerminalContexts(target, hydrated.terminalContexts);
       store.setReviewComments(target, hydrated.reviewComments);

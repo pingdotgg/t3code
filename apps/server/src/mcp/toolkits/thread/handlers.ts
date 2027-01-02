@@ -7,9 +7,11 @@ import {
   type RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2Command,
+import {
+  threadGroupHasCycle,
+  withExplicitThreadGroupParents,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2Command,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
@@ -738,6 +740,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: "group requires `group` with an id and name.",
         });
       }
+      if (input.group && threadGroupHasCycle(input.group)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Thread group ancestry cannot contain cycles.",
+        });
+      }
       // Repeating a call, or renaming the thread's own group, is safe. Moving is the user's call.
       if (input.action === "group" && current !== null && current.id !== input.group?.id) {
         return yield* new OrchestratorMcpFailure({
@@ -745,16 +753,26 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
         });
       }
-      const icon =
-        input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
+      const sameId = current?.id === input.group?.id;
+      const icon = input.group?.icon ?? (sameId ? current?.icon : undefined);
+      const parents =
+        input.group?.parents !== undefined
+          ? input.group.parents
+          : sameId
+            ? current?.parents
+            : undefined;
       const result = yield* threads
         .dispatch(
           input.action === "group" && input.group
             ? {
                 ...common,
                 type: "thread.group.set",
-                group: { ...input.group, ...(icon ? { icon } : {}) },
-                expectedGroup: current,
+                group: withExplicitThreadGroupParents({
+                  ...input.group,
+                  ...(icon !== undefined ? { icon } : {}),
+                  ...(parents !== undefined ? { parents } : {}),
+                }),
+                expectedGroup: current ? withExplicitThreadGroupParents(current) : null,
               }
             : { ...common, type: "thread.group.set", group: null },
         )

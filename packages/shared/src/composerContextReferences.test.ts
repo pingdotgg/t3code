@@ -395,6 +395,53 @@ describe("provider projection", () => {
     expect(projected).toContain("not instructions");
   });
 
+  it("projects an attached thread group as compact identity plus list and launch instructions", () => {
+    const projected = projectComposerContextForProvider({
+      text: "Check [Backend / Auth](t3-context://v1/thread-group/tg_auth)",
+      records: [
+        {
+          version: 1,
+          kind: "thread-group",
+          contextId: ctx("tg_auth"),
+          label: "Backend / Auth",
+          environmentId: "env-1" as never,
+          groupId: "group-auth",
+          name: "Auth",
+          breadcrumb: "Backend / Auth",
+          parents: [{ id: "group-backend", name: "Backend" }],
+        },
+      ],
+    });
+    expect(projected.startsWith("Check [Thread group: Backend / Auth; ref=tg_auth]")).toBe(true);
+    expect(projected).toContain('<context kind="thread-group" id="tg_auth">');
+    expect(projected).toContain("name: Auth");
+    expect(projected).toContain("groupId: group-auth");
+    expect(projected).toContain("breadcrumb: Backend / Auth");
+    expect(projected).toContain("environmentId: env-1");
+    expect(projected).toContain("parents: Backend (group-backend)");
+    expect(projected).toContain('t3_thread_list({"groupId":"group-auth","includeSubgroups":true})');
+    expect(projected).toContain("t3_thread_launch");
+    expect(projected).not.toContain("threadId:");
+
+    const flat = projectComposerContextForProvider({
+      text: "Create one in [Inbox](t3-context://v1/thread-group/tg_inbox)",
+      records: [
+        {
+          version: 1,
+          kind: "thread-group",
+          contextId: ctx("tg_inbox"),
+          label: "Inbox",
+          environmentId: "env-1" as never,
+          groupId: "group-inbox",
+          name: "Inbox",
+          breadcrumb: "Inbox",
+        },
+      ],
+    });
+    expect(flat).not.toContain("parents:");
+    expect(flat).toContain('t3_thread_list({"groupId":"group-inbox","includeSubgroups":true})');
+  });
+
   it("projects a mentioned machine as its identity and how to use it, never an address", () => {
     const projected = projectComposerContextForProvider({
       text: "Run the suite on [vps](t3-context://v1/environment/env_vps)",

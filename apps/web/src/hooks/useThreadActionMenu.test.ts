@@ -1,6 +1,7 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -18,6 +19,8 @@ const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
+  joinableGroups: [] as ThreadGroup[],
+  setThreadGroups: vi.fn(),
   completed: deferred<void>(),
   show: vi.fn<
     (
@@ -40,10 +43,10 @@ vi.mock("../components/customSnoozeDialogStore", () => ({
   requestCustomSnooze: async () => ({ snoozedUntil: "2099-01-02T00:00:00Z" }),
 }));
 vi.mock("../components/ThreadGroupDialog", () => ({
-  joinableGroups: () => [],
+  joinableGroups: () => state.joinableGroups,
   openThreadGroupDialog: vi.fn(),
   ungrouped: vi.fn(),
-  useSetThreadGroups: () => vi.fn(),
+  useSetThreadGroups: () => state.setThreadGroups,
 }));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
@@ -196,6 +199,8 @@ beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
   state.latestRun = null;
+  state.joinableGroups = [];
+  state.setThreadGroups.mockReset();
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -266,5 +271,26 @@ describe("thread menu snooze", () => {
     createMenu().openMenu(position);
     await state.completed.promise;
     expect(state.effects).toEqual(["snoozeThread"]);
+  });
+});
+
+describe("thread menu groups", () => {
+  it("lists nested groups with breadcrumbs and preserves parents when joining", async () => {
+    state.granted.add("secondary");
+    const nestedGroup: ThreadGroup = {
+      id: "backend",
+      name: "Backend",
+      parents: [{ id: "platform", name: "Platform" }],
+    };
+    state.joinableGroups = [nestedGroup];
+    const menu = createMenu().readMenu();
+    const groupsSubmenu = menu?.items.find((item) => item.id === "groups");
+    expect(groupsSubmenu?.children?.find((item) => item.id === "group:backend")?.label).toBe(
+      "Platform / Backend",
+    );
+    await menu?.run("group:backend");
+    expect(state.setThreadGroups).toHaveBeenCalledWith([
+      expect.objectContaining({ group: nestedGroup }),
+    ]);
   });
 });

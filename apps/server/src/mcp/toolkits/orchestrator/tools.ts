@@ -1,7 +1,8 @@
-import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { ThreadGroupId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2StopWorkflowInput,
   OrchestrationV2ForceStopThreadResult,
+  ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpCapabilitiesInput,
@@ -237,7 +238,10 @@ const RequestSecretTool = Tool.make("request_secret", {
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
     "Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit.",
-  parameters: OrchestratorMcpCreateThreadsInput,
+  parameters: Schema.Struct({
+    ...OrchestratorMcpCreateThreadsInput.fields,
+    group: Schema.optional(ThreadGroup).annotateKey({ threadGroupsOnly: true }),
+  }),
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -251,7 +255,11 @@ const CreateThreadsTool = Tool.make("create_threads", {
 const ThreadListTool = Tool.make("t3_thread_list", {
   description:
     "Newest first by project or `allProjects`. `clientRequestId` finds your active launch (a miss may be in flight).",
-  parameters: OrchestratorMcpThreadListInput,
+  parameters: Schema.Struct({
+    ...OrchestratorMcpThreadListInput.fields,
+    groupId: Schema.optional(ThreadGroupId).annotateKey({ threadGroupsOnly: true }),
+    includeSubgroups: Schema.optional(Schema.Boolean).annotateKey({ threadGroupsOnly: true }),
+  }),
   success: OrchestratorMcpThreadListResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",

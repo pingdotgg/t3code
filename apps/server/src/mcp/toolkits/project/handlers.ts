@@ -9,7 +9,11 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   linkOriginIsFenced,
+  normalizeThreadGroup,
+  threadGroupHasCycle,
+  withExplicitThreadGroupParents,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
@@ -629,6 +633,15 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
+      const requestedGroup = scope.threadGroups === true ? input.group : undefined;
+      if (requestedGroup !== undefined && threadGroupHasCycle(requestedGroup)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Thread group ancestry cannot contain cycles.",
+        });
+      }
+      const explicitGroup: ThreadGroup | undefined =
+        requestedGroup === undefined ? undefined : normalizeThreadGroup(requestedGroup);
       const launchedFrom = McpInvocationContext.callerThread(scope);
       // Only the link's own session names a parent or a workflow run there. An agent in a thread
       // a link started inherits `linkOrigin`, but no parent or run would own what it claimed.
@@ -646,6 +659,7 @@ const launchesThread = McpToolAccess.startsThreads(
         interactionMode,
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
         ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
+        ...(explicitGroup === undefined ? {} : { group: explicitGroup }),
         workspaceStrategy: strategy ?? { type: "root" },
         // A blank message is no message: clients that fill every optional field send "".
         ...(!input.message?.trim() && attachments.length === 0
@@ -755,6 +769,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         if (caller === undefined || Option.isNone(forwarding))
           return withOutsideNext(scope, launched, environmentId);
         // The machine there refuses while its Thread groups is off, and an older one has no such tool.
+        if (scope.threadGroups === true && input.group !== undefined) {
+          yield* forwarding.value.call(scope, ThreadToolkit.tools.t3_thread_group, environmentId, {
+            threadId: launched.threadId,
+            action: "group",
+            group: withExplicitThreadGroupParents(input.group),
+          });
+          return launched;
+        }
         yield* SpawnGroup.groupSpawnedThread(
           scope,
           threads,

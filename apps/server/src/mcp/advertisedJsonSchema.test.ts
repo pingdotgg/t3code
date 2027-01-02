@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 
-import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { advertisedJsonSchema, threadGroupsOnlyParameters } from "./advertisedJsonSchema.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
@@ -154,4 +154,20 @@ it("advertises null for the nested model selection ids t3_thread_import accepts 
     },
     required: ["model"],
   });
+});
+
+it("hides threadGroupsOnly parameters from static advertised schemas while keeping them accepted", () => {
+  expect(threadGroupsOnlyParameters(OrchestratorToolkit.tools.create_threads)).toEqual(["group"]);
+  expect(threadGroupsOnlyParameters(OrchestratorToolkit.tools.t3_thread_list)).toEqual([
+    "groupId",
+    "includeSubgroups",
+  ]);
+  expect(threadGroupsOnlyParameters(ProjectToolkit.tools.t3_thread_launch)).toEqual(["group"]);
+
+  expect(advertisedOptions(OrchestratorToolkit.tools.create_threads, ["group"])).toBeUndefined();
+  expect(advertisedOptions(OrchestratorToolkit.tools.t3_thread_list, ["groupId"])).toBeUndefined();
+  expect(
+    advertisedOptions(OrchestratorToolkit.tools.t3_thread_list, ["includeSubgroups"]),
+  ).toBeUndefined();
+  expect(advertisedOptions(ProjectToolkit.tools.t3_thread_launch, ["group"])).toBeUndefined();
 });

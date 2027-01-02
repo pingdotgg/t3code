@@ -1,8 +1,15 @@
-import { groupDraft, threadGroupEdits } from "@t3tools/client-runtime/thread-group-editor";
+import {
+  groupDraft,
+  resolveThreadGroupEdits,
+  threadGroupParentOptions,
+} from "@t3tools/client-runtime/thread-group-editor";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  buildNewSubgroup,
+  buildThreadGroupDissolveChanges,
+  canonicalThreadGroupForest,
   threadGroupEditTargets,
   threadGroupName,
 } from "@t3tools/client-runtime/state/thread-groups";
@@ -12,7 +19,11 @@ import {
   type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import {
+  withExplicitThreadGroupParents,
+  type ThreadGroup,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import { getMessages, type M, msg, part, plural } from "gt-react-native";
 
@@ -63,7 +74,11 @@ async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
         threadEnvironment.setGroup,
         {
           environmentId: thread.environmentId,
-          input: { threadId: thread.id, group, expectedGroup: thread.group ?? null },
+          input: {
+            threadId: thread.id,
+            group: group ? withExplicitThreadGroupParents(group) : null,
+            expectedGroup: thread.group ? withExplicitThreadGroupParents(thread.group) : null,
+          },
         },
         { reportFailure: false },
       ),
@@ -138,22 +153,75 @@ export function threadGroupDraft(group: ThreadGroup) {
   return groupDraft(group, liveThreads());
 }
 
-export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>, m: M) {
-  const changes = threadGroupEdits(draft, liveThreads());
-  const targets = changes.map(({ thread }) => thread);
-  if (targets.length === 0 || !canChange(targets, m)) return;
-  void setThreadGroups(changes);
+export function threadGroupParentChoices(groupId: string) {
+  return threadGroupParentOptions(groupId, liveThreads());
+}
+
+export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>, m: M): boolean {
+  const result = resolveThreadGroupEdits(draft, liveThreads());
+  if (!result.ok) {
+    if (result.reason === "invalid-parent") {
+      Dialog.alert(
+        m(msg("Could not update group")),
+        m(msg("The selected parent group is no longer valid. Choose another parent group.")),
+      );
+    }
+    return false;
+  }
+  const targets = result.changes.map(({ thread }) => thread);
+  if (targets.length === 0) return true;
+  if (!canChange(targets, m)) return false;
+  void setThreadGroups(result.changes);
+  return true;
+}
+
+export function createThreadSubgroup(
+  parentGroup: ThreadGroup,
+  projectRef: ScopedProjectRef,
+  onNewThreadInGroup: (group: ThreadGroup, projectRef: ScopedProjectRef) => void,
+  m: M,
+) {
+  Dialog.prompt({
+    title: m(msg("New subgroup")),
+    message: m(msg`Inside ${{ name: parentGroup.name }}`),
+    placeholder: m(msg("Subgroup name")),
+    initialValue: "",
+    confirmText: m(msg({ context: "verb, creates a thread group" })`Create`),
+    onConfirm: (value) => {
+      const name = threadGroupName(value);
+      if (name === null) return;
+      const liveParent = canonicalThreadGroupForest(
+        liveThreads().filter((thread) => thread.archivedAt === null),
+      ).get(parentGroup.id)?.group;
+      if (!liveParent) {
+        Dialog.alert(
+          m(msg("Could not update group")),
+          m(msg("The selected parent group is no longer valid. Choose another parent group.")),
+        );
+        return;
+      }
+      const subgroup = buildNewSubgroup(liveParent, { id: uuidv4(), name });
+      onNewThreadInGroup(subgroup, projectRef);
+    },
+  });
 }
 
 export function ungroupThreadGroup(group: ThreadGroup, m: M) {
   if (!canChange(threadGroupEditTargets(liveThreads(), group.id), m)) return;
+  const hasParent = (group.parents?.length ?? 0) > 0;
   Dialog.confirm({
     title: m(msg`Ungroup ${{ name: group.name }}?`),
-    message: m(msg("Threads stay in their current lists.")),
+    message: hasParent
+      ? m(msg("Threads and subgroups move up to the parent group."))
+      : m(msg("Threads stay in their current lists.")),
     confirmText: m(msg("Ungroup threads")),
     onConfirm: () => {
-      const targets = threadGroupEditTargets(liveThreads(), group.id);
-      void setThreadGroups(targets.map((thread) => ({ thread, group: null })));
+      const changes = buildThreadGroupDissolveChanges(liveThreads(), group.id, {
+        includeArchived: true,
+      });
+      const targets = changes.map(({ thread }) => thread);
+      if (targets.length === 0 || !canChange(targets, m)) return;
+      void setThreadGroups(changes);
     },
   });
 }

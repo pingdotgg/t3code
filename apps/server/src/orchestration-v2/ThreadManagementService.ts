@@ -614,6 +614,8 @@ export interface ThreadManagementServiceShape {
     readonly archived?: boolean;
     /** Reads `knownStatus` and leaves out threads known to have another status. */
     readonly statuses?: ReadonlyArray<OrchestrationV2ShellThreadStatus> | undefined;
+    readonly groupId?: string | undefined;
+    readonly includeSubgroups?: boolean | undefined;
   }) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ThreadManagementError>;
   readonly sendToThread: (
     input: ThreadManagementSendInput,
@@ -1092,6 +1094,8 @@ const make = Effect.gen(function* () {
         input.threadId,
         input.archived,
         input.statuses,
+        input.groupId,
+        input.includeSubgroups,
       )
       .pipe(
         Effect.mapError(

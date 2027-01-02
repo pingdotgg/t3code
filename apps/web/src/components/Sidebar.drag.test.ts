@@ -611,3 +611,65 @@ describe("carried group rows", () => {
     expect(apply(-40, 0).y).toBe(-40);
   });
 });
+
+describe("group drag-to-nest collision detection", () => {
+  it("targets nesting when pointer hovers the center band of another group heading and falls back to reorder past its edge", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      { kind: "group", key: "heading:A", section: "active", group: "A" },
+      { kind: "thread", key: "a1", section: "active", group: "A" },
+      { kind: "group", key: "heading:B", section: "active", group: "B" },
+      { kind: "thread", key: "b1", section: "active", group: "B" },
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const { rects, activeIndex } = layout(items, "heading:B", "heading:A");
+    const targetRect = rects[2]!;
+    const detect = createSidebarCollisionDetection(
+      (id) => resolveSidebarDropTarget(items, "heading:B", id) !== null,
+      {
+        items,
+        canNestIntoGroup: (groupId) =>
+          resolveSidebarDropTarget(items, "heading:B", `heading:${groupId}`, {
+            nestIntoGroup: groupId,
+          }) !== null,
+      },
+    );
+    const makeArgs = (
+      pointerY: number,
+      collisionTop: number,
+    ): Parameters<CollisionDetection>[0] => ({
+      active: {
+        id: "heading:B",
+        data: { current: {} },
+        rect: {
+          current: {
+            initial: rects[activeIndex]!,
+            translated: { ...rects[activeIndex]!, top: collisionTop, bottom: collisionTop + 36 },
+          },
+        },
+      },
+      collisionRect: { ...rects[activeIndex]!, top: collisionTop, bottom: collisionTop + 36 },
+      droppableRects: new Map(items.map((item, index) => [sidebarListItemId(item), rects[index]!])),
+      droppableContainers: items.map((item, index) => ({
+        id: sidebarListItemId(item),
+        key: sidebarListItemId(item),
+        disabled: false,
+        data: { current: {} },
+        node: { current: null },
+        rect: { current: rects[index]! },
+      })),
+      pointerCoordinates: { x: 120, y: pointerY },
+    });
+
+    // Pointer in the center of heading:A triggers nest collision.
+    const centerHit = detect(makeArgs(targetRect.top + targetRect.height / 2, targetRect.top));
+    expect(centerHit).toEqual([{ id: "heading:A", data: { nestIntoGroup: "A" } }]);
+
+    // Pointer above heading:A's top 6px inset falls through to normal reorder without nest data.
+    const edgeHit = detect(makeArgs(targetRect.top + 2, targetRect.top - 10));
+    expect(edgeHit[0]?.id).toBe("heading:A");
+    expect(edgeHit[0]?.data).toBeUndefined();
+  });
+});

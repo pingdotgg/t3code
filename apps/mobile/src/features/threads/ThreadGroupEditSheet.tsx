@@ -5,21 +5,23 @@ import {
   groupIconSvg,
   groupIconColorLabels,
 } from "@t3tools/client-runtime/thread-group-editor";
+import { threadGroupBreadcrumb } from "@t3tools/client-runtime/state/thread-groups";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
 import { ProjectIconGlyphView } from "../../components/ProjectFavicon";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { editThreadGroup, threadGroupDraft } from "./threadGroupActions";
+import { editThreadGroup, threadGroupDraft, threadGroupParentChoices } from "./threadGroupActions";
 
 export function ThreadGroupIcon({ icon, size }: { icon: ProjectIconOverride; size: number }) {
   return icon.kind === "lucide" ? (
@@ -35,8 +37,13 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
   const gt = useGT();
   const m = useMessages();
   const [draft, setDraft] = useState(() => threadGroupDraft(group));
+  const [parentOptions, setParentOptions] = useState(() => threadGroupParentChoices(group.id));
+  const [parentPickerOpen, setParentPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
   const next = editedThreadGroup(draft);
+  const parentLabel = draft.parentGroup
+    ? threadGroupBreadcrumb(draft.parentGroup)
+    : gt`None (top-level)`;
   const modes = [
     { value: "lucide", label: gt`Icon` },
     { value: "emoji", label: gt`Emoji` },
@@ -61,8 +68,11 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
             disabled: !next,
             onPress: () => {
               if (!next) return;
-              editThreadGroup(draft, m);
-              navigation.goBack();
+              if (editThreadGroup(draft, m)) {
+                navigation.goBack();
+              } else {
+                setParentOptions(threadGroupParentChoices(group.id));
+              }
             },
           }}
         />
@@ -89,6 +99,90 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
           onChangeText={(name) => setDraft({ ...draft, name })}
         />
       </View>
+      {parentOptions.length > 0 || draft.parentGroup !== null ? (
+        <View className="gap-1.5">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Parent group: ${{ parent: parentLabel }}`}
+            accessibilityState={{ expanded: parentPickerOpen }}
+            className="min-h-12 flex-row items-center justify-between rounded-xl bg-subtle px-4"
+            onPress={() => setParentPickerOpen((open) => !open)}
+          >
+            <AppText className="text-sm text-foreground-muted">{gt`Parent group`}</AppText>
+            <View className="ml-3 flex-1 flex-row items-center justify-end gap-1.5">
+              <AppText className="flex-shrink text-right text-sm text-foreground" numberOfLines={1}>
+                {parentLabel}
+              </AppText>
+              <SymbolView
+                name={parentPickerOpen ? "chevron.up" : "chevron.down"}
+                size={14}
+                tintColorClassName="accent-icon"
+              />
+            </View>
+          </Pressable>
+          {parentPickerOpen ? (
+            <ScrollView
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+              className="max-h-52 rounded-xl bg-subtle p-1"
+            >
+              <Pressable
+                accessibilityRole="radio"
+                accessibilityLabel={gt`None (top-level)`}
+                accessibilityState={{ checked: draft.parentGroup === null }}
+                className="min-h-11 flex-row items-center justify-between rounded-lg px-3"
+                onPress={() => {
+                  setDraft({ ...draft, parentGroup: null });
+                  setParentPickerOpen(false);
+                }}
+              >
+                <AppText className="flex-1 text-sm text-foreground" numberOfLines={1}>
+                  {gt`None (top-level)`}
+                </AppText>
+                {draft.parentGroup === null ? (
+                  <SymbolView
+                    name="checkmark"
+                    size={16}
+                    tintColorClassName="accent-icon"
+                    weight="semibold"
+                  />
+                ) : null}
+              </Pressable>
+              {parentOptions.map((option) => {
+                const selected = draft.parentGroup?.id === option.id;
+                return (
+                  <Pressable
+                    key={option.id}
+                    accessibilityRole="radio"
+                    accessibilityLabel={option.breadcrumb}
+                    accessibilityState={{ checked: selected }}
+                    className="min-h-11 flex-row items-center gap-2 rounded-lg px-3"
+                    onPress={() => {
+                      setDraft({ ...draft, parentGroup: option.group });
+                      setParentPickerOpen(false);
+                    }}
+                  >
+                    {option.group.icon ? (
+                      <ThreadGroupIcon icon={option.group.icon} size={16} />
+                    ) : null}
+                    <AppText className="flex-1 text-sm text-foreground" numberOfLines={1}>
+                      {option.breadcrumb}
+                    </AppText>
+                    {selected ? (
+                      <SymbolView
+                        name="checkmark"
+                        size={16}
+                        tintColorClassName="accent-icon"
+                        weight="semibold"
+                      />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+        </View>
+      ) : null}
       <SegmentedControl
         options={modes}
         selected={draft.mode}

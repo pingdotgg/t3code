@@ -1,6 +1,7 @@
 import { closestCenter, type CollisionDetection, type Modifier } from "@dnd-kit/core";
 import type { SortingStrategy } from "@dnd-kit/sortable";
 import {
+  inGroupSubtree,
   resolveSidebarDropTarget,
   sidebarListItemId,
   sidebarMarkerId,
@@ -33,25 +34,57 @@ const isShelfHeader = (item: SidebarListItem | undefined) =>
 const endsSection = (item: SidebarListItem) =>
   item.kind === "marker" && (item.marker === "pinned-divider" || isShelfHeader(item));
 
+const NEST_EDGE_INSET_PX = 6;
+
 /**
- * The row a dragged group is over. A heading and its member rows move as one block, which can be
- * taller than the room it has to travel. So its leading edge picks the slot: the top edge on the
- * way up, the bottom edge on the way down. Crossing the middle of a row moves the block past it.
- * The block stays in its section, and its own members are not targets.
+ * The row a dragged group is over. Hovering the pointer inside the middle band of another
+ * group's heading targets nesting into that group; otherwise the block's leading edge picks a
+ * reorder (or un-nest) slot, skipping its own subtree.
  */
 function groupDragOver(
   items: readonly SidebarListItem[],
   heading: Extract<Row, { kind: "group" }>,
-  { droppableRects: rects, collisionRect }: Parameters<CollisionDetection>[0],
+  {
+    droppableRects: rects,
+    collisionRect,
+    pointerCoordinates: pointer,
+  }: Parameters<CollisionDetection>[0],
   valid: (id: string) => boolean,
-) {
+  canNestInto?: (targetGroupId: string) => boolean,
+): { readonly id: string; readonly nestIntoGroup?: string } {
   const home = rects.get(heading.key);
-  if (!home) return heading.key;
+  if (!home) return { id: heading.key };
+  if (pointer && canNestInto) {
+    const immediateParent = heading.ancestors?.at(-1);
+    for (const item of items) {
+      if (
+        item.kind !== "group" ||
+        item.hidden ||
+        (item.section !== "pinned" && item.section !== "active") ||
+        item.group === heading.group ||
+        item.group === immediateParent ||
+        item.ancestors?.includes(heading.group)
+      ) {
+        continue;
+      }
+      const rect = rects.get(item.key);
+      if (!rect) continue;
+      const edge = Math.min(NEST_EDGE_INSET_PX, rect.height * 0.2);
+      if (pointer.y >= rect.top + edge && pointer.y <= rect.bottom - edge) {
+        if (canNestInto(item.group)) {
+          return { id: item.key, nestIntoGroup: item.group };
+        }
+        break;
+      }
+    }
+  }
   const start = items.indexOf(heading);
   let end = start + 1;
   let height = home.height;
-  for (let item = items[end]; item?.kind === "thread" && item.group === heading.group;) {
-    height = Math.max(height, (rects.get(item.key)?.bottom ?? home.bottom) - home.top);
+  for (let item = items[end]; inGroupSubtree(item, heading.group);) {
+    if (item && item.kind !== "marker") {
+      height = Math.max(height, (rects.get(item.key)?.bottom ?? home.bottom) - home.top);
+    }
     item = items[++end];
   }
   const up = collisionRect.top < home.top;
@@ -68,7 +101,7 @@ function groupDragOver(
     if (up ? middle < edge : middle > edge) break;
     crossed.push(id);
   }
-  return crossed.findLast(valid) ?? heading.key;
+  return { id: crossed.findLast(valid) ?? heading.key };
 }
 
 /** Where a row rests in the list, without the offset sorting gives it. */
@@ -128,10 +161,12 @@ export function createSidebarCollisionDetection(
   options: {
     items?: readonly SidebarListItem[];
     activationY?: number | null;
+    canNestIntoGroup?: (targetGroupId: string) => boolean;
   } = {},
 ): CollisionDetection {
   const validity = new Map<string, boolean>();
-  const { items, activationY } = options;
+  const nestValidity = new Map<string, boolean>();
+  const { items, activationY, canNestIntoGroup } = options;
   const dividerId = sidebarMarkerId("pinned-divider");
   const divider = items?.findIndex((item) => sidebarListItemId(item) === dividerId) ?? -1;
   const shelf = items?.findIndex(isShelfHeader) ?? -1;
@@ -159,8 +194,21 @@ export function createSidebarCollisionDetection(
       validity.set(id, known);
       return known;
     };
-    if (items && source?.kind === "group")
-      return [{ id: groupDragOver(items, source, args, valid) }];
+    const canNest = canNestIntoGroup
+      ? (groupId: string) => {
+          const known = nestValidity.get(groupId) ?? canNestIntoGroup(groupId);
+          nestValidity.set(groupId, known);
+          return known;
+        }
+      : undefined;
+    if (items && source?.kind === "group") {
+      const hit = groupDragOver(items, source, args, valid, canNest);
+      return [
+        hit.nestIntoGroup === undefined
+          ? { id: hit.id }
+          : { id: hit.id, data: { nestIntoGroup: hit.nestIntoGroup } },
+      ];
+    }
     if (items && pointer && boundary && source && divider >= 0) {
       section ??= source.section === "pinned" ? "pinned" : "active";
       // Scroll moves the pointer through the list too. Opening a gap moves only the label.
@@ -231,11 +279,11 @@ export function createSidebarSortingStrategy(input: {
     if (!active || active.kind === "marker" || !over || !rects[0]) return [];
     const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
     if (!target) return [];
-    // A heading drags its members with it.
+    // A heading drags its entire subtree (threads and nested subgroups) with it.
     const block: Row[] = [active];
     if (active.kind === "group") {
       for (const item of items.slice(activeIndex + 1)) {
-        if (item.kind !== "thread" || item.group !== active.group) break;
+        if (!inGroupSubtree(item, active.group) || item.kind === "marker") break;
         block.push(item);
       }
     }
@@ -257,7 +305,7 @@ export function createSidebarSortingStrategy(input: {
         }
         continue;
       }
-      if (item.kind === "thread" && item.hidden) continue;
+      if (item.hidden) continue;
       // Rows under a group heading have their own height.
       if (item.kind === "thread" && item.group === undefined) {
         if (item.section === "pinned" || item.section === "active" || item.section === "working")
@@ -299,9 +347,7 @@ export function createSidebarSortingStrategy(input: {
     group.splice(
       index < 0 ? group.length : index,
       0,
-      ...block.flatMap((item) =>
-        item.kind === "thread" && item.hidden ? [] : [{ ...item, section: target.section }],
-      ),
+      ...block.flatMap((item) => (item.hidden ? [] : [{ ...item, section: target.section }])),
     );
     const settledOrder = (
       input.settledOrder.length > 0 ? input.settledOrder : groups.settled.map((item) => item.key)

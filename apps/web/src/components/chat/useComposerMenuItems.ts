@@ -7,6 +7,7 @@ import {
 import {
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
+  matchComposerThreadGroupItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import {
@@ -37,7 +38,11 @@ import {
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
-import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import {
+  readEnvironmentThreadGroupsEnabled,
+  useProjects,
+  useVisibleThreadShells,
+} from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
@@ -245,6 +250,16 @@ export function useComposerMenuItems({
           },
           messages,
         ),
+        ...(readEnvironmentThreadGroupsEnabled(environmentId)
+          ? matchComposerThreadGroupItems(
+              {
+                threads: environmentThreadShells,
+                environmentId,
+                query: pathTriggerQuery,
+              },
+              messages,
+            )
+          : []),
         // An answer to an agent's question carries thread links, not machines.
         ...(questionAttachmentTarget === null && offersMachines
           ? matchComposerEnvironmentItems(
