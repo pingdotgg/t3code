@@ -79,6 +79,7 @@ import { getMessages, plural, T, useGT, useMessages, Var } from "gt-react";
 
 import {
   useEnvironmentSettings,
+  useShownServerSettings,
   usePersistEnvironmentProviderInstanceMutation,
   useUpdateEnvironmentSettings,
   useUpdateEnvironmentModelPreferences,
@@ -366,6 +367,7 @@ export function EnvironmentProviderSettings({
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const settings = useEnvironmentSettings(environmentId);
+  const shownSettings = useShownServerSettings(environmentId);
   const managedPolicy = useManagedPolicy(environmentId);
   // A policy that allows no provider leaves nothing to add.
   const canAddProvider =
@@ -445,7 +447,7 @@ export function EnvironmentProviderSettings({
     },
   );
 
-  const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(settings);
+  const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(shownSettings);
   const providerHealthPreset = getBackgroundActivityPresetSettings(
     resolvedBackgroundActivity.profile,
   ).providerHealthRefreshInterval;
@@ -663,7 +665,7 @@ export function EnvironmentProviderSettings({
   const providerEntries = providerInstanceEntriesFor(serverProviders, settings, null);
   const enablementOf = (row: ProviderInstanceRowModel) =>
     resolveProviderInstanceEnablement(
-      settings,
+      shownSettings,
       row,
       projectIds.length > 0 ? projectIds : null,
       supportsProjectProviderOverrides,
@@ -847,7 +849,7 @@ export function EnvironmentProviderSettings({
           description={gt`Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.`}
           control={
             <Switch
-              checked={settings.autoUpdateProviders}
+              checked={shownSettings.autoUpdateProviders}
               disabled={readOnly || !canManageProviders}
               onCheckedChange={(checked) =>
                 updateSettings({ autoUpdateProviders: Boolean(checked) })
@@ -878,7 +880,7 @@ export function EnvironmentProviderSettings({
                   onClick={() =>
                     updateSettings(
                       backgroundActivityOverrideSettings(
-                        settings.backgroundActivity,
+                        shownSettings.backgroundActivity,
                         resolvedBackgroundActivity,
                         { providerHealthRefreshInterval: undefined },
                       ),
@@ -909,7 +911,7 @@ export function EnvironmentProviderSettings({
                 onCommit={(seconds, options) =>
                   updateSettings(
                     backgroundActivityOverrideSettings(
-                      settings.backgroundActivity,
+                      shownSettings.backgroundActivity,
                       resolvedBackgroundActivity,
                       { providerHealthRefreshInterval: Duration.seconds(seconds) },
                     ),
