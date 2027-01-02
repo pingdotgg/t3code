@@ -6,6 +6,7 @@ import {
   type UsageProviderKind,
   type UsageSummary,
 } from "@t3tools/contracts/usage";
+import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { withoutUsageProviders } from "./usage.ts";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 
@@ -19,6 +20,7 @@ export interface EnvironmentUsageStatus {
   /** Agents still waiting for a usage access answer that this session may save. */
   readonly accessRequests: readonly UsageAccessRequest[];
   readonly isConnected: boolean;
+  readonly presentation: EnvironmentPresentation;
   readonly error: string | null;
   readonly summary: UsageSummary | null;
 }

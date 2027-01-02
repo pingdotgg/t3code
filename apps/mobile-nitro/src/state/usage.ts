@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
 import {
   refreshUsage,
   usageSummaryInput,
@@ -39,6 +40,7 @@ export interface EnvironmentUsageStatus {
   readonly label: string;
   readonly isPending: boolean;
   readonly isConnected: boolean;
+  readonly presentation: EnvironmentPresentation;
   readonly canReadDiagnostics: boolean;
   /** Agents still waiting for a usage access answer that this session may save. */
   readonly accessRequests: readonly UsageAccessRequest[];
@@ -68,6 +70,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           environmentId,
           label,
           isConnected,
+          presentation,
           ...access,
           accessRequests: [],
           summary: null,
@@ -89,6 +92,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         label,
         isPending: result.waiting,
         isConnected,
+        presentation,
         canReadDiagnostics: true,
         accessRequests:
           (summary?.accessRequests?.length ?? 0) === 0
@@ -122,6 +126,7 @@ const usageEnvironmentsOnlyAtom = Atom.make((get): readonly EnvironmentUsageStat
       label: presentation.entry.target.label,
       isPending: false,
       isConnected: presentation.connection.phase === "connected",
+      presentation,
       canReadDiagnostics: false,
       accessRequests: [],
       error: null,

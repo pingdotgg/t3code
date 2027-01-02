@@ -45,6 +45,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           label: presentation.entry.target.label,
           pinned: presentation.entry.pinned === true,
           isConnected,
+          presentation,
           ...access,
           accessRequests: [],
           summary: null,
@@ -76,6 +77,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
                 config: get(serverEnvironment.configValueAtom(environmentId)),
               }),
         isConnected,
+        presentation,
         error: result._tag === "Failure" ? msg("This environment could not report usage.") : null,
         summary,
       });

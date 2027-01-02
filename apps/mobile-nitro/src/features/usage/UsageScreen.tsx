@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
-import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
+import { usageCoverage, usageProgress } from "@t3tools/client-runtime/state/usage-progress";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
@@ -15,7 +15,7 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { formatCacheSavings, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import { formatCacheSavings } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import {
@@ -147,12 +147,6 @@ export function UsageScreen() {
   );
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(selectedEnvironmentIds, isFocused && showingLimits);
-  const sourceMessages = showingLimits
-    ? []
-    : usageSourceMessages(
-        selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
-        m,
-      );
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
@@ -167,6 +161,7 @@ export function UsageScreen() {
         {
           refreshing: refreshingUsage,
           providerLabel,
+          records: merged.records,
         },
         m,
       );
@@ -378,8 +373,15 @@ export function UsageScreen() {
         </Text>,
       );
     }
+    const coverage = usageCoverage(
+      selectedEnvironments,
+      merged,
+      { selectedEnvironmentIds, isPending, progressLabel: progress.label },
+      m,
+    );
     if (isPending) {
-      muted("pending", m(msg("Scanning provider transcripts…")));
+      const label = m(msg("Scanning provider transcripts…"));
+      muted("pending", coverage.unavailable !== null ? `${label}\n${coverage.unavailable}` : label);
     } else if (selectedEnvironments.length === 0) {
       muted(
         "none",
@@ -404,20 +406,24 @@ export function UsageScreen() {
           ))}
         </View>,
       );
+    } else if (coverage.unavailable !== null) {
+      muted("unavailable", coverage.unavailable);
     } else if (
       hiddenProviders.size > 0 &&
       merged.providers.length === 0 &&
-      sourceMessages.length === 0 &&
+      coverage.messages.length === 0 &&
       progress.label === null
     ) {
       muted("empty", m(msg("No activity matches these filters.")));
     } else {
-      for (const message of sourceMessages) {
+      for (const message of coverage.messages) {
         add(
           `source:${message}`,
-          <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-            {message}
-          </Text>,
+          <View layout={{ paddingBottom: 12 }}>
+            <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+              {message}
+            </Text>
+          </View>,
         );
       }
       const dim = (node: ReactNode) => (

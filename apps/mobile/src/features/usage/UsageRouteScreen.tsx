@@ -9,6 +9,7 @@ import { type RouteProp, useIsFocused, useNavigation, useRoute } from "@react-na
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
+  usageCoverage,
   usageEnvironmentProgress,
   usageProgress,
 } from "@t3tools/client-runtime/state/usage-progress";
@@ -28,11 +29,7 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import {
-  formatUsageContractMismatch,
-  formatCacheSavings,
-  usageSourceMessages,
-} from "@t3tools/shared/usageFormatCopy";
+import { formatUsageContractMismatch, formatCacheSavings } from "@t3tools/shared/usageFormatCopy";
 import {
   msg,
   T,
@@ -184,10 +181,6 @@ function UsageScreen(props: {
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
   );
-  const sourceMessages = usageSourceMessages(
-    selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
-    m,
-  );
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
@@ -222,9 +215,23 @@ function UsageScreen(props: {
     {
       refreshing: refreshingUsage,
       providerLabel,
+      records: merged.records,
     },
     m,
   );
+  const coverage = usageCoverage(
+    selectedEnvironments,
+    merged,
+    { selectedEnvironmentIds, isPending, progressLabel: progress.label },
+    m,
+  );
+  const noMatches =
+    hiddenProviders.size > 0 &&
+    merged.providers.length === 0 &&
+    coverage.messages.length === 0 &&
+    progress.label === null;
+  const showOverview =
+    !isPending && canReadDiagnostics && coverage.unavailable === null && !noMatches;
   const selectWindow = (days: number) => {
     setWindowSelection({
       days,
@@ -417,42 +424,49 @@ function UsageScreen(props: {
                       </T>
                     </Text>
                   ) : null}
-                  {isPending ? (
-                    <Text className="py-16 text-center text-base text-foreground-muted">
-                      <T>Scanning provider transcripts…</T>
-                    </Text>
-                  ) : selectedEnvironments.length === 0 ? (
-                    <Text className="py-16 text-center text-base text-foreground-muted">
-                      {environments.length === 0
-                        ? gt`Connect an environment to see usage.`
-                        : gt`Select an environment to see usage.`}
-                    </Text>
-                  ) : !canReadDiagnostics ? (
-                    <View className="gap-2 py-16">
-                      {selectedEnvironments.map((environment) => (
-                        <Text
-                          key={environment.environmentId}
-                          className="text-center text-base text-foreground-muted"
-                        >
-                          {selectedEnvironments.length > 1 ? `${environment.label}: ` : null}
-                          {environment.error}
+                  <View>
+                    {/* Keep one native live region as the scan settles. Totals stay outside it. */}
+                    <View accessibilityLiveRegion="polite" collapsable={false}>
+                      {isPending ? (
+                        <Text className="py-16 text-center text-base text-foreground-muted">
+                          <T>Scanning provider transcripts…</T>
+                          {coverage.unavailable !== null ? `\n${coverage.unavailable}` : null}
                         </Text>
-                      ))}
+                      ) : selectedEnvironments.length === 0 ? (
+                        <Text className="py-16 text-center text-base text-foreground-muted">
+                          {environments.length === 0
+                            ? gt`Connect an environment to see usage.`
+                            : gt`Select an environment to see usage.`}
+                        </Text>
+                      ) : !canReadDiagnostics ? (
+                        <View className="gap-2 py-16">
+                          {selectedEnvironments.map((environment) => (
+                            <Text
+                              key={environment.environmentId}
+                              className="text-center text-base text-foreground-muted"
+                            >
+                              {selectedEnvironments.length > 1 ? `${environment.label}: ` : null}
+                              {environment.error}
+                            </Text>
+                          ))}
+                        </View>
+                      ) : coverage.unavailable !== null ? (
+                        <Text className="py-16 text-center text-base text-foreground-muted">
+                          {coverage.unavailable}
+                        </Text>
+                      ) : noMatches ? (
+                        <Text className="py-16 text-center text-base text-foreground-muted">
+                          <T>No activity matches these filters.</T>
+                        </Text>
+                      ) : (
+                        coverage.messages.map((message) => (
+                          <Text key={message} className="mb-4 text-sm text-foreground-muted">
+                            {message}
+                          </Text>
+                        ))
+                      )}
                     </View>
-                  ) : hiddenProviders.size > 0 &&
-                    merged.providers.length === 0 &&
-                    sourceMessages.length === 0 &&
-                    progress.label === null ? (
-                    <Text className="py-16 text-center text-base text-foreground-muted">
-                      <T>No activity matches these filters.</T>
-                    </Text>
-                  ) : (
-                    <>
-                      {sourceMessages.map((message) => (
-                        <Text key={message} className="text-sm text-foreground-muted">
-                          {message}
-                        </Text>
-                      ))}
+                    {showOverview ? (
                       <UsageUpdating dimmed={progress.dimmed} label={progress.label}>
                         {wide ? (
                           <View className="flex-row gap-6">
@@ -498,8 +512,8 @@ function UsageScreen(props: {
                           </SettingsSection>
                         ) : null}
                       </UsageUpdating>
-                    </>
-                  )}
+                    ) : null}
+                  </View>
                 </>
               )}
             </Animated.View>

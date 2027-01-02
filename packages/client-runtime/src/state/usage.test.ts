@@ -2,18 +2,23 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   UsageDay,
   USAGE_CONTRACT_VERSION,
+  USAGE_MERGE_COMPATIBLE_SINCE,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
+import { mergeUsage } from "@t3tools/shared/usageMerge";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import { usageCoverage, usageProgress } from "./usageProgress.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -153,4 +158,116 @@ describe("limits refresh cooldown", () => {
     expect(newCheck).toHaveBeenCalledTimes(1);
     expect(otherManual).not.toHaveBeenCalled();
   });
+});
+
+function presentation(
+  id: string,
+  phase: EnvironmentPresentation["connection"]["phase"],
+  { enabled = true, alwaysOn = true } = {},
+) {
+  return {
+    entry: {
+      target: new PrimaryConnectionTarget({
+        environmentId: EnvironmentId.make(id),
+        label: id,
+        httpBaseUrl: "http://127.0.0.1:3773",
+        wsBaseUrl: "ws://127.0.0.1:3773",
+      }),
+      profile: Option.none(),
+      enabled,
+    },
+    connection: { phase, error: null, traceId: null },
+    serverConfig: { environment: { alwaysOn } },
+    refusedRouteIds: [],
+  } as unknown as EnvironmentPresentation;
+}
+
+it("distinguishes zero usage from missing or incompatible reports without hiding partial totals", () => {
+  const laptop = {
+    environmentId: EnvironmentId.make("laptop"),
+    label: "Laptop",
+    isConnected: true,
+    isPending: false,
+    error: null,
+    summary,
+    presentation: presentation("laptop", "connected"),
+  };
+  const desktop = {
+    ...laptop,
+    environmentId: EnvironmentId.make("desktop"),
+    label: "Desktop",
+    isConnected: false,
+    summary: null,
+    presentation: presentation("desktop", "reconnecting"),
+  };
+  const coverage = (
+    environments: Parameters<typeof usageCoverage>[0],
+    merged: Parameters<typeof usageCoverage>[1],
+    selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
+  ) => usageCoverage(environments, merged, { selectedEnvironmentIds });
+  const empty = mergeUsage([laptop], USAGE_CONTRACT_VERSION);
+  expect(coverage([laptop], empty).unavailable).toBeNull();
+  expect(coverage([laptop, { ...desktop, summary }], empty).unavailable).toBeNull();
+
+  const missing = coverage([laptop, desktop], empty);
+  expect(missing.unavailable).toContain("Desktop");
+  const partial = coverage([laptop, desktop], { ...empty, records: 1 });
+  expect(partial.unavailable).toBeNull();
+  expect(partial.messages).toContain(missing.unavailable);
+  expect(coverage([laptop, { ...desktop, isPending: true }], empty).unavailable).toBe(
+    "Connecting to Desktop…",
+  );
+  const asleep = {
+    ...desktop,
+    isPending: true,
+    presentation: presentation("desktop", "reconnecting", { alwaysOn: false }),
+  };
+  const switchedOff = {
+    ...desktop,
+    error: "This environment is not connected.",
+    presentation: presentation("desktop", "available", { enabled: false }),
+  };
+  for (const quiet of [asleep, switchedOff]) {
+    expect(coverage([laptop, quiet], empty)).toEqual({ messages: [], unavailable: null });
+    const selected = new Set([laptop.environmentId, quiet.environmentId]);
+    expect(coverage([laptop, quiet], empty, selected).unavailable).toContain("Desktop");
+  }
+  const denied = { ...desktop, error: "Access denied" };
+  const other = { ...denied, environmentId: EnvironmentId.make("other") };
+  expect(coverage([laptop, denied, other], empty).messages).toEqual(["Desktop: Access denied"]);
+
+  const connecting = {
+    ...laptop,
+    isConnected: false,
+    isPending: true,
+    summary: null,
+    presentation: presentation("laptop", "connecting"),
+  };
+  const scanning = { selectedEnvironmentIds: null, isPending: true };
+  expect(usageCoverage([connecting], empty, scanning).unavailable).toBeNull();
+  expect(usageCoverage([connecting, denied], empty, scanning).messages).toEqual([
+    "Desktop: Access denied",
+    "Connecting to Laptop…",
+  ]);
+
+  const refreshing = [{ ...laptop, isPending: true }, denied];
+  const progress = usageProgress(refreshing, { providerLabel: (provider) => provider, records: 0 });
+  expect(
+    usageCoverage(refreshing, empty, {
+      selectedEnvironmentIds: null,
+      progressLabel: progress.label,
+    }).unavailable,
+  ).toBe("Desktop: Access denied\nUpdating Laptop…");
+
+  for (const [contractVersion, reason] of [
+    [USAGE_MERGE_COMPATIBLE_SINCE - 1, "Desktop runs an older server version"],
+    [USAGE_CONTRACT_VERSION + 1, "This client is older than the server on Desktop"],
+  ] as const) {
+    const reports = [
+      laptop,
+      { ...desktop, isConnected: true, summary: { ...summary, contractVersion } },
+    ];
+    const merged = mergeUsage(reports, USAGE_CONTRACT_VERSION);
+    expect(coverage(reports, merged).unavailable).toContain(reason);
+  }
 });
