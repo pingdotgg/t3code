@@ -266,6 +266,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
             : undefined
         }
         onSave={() => void share()}
+        saving={sharing}
         onRemove={draftKey ? removeFromDraft : null}
       />
     );
@@ -277,6 +278,19 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         title={voiceMessageDuration({ ...params, sizeBytes }) === null ? params.name : gt`Audio`}
         subtitle={subtitle}
         onBack={handleBack}
+        // The menu has closed by the time the download starts, so its own label cannot show it.
+        actions={
+          sharing
+            ? [
+                {
+                  accessibilityLabel: gt`Opening share sheet…`,
+                  icon: "square.and.arrow.up",
+                  loading: true,
+                  onPress: () => {},
+                },
+              ]
+            : []
+        }
         menus={[fileMenu]}
       />
       <AttachmentDocumentBody

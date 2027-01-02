@@ -414,6 +414,22 @@ export async function shareMediaUrl(
   }
 }
 
+interface VideoShare {
+  readonly busy: boolean;
+  readonly onBusyChange: (busy: boolean) => void;
+}
+
+/** A video downloads before the share sheet opens, when the menu has closed: `bar` shows it. */
+export function useVideoShare() {
+  const m = useMessages();
+  const [busy, onBusyChange] = useState(false);
+  const label = m(msg("Opening share sheet…"));
+  return {
+    videoShare: { busy, onBusyChange },
+    bar: busy ? { confirm: { label, busyLabel: label, onPress: () => {} } } : {},
+  };
+}
+
 async function copyVideoFrame(player: NativeVideoPlayerView, resolve: MessageResolver) {
   notifyClipboardWriteStart();
   let superseded = false;
@@ -438,6 +454,7 @@ export function urlMenuItems(
   resolve: MessageResolver,
   media?: UrlMediaInfo,
   player?: NativeVideoPlayerView | null,
+  videoShare?: VideoShare,
 ) {
   if (url === null) return [];
   const mimeType = media ? inferMediaMimeType(media.name, url, media.mimeType) : null;
@@ -478,9 +495,12 @@ export function urlMenuItems(
           ? resolve(msg({ context: "verb, opens the system share sheet" })`Share`)
           : resolve(msg("Save or share")),
       icon: "square.and.arrow.up",
+      disabled: videoShare?.busy === true,
       onPress: () => {
-        if (isVideo && media !== undefined) void shareMediaUrl(url, media, resolve);
-        else shareUrl(url);
+        if (isVideo && media !== undefined) {
+          videoShare?.onBusyChange(true);
+          void shareMediaUrl(url, media, resolve).finally(() => videoShare?.onBusyChange(false));
+        } else shareUrl(url);
       },
     },
     {
@@ -542,12 +562,13 @@ function inferredImageMimeType(title: string, url: string | null): string {
 export function MediaMenu(props: {
   readonly url: string;
   readonly media: UrlMediaInfo;
+  readonly videoShare?: VideoShare;
   readonly children: ReactNode;
   readonly player?: NativeVideoPlayerView | null;
   readonly fill?: boolean;
 }) {
   const m = useMessages();
-  const actions = () => urlMenuItems(props.url, m, props.media, props.player);
+  const actions = () => urlMenuItems(props.url, m, props.media, props.player, props.videoShare);
   return (
     <ContextMenu
       layout={props.fill ? { flex: 1 } : undefined}
@@ -556,6 +577,7 @@ export function MediaMenu(props: {
           id: action.id,
           title: action.title,
           systemImage: action.icon,
+          disabled: "disabled" in action && action.disabled,
         }))
       }
       onSelect={(id) =>
