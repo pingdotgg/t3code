@@ -61,6 +61,7 @@ import {
   decodeMergeRequestChangesJson,
   decodeGraphqlListSupportJson,
   decodeMergeRequestGraphqlListJson,
+  decodeMergeRequestProjectsJson,
   decodeMergeRequestListJson,
   decodeMergeRequestFileStatsJson,
   decodeMergeRequestWatchFingerprintJson,
@@ -94,6 +95,7 @@ import {
   type GitLabDiffRefs,
   type GitLabAwardEmojiPage,
   type GitLabMergeRequestDetail,
+  type GitLabMergeRequestGraphqlPage,
   type GitLabMergeRequestListItem,
   type GitLabMergeRequestListState,
   type GitLabProjectMergeCapabilities,
@@ -108,6 +110,7 @@ import {
   type ProviderChangeRequestWatchFingerprint,
   type ProviderFileStats,
   type ProviderListCursor,
+  type ProviderListPagesInput,
   type ProviderRepositoryRef,
   tailLogLines,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -404,6 +407,13 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly cwd: string;
       readonly host?: string | undefined;
     }) => Effect.Effect<string, GitLabPullRequestCliError>;
+
+    readonly listMergeRequestPages: (
+      input: ProviderListPagesInput,
+    ) => Effect.Effect<
+      ReadonlyMap<string, ReturnType<typeof graphqlListBatch>>,
+      GitLabPullRequestCliError
+    >;
 
     readonly listMergeRequests: (input: {
       readonly cwd: string;
@@ -912,7 +922,7 @@ function filterParams(input: {
  * declared, since GraphQL rejects a declared variable the query never reads.
  */
 function graphqlListQuery(input: {
-  readonly repository: string;
+  readonly repository: string | ReadonlyArray<string>;
   readonly state: PullRequestListState;
   readonly involvement: PullRequestInvolvement;
   readonly viewer: string;
@@ -920,7 +930,8 @@ function graphqlListQuery(input: {
   readonly filters?: PullRequestListFilters | undefined;
   readonly first: number;
   readonly after: string | undefined;
-}): { readonly query: string; readonly variables: Record<string, unknown> } {
+}) {
+  const multiple = typeof input.repository !== "string";
   const filters = input.filters ?? {};
   const { required, excluded } = listableLabels(filters);
   const search = input.query?.trim() ?? "";
@@ -948,7 +959,7 @@ function graphqlListQuery(input: {
       : []),
   ];
   const declarations = [
-    "$fullPath: ID!",
+    multiple ? "$fullPaths: [String!]!" : "$fullPath: ID!",
     "$first: Int!",
     "$after: String",
     ...args.map(([name, type]) => `$${name}: ${type}`),
@@ -961,18 +972,18 @@ function graphqlListQuery(input: {
     ...args.map(([name]) => `${name}: $${name}`),
     ...(excluded.length === 0 ? [] : ["not: { labels: $notLabels }"]),
   ];
-  return {
-    query: `query(${declarations.join(", ")}) {
-  metadata { enterprise }
-  project(fullPath: $fullPath) {
-    mergeRequests(${usages.join(", ")}) {
+  const page = `mergeRequests(${usages.join(", ")}) {
       pageInfo { hasNextPage endCursor }
       nodes { ${LIST_ITEM_GRAPHQL_FIELDS} }
-    }
-  }
-}`,
+    }`;
+  const projects = multiple
+    ? `projects(fullPaths: $fullPaths, first: ${input.repository.length}) { nodes { fullPath ${page} } }`
+    : `project(fullPath: $fullPath) { ${page} }`;
+  return {
+    maxOutputBytes: MERGE_REQUEST_LIST_MAX_OUTPUT_BYTES,
+    query: `query(${declarations.join(", ")}) { metadata { enterprise } ${projects} }`,
     variables: {
-      fullPath: input.repository.trim(),
+      ...(multiple ? { fullPaths: input.repository } : { fullPath: input.repository.trim() }),
       first: input.first,
       after: input.after ?? null,
       ...Object.fromEntries(args.map(([name, , value]) => [name, value])),
@@ -983,6 +994,18 @@ function graphqlListQuery(input: {
 
 /** The list cursor carries GitLab's own position only when it fits the cursor's alphabet. */
 const RESUME_AFTER_PATTERN = /^[\w.:~+-]{1,128}$/u;
+
+function graphqlListBatch(page: GitLabMergeRequestGraphqlPage) {
+  return {
+    items: page.items,
+    truncated: page.hasNextPage,
+    cursorAdvance: page.rawCount,
+    ...(page.endCursor !== null && RESUME_AFTER_PATTERN.test(page.endCursor)
+      ? { resumeAfter: page.endCursor }
+      : {}),
+    listStates: page.states,
+  };
+}
 
 function diffCursorPage(cursor: string): number | null {
   return /^[1-9][0-9]{0,6}$/.test(cursor) ? Number(cursor) : null;
@@ -1879,6 +1902,7 @@ export const make = Effect.gen(function* () {
     readonly query: string;
     readonly variables: Record<string, unknown>;
     readonly decode: (raw: string) => Result.Result<A, unknown>;
+    readonly maxOutputBytes?: number;
   }) =>
     api({
       cwd: input.cwd,
@@ -1886,6 +1910,7 @@ export const make = Effect.gen(function* () {
       path: "graphql",
       method: "POST",
       stdin: JSON.stringify({ query: input.query, variables: input.variables }),
+      ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
     }).pipe(
       Effect.flatMap((result) => {
         const decoded = input.decode(result.stdout.trim());
@@ -2026,35 +2051,28 @@ export const make = Effect.gen(function* () {
       decode: decodeMergeRequestGraphqlListJson,
     }).pipe(
       Effect.flatMap((page) => {
-        const collected = [...input.collected, ...page.items];
-        const states = new Map([...input.states, ...page.states]);
-        const cursorAdvance = input.cursorAdvance + page.rawCount;
-        const resumeAfter =
-          page.endCursor !== null && RESUME_AFTER_PATTERN.test(page.endCursor)
-            ? page.endCursor
-            : undefined;
+        const batch = graphqlListBatch({
+          ...page,
+          items: [...input.collected, ...page.items],
+          states: new Map([...input.states, ...page.states]),
+          rawCount: input.cursorAdvance + page.rawCount,
+        });
         if (
-          page.hasNextPage &&
-          resumeAfter !== undefined &&
-          collected.length < input.limit &&
+          batch.truncated &&
+          batch.resumeAfter !== undefined &&
+          batch.items.length < input.limit &&
           input.reads > 1
         ) {
           return graphqlListPage({
             ...input,
-            after: resumeAfter,
-            collected,
-            states,
-            cursorAdvance,
+            after: batch.resumeAfter,
+            collected: batch.items,
+            states: batch.listStates,
+            cursorAdvance: batch.cursorAdvance,
             reads: input.reads - 1,
           });
         }
-        return Effect.succeed({
-          items: collected,
-          truncated: page.hasNextPage,
-          cursorAdvance,
-          ...(resumeAfter === undefined ? {} : { resumeAfter }),
-          listStates: states,
-        });
+        return Effect.succeed(batch);
       }),
     );
 
@@ -2411,6 +2429,33 @@ export const make = Effect.gen(function* () {
         return { name: check.name, rerun: detail === null, detail };
       });
     }),
+
+    listMergeRequestPages: Effect.fn("GitLabPullRequestCli.listMergeRequestPages")(
+      function* (input) {
+        const batches = new Map<string, ReturnType<typeof graphqlListBatch>>();
+        if (input.limit > MAX_PAGE_SIZE) return batches;
+        const pages = yield* graphqlRead({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "listMergeRequestPages",
+          ...graphqlListQuery({
+            ...input,
+            repository: input.repositories,
+            first: input.limit,
+            after: undefined,
+          }),
+          decode: decodeMergeRequestProjectsJson,
+        });
+        // Project order and visibility can differ. Leave missing or short, unfinished pages to
+        // the single-project walk, which also handles rows GitLab returned but we couldn't decode.
+        for (const repository of input.repositories) {
+          const page = pages.get(repository.trim().toLowerCase());
+          if (!page || (page.hasNextPage && page.items.length < input.limit)) continue;
+          batches.set(repository, graphqlListBatch(page));
+        }
+        return batches;
+      },
+    ),
 
     listMergeRequests: Effect.fn("GitLabPullRequestCli.listMergeRequests")(function (input) {
       const perPage = Math.min(input.limit + 1, MAX_PAGE_SIZE);

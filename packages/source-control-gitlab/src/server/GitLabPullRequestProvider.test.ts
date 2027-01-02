@@ -1041,7 +1041,8 @@ describe("review decisions", () => {
         expect(listed).not.toHaveProperty("listStates");
         expect(listed.items[0]?.reviewDecision).toBe("changes-requested");
 
-        // An unreadable version leaves the list on REST rather than failing it, and stays known.
+        // An unreadable version leaves the host's lists on REST rather than failing them, and stays
+        // known.
         const unreadable = yield* providerReading(
           Effect.fail(
             new GitLabPullRequestCli.GitLabMergeRequestReadError({
@@ -1054,10 +1055,64 @@ describe("review decisions", () => {
         );
         versionReads = 0;
         yield* unreadable.listChangeRequests(listing);
-        yield* unreadable.listChangeRequests(listing);
+        yield* unreadable.listChangeRequests({ ...listing, cwd: "/api", repository: "acme/api" });
         expect(graphqlFlags).toEqual([true, false, false]);
         expect(versionReads).toBe(1);
       }),
+  );
+
+  it.effect("lists through REST while GraphQL is throttled", () =>
+    Effect.gen(function* () {
+      const graphqlFlags: Array<boolean | undefined> = [];
+      const provider = yield* providerWith(() => Effect.succeed(new Map()), {
+        supportsGraphqlList: () =>
+          Effect.fail(
+            new GitLabCli.GitLabCliRateLimitError({
+              operation: "execute",
+              command: "glab",
+              cwd: "/w",
+              cause: null,
+            }),
+          ),
+        listMergeRequests: (input) => {
+          graphqlFlags.push(input.graphql);
+          return Effect.succeed({ items: [item], truncated: false, cursorAdvance: 1 });
+        },
+      });
+      const { repository, ...shared } = listing;
+      const pages = yield* provider.listChangeRequestPages!({
+        ...shared,
+        repositories: [repository, "acme/api"],
+      });
+      expect(pages.size).toBe(0);
+      expect((yield* provider.listChangeRequests(listing)).items).toHaveLength(1);
+      expect(graphqlFlags).toEqual([false]);
+    }),
+  );
+
+  it.effect("stops grouping a host's projects after a grouped list fails", () =>
+    Effect.gen(function* () {
+      let groupedReads = 0;
+      const provider = yield* providerWith(() => Effect.succeed(new Map()), {
+        supportsGraphqlList: () => Effect.succeed(true),
+        listMergeRequestPages: () => {
+          groupedReads += 1;
+          return Effect.fail(
+            new GitLabPullRequestCli.GitLabMergeRequestReadError({
+              command: "glab",
+              cwd: "/w",
+              operation: "listMergeRequestPages",
+              cause: null,
+            }),
+          );
+        },
+      });
+      const { repository, ...shared } = listing;
+      const input = { ...shared, repositories: [repository, "acme/api"] };
+      expect((yield* provider.listChangeRequestPages!(input)).size).toBe(0);
+      expect((yield* provider.listChangeRequestPages!(input)).size).toBe(0);
+      expect(groupedReads).toBe(1);
+    }),
   );
 
   it.effect.each([
