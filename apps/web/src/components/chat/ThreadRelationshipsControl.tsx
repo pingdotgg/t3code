@@ -700,6 +700,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const mergeTargetThreadId = resolveMergeBackTargetThreadId(projection);
   // The bar on the composer names the captain that runs this thread, unless that is archived.
   const isItsCaptain = ({ threadId, edge }: ThreadRelationshipWalkRow) =>
+    // A fork's row is the thread it came from, not the captain it was moved to.
+    threadId === currentThread?.lineage.parentThreadId &&
     relationshipShells.some((thread) => thread.id === threadId && thread.captain != null) &&
     threadId !== mergeTargetThreadId &&
     edge.kind === "subagent" &&

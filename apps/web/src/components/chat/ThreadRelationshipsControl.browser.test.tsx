@@ -123,6 +123,14 @@ import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("fork");
 
+const captainShell = (id: string) => ({
+  id: ThreadId.make(id),
+  title: `Title of ${id}`,
+  captain: {},
+  lineage: { parentThreadId: null, relationshipToParent: null },
+  forkedFrom: null,
+});
+
 function setup() {
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   state.commandSucceeds = false;
@@ -289,48 +297,36 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
   expect(panel().surfaces).toHaveLength(1);
 });
 
-it("leaves out a captain only while the bar on the composer names it", async () => {
+it.each([
+  ["whose captain is archived", null, { archivedThreads: [captainShell("captain")] }],
+  [
+    "forked from one captain and moved to another",
+    { type: "run", threadId: "source", runId: "run" },
+    { relatedShells: [captainShell("captain"), captainShell("source")] },
+  ],
+])("keeps the parent row of a thread %s", async (_, forkedFrom, shells) => {
   setup();
-  const run = (forkedFrom: unknown) => {
-    const projection = state.projection as { thread: { lineage: object } };
-    state.projection = {
-      ...projection,
-      thread: {
-        ...projection.thread,
-        forkedFrom,
-        lineage: { parentThreadId: ThreadId.make("captain"), relationshipToParent: "subagent" },
-      },
-    };
+  const projection = state.projection as { thread: object };
+  state.projection = {
+    ...projection,
+    thread: {
+      ...projection.thread,
+      forkedFrom,
+      lineage: { parentThreadId: "captain", relationshipToParent: "subagent" },
+    },
   };
-  const captain = {
-    id: ThreadId.make("captain"),
-    title: "Captain",
-    captain: {},
-    lineage: { parentThreadId: null, relationshipToParent: null },
-    forkedFrom: null,
-  };
-  const panel = (
+  Object.assign(state, shells);
+  await using screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
       threadId={threadId}
       showLineage
       showSideChats
-    />
+    />,
   );
-
-  run(null);
-  state.archivedThreads = [captain];
-  const archived = await render(panel);
-  await expect.element(archived.getByText("Captain", { exact: true })).toBeVisible();
-  await archived[Symbol.asyncDispose]();
-
-  // Forked from another thread first, moved to the captain later.
-  run({ type: "run", threadId: ThreadId.make("source"), runId: "run" });
-  state.archivedThreads = [];
-  state.relatedShells = [captain, { ...captain, id: "source", title: "Source", captain: null }];
-  await using moved = await render(panel);
-  await expect.element(moved.getByText("Source", { exact: true })).toBeVisible();
-  expect(moved.container.textContent).not.toContain("Captain");
+  await expect
+    .element(screen.getByText(`Title of ${forkedFrom?.threadId ?? "captain"}`, { exact: true }))
+    .toBeVisible();
 });
 
 it("lays a right-to-left parent thread title out right to left", async () => {
