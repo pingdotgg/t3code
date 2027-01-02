@@ -1114,10 +1114,10 @@ describe("makeManagedServerProvider", () => {
           yield* TestClock.adjust("1 second");
           assert.deepStrictEqual(yield* Fiber.join(hungRefresh), {
             ...baseSnapshot,
-            versionAdvisory: behindAdvisory,
+            versionAdvisory: { ...behindAdvisory, checkFailed: true },
           });
           assert.deepStrictEqual(Array.from(yield* Fiber.join(timeoutPublished)), [
-            { ...baseSnapshot, versionAdvisory: behindAdvisory },
+            { ...baseSnapshot, versionAdvisory: { ...behindAdvisory, checkFailed: true } },
           ]);
         }),
       ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
