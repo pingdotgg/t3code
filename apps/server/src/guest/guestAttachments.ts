@@ -69,21 +69,17 @@ export function guestHostImageType(path: string): string | null {
   return IMAGE_TYPE_BY_EXTENSION.get(path.split(".").at(-1)!.toLowerCase()) ?? null;
 }
 
-/**
- * Whether an agent reply shows the image at `path`, so the guest already sees it. `imageSources`
- * lets the caller reuse a reply's parse across requests.
- */
-export function repliesShowImage<Reply extends { readonly text: string }>(
-  path: string,
-  replies: ReadonlyArray<Reply>,
-  imageSources: (reply: Reply) => ReadonlyArray<string>,
-) {
-  // Parsing is the slow part; a reply with no image syntax shows no image.
-  return replies.some(
-    (reply) =>
-      (reply.text.includes("![") || /<img/i.test(reply.text)) &&
-      imageSources(reply).some((source) => markdownDestinationHostPath(source) === path),
-  );
+/** The host images an agent reply shows, so the guest already sees them. */
+export function replyHostImagePaths(
+  text: string,
+  imageSources: (markdown: string) => ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  return imageSources(text).flatMap((source) => {
+    const path = markdownDestinationHostPath(source);
+    if (path === null || guestHostImageType(path) === null) return [];
+    // V8 slices keep the string they were cut from, so an uncopied path would retain the reply.
+    return [Buffer.from(path, "utf16le").toString("utf16le")];
+  });
 }
 
 /**

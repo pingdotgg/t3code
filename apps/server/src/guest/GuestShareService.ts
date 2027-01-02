@@ -33,9 +33,11 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -87,7 +89,7 @@ import {
   guestHostImageType,
   type GuestUpload,
   matchesImageSignature,
-  repliesShowImage,
+  replyHostImagePaths,
 } from "./guestAttachments.ts";
 
 const SIGNING_SECRET_NAME = "guest-share-signing-key";
@@ -98,6 +100,9 @@ const SHARED_THREAD_REPLIES_LIMIT = 64;
 // How soon an open read notices that its link stopped working, such as Connect no longer serving
 // the host. Closing or replacing the link ends the main stream at once.
 const ACCESS_RECHECK_INTERVAL = Duration.seconds(30);
+// Parsing a long reply blocks the server for a moment, so it waits until the reply has been sent,
+// and a page that opens with many image replies spreads them out.
+const REPLY_PARSE_DELAY = Duration.millis(200);
 
 const GUEST_ACCESS_MESSAGES = {
   ...GUEST_FAILURE,
@@ -228,10 +233,15 @@ export class GuestShareService extends Context.Service<
   }
 >()("t3/guest/GuestShareService") {}
 
-/** A reply a guest's stream sent, with its image sources once a media request parsed them. */
+/** A reply a guest's stream sent. Parsing empties `text` and leaves the host images it shows. */
 interface SentReply {
-  readonly text: string;
-  sources?: ReadonlyArray<string>;
+  text: string;
+  imagePaths: ReadonlyArray<string>;
+}
+interface SentRecord {
+  readonly threadId: ThreadId;
+  openStreams: number;
+  readonly replies: Map<string, SentReply>;
 }
 
 /** The thread record an event carries, for the share and the view. */
@@ -557,36 +567,101 @@ const make = Effect.gen(function* () {
       Effect.ignore,
     );
 
-  // The image replies each share's guest stream has sent, in its opening snapshot or live, so an
-  // image loads while the guest's page can show its reply, inherited ones included. Keyed by
-  // share, so a new link on the thread starts empty. A share with an open stream keeps its
-  // record; past the limit, closed ones are dropped.
-  const sentImageReplies = new Map<
-    GuestShareId,
-    { openStreams: number; readonly replies: Map<string, SentReply> }
-  >();
-  const sentRecord = (shareId: GuestShareId) => {
-    let record = sentImageReplies.get(shareId);
-    if (record === undefined) {
-      record = { openStreams: 0, replies: new Map() };
-      sentImageReplies.set(shareId, record);
-      for (const [id, other] of sentImageReplies) {
-        if (sentImageReplies.size <= SHARED_THREAD_REPLIES_LIMIT) break;
-        if (other.openStreams === 0 && id !== shareId) sentImageReplies.delete(id);
-      }
+  // The image replies each share's guest stream has sent, so an image loads while the guest's page
+  // can show its reply, inherited ones included. A record outlives its streams, since the page
+  // stays open across a reconnect, and goes when the share ends. Past the limit, records without
+  // an open stream are dropped.
+  const sentImageReplies = new Map<GuestShareId, SentRecord>();
+  const recordExpiries = yield* FiberMap.make<GuestShareId>();
+  const forgetSent = (shareId: GuestShareId) =>
+    Effect.suspend(() => {
+      sentImageReplies.delete(shareId);
+      return FiberMap.remove(recordExpiries, shareId);
+    });
+  // Untraced: a map lookup on most calls.
+  const sentRecord = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    share: { readonly id: GuestShareId; readonly expiresAt: string },
+  ) {
+    const existing = sentImageReplies.get(share.id);
+    if (existing !== undefined) return existing;
+    const now = yield* DateTime.now;
+    const record: SentRecord = { threadId, openStreams: 0, replies: new Map() };
+    sentImageReplies.set(share.id, record);
+    yield* FiberMap.run(
+      recordExpiries,
+      share.id,
+      Effect.sleep(Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(now))).pipe(
+        Effect.andThen(Effect.sync(() => sentImageReplies.delete(share.id))),
+      ),
+    );
+    for (const [id, other] of sentImageReplies) {
+      if (sentImageReplies.size <= SHARED_THREAD_REPLIES_LIMIT) break;
+      if (other.openStreams === 0 && id !== share.id) yield* forgetSent(id);
     }
     return record;
+  });
+  yield* orchestrator.streamReactorEvents("lifecycle").pipe(
+    Stream.runForEach((event) =>
+      Effect.forEach(
+        sentImageReplies,
+        ([shareId, record]) =>
+          record.threadId === event.threadId && endsShareFor(shareId)(event)
+            ? forgetSent(shareId)
+            : Effect.void,
+        { discard: true },
+      ),
+    ),
+    Effect.ignoreCause({ log: true }),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+
+  const loadImageSources = Effect.promise(() => import("@t3tools/shared/markdownPipeline")).pipe(
+    Effect.map((pipeline) => pipeline.chatMarkdownImageSources),
+  );
+  const imagePathsOf = (
+    reply: SentReply,
+    imageSources: (markdown: string) => ReadonlyArray<string>,
+  ) => {
+    if (reply.text !== "") {
+      reply.imagePaths = replyHostImagePaths(reply.text, imageSources);
+      reply.text = "";
+    }
+    return reply.imagePaths;
   };
-  const rememberSent = (shareId: GuestShareId, items: Iterable<OrchestrationV2TurnItem>) => {
+  const settledReplies = yield* Queue.unbounded<{
+    readonly record: SentRecord;
+    readonly key: string;
+    readonly reply: SentReply;
+  }>();
+  yield* Queue.take(settledReplies).pipe(
+    Effect.flatMap(({ record, key, reply }) => {
+      const pending = () => reply.text !== "" && record.replies.get(key) === reply;
+      if (!pending()) return Effect.void;
+      return Effect.sleep(REPLY_PARSE_DELAY).pipe(
+        Effect.andThen(loadImageSources),
+        Effect.map((imageSources) => {
+          if (pending()) imagePathsOf(reply, imageSources);
+        }),
+      );
+    }),
+    Effect.ignoreCause({ log: true }),
+    Effect.forever,
+    Effect.forkScoped,
+  );
+  const rememberSent = (record: SentRecord, items: Iterable<OrchestrationV2TurnItem>) => {
     for (const item of items) {
       if (item.type !== "assistant_message") continue;
       const key = `${item.threadId}\u0000${item.id}`;
       // Only replies with image syntax can show an image. One edited to drop its images stops
       // allowing them.
       if (item.text.includes("![") || /<img/i.test(item.text)) {
-        sentRecord(shareId).replies.set(key, { text: item.text });
+        const reply: SentReply = { text: item.text, imagePaths: [] };
+        record.replies.set(key, reply);
+        // A streaming reply is replaced by its next update, so only the last one is parsed.
+        if (!item.streaming) Queue.offerUnsafe(settledReplies, { record, key, reply });
       } else {
-        sentImageReplies.get(shareId)?.replies.delete(key);
+        record.replies.delete(key);
       }
     }
   };
@@ -648,8 +723,15 @@ const make = Effect.gen(function* () {
             item.kind === "event",
         ),
         Stream.map((item) => {
-          if (endsShare(item.event)) return item;
-          if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
+          if (endsShare(item.event)) {
+            // A share that ended before this stream opened its record was missed above.
+            sentImageReplies.delete(share.id);
+            return item;
+          }
+          const record = sentImageReplies.get(share.id);
+          if (record && item.event.type === "turn-item.updated") {
+            rememberSent(record, [item.event.payload]);
+          }
           return item.event.type === "turn-item.updated"
             ? { ...item, event: { ...item.event, payload: guestTurnItem(item.event.payload) } }
             : item;
@@ -737,16 +819,18 @@ const make = Effect.gen(function* () {
     // response whose body never runs (HEAD) touches nothing.
     return Stream.unwrap(
       Effect.acquireRelease(
-        Effect.sync(() => {
-          const record = sentRecord(share.id);
-          record.openStreams += 1;
-          // Register before `dedupeBodies` blanks matching assistant reply text on the wire.
-          rememberSent(
-            share.id,
-            bounded.projection.visibleTurnItems.map((row) => row.item),
-          );
-          return record;
-        }),
+        sentRecord(thread.id, share).pipe(
+          Effect.tap((record) =>
+            Effect.sync(() => {
+              record.openStreams += 1;
+              // Register before `dedupeBodies` blanks matching assistant reply text on the wire.
+              rememberSent(
+                record,
+                bounded.projection.visibleTurnItems.map((row) => row.item),
+              );
+            }),
+          ),
+        ),
         (record) =>
           Effect.sync(() => {
             record.openStreams -= 1;
@@ -821,7 +905,7 @@ const make = Effect.gen(function* () {
       .getThreadHistoryPage(thread.id, cursor)
       .pipe(Effect.mapError(() => unavailable));
     rememberSent(
-      share.id,
+      yield* sentRecord(thread.id, share),
       page.items.map((row) => row.item),
     );
     observe?.("guestHistory", page.items);
@@ -905,17 +989,8 @@ const make = Effect.gen(function* () {
     if (mimeType === null) return yield* unavailable;
     const sent = [...(sentImageReplies.get(share.id)?.replies.values() ?? [])];
     if (sent.length === 0) return yield* unavailable;
-    const { chatMarkdownImageSources } = yield* Effect.promise(
-      () => import("@t3tools/shared/markdownPipeline"),
-    );
-    // Each sent reply is parsed once, on the first request that needs it.
-    if (
-      !repliesShowImage(
-        path,
-        sent,
-        (reply) => (reply.sources ??= chatMarkdownImageSources(reply.text)),
-      )
-    ) {
+    const imageSources = yield* loadImageSources;
+    if (!sent.some((reply) => imagePathsOf(reply, imageSources).includes(path))) {
       return yield* unavailable;
     }
     // The bytes must be the image the name says, as for a guest's own upload.
