@@ -215,8 +215,10 @@ class GlobalVoiceSession {
     if (focused) focusedOwners.add(ownerKey);
     else focusedOwners.delete(ownerKey);
     // A send never fires into a draft the user has left.
-    if (!focused) this.cancelPendingSend(ownerKey);
-    this.publish({ ...this.snapshot, focusedOwners });
+    const pending = this.snapshot.pendingSend;
+    const dropsSend = !focused && pending?.ownerKey === ownerKey;
+    this.publish({ ...this.snapshot, focusedOwners, pendingSend: dropsSend ? null : pending });
+    if (dropsSend && pending.committed) this.announceFinished();
   }
 
   start(requested: VoiceInputTarget): Promise<void> {
