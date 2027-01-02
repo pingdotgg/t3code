@@ -774,6 +774,27 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("finds text that an earlier search skipped, including text its source hides", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("split", 1, "**Web**Socket and `re`connect"),
+        item("linked", 2, "[pre](https://example.com)fix, na&iuml;ve", "user_message"),
+        item("accents", 3, "Nai\u0308ve in `src/file.ts:12`"),
+      ]);
+      const find = (query: string) =>
+        projection
+          .searchThread({ threadId, query })
+          .pipe(Effect.map(({ totalMatches }) => totalMatches));
+      assert.equal(yield* find("absent"), 0);
+      assert.equal(yield* find("websocket AND reconnect"), 1);
+      assert.equal(yield* find("prefix"), 1);
+      assert.equal(yield* find("naïve"), 2);
+      assert.equal(yield* find("file.ts · L12"), 1);
+      assert.equal(yield* find("absent"), 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("invalidates cached counts when streamed text changes or a run rolls back", () =>
     Effect.gen(function* () {
       const projection = yield* setup;

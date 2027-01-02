@@ -35,6 +35,7 @@ import {
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
+import { foldThreadSearchCase } from "./threadSearch.ts";
 import type { Nodes } from "mdast";
 import { defaultHandlers } from "mdast-util-to-hast";
 import { recoveredListItemBlocks } from "./markdownListIndentation.ts";
@@ -376,6 +377,48 @@ function markdownThreadFindText(
   visit(tree);
   flush();
   return segments;
+}
+
+// Markup that joins words the source keeps apart (`foo[bar](url)`, `<b>`, a path chip after a
+// letter) or stands for other text (entities, percent escapes, footnote numbers, citations).
+const SOURCE_HIDES_TEXT =
+  /[\p{L}\p{N}](?:!?\[|<|`[^`\s]*\/)|[)>\]][\p{L}\p{N}]|&(?:#|[a-z])|%[0-9a-f]{2}|\[\^|t3-citation:/iu;
+const foldMarks = (text: string) =>
+  foldThreadSearchCase(text.normalize("NFD")).replace(/\p{M}+/gu, "");
+// Joined, so dropped markup between two parts of a word (`**foo**bar`) cannot split it.
+const joinedWords = (text: string) => foldMarks(text).replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * The words of a message's Markdown source, or `undefined` where rendering may show others.
+ * Every word of a query found in the rendered text is in them, so a search can skip parsing.
+ */
+export function threadFindSourceWords(
+  {
+    role,
+    text,
+    context,
+  }: Pick<OrchestrationV2ConversationMessage, "text" | "context"> & {
+    readonly role: "user" | "assistant";
+  },
+  skills: readonly InlineSkill[],
+): string | undefined {
+  const hidesText =
+    // An empty reply shows a fallback, and a skill mention shows the skill's name.
+    text.trim() === "" ||
+    (skills.length > 0 && text.includes("$")) ||
+    SOURCE_HIDES_TEXT.test(text) ||
+    hasCodexDirectiveMarker(text) ||
+    (role === "user" && !context && upgradeLegacyContextMessage(text).text !== text);
+  return hidesText ? undefined : joinedWords(text);
+}
+
+/** The words of `query` to look for in {@link threadFindSourceWords}. */
+export function threadFindQueryWords(query: string, folders: readonly (string | undefined)[]) {
+  const shownFolders = joinedWords(folders.join(" "));
+  return (foldMarks(query).match(/[\p{L}\p{N}]+/gu) ?? []).filter(
+    // File chips add `L12:C3` and the names of parent folders.
+    (word) => !/^[lc]\d*$/.test(word) && !shownFolders.includes(word),
+  );
 }
 
 /** Plans render `$skill` tokens literally (no skill chips), so they are indexed as written. */
