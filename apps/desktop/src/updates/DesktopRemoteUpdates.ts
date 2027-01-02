@@ -263,7 +263,9 @@ export const listen: Effect.Effect<
         const disabledReason = Option.getOrNull(yield* updates.disabledReason);
         let attempts: RemoteDesktopUpdateAttempts = { checks: 0, downloads: 0 };
         // Feed refreshes that left an offer behind the target.
-        let staleAnswers = 0;
+        let staleRefreshes = 0;
+        // Only a feed that was read can show that the target has no build.
+        let feedAnswered = false;
         // State events can precede reservation release; re-enqueue refused actions so they retry after release.
         const retries = yield* Queue.unbounded<void>();
         const retryLater = () =>
@@ -306,12 +308,14 @@ export const listen: Effect.Effect<
             // A failed check also leaves the old offer in place, so one repeat proves nothing.
             // A download refreshes the feed itself. A check before it could use up the only good answer.
             next =
-              staleAnswers < MAX_REMOTE_UPDATE_CHECKS
+              staleRefreshes < MAX_REMOTE_UPDATE_CHECKS
                 ? { action: state.downloadedVersion === null ? "download" : "check" }
                 : {
                     action: "done",
                     outcome: "failed",
-                    reason: `The desktop app found no build of ${request.targetVersion}.`,
+                    reason: feedAnswered
+                      ? `The desktop app found no build of ${request.targetVersion}.`
+                      : "The desktop app could not check for updates.",
                   };
           }
           switch (next.action) {
@@ -324,7 +328,10 @@ export const listen: Effect.Effect<
                   // A feed still offering the failed version emits no state change to step on.
                   if (result.checked) {
                     const behind = offerBehindTarget(result.state);
-                    if (behind) staleAnswers += 1;
+                    if (behind) {
+                      staleRefreshes += 1;
+                      feedAnswered ||= !result.feedFailed;
+                    }
                     return behind || offersNotAppliedVersion(result.state)
                       ? Queue.offer(retries, undefined).pipe(Effect.asVoid)
                       : Effect.void;
@@ -346,7 +353,8 @@ export const listen: Effect.Effect<
                     // Nothing was transferred.
                     attempts = { ...attempts, downloads: attempts.downloads - 1 };
                     if (behind) {
-                      staleAnswers += 1;
+                      staleRefreshes += 1;
+                      feedAnswered ||= !result.feedFailed;
                       return Queue.offer(retries, undefined).pipe(Effect.asVoid);
                     }
                     return retryLater();

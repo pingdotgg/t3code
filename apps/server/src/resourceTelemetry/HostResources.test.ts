@@ -179,6 +179,51 @@ const read = Effect.gen(function* () {
 });
 
 describe("HostResources.layer", () => {
+  it.effect("reports the CPU and memory left in a shared parent of an unlimited server", () =>
+    Effect.gen(function* () {
+      expect(yield* read).toMatchObject({
+        cpuCount: 1,
+        cpuUtilization: 1,
+        totalMemoryBytes: 2 * GiB,
+        availableMemoryBytes: 80 * MiB,
+      });
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/sys/fs/cgroup/t3.slice/cpu.max": ["100000 100000\n"],
+          "/sys/fs/cgroup/t3.slice/cpu.stat": ["usage_usec 0\n", "usage_usec 200000\n"],
+          "/sys/fs/cgroup/t3.slice/memory.max": [`${2 * GiB}\n`],
+          "/sys/fs/cgroup/t3.slice/memory.current": [`${2000 * MiB}\n`],
+          "/sys/fs/cgroup/t3.slice/memory.stat": [`inactive_file ${32 * MiB}\n`],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("bounds a smaller server by the headroom left after sibling usage", () =>
+    Effect.gen(function* () {
+      expect(yield* read).toMatchObject({
+        cpuCount: 2,
+        cpuUtilization: 0.75,
+        totalMemoryBytes: GiB,
+        availableMemoryBytes: 48 * MiB,
+      });
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          [`${cgroup}/cpu.max`]: ["200000 100000\n"],
+          [`${cgroup}/memory.max`]: [`${GiB}\n`],
+          "/sys/fs/cgroup/t3.slice/cpu.max": ["400000 100000\n"],
+          "/sys/fs/cgroup/t3.slice/cpu.stat": ["usage_usec 0\n", "usage_usec 700000\n"],
+          "/sys/fs/cgroup/t3.slice/memory.max": [`${2 * GiB}\n`],
+          "/sys/fs/cgroup/t3.slice/memory.current": [`${2000 * MiB}\n`],
+        }),
+      ),
+    ),
+  );
+
   it.effect("reports the CPU quota and usage of the server's cgroup", () =>
     Effect.gen(function* () {
       const snapshot = yield* read;
@@ -200,6 +245,52 @@ describe("HostResources.layer", () => {
     ),
   );
 
+  it.effect(
+    "measures a raised and then removed CPU quota without the usage from before each change",
+    () =>
+      Effect.gen(function* () {
+        expect(yield* read).toMatchObject({ cpuCount: 1, cpuUtilization: 1 });
+        yield* TestClock.adjust("14800 millis");
+
+        // 15 s at one CPU, then all four CPUs of the new quota used during the 200 ms sample.
+        expect(yield* read).toMatchObject({ cpuCount: 4, cpuUtilization: 1 });
+        yield* TestClock.adjust("14800 millis");
+
+        // Without a quota, the host was idle until the 200 ms sample.
+        expect(yield* read).toMatchObject({ cpuCount: 4, cpuUtilization: 1 });
+      }).pipe(
+        Effect.provide(
+          linuxHost({
+            ...unlimitedCgroup,
+            "/proc/self/status": ["Cpus_allowed_list:\t0-3\n"],
+            "/proc/stat": [
+              [0, 0],
+              [20, 0],
+              [20, 1480],
+              [40, 1480],
+              [40, 2960],
+              [60, 2960],
+            ].map(([user, idle]) =>
+              [0, 1, 2, 3].map((id) => `cpu${id} ${user} 0 0 ${idle} 0 0 0 0 0 0\n`).join(""),
+            ),
+            [`${cgroup}/cpu.max`]: [
+              "100000 100000\n",
+              "100000 100000\n",
+              "400000 100000\n",
+              "400000 100000\n",
+              "max 100000\n",
+            ],
+            [`${cgroup}/cpu.stat`]: [
+              "usage_usec 0\n",
+              "usage_usec 200000\n",
+              "usage_usec 15000000\n",
+              "usage_usec 15800000\n",
+            ],
+          }),
+        ),
+      ),
+  );
+
   it.effect("reports memory against the server cgroup's memory.max", () =>
     Effect.gen(function* () {
       const snapshot = yield* read;
@@ -217,28 +308,39 @@ describe("HostResources.layer", () => {
     ),
   );
 
-  it.effect("keeps host memory when agents run in a slice outside the server's capped cgroup", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* read;
+  it.effect(
+    "applies only shared parent limits when agents run in a slice outside the server's cgroup",
+    () =>
+      Effect.gen(function* () {
+        const snapshot = yield* read;
 
-      // memory.max caps only the server; agents use the host's memory beside it.
-      assert.strictEqual(snapshot.totalMemoryBytes, 4 * GiB);
-      assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
-    }).pipe(
-      Effect.provide(
-        linuxHost({
-          ...unlimitedCgroup,
-          [`${cgroup}/memory.max`]: [`${GiB}\n`],
-        }).pipe(
-          Layer.provide(
-            Layer.succeed(AgentScope.AgentScope, {
-              ...AgentScope.AgentScope.defaultValue(),
-              controlGroups: Effect.succeed({ slice: "/t3-agents.slice", scopes: [] }),
-            }),
+        // The server's own 1 GiB cap does not hold the agents; the 3 GiB above both groups does.
+        assert.strictEqual(snapshot.totalMemoryBytes, 3 * GiB);
+        assert.strictEqual(snapshot.availableMemoryBytes, GiB);
+        // Nor does the used-up CPU of the server's parent; 1.5 of the 6 CPUs above both are used.
+        assert.strictEqual(snapshot.cpuCount, 6);
+        assert.strictEqual(snapshot.cpuUtilization, 0.25);
+      }).pipe(
+        Effect.provide(
+          linuxHost({
+            ...unlimitedCgroup,
+            [`${cgroup}/memory.max`]: [`${GiB}\n`],
+            "/sys/fs/cgroup/memory.max": [`${3 * GiB}\n`],
+            "/sys/fs/cgroup/memory.current": [`${2 * GiB}\n`],
+            "/sys/fs/cgroup/t3.slice/cpu.max": ["100000 100000\n"],
+            "/sys/fs/cgroup/t3.slice/cpu.stat": ["usage_usec 0\n", "usage_usec 200000\n"],
+            "/sys/fs/cgroup/cpu.max": ["600000 100000\n"],
+            "/sys/fs/cgroup/cpu.stat": ["usage_usec 0\n", "usage_usec 300000\n"],
+          }).pipe(
+            Layer.provide(
+              Layer.succeed(AgentScope.AgentScope, {
+                ...AgentScope.AgentScope.defaultValue(),
+                controlGroups: Effect.succeed({ slice: "/t3-agents.slice", scopes: [] }),
+              }),
+            ),
           ),
         ),
       ),
-    ),
   );
 
   it.effect("keeps host values when the cgroup has no limits", () =>
