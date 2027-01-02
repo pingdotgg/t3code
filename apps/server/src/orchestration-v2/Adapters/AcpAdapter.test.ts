@@ -1742,6 +1742,61 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reports the effort the agent kept when it does not offer the stored one", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-unlisted-effort");
+      const stored: ModelSelection = {
+        instanceId,
+        model: "default",
+        options: [{ id: "effort", value: "max" }],
+      };
+      const acp = yield* openAcpHarness({
+        instanceId,
+        modelSelection: stored,
+        runtime: {
+          configOptions: [
+            selectOpt("effort", "Effort", "thought_level", "high", [
+              ["low", "Low"],
+              ["high", "High"],
+            ]),
+          ],
+          onPrompt: () => Effect.succeed(END_TURN),
+        },
+      });
+      yield* acp.thread.turn("first", { modelSelection: stored });
+      assert.deepStrictEqual(
+        acp.eventsOf("thread_model_selection.updated").map((e) => e.changes),
+        [[{ id: "effort", from: "max", to: "high" }]],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reports a session's own option values when the thread never picked any", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-untouched-options");
+      const untouched: ModelSelection = { instanceId, model: "default" };
+      const acp = yield* openAcpHarness({
+        instanceId,
+        modelSelection: untouched,
+        runtime: {
+          configOptions: [
+            selectOpt("autonomy", "Autonomy", "mode", "high", [
+              ["low", "Low"],
+              ["high", "High"],
+            ]),
+          ],
+          onPrompt: () => Effect.succeed(END_TURN),
+        },
+      });
+      yield* acp.thread.turn("first", { modelSelection: untouched });
+      assert.deepStrictEqual(
+        acp.eventsOf("provider_thread.updated").at(-1)?.providerThread.nativeMetadata
+          ?.modelSelection?.options,
+        [{ id: "autonomy", value: "high" }],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "names the session's effort in the runtime notes and resends them when it changes",
     () =>
