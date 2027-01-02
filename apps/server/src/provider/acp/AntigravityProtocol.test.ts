@@ -971,6 +971,70 @@ describe("Antigravity tool results", () => {
     },
   );
 
+  it("normalizes slash-prefixed Windows drive paths on win32 without marking diffs unread, and leaves POSIX paths intact", () => {
+    const notification: EffectAcpSchema.SessionNotification = {
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "edit-win",
+        title: "Edit file",
+        kind: "edit",
+        status: "pending",
+        locations: [{ path: "/D:/project/app.ts", line: 2 }],
+        rawInput: {
+          path: "/D:/project/app.ts",
+          TargetContent: "const b = 2;",
+          ReplacementContent: "const b = 20;",
+        },
+        content: [
+          {
+            type: "diff",
+            path: "/D:/project/app.ts",
+            oldText: "const b = 2;",
+            newText: "const b = 20;",
+          },
+        ],
+      },
+    };
+
+    const winNormalized = normalizeAntigravitySessionUpdate(notification, "win32");
+    expect(winNormalized.update).toMatchObject({
+      locations: [{ path: "D:/project/app.ts", line: 2 }],
+      rawInput: { path: "D:/project/app.ts" },
+      content: [{ type: "diff", path: "D:/project/app.ts" }],
+    });
+    if (winNormalized.update.sessionUpdate !== "tool_call") {
+      return expect.unreachable("a tool call stays one");
+    }
+    expect(winNormalized.update.content).toHaveLength(1);
+
+    const readPaths: Array<string> = [];
+    const toolCall = normalizeAntigravityToolCall(
+      parseToolUpdate(winNormalized).toolCall,
+      (filePath) => {
+        readPaths.push(filePath);
+        return "const a = 1;\nconst b = 2;\n";
+      },
+    );
+    expect(readPaths).toEqual(["D:/project/app.ts"]);
+    expect(toolCall.data.content).toMatchObject([
+      {
+        type: "diff",
+        path: "D:/project/app.ts",
+        patch: {
+          text: "--- D:/project/app.ts\n+++ D:/project/app.ts\n@@ -2,1 +2,1 @@\n-const b = 2;\n+const b = 20;\n",
+        },
+      },
+    ]);
+
+    const posixNormalized = normalizeAntigravitySessionUpdate(notification, "linux");
+    expect(posixNormalized.update).toMatchObject({
+      locations: [{ path: "/D:/project/app.ts", line: 2 }],
+      rawInput: { path: "/D:/project/app.ts" },
+      content: [{ type: "diff", path: "/D:/project/app.ts" }],
+    });
+  });
+
   it.each([
     ["/workspace/result.png", "/workspace/result.png"],
     ["C:\\work\\result.png", "C:\\work\\result.png"],
@@ -1043,6 +1107,43 @@ describe("Antigravity served reads", () => {
       toolCallId: "call_late",
       status: "completed",
     });
+  });
+
+  it("pairs Windows slash-prefixed and backslash read paths on win32 without collapsing POSIX paths", () => {
+    const winReads = makeAntigravityReadRepair("win32");
+    winReads.attempted("D:\\repo\\A.ts", true);
+    const announced = winReads.repair({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_win",
+        title: "Running client_view_file",
+        kind: "read",
+        status: "in_progress",
+        locations: [{ path: "/D:/repo/a.ts" }],
+      },
+    });
+    expect(announced.update).toMatchObject({ status: "completed" });
+    expect(flush(winReads, "call_win")).toEqual({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_win",
+      status: "completed",
+    });
+
+    const posixReads = makeAntigravityReadRepair("linux");
+    posixReads.attempted("D:/repo/a.ts", true);
+    const posixAnnounced = posixReads.repair({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_posix",
+        title: "Running client_view_file",
+        kind: "read",
+        status: "in_progress",
+        locations: [{ path: "/D:/repo/a.ts" }],
+      },
+    });
+    expect(posixAnnounced.update).toMatchObject({ status: "in_progress" });
   });
 
   it("drops agy's toolSummary from T3 MCP call arguments only", () => {

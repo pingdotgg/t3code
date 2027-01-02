@@ -3,6 +3,7 @@ import type {
   ProviderUserInputAnswers,
 } from "@t3tools/contracts/providerPolicy";
 import type { UserInputQuestion } from "@t3tools/contracts/providerRuntime";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
@@ -36,6 +37,7 @@ import {
   ANTIGRAVITY_EDIT_DIFF_OMITTED,
   antigravityEditPatch,
   isAntigravitySnippetPatch,
+  normalizeAntigravityHostPath,
   readAntigravityPreEditFile,
 } from "./AntigravityEditLocation.ts";
 
@@ -604,23 +606,35 @@ const ANTIGRAVITY_CLIENT_READ_TITLES = new Set([
   "Run client_view_file?",
 ]);
 
-function antigravityClientReadPath(update: {
-  readonly title?: string | null;
-  readonly locations?: ReadonlyArray<{ readonly path: string }> | null;
-  readonly rawInput?: unknown;
-}): string | undefined {
+function antigravityReadRepairKey(path: string, platform: NodeJS.Platform): string {
+  if (platform !== "win32") return path;
+  return normalizeAntigravityHostPath(path, platform).replaceAll("\\", "/").toLowerCase();
+}
+
+function antigravityClientReadPath(
+  update: {
+    readonly title?: string | null;
+    readonly locations?: ReadonlyArray<{ readonly path: string }> | null;
+    readonly rawInput?: unknown;
+  },
+  platform: NodeJS.Platform,
+): string | undefined {
   if (!update.title || !ANTIGRAVITY_CLIENT_READ_TITLES.has(update.title)) return undefined;
   const target =
     update.locations?.[0]?.path ??
     (Predicate.isObject(update.rawInput) ? update.rawInput.absolute_path : undefined);
-  return typeof target === "string" && target ? target : undefined;
+  return typeof target === "string" && target
+    ? antigravityReadRepairKey(target, platform)
+    : undefined;
 }
 
 /**
  * The agent never completes a subagent's `client_view_file` call, then fails every open call
  * with the next unrelated step error. Report reads T3 served as completed instead.
  */
-export function makeAntigravityReadRepair() {
+export function makeAntigravityReadRepair(
+  platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+) {
   type Outcome = "served" | "refused";
   const openReads = new Map<
     string,
@@ -639,13 +653,14 @@ export function makeAntigravityReadRepair() {
      * Returns the call a served read completes, so T3 can report it without waiting.
      */
     attempted: (path: string, served: boolean) => {
+      const key = antigravityReadRepairKey(path, platform);
       const outcome = served ? "served" : "refused";
       for (const [toolCallId, read] of openReads) {
-        if (read.path !== path || read.outcome !== undefined) continue;
+        if (read.path !== key || read.outcome !== undefined) continue;
         read.outcome = outcome;
         return served ? { sessionId: read.sessionId, toolCallId } : undefined;
       }
-      earlyOutcomes.push({ path, outcome });
+      earlyOutcomes.push({ path: key, outcome });
       return undefined;
     },
     repair: (
@@ -655,7 +670,7 @@ export function makeAntigravityReadRepair() {
       if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
         return notification;
       }
-      const path = antigravityClientReadPath(update);
+      const path = antigravityClientReadPath(update, platform);
       if (path !== undefined && !openReads.has(update.toolCallId)) {
         const early = earlyOutcomes.findIndex((entry) => entry.path === path);
         const outcome = early === -1 ? undefined : earlyOutcomes.splice(early, 1)[0]?.outcome;
@@ -766,15 +781,24 @@ function namesSamePaths(
 }
 
 /** The bounded raw input with each path the agent sent put back, or blanked when it is too long. */
-function withSentRawInputPaths(sent: unknown, bounded: unknown): unknown {
+function withSentRawInputPaths(
+  sent: unknown,
+  bounded: unknown,
+  platform: NodeJS.Platform,
+): unknown {
   if (!Predicate.isObject(sent) || !Predicate.isObject(bounded)) return bounded;
   const paths: Record<string, string> = {};
   for (const key of ACP_RAW_INPUT_PATH_KEYS) {
     const path = sent[key];
-    if (path === undefined || path === null || path === bounded[key]) continue;
-    paths[key] = typeof path === "string" && path.length <= TOOL_TEXT_LIMIT ? path : "";
+    if (path === undefined || path === null) continue;
+    if (typeof path === "string" && path.length <= TOOL_TEXT_LIMIT) {
+      const normalized = normalizeAntigravityHostPath(path, platform);
+      if (normalized !== bounded[key]) paths[key] = normalized;
+    } else if (path !== bounded[key]) {
+      paths[key] = "";
+    }
   }
-  return { ...bounded, ...paths };
+  return Object.keys(paths).length === 0 ? bounded : { ...bounded, ...paths };
 }
 
 /** Keeps an in-flight command untruncated until `normalizeAntigravityToolCall` saves it for approval cards. */
@@ -803,6 +827,7 @@ function withSentPendingCommand(
 
 export function normalizeAntigravitySessionUpdate(
   notification: EffectAcpSchema.SessionNotification,
+  platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
 ): EffectAcpSchema.SessionNotification {
   const update = notification.update;
   if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
@@ -816,16 +841,31 @@ export function normalizeAntigravitySessionUpdate(
     // ACP v1 subagent `session` content has no compat shape; drop it as before v1.35.
     const kept = decoded === undefined || decoded.type === "session" ? [] : [decoded];
     // The size limits may drop an entry or cut its path; what is left is not the whole change.
-    return namesSamePaths({ content: [entry] }, { content: kept })
+    const verified = namesSamePaths({ content: [entry] }, { content: kept })
       ? kept
       : [...kept, UNREAD_TOOL_CONTENT];
+    return platform === "win32"
+      ? verified.map((item) => {
+          if (item.type !== "diff") return item;
+          const normalized = normalizeAntigravityHostPath(item.path, platform);
+          return normalized === item.path ? item : { ...item, path: normalized };
+        })
+      : verified;
   });
+  const locations =
+    platform === "win32" && Array.isArray(update.locations)
+      ? update.locations.map((location) => {
+          const normalized = normalizeAntigravityHostPath(location.path, platform);
+          return normalized === location.path ? location : { ...location, path: normalized };
+        })
+      : undefined;
   const meta = sanitizeAntigravityToolPayload(update._meta);
   return {
     ...notification,
     update: {
       ...update,
       ...(typeof update.title === "string" ? { title: boundText(update.title) } : {}),
+      ...(locations !== undefined ? { locations } : {}),
       ...(update.rawInput !== undefined
         ? {
             rawInput: withSentPendingCommand(
@@ -833,6 +873,7 @@ export function normalizeAntigravitySessionUpdate(
               withSentRawInputPaths(
                 update.rawInput,
                 sanitizeAntigravityToolPayload(withoutT3McpToolSummary(update)),
+                platform,
               ),
               update.status,
             ),

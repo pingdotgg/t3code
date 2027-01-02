@@ -1,3 +1,4 @@
+import { stripSlashPrefixedWindowsDrive } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as FileSystem from "effect/FileSystem";
@@ -25,14 +26,16 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
     readonly requestPath: string;
   }) {
     const { path } = input;
+    const requestPath =
+      path.sep === "\\" ? stripSlashPrefixedWindowsDrive(input.requestPath) : input.requestPath;
     const outside = EffectAcpErrors.AcpRequestError.invalidParams(
       `Path '${input.requestPath}' is outside the session workspace.`,
     );
     let resolved: string;
-    if (path.isAbsolute(input.requestPath)) {
-      resolved = path.resolve(input.requestPath);
+    if (path.isAbsolute(requestPath)) {
+      resolved = path.resolve(requestPath);
     } else if (input.cwd !== null && input.cwd !== undefined) {
-      resolved = path.resolve(input.cwd, input.requestPath);
+      resolved = path.resolve(input.cwd, requestPath);
     } else {
       return yield* outside;
     }
