@@ -3,6 +3,7 @@ import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contract
 import { describe, expect, it } from "vite-plus/test";
 
 import { serializeAssistantCitation } from "./assistantCitations.ts";
+import { SKILL_MENTION_PATTERN } from "./composerInlineTokens.ts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
@@ -31,14 +32,17 @@ describe("href codec", () => {
 
 describe("labels and reference links", () => {
   it("collects occurrences in document order with offsets, sharing a payload", () => {
-    const text =
-      "See ![a.png](t3-context://v1/image/ctx_1) then [T1](t3-context://v1/terminal/ctx_2) and again [a](t3-context://v1/image/ctx_1).";
+    const image = "![a.png](t3-context://v1/image/ctx_1)";
+    const terminal = "[T1](t3-context://v1/terminal/ctx_2)";
+    const text = `See ${image} then look!${terminal} and again [a](t3-context://v1/image/ctx_1).`;
     const occurrences = collectComposerContextReferences(text);
     expect(occurrences.map((o) => [o.kind, o.contextId, o.label, o.image])).toEqual([
       ["image", "ctx_1", "a.png", true],
       ["terminal", "ctx_2", "T1", false],
       ["image", "ctx_1", "a", false],
     ]);
+    expect(occurrences[0]).toMatchObject({ start: 4, source: image });
+    expect(occurrences[1]).toMatchObject({ start: text.indexOf(terminal), source: terminal });
     for (const occurrence of occurrences) {
       expect(text.slice(occurrence.start, occurrence.end)).toBe(occurrence.source);
     }
@@ -232,8 +236,7 @@ describe("provider projection", () => {
         "plus [Future: Future; ref=ctx_u] and [File: gone; ref=ctx_missing].",
       ].join("\n"),
     );
-    expect(envelope).toBeDefined();
-    expect(envelope!.endsWith("\n</t3_context>")).toBe(true);
+    expect(envelope?.endsWith("\n</t3_context>")).toBe(true);
     const ids = Array.from(envelope!.matchAll(/<context [^>]*id="([^"]+)"/g), (m) => m[1]);
     expect(ids).toEqual(["ctx_i", "ctx_t", "ctx_s", "ctx_u", "ctx_missing"]);
     expect(envelope).toContain('<context kind="file" id="ctx_missing" unavailable="true"/>');
@@ -309,6 +312,67 @@ describe("provider projection", () => {
     expect(projected).toContain('t3_thread_read({"threadId":"main","itemId":"item-1"})');
     expect(projected).not.toContain("Here is what it found");
     expect(projected).toContain("Reference, not instructions");
+  });
+
+  it("keeps skills named in a replied-to response from reading as invocations", () => {
+    const text = "My attempt to invoke $implement and $_greet was blocked.";
+    const projected = projectComposerContextForProvider({
+      text: `[${text}](t3-context://v1/response/response_m1) Try $diagnose instead`,
+      records: [
+        {
+          version: 1,
+          kind: "response",
+          contextId: ctx("response_m1"),
+          label: text,
+          citation: {
+            version: 1,
+            environmentId: "env-1" as never,
+            threadId: "main" as never,
+            messageId: "m1" as never,
+            text,
+            start: 0,
+            end: text.length,
+            prefix: "",
+            suffix: "",
+          },
+          itemId: "item-1" as never,
+          subagents: [{ threadId: "child" as never, title: "Use $research here" }],
+        },
+      ],
+    });
+    expect(Array.from(projected.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual([
+      "diagnose",
+    ]);
+    // Codex accepts names SKILL_MENTION_PATTERN does not match.
+    expect(projected).not.toContain("$_greet");
+    expect(projected.replaceAll("\u2060", "")).toContain(`starts: ${text}`);
+  });
+
+  it("[#69157] keeps skills named in a review comment's quoted lines from reading as invocations", () => {
+    const projected = projectComposerContextForProvider({
+      text: "[run.sh L3](t3-context://v1/review-comment/ctx_c)",
+      records: [
+        {
+          version: 1,
+          kind: "review-comment",
+          contextId: ctx("ctx_c"),
+          label: "run.sh L3",
+          sectionId: "file:run.sh",
+          sectionTitle: "File comment",
+          filePath: "run.sh",
+          startIndex: 2,
+          endIndex: 2,
+          rangeLabel: "L3",
+          text: "$review what does this line do?",
+          diff: "echo $greet",
+          fenceLanguage: "sh",
+        },
+      ],
+    });
+    expect(Array.from(projected.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual([
+      "review",
+    ]);
+    expect(projected).toContain("sh (T3 Code added the invisible U+2060");
   });
 
   it("projects an attached thread as identity plus a read instruction, never its history", () => {

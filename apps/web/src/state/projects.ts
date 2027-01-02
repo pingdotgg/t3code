@@ -26,6 +26,7 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: environmentSnapshotAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
+  connectionStateAtom: environmentCatalog.stateAtom,
 });
 
 // Share one lookup across sidebar rows, thread chips and headers without rebuilding it on thread updates.
@@ -64,7 +65,7 @@ const EMPTY_ICON_FALLBACKS_BY_KEY_ATOM = Atom.make<
 >(new Map()).pipe(Atom.withLabel("web-project-icon-fallbacks:empty"));
 
 export function useProjectIconFallbacks(
-  project: EnvironmentProject | null,
+  project: Pick<EnvironmentProject, "environmentId" | "id"> | null,
   settings: ProjectGroupingSettings,
 ) {
   const key = project ? `${project.environmentId}:${project.id}` : null;

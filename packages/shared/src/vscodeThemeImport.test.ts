@@ -143,8 +143,10 @@ describe("VS Code theme import", () => {
       tokenColors: [
         { scope: "keyword", settings: { foreground: "#ff00ff" } },
         { scope: "keyword.control", settings: { foreground: "#ff0000" } },
-        { scope: ["string", "source.ts comment"], settings: { foreground: "#00ff00" } },
+        { scope: ["string.quoted", "source.ts comment"], settings: { foreground: "#00ff00" } },
         { scope: "comment", settings: { foreground: "#ffff0080", fontStyle: "italic bold" } },
+        { scope: "entity.other.attribute-name", settings: { foreground: "#d19a66" } },
+        { scope: "entity.other.attribute-name.id", settings: { foreground: "#61afef" } },
         { scope: "markup.heading", settings: { fontStyle: "bold" } },
         { scope: "variable", settings: { fontStyle: "italic bold" } },
         { scope: "variable.parameter", settings: { fontStyle: "" } },
@@ -156,6 +158,9 @@ describe("VS Code theme import", () => {
       keyword: { color: "#ff0000" },
       operator: { color: "#ff00ff" },
       string: { color: "#00ff00" },
+      "selector.class": { color: "#d19a66" },
+      "selector.id": { color: "#61afef" },
+      "selector.pseudo": { color: "#d19a66" },
       comment: { color: "#888c10", font_style: "italic", font_weight: 700 },
       "diff.plus": { color: "#a6e3a1" },
       "diff.minus": { color: "#f38ba8" },
@@ -204,6 +209,31 @@ describe("VS Code theme import", () => {
     expect(asHex(getThemeColorsForMode(github, "dark")!.canvas)).toBe("#101014");
     expect(asHex(github.colors.canvas)).toBe("#fdfdfd");
     expect(getThemeColorsForMode(themes[2]!, "light")).toBeNull();
+  });
+
+  it("pairs same-named files by collection after resolving label collisions", () => {
+    const north = { id: "north", label: "North" };
+    const south = { id: "south", label: "South" };
+    const file = (appearance: "light" | "dark", collection: typeof north) => ({
+      sourceName: `larkspur-${appearance}.json`,
+      theme: parseThemeFile({
+        version: THEME_FILE_VERSION,
+        name: "Larkspur",
+        appearance,
+        collection,
+        colors: { canvas: appearance === "light" ? "#ffffff" : "#000000" },
+      }),
+    });
+    const batch = (darkCollection: typeof north) =>
+      pairVsCodeThemes(
+        resolveThemeLabelCollisions([file("light", north), file("dark", darkCollection)]),
+      );
+
+    expect(batch(south)).toMatchObject([
+      { id: "larkspur-light", collection: north },
+      { id: "larkspur-dark", collection: south },
+    ]);
+    expect(batch(north)).toMatchObject([{ label: "Larkspur", collection: north }]);
   });
 
   it("pairs light and dark files whose shared name is reserved", () => {
@@ -340,5 +370,18 @@ describe("VS Code theme import", () => {
     ]);
     expect(numbered.map((theme) => theme.label)).toEqual(["Dracula", "Dracula 2"]);
     expect(numbered.map((theme) => theme.css)).toEqual([css, css]);
+  });
+
+  it("keeps reserved file names when telling same-named variants apart", () => {
+    const unnamed = (type: "light" | "dark", bg: string) =>
+      parseVsCodeThemeFile({ type, colors: { "editor.background": bg } });
+    const themes = resolveThemeLabelCollisions([
+      { theme: unnamed("light", "#ffffff"), sourceName: "Light.json" },
+      { theme: unnamed("dark", "#101014"), sourceName: "Dark.json" },
+    ]);
+    expect(themes.map((theme) => [theme.id, theme.label])).toEqual([
+      ["light-vscode", "Light"],
+      ["dark-vscode", "Dark"],
+    ]);
   });
 });

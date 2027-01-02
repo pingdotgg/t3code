@@ -21,6 +21,7 @@ const DIRECTORY = "t3-checkpoint-indexes";
 // Archived threads stop capturing; their indexes age out instead of waiting for a delete.
 const IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_INDEXES = 32;
+const MAX_REMEMBERED_FOLDERS = 128;
 const LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 // A listing grows with the workspace, not the change, so Git is asked about parts of this size.
 const LISTING_PART_BYTES = 4 * 1024 * 1024;
@@ -47,10 +48,11 @@ export class StaleCaptureIndex extends Schema.TaggedError<StaleCaptureIndex>()(
 ) {}
 
 /** Refs of one scope differ only in their last segment; pre-rewind shares the scope's ordinal index. */
-const scopeOf = (checkpointRef: string) =>
-  checkpointRef.endsWith("/pre-rewind")
-    ? `${checkpointRef.slice(0, -"/pre-rewind".length)}/ordinal/`
-    : checkpointRef.slice(0, checkpointRef.lastIndexOf("/") + 1);
+const scopeOf = (checkpointRef: string) => {
+  const nameStart = checkpointRef.lastIndexOf("/") + 1;
+  const scope = checkpointRef.slice(0, nameStart);
+  return checkpointRef.startsWith("pre-rewind", nameStart) ? `${scope}ordinal/` : scope;
+};
 
 const hex = (value: string) => (Hash.string(value) >>> 0).toString(16).padStart(8, "0");
 
@@ -151,7 +153,8 @@ export const make = (
     return { scope, cwd: input.cwd, directory };
   };
   type Location = ReturnType<typeof locate>;
-  let lastSaved: Location | undefined;
+  /** Each folder's last saved index, by its cwd. */
+  const lastSaved = new Map<string, Location & { readonly excludePaths: ReadonlyArray<string> }>();
 
   /**
    * What decides the blob `git add` records for a file whose stat is unchanged, outside the files
@@ -199,6 +202,7 @@ export const make = (
           ...parents.map((parent) => path.join(input.topLevel, parent, ".gitattributes")),
         ],
         (file) => (file === "" ? Effect.succeed("-") : statSignature(fileSystem, file)),
+        { concurrency: 16 },
       );
       return `${input.config}\0${signatures.join("\0")}`;
     },
@@ -230,16 +234,20 @@ export const make = (
     paths: ReadonlyArray<string>,
   ) {
     // ./ avoids leading : pathspec magic; check-ignore rejects --literal-pathspecs.
-    const stdin = paths.map((entryPath) => `./${entryPath}\0`).join("");
-    const ignored = yield* execute({
-      operation,
-      cwd: topLevel,
-      args: ["check-ignore", "-z", "--stdin"],
-      stdin,
-      allowNonZeroExit: true,
-      maxOutputBytes: Buffer.byteLength(stdin),
-      outputMode: "error",
-    });
+    const candidates = paths.map((entryPath) => `./${entryPath}\0`).join("");
+    const checkIgnore = (stdin: string, options: ReadonlyArray<string>) =>
+      execute({
+        operation,
+        cwd: topLevel,
+        args: ["check-ignore", ...options, "-z", "--stdin"],
+        stdin,
+        allowNonZeroExit: true,
+        maxOutputBytes: Buffer.byteLength(candidates),
+        outputMode: "error",
+      });
+    // Git scans the whole index for each path without --no-index, so only matches are asked again.
+    let ignored = yield* checkIgnore(candidates, ["--no-index"]);
+    if (ignored.exitCode === 0) ignored = yield* checkIgnore(ignored.stdout, []);
     if (ignored.exitCode > 1) return undefined;
     const ignoredPaths = new Set(
       ignored.stdout.split("\0").map((entryPath) => entryPath.replace(/^\.\//, "")),
@@ -368,7 +376,7 @@ export const make = (
   });
 
   /**
-   * Links the scope's index (or this folder's last saved one) to `indexFile` and makes it
+   * Links this folder's last saved index (or the scope's own) to `indexFile` and makes it
    * hold what a rebuilt index would before `git add`: HEAD outside the staged pathspec and for
    * changed gitlinks, and otherwise every captured path `git add -A` would still stage.
    * Returns the saved tree and index checksum, or undefined to rebuild.
@@ -386,17 +394,21 @@ export const make = (
       readonly indexConfig: ReadonlyArray<string>;
     }) {
       const { location } = input;
-      const recent = lastSaved;
-      const source =
-        recent !== undefined &&
-        recent.cwd === location.cwd &&
-        recent.directory !== location.directory &&
-        path.dirname(recent.directory) === path.dirname(location.directory) &&
-        !(yield* fileSystem.exists(path.join(location.directory, "meta.json")))
-          ? recent
-          : location;
-      const metaFile = path.join(source.directory, "meta.json");
-      const meta = yield* decodeMeta(yield* fileSystem.readFileString(metaFile));
+      const recent = lastSaved.get(location.cwd);
+      const readSource = (source: Location) =>
+        fileSystem.readFileString(path.join(source.directory, "meta.json")).pipe(
+          Effect.flatMap(decodeMeta),
+          Effect.map((meta) => ({ source, meta })),
+        );
+      const readOwn = readSource(location);
+      const { source, meta } = yield* recent === undefined ||
+      recent.directory === location.directory ||
+      path.dirname(recent.directory) !== path.dirname(location.directory)
+        ? readOwn
+        : // Saved after the scope's own, so for the same files its stat data is at least as fresh.
+          recent.excludePaths.join("\0") === input.excludePaths.join("\0")
+          ? readSource(recent).pipe(Effect.catch(() => readOwn))
+          : readOwn.pipe(Effect.catch(() => readSource(recent)));
       if (
         meta.scope !== source.scope ||
         meta.cwd !== location.cwd ||
@@ -477,27 +489,32 @@ export const make = (
           }
         }
 
-        if (candidates.length > 0) {
-          const candidatePaths = candidates.map((entry) => entry.path);
-          const dropped = yield* noLongerStaged(input.topLevel, candidatePaths);
-          if (dropped === undefined) return undefined;
-          const renamed = yield* respelled(
-            input.topLevel,
-            candidatePaths,
-            input.fingerprint,
-            input.head,
-          );
-          for (const entry of candidates) {
-            if (dropped.has(entry.path) || renamed.has(entry.path)) {
-              updates.push(`0 ${entry.oid}\t${entry.path}`);
-            } else {
-              kept.add(entry.oid);
-            }
+        const candidatePaths = candidates.map((entry) => entry.path);
+        const none: ReadonlySet<string> = new Set();
+        const { dropped, renamed } = yield* Effect.all(
+          {
+            dropped:
+              candidates.length === 0
+                ? Effect.succeed(none)
+                : noLongerStaged(input.topLevel, candidatePaths),
+            renamed:
+              candidates.length === 0
+                ? Effect.succeed(none)
+                : respelled(input.topLevel, candidatePaths, input.fingerprint, input.head),
+          },
+          { concurrency: "unbounded" },
+        );
+        if (dropped === undefined) return undefined;
+        for (const entry of candidates) {
+          if (dropped.has(entry.path) || renamed.has(entry.path)) {
+            updates.push(`0 ${entry.oid}\t${entry.path}`);
+          } else {
+            kept.add(entry.oid);
           }
         }
-
         if (kept.size > 0) {
-          // Only refs keep objects from gc; a blob whose checkpoint was deleted may be gone.
+          // Only refs keep objects from gc; a blob whose checkpoint was deleted may be gone. Checked
+          // last, so a prune during the reads above cannot leave a checkpoint without it.
           const objects = yield* execute({
             operation,
             cwd: input.topLevel,
@@ -593,6 +610,7 @@ export const make = (
           "status",
           "--porcelain=v2",
           "--branch",
+          "--no-ahead-behind",
           "-z",
           "--no-renames",
           "--untracked-files=all",
@@ -761,7 +779,7 @@ export const make = (
       ],
       maxOutputBytes: 1,
       outputMode: "truncate",
-    }).pipe(Effect.map((result) => result.stdout.length > 0));
+    }).pipe(Effect.map((result) => result.stdoutTruncated));
 
   /** Keeps a published capture's index, hard-linked before anything else rewrote it, for the next. */
   const save = Effect.fn("GitVcsDriver.checkpoints.saveCaptureIndex")(
@@ -770,12 +788,19 @@ export const make = (
       readonly indexFile: string;
       readonly tree: string;
       readonly fingerprint: string;
+      readonly excludePaths: ReadonlyArray<string>;
     }) {
       const { directory } = input.location;
       const root = path.dirname(directory);
-      yield* fileSystem.makeDirectory(directory, { recursive: true });
-      const indexChecksum = yield* checksum(input.indexFile);
       const metaFile = path.join(directory, "meta.json");
+      yield* fileSystem.makeDirectory(directory, { recursive: true });
+      const readPreviousMeta = fileSystem
+        .readFileString(metaFile)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
+      const [indexChecksum, previousMeta] = yield* Effect.all(
+        [checksum(input.indexFile), readPreviousMeta],
+        { concurrency: "unbounded" },
+      );
       yield* fileSystem.writeFileString(
         `${metaFile}.tmp`,
         yield* encodeMeta({
@@ -788,9 +813,6 @@ export const make = (
       );
       // The same tree reuses the index's name. Its old meta must not vouch for entries hashed
       // under other conversion rules if the server stops between the two renames.
-      const previousMeta = yield* fileSystem
-        .readFileString(metaFile)
-        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
       const rulesChanged = yield* decodeMeta(previousMeta).pipe(
         Effect.map((meta) => meta.fingerprint !== input.fingerprint),
         Effect.orElseSucceed(() => false),
@@ -800,7 +822,11 @@ export const make = (
       const indexName = `index.${input.tree}`;
       yield* fileSystem.rename(input.indexFile, path.join(directory, indexName));
       yield* fileSystem.rename(`${metaFile}.tmp`, metaFile);
-      lastSaved = input.location;
+      lastSaved.delete(input.location.cwd);
+      lastSaved.set(input.location.cwd, { ...input.location, excludePaths: input.excludePaths });
+      if (lastSaved.size > MAX_REMEMBERED_FOLDERS) {
+        lastSaved.delete(lastSaved.keys().next().value!);
+      }
       yield* Effect.forEach(
         (yield* fileSystem.readDirectory(directory)).filter(
           (entry) => entry.startsWith("index.") && entry !== indexName,
@@ -822,6 +848,7 @@ export const make = (
             })),
             Effect.orElseSucceed(() => ({ entry, at: 0 })),
           ),
+        { concurrency: 16 },
       );
       const stale = others
         .toSorted((left, right) => right.at - left.at)

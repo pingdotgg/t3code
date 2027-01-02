@@ -19,6 +19,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   GitRunStackedActionResult,
+  VcsCreateRefResult,
   VcsListRefsInput,
   VcsRef,
   VcsStatusResult,
@@ -49,7 +50,7 @@ import {
   threadEnvironment,
 } from "../../../state/threads.ts";
 import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
-import { hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
+import { showAlert, showToast } from "../../../ui/uikit.ts";
 
 type Navigation = StackNavigationProp<DetailRoutes>;
 
@@ -122,6 +123,7 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
   return {
     target,
     shell,
+    project,
     status,
     statusError,
     refreshStatusQuery,
@@ -132,18 +134,16 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
 }
 
 const RESULT_DISMISS_MS = 5_000;
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** apps/mobile's git result toast: five seconds, with View when the action left a PR. */
 function showResult(title: string, description?: string, prUrl?: string, onOpen?: () => void) {
-  clearTimeout(toastTimer);
-  showToast({
+  const dismiss = showToast({
     message: description ? `${title}\n${description}` : title,
     actionTitle: prUrl ? m(msg({ context: "verb, opens the pull request" })`View`) : "",
     onAction: () => onOpen?.(),
-    onDismiss: () => clearTimeout(toastTimer),
+    onDismiss: () => {},
   });
-  toastTimer = setTimeout(hideToast, RESULT_DISMISS_MS);
+  setTimeout(dismiss, RESULT_DISMISS_MS);
 }
 
 function showFailure(message: string) {
@@ -270,7 +270,7 @@ export function checkoutThreadBranch(target: ThreadGitTarget, branch: string) {
 }
 
 export function createThreadBranch(target: ThreadGitTarget, branch: string) {
-  return mutate(
+  return mutate<VcsCreateRefResult>(
     target,
     "create_ref",
     m(msg("Creating branch")),
@@ -574,5 +574,5 @@ export async function continueDefaultBranchAction(
     resolveAutoFeatureBranchName(branches.map((branch) => branch.name)),
   );
   if (created === null) return;
-  await runThreadGitAction(git.target, { action }, navigation);
+  await runThreadGitAction(git.target, { action, expectedBranch: created.refName }, navigation);
 }

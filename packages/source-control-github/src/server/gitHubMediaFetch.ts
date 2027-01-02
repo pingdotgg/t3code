@@ -11,6 +11,7 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   GITHUB_CREDENTIALED_MEDIA_HOSTS,
+  gitHubEnterpriseMediaHost,
   gitHubLfsMediaUrl,
   gitHubReleaseAsset,
   type GitHubReleaseAsset,
@@ -63,6 +64,36 @@ const decodeRelease = Schema.decodeUnknownEffect(
   }),
 );
 
+const CONTENTS_RAW_ACCEPT = "application/vnd.github.raw";
+const MAX_REF_SEGMENTS = 3;
+
+const decodeSegments = (segments: ReadonlyArray<string>) => {
+  const joined = segments.join("/");
+  try {
+    return decodeURIComponent(joined);
+  } catch {
+    return joined;
+  }
+};
+
+/**
+ * Enterprise Server's web routes ignore a token and its `raw.` subdomain exists only with
+ * subdomain isolation, so a file is read through the Contents API. A branch can contain slashes,
+ * so each split of `<ref>/<path>` is a candidate, shortest ref first.
+ */
+const enterpriseContentsReads = (target: URL, host: string, repository: string) => {
+  const refAndPath = target.pathname.split("/").slice(3);
+  const contents = `${GitHubRequestPolicy.gitHubApiUrls(host).rest}/repos/${repository}/contents`;
+  return refAndPath
+    .slice(0, -1)
+    .slice(0, MAX_REF_SEGMENTS)
+    .map((_, index) => {
+      const read = new URL(`${contents}/${refAndPath.slice(index + 1).join("/")}`);
+      read.searchParams.set("ref", decodeSegments(refAndPath.slice(0, index + 1)));
+      return read.toString();
+    });
+};
+
 const contentTypeOf = (response: HttpClientResponse.HttpClientResponse) =>
   response.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 
@@ -93,13 +124,11 @@ export const make = Effect.gen(function* () {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const signedUrls = new Map<string, { readonly at: number; readonly url: string }>();
 
-  // Both media hosts are served by github.com's account, which is the host `gh` stores it under,
-  // as the login Settings choose for the repository. Read on every fetch, so media loads as soon
-  // as the user signs in.
-  const credential = (repository: string | undefined) =>
+  // Read on every fetch, so media loads as soon as the user signs in.
+  const credential = (repository: string | undefined, host = "github.com") =>
     Effect.suspend(() =>
       credentials.get(
-        "github.com",
+        host,
         repository !== undefined && REPOSITORY_PATTERN.test(repository) ? repository : null,
       ),
     ).pipe(Effect.orElseSucceed(() => null));
@@ -108,11 +137,16 @@ export const make = Effect.gen(function* () {
     url: string,
     headers: Readonly<Record<string, string>>,
     token: Redacted.Redacted<string> | null,
+    enterpriseHost?: string,
   ) {
     let target = url;
     for (let hop = 0; ; hop += 1) {
-      const authorization =
-        token !== null && isCredentialedHost(target) ? `Bearer ${Redacted.value(token)}` : null;
+      // Enterprise uploads redirect to signed storage on the same host, which rejects a token.
+      const authorize =
+        enterpriseHost === undefined
+          ? isCredentialedHost(target)
+          : hop === 0 && URL.parse(target)?.origin === `https://${enterpriseHost}`;
+      const authorization = token !== null && authorize ? `Bearer ${Redacted.value(token)}` : null;
       const response: HttpClientResponse.HttpClientResponse = yield* httpClient
         .execute(
           HttpClientRequest.get(target).pipe(
@@ -211,6 +245,36 @@ export const make = Effect.gen(function* () {
 
   return Effect.fn("GitHubMediaFetch.fetchMedia")(function* (request: SourceControlMediaRequest) {
     const target = URL.parse(request.url);
+    const enterprise = target && gitHubEnterpriseMediaHost(target, request.host);
+    if (target && enterprise) {
+      const upload = target.host === enterprise && ATTACHMENT_PATH_PATTERN.test(target.pathname);
+      const repository = upload
+        ? (LEGACY_ATTACHMENT_REPOSITORY_PATTERN.exec(target.pathname)?.[1] ?? request.repository)
+        : target.pathname.split("/").slice(1, 3).join("/");
+      // Only contact an Enterprise Server the user has signed in to.
+      const signedIn = yield* credential(repository, enterprise);
+      if (signedIn === null) return null;
+      if (upload) {
+        return yield* fetchFollowingRedirects(
+          request.url,
+          request.headers,
+          signedIn.token,
+          enterprise,
+        );
+      }
+      if (!repository || !REPOSITORY_PATTERN.test(repository)) return null;
+      let response: HttpClientResponse.HttpClientResponse | null = null;
+      for (const read of enterpriseContentsReads(target, enterprise, repository)) {
+        response = yield* fetchFollowingRedirects(
+          read,
+          { ...request.headers, accept: CONTENTS_RAW_ACCEPT },
+          signedIn.token,
+          enterprise,
+        );
+        if (response?.status !== 404) break;
+      }
+      return response;
+    }
     const release = target === null ? null : gitHubReleaseAsset(target);
     if (release !== null) {
       // The release's own repository picks the account, as a legacy upload's does.

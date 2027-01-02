@@ -115,7 +115,7 @@ export function usageLimitBlockedRun(
   return summary.lastErrorClass === "usage_limit" ? executed : null;
 }
 
-const REFUSED_CONTINUATION_BACKOFF_MINUTES = [2, 5, 15] as const;
+export const REFUSED_CONTINUATION_BACKOFF_MINUTES = [2, 5, 15] as const;
 
 /** A usage-limit failure's reset when it is after the run ended; null when not limited. */
 function laterUsageLimitReset(
@@ -132,8 +132,9 @@ function laterUsageLimitReset(
 
 /**
  * When usage-limit recovery may resume `run`: the provider's reset when it is after the run
- * ended. A continuation refused with no later reset retries after a backoff, giving up after
- * the last step; any other limited run without a later reset has nothing to wait for.
+ * ended. A continuation sent ahead of its source's reset and refused with none of its own keeps
+ * waiting for that reset. Any other continuation refused with no later reset retries after a
+ * backoff, giving up after the last step; any other limited run without one has nothing to wait for.
  */
 export function usageLimitRecoveryResetAt(
   run: OrchestrationV2Run | null,
@@ -144,10 +145,20 @@ export function usageLimitRecoveryResetAt(
   if (run === null || limit === null) return null;
   if (limit.resetAt !== null) return limit.resetAt;
   let refusals = 0;
-  for (const current of usageLimitContinuationChain(run, runs)) {
+  const chain = usageLimitContinuationChain(run, runs);
+  for (const [index, current] of chain.entries()) {
     if (current.usageLimitContinuationOfRunId === undefined) break;
     const refused = laterUsageLimitReset(current, turnItems);
     if (refused === null || refused.resetAt !== null) break;
+    const source = chain[index + 1];
+    const sourceResetAt = source ? laterUsageLimitReset(source, turnItems)?.resetAt : null;
+    if (
+      sourceResetAt != null &&
+      Date.parse(sourceResetAt) > DateTime.toEpochMillis(current.completedAt ?? current.requestedAt)
+    ) {
+      if (refusals === 0) return sourceResetAt;
+      break;
+    }
     refusals += 1;
   }
   return refusedContinuationRetryAt(run.completedAt ?? run.requestedAt, refusals);
@@ -159,9 +170,20 @@ export function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: numb
   return minutes === undefined ? null : DateTime.formatIso(DateTime.add(endedAt, { minutes }));
 }
 
+/** Whether `resetAt` is a backoff after the provider refused `run`, not a reset it reported. */
+export function isRefusedContinuationRetry(run: OrchestrationV2Run, resetAt: string): boolean {
+  return (
+    run.usageLimitContinuationOfRunId !== undefined &&
+    REFUSED_CONTINUATION_BACKOFF_MINUTES.some(
+      (_, index) =>
+        refusedContinuationRetryAt(run.completedAt ?? run.requestedAt, index + 1) === resetAt,
+    )
+  );
+}
+
 /**
- * `run` and the runs its continuation chain retries, as far as the backoff can count, so a
- * long or cyclic chain costs at most one more step than the backoff has.
+ * `run` and the runs its continuation chain retries, as far as the backoff can count plus the
+ * source of the last one, so a long or cyclic chain stays bounded.
  */
 export function usageLimitContinuationChain(
   run: OrchestrationV2Run,
@@ -170,7 +192,7 @@ export function usageLimitContinuationChain(
   const chain = [run];
   let current: OrchestrationV2Run | undefined = run;
   while (
-    chain.length <= REFUSED_CONTINUATION_BACKOFF_MINUTES.length &&
+    chain.length <= REFUSED_CONTINUATION_BACKOFF_MINUTES.length + 1 &&
     current.usageLimitContinuationOfRunId !== undefined
   ) {
     const sourceRunId: string = current.usageLimitContinuationOfRunId;
@@ -217,13 +239,15 @@ export function usageLimitRunPresentedAsLatest(
 export function latestUnheldRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2Run | null {
-  let latest: OrchestrationV2Run | null = null;
-  for (const run of runs) {
-    if (run.status === "queued" && run.queueHeld === true) continue;
-    if (outlivedBeforeStart(run, runs)) continue;
-    if (latest === null || run.ordinal > latest.ordinal) latest = run;
-  }
-  return latest;
+  // Newest first, since each skipped run is checked against every other run.
+  return (
+    [...runs]
+      .sort((left, right) => right.ordinal - left.ordinal)
+      .find(
+        (run) =>
+          !(run.status === "queued" && run.queueHeld === true) && !outlivedBeforeStart(run, runs),
+      ) ?? null
+  );
 }
 
 // Steering a queued message cancels its run before it starts and hands the message to the

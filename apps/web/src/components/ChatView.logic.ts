@@ -1,4 +1,7 @@
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  isProviderCheckPending,
+  resolveProviderInstanceDisplayName,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -91,6 +94,7 @@ import {
 } from "../composerDraftStore";
 import * as Schema from "effect/Schema";
 import { threadHasStarted } from "../lib/chatThreadActions";
+import { isEditableFocused } from "../lib/editableFocus";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 import {
@@ -1247,14 +1251,12 @@ export function hasServerAcknowledgedLocalDispatch(input: {
   );
 }
 
-// Window return puts the caret in the composer unless focus or a selection is deliberate: another
-// text field, a terminal, an open dialog, menu, or popup, a region, timeline, or sidebar row reached
-// from the keyboard, a region with its own keys (aria-keyshortcuts), or selected text the composer
-// would clear. A plain focused button or a clicked row yields to the composer.
+// Window return puts the caret in the composer unless focus or a selection is deliberate. A focused button or a
+// clicked row yields, as do the composer banners' scrolling boxes and a click in those of the conversation or thread
+// details, or in approval text, which keep focus only when reached by keyboard. The selection menu counts as
+// deliberate: Cite's shortcut moves focus there from an HTML preview's frame until key-up.
 export function shouldRefocusComposerOnWindowFocus(
-  activeElement:
-    | (Pick<Element, "tagName" | "closest" | "getAttribute"> & { isContentEditable?: boolean })
-    | null,
+  activeElement: (Element & { isContentEditable?: boolean }) | null,
   selection: Pick<Selection, "isCollapsed"> | null,
 ): boolean {
   if (selection !== null && !selection.isCollapsed) return false;
@@ -1266,13 +1268,15 @@ export function shouldRefocusComposerOnWindowFocus(
     activeElement.tagName === "IFRAME" ||
     activeElement.tagName === "WEBVIEW" ||
     activeElement.isContentEditable === true ||
-    activeElement.getAttribute("role") === "textbox"
+    activeElement.getAttribute("role") === "textbox" ||
+    // The file editor's caret is in a shadow root, so only its host is the active element.
+    (activeElement.shadowRoot !== null && isEditableFocused(activeElement))
   ) {
     return false;
   }
   return (
     activeElement.closest(
-      '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts]',
+      '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts]:not(.messages-timeline-scroll *, [data-approval-detail], [data-thread-details-card] *, [data-slot="composer-banner"] *), [aria-keyshortcuts]:focus-visible, [data-assistant-selection-menu]',
     ) === null
   );
 }
@@ -1451,13 +1455,17 @@ export function makeThreadErrorSetter(input: {
   };
 }
 
-/** Why the model picker should disable a model, or null when it can be chosen. */
+/**
+ * Why the model picker should disable a model, or null when it can be chosen. An empty model asks
+ * about the whole provider, which has a reason here only while it waits for the worktree.
+ */
 export function makeModelDisabledReason(
   context: Omit<
     Parameters<typeof getStartedThreadModelChangeBlockReason>[0],
     "nextModelSelection"
   > | null,
   resolve: MessageResolver = mSource,
+  awaitingWorktree: ReadonlyArray<ServerProvider> = [],
 ) {
   return (instanceId: ProviderInstanceId, model: string): string | null => {
     if (!context) return null;
@@ -1465,7 +1473,12 @@ export function makeModelDisabledReason(
       { ...context, nextModelSelection: { instanceId, model } },
       resolve,
     );
-    return reason
+    const waiting = awaitingWorktree.find((provider) => provider.instanceId === instanceId);
+    if (reason && waiting) {
+      const provider = resolveProviderInstanceDisplayName(waiting);
+      return resolve(msg`${{ provider }} is available once the thread's worktree is set up.`);
+    }
+    return reason && model
       ? resolve(msg`${{ reason: reason.description }} Start a new thread to use this model.`)
       : null;
   };
@@ -1807,6 +1820,8 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadOutline | null
     ) {
       available.set(run.id, run.ordinal);
     }
+    // A provider that rewinds its own thread leaves checkpoints without a snapshot as they are.
+    if (run.status === "rolled_back") continue;
     if (run.activeAttemptId === null || !captured.has(run.id)) continue;
     const attempt = attemptsById.get(run.activeAttemptId);
     const providerTurn =

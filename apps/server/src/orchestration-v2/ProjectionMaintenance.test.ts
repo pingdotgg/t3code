@@ -258,19 +258,19 @@ function subagentEvents(
 }
 
 const insertRunningRunUpdate = (threadId: ThreadId) =>
-  Effect.flatMap(
-    SqlClient.SqlClient,
-    (sql) => sql<{ readonly sequence: number }>`
-      INSERT INTO orchestration_events (
-        event_id, aggregate_kind, stream_id, stream_version, event_type,
-        occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-      ) VALUES (
-        'event:prune:run-running', 'thread', ${threadId},
-        (SELECT MAX(stream_version) + 1 FROM orchestration_events WHERE stream_id = ${threadId}),
-        'run.updated', '2026-11-01T00:00:00.000Z', 'server', '{"status":"running"}', '{}', 2
-      ) RETURNING sequence
-    `,
-  );
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        runEvent(
+          "event:prune:run-running",
+          "run.updated",
+          makeRun(threadId, RunId.make("run:prune:running"), now, { status: "running" }),
+        ),
+      ],
+    });
+  });
 
 const remainingEventIds = (threadId: ThreadId) =>
   Effect.flatMap(
@@ -370,6 +370,7 @@ it.effect.each([
         FROM n
         WHERE ${otherStreams} > 0
       `;
+      (yield* EventStore.EventStoreV2).recent.head = otherStreams;
       yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
       yield* sink.write({ events: subagentEvents(threadId, now, 0) });
       // The stream's newest row borrows prompt A, so it is kept below the boundary.
@@ -693,14 +694,14 @@ it.effect("clients see the same thread after finished step nodes are dropped", (
         completedAt: now,
       },
     }));
-    const step = (name: string, attempt: number, ordinal: number) => {
+    const step = (name: string, attempt: number, ordinal: number, parentNodeId = root(attempt)) => {
       const nodeId = NodeId.make(`node:${name}`);
       return [
         nodeUpdatedEvent(
           `event:node:${name}`,
           makeNode(threadId, nodeId, now, {
             runId,
-            parentNodeId: root(attempt),
+            parentNodeId,
             rootNodeId: root(attempt),
             kind: "tool_call",
             status: "completed",
@@ -724,6 +725,7 @@ it.effect("clients see the same thread after finished step nodes are dropped", (
       ),
       ...step("superseded", 1, 1),
       ...step("current", 2, 2),
+      ...step("nested", 2, 3, NodeId.make("node:current")),
     ]);
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const read = Effect.map(projections.getThreadProjection(threadId), (projection) => ({
@@ -731,7 +733,7 @@ it.effect("clients see the same thread after finished step nodes are dropped", (
       nodes: projection.nodes.toSorted((left, right) => left.id.localeCompare(right.id)),
     }));
     const before = yield* read;
-    // Only the last attempt can be told from the run alone, so the superseded step keeps its node.
+    // Only the current top-level step can recover its parent from the run.
     assert.equal((yield* pruneSteps).deletedNodeCount, 1);
     assert.deepEqual(yield* read, before);
     assert.equal((yield* pruneSteps).deletedNodeCount, 0);

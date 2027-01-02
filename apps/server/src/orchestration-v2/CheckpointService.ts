@@ -2,6 +2,7 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
+  type CommandId,
   NodeId,
   ProviderThreadId,
   RunId,
@@ -13,6 +14,7 @@ import {
   OrchestrationV2CheckpointScope,
   type OrchestrationV2AppThread,
 } from "@t3tools/contracts/orchestrationV2";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -37,6 +39,7 @@ import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
+import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
@@ -126,6 +129,11 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 /** Per scope, the other scopes' folders inside its own: relative, `/`-separated. */
 type NestedScopePaths = ReadonlyMap<CheckpointScopeId, ReadonlyArray<string>>;
 
+type CheckpointRestoreTarget = {
+  readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
+  readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status">;
+};
+
 /**
  * A scope leaves a folder that has its own scope to that scope, so a clone inside another checkout
  * is not also recorded as that checkout's gitlink. A submodule stays: its gitlink is the commit
@@ -148,7 +156,9 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
   );
   const nested = new Map<CheckpointScopeId, ReadonlyArray<string>>();
   for (const outer of resolved) {
+    const prefix = outer.cwd.endsWith("/") ? outer.cwd : `${outer.cwd}/`;
     const inside = resolved.flatMap((inner) => {
+      if (path.sep === "/" && !inner.cwd.startsWith(prefix)) return [];
       const relative = path.relative(outer.cwd, inner.cwd);
       return relative === "" ||
         relative === ".." ||
@@ -176,6 +186,14 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
   return nested as NestedScopePaths;
 });
 
+interface RepositoryScopesInput {
+  readonly rootScope: OrchestrationV2CheckpointScope;
+  readonly projectId: ProjectId;
+  readonly worktreePath: string | null;
+  /** Only for the baseline captured under the turn's checkout leases. */
+  readonly folders?: ReadonlyArray<WorkspaceFolders.ThreadFolder> | undefined;
+}
+
 export interface CheckpointServiceV2Shape {
   readonly prepareRootRunScope: (input: {
     readonly threadId: ThreadId;
@@ -190,17 +208,13 @@ export interface CheckpointServiceV2Shape {
    * on the thread and the tracked path, so every run names the same scope. Empty when the folders
    * cannot be read: the thread then runs with its root scope alone.
    */
-  readonly repositoryScopes: (input: {
-    readonly rootScope: OrchestrationV2CheckpointScope;
-    readonly projectId: ProjectId;
-    readonly worktreePath: string | null;
-  }) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope>>;
+  readonly repositoryScopes: (
+    input: RepositoryScopesInput,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope>>;
   /** As `repositoryScopes`, but null when the folders cannot be read: a rewind must not guess. */
-  readonly repositoryScopesIfReadable: (input: {
-    readonly rootScope: OrchestrationV2CheckpointScope;
-    readonly projectId: ProjectId;
-    readonly worktreePath: string | null;
-  }) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope> | null>;
+  readonly repositoryScopesIfReadable: (
+    input: RepositoryScopesInput,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope> | null>;
   readonly nestedScopePaths: (
     scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>,
   ) => Effect.Effect<NestedScopePaths>;
@@ -215,6 +229,7 @@ export interface CheckpointServiceV2Shape {
      * the budget has no baseline this turn.
      */
     readonly thread?: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
+    readonly folders?: ReadonlyArray<WorkspaceFolders.ThreadFolder> | undefined;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly materializeBaselineCheckpoint: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
@@ -239,6 +254,10 @@ export interface CheckpointServiceV2Shape {
   }) => Effect.Effect<OrchestrationV2Checkpoint, CheckpointServiceV2Error>;
   /** How many captures have finished in a folder, for a caller that waits on it before `capture`. */
   readonly capturesSoFar: (cwd: string) => Effect.Effect<number>;
+  /** Whether the size limit left this checkpoint, the last captured in its scope, or its start unsaved. */
+  readonly hitSizeLimit: (
+    checkpoint: Pick<OrchestrationV2Checkpoint, "id" | "scopeId">,
+  ) => Effect.Effect<boolean>;
   /**
    * A tracked repository's checkpoint for a run, with the baseline before it unless that is
    * already recorded. None when the run left the repository as it found it, which costs a status
@@ -261,18 +280,31 @@ export interface CheckpointServiceV2Shape {
     }>,
     CheckpointServiceV2Error
   >;
+  /** Whether a folder holds a checkpoint's snapshot; false when that cannot be read. */
+  readonly hasSnapshot: (input: {
+    readonly cwd: string;
+    readonly checkpointRef: CheckpointRef;
+  }) => Effect.Effect<boolean>;
+  /**
+   * Checks that every target checkpoint is ready, its ref exists, and its Git index is unlocked,
+   * before a rewind mutates the provider conversation.
+   */
+  readonly validateRestore: (input: {
+    readonly targets: ReadonlyArray<CheckpointRestoreTarget>;
+  }) => Effect.Effect<void, CheckpointServiceV2Error>;
   /**
    * Restores a thread's folders together. Every snapshot is checked before a folder changes and
    * each folder is snapshotted first, so a restore that fails puts back the ones already
    * restored: a rewind changes all of them or none.
    */
   readonly restore: (input: {
-    readonly targets: ReadonlyArray<{
-      readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
-      readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status">;
-    }>;
+    readonly targets: ReadonlyArray<CheckpointRestoreTarget>;
     /** Every folder of the thread with checkpoints of its own; a restore leaves the others' alone. */
     readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
+    /** Retries of one request share its first snapshot; another request takes its own. */
+    readonly requestId?: CommandId;
+    /** When the request was made. Tells whether an older server already began this rewind. */
+    readonly requestedAt?: DateTime.Utc;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly deleteStaleRefs: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
@@ -295,14 +327,23 @@ export class CheckpointServiceV2 extends Context.Service<
   CheckpointServiceV2Shape
 >()("t3/orchestration-v2/CheckpointService/CheckpointServiceV2") {}
 
-const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: string) {
+const refKey = Effect.fnUntraced(function* (id: string) {
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
-    .digest(Digest.sha256, new TextEncoder().encode(scopeId))
+    .digest(Digest.sha256, new TextEncoder().encode(id))
     .pipe(Effect.orDie);
-  const scopeKey = Hex.encode(digest).slice(0, 32);
+  return Hex.encode(digest).slice(0, 32);
+});
+
+const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: string) {
+  const scopeKey = yield* refKey(scopeId);
   return CheckpointRef.make(`${CHECKPOINT_REFS_PREFIX}/${Base64Url.encode(scopeKey)}/${name}`);
 });
+
+// Marks a turn whose start was over the size limit; its capture can follow a restart.
+// Storage cleanup knows the name: a mark left behind would keep a deleted thread's snapshot.
+const refusedStartRef = (scopeId: CheckpointScopeId, turnOrdinal: number) =>
+  scopeRef(scopeId, `ordinal/${turnOrdinal}-refused-start`);
 
 export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdinal")(
   (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
@@ -398,6 +439,8 @@ export const layer: Layer.Layer<
     const crypto = yield* Digest.Digest;
     const checkpointRefFor = (input: Parameters<typeof checkpointRefForScopeOrdinal>[0]) =>
       checkpointRefForScopeOrdinal(input).pipe(Effect.provideService(Digest.Digest, crypto));
+    const refusedStartRefFor = (scopeId: CheckpointScopeId, turnOrdinal: number) =>
+      refusedStartRef(scopeId, turnOrdinal).pipe(Effect.provideService(Digest.Digest, crypto));
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const workspaceLocks = yield* KeyedLock.make<string>();
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
@@ -426,21 +469,30 @@ export const layer: Layer.Layer<
     const preparations = yield* FiberMap.make<string>();
     const writers = yield* Semaphore.make(2);
     // If even the long add fails, or hashing alone exceeds the deadline, repeating it
-    // just rewrites the same data. Only a real capture earns another attempt.
-    const preparationAttempts = yield* Cache.make<string, void>({
+    // just rewrites the same data. Only a real capture earns another attempt. Per
+    // scope, whether it was over the size limit, which a capture that times out never measures:
+    // that ends the scope's attempts only, as another may save its first checkpoint at any size.
+    const preparationAttempts = yield* Cache.make<string, ReadonlyMap<string, boolean>>({
       capacity: 128,
-      lookup: () => Effect.void,
+      lookup: () => Effect.succeed(new Map()),
     });
+    const refScope = (checkpointRef: CheckpointRef) =>
+      checkpointRef.slice(0, checkpointRef.lastIndexOf("/"));
     const prepareObjects = Effect.fn("CheckpointService.prepareObjects")(function* (
       cwd: string,
+      scope: string,
       prepare: Effect.Effect<void, CheckpointStoreError>,
     ) {
-      if (yield* Cache.has(preparationAttempts, cwd)) return;
+      const attempts = yield* Cache.get(preparationAttempts, cwd);
+      if (attempts.has(scope) || [...attempts.values()].includes(false)) return;
       yield* FiberMap.run(
         preparations,
         cwd,
-        Cache.set(preparationAttempts, cwd, undefined).pipe(
+        Cache.set(preparationAttempts, cwd, new Map(attempts).set(scope, false)).pipe(
           Effect.andThen(prepare),
+          Effect.tapErrorTag("VcsCheckpointSizeLimitError", () =>
+            Cache.set(preparationAttempts, cwd, new Map(attempts).set(scope, true)),
+          ),
           // Also bound waits for process permits and publication after the five-minute add.
           Effect.timeout("6 minutes"),
           Effect.onInterrupt(() => Cache.invalidate(preparationAttempts, cwd)),
@@ -456,7 +508,12 @@ export const layer: Layer.Layer<
 
     // Both callers hold the workspace lock; only a full post-turn staging timeout starts preparation.
     const captureWorkspaceCheckpoint = Effect.fn("CheckpointService.captureWorkspaceCheckpoint")(
-      function* (input: CheckpointStore.CaptureCheckpointInput, baseline = false) {
+      function* (
+        input: CheckpointStore.CaptureCheckpointInput,
+        /** For a turn's start: run when it is over the size limit, within the start's budget. */
+        onStartRefused?: Effect.Effect<void>,
+      ) {
+        const baseline = onStartRefused !== undefined;
         let prepare: Effect.Effect<void, CheckpointStoreError> | undefined;
         const capture = checkpointStore.captureCheckpoint(
           baseline
@@ -471,7 +528,12 @@ export const layer: Layer.Layer<
         const bounded: Effect.Effect<
           CheckpointStore.CheckpointRange | null,
           CheckpointStoreError | Cause.TimeoutError
-        > = baseline ? capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET)) : capture;
+        > = baseline
+          ? capture.pipe(
+              Effect.tapErrorTag("VcsCheckpointSizeLimitError", () => onStartRefused),
+              Effect.timeout(BASELINE_CAPTURE_BUDGET),
+            )
+          : capture;
         return yield* bounded.pipe(
           Effect.tap(() =>
             Effect.gen(function* () {
@@ -486,7 +548,8 @@ export const layer: Layer.Layer<
                   const previous = yield* Cache.get(captureTimeouts, input.cwd);
                   yield* Cache.set(captureTimeouts, input.cwd, previous + 1);
                   yield* noteCapture(input.cwd, !baseline);
-                  if (prepare) yield* prepareObjects(input.cwd, prepare);
+                  if (prepare)
+                    yield* prepareObjects(input.cwd, refScope(input.checkpointRef), prepare);
                 })
               : Effect.andThen(
                   Cache.invalidate(captureTimeouts, input.cwd),
@@ -511,6 +574,29 @@ export const layer: Layer.Layer<
         ),
       );
 
+    // Scopes whose last capture was over the size limit. Their turns start without a snapshot: the
+    // folder would be staged in full only to be refused again, with the provider waiting on it.
+    const oversizedScopes = new Set<CheckpointScopeId>();
+    // Each scope's last captured checkpoint, where the size limit left it or its start unsaved.
+    const sizeLimitHits = new Map<CheckpointScopeId, CheckpointId>();
+    const markRefusedStart = Effect.fn("CheckpointService.markRefusedStart")(
+      function* (input: {
+        readonly scope: OrchestrationV2CheckpointScope;
+        readonly ordinalWithinScope: number;
+      }) {
+        yield* checkpointStore.markCheckpointScope({
+          cwd: input.scope.cwd,
+          checkpointRef: yield* checkpointRefFor({
+            scopeId: input.scope.id,
+            ordinalWithinScope: input.ordinalWithinScope,
+          }),
+          markRef: yield* refusedStartRefFor(input.scope.id, input.ordinalWithinScope + 1),
+        });
+      },
+      Effect.timeout(BASELINE_CAPTURE_BUDGET),
+      Effect.ignore({ log: true }),
+    );
+
     // What this process knows of each repository scope's folder as of a run ordinal. With
     // `cleanHead` the folder matched that commit exactly, and no snapshot ref need exist until a
     // turn changes it; null means the ordinal's ref holds its state. Unknown after a restart.
@@ -531,13 +617,21 @@ export const layer: Layer.Layer<
       repositoryStates.set(scopeId, { ...state, seenAt });
     });
 
+    const hasRepeatedTimeouts = (cwd: string) =>
+      Cache.getOption(captureTimeouts, cwd).pipe(
+        Effect.map((timeouts) => Option.isSome(timeouts) && timeouts.value >= 2),
+      );
+
     const skipBaselineAfterRepeatedTimeouts = Effect.fnUntraced(function* (input: {
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
     }) {
+      if (oversizedScopes.has(input.scope.id)) {
+        yield* markRefusedStart(input);
+        return true;
+      }
       if (yield* FiberMap.has(preparations, input.scope.cwd)) return true;
-      const timeouts = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
-      if (Option.isNone(timeouts) || timeouts.value < 2) return false;
+      if (!(yield* hasRepeatedTimeouts(input.scope.cwd))) return false;
       yield* Effect.logWarning(
         "orchestration V2 checkpoint baseline skipped after repeated capture timeouts",
         { scopeId: input.scope.id, ordinalWithinScope: input.ordinalWithinScope },
@@ -594,7 +688,7 @@ export const layer: Layer.Layer<
               checkpointRef,
               ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
             },
-            true,
+            markRefusedStart(input),
           ).pipe(
             Effect.catchTags({
               VcsUnsupportedOperationError: () => Effect.void,
@@ -626,6 +720,38 @@ export const layer: Layer.Layer<
       return yield* captureScopeBaselineLocked(input);
     });
 
+    // Most turns inherit the snapshot the turn before them left. Finding it needs neither the
+    // repositories inside the folder nor a probe that the folder is one itself. Any doubt answers
+    // no, and `captureScopeBaseline` then looks again and reports what is wrong.
+    const hasInheritedBaseline = Effect.fnUntraced(function* (input: {
+      readonly scope: OrchestrationV2CheckpointScope;
+      readonly ordinalWithinScope: number;
+      readonly sourceOrdinalWithinScope?: number | undefined;
+    }) {
+      // A thread's first turn has none.
+      if (input.ordinalWithinScope === 0) return false;
+      // `captureScopeBaseline` may skip these without the lock. It decides after the scan, as
+      // another thread's capture can end the backoff meanwhile.
+      if (
+        input.sourceOrdinalWithinScope === undefined &&
+        (oversizedScopes.has(input.scope.id) ||
+          (yield* FiberMap.has(preparations, input.scope.cwd)) ||
+          (yield* hasRepeatedTimeouts(input.scope.cwd)))
+      ) {
+        return false;
+      }
+      const checkpointRef = yield* checkpointRefFor({
+        scopeId: input.scope.id,
+        ordinalWithinScope: input.ordinalWithinScope,
+      });
+      // Under the lock, to wait for a snapshot of the folder already in progress. Another thread can
+      // still start one while the folders are scanned.
+      return yield* withWorkspaceLock(
+        input.scope.cwd,
+        checkpointStore.hasCheckpointRef({ cwd: input.scope.cwd, checkpointRef }),
+      ).pipe(Effect.orElseSucceed(() => false));
+    });
+
     // A clean repository is only noted, which costs one status. One with uncommitted work is
     // snapshotted now, before the turn can change it.
     const noteRepositoryBaseline = (input: {
@@ -645,13 +771,23 @@ export const layer: Layer.Layer<
               scopeId: id,
               ordinalWithinScope: input.ordinalWithinScope,
             });
+            if (oversizedScopes.has(id)) return yield* markRefusedStart(input);
             if (yield* FiberMap.has(preparations, cwd)) return;
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
-              yield* checkpointStore.captureCheckpoint({
-                cwd,
-                checkpointRef,
-                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-              });
+              yield* checkpointStore
+                .captureCheckpoint({
+                  cwd,
+                  checkpointRef,
+                  ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+                })
+                .pipe(
+                  Effect.tapErrorTag("VcsCheckpointSizeLimitError", () =>
+                    Effect.andThen(
+                      Effect.sync(() => oversizedScopes.add(id)),
+                      markRefusedStart(input),
+                    ),
+                  ),
+                );
               yield* Cache.invalidate(preparationAttempts, cwd);
             }
           }
@@ -724,10 +860,13 @@ export const layer: Layer.Layer<
     ) =>
       withCaptureLock(input.scope.cwd, input.capturesBeforeLock, (capturesBeforeLock) =>
         Effect.gen(function* () {
+          // Only this capture's own outcome says whether the folder is over the limit now.
+          oversizedScopes.delete(input.scope.id);
           const checkpointId = yield* checkpointIdForScopeOrdinal(idAllocator, {
             scopeId: input.scope.id,
             ordinalWithinScope: input.ordinalWithinScope,
           });
+          sizeLimitHits.delete(input.scope.id);
           const parentCheckpointId =
             input.ordinalWithinScope > 0
               ? yield* checkpointIdForScopeOrdinal(idAllocator, {
@@ -800,6 +939,19 @@ export const layer: Layer.Layer<
                 { scopeId: input.scope.id, checkpointRef },
               ).pipe(Effect.as({ status: "error" as const }))
             : yield* snapshot.pipe(
+                Effect.tapError((error) =>
+                  Effect.gen(function* () {
+                    const attempts = yield* Cache.get(preparationAttempts, input.scope.cwd);
+                    if (
+                      error._tag === "VcsCheckpointSizeLimitError" ||
+                      (error._tag === "VcsProcessTimeoutError" &&
+                        attempts.get(refScope(checkpointRef)) === true)
+                    ) {
+                      oversizedScopes.add(input.scope.id);
+                      sizeLimitHits.set(input.scope.id, checkpointId);
+                    }
+                  }),
+                ),
                 Effect.catchTags({
                   VcsUnsupportedOperationError: () =>
                     Effect.succeed({ status: "missing" as const }),
@@ -813,7 +965,27 @@ export const layer: Layer.Layer<
                 ),
               );
 
+          const noteRefusedStart = refusedStartRefFor(
+            input.scope.id,
+            input.ordinalWithinScope,
+          ).pipe(
+            Effect.flatMap((checkpointRef) =>
+              checkpointStore.hasCheckpointRef({ cwd: input.scope.cwd, checkpointRef }),
+            ),
+            Effect.map((refused) => {
+              if (refused) sizeLimitHits.set(input.scope.id, checkpointId);
+            }),
+            Effect.ignore,
+          );
+
           if (captured.status !== "ready") {
+            const startSaved = yield* checkpointStore
+              .hasCheckpointRef({
+                cwd: input.scope.cwd,
+                checkpointRef: previousCheckpointRef,
+              })
+              .pipe(Effect.orElseSucceed(() => true));
+            if (!startSaved) yield* noteRefusedStart;
             return {
               checkpoint: makeCheckpoint({
                 id: checkpointId,
@@ -850,6 +1022,7 @@ export const layer: Layer.Layer<
                       }).pipe(Effect.as(false)),
                     ),
                   );
+          if (!previousExists) yield* noteRefusedStart;
           const refs = {
             cwd: input.scope.cwd,
             fromCheckpointRef: previousCheckpointRef,
@@ -860,27 +1033,30 @@ export const layer: Layer.Layer<
           const files =
             !previousExists || range?.unchanged === true
               ? []
-              : yield* Effect.all([
-                  checkpointStore.diffCheckpoints({
-                    ...refs,
-                    fallbackFromToHead: false,
-                    ignoreWhitespace: false,
-                    format: "numstat",
-                    // An earlier checkpoint can predate a nested folder getting its own scope.
-                    ...(input.excludePaths === undefined
-                      ? {}
-                      : { excludePaths: input.excludePaths }),
-                  }),
-                  checkpointStore.listAuthoredPaths(refs).pipe(
-                    Effect.catch((cause) =>
-                      Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
-                        scopeId: input.scope.id,
-                        checkpointRef,
-                        cause: String(cause),
-                      }).pipe(Effect.as(null)),
+              : yield* Effect.all(
+                  [
+                    checkpointStore.diffCheckpoints({
+                      ...refs,
+                      fallbackFromToHead: false,
+                      ignoreWhitespace: false,
+                      format: "numstat",
+                      // An earlier checkpoint can predate a nested folder getting its own scope.
+                      ...(input.excludePaths === undefined
+                        ? {}
+                        : { excludePaths: input.excludePaths }),
+                    }),
+                    checkpointStore.listAuthoredPaths(refs).pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
+                          scopeId: input.scope.id,
+                          checkpointRef,
+                          cause: String(cause),
+                        }).pipe(Effect.as(null)),
+                      ),
                     ),
-                  ),
-                ]).pipe(
+                  ],
+                  { concurrency: 2 },
+                ).pipe(
                   Effect.map(([diff, authoredPaths]) =>
                     parseTurnDiffFilesFromNumstat(diff)
                       .filter((file) => !isGitImport(file, authoredPaths))
@@ -936,47 +1112,81 @@ export const layer: Layer.Layer<
         Effect.provideService(Path.Path, path),
       );
 
+    const restoreTargetFailed = (target: CheckpointRestoreTarget, cause: unknown) =>
+      isCheckpointRestoreError(cause)
+        ? Effect.succeed(cause)
+        : Effect.map(
+            checkpointIdForScopeOrdinal(idAllocator, {
+              scopeId: target.scope.id,
+              ordinalWithinScope: target.checkpoint.ordinalWithinScope,
+            }),
+            (checkpointId) =>
+              new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
+          );
+
+    const requireSnapshots = Effect.fnUntraced(function* (
+      targets: ReadonlyArray<CheckpointRestoreTarget>,
+    ) {
+      for (const target of targets) {
+        if (target.checkpoint.status !== "ready") {
+          return yield* Effect.flip(
+            restoreTargetFailed(target, `Checkpoint status is ${target.checkpoint.status}.`),
+          );
+        }
+      }
+      yield* Effect.forEach(
+        targets,
+        (target) =>
+          checkpointStore
+            .hasCheckpointRef({ cwd: target.scope.cwd, checkpointRef: target.checkpoint.ref })
+            .pipe(
+              Effect.flatMap((exists) =>
+                exists ? Effect.void : Effect.fail("Checkpoint ref is unavailable."),
+              ),
+              Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause))),
+            ),
+        { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
+      );
+    });
+
+    const hasSnapshot: CheckpointServiceV2Shape["hasSnapshot"] = (input) =>
+      checkpointStore.hasCheckpointRef(input).pipe(Effect.orElseSucceed(() => false));
+
+    const validateRestore: CheckpointServiceV2Shape["validateRestore"] = Effect.fn(
+      "CheckpointService.validateRestore",
+    )(function* (input) {
+      yield* requireSnapshots(input.targets);
+      yield* Effect.forEach(
+        input.targets,
+        (target) =>
+          // Under the workspace lock, so T3's own Git work in the folder is not taken for another's.
+          withWorkspaceLock(target.scope.cwd, checkpointStore.isIndexLocked(target.scope.cwd)).pipe(
+            Effect.flatMap((locked) =>
+              locked
+                ? Effect.flip(
+                    restoreTargetFailed(
+                      target,
+                      new VcsProcessExitError({
+                        operation: "CheckpointService.validateRestore",
+                        command: "git",
+                        cwd: target.scope.cwd,
+                        exitCode: 128,
+                        detail: GIT_INDEX_LOCKED_DETAIL,
+                      }),
+                    ),
+                  )
+                : Effect.void,
+            ),
+          ),
+        { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
+      );
+    });
+
     const restore: CheckpointServiceV2Shape["restore"] = Effect.fn("CheckpointService.restore")(
       function* (input) {
-        type Target = (typeof input.targets)[number];
-        const failed = (target: Target, cause: unknown) =>
-          isCheckpointRestoreError(cause)
-            ? Effect.succeed(cause)
-            : Effect.map(
-                checkpointIdForScopeOrdinal(idAllocator, {
-                  scopeId: target.scope.id,
-                  ordinalWithinScope: target.checkpoint.ordinalWithinScope,
-                }),
-                (checkpointId) =>
-                  new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
-              );
-        for (const target of input.targets) {
-          if (target.checkpoint.status !== "ready") {
-            return yield* Effect.flip(
-              failed(target, `Checkpoint status is ${target.checkpoint.status}.`),
-            );
-          }
-        }
         const { nested } = yield* Effect.all(
           {
-            validated: Effect.forEach(
-              input.targets,
-              (target) =>
-                checkpointStore
-                  .hasCheckpointRef({
-                    cwd: target.scope.cwd,
-                    checkpointRef: target.checkpoint.ref,
-                  })
-                  .pipe(
-                    Effect.catch((cause) => Effect.flip(failed(target, cause))),
-                    Effect.flatMap((exists) =>
-                      exists
-                        ? Effect.void
-                        : Effect.flip(failed(target, "Checkpoint ref is unavailable.")),
-                    ),
-                  ),
-              { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
-            ),
+            validated: requireSnapshots(input.targets),
             nested: resolveNestedScopePaths(input.scopes),
           },
           { concurrency: "unbounded" },
@@ -1007,8 +1217,20 @@ export const layer: Layer.Layer<
           readonly cwd: string;
           readonly checkpointRef: CheckpointRef;
         }> = [];
+        // Left by earlier rewinds that failed; kept until one succeeds.
+        const olderRefs: typeof preRewindRefs = [];
         // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
         const unrecovered = new Set<string>();
+        const requestedAtSeconds =
+          input.requestedAt === undefined
+            ? Infinity
+            : Math.floor(DateTime.toEpochMillis(input.requestedAt) / 1000);
+        const preRewindName =
+          input.requestId === undefined
+            ? "pre-rewind"
+            : `pre-rewind-${yield* refKey(input.requestId).pipe(
+                Effect.provideService(Digest.Digest, crypto),
+              )}`;
         yield* Effect.forEach(
           input.targets,
           (target, index) =>
@@ -1031,14 +1253,32 @@ export const layer: Layer.Layer<
                   cwd: target.scope.cwd,
                   ...(excludePaths === undefined ? {} : { excludePaths }),
                 };
-                const preRewindRef = yield* scopeRef(target.scope.id, "pre-rewind").pipe(
+                const requestRef = yield* scopeRef(target.scope.id, preRewindName).pipe(
                   Effect.provideService(Digest.Digest, crypto),
                 );
-                // One an earlier failed rewind left is still the only copy of how the folder was.
-                const kept = yield* checkpointStore.hasCheckpointRef({
-                  cwd: target.scope.cwd,
-                  checkpointRef: preRewindRef,
+                const sharedRef = CheckpointRef.make(
+                  `${requestRef.slice(0, requestRef.lastIndexOf("/"))}/pre-rewind`,
+                );
+                const leftovers = yield* checkpointStore.listCheckpointRefs({
+                  cwd: folder.cwd,
+                  prefix: sharedRef,
                 });
+                // Older servers gave every request the same ref. One taken since this request was
+                // made is its own, from before the server was updated and replayed it.
+                const preRewindRef = leftovers.some(
+                  (left) =>
+                    left.checkpointRef === sharedRef &&
+                    left.committedAtSeconds >= requestedAtSeconds,
+                )
+                  ? sharedRef
+                  : requestRef;
+                // One this rewind's failed attempt left is still the only copy of how the folder was.
+                const kept = leftovers.some((left) => left.checkpointRef === preRewindRef);
+                for (const { checkpointRef } of leftovers) {
+                  if (checkpointRef !== preRewindRef) {
+                    olderRefs.push({ cwd: folder.cwd, checkpointRef });
+                  }
+                }
                 // Next to a kept snapshot, the index may be what the earlier attempt left behind.
                 let putIndexBack: Effect.Effect<void> = Effect.void;
                 let prepared: CheckpointStore.RestoreCheckpointInput["prepared"];
@@ -1051,6 +1291,7 @@ export const layer: Layer.Layer<
                         .captureCheckpoint({
                           ...folder,
                           checkpointRef: preRewindRef,
+                          anySize: true,
                         })
                         .pipe(Effect.andThen(Cache.invalidate(preparationAttempts, folder.cwd))),
                       prepared: checkpointStore.prepareRestore({
@@ -1066,6 +1307,7 @@ export const layer: Layer.Layer<
                 snapshots.push({ ...folder, checkpointRef: preRewindRef, putIndexBack });
                 // What this process knew of the folder no longer holds.
                 repositoryStates.delete(target.scope.id);
+                oversizedScopes.delete(target.scope.id);
                 const restored = yield* checkpointStore.restoreCheckpoint({
                   ...folder,
                   checkpointRef: target.checkpoint.ref,
@@ -1075,9 +1317,10 @@ export const layer: Layer.Layer<
                 });
                 if (!restored) return yield* Effect.fail("Checkpoint ref is unavailable.");
               }),
-            ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause)))),
+            ).pipe(Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause)))),
           { concurrency: restoreConcurrency, discard: true },
         ).pipe(
+          Effect.tap(() => Effect.sync(() => preRewindRefs.push(...olderRefs))),
           Effect.onError(() =>
             Effect.forEach(
               snapshots.toReversed(),
@@ -1127,13 +1370,10 @@ export const layer: Layer.Layer<
     const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =
       Effect.fn("CheckpointService.repositoryScopes")(
         function* (input) {
-          const workspace = yield* workspaceFolders.forThread(input);
-          const submodules = yield* workspaceFolders.submodules({
-            ...input,
-            folders: workspace.folders,
-          });
+          const folders = input.folders ?? (yield* workspaceFolders.forThread(input)).folders;
+          const submodules = yield* workspaceFolders.submodules({ ...input, folders });
           return yield* Effect.forEach(
-            [...workspace.folders.filter((folder) => folder.isGitRepository), ...submodules],
+            [...folders.filter((folder) => folder.isGitRepository), ...submodules],
             (folder) =>
               idAllocator.allocate
                 .checkpointScope({
@@ -1215,6 +1455,7 @@ export const layer: Layer.Layer<
     )(function* (input) {
       const { cwd, id } = input.scope;
       const baselineOrdinal = input.ordinalWithinScope - 1;
+      const wasOversized = oversizedScopes.has(id);
       const capturesBeforeLock = capturesSoFar(cwd);
       const start = yield* withWorkspaceLock(
         cwd,
@@ -1225,7 +1466,7 @@ export const layer: Layer.Layer<
           const stored = repositoryStates.get(id);
           const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;
-          const unchanged = { changed: false as const, cleanHead };
+          const unchanged = { changed: false as const, cleanHead, unknownStart: false };
           if (cleanHead !== null && cleanAtStart === cleanHead) return unchanged;
           const baselineRef = yield* checkpointRefFor({
             scopeId: id,
@@ -1253,6 +1494,11 @@ export const layer: Layer.Layer<
           const baselineExists = yield* checkpointStore
             .hasCheckpointRef({ cwd, checkpointRef: baselineRef })
             .pipe(Effect.orElseSucceed(() => false));
+          // The turn before this one was recorded without its snapshot, or this one started without
+          // one. Such a turn is always recorded: a rewind reads no record as no change, and would
+          // restore a later turn's files. The record outlives a restart and a retry; the set doesn't.
+          let unknownStart =
+            wasOversized || (input.baselineRecorded && !baselineExists && cleanAtStart === null);
           if (!baselineExists) {
             // The turn started on a clean folder; its snapshot was left until one was needed.
             if (known !== undefined && cleanAtStart !== null) {
@@ -1264,12 +1510,19 @@ export const layer: Layer.Layer<
                   seenAt: known.seenAt,
                 })
                 .pipe(Effect.ignore);
-            } else if (cleanHead !== null) {
-              // How the turn started is unknown and nothing is uncommitted: nothing to show.
-              return unchanged;
+            } else if (cleanHead !== null && !unknownStart) {
+              // How the turn started is unknown and nothing is uncommitted: nothing to show,
+              // unless its start was refused before a restart or an earlier try at this capture.
+              unknownStart = yield* checkpointStore
+                .hasCheckpointRef({
+                  cwd,
+                  checkpointRef: yield* refusedStartRefFor(id, input.ordinalWithinScope),
+                })
+                .pipe(Effect.orElseSucceed(() => true));
+              if (!unknownStart) return unchanged;
             }
           }
-          return { changed: true as const, cleanHead };
+          return { changed: true as const, cleanHead, unknownStart };
         }),
       );
       const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead };
@@ -1302,7 +1555,8 @@ export const layer: Layer.Layer<
       }
       yield* noteRepositoryState(id, settled);
       // A pull or a commit of what was already there moves the snapshot and lists no file.
-      return !summaryFailed &&
+      return !start.unknownStart &&
+        !summaryFailed &&
         checkpoint.files.length === 0 &&
         (baseline === null || baseline.status === "ready")
         ? Option.none()
@@ -1323,11 +1577,15 @@ export const layer: Layer.Layer<
               scope.cwd,
               Effect.gen(function* () {
                 repositoryStates.delete(scope.id);
+                oversizedScopes.delete(scope.id);
                 yield* checkpointStore.deleteCheckpointRefs({
                   cwd: scope.cwd,
-                  checkpointRefs: yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
-                    checkpointRefFor({ scopeId: scope.id, ordinalWithinScope }),
-                  ),
+                  checkpointRefs: (yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
+                    Effect.all([
+                      checkpointRefFor({ scopeId: scope.id, ordinalWithinScope }),
+                      refusedStartRefFor(scope.id, ordinalWithinScope),
+                    ]),
+                  )).flat(),
                 });
               }),
             ).pipe(
@@ -1345,11 +1603,17 @@ export const layer: Layer.Layer<
     const captureBaseline: CheckpointServiceV2Shape["captureBaseline"] = Effect.fn(
       "CheckpointService.captureBaseline",
     )(function* (input) {
-      const repositories =
-        input.thread === undefined
-          ? []
-          : yield* repositoryScopes({ rootScope: input.scope, ...input.thread });
+      const [inherited, repositories] = yield* Effect.all(
+        [
+          hasInheritedBaseline(input),
+          input.thread === undefined
+            ? Effect.succeed([])
+            : repositoryScopes({ rootScope: input.scope, ...input.thread, folders: input.folders }),
+        ],
+        { concurrency: 2 },
+      );
       if (repositories.length === 0) {
+        if (inherited) return;
         return yield* captureScopeBaseline({ ...input, excludePaths: undefined });
       }
       const nested = yield* resolveNestedScopePaths([input.scope, ...repositories]);
@@ -1357,7 +1621,11 @@ export const layer: Layer.Layer<
       // is still the caller's to report once they have had their turn.
       const [root] = yield* Effect.all(
         [
-          Effect.exit(captureScopeBaseline({ ...input, excludePaths: nested.get(input.scope.id) })),
+          inherited
+            ? Effect.succeed(Exit.void)
+            : Effect.exit(
+                captureScopeBaseline({ ...input, excludePaths: nested.get(input.scope.id) }),
+              ),
           captureRepositoryBaselines({
             scopes: repositories,
             ordinalWithinScope: input.ordinalWithinScope,
@@ -1372,9 +1640,14 @@ export const layer: Layer.Layer<
     const deleteStaleRefs: CheckpointServiceV2Shape["deleteStaleRefs"] = (input) =>
       withWorkspaceLock(
         input.scope.cwd,
-        checkpointStore.deleteCheckpointRefs({
-          cwd: input.scope.cwd,
-          checkpointRefs: input.checkpoints.map((checkpoint) => checkpoint.ref),
+        Effect.gen(function* () {
+          const marks = yield* Effect.forEach(input.checkpoints, (checkpoint) =>
+            refusedStartRefFor(checkpoint.scopeId, checkpoint.ordinalWithinScope),
+          );
+          yield* checkpointStore.deleteCheckpointRefs({
+            cwd: input.scope.cwd,
+            checkpointRefs: [...input.checkpoints.map((checkpoint) => checkpoint.ref), ...marks],
+          });
         }),
       ).pipe(
         Effect.mapError(
@@ -1406,7 +1679,10 @@ export const layer: Layer.Layer<
       materializeBaselineCheckpoint,
       capture,
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
+      hitSizeLimit: ({ id, scopeId }) => Effect.sync(() => sizeLimitHits.get(scopeId) === id),
       captureRepository,
+      hasSnapshot,
+      validateRestore,
       restore,
       deleteStaleRefs,
       discardRepositorySnapshots,

@@ -55,7 +55,17 @@ const KeybindingsInvalidEntryIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.invalid-entry"),
   message: TrimmedNonEmptyString,
   index: Schema.Number,
+  /** The fields as written in the file. One that is missing or not a string is left out. */
+  entry: Schema.optionalKey(
+    Schema.Struct({
+      key: Schema.optionalKey(Schema.String),
+      command: Schema.optionalKey(Schema.String),
+      when: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  invalidField: Schema.optionalKey(Schema.Literals(["key", "command", "when"])),
 });
+export type KeybindingsInvalidEntryIssue = typeof KeybindingsInvalidEntryIssue.Type;
 
 export const ServerConfigIssue = Schema.Union([
   KeybindingsMalformedConfigIssue,
@@ -253,6 +263,8 @@ export const ServerProviderVersionAdvisory = Schema.Struct({
   updateCommand: Schema.NullOr(TrimmedNonEmptyString),
   canUpdate: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   canInstallVersion: Schema.optionalKey(Schema.Boolean),
+  /** The last lookup failed, so `latestVersion` is missing or left from an earlier one. */
+  checkFailed: Schema.optionalKey(Schema.Boolean),
   checkedAt: Schema.NullOr(IsoDateTime),
   message: Schema.NullOr(TrimmedNonEmptyString),
 });
@@ -1205,6 +1217,12 @@ export const ServerFeatureFlags = Schema.Struct({
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
+export const ServerUpdateRefusal = Schema.Struct({
+  targetVersion: TrimmedNonEmptyString,
+  reason: TrimmedNonEmptyString,
+});
+export type ServerUpdateRefusal = typeof ServerUpdateRefusal.Type;
+
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -1225,6 +1243,8 @@ export const ServerConfig = Schema.Struct({
   settings: ServerSettingsFullWire,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
+  /** Releases this server refuses to install until it restarts, oldest first. */
+  refusedUpdates: Schema.optionalKey(Schema.Array(ServerUpdateRefusal)),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /**
    * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and
@@ -1258,7 +1278,10 @@ export const ServerConfig = Schema.Struct({
   /** `secrets.storePasted` may read the key through a secret provider reference. */
   pastedSecretReferences: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** T3's own projects folder. Older clients take any project directly inside it as a new one. */
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Where New project creates folders. Older servers omit it and use `newProjectsRoot`. */
+  newProjectDestination: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * The latest stall long enough to notice, sent only for a few minutes after
    * it. A client that reconnects reads it to say why the host stopped
@@ -1346,8 +1369,11 @@ export const ServerUpsertKeybindingInput = Schema.Struct({
 });
 export type ServerUpsertKeybindingInput = typeof ServerUpsertKeybindingInput.Type;
 
+/** Unvalidated, so a rule the server reported as invalid can be removed too. */
 export const ServerRemoveKeybindingInput = Schema.Struct({
-  ...ServerUpsertKeybindingReplaceTarget.fields,
+  key: Schema.String,
+  command: Schema.String,
+  when: Schema.optional(Schema.String),
   overridesOnly: Schema.optionalKey(Schema.Boolean),
   keybindingsDefaultsDigest: Schema.optionalKey(TrimmedNonEmptyString),
 });
@@ -1404,10 +1430,19 @@ export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
 
+const SnapshotDigest = {
+  /**
+   * The server's `serverConfigSnapshotDigest` of `config`. A client of another version decodes
+   * other defaults and drops unknown fields, so only this value matches as its `knownConfigDigest`.
+   */
+  configDigest: Schema.optionalKey(TrimmedNonEmptyString),
+};
+
 export const ServerConfigStreamSnapshotEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("snapshot"),
   config: ServerConfig,
+  ...SnapshotDigest,
 });
 export type ServerConfigStreamSnapshotEvent = typeof ServerConfigStreamSnapshotEvent.Type;
 
@@ -1415,6 +1450,7 @@ export const ServerConfigStreamCompactSnapshotEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("compactSnapshot"),
   config: CompactServerConfig,
+  ...SnapshotDigest,
 });
 export type ServerConfigStreamCompactSnapshotEvent =
   typeof ServerConfigStreamCompactSnapshotEvent.Type;
@@ -1454,9 +1490,10 @@ const encodeServerSettingsJson = Schema.encodeSync(Schema.toCodecJson(ServerSett
 /**
  * Deterministic digest of a `ServerConfig` snapshot, excluding per-connect transient fields,
  * stream-only fields, provider `checkedAt` stamps, and client-loaded machine catalogs when
- * `catalogDigest` stands for them.
+ * `catalogDigest` stands for them. `sentSettings` is the settings JSON as a server of another
+ * version sent it, which gives that server's digest.
  */
-export function serverConfigSnapshotDigest(config: ServerConfig): string {
+export function serverConfigSnapshotDigest(config: ServerConfig, sentSettings?: unknown): string {
   const {
     serverTime: _serverTime,
     lastEventLoopStall: _lastEventLoopStall,
@@ -1469,7 +1506,7 @@ export function serverConfigSnapshotDigest(config: ServerConfig): string {
   } = config;
   return canonicalJsonDigest({
     ...rest,
-    settings: encodeServerSettingsJson(settings),
+    settings: sentSettings ?? encodeServerSettingsJson(settings),
     providers: providers.map(normalizeProviderForSnapshotDigest),
   });
 }
@@ -1614,6 +1651,7 @@ export const ServerConfigDiscoveryUpdatedPayload = Schema.Struct({
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  refusedUpdates: Schema.optionalKey(Schema.Array(ServerUpdateRefusal)),
 });
 export type ServerConfigDiscoveryUpdatedPayload = typeof ServerConfigDiscoveryUpdatedPayload.Type;
 
