@@ -5,6 +5,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 import type { UsageTokenTotals } from "@t3tools/contracts/usage";
+import type { AcpPromptOutcomeFailure } from "@t3tools/provider-acp/server/adapter";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -70,6 +71,8 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
 );
 // Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
+const THIRD_PARTY_QUOTA =
+  /^(?:\u26A0\uFE0F? )?(?:Third-party quota reached|5-hour third-party usage limit reached)\./u;
 const UNAUTHENTICATED_ERROR = /(?:\bHTTP\s+401\b|"code"\s*:\s*401\b|\bUNAUTHENTICATED\b)/;
 // Claude rejects a saved thinking block without a valid signature. It sits in the native
 // history, so every later prompt to that session fails the same way.
@@ -388,13 +391,7 @@ function turnFailure(
   step: LastStep | undefined,
   now: DateTime.Utc | undefined,
   sessionStuck = false,
-):
-  | {
-      readonly failure: OrchestrationV2ProviderFailure;
-      readonly threadDisposition: "reusable" | "broken";
-      readonly resumeWith?: string;
-    }
-  | undefined {
+): AcpPromptOutcomeFailure | undefined {
   const errorText =
     step?.type === ERROR_STEP_TYPE
       ? new TextDecoder().decode(step.payload ?? new Uint8Array())
@@ -405,16 +402,21 @@ function turnFailure(
   const apiError = API_ERROR.exec(text) ?? statusError(text);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
-  if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
-    return reusable(
-      makeProviderFailure({
-        class: "usage_limit",
-        message: "You have reached your Antigravity quota for this period.",
-        code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
-        retryable: true,
-        resetAt: resetAtFrom(text, now) ?? null,
-      }),
-    );
+  const thirdParty = apiError?.[1] === "429" && THIRD_PARTY_QUOTA.test(apiError[2] ?? "");
+  if (thirdParty || stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
+    const failure = makeProviderFailure({
+      class: "usage_limit",
+      message: thirdParty
+        ? "You have reached your Antigravity quota for third-party models. Try a Gemini model."
+        : "You have reached your Antigravity quota for this period.",
+      code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
+      retryable: true,
+      resetAt: resetAtFrom(text, now) ?? null,
+    });
+    return {
+      ...reusable(failure),
+      ...(thirdParty && failure.resetAt && { modelCooldown: { resetAt: failure.resetAt } }),
+    };
   }
   if (INVALID_THINKING_SIGNATURE.test(text)) {
     return {
