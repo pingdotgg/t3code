@@ -16,6 +16,7 @@
     "backgroundCompactionEnabled": { "value": false, "locked": true },
     "branchNameInstructions": { "value": "", "locked": true },
     "branchNamePrefix": { "value": "corp", "locked": false },
+    "captainsEnabled": { "value": false, "locked": true },
     "branchNamingMode": { "value": "static", "locked": true },
     "cloudSpeechCredentials": {
       "value": { "openai": "", "xai": "", "openrouter": "", "elevenlabs": "" },
@@ -60,6 +61,7 @@
     "guestSharingEnabled": { "value": false, "locked": true },
     "hiddenThreadTags": { "value": [], "locked": true },
     "hideTaggedThreads": { "value": false, "locked": true },
+    "holdPhoneAlertsAtComputer": { "value": false, "locked": true },
     "idleCompaction": { "value": "off", "locked": true },
     "keepAwakeWhileAgentsWork": { "value": true, "locked": true },
     "mcpServers": { "value": {}, "locked": true },

@@ -10,7 +10,9 @@ export type ModelEsque = {
   isDefault?: boolean | undefined;
   badge?: "new" | undefined;
   isLegacy?: boolean | undefined;
+  notice?: string | undefined;
   isUnavailable?: boolean | undefined;
+  isHidden?: boolean | undefined;
 };
 
 function escapeRegExp(value: string): string {

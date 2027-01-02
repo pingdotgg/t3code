@@ -9,14 +9,20 @@ import {
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
-import type {
-  OrchestrationV2RemoteTaskChild,
-  OrchestrationV2Subagent,
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import {
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  type OrchestrationV2RemoteTaskChild,
+  type OrchestrationV2Subagent,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  MAX_DELEGATION_CLAIMS_RELEASED,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
+  OrchestratorMcpDelegationClaimsInput,
+  OrchestratorMcpDelegationClaimsResult,
   OrchestratorMcpFailure,
+  type OrchestratorMcpDelegationClaim,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpThreadRun,
@@ -25,6 +31,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts/orchestratorMcp";
 import { type ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -37,19 +44,28 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 
-import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import * as ToolFailures from "../mcp/ToolFailures.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { assertSameLink } from "../mcp/linkOrigin.ts";
+import { assertTargetWithinLimits, MAX_WAIT_TIMEOUT_MS, unavailable } from "../mcp/threadAccess.ts";
+import { type ProjectListRow, ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
   providerOptionDescriptors,
   resolveInteractionMode,
   resolveRuntimeMode,
   taskPrompt,
+  taskReplayConflict,
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
+import { DispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
+import { refusedMessageNotice } from "../orchestration-v2/NotificationMailbox.ts";
+import { hasReleasableDelegationClaim } from "../orchestration-v2/remoteDelegatedTask.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -57,6 +73,8 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
+import { holdsClaim } from "../orchestration-v2/captain.ts";
+import * as CaptainClaims from "./CaptainClaims.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import {
   REMOTE_QUESTION_MESSAGE_PREFIX,
@@ -64,10 +82,13 @@ import {
   remoteQuestionPrefix,
 } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
 const PENDING_WAIT_MS = 15 * 1_000;
+/** How long a plain send is followed for a refused start, such as behind a long queue. */
+const REFUSAL_WATCH_LIMIT = Duration.hours(24);
 /** A linked environment that stops answering is retried, backing off to this. */
 const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 /** A follower that hits this many defects in a row fails its task instead of retrying. */
@@ -85,12 +106,35 @@ export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>
   },
 );
 
+/** A task is recorded just after its launch, so a claim this new may still get its record. */
+const CLAIM_MIN_AGE_MS = 60 * 60 * 1_000;
+/** How the recovery of false claims retries what it could not finish; tests step it by hand. */
+export const ClaimRecoveryRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
+  "t3/peer/RemoteDelegation/ClaimRecoveryRetrySchedule",
+  {
+    defaultValue: () =>
+      Schedule.exponential(Duration.minutes(5)).pipe(
+        Schedule.modifyDelay(({ duration }) =>
+          Effect.succeed(Duration.min(duration, Duration.hours(1))),
+        ),
+      ),
+  },
+);
+
 type ThreadScope = McpInvocationContext.McpThreadInvocationScope;
 
 /** `orchestrator_capabilities` there. Its toolkit imports this module, so it is described here. */
 const RemoteCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+});
+
+/** `t3_thread_delegation_claims` there, described here for the same reason. */
+const RemoteDelegationClaimsTool = Tool.make("t3_thread_delegation_claims", {
+  parameters: OrchestratorMcpDelegationClaimsInput,
+  success: OrchestratorMcpDelegationClaimsResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
 });
@@ -113,15 +157,15 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
-     * A `t3_thread_send` there that started or queued a run on the thread of
-     * one of this thread's tasks that has its result: like a follow-up to a
-     * finished child here, that run is a new task, whose id the send returns.
-     * Any other send is returned as it came.
+     * Makes a send or answer that started a run on one of this thread's tasks a new task, unless
+     * that task is still open and waits for the answer. Tells this thread if any other send is refused.
      */
     readonly followUp: (
       scope: McpInvocationContext.McpInvocationScope,
       environmentId: EnvironmentId,
-      request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId">,
+      request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId"> & {
+        readonly answeredRequestId?: RuntimeRequestId;
+      },
       sent: OrchestratorMcpThreadSendResult,
     ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
     /**
@@ -146,8 +190,18 @@ export class RemoteDelegation extends Context.Service<
       task: OrchestrationV2Subagent,
     ) => Effect.Effect<OrchestratorMcpThreadRun["status"] | null>;
     /**
+     * Lists the threads here that claim a parent in `parentEnvironmentId` and that `scope` may
+     * change, or releases those of them `release` names.
+     */
+    readonly delegationClaims: (
+      scope: McpInvocationContext.McpInvocationScope,
+      input: OrchestratorMcpDelegationClaimsInput,
+    ) => Effect.Effect<OrchestratorMcpDelegationClaimsResult, OrchestratorMcpFailure>;
+    /**
      * Follows every open remote task until it ends, including after a
      * restart, and a finished one again when a Stop here owes it a stop there.
+     * Also releases, once per environment, threads that claim a parent here
+     * which has no task for them.
      */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
@@ -170,6 +224,7 @@ const isFinal = (error: OrchestratorMcpFailure) =>
 
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
+  const claimRecoveryRetry = yield* ClaimRecoveryRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -178,12 +233,14 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
+  const captainClaims = yield* CaptainClaims.CaptainClaims;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
   // Followers live as long as this service, so shutting down stops them.
   const followers = yield* Scope.Scope;
   const resultLocks = yield* KeyedLock.make<string>();
+  const delegateLocks = yield* KeyedLock.make<string>();
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
@@ -208,19 +265,19 @@ const make = Effect.gen(function* () {
     );
     // The project's own identity is a one-minute cache that reads blank when
     // cold, so resolve it here, as the other side's t3_project_list does.
-    const key =
+    const identity =
       here === undefined
-        ? undefined
-        : (yield* repositoryIdentities
+        ? null
+        : yield* repositoryIdentities
             .resolve(here.workspaceRoot)
-            .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey;
-    if (key === undefined) {
+            .pipe(Effect.orElseSucceed(() => null));
+    if (identity === null) {
       return yield* new OrchestratorMcpFailure({
         code: "target_required",
         message: "Pass target.projectId: this thread's project has no repository to match there.",
       });
     }
-    const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
+    const rows: Array<ProjectListRow> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
       const listed: Tool.Success<typeof ProjectToolkit.tools.t3_project_list> =
@@ -228,17 +285,16 @@ const make = Effect.gen(function* () {
           cursor,
           limit: 100,
         });
-      matches.push(
-        ...listed.projects.filter((project) => project.repositoryIdentity?.canonicalKey === key),
-      );
+      rows.push(...listed.projects);
       cursor = listed.nextCursor;
     }
+    const matches = projectsWithRepository(rows, identity);
     if (matches.length === 1) return matches[0]!.id;
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message:
         matches.length === 0
-          ? `No project there has this repository (${key}). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.`
+          ? `No project there has this repository (${repositoryGroupingKeyOf(identity)}). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.`
           : `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
     });
   });
@@ -379,6 +435,17 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
+      const commandId = CommandId.make(
+        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
+      );
+      if (input.clientRequestId !== undefined) {
+        // Checked before the launch: another environment has not seen this key and would start the task.
+        const { task: accepted } = yield* readTask(
+          scope.thread.threadId,
+          IdAllocator.derive.delegatedTaskNode({ commandId }),
+        ).pipe(Effect.mapError(() => unavailable()));
+        if (accepted !== undefined && accepted.prompt !== task) return yield* taskReplayConflict();
+      }
       const launched = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
@@ -418,9 +485,6 @@ const make = Effect.gen(function* () {
       const link = yield* links.get(target.environmentId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
-      );
-      const commandId = CommandId.make(
-        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
       );
       const remoteChild: OrchestrationV2RemoteTaskChild = {
         environmentId: target.environmentId,
@@ -491,36 +555,114 @@ const make = Effect.gen(function* () {
       yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
       return { taskId };
     },
+    // Overlapping calls with one key would all pass the replay check before any task is recorded.
+    (effect, scope, input) =>
+      input.clientRequestId === undefined
+        ? effect
+        : delegateLocks.withLock(
+            canonicalJsonDigest([scope.requestNamespace, input.clientRequestId]),
+            effect,
+          ),
   );
 
-  const followUp: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.followUp")(
+  const trackRun: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.trackRun")(
     function* (scope, environmentId, request, sent) {
       // A steer joins a run that is already some task's, or no one's.
-      if (scope.thread === undefined || (sent.delivery !== "started" && sent.delivery !== "queued"))
-        return sent;
+      if (scope.thread === undefined || sent.delivery === "steered") return sent;
       const parentThreadId = scope.thread.threadId;
+      const { answeredRequestId } = request;
+      const unrecorded = Effect.fnUntraced(function* (cause: unknown) {
+        yield* Effect.logWarning("remote-delegation.followup-record-failed", {
+          parentThreadId,
+          cause,
+        });
+        return yield* ToolFailures.orchestrationFailure(
+          "follow_up",
+          request.clientRequestId === undefined
+            ? "The message was sent, but its task was not recorded; read the thread for its answer instead of sending it again."
+            : "The message was sent, but its task was not recorded; send it again with the same clientRequestId to record it.",
+        );
+      });
       const parent = yield* threads
         .getThreadRecords(parentThreadId, ["runs", "subagents"], {
           runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES,
           includeLatestExecutedRun: true,
         })
-        .pipe(Effect.orElseSucceed(() => undefined));
+        .pipe(
+          Effect.catch((cause) =>
+            answeredRequestId === undefined ? Effect.undefined : unrecorded(cause),
+          ),
+        );
+      const claim = parent?.thread.linkedThreads?.find(
+        (candidate) =>
+          candidate.environmentId === environmentId && candidate.threadId === sent.threadId,
+      );
+      if (
+        claim !== undefined &&
+        sent.captainClaimId !== undefined &&
+        sent.captainClaimId !== claim.claimId
+      ) {
+        // The user took it back there.
+        yield* captainClaims.lost(parentThreadId, claim.claimId);
+        return sent;
+      }
+      // A task from a takeover that ended says nothing about the thread now.
       const isThere = (task: OrchestrationV2Subagent) =>
         task.remoteChild?.environmentId === environmentId &&
-        task.remoteChild.threadId === sent.threadId;
-      const finished = parent?.subagents.find((task) => isThere(task) && task.result !== null);
+        task.remoteChild.threadId === sent.threadId &&
+        task.remoteChild.claimId === claim?.claimId;
+      const there = parent?.subagents.filter(isThere) ?? [];
+      // A restart joins a task's run too, unless the agent there runs it as its next turn.
+      const joined = there.find((task) => task.remoteChild?.runId === sent.runId);
+      if (sent.delivery === "restarted" && joined !== undefined)
+        return { ...sent, taskId: joined.id };
+      if (answeredRequestId !== undefined) {
+        // That run is already a task, or already gave one its result.
+        const taken = there.flatMap((task) => [task.remoteResultRunId, task.remoteChild?.runId]);
+        if (taken.includes(sent.runId)) return sent;
+        const open = there.filter((task) => task.result === null);
+        if (
+          open.length > 0 &&
+          !there.some((task) => task.openQuestionRequestIds?.includes(answeredRequestId))
+        ) {
+          // An open task waits for the run that answers its question, unless its wait there ended
+          // just before the answer. Its follower knows which once the task ends here.
+          const record = resultLocks.withLock(
+            canonicalJsonDigest([parentThreadId, environmentId, sent.threadId, sent.runId]),
+            Effect.suspend(() => trackRun(scope, environmentId, request, sent)),
+          );
+          for (const { id } of open) {
+            lateAnswers.push({ taskId: id, answeredRequestId, record });
+            yield* followOne(parentThreadId, id).pipe(Effect.forkIn(followers));
+          }
+          return sent;
+        }
+      }
+      // An open task waits only for its own run there, so another run needs a task of its own.
+      const known =
+        claim === undefined
+          ? there[0]
+          : {
+              title: claim.title,
+              driver: ProviderDriverKind.make("remote"),
+              providerInstanceId: claim.modelSelection.instanceId,
+              model: claim.modelSelection.model,
+              remoteChild: { label: claim.label },
+            };
       // Bound as a follow-up here is: a background caller's foreground run may have ended.
       const parentRun = parent === undefined ? null : followUpOwnerRun(parent.runs);
       if (
-        finished?.remoteChild === undefined ||
-        finished.model === null ||
+        known?.remoteChild === undefined ||
+        known.model === null ||
         parentRun === null ||
         parentRun.rootNodeId === null
       )
         return sent;
       // The message id there is the send's, so a retry that reached the same send records once.
+      // A refused command id stays refused, so each try to record an answer has its own.
+      const attempt = answeredRequestId === undefined ? "" : `:${yield* random.uuidV4()}`;
       const commandId = CommandId.make(
-        `command:remote-followup:${encodeURIComponent(parentThreadId)}:${encodeURIComponent(environmentId)}:${encodeURIComponent(sent.messageId)}`,
+        `command:remote-followup:${encodeURIComponent(parentThreadId)}:${encodeURIComponent(environmentId)}:${encodeURIComponent(sent.messageId)}${attempt}`,
       );
       const recorded = yield* threads
         .dispatch({
@@ -530,36 +672,20 @@ const make = Effect.gen(function* () {
           parentRunId: parentRun.id,
           parentNodeId: parentRun.rootNodeId,
           task: request.message,
-          ...(finished.title === null ? {} : { title: finished.title }),
-          driver: finished.driver,
-          modelSelection: { instanceId: finished.providerInstanceId, model: finished.model },
+          ...(known.title === null ? {} : { title: known.title }),
+          driver: known.driver,
+          modelSelection: { instanceId: known.providerInstanceId, model: known.model },
           remoteChild: {
             environmentId,
             threadId: sent.threadId,
-            label: finished.remoteChild.label,
+            label: known.remoteChild.label,
             runId: sent.runId,
+            ...(claim === undefined ? {} : { claimId: claim.claimId }),
           },
           completionWake: "always",
-          ...(sent.delivery === "queued" ? { queued: true } : {}),
+          ...(sent.status === "queued" ? { queued: true } : {}),
         })
-        .pipe(
-          Effect.tapError((cause) =>
-            Effect.logWarning("remote-delegation.followup-record-failed", {
-              parentThreadId,
-              cause,
-            }),
-          ),
-          Effect.mapError(
-            () =>
-              new OrchestratorMcpFailure({
-                code: "orchestration_error",
-                message:
-                  request.clientRequestId === undefined
-                    ? "The message was sent, but its task was not recorded; read the thread for its answer instead of sending it again."
-                    : "The message was sent, but its task was not recorded; send it again with the same clientRequestId to record it.",
-              }),
-          ),
-        );
+        .pipe(Effect.catch(unrecorded));
       const taskEvent = recorded.storedEvents.find(
         (stored) => stored.event.type === "subagent.updated",
       );
@@ -581,6 +707,23 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const followUp: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.followUp")(
+    function* (scope, environmentId, request, sent) {
+      const record = trackRun(scope, environmentId, request, sent);
+      // An answer cannot be sent again, so retry in case the parent's run ended just now.
+      if (request.answeredRequestId !== undefined) return yield* Effect.retry(record, { times: 2 });
+      const recorded = yield* record;
+      // Returned as it came, the send is no task of this thread's. Its `taskId` can still name one
+      // that the thread's own parent there follows.
+      if (scope.thread !== undefined && recorded === sent && sent.delivery !== "steered") {
+        yield* tellIfRefused(scope.thread, environmentId, request.message, sent).pipe(
+          Effect.forkIn(followers),
+        );
+      }
+      return recorded;
+    },
+  );
+
   /**
    * Completes `task` here with its thread there's final state. Each attempt is its own
    * command, so a failed one never blocks the next; a report refused because the task already
@@ -597,6 +740,7 @@ const make = Effect.gen(function* () {
     answer?: {
       readonly runId: RunId;
       readonly executedModel: string | undefined;
+      readonly openQuestionRequestIds: ReadonlyArray<RuntimeRequestId>;
     },
   ) {
     const attempt = yield* random.uuidV4();
@@ -612,6 +756,9 @@ const make = Effect.gen(function* () {
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(answer === undefined ? {} : { remoteResultRunId: answer.runId }),
         ...(answer?.executedModel === undefined ? {} : { executedModel: answer.executedModel }),
+        ...(answer === undefined || answer.openQuestionRequestIds.length === 0
+          ? {}
+          : { openQuestionRequestIds: answer.openQuestionRequestIds }),
       })
       .pipe(
         Effect.catch((error) =>
@@ -629,7 +776,7 @@ const make = Effect.gen(function* () {
    */
   const followScope = (
     parent: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
-    remote: OrchestrationV2RemoteTaskChild,
+    remote: Pick<OrchestrationV2RemoteTaskChild, "threadId">,
   ): ThreadScope => ({
     environmentId: hereId,
     requestNamespace: `remote-task:${parent.threadId}`,
@@ -644,6 +791,65 @@ const make = Effect.gen(function* () {
   });
 
   /**
+   * The other machine may have no link back, so this side watches the run it was told had started.
+   * A refusal comes as the turn starts, so a run still running after a whole wait was accepted.
+   */
+  const tellIfRefused = Effect.fn("RemoteDelegation.tellIfRefused")(
+    function* (
+      sender: ThreadScope["thread"],
+      environmentId: EnvironmentId,
+      text: string,
+      sent: OrchestratorMcpThreadSendResult,
+    ) {
+      const { threadId, runId } = sent;
+      let underWay = false;
+      while (true) {
+        const waited = yield* forwarding
+          .waitForThread(followScope(sender, { threadId }), environmentId, {
+            threadId,
+            runId,
+            timeoutMs: MAX_WAIT_TIMEOUT_MS,
+          })
+          .pipe(
+            // Every other code is a refusal no retry changes.
+            Effect.retry({
+              schedule: followRetry,
+              while: (error) => error.code === "orchestration_error",
+            }),
+          );
+        if (!waited.timedOut) {
+          if (waited.failureCode !== ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE) return;
+          break;
+        }
+        if (underWay) return;
+        underWay = !["queued", "preparing", "starting"].includes(waited.status);
+      }
+      const { thread } = yield* threads.getThreadRecords(sender.threadId, []);
+      if (thread.archivedAt !== null || thread.deletedAt !== null) return;
+      const key = `refused-message:${environmentId}:${threadId}:${sent.messageId}`;
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:${key}`),
+        threadId: sender.threadId,
+        messageId: MessageId.make(`message:${key}`),
+        ...refusedMessageNotice({ threadId, environmentId }, text),
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    },
+    Effect.timeoutOption(REFUSAL_WATCH_LIMIT),
+    Effect.ignoreCause({ log: true }),
+  );
+
+  /** A stop refused because the user took the thread back there ends the takeover here too. */
+  const afterStop = (scope: ThreadScope, remote: OrchestrationV2RemoteTaskChild, status: string) =>
+    status === "claim_released" && remote.claimId !== undefined
+      ? captainClaims.lost(scope.thread.threadId, remote.claimId)
+      : Effect.void;
+
+  /**
    * Stops the task's own thread there as its Stop button does: its running turn, queued
    * messages, pull request watches and delegated tasks. `key` names the stop (the follower
    * sends one, each cancel its own), and each is recorded there once however often it is sent.
@@ -655,13 +861,18 @@ const make = Effect.gen(function* () {
     reason?: string,
   ) =>
     forwarding
-      .interruptThread(scope, remote.environmentId, {
-        threadId: remote.threadId,
-        stop: true,
-        ...(reason === undefined ? {} : { reason }),
-        clientRequestId: `${key}:${remote.threadId}`,
-      })
-      .pipe(Effect.asVoid);
+      .interruptThread(
+        scope,
+        remote.environmentId,
+        {
+          threadId: remote.threadId,
+          stop: true,
+          ...(reason === undefined ? {} : { reason }),
+          clientRequestId: `${key}:${remote.threadId}`,
+        },
+        remote.claimId,
+      )
+      .pipe(Effect.flatMap(({ status }) => afterStop(scope, remote, status)));
 
   /**
    * Stops the task there. A follow-up whose run there is still queued shares the thread with
@@ -693,30 +904,100 @@ const make = Effect.gen(function* () {
         Effect.flatMap((runScoped) =>
           runScoped
             ? forwarding
-                .interruptThread(scope, remote.environmentId, {
-                  threadId: remote.threadId,
-                  runId,
-                  ...(reason === undefined ? {} : { reason }),
-                  clientRequestId: `${key}:${remote.threadId}`,
-                })
-                .pipe(Effect.asVoid)
+                .interruptThread(
+                  scope,
+                  remote.environmentId,
+                  {
+                    threadId: remote.threadId,
+                    runId,
+                    ...(reason === undefined ? {} : { reason }),
+                    clientRequestId: `${key}:${remote.threadId}`,
+                  },
+                  remote.claimId,
+                )
+                .pipe(Effect.flatMap(({ status }) => afterStop(scope, remote, status)))
             : stopThere(scope, remote, key, reason),
         ),
       );
   };
 
   /**
-   * The last reply `runId` gave on the task's thread there, which is its
-   * result, read whole however long it is. A failed run prefers its error
-   * from the activity view over an earlier reply, without taking another run's.
-   * Led by a note when its provider reported running another model than it asked for.
+   * Finds the last reply and error of `runId` on the task's thread there, newest page first.
+   * Items are stored in run order, so the read ends at the result or at an earlier run's item.
    */
-  const lastReply = Effect.fn("RemoteDelegation.lastReply")(function* (
+  const findNewestFirst = Effect.fnUntraced(function* (
     scope: ThreadScope,
     remote: OrchestrationV2RemoteTaskChild,
     runId: RunId | null,
-    failed = false,
-    probeSuccess = true,
+    failed: boolean,
+  ) {
+    let reply: OrchestratorMcpThreadTimelineItem | undefined;
+    let error: OrchestratorMcpThreadTimelineItem | undefined;
+    let run: OrchestratorMcpThreadRun | undefined;
+    let olderRuns: ReadonlySet<RunId> = new Set();
+    let seen = false;
+    let oldest: OrchestratorMcpThreadTimelineItem | undefined;
+    let beforePosition = Number.MAX_SAFE_INTEGER;
+    while (true) {
+      const read = yield* forwarding.readThread(scope, remote.environmentId, {
+        threadId: remote.threadId,
+        view: failed ? "activity" : "messages",
+        limit: 100,
+        beforePosition,
+        // Only the newest page is likely to hold the result; a later one is read for its ids.
+        ...(oldest === undefined
+          ? { runLimit: 50, maxCharsPerItem: 20_000 }
+          : { maxCharsPerItem: 1 }),
+      });
+      // Pages overlap by one item. Without it, a late item of an older run moved the positions.
+      if (oldest !== undefined && !read.items.some((item) => item.itemId === oldest?.itemId)) {
+        reply = undefined;
+        seen = false;
+        oldest = undefined;
+        beforePosition = Number.MAX_SAFE_INTEGER;
+        continue;
+      }
+      // Nothing is newer than the newest page, so this peer ignored the cursor and read forward.
+      if (beforePosition === Number.MAX_SAFE_INTEGER && read.hasMore) return undefined;
+      const current = read.recentRuns.find((candidate) => candidate.runId === runId);
+      if (current !== undefined) {
+        run = current;
+        olderRuns = new Set(
+          read.recentRuns
+            .filter((candidate) => candidate.ordinal < current.ordinal)
+            .map((candidate) => candidate.runId),
+        );
+      }
+      const own = read.items.filter((item) => runId === null || item.runId === runId);
+      reply ??= own.findLast((item) => item.type === "assistant_message");
+      if (failed) error = own.findLast((item) => item.type === "error");
+      if ((failed ? error : reply) !== undefined) break;
+      // A steer can wait among another run's items, so a user message marks no boundary.
+      const placed = read.items.filter(
+        (item) => item.runId !== null && item.type !== "user_message",
+      );
+      seen ||= placed.some((item) => item.runId === runId);
+      if (placed.some((item) => item.runId !== null && olderRuns.has(item.runId))) break;
+      if (runId !== null && seen && placed[0] !== undefined && placed[0].runId !== runId) break;
+      oldest = read.items[0];
+      if (oldest === undefined || read.earlierPosition == null) break;
+      // An item too large to share a page with the next one is stepped over instead.
+      if (oldest.position + 1 < beforePosition) beforePosition = oldest.position + 1;
+      else {
+        beforePosition = oldest.position;
+        oldest = undefined;
+      }
+    }
+    return { reply, error, run };
+  });
+
+  /** The same for a peer too old to page backwards: scans the thread from its start. */
+  const findOldestFirst = Effect.fnUntraced(function* (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+    runId: RunId | null,
+    failed: boolean,
+    probeSuccess: boolean,
   ) {
     let reply: OrchestratorMcpThreadTimelineItem | undefined;
     let error: OrchestratorMcpThreadTimelineItem | undefined;
@@ -773,7 +1054,28 @@ const make = Effect.gen(function* () {
       afterPosition = read.nextPosition;
       remainingItems = read.thread.itemCount - afterPosition - 1;
     }
-    reply = error ?? reply;
+    return { reply, error, run };
+  });
+
+  /**
+   * The last reply `runId` gave on the task's thread there, which is its
+   * result, read whole however long it is. A failed run prefers its error
+   * from the activity view over an earlier reply, without taking another run's.
+   * Led by a note when its provider reported running another model than it asked for.
+   */
+  const lastReply = Effect.fn("RemoteDelegation.lastReply")(function* (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+    runId: RunId | null,
+    failed = false,
+    probeSuccess = true,
+  ) {
+    const newestFirst = yield* findNewestFirst(scope, remote, runId, failed).pipe(
+      Effect.catchIf(PeerForwarding.refusesBeforePosition, () => Effect.undefined),
+    );
+    const { run, error, ...found } =
+      newestFirst ?? (yield* findOldestFirst(scope, remote, runId, failed, probeSuccess));
+    const reply = error ?? found.reply;
     const executedModel = run?.executedModel ?? undefined;
     if (reply === undefined) return { text: undefined, executedModel };
     let text = reply.text ?? "";
@@ -787,7 +1089,17 @@ const make = Effect.gen(function* () {
         runLimit: 1,
       });
       const part = rest.items[0];
-      if (part === undefined) break;
+      // A rewind can hide the item between reads. Retry the wait before committing a partial reply.
+      if (
+        part?.itemId !== reply.itemId ||
+        part.runId !== reply.runId ||
+        part.updatedAt !== reply.updatedAt
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "The delegated reply changed while it was being read.",
+        });
+      }
       text += part.text ?? "";
       textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
     }
@@ -880,6 +1192,33 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** Answers sent while their task was still open here. `record` makes a task of the answer's run. */
+  const lateAnswers: Array<{
+    readonly taskId: NodeId;
+    readonly answeredRequestId: RuntimeRequestId;
+    readonly record: Effect.Effect<unknown, OrchestratorMcpFailure>;
+  }> = [];
+
+  /** Once a task has ended here, records the runs that late answers to its open questions started. */
+  const recordAnswers = Effect.fnUntraced(function* (parentThreadId: ThreadId, taskId: NodeId) {
+    for (const answer of lateAnswers.filter((late) => late.taskId === taskId)) {
+      lateAnswers.splice(lateAnswers.indexOf(answer), 1);
+      yield* readTask(parentThreadId, taskId).pipe(
+        Effect.flatMap(({ thread, task }) =>
+          (thread.archivedAt ?? thread.deletedAt) === null &&
+          // A Stop since the task ended also stops the answer's run, so that is not recorded.
+          task?.remoteChild?.stopCount === undefined &&
+          task?.openQuestionRequestIds?.includes(answer.answeredRequestId) === true
+            ? answer.record
+            : Effect.void,
+        ),
+        // Enough when the parent's run just changed. Retrying longer would hold up a Stop.
+        Effect.retry({ schedule: followRetry, times: 2 }),
+        Effect.ignoreCause({ log: true }),
+      );
+    }
+  });
+
   /**
    * Waits for the task's run there to end, completes the task here, and stops it there if it
    * ended here first. A revoked, expired or forgotten link, or a thread or run gone there,
@@ -938,6 +1277,7 @@ const make = Effect.gen(function* () {
             Effect.retry(followRetry),
           ),
         ),
+        Effect.andThen(() => recordAnswers(parentThreadId, taskId)),
         Effect.ignoreCause({ log: true }),
       );
     });
@@ -956,6 +1296,8 @@ const make = Effect.gen(function* () {
     const { thread, task } = yield* readTask(parentThreadId, taskId);
     if (task?.remoteChild === undefined) return true;
     const remote = task.remoteChild;
+    // The user has the thread back. Its work goes on, and is no longer this thread's to stop.
+    if (remote.claimId !== undefined && !holdsClaim(thread, remote.claimId)) return true;
     const scope = followScope(
       { threadId: parentThreadId, providerInstanceId: thread.providerInstanceId },
       remote,
@@ -1032,10 +1374,22 @@ const make = Effect.gen(function* () {
       .pipe(Effect.raceFirst(endedHere));
     // The next look reads the result and stops it there.
     if ("endedHere" in waited) return false;
-    if (waited.pendingQuestionRequestIds !== undefined) {
+    // The user took the thread back there, so nothing it did since is the captain's to hear.
+    if (
+      remote.claimId !== undefined &&
+      waited.captainClaimId !== undefined &&
+      waited.captainClaimId !== remote.claimId
+    ) {
+      yield* captainClaims.lost(parentThreadId, remote.claimId);
+      return false;
+    }
+    // Questions that come with the result go to the completion instead of a notice of their own.
+    const questionsOnly =
+      waited.pendingQuestionRequestIds !== undefined && waited.resultRun === undefined;
+    if (questionsOnly) {
       yield* syncQuestions(parentThreadId, taskId, questions, waited.pendingQuestionRequestIds);
     }
-    if (waited.timedOut || waited.pendingQuestionRequestIds !== undefined) {
+    if (waited.timedOut || questionsOnly) {
       if (pending && waited.status !== "queued") {
         yield* threads
           .dispatch({
@@ -1123,7 +1477,11 @@ const make = Effect.gen(function* () {
           reply.text ?? noReply,
           "ran-out",
           undefined,
-          { runId, executedModel: reply.executedModel },
+          {
+            runId,
+            executedModel: reply.executedModel,
+            openQuestionRequestIds: waited.pendingQuestionRequestIds ?? [...questions],
+          },
         );
       }),
     );
@@ -1193,6 +1551,17 @@ const make = Effect.gen(function* () {
           code: "task_not_found",
           message: `Delegated task ${task.id} is not remote.`,
         });
+      }
+      if (remote.claimId !== undefined) {
+        const { thread } = yield* threads
+          .getThreadRecords(task.threadId, [])
+          .pipe(Effect.mapError(unavailable));
+        if (!holdsClaim(thread, remote.claimId)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "task_not_found",
+            message: "The user took this thread back, so its tasks are no longer yours to stop.",
+          });
+        }
       }
       const { reason } = input;
       const there = followScope(scope.thread, remote);
@@ -1272,14 +1641,179 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
+  /** This environment itself, so a recovery is held to the link's access and no thread's modes. */
+  const recoveryScope: McpInvocationContext.McpInvocationScope = {
+    environmentId: hereId,
+    requestNamespace: "delegation-recovery",
+    thread: undefined,
+    client: { sessionId: "delegation-recovery", label: "T3 Code", access: "full-access" },
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 0,
+  };
+
+  /** Without a `scope`, this server's own recovery, which no caller's limits hold. */
+  const claimsHere = Effect.fn("RemoteDelegation.delegationClaims")(function* (
+    { parentEnvironmentId, release }: OrchestratorMcpDelegationClaimsInput,
+    scope?: McpInvocationContext.McpInvocationScope,
+  ) {
+    const limits = scope && McpInvocationContext.clientModeCeiling(scope.client);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const claims: Array<OrchestratorMcpDelegationClaim> = [];
+    const recentClaims: Array<OrchestratorMcpDelegationClaim> = [];
+    const claimed = yield* projections
+      .listThreadsDelegatedFrom(parentEnvironmentId)
+      .pipe(Effect.mapError(unavailable));
+    for (const thread of claimed) {
+      if (thread.delegatedFrom == null || !hasReleasableDelegationClaim(thread)) continue;
+      const claim = { threadId: thread.id, parentThreadId: thread.delegatedFrom.threadId };
+      if (
+        release !== undefined &&
+        !release.some(
+          (asked) =>
+            asked.threadId === claim.threadId && asked.parentThreadId === claim.parentThreadId,
+        )
+      )
+        continue;
+      if (
+        scope !== undefined &&
+        limits !== undefined &&
+        !(yield* Effect.isSuccess(
+          assertSameLink({ scope, caller: undefined }, thread).pipe(
+            Effect.andThen(assertTargetWithinLimits(limits, thread, scope.client)),
+          ),
+        ))
+      )
+        continue;
+      if (now - DateTime.toEpochMillis(thread.createdAt) < CLAIM_MIN_AGE_MS) {
+        if (release === undefined) recentClaims.push(claim);
+        continue;
+      }
+      if (release !== undefined) {
+        const released = yield* threads
+          .dispatch({
+            type: "thread.delegated-from.release",
+            commandId: CommandId.make(`command:delegation-recovery:${yield* random.uuidV4()}`),
+            environmentId: parentEnvironmentId,
+            ...claim,
+            sameEnvironment: parentEnvironmentId === hereId,
+          })
+          .pipe(Effect.provideService(DispatchModeLimit, limits), Effect.mapError(unavailable));
+        if (released.storedEvents.length === 0) continue;
+      }
+      claims.push(claim);
+    }
+    return { claims, recentClaims };
+  });
+  const delegationClaims: RemoteDelegation["Service"]["delegationClaims"] = (scope, input) =>
+    claimsHere(input, scope);
+
+  /**
+   * Before agents were kept from setting `delegatedFrom`, a launch could claim a parent that has
+   * no task for it, which hid the thread. Releases such claims in `environmentId`, once. False
+   * when it has to look again later.
+   */
+  const recoverClaimsIn = Effect.fn("RemoteDelegation.recoverClaimsIn")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    if (yield* projections.hasRecoveredDelegationClaims(environmentId)) return true;
+    const local = environmentId === hereId;
+    if (!local) {
+      const link = yield* links.get(environmentId);
+      if (Option.isNone(link) || link.value.access === "read-only") return false;
+      // An older peer has neither the tool nor a way to answer it without renewing the link.
+      const peer = yield* links.resolve(environmentId);
+      if (peer.capabilities.delegationClaims !== true) return false;
+    }
+    const call = (release?: ReadonlyArray<OrchestratorMcpDelegationClaim>) => {
+      const input = {
+        parentEnvironmentId: hereId,
+        ...(release === undefined ? {} : { release }),
+      };
+      return local
+        ? claimsHere(input)
+        : forwarding
+            .call(recoveryScope, RemoteDelegationClaimsTool, environmentId, input)
+            // Nobody used the link for this, so an idle one still expires on time.
+            .pipe(Effect.provideService(PeerMcpClient.KeepLinkExpiry, true));
+    };
+    // Listed before the records are read, so a task recorded meanwhile keeps its thread.
+    const { claims, recentClaims } = yield* call();
+    const recent = new Set(recentClaims.map((claim) => claim.threadId));
+    const unrecorded: Array<OrchestratorMcpDelegationClaim> = [];
+    let deferred = false;
+    for (const [parentThreadId, claimed] of Map.groupBy(
+      [...claims, ...recentClaims],
+      (claim) => claim.parentThreadId,
+    )) {
+      const recorded = yield* projections.findRecordedRemoteChildren(
+        parentThreadId,
+        claimed.map((claim) => claim.threadId),
+      );
+      if (recorded === null) continue;
+      for (const claim of claimed) {
+        if (recorded.has(claim.threadId)) continue;
+        if (recent.has(claim.threadId)) deferred = true;
+        else unrecorded.push(claim);
+      }
+    }
+    let released = 0;
+    for (const batch of Arr.chunksOf(unrecorded, MAX_DELEGATION_CLAIMS_RELEASED)) {
+      released += (yield* call(batch)).claims.length;
+    }
+    if (released > 0) {
+      yield* Effect.logInfo("Released threads whose claimed parent had no task for them", {
+        environmentId,
+        released,
+      });
+    }
+    if (deferred) return false;
+    yield* projections.markDelegationClaimsRecovered(environmentId);
+    return true;
+  });
+
+  const retryRecoveryLater = <E>(effect: Effect.Effect<boolean, E>) =>
+    effect.pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logDebug("Delegation claim recovery will retry later", { cause }).pipe(
+              Effect.as(false),
+            ),
+      ),
+    );
+
+  const recoverClaims = retryRecoveryLater(
+    Effect.gen(function* () {
+      const linked = links.disabled === undefined ? yield* links.names : [];
+      const done = yield* Effect.forEach(
+        [hereId, ...linked.map((link) => link.environmentId)],
+        (environmentId) =>
+          retryRecoveryLater(recoverClaimsIn(environmentId).pipe(Effect.timeout("10 minutes"))),
+        { concurrency: 4 },
+      );
+      return done.every(Boolean);
+    }),
+  ).pipe(
+    Effect.filterOrFail(
+      (done) => done,
+      () => "unfinished" as const,
+    ),
+    Effect.retry(claimRecoveryRetry),
+    Effect.ignore,
+  );
+
   const start: RemoteDelegation["Service"]["start"] = () =>
     forkParked(
       Effect.gen(function* () {
+        yield* Effect.forkIn(recoverClaims, followers);
         // A finished task's follower has ended, so a Stop here that owes its
         // thread there a stop starts it again. Started before the scan below;
         // a Stop that slips between the two stays owed for the next start.
         yield* Stream.runForEach(threads.streamReactorEvents("lifecycle"), (event) =>
-          event.type === "subagent.updated" && event.payload.remoteChild?.stoppedThere === false
+          event.type === "subagent.updated" &&
+          (event.payload.remoteChild?.stoppedThere === false ||
+            // A takeover records the work it found under way without following it itself.
+            (event.payload.remoteChild?.claimId !== undefined && event.payload.result === null))
             ? followOne(event.threadId, event.payload.id).pipe(Effect.forkIn(followers))
             : Effect.void,
         ).pipe(
@@ -1324,7 +1858,7 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, delegationClaims, start });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */
@@ -1345,4 +1879,7 @@ const isTerminal = (status: string) =>
 const terminalStatus = (status: string): "completed" | "failed" | "cancelled" | "interrupted" =>
   status === "completed" || status === "failed" || status === "interrupted" ? status : "cancelled";
 
-export const layer = Layer.effect(RemoteDelegation, make);
+/** With `CaptainClaims`: a follower that finds a takeover gone ends it here. */
+export const layer = Layer.effect(RemoteDelegation, make).pipe(
+  Layer.provideMerge(CaptainClaims.layer),
+);

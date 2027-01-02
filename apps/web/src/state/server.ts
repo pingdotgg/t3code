@@ -24,11 +24,19 @@ import * as Atom from "effect/reactivity/Atom";
 import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import {
+  brandProviderInstanceEntries,
+  deriveProviderInstanceEntries,
+  hasInstanceBadge,
+} from "../providerInstances";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
-import { type ProviderUpdateCandidate } from "@t3tools/client-runtime/provider-update-all";
+import {
+  type ProviderUpdateCandidate,
+  uncheckedProviderNames,
+} from "@t3tools/client-runtime/provider-update-all";
 import { reuseProviderUpdateCandidates } from "../components/ProviderUpdateLaunchNotification.logic";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
@@ -235,9 +243,9 @@ export const themeServerSettingsAtom = Atom.make(
   (get): ServerSettings => get(themeServerConfigAtom)?.settings ?? DEFAULT_SERVER_SETTINGS,
 ).pipe(Atom.withLabel("web-theme-server-settings"));
 
-function sameProviderMaps(
-  left: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
-  right: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
+function sameProviderMaps<T>(
+  left: ReadonlyMap<EnvironmentId, T>,
+  right: ReadonlyMap<EnvironmentId, T>,
 ): boolean {
   if (left.size !== right.size) return false;
   for (const [environmentId, providers] of left) {
@@ -294,6 +302,26 @@ export const providerUpdateCandidatesByEnvironmentAtom = Atom.make((get) => {
   return previous !== null && sameProviderMaps(previous, next) ? previous : next;
 }).pipe(Atom.withLabel("web-provider-update-candidates-by-environment"));
 
+// A string per environment, so usage, model and progress pushes do not re-render its readers.
+const environmentUncheckedProvidersAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): string =>
+    uncheckedProviderNames(
+      get(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
+    ),
+  ).pipe(Atom.withLabel(`web-unchecked-providers:${environmentId}`)),
+);
+
+/** Providers T3 Code could update, by environment, whose latest version it could not look up. */
+export const uncheckedProvidersByEnvironmentAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, string>();
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    const names = get(environmentUncheckedProvidersAtom(environmentId));
+    if (names !== "") next.set(environmentId, names);
+  }
+  const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, string>>());
+  return previous !== null && sameProviderMaps(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-unchecked-providers-by-environment"));
+
 export const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {
   const next = new Map<EnvironmentId, ReadonlyArray<ServerProvider>>();
   for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
@@ -307,6 +335,25 @@ export const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {
   );
   return previous !== null && sameProviderMaps(previous, next) ? previous : next;
 }).pipe(Atom.withLabel("web-providers-by-environment-ignoring-checked-at"));
+
+/** Environments with an instance that draws a badge, by the same branded entries the icons use. */
+export const environmentsWithInstanceBadgeAtom = Atom.make((get): ReadonlySet<EnvironmentId> => {
+  const badged = new Set<EnvironmentId>();
+  for (const [environmentId, providers] of get(providersByEnvironmentIgnoringCheckedAtAtom)) {
+    const entries = deriveProviderInstanceEntries(providers);
+    const settings = get(serverEnvironment.settingsValueAtom(environmentId));
+    if (hasInstanceBadge(settings ? brandProviderInstanceEntries(entries, settings) : entries)) {
+      badged.add(environmentId);
+    }
+  }
+  return badged;
+}).pipe(
+  Atom.withEquality(
+    (a: ReadonlySet<EnvironmentId>, b: ReadonlySet<EnvironmentId>) =>
+      a.size === b.size && [...a].every((environmentId) => b.has(environmentId)),
+  ),
+  Atom.withLabel("web-environments-with-instance-badge"),
+);
 
 export function latestProviderCheckedAt(
   providers: ReadonlyArray<Pick<ServerProvider, "checkedAt">>,
