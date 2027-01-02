@@ -31,7 +31,7 @@ import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
-import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage, translatableMessage } from "@t3tools/client-runtime/errors";
 import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -569,10 +569,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     try {
       await runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, setupModelId));
     } catch (error) {
-      setSetup((current) => ({
-        ...current,
-        error: error instanceof Error ? error.message : String(error),
-      }));
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not cancel the download")),
+        description: thrownErrorMessage(error, m) ?? String(error),
+      });
     }
   });
 
