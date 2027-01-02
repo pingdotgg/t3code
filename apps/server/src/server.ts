@@ -9,6 +9,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as AgentPullRequestEnds from "./orchestration-v2/AgentPullRequestEnds.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
+import * as CaptainReplyReactor from "./orchestration-v2/CaptainReplyReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -293,7 +294,7 @@ import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
-import { manageTailscaleServe } from "@t3tools/tailscale";
+import { makeTailscaleServeTailnetStore, manageTailscaleServe } from "@t3tools/tailscale";
 import * as ServerActivation from "./serverActivation.ts";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
@@ -857,6 +858,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* service.start();
     }),
   ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* CaptainReplyReactor.CaptainReplyReactor).start();
+    }),
+  ).pipe(Layer.provide(CaptainReplyReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
   OrchestrationMilestones.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
@@ -1255,7 +1261,11 @@ export const layerApplication = Layer.unwrap(
               if (typeof address === "string" || !("port" in address)) {
                 return false;
               }
+              const tailnetStore = yield* makeTailscaleServeTailnetStore(config.stateDir);
               return yield* manageTailscaleServe({
+                tailnetStore: config.tailscaleServeRequested
+                  ? { ...tailnetStore, read: Effect.succeed(null) }
+                  : tailnetStore,
                 localPort: address.port,
                 servePort: config.tailscaleServePort,
                 localHost: loopbackUrlHostForAddress(address),

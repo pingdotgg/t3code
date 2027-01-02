@@ -53,6 +53,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
@@ -297,11 +298,14 @@ it.effect(
       ]) {
         yield* insertRow(sql, { ...row, enabled: 1 }, now);
       }
+      yield* sql`CREATE TRIGGER fail_recovery BEFORE UPDATE OF last_run_status ON scheduled_tasks
+        WHEN OLD.task_id = 'stuck-huge' BEGIN SELECT RAISE(ABORT, 'disk full'); END`;
 
       yield* TestClock.setTime(Date.parse(now) + 1_000);
       const dispatched = yield* Ref.make(0);
       const lastDispatched = yield* Deferred.make<void>();
       const releaseLast = yield* Deferred.make<void>();
+      const activation = yield* Deferred.make<void>();
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* Layer.build(
@@ -322,9 +326,13 @@ it.effect(
                   ),
               }),
             }),
-          );
-          // The poll delays before its first pass; advance the frozen clock once.
-          yield* TestClock.adjust("6 seconds");
+          ).pipe(Effect.provideService(ServerActivation, Deferred.await(activation)));
+          const stuck = yield* sql`
+            SELECT task_id FROM scheduled_tasks WHERE last_run_status = 'running'
+          `;
+          assert.deepEqual(stuck, [{ task_id: "stuck-huge" }]);
+          yield* sql`DROP TRIGGER fail_recovery`;
+          yield* Deferred.succeed(activation, undefined);
           yield* Deferred.await(lastDispatched);
           const inflight = yield* sql<{
             last_run_status: string;

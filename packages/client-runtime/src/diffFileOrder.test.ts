@@ -55,4 +55,22 @@ describe("orderDiffFilesForReview", () => {
       "web/settings.test.ts",
     ]);
   });
+
+  it("places Flutter's app_localizations.dart after source only beside a changed language file", () => {
+    expect(
+      order([
+        "lib/i18n/app_localizations.dart",
+        "lib/i18n/z.dart",
+        "lib/l10n/app_localizations.dart",
+        "lib/l10n/app_localizations_en.dart",
+        "lib/l10n/z.dart",
+      ]),
+    ).toEqual([
+      "lib/i18n/app_localizations.dart",
+      "lib/i18n/z.dart",
+      "lib/l10n/z.dart",
+      "lib/l10n/app_localizations_en.dart",
+      "lib/l10n/app_localizations.dart",
+    ]);
+  });
 });
