@@ -294,7 +294,9 @@ function shouldDropMissingPartialTurnItem(
   // and a bounded window can start after the ones before it.
   if (
     item.runId !== null &&
-    projection.runs.some((run) => run.id === item.runId && UNFINISHED_RUN_STATUSES.has(run.status))
+    projection.runs.findLast(
+      (run) => run.id === item.runId && UNFINISHED_RUN_STATUSES.has(run.status),
+    )
   ) {
     return false;
   }
