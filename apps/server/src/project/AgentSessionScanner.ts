@@ -96,6 +96,7 @@ const MAX_METADATA_OPERATIONS_PER_SOURCE = MAX_TRANSCRIPTS_PER_SOURCE * 4;
 const MAX_METADATA_RECORDS_PER_SOURCE = 100_000;
 const MAX_METADATA_RECORDS_PER_TRANSCRIPT = 1_000;
 const RECENT_THREAD_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const isTooOld = (mtimeMs: number, nowMs: number) => mtimeMs < nowMs - RECENT_THREAD_WINDOW_MS;
 // Screenshot-heavy transcripts can reach GiB; select fields while streaming to avoid allocating payloads.
 const MAX_IMPORTED_TRANSCRIPT_BYTES = 4 * 1024 * 1024 * 1024;
 const MAX_IMPORTED_MESSAGES = 200;
@@ -351,7 +352,6 @@ interface RawCandidate {
   readonly source: AgentSessionSource;
   readonly providerInstanceId: ProviderInstanceId;
   readonly homePath: string;
-  readonly threadCount: number;
   readonly lastActiveAtMs: number | null;
   readonly transcripts: ReadonlyArray<{
     readonly filePath: string;
@@ -2294,11 +2294,6 @@ export const make = Effect.gen(function* () {
       source,
       providerInstanceId: group.providerInstanceId,
       homePath: group.homePath,
-      threadCount:
-        source === "codex"
-          ? new Set(group.transcripts.map(({ filePath }) => codexThreadId(filePath) ?? filePath))
-              .size
-          : group.transcripts.length,
       lastActiveAtMs: group.lastActiveAtMs,
       transcripts: group.transcripts,
     }));
@@ -2502,7 +2497,20 @@ export const make = Effect.gen(function* () {
   const scan: AgentSessionScanner["Service"]["scan"] = Effect.gen(function* () {
     const { projects: importedProjects, roots: explicitRoots } = yield* listProjects();
     cachedCandidates = yield* collectCandidates();
-    const { candidates: raw, truncated } = cachedCandidates;
+    const { candidates: collected, truncated } = cachedCandidates;
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    // Future-dated files still count, so a clock that runs behind cannot hide a project.
+    const raw = collected.flatMap((candidate) => {
+      const recent = candidate.transcripts.filter(
+        ({ mtimeMs }) => mtimeMs !== null && !isTooOld(mtimeMs, nowMs),
+      );
+      if (recent.length === 0) return [];
+      const threadCount =
+        candidate.source === "codex"
+          ? new Set(recent.map(({ filePath }) => codexThreadId(filePath) ?? filePath)).size
+          : recent.length;
+      return [{ ...candidate, threadCount }];
+    });
 
     const merged = new Map<
       string,
@@ -2613,7 +2621,6 @@ export const make = Effect.gen(function* () {
     }
     const rootIdentity = yield* directoryIdentity(root);
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
 
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
     const cached = cachedCandidates;
@@ -2702,7 +2709,7 @@ export const make = Effect.gen(function* () {
       for (const transcript of candidate.transcripts) {
         if (
           transcript.mtimeMs === null ||
-          transcript.mtimeMs < cutoffMs ||
+          isTooOld(transcript.mtimeMs, nowMs) ||
           transcript.mtimeMs > nowMs
         ) {
           continue;

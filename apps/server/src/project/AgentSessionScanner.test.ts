@@ -642,6 +642,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     it.effect("drops candidates whose directory no longer exists", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
+        yield* TestClock.setTime(Date.parse("2026-01-02T00:00:00.000Z"));
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
 
@@ -709,6 +710,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     it.effect("excludes T3-managed worktree sandboxes", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
+        yield* TestClock.setTime(Date.parse("2026-01-02T00:00:00.000Z"));
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1003,6 +1005,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     it.effect("finds the cwd on a later line when the first records carry none", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
+        yield* TestClock.setTime(Date.parse("2026-01-02T00:00:00.000Z"));
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const workspace = yield* makeTempDir("t3code-workspace-");
@@ -1023,6 +1026,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     it.effect("reads cwds from short records exactly as the streaming reader does", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
+        yield* TestClock.setTime(Date.parse("2026-01-02T00:00:00.000Z"));
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const prefix = "t3code-workspace-";
@@ -1060,6 +1064,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     it.effect("skips malformed transcripts without failing the scan", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
+        yield* TestClock.setTime(Date.parse("2026-05-04T00:00:00.000Z"));
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const workspace = yield* makeTempDir("t3code-workspace-");
@@ -1100,6 +1105,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+        yield* TestClock.setTime(Date.parse("2026-05-04T00:00:00.000Z"));
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const workspace = yield* makeTempDir("t3code-workspace-");
@@ -1190,7 +1196,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
-    it.effect("imports recent Claude, Codex, and Pi sessions for the selected project only", () =>
+    it.effect("lists and imports only recent Claude, Codex, and Pi sessions", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
@@ -1200,6 +1206,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const piAgentDir = yield* makeTempDir("t3code-pi-agent-");
         const workspace = yield* makeTempDir("t3code-workspace-");
         const otherWorkspace = yield* makeTempDir("t3code-workspace-other-");
+        const olderWorkspace = yield* makeTempDir("t3code-workspace-older-");
 
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-selected", "claude-recent.jsonl"),
@@ -1215,6 +1222,11 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           filePath: path.join(claudeHomePath, "projects", "-other", "claude-other.jsonl"),
           contents: claudeTranscript(otherWorkspace, "claude-other"),
           mtimeMs: nowMs - 24 * 60 * 60 * 1000,
+        });
+        yield* writeTranscript({
+          filePath: path.join(piAgentDir, "sessions", "--older--", "2026-07-10_pi.jsonl"),
+          contents: encodeTranscriptRecord({ type: "session", id: "pi-old", cwd: olderWorkspace }),
+          mtimeMs: nowMs - 45 * 24 * 60 * 60 * 1000,
         });
         yield* writeTranscript({
           filePath: path.join(
@@ -1316,6 +1328,12 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           ].join("\n"),
           mtimeMs: nowMs - 2 * 24 * 60 * 60 * 1000,
         });
+
+        const { candidates } = yield* runScan({ claudeHomePath, codexHomePath, piAgentDir });
+        expect(candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual([
+          { path: workspace, threadCount: 4 },
+          { path: otherWorkspace, threadCount: 1 },
+        ]);
 
         const threads = yield* runRecentThreads({
           claudeHomePath,
