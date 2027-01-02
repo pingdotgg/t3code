@@ -1401,6 +1401,59 @@ describe("rendered Markdown fragment links", () => {
     await expect.element(screen.getByRole("heading", { name: "Setup" })).toBeInViewport();
   });
 });
+describe("rendered Markdown reading position", () => {
+  it("returns to the same heading after scrolling back up and showing another file", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const paragraph = "Some sample text. ".repeat(10);
+    const contents = [
+      "## Start",
+      ...Array.from({ length: 40 }, () => paragraph),
+      ...Array.from(
+        { length: 40 },
+        (_, index) => `## Section ${index + 1}\n\n${paragraph.repeat(2)}`,
+      ),
+    ].join("\n\n");
+    const panel = (preview: ReactNode) => (
+      <div style={{ width: 680, height: 800, display: "flex", flexDirection: "column" }}>
+        {preview}
+      </div>
+    );
+    await using screen = await render(panel(markdownPreview(false, contents, "sample.md")));
+    const scroller = () =>
+      screen.container.querySelector<HTMLElement>("[data-workspace-focus-default]")!;
+    const headingTop = () => {
+      const heading = screen.getByRole("heading", { name: "Section 1", exact: true }).query();
+      return heading
+        ? heading.getBoundingClientRect().top - scroller().getBoundingClientRect().top
+        : null;
+    };
+    await expect.element(screen.getByRole("heading", { name: "Start" })).toBeVisible();
+    await vi.waitFor(() => {
+      scroller().scrollTop += 400;
+      expect(headingTop()).toBeLessThan(0);
+    });
+    await vi.waitFor(() => {
+      const top = headingTop()!;
+      scroller().scrollTop += top - 220;
+      expect(Math.abs(top - 220)).toBeLessThan(2);
+    });
+
+    await screen.rerender(panel(markdownPreview(false, "# Second\n", "second.md")));
+    await expect.element(screen.getByRole("heading", { name: "Second" })).toBeVisible();
+    await screen.rerender(panel(markdownPreview(false, contents, "sample.md")));
+
+    await vi.waitFor(() => {
+      const top = headingTop();
+      expect(top).not.toBeNull();
+      expect(Math.abs(top! - 220)).toBeLessThan(2);
+    });
+  });
+});
+
 describe("rendered Markdown relative images", () => {
   it.each([["2026-11-23T14:05/README.md", "/workspace/2026-11-23T14:05/diagram.png"]])(
     "resolves relative images in %s against its folder",
