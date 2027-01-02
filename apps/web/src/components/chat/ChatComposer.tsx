@@ -2490,6 +2490,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectName,
     ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
     disabled: dictationDisabled,
+    disconnected: environmentUnavailable !== null || !canOperateThread,
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     allowDraftEdits: true,
