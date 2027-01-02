@@ -1448,10 +1448,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     );
   }).pipe(Atom.withLabel("environment-unlisted-thread-keys"));
 
-  // Shells omit older settled threads, so an unlisted continuation hides its copy once live and
-  // removed this generation or absent from its family; listed ones use `movedThreadCopyKeys`.
-  // Hold the last answer while synchronizing or waiting on a family read (idle TTL 0 clears it
-  // once listed again and idle). Cached/empty shells fall back so copies stay reachable.
+  // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
+  // Shells leave out older settled threads, so a missing one is gone only once a live destination
+  // removed it or reads its family without it. Resyncs and pending reads keep the last answer,
+  // which idle TTL 0 forgets once the continuation is listed. Otherwise the copy stays reachable.
   const continuationGoneAtom = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
     return Atom.make((get) => {

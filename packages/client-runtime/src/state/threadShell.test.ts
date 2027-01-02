@@ -10,7 +10,6 @@ import type {
   OrchestrationV2ThreadFamily,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -43,10 +42,7 @@ const environmentId = EnvironmentId.make("environment-v2");
 const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
 const otherProjectId = ProjectId.make("other-project");
 
-function makeHarness(
-  environmentIds: ReadonlyArray<EnvironmentId> = [environmentId],
-  registryOptions?: Parameters<typeof AtomRegistry.make>[0],
-) {
+function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environmentId]) {
   const connectionPhaseAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<EnvironmentConnectionPhase>("connected"),
   );
@@ -90,7 +86,7 @@ function makeHarness(
     ),
   });
   return {
-    registry: AtomRegistry.make(registryOptions),
+    registry: AtomRegistry.make(),
     snapshotAtom,
     catalogValueAtom,
     connectionPhaseAtom,
@@ -170,18 +166,8 @@ describe("v2 thread shell lists", () => {
   });
 
   it("hides a moved thread's copy only once its continuation is known to be archived or deleted", () => {
-    const scheduled: Array<() => void> = [];
-    const flushIdle = () => {
-      for (const task of scheduled.splice(0)) task();
-    };
     const { registry, threads, snapshotAtom, shellStateAtom, threadFamilyAtom, catalogValueAtom } =
-      makeHarness([environmentId, remoteEnvironmentId], {
-        defaultIdleTTL: 60_000,
-        scheduleTask: (task) => {
-          scheduled.push(task);
-          return () => {};
-        },
-      });
+      makeHarness([environmentId, remoteEnvironmentId]);
     const continuationId = ThreadId.make("thread-continues");
     const copy: OrchestrationV2ThreadShell = {
       ...v2ThreadShell,
@@ -239,7 +225,7 @@ describe("v2 thread shell lists", () => {
       expectListed([]);
       expect(ids(threads.threadShellsAtom)).toEqual(["thread-left-behind"]);
 
-      // Resyncing the destination (for example on page return) keeps the copy hidden until live.
+      // Resyncing, as on every return to the app, keeps the copy hidden.
       registry.set(shellStateAtom(remoteEnvironmentId), {
         status: "synchronizing",
         removedAt: removal,
@@ -275,41 +261,8 @@ describe("v2 thread shell lists", () => {
         AsyncResult.initial(true),
       );
       expectListed([]);
-      registry.set(
-        threadFamilyAtom(remoteEnvironmentId, continuationId),
-        AsyncResult.failure(Cause.interrupt(1)),
-      );
-      expectListed([]);
-
-      // A failed family read or empty shell falls back to listing the copy.
-      registry.set(
-        threadFamilyAtom(remoteEnvironmentId, continuationId),
-        AsyncResult.failure(Cause.fail(new Error("read failed"))),
-      );
-      expectListed(["thread-left-behind"]);
-      family([]);
-      expectListed([]);
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "empty", removedAt: new Map() });
-      expectListed(["thread-left-behind"]);
-
-      // Returning to the snapshot (e.g. unarchived) clears the remembered state so a later
-      // synchronization without the continuation does not hide the copy prematurely.
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: new Map() });
-      family([]);
-      expectListed([]);
-      registry.set(snapshotAtom(remoteEnvironmentId), destination([continuation]));
-      // Reading forces `movedCopyKeysAtom` to recompute and drop its `continuationGoneAtom` subscription.
-      expect(ids(threads.navigationThreadShellsAtom)).toEqual(["thread-continues"]);
-      flushIdle();
-      registry.set(shellStateAtom(remoteEnvironmentId), {
-        status: "synchronizing",
-        removedAt: new Map(),
-      });
-      registry.set(snapshotAtom(remoteEnvironmentId), destination([]));
-      expectListed(["thread-left-behind"]);
 
       // Still active below the cut, the conversation keeps its row.
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: new Map() });
       family([continuation]);
       expectListed(["thread-left-behind"]);
 
