@@ -321,3 +321,48 @@ export function makeDevice(options: DeviceOptions) {
 }
 
 export type Device = ReturnType<typeof makeDevice>;
+
+/** A Home row's label is its title, then its status or age, e.g. "Bench short, 4m". */
+const isHomeRow = (label: string | undefined, title: string) =>
+  label === title || label?.startsWith(`${title}, `) === true;
+
+/**
+ * Waits for a Home row and returns its selector, or null. Working threads fold into the Working
+ * shelf, which follows the active threads and starts collapsed, so this scrolls to it and opens it.
+ */
+export const findHomeRow = Effect.fn("device.findHomeRow")(function* (
+  device: Device,
+  title: string,
+) {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const nodes = yield* device.nodes;
+    const row = nodes.find((node) => isHomeRow(node.label, title)) as
+      | (AxNode & { readonly ref?: string })
+      | undefined;
+    const tabBar = nodes.find((node) => node.kind === "tab-bar")?.rect;
+    const covered =
+      row?.rect !== undefined &&
+      tabBar !== undefined &&
+      row.rect.y + row.rect.height > tabBar.y &&
+      row.rect.y < tabBar.y + tabBar.height;
+    // The label ends in a relative time that can tick before the press, so prefer the ref.
+    if (row?.ref && !covered) return `@${row.ref}`;
+    if (row?.label && !covered) return `label="${row.label}"`;
+    if (covered) {
+      // A row the shelf just opened can sit under the tab bar.
+      yield* device.run(["scroll", "down", "0.3"]).pipe(Effect.ignore);
+      continue;
+    }
+    const shelf = (yield* device.state).homeList?.find(
+      (entry) => entry.type === "list-working-shelf",
+    );
+    const header = nodes.find((node) => /^\d+ working threads?$/.test(node.label ?? ""));
+    if (shelf?.expanded === false && header?.label) yield* device.press(`label="${header.label}"`);
+    else if (shelf && attempt % 3 === 1)
+      yield* device.run(["scroll", header ? "down" : "bottom"]).pipe(Effect.ignore);
+    // A crowded list can hold a new row below the fold.
+    else if (!shelf && attempt === 4) yield* device.run(["scroll", "top"]).pipe(Effect.ignore);
+    yield* Effect.sleep("500 millis");
+  }
+  return null;
+});

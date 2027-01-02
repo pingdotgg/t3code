@@ -181,6 +181,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
       baseRef: { compare: { behindBy: 0 } },
       reviewRequests: { nodes: [] },
       latestReviews: { nodes: [] },
+      latestOpinionatedReviews: { nodes: [] },
       labels: { nodes: [] },
       commits: {
         nodes: [
