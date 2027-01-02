@@ -4605,7 +4605,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.catchCause((cause) => Effect.logWarning("Failed to end a restart load", { cause })),
   );
 
-  const runsHeldByCompactionRestart = Effect.fn("Orchestrator.runsHeldByCompactionRestart")(
+  const queuedRunsHeldOnlyByRestart = Effect.fn("Orchestrator.queuedRunsHeldOnlyByRestart")(
     function* (threadId: ThreadId, completed: OrchestrationV2Run) {
       const request = Option.getOrUndefined(
         yield* effectOutbox.get(
@@ -4625,16 +4625,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       );
       // Claude can complete the turn even when the compaction failed.
-      return messages.some(isCompactionCommandMessage) &&
-        turnItems.every((item) => item.status === "completed")
-        ? waiting
-        : [];
+      if (
+        messages.some(isCompactionCommandMessage) &&
+        turnItems.some((item) => item.status !== "completed")
+      )
+        return [];
+      return waiting;
     },
   );
 
   // A hold waits for a person to review what they queued. Nobody reviews messages from agents,
   // the server or scheduled tasks, so a later completed run releases those unless it was stopped.
-  // A retried compaction also releases the messages that only its restart held.
+  // A successful continuation also releases messages paused solely by the restart.
   const releaseCompletedRunHolds = Effect.fn("Orchestrator.releaseCompletedRunHolds")(function* (
     threadId: ThreadId,
     completed: OrchestrationV2Run,
@@ -4664,7 +4666,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const heldByRestart =
       completed.restartContinuationOfRunId === undefined
         ? []
-        : yield* runsHeldByCompactionRestart(threadId, completed);
+        : yield* queuedRunsHeldOnlyByRestart(threadId, completed);
     const now = yield* DateTime.now;
     const released = held.filter(
       (run) => unattended.has(run.userMessageId) || heldByRestart.includes(run.id),
@@ -7699,8 +7701,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         ? command.checksPending
                         : existing.snapshot?.checksState === "pending" ||
                           existing.endedWatch?.checksPending === true) && { checksPending: true }),
+                      // A caller that read the host says what it found; the clients' watch buttons
+                      // only know the link's last sync.
                       ...(command.type === "thread.pull-request.watch" &&
-                        command.checksUnknown && { checksUnknown: true }),
+                        (command.checksUnknown ??
+                          (command.checksPending === undefined &&
+                            existing.snapshot?.checksState == null)) && { checksUnknown: true }),
                       ...(existing.endedWatch?.checksAwaitedSince !== undefined && {
                         checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
                       }),
@@ -23851,11 +23857,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const senderThreadId = message.senderThreadId;
         if (senderThreadId === undefined || senderThreadId === threadId) continue;
         const refused = message.id === refusedMessageId;
-        // A parent hears of its refused follow-up as that task's failed result.
+        // A parent hears of its refused follow-up as that task's failed result. Only the stored run
+        // names the task: the update that ends a run leaves it out.
         if (
           refused &&
-          run.delegatedTaskId !== undefined &&
-          senderThreadId === thread.lineage.parentThreadId
+          senderThreadId === thread.lineage.parentThreadId &&
+          (yield* projectionStore.getRun(threadId, run.id))?.delegatedTaskId !== undefined
         )
           continue;
         const sender = yield* projectionStore.getThreadShell(senderThreadId);

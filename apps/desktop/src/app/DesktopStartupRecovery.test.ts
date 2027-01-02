@@ -37,7 +37,11 @@ it("does not offer a downgrade after a startup failure", () => {
   ).toEqual({ _tag: "Releases" });
 });
 
-it.effect.each([false, true])("shows a refusal after a crash (started: %s)", (started) =>
+it.effect.each([
+  { started: false, kind: "incompatible-database" },
+  { started: true, kind: "incompatible-database" },
+  { started: true, kind: "managed-policy" },
+] as const)("shows a $kind refusal after a crash (started: $started)", ({ started, kind }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const checked = yield* Deferred.make<void>();
@@ -104,12 +108,12 @@ it.effect.each([false, true])("shows a refusal after a crash (started: %s)", (st
       yield* SubscriptionRef.set(state.primaryBackendStartup, {
         _tag: "Failing",
         reason: "Server refused startup",
-        kind: "incompatible-database",
-        output: "Conflicting migration",
+        kind,
+        output: "Refusal details",
       });
       const html = yield* Queue.take(loaded);
-      expect(html).toContain("Conflicting migration");
-      expect(html).not.toContain("tries again");
+      expect(html).toContain("Refusal details");
+      expect(html.includes("tries again")).toBe(kind === "managed-policy");
       yield* SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" });
       yield* Deferred.await(closed);
     }),

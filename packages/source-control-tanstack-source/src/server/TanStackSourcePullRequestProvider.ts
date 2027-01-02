@@ -392,7 +392,6 @@ export const make = Effect.gen(function* () {
       unauthenticated:
         "TanStack Source refused the server's credential. Run `src auth login --web` again, or replace the token saved in Settings.",
     },
-    readsPublicHostWithoutCheckout: true,
     servesHost: (host) => Hosts.tanStackSourceHost(host) !== null,
     getViewer: (input) => viewerOf(input.host ?? definition.publicHost ?? ""),
 

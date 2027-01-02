@@ -3383,6 +3383,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const activeInteractionMode = yield* Ref.make<ProviderInteractionMode | null>(null);
         // Mode values configureSession left the agent in; a later difference is the agent's own change.
         const configuredModes = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+        // Picked options the session refused. Reported at turn start: a resume has no run listening yet.
+        const unappliedSelectOptions = yield* Ref.make<ReadonlySet<string>>(new Set());
         const readModes = Effect.gen(function* () {
           const modes = new Map<string, string>();
           let hasNativeSessionModeOption = false;
@@ -11020,8 +11022,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               },
             );
           }
+          const unapplied = new Set<string>();
           for (const selection of configSelections) {
             if (!availableConfigIds.has(selection.id)) continue;
+            const trackUnapplied =
+              explicitSelections.some((explicit) => explicit.id === selection.id) &&
+              !isModeChoice(selection.id);
             // Advertised values union models; skip per-model rejections instead of failing session open.
             const option = configOptions.find((candidate) => candidate.id === selection.id);
             if (
@@ -11032,15 +11038,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const advertisedValues = option.options.flatMap((entry) =>
                 "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
               );
-              if (!advertisedValues.includes(selection.value)) continue;
+              if (!advertisedValues.includes(selection.value)) {
+                if (trackUnapplied) unapplied.add(selection.id);
+                continue;
+              }
             }
-            yield* writeOption(selection.id, selection.value);
+            const written = yield* writeOption(selection.id, selection.value);
+            if (!written && trackUnapplied) unapplied.add(selection.id);
           }
           // An option such as a provider switch can change which models the agent offers.
           if (modelPending && !(yield* applyCatalogModel())) {
             yield* validateModelSelection(modelSelection);
           }
           for (const selection of flavor.sessionConfigForPolicy?.(runtimePolicy) ?? []) {
+            unapplied.delete(selection.id);
             const option = (yield* runtime.getConfigOptions).find(
               (candidate) => candidate.id === selection.id,
             );
@@ -11140,6 +11151,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* validateModelSelection(modelSelection);
           yield* Ref.set(configuredModes, yield* readModes);
+          yield* Ref.set(unappliedSelectOptions, unapplied);
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
           yield* publishSessionConfiguration(runtime);
         });
@@ -11431,6 +11443,34 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             threadId,
             instanceId: selection.instanceId,
             ...(modelChange === undefined ? {} : { modelChange }),
+            changes,
+          });
+        });
+
+        // Refused options are the model's limit, so the thread must show what the session runs instead.
+        const reportUnappliedOptions = Effect.fnUntraced(function* (threadId: ThreadId) {
+          const unapplied = yield* Ref.getAndSet(unappliedSelectOptions, new Set());
+          const selection = yield* Ref.get(activeSelection);
+          if (unapplied.size === 0 || selection === null) return;
+          const live = yield* runtime.getConfigOptions;
+          const changes: Array<{ id: string; from: string; to: string }> = [];
+          const options = selection.options?.map((option) => {
+            if (!unapplied.has(option.id) || typeof option.value !== "string") return option;
+            const liveOption = live.find((candidate) => candidate.id === option.id);
+            const value =
+              liveOption?.type === "select" ? acpChoiceId(liveOption.currentValue) : undefined;
+            if (value === undefined || value === option.value) return option;
+            changes.push({ id: option.id, from: option.value, to: value });
+            return { ...option, value };
+          });
+          if (options === undefined || changes.length === 0) return;
+          yield* Ref.set(activeSelection, { ...selection, options });
+          yield* emitProviderEvent({
+            type: "thread_model_selection.updated",
+            driver,
+            threadId,
+            instanceId: selection.instanceId,
+            onlyForModel: selection.model,
             changes,
           });
         });
@@ -13170,6 +13210,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
               }
             }
+            yield* reportUnappliedOptions(turnInput.threadId);
             // Checked after activation: a loaded session advertises its own commands.
             const compactionSetup = yield* Ref.get(activeSessionSetup);
             const sessionCommandNames =

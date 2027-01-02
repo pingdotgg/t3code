@@ -1199,6 +1199,7 @@ export const ProviderEvents = {
       readonly from: string;
       readonly to: string;
       readonly instanceId?: ProviderInstanceId;
+      readonly onlyForModel?: string;
     },
   ) =>
     builder(threadId, `option ${input.id}: ${input.from} → ${input.to}`, (turn) =>
@@ -1209,6 +1210,7 @@ export const ProviderEvents = {
             driver: turn.driver,
             threadId: turn.threadId,
             instanceId: input.instanceId ?? turn.instanceId,
+            ...(input.onlyForModel === undefined ? {} : { onlyForModel: input.onlyForModel }),
             changes: [{ id: input.id, from: input.from, to: input.to }],
           },
         ],
