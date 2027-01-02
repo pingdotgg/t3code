@@ -333,7 +333,6 @@
   "774325636ca6ed11": "Ce fil n’a pas de chemin d’espace de travail actif.",
   "2bf8727fc8b84460": "Ouverture du fichier...",
   "3ca50086601d8df1": "Copier le chemin",
-  "d3fb0919525e849b": "Ce fichier contient des données binaires et ne peut pas être affiché sous forme de texte.",
   "aba618e6a2fb5f83": "Aperçu limité au premier Mo d’un fichier tronqué.",
   "2f88c222a37f8bb1": "Touchez une autre ligne pour sélectionner une plage",
   "96d0a9d0e6ec43e4": [["count", "plural", { "one": [["count"], " ligne"], "other": [["count"], " lignes"] }]],

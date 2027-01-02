@@ -333,7 +333,6 @@
   "774325636ca6ed11": "Tråden har ingen aktiv arbetsytesökväg.",
   "2bf8727fc8b84460": "Öppnar filen...",
   "3ca50086601d8df1": "Kopiera sökväg",
-  "d3fb0919525e849b": "Filen innehåller binärdata och kan inte visas som text.",
   "aba618e6a2fb5f83": "Förhandsvisningen är begränsad till den första 1 MB av en avkortad fil.",
   "2f88c222a37f8bb1": "Tryck på en annan rad för att välja ett intervall",
   "96d0a9d0e6ec43e4": [["count", "plural", { "one": [["count"], " rad"], "other": [["count"], " rader"] }]],

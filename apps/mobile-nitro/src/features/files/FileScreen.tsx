@@ -25,7 +25,7 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -39,7 +39,7 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl, useAssetUrlState } from "../../state/assets.ts";
+import { refreshAssetUrl, useAssetUrl, useAssetUrlState } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
@@ -65,7 +65,7 @@ import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
-import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { FittedImage, shareWorkspaceFile, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { ThreadFilesBrowser, ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
@@ -488,15 +488,61 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     : slash;
   const fileDirectory = separator > 0 ? absolutePath.slice(0, separator) : cwd;
 
+  const isBinaryFile =
+    fileResult._tag === "Failure" &&
+    (() => {
+      const error = Cause.squash(fileResult.cause);
+      return isProjectReadFileError(error) && error.failure === "binary_file";
+    })();
+
+  const saveScope = JSON.stringify([threadRef.environmentId, threadRef.threadId, cwd, path]);
+  const saveRequestRef = useRef<{ scope: string; controller: AbortController } | null>(null);
+  const [savingScope, setSavingScope] = useState<string | null>(null);
+  const saving = savingScope === saveScope;
+  useEffect(
+    () => () => {
+      const current = saveRequestRef.current;
+      if (current?.scope === saveScope) {
+        saveRequestRef.current = null;
+        current.controller.abort();
+      }
+    },
+    [saveScope],
+  );
+  const saveWorkspaceFile = () => {
+    if (saveRequestRef.current?.scope === saveScope) return;
+    saveRequestRef.current?.controller.abort();
+    const controller = new AbortController();
+    saveRequestRef.current = { scope: saveScope, controller };
+    setSavingScope(saveScope);
+    void (async () => {
+      try {
+        const url = await refreshAssetUrl(threadRef.environmentId, {
+          _tag: "media-file",
+          threadId: threadRef.threadId,
+          path: absolutePath,
+          disposition: "attachment",
+        });
+        if (controller.signal.aborted) return;
+        if (url === null) {
+          alert(
+            m(msg("Could not save file")),
+            m(msg("The file could not be loaded. Reconnect and try again.")),
+          );
+          return;
+        }
+        await shareWorkspaceFile(url, props.title, m, controller.signal);
+      } finally {
+        if (saveRequestRef.current?.controller === controller) {
+          saveRequestRef.current = null;
+          setSavingScope((current) => (current === saveScope ? null : current));
+        }
+      }
+    })();
+  };
+
   const fileError =
-    fileResult._tag === "Failure"
-      ? (() => {
-          const error = Cause.squash(fileResult.cause);
-          return isProjectReadFileError(error) && error.failure === "binary_file"
-            ? m(msg("This file contains binary data and cannot be shown as text."))
-            : formatQueryError(fileResult.cause);
-        })()
-      : null;
+    fileResult._tag === "Failure" && !isBinaryFile ? formatQueryError(fileResult.cause) : null;
 
   const menu: MenuItem[] = [
     ...(hasRenderedView
@@ -527,6 +573,16 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
           },
         ]
       : []),
+    ...(!(previewsHtml && htmlUrl !== null)
+      ? [
+          {
+            id: "save-file",
+            title: saving ? m(msg("Preparing file…")) : m(msg("Save or share")),
+            icon: "tray.and.arrow.down",
+            onPress: saveWorkspaceFile,
+          },
+        ]
+      : []),
     {
       id: "copy-path",
       title: m(msg("Copy path")),
@@ -548,6 +604,37 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const refresh = () => appAtomRegistry.refresh(fileAtom);
 
   const body = (() => {
+    if (isBinaryFile && file === null) {
+      return (
+        <View
+          layout={{
+            flex: 1,
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 16,
+            paddingLeft: insets.left + 24,
+            paddingRight: insets.right + 24,
+          }}
+        >
+          <ListMessage
+            icon="doc"
+            title={m(msg("No preview for this file"))}
+            detail={m(
+              msg(
+                "This file type can't be shown on mobile. Save or share it to open it in another app.",
+              ),
+            )}
+          />
+          <Button
+            label={saving ? m(msg("Preparing file…")) : m(msg("Save or share"))}
+            icon="tray.and.arrow.down"
+            tone="primary"
+            disabled={saving}
+            onPress={saveWorkspaceFile}
+          />
+        </View>
+      );
+    }
     if (fileError !== null && file === null) {
       return (
         <ListMessage

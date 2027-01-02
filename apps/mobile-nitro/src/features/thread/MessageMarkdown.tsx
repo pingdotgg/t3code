@@ -28,7 +28,6 @@ import {
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
-import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
   fileBasename,
   isAbsolutePath,
@@ -181,11 +180,7 @@ function threadFilePaths(
     : workspaceRoot !== null
       ? resolveWorkspaceFilePath(resolved, workspaceRoot)
       : null;
-  const name = fileBasename(fullPath ?? resolved);
-  const dot = name.lastIndexOf(".");
-  // apps/mobile offers "Save or share" only for a file it knows how to hand over.
-  const shareable =
-    fullPath !== null && dot >= 0 && hostPreviewMimeTypeFromExtension(name.slice(dot)) !== null;
+  const shareable = fullPath !== null;
   return { open: projectPanelPath(relativePath ?? resolved), fullPath, relativePath, shareable };
 }
 
@@ -742,6 +737,7 @@ function runLinkMenuAction(
         _tag: "media-file",
         threadId: threadRef.threadId,
         path: fullPath,
+        disposition: "attachment",
       })
         .then(async (url) => {
           if (url === null) return;
