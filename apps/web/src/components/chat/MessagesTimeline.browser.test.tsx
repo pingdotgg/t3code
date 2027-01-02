@@ -1990,6 +1990,31 @@ describe("MessagesTimeline agent messages", () => {
     ).not.toBeNull();
   });
 
+  it("marks the find match in a message sent with send_to_user", async () => {
+    setup();
+    const runId = RunId.make("run-sent");
+    await using screen = await renderTimeline(
+      [
+        {
+          id: "sent-1",
+          kind: "sent-message",
+          createdAt: CREATED_AT,
+          runId,
+          text: "The **release** is ready.",
+        },
+      ],
+      {
+        findExpanded: true,
+        findQuery: "release",
+        activeFindMatch: { entryId: "sent-1", runId, occurrence: 0 },
+      },
+    );
+    await vi.waitFor(() =>
+      expect([...CSS.highlights.get("t3-thread-find-active")!].map(String)).toEqual(["release"]),
+    );
+    expect(screen.text()).toContain("The release is ready.");
+  });
+
   it.each([
     { attribution: "agent", overrides: { createdBy: "agent", senderThreadId: SENDER_THREAD_ID } },
     { attribution: "automation", overrides: { scheduledTaskId: TASK_ID } },

@@ -602,6 +602,58 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
   ),
 );
 
+it.effect("holds a captain's message until it has seen what the user just wrote", () => {
+  const captainScope = { ...scope, capabilities: new Set(["orchestration", "captain"] as const) };
+  const message = "Both PRs are ready to merge.";
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const say = (as: McpInvocationContext.McpInvocationScope) =>
+      server
+        .callTool({ name: "message_user", arguments: { message } })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, as),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const held = yield* say(captainScope);
+    expect(held.isError).toBe(true);
+    expect(JSON.stringify(held.content)).toContain("actually, don't ship the migration");
+    // The unread message is still on its way; refusing it twice would silence the captain.
+    const sent = yield* say(captainScope);
+    expect(sent.isError).not.toBe(true);
+    expect(sent.structuredContent).toMatchObject({ sentMessage: message });
+
+    // Every other thread's words are already on screen, so it is never offered the tool.
+    expect(yield* say(scope).pipe(Effect.flip)).toMatchObject({ _tag: "InvalidParams" });
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerMessageToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provide(
+          layerCoreSupport({
+            seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+            wrapThreads: (real) => ({
+              getThreadRecords: ((id, fields, filter) =>
+                filter?.turnItemStatuses?.includes("pending") === true
+                  ? Effect.succeed({
+                      turnItems: [
+                        {
+                          type: "user_message",
+                          createdBy: "user",
+                          messageId: "message:unread",
+                          text: "actually, don't ship the migration",
+                        },
+                      ],
+                    } as never)
+                  : real.getThreadRecords(id, fields, filter)) as typeof real.getThreadRecords,
+            }),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("rejects an unknown organize target instead of archiving the calling thread", () => {
   const dispatched: Array<unknown> = [];
   return Effect.gen(function* () {
@@ -740,6 +792,22 @@ it.effect("resolves reused attachment references from stored metadata", () =>
       [stored],
     ).pipe(Effect.flip);
     expect(failure.code).toBe("invalid_request");
+  }),
+);
+
+it.effect("names the upload tool when an attachment belongs to another thread", () =>
+  Effect.gen(function* () {
+    const attachment = yield* decodeMcpAttachmentInput({
+      type: "file",
+      id: "sent-in-another-thread",
+      name: "note.txt",
+      mimeType: "text/plain",
+      sizeBytes: 12,
+    });
+    const failure = yield* AttachmentHandlers.resolveAttachmentReferences([attachment], []).pipe(
+      Effect.flip,
+    );
+    expect(failure.message).toContain("t3_attachment_prepare_upload");
   }),
 );
 

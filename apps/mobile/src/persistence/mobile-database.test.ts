@@ -94,6 +94,27 @@ describe("startup cache rows", () => {
     }),
   );
 
+  it.effect("gives out the thread read at launch once, and not after a clear", () =>
+    Effect.gen(function* () {
+      const queries: Array<string> = [];
+      const { sqlite, database, openSync } = yield* openTestDatabase({ queries });
+      sqlite
+        .prepare("INSERT INTO client_cache VALUES (?, 'thread', 'thread-1', 1, 'cached', 1)")
+        .run(first);
+      const load = database.loadCache(first, "thread", "thread-1");
+      queries.length = 0;
+      MobileDatabase.readLaunchThreadRowSync(first, "thread-1", openSync);
+      expect(yield* load).toEqual(Option.some("cached"));
+      expect(queries).toHaveLength(0);
+      expect(yield* load).toEqual(Option.some("cached"));
+      expect(queries).toHaveLength(1);
+
+      MobileDatabase.readLaunchThreadRowSync(first, "thread-1", openSync);
+      yield* database.clearEnvironmentCache(first);
+      expect(yield* load).toEqual(Option.none());
+    }),
+  );
+
   it.effect("writes in the order asked, and nothing that was encoded before a clear", () =>
     Effect.gen(function* () {
       const started = Promise.withResolvers<void>();
@@ -164,6 +185,18 @@ describe("startup cache rows", () => {
         { ...row, configDigest: "d1" },
       ]);
       expect(MobileDatabase.readHomeRowsSync([first], 1, 2, openSync).rows).toEqual([row]);
+      const hostNamed = {
+        ...digested,
+        payload: JSON.stringify({
+          config: { settings },
+          digest: "d1",
+          hostDigest: { digest: "h1" },
+        }),
+      };
+      yield* database.saveCaches(first, [hostNamed], 0);
+      expect(MobileDatabase.readHomeRowsSync([first], 1, 1, openSync).rows).toEqual([
+        { ...row, configDigest: "h1" },
+      ]);
       expect(read([first, third]).sort()).toEqual([first, third]);
       // One damaged config costs only its own environment the early rows.
       yield* database.saveCache(second, "server-config", "config", 1, "{broken");
