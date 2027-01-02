@@ -239,7 +239,7 @@ describe("SettingsServerControlsRouteScreen", () => {
         switches.find((button) => button.textContent === label)!.click();
         expect(mocks.updateSettings).toHaveBeenLastCalledWith({
           environmentId,
-          input: { patch: { backgroundCompactionEnabled: true } },
+          input: { patch: { externalBrowsersEnabled: true } },
         });
       }
     });
