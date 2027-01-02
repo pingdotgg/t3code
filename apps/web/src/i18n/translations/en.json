@@ -12832,5 +12832,8 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Moved,", "other": ["Moved ", ["count"], ","] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Removed,", "other": ["Removed ", ["count"], ","] }]],
   "40bd74cc95beb06e": "Could not remove the thread from the captain",
-  "5aabe752b834d77e": "Could not move the thread to the captain"
+  "5aabe752b834d77e": "Could not move the thread to the captain",
+  "10b816c8da726f85": "Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. When off, they stay hidden: the Cite shortcut still works, and Tab shows them for a selection in a reply.",
+  "b2fda02e0dbdd3a9": "Reset selection actions to default",
+  "6c7f99e5fe49029c": "cite quote side chat read aloud select text double click popup toolbar"
 }

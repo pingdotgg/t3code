@@ -13366,5 +13366,8 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Movido,", "other": ["Movidos ", ["count"], ","] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Quitado,", "other": ["Quitados ", ["count"], ","] }]],
   "40bd74cc95beb06e": "No se pudo quitar el hilo del capitán",
-  "5aabe752b834d77e": "No se pudo mover el hilo al capitán"
+  "5aabe752b834d77e": "No se pudo mover el hilo al capitán",
+  "10b816c8da726f85": "Muestra Citar, Preguntar en chat lateral y Leer desde aquí cuando seleccionas texto en la respuesta de un agente. Si está desactivado, permanecen ocultas: el atajo de Citar sigue funcionando y Tab las muestra para una selección en una respuesta.",
+  "b2fda02e0dbdd3a9": "Restablecer acciones de selección a los valores predeterminados",
+  "6c7f99e5fe49029c": "citar cita chat lateral leer en voz alta seleccionar texto doble clic ventana emergente barra"
 }

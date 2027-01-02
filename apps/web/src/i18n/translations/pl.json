@@ -14244,5 +14244,8 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Przekazane,", "few": ["Przekazane ", ["count"], ","], "many": ["Przekazane ", ["count"], ","], "other": ["Przekazane ", ["count"], ","] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Zabrane,", "few": ["Zabrane ", ["count"], ","], "many": ["Zabrane ", ["count"], ","], "other": ["Zabrane ", ["count"], ","] }]],
   "40bd74cc95beb06e": "Nie udało się zabrać wątku kapitanowi",
-  "5aabe752b834d77e": "Nie udało się przekazać wątku kapitanowi"
+  "5aabe752b834d77e": "Nie udało się przekazać wątku kapitanowi",
+  "10b816c8da726f85": "Pokazuje Zacytuj, Zapytaj w czacie bocznym i Czytaj od tego miejsca po zaznaczeniu tekstu w odpowiedzi agenta. Po wyłączeniu pozostają ukryte: skrót Zacytuj nadal działa, a Tab pokazuje je dla zaznaczenia w odpowiedzi.",
+  "b2fda02e0dbdd3a9": "Przywróć domyślne działania na zaznaczeniu",
+  "6c7f99e5fe49029c": "zacytuj cytat czat boczny czytaj na głos zaznacz tekst podwójne kliknięcie wyskakujące okno pasek"
 }
