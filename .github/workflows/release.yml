@@ -846,7 +846,7 @@ jobs:
     needs: [preflight]
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.release_channel == 'nightly' }}
     runs-on: blacksmith-32vcpu-ubuntu-2404
-    timeout-minutes: 45
+    timeout-minutes: 12
     continue-on-error: true
     permissions:
       contents: read
@@ -866,11 +866,21 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # Takes about 10 seconds, but has hung for 18 minutes, and checkout has no time limit.
       - name: Checkout
+        id: checkout
         if: steps.key.outputs.present == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
+        with: &nitro_checkout
           ref: ${{ needs.preflight.outputs.ref }}
+
+      - name: Retry checkout
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: *nitro_checkout
 
       - name: Drop checkout credentials
         if: steps.key.outputs.present == 'true'
@@ -880,6 +890,7 @@ jobs:
         id: build
         if: steps.key.outputs.present == 'true'
         continue-on-error: true
+        timeout-minutes: 7
         uses: ./.github/actions/build-nitro-android
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
@@ -1004,6 +1015,7 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-ci-deps/
             /.github/scripts/
+            /apps/server/src/cloud/releasePatch.ts
             /package.json
             /pnpm-workspace.yaml
           sparse-checkout-cone-mode: false
@@ -1085,6 +1097,20 @@ jobs:
       - name: Wait for nightly Android APK
         wait: android_apk
 
+      # Lets servers update from the previous release by downloading only what changed.
+      # Without a patch they download the full archive, so a failure here never stops
+      # the release.
+      - name: Build CLI update patches
+        if: needs.preflight.outputs.release_channel != 'preview' && startsWith(needs.preflight.outputs.previous_tag, 'v')
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          PREVIOUS_TAG: ${{ needs.preflight.outputs.previous_tag }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          node .github/scripts/cli-patches.mjs "$PREVIOUS_TAG" "$RELEASE_VERSION" \
+            release-assets "$RUNNER_TEMP/cli-patches"
+
       # The desktop build omits the publish config for preview versions, so
       # electron-builder emits no updater manifests for them. Refuse to publish
       # if one shows up anyway: a `latest*.yml` or `nightly*.yml` on a preview
@@ -1148,6 +1174,13 @@ jobs:
                 [[ -f "$apk" ]] && echo "$apk"
               done
             fi
+            # The script moves only finished, verified patches here.
+            for patch in "$RUNNER_TEMP"/cli-patches/*.patch; do
+              [[ -f "$patch" ]] || continue
+              sum="$(cd "${patch%/*}" && sha256sum "${patch##*/}")" || continue
+              echo "$sum" >> release-assets/SHA256SUMS
+              echo "$patch"
+            done
             echo 'release-assets/SHA256SUMS'
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"

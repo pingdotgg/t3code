@@ -22,13 +22,14 @@ import { AllSelection, TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { act, fakeTimers, render } from "../../test/render";
 
 import {
+  buildDocJson,
   flatToMarkdown,
   flatToPm,
   markdownToFlat,
@@ -380,7 +381,6 @@ function RecordingComposer({ cancel }: { cancel: () => void }) {
     },
     disabled: false,
     terminalOpen: false,
-    modelPickerOpen: false,
   });
   return composer("");
 }
@@ -1142,6 +1142,7 @@ it.each([
   ["- a\n- b\n- c", "- a\n- b\n- c"],
   ["- a\n- b\n", "- a\n- b\n- "],
   ["- a\n- b\n\n", "- a\n- b\n- \n- "],
+  ["  + a\n    * nested\n  * b\n", "- a\n  * nested\n- b\n- "],
   [
     "First example line.\nSecond example line.\nThird example line.\nFourth example line.",
     "- First example line.\n- Second example line.\n- Third example line.\n- Fourth example line.",
@@ -1162,14 +1163,55 @@ it.each([
     clipboardData.setData("text/plain", pasted);
     editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
   });
-  expect(serializeEditorDoc(editor.state.doc).value).toBe(`- test\n- test\n${items}\n- test`);
+  const serialized = serializeEditorDoc(editor.state.doc).value;
+  expect(serialized).toBe(`- test\n- test\n${items}\n- test`);
+  const rebuilt = editor.schema.nodeFromJSON(buildDocJson(serialized, () => null));
+  expect(editor.state.doc.toString()).toBe(rebuilt.toString());
 });
 
 it.each([
-  ["1. a\n2. b\n   - c", "8. x\n9. a\n10. b\n    - c\n11. y\n    - z"],
-  ["1. a\n2. b\n   - c\n3. d", "8. x\n9. a\n10. b\n    - c\n11. d\n12. y\n    - z"],
-])("pastes %j into item 9 with nested items kept under item 10", async (pasted, expected) => {
-  await using screen = await mountEditor("8. x\n9. \n10. y\n    - z");
+  ["* a\n* [x] b", "- a\n* [x] b", ""],
+  ["* a\n  - [x", "- a\n  * [x] b", "] b"],
+])(
+  "keeps pasted marker when normalizing %j would change item type",
+  async (pasted, items, target) => {
+    await using screen = await mountEditor(`- test\n- ${target}\n- test`);
+    const { editor } = screen;
+    let at = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (at === -1 && node.type.name === "paragraph" && node.textContent === target) at = pos + 1;
+    });
+    expect(at).toBeGreaterThan(0);
+    await act(async () => {
+      editor.commands.setTextSelection(at);
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      editor.view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+      );
+    });
+    const serialized = serializeEditorDoc(editor.state.doc).value;
+    expect(serialized).toBe(`- test\n${items}\n- test`);
+    const rebuilt = editor.schema.nodeFromJSON(buildDocJson(serialized, () => null));
+    expect(editor.state.doc.toString()).toBe(rebuilt.toString());
+  },
+);
+
+it.each([
+  ["1. a\n2. b\n   - c", "8. x\n9. \n10. y\n    - z", "8. x\n9. a\n10. b\n    - c\n11. y\n    - z"],
+  [
+    "1. a\n2. b\n   - c\n3. d",
+    "8. x\n9. \n10. y\n    - z",
+    "8. x\n9. a\n10. b\n    - c\n11. d\n12. y\n    - z",
+  ],
+  ["  1. parent\n     - child", "9. x\n10. \n11. y", "9. x\n10. parent\n    - child\n11. y"],
+  [
+    "    * a\n      + a1\n  + b",
+    "- parent\n  - \n  - after",
+    "- parent\n  - a\n    + a1\n  - b\n  - after",
+  ],
+])("pastes %j into %j keeping nested items aligned", async (pasted, initial, expected) => {
+  await using screen = await mountEditor(initial);
   const { editor } = screen;
   let emptyItemAt = -1;
   editor.state.doc.descendants((node, pos) => {
@@ -1183,15 +1225,24 @@ it.each([
     clipboardData.setData("text/plain", pasted);
     editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
   });
-  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+  const serialized = serializeEditorDoc(editor.state.doc).value;
+  expect(serialized).toBe(expected);
+  const rebuilt = editor.schema.nodeFromJSON(buildDocJson(serialized, () => null));
+  expect(editor.state.doc.toString()).toBe(rebuilt.toString());
 });
 
 it.each([
+  ["- [x] shipped", "shipped", "Ready\n", "- [ ] Ready\n- [x] shipped"],
+  ["- [x] done", "done", "Ready\n", "- [x] Ready\n- [ ] ", "replace"],
+  ["- [x] ", "", "Ready\n", "- [x] Ready\n- [ ] "],
+  ["- [ ] later", "later", "- [x] done\n- [ ] do ", "- [x] done\n- [ ] do later"],
+  ["- [x] built", "built", "- [ ] test\n", "- [ ] test\n- [x] built"],
+  ["- [ ] next", "next", "- [x] built\n", "- [x] built\n- [ ] next"],
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
   ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
 ])(
-  "pastes one line at the start of a list item as text",
-  async (initial, target, pasted, result) => {
+  "keeps list markers when pasting at the start of an item in %j",
+  async (initial, target, pasted, result, mode = "insert") => {
     await using screen = await mountEditor(initial);
     const { editor } = screen;
     let at = -1;
@@ -1200,7 +1251,9 @@ it.each([
     });
     expect(at).toBeGreaterThan(0);
     await act(async () => {
-      editor.commands.setTextSelection(at);
+      editor.commands.setTextSelection(
+        mode === "replace" ? { from: at, to: at + target.length } : at,
+      );
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", pasted);
       editor.view.dom.dispatchEvent(
@@ -1291,6 +1344,22 @@ describe("Backspace at the start of a nested item", () => {
     await userEvent.keyboard("{Backspace}");
     await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
   });
+});
+
+it("extends a selection to the start of a checkbox on the first line", async () => {
+  await using screen = await mountEditor("- [ ] first task");
+  const { editor } = screen;
+  await focusAt(editor, "end");
+  window.getSelection()!.modify("extend", "backward", "documentboundary");
+  await vi.waitFor(() => expect(window.getSelection()!.toString()).toBe("first task"));
+});
+
+it("leaves the list with Shift+Enter from an empty bullet under a checkbox", async () => {
+  await using screen = await mountEditor("- [ ] task\n  - child\n  - ");
+  const { editor } = screen;
+  await focusAt(editor, "end");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}after");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("- [ ] task\n  - child\n\nafter");
 });
 
 it("moves the caret to the line start and end with Home and End in a thread pop-out", async () => {
@@ -1407,4 +1476,41 @@ it("focuses the composer while a voice typing edit is still unread", async () =>
   });
 
   await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("hello"));
+});
+
+it.each([true, false])(
+  "keeps the caret after multiline text a dictation tool inserts (rich text: %s)",
+  async (richTextEnabled) => {
+    await using screen = await mountEditor("", richTextEnabled);
+    const { editor } = screen;
+    await act(async () => editor.view.focus());
+    await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
+
+    await act(() => cdp().send("Input.insertText", { text: "First.\n\nSecond." }));
+    await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toContain("Second."));
+    await userEvent.keyboard("X");
+
+    await vi.waitFor(() =>
+      expect(serializeEditorDoc(editor.state.doc).value).toBe("First.\n\nSecond.X"),
+    );
+  },
+);
+
+it.each([
+  ["replaces a selected draft that starts with a rule", "---\n\nOld", true, "First.\n\nSecond.X"],
+  ["ends a list at a blank line", "- one", false, "- oneFirst.\n\nSecond.X"],
+])("%s with multiline dictated text", async (_, value, selectAll, expected) => {
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus("end");
+    if (selectAll) editor.commands.selectAll();
+  });
+  await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
+
+  await act(() => cdp().send("Input.insertText", { text: "First.\n\nSecond." }));
+  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toContain("Second."));
+  await userEvent.keyboard("X");
+
+  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
 });

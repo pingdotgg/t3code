@@ -5,13 +5,16 @@ import {
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   isCompactionCommandMessage,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
 const HANDOFF_BYTE_CAP = 64_000;
@@ -69,6 +72,40 @@ export function latestNativeContextUsage(
     };
   }
   return latest;
+}
+
+/** The `/compact` run that rewrote the native context after `reportedAt`, making that usage stale. */
+export function compactionSinceUsage<
+  Run extends Pick<
+    OrchestrationV2Run,
+    "providerThreadId" | "status" | "startedAt" | "userMessageId"
+  >,
+>(
+  projection: {
+    readonly runs: ReadonlyArray<Run>;
+    readonly messages: ReadonlyArray<
+      Pick<
+        OrchestrationV2ThreadProjection["messages"][number],
+        "id" | "role" | "text" | "attachments"
+      >
+    >;
+  },
+  providerThreadId: OrchestrationV2ProviderThread["id"],
+  reportedAt: string,
+) {
+  const compactions = new Set(
+    projection.messages.filter(isCompactionCommandMessage).map((message) => message.id),
+  );
+  if (compactions.size === 0) return undefined;
+  const reported = Date.parse(reportedAt);
+  return projection.runs.findLast(
+    (run) =>
+      run.status === "completed" &&
+      run.providerThreadId === providerThreadId &&
+      compactions.has(run.userMessageId) &&
+      run.startedAt !== null &&
+      DateTime.toEpochMillis(run.startedAt) > reported,
+  );
 }
 
 /** Native occupancy survives selection changes; the previous model window and compaction threshold do not. */
@@ -168,6 +205,10 @@ export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
   let text: string;
+  const sentMessage =
+    item.type === "dynamic_tool" && item.status === "completed"
+      ? sentMessageFromToolItem(item)
+      : undefined;
   switch (item.type) {
     case "user_message":
       text = withMessageSenderNote(item, item.text);
@@ -184,7 +225,9 @@ export function historicalMessage(
       break;
     case "dynamic_tool":
       // Handoff reads strip tool arguments and results; the item ID lets the next provider read them.
-      text = `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
+      text =
+        sentMessage ??
+        `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
       break;
     case "web_search": {
       const refs = new Set([
@@ -220,7 +263,8 @@ export function historicalMessage(
     itemId: item.id,
     providerThreadId: item.providerThreadId,
     status: item.status,
-    kind: item.type,
+    // What the agent told the user is conversation, however it was sent.
+    kind: sentMessage === undefined ? item.type : "assistant_message",
     ...(item.type === "user_message" &&
     (item.createdBy !== "user" || item.scheduledTaskId !== undefined)
       ? { automatedPrompt: true }
@@ -397,16 +441,11 @@ export function selectHistory(input: {
     message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
   const isUserInstruction = (message: OrchestrationV2HistoricalMessage) =>
     !message.automatedPrompt && isInstruction(message);
-  const latestUser = messages.findLastIndex(isUserInstruction);
-  const latest = messages.findLastIndex(isInstruction);
-  tryAdd(latestUser);
-  // An automated prompt may be the thread's brief: it yields to typed instructions, not to a reply.
-  if (latest !== latestUser) {
-    tryAdd(messages.findIndex(isUserInstruction));
-    tryAdd(latest);
-  }
-  tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
+  tryAdd(messages.findLastIndex(isUserInstruction));
   tryAdd(messages.findIndex(isUserInstruction));
+  // An automated prompt may be the thread's brief: it yields to typed instructions, not to a reply.
+  tryAdd(messages.findLastIndex(isInstruction));
+  tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
   tryAdd(
     messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),

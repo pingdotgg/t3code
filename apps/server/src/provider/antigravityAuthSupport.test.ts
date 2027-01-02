@@ -26,6 +26,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  splitSessionEnvironment,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -127,12 +128,18 @@ describe("Antigravity process environment", () => {
     expect(geminiKey.GOOGLE_API_KEY).toBeUndefined();
     expect(geminiKey.GOOGLE_CLOUD_PROJECT).toBeUndefined();
 
-    const vertexKey = spawnFor({
+    const platform = {
       authMethod: "agent-platform",
-      apiKey: "vertex-secret",
-      gcpProject: "",
-      gcpLocation: "",
-    });
+      apiKey: "",
+      gcpProject: "proj",
+      gcpLocation: "us-central1",
+      googleApplicationCredentials: "/instance/service-account.json",
+    } as const;
+    expect(spawnFor(platform).GOOGLE_APPLICATION_CREDENTIALS).toBe(
+      platform.googleApplicationCredentials,
+    );
+    const vertexKey = spawnFor({ ...platform, apiKey: "vertex-secret" });
+    expect(vertexKey.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
     expect(vertexKey.GOOGLE_API_KEY).toBe("vertex-secret");
     expect(vertexKey.GEMINI_API_KEY).toBeUndefined();
 
@@ -158,6 +165,34 @@ describe("Antigravity process environment", () => {
     });
     expect(personal.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
     expect(personal.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+  });
+
+  it("keeps every T3 Code variable of a thread out of a process its siblings share", () => {
+    const instance = { PATH: "/bin", T3CODE_HOME: "/home/t3", T3CODE_THREAD_ID: "outer" };
+    const split = (thread: string) =>
+      splitSessionEnvironment(
+        {
+          ...instance,
+          PROJECT_VARIABLE: "same for the project",
+          T3CODE_THREAD_ID: thread,
+          T3CODE_ADDED_LATER: `owner ${thread}`,
+          T3_ACP_MCP_AUTHORIZATION: `Bearer ${thread}`,
+        },
+        instance,
+      );
+    expect(split("one").process).toEqual(split("two").process);
+    expect(split("one")).toEqual({
+      session: {
+        T3CODE_THREAD_ID: "one",
+        T3CODE_ADDED_LATER: "owner one",
+        T3_ACP_MCP_AUTHORIZATION: "Bearer one",
+      },
+      process: {
+        PATH: "/bin",
+        T3CODE_HOME: "/home/t3",
+        PROJECT_VARIABLE: "same for the project",
+      },
+    });
   });
 });
 
@@ -596,7 +631,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
   );
 
-  it.effect.skipIf(!symlinksSupported)(
+  it.effect.skipIf(!symlinksSupported || HostProcess.Platform.defaultValue() === "win32")(
     "links the user's global rule files and never replaces the profile's own",
     () =>
       Effect.gen(function* () {
@@ -609,6 +644,8 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.makeDirectory(path.join(userGemini, "config", "rules"), { recursive: true });
         yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents rule");
         yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
+        yield* fs.writeFileString(path.join(userGemini, "config", "AGENTS.md"), "config agents");
+        yield* fs.writeFileString(path.join(userGemini, "config", "GEMINI.md"), "config gemini");
         yield* fs.writeFileString(
           path.join(userGemini, "config", "rules", "custom.md"),
           "global custom rule",
@@ -620,6 +657,12 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         );
         expect(yield* fs.readLink(path.join(profileDirectory, "GEMINI.md"))).toBe(
           path.join(userGemini, "GEMINI.md"),
+        );
+        expect(yield* fs.readLink(path.join(profileDirectory, "config", "AGENTS.md"))).toBe(
+          path.join(userGemini, "config", "AGENTS.md"),
+        );
+        expect(yield* fs.readLink(path.join(profileDirectory, "config", "GEMINI.md"))).toBe(
+          path.join(userGemini, "config", "GEMINI.md"),
         );
         expect(yield* fs.readLink(path.join(profileDirectory, "config", "rules"))).toBe(
           path.join(userGemini, "config", "rules"),
@@ -700,6 +743,8 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.makeDirectory(path.join(userGemini, "config", "rules"), { recursive: true });
         yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents rule");
         yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini rule");
+        yield* fs.writeFileString(path.join(userGemini, "config", "AGENTS.md"), "config agents");
+        yield* fs.writeFileString(path.join(userGemini, "config", "GEMINI.md"), "config gemini");
         yield* fs.writeFileString(
           path.join(userGemini, "config", "rules", "custom.md"),
           "global custom rule",
@@ -719,6 +764,12 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         expect(yield* fs.readFileString(profileMcpConfig)).toBe("{}");
         expect(yield* fs.readFileString(profileAgents)).toBe("global agents rule");
         expect(yield* fs.readFileString(profileGemini)).toBe("global gemini rule");
+        expect(yield* fs.readFileString(path.join(profileDirectory, "config", "AGENTS.md"))).toBe(
+          "config agents",
+        );
+        expect(yield* fs.readFileString(path.join(profileDirectory, "config", "GEMINI.md"))).toBe(
+          "config gemini",
+        );
         expect(
           yield* fs.readFileString(path.join(profileDirectory, "config", "rules", "custom.md")),
         ).toBe("global custom rule");

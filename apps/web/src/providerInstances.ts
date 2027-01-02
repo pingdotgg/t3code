@@ -35,6 +35,8 @@ export interface ProviderInstanceEntry {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
   readonly displayName: string;
+  /** Badge letters, set where settings are applied and only for an entry that shows a badge. */
+  readonly initials?: string | undefined;
   readonly accentColor?: string | undefined;
   readonly acpRegistryAgentId?: string | undefined;
   readonly acpRegistryIconUrl?: string | undefined;
@@ -124,6 +126,16 @@ export function deriveProviderEntriesByEnvironment(
   return byEnvironment;
 }
 
+function withInitials(
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+): ReadonlyArray<ProviderInstanceEntry> {
+  return entries.map((entry) =>
+    shouldShowInstanceBadge(entry, entries)
+      ? { ...entry, initials: resolveProviderInstanceInitials(entry, entries) }
+      : entry,
+  );
+}
+
 // The snapshot includes instances enabled by any project; machine settings alone do not.
 export function brandProviderInstanceEntries(
   entries: ReadonlyArray<ProviderInstanceEntry>,
@@ -137,7 +149,7 @@ export function deriveBrandedProviderInstanceEntries(
   settings: Pick<ServerSettings, "providerInstances"> | null | undefined,
 ): ReadonlyArray<ProviderInstanceEntry> {
   const derived = deriveProviderInstanceEntries(providers);
-  return settings ? brandProviderInstanceEntries(derived, settings) : derived;
+  return withInitials(settings ? brandProviderInstanceEntries(derived, settings) : derived);
 }
 
 /** projectId applies project overrides; explicit null uses machine settings. */
@@ -146,20 +158,27 @@ export function applyProviderInstanceSettings(
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
-  return entries.map((entry) => {
-    const enabled = resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
-    return applyProviderInstanceBranding(
-      enabled === entry.enabled ? entry : { ...entry, enabled },
-      settings,
-    );
-  });
+  return withInitials(
+    entries.map((entry) => {
+      const enabled = resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
+      return applyProviderInstanceBranding(
+        enabled === entry.enabled ? entry : { ...entry, enabled },
+        settings,
+      );
+    }),
+  );
 }
 
 function applyProviderInstanceBranding(
   entry: ProviderInstanceEntry,
   settings: Pick<ServerSettings, "providerInstances">,
 ): ProviderInstanceEntry {
-  if (!Object.hasOwn(settings.providerInstances, entry.instanceId)) return entry;
+  if (
+    entry.driverKind !== "acpRegistry" ||
+    !Object.hasOwn(settings.providerInstances, entry.instanceId)
+  ) {
+    return entry;
+  }
   return { ...entry, ...resolveAcpRegistryBranding(entry.snapshot, settings) };
 }
 

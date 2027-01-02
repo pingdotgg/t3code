@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as CliError from "effect/cli/CliError";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
@@ -41,6 +42,36 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("backfills each thread head and retains item order across the progress migration", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 193 });
+      const at = "2026-01-01T00:00:00.000Z";
+      for (const id of ["a", "b"])
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES(${id},'p',${id},'codex','full-access','default',${at},${at},'{}')`;
+      yield* sql`INSERT INTO orchestration_events(event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,actor_kind,payload_json,metadata_json,application_event_version)
+        VALUES ('e1','thread','a',1,'thread.created',${at},'user','{}','{}',2), ('e2','thread','b',1,'thread.created',${at},'user','{}','{}',2),
+          ('e3','thread','a',2,'turn-item.updated',${at},'user','{}','{}',2)`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json)
+        VALUES('i','a',12,'command_execution','running',${at},'{}')`;
+      yield* runMigrations();
+      assert.deepEqual(
+        (yield* sql`SELECT last_sequence FROM orchestration_v2_projection_threads ORDER BY thread_id`).map(
+          (row) => row.last_sequence,
+        ),
+        [3, 2],
+      );
+      assert.deepEqual(
+        (yield* sql`SELECT ordinal FROM orchestration_v2_projection_turn_items INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx WHERE inline_work_output >= 0 AND thread_id='a'`).map(
+          (row) => row.ordinal,
+        ),
+        [12],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -148,6 +179,7 @@ describe("runMigrations", () => {
       const failure = yield* Effect.flip(runMigrations());
       assert.equal(failure._tag, "MigrationError");
       assert.include(failure.message, `${newerMigrationId}_NewerV2Migration`);
+      assert.equal(CliError.getUserMessage(failure), failure.message);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

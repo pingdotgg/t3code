@@ -280,8 +280,8 @@ export function ThreadLineageWorkflowRow({
                         provider={provider}
                         providers={providers}
                         providerEntries={providerEntries}
-                        driver={driver}
                         anyInstanceBadge={anyInstanceBadge}
+                        driver={driver}
                         onOpen={onOpenThread}
                       />
                     ))}
@@ -299,8 +299,8 @@ export function ThreadLineageWorkflowRow({
               provider={provider}
               providers={providers}
               providerEntries={providerEntries}
-              driver={driver}
               anyInstanceBadge={anyInstanceBadge}
+              driver={driver}
               onOpen={onOpenThread}
             />
           ))}

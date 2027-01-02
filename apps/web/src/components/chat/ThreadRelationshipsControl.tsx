@@ -39,6 +39,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
@@ -73,19 +74,19 @@ import {
   useReopenedRemoteTasks,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
-  useSubagentChildShellsComplete,
+  useExcludedSubagentIds,
   useThreadHasSubagents,
 } from "../../state/entities";
 import {
   useEnvironmentConnected,
   useEnvironmentLabel,
   useEnvironmentProvidersIgnoringCheckedAt,
+  useEnvironmentsWithInstanceBadge,
 } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import {
   applyProviderInstanceSettings,
-  brandProviderInstanceEntries,
-  type ProviderInstanceEntry,
+  deriveProviderEntriesByEnvironment,
   deriveProviderInstanceEntries,
   hasInstanceBadge,
 } from "../../providerInstances";
@@ -156,6 +157,7 @@ function ThreadLineageRowList(props: {
         ref={listRef}
         tabIndex={-1}
         aria-label={gt`Related threads`}
+        aria-keyshortcuts="Space Shift+Space"
         className="m-0 max-h-[13.5rem] list-none overflow-y-auto p-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 has-data-workflow-expanded:max-h-[min(28rem,55dvh)]"
       >
         {props.children}
@@ -181,9 +183,7 @@ type RemoteSubagent = OrchestrationV2Subagent & {
 };
 
 /** A task delegated to a linked environment has no thread here, so it gets its own row kind. */
-type LineageRow =
-  | ThreadRelationshipWalkRow
-  | { readonly remote: RemoteSubagent; readonly entries: ReadonlyArray<ProviderInstanceEntry> };
+type LineageRow = ThreadRelationshipWalkRow | { readonly remote: RemoteSubagent };
 
 const lineageRowStatus = (row: LineageRow) =>
   "remote" in row ? row.remote.status : row.edge.status;
@@ -338,19 +338,23 @@ function RemoteSubagentRow(props: {
   readonly agent: RemoteSubagent;
   /** The thread that delegated the task; its environment holds the link and its panel shows the read. */
   readonly parentRef: ScopedThreadRef;
-  readonly entries: ReadonlyArray<ProviderInstanceEntry>;
+  /** The providers of the environment the task runs in, which its provider instance belongs to. */
+  readonly providers: ReadonlyArray<ServerProvider> | undefined;
   readonly anyInstanceBadge: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   const { remoteChild } = props.agent;
-  const remoteSettings = useAtomValue(
-    serverEnvironment.settingsValueAtom(remoteChild.environmentId),
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(remoteChild.environmentId));
+  const provider = props.providers?.find(
+    (entry) => entry.instanceId === props.agent.providerInstanceId,
   );
-  const provider = props.entries[0]?.snapshot;
-  const remoteProviderEntries = remoteSettings
-    ? brandProviderInstanceEntries(props.entries, remoteSettings)
-    : props.entries;
+  const environmentId = remoteChild.environmentId;
+  const providers = props.providers ?? [];
+  const entriesByInstanceId = deriveProviderEntriesByEnvironment([
+    settings ? [environmentId, providers, settings] : [environmentId, providers],
+  ]).get(environmentId);
+  const providerEntries = [...(entriesByInstanceId?.values() ?? [])];
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const childTitle = useQuietThreadShellSelector(childRef, selectShellTitle);
   const connected = useEnvironmentConnected(remoteChild.environmentId);
@@ -394,7 +398,7 @@ function RemoteSubagentRow(props: {
             // The task's own driver here is only a "remote" label.
             driver={provider?.driver}
             provider={provider}
-            providerEntries={remoteProviderEntries}
+            providerEntries={providerEntries}
             anyInstanceBadge={props.anyInstanceBadge}
             fallbackIcon={BotIcon}
             status={status}
@@ -569,10 +573,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const ref = scopeThreadRef(props.environmentId, props.threadId);
   const projection = useThreadOutline(ref)?.projection ?? null;
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const badgedEnvironments = useEnvironmentsWithInstanceBadge();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
   const threadHasSubagents = useThreadHasSubagents(ref);
-  const childShellsComplete = useSubagentChildShellsComplete(ref);
+  const excludedChildIds = useExcludedSubagentIds(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
@@ -715,15 +720,16 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   // The parent keeps a record of an agent whose thread is gone; the title lookup below tells a
   // deleted thread from one archived since the archived snapshot was read.
   const isAgentWithoutThread = ({ threadId, edge }: ThreadRelationshipWalkRow) =>
-    childShellsComplete &&
+    excludedChildIds?.has(threadId) === true &&
     edge.kind === "subagent" &&
     !isParentThreadRelationship(edge, props.threadId) &&
     isFinishedAgentStatus(edge.status) &&
     graph.nodes.get(threadId)?.missing === true;
+  const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
   const unlistedThreadIds = relationshipRows
     .filter(
       (row) =>
-        !relationshipShells.some((thread) => thread.id === row.threadId) &&
+        !liveShellIds.has(row.threadId) &&
         (row.edge.kind !== "subagent" ||
           isAgentWithoutThread(row) ||
           !subagentsByThreadId.get(row.threadId)?.title),
@@ -765,7 +771,6 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     if (edge.kind !== "subagent" || isParent) return "related";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });
-  const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
   const hasOmittedAppOwnedChild = (rows: ReadonlyArray<ThreadRelationshipWalkRow>) =>
     rows.some(({ threadId, edge }) => {
       if (edge.kind !== "subagent" || isParentThreadRelationship(edge, props.threadId)) {
@@ -806,18 +811,15 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       remoteByChild.set(key, remote);
     }
   }
-  // Instance ids repeat across environments. Check badges per row, then align the whole list.
-  const remoteRows = [...remoteByChild.values()].map((remote) => {
-    const provider = providersByEnvironment
-      .get(remote.remoteChild.environmentId)
-      ?.find((entry) => entry.instanceId === remote.providerInstanceId);
-    return { remote, entries: deriveProviderInstanceEntries(provider ? [provider] : []) };
-  });
+  // Local and remote rows share one list, so a tag on either moves every status dot.
   const anyInstanceBadge =
     hasInstanceBadge(providerEntries) ||
-    remoteRows.some(({ entries }) => hasInstanceBadge(entries));
-  const { remoteActive = [], remotePrevious = [] } = Arr.groupBy(remoteRows, ({ remote }) =>
-    isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive",
+    [...remoteByChild.values()].some(({ remoteChild }) =>
+      badgedEnvironments.has(remoteChild.environmentId),
+    );
+  const { remoteActive = [], remotePrevious = [] } = Arr.groupBy(
+    [...remoteByChild.values()].map((remote) => ({ remote })),
+    ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
   const groups: ReadonlyArray<{
     id: string;
@@ -1141,8 +1143,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           provider={provider}
           providers={providers}
           providerEntries={providerEntries}
-          driver={providerDriver}
           anyInstanceBadge={anyInstanceBadge}
+          driver={providerDriver}
           onOpenThread={(memberThreadId, intent) =>
             openSideThreadRow(memberThreadId as ThreadId, intent)
           }
@@ -1347,7 +1349,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                       key={row.remote.id}
                       agent={row.remote}
                       parentRef={ref}
-                      entries={row.entries}
+                      providers={providersByEnvironment.get(row.remote.remoteChild.environmentId)}
                       anyInstanceBadge={anyInstanceBadge}
                     />
                   ) : (

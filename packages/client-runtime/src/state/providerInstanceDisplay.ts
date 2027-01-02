@@ -6,6 +6,11 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
+import {
+  flattenThemeColor,
+  themeColorWithAlpha,
+  themeColorWithContrast,
+} from "@t3tools/shared/mobileTheme";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 
 function humanizeSlug(slug: string): string {
@@ -53,7 +58,8 @@ function providerInstanceWords(label: string): string[] {
       .split(/\s+/u)
       .map((word) => word.replace(/^['’]+|['’]+$/gu, ""))
       .filter(hasVisibleGlyph);
-  let words = toWords(label.normalize("NFC").replace(/[^\P{P}'’]+/gu, " "));
+  // Hermes never matches [^\P{P}'’], so a lookahead keeps the apostrophes.
+  let words = toWords(label.normalize("NFC").replace(/(?:(?!['’])\p{P})+/gu, " "));
   if (words.length === 1) words = toWords(words[0]!.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
   return words;
 }
@@ -99,13 +105,17 @@ function distinguishingInitials(
  * Siblings sharing a logo can share initials too ("Job Harness · Owen" and "Job Harness · Angel"
  * are both JH), so their badges drop the words they all start with and read OW and AN. Every
  * sibling is assigned at once, reserving each pick, so no two badges end up on the same pair.
+ * The default account picks first, so every client gives an account the same letters.
  */
 export function resolveProviderInstanceInitials(
   entry: ProviderInstanceInitialsEntry,
   entries: Iterable<ProviderInstanceInitialsEntry>,
 ): string {
   const initials = providerInstanceInitials(entry.displayName);
-  const siblings = Array.from(entries).filter((candidate) => isBadgeSibling(entry, candidate));
+  const defaultId = defaultInstanceIdForDriver(entry.driverKind);
+  const siblings = Array.from(entries)
+    .filter((candidate) => isBadgeSibling(entry, candidate))
+    .sort((a, b) => Number(b.instanceId === defaultId) - Number(a.instanceId === defaultId));
   const siblingInitials = siblings.map((sibling) => providerInstanceInitials(sibling.displayName));
   const taken = new Set(siblingInitials);
   for (const [index, sibling] of siblings.entries()) {
@@ -123,6 +133,12 @@ export function resolveProviderInstanceInitials(
   return initials;
 }
 
+export function normalizeProviderAccentColor(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  return /^#[0-9a-fA-F]{6}$/u.test(trimmed) ? trimmed : undefined;
+}
+
 function trimmedString(value: unknown): string | undefined {
   return typeof value === "string" ? value.trim() || undefined : undefined;
 }
@@ -133,7 +149,7 @@ function trimmedString(value: unknown): string | undefined {
  */
 export function resolveAcpRegistryBranding(
   provider: Pick<ServerProvider, "instanceId" | "driver" | "iconUrl">,
-  settings: Pick<ServerSettings, "providerInstances"> | null | undefined,
+  settings: Partial<Pick<ServerSettings, "providerInstances">> | null | undefined,
 ): {
   readonly acpRegistryAgentId: string | undefined;
   readonly acpRegistryIconUrl: string | undefined;
@@ -141,9 +157,10 @@ export function resolveAcpRegistryBranding(
   if (provider.driver !== "acpRegistry") {
     return { acpRegistryAgentId: undefined, acpRegistryIconUrl: undefined };
   }
+  const providerInstances = settings?.providerInstances;
   const instance =
-    settings && Object.hasOwn(settings.providerInstances, provider.instanceId)
-      ? settings.providerInstances[provider.instanceId]
+    providerInstances && Object.hasOwn(providerInstances, provider.instanceId)
+      ? providerInstances[provider.instanceId]
       : undefined;
   const config =
     instance?.config !== null && typeof instance?.config === "object"
@@ -158,22 +175,22 @@ export function resolveAcpRegistryBranding(
   };
 }
 
-export function normalizeProviderAccentColor(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
-  if (!trimmed) return undefined;
-  return /^#[0-9a-fA-F]{6}$/u.test(trimmed) ? trimmed : undefined;
-}
-
-export function providerAccentForegroundColor(accentColor: string) {
-  const linearChannel = (offset: number) => {
-    const value = Number.parseInt(accentColor.slice(offset, offset + 2), 16) / 255;
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  };
-  const luminance =
-    0.2126 * linearChannel(1) + 0.7152 * linearChannel(3) + 0.0722 * linearChannel(5);
-  const blackContrast = (luminance + 0.05) / 0.05;
-  const whiteContrast = 1.05 / (luminance + 0.05);
-  return blackContrast >= whiteContrast ? "#000000" : "#ffffff";
+/**
+ * A quiet tint of the account color for a tag, with letters in a deeper (light) or paler (dark)
+ * shade of it. The letters keep at least 4.5:1 on the fill for any `#rrggbb` accent. The fill is
+ * opaque because the tag covers part of the provider logo.
+ */
+export function providerAccentTagColors(accentColor: string, appearance: "light" | "dark") {
+  // A black or near-black tag would vanish into a dark theme, so its color is lifted first.
+  const color =
+    appearance === "dark" ? themeColorWithContrast(accentColor, "#111111", 2.5) : accentColor;
+  const mix = (amount: number, base: string) =>
+    flattenThemeColor(themeColorWithAlpha(color, amount), base);
+  const [fill, letters] =
+    appearance === "dark"
+      ? [mix(0.26, "#111111"), mix(0.5, "#ffffff")]
+      : [mix(0.17, "#fcfcfc"), mix(0.52, "#000000")];
+  return { fill, letters: themeColorWithContrast(letters, fill) };
 }
 
 /**
