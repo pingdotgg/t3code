@@ -5483,16 +5483,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const now = yield* DateTime.now;
       const nowIso = DateTime.formatIso(now);
       const threadId = ThreadId.make("thread:bounded-sql-history");
-      // The raw SQL edits below stand in for committed writes, which always append a thread event.
-      let revision = 0;
+      // A projection commit also advances the thread's durable head.
       const committed = <A, E, R>(read: Effect.Effect<A, E, R>) =>
-        sql`INSERT INTO orchestration_events (
-          event_id, aggregate_kind, stream_id, stream_version, event_type,
-          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-        ) VALUES (
-          ${`event:bounded-sql-history:revision:${++revision}`}, 'thread', ${threadId}, ${revision},
-          'turn-item.updated', ${nowIso}, 'user', '{}', '{}', 2
-        )`.pipe(Effect.andThen(read));
+        sql`UPDATE orchestration_v2_projection_threads SET last_sequence=last_sequence+1 WHERE thread_id=${threadId}`.pipe(
+          Effect.andThen(read),
+        );
       const historyPage = (...args: Parameters<typeof projectionStore.getThreadHistoryPage>) =>
         committed(projectionStore.getThreadHistoryPage(...args));
       yield* projectionStore.apply(

@@ -865,8 +865,8 @@ export function useComposerSend(input: ComposerSendInput) {
         if (promptRef.current === promptAtSend) {
           setComposerDraftPrompt(composerDraftTarget, "");
           promptRef.current = "";
+          composerRef.current?.resetCursorState();
         }
-        composerRef.current?.resetCursorState();
       }
       return;
     }

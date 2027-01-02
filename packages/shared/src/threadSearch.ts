@@ -6,7 +6,7 @@ const foldCharacters = (text: string) =>
     : text;
 
 // Lowercasing İ adds a combining dot, the only case change that alters length. Fold it to i to keep source offsets.
-const foldThreadSearchCase = (text: string) =>
+export const foldThreadSearchCase = (text: string) =>
   foldCharacters(text.replaceAll("İ", "i").toLowerCase());
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
