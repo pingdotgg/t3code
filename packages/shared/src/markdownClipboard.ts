@@ -241,18 +241,17 @@ export function numberedListItems(list: Element): { item: Element; number: numbe
 function serializeList(list: Element, ordered: boolean, inTableCell: boolean): string {
   const items = numberedListItems(list);
   if (items.length === 0) return "";
-  // CommonMark markers are 0..999,999,999 and only the first sets the numbering, so items
-  // counted on from a valid marker stay at the limit and negative markers clamp to 0 outside
-  // table cells; lists starting past the upper limit keep their shown numbers.
+  // CommonMark markers stop at nine digits and only the first sets the numbering, so items
+  // counted on from a valid marker stay at the limit instead of turning into paragraph text.
   let cap = Infinity;
   return `${items
     .map(({ item, number }, index) => {
-      if (inTableCell || !ordered) return serializeListItem(item, ordered, number, inTableCell);
       if (index === 0 || item.hasAttribute("value")) {
         cap = number <= 999_999_999 ? 999_999_999 : Infinity;
-        return serializeListItem(item, ordered, Math.max(number, 0), false);
       }
-      return serializeListItem(item, ordered, Math.min(Math.max(number, 0), cap), false);
+      // CommonMark markers are 0..999,999,999; table cells keep raw numbers.
+      const marker = inTableCell ? number : Math.min(Math.max(number, 0), cap);
+      return serializeListItem(item, ordered, marker, inTableCell);
     })
     .join("\n")}\n\n`;
 }
@@ -292,14 +291,10 @@ function serializeDetails(details: Element, inTableCell: boolean): string {
   const summary =
     summaryText(details.querySelector(":scope > [data-markdown-details-summary]"))?.trim() ??
     "Details";
-  const escapedSummary = escapeTablePipes(
-    escapeHtml(summary).replaceAll(CELL_LINE_BREAK, "<br>"),
-    inTableCell,
-  );
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode, inTableCell).trim() : "";
   const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
-  return `<details${open}>\n<summary>${escapedSummary}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
+  return `<details${open}>\n<summary>${escapeTablePipes(escapeHtml(summary).replaceAll(CELL_LINE_BREAK, "<br>"), inTableCell)}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
