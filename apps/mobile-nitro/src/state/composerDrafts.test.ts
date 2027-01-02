@@ -22,6 +22,7 @@ const {
   keepCacheFiles,
   environmentClears,
   unreadableDraft,
+  unreadableThreadDraft,
   savedEditInput,
   setComposerModelSelection,
   selectThreadModel,
@@ -44,6 +45,28 @@ const {
         },
       ],
     },
+  },
+  unreadableThreadDraft: {
+    text: "Thread draft saved by another build",
+    context: { version: 999 },
+    files: {
+      environmentId: "unread",
+      attachments: [
+        {
+          id: "unread-thread",
+          kind: "image",
+          path: "composer-attachments/unread-thread.png",
+          name: "unread-thread.png",
+          mimeType: "image/png",
+          sizeBytes: 2,
+          width: 1,
+          height: 1,
+          thumbnailPath: "composer-attachments/unread-thread-thumb.png",
+        },
+        { id: "unread-future", kind: "unknown-kind" },
+      ],
+    },
+    newChatPicks: { version: 999 },
   },
   removeCacheFiles: vi.fn(async (_path: string) => {}),
   keepCacheFiles: vi.fn(async (_paths: ReadonlyArray<string>) => {}),
@@ -79,6 +102,7 @@ vi.mock("../platform/native.ts", () => ({
           "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
           "env:typing": { text: "Unsent draft" },
           "unread:thread": unreadableDraft,
+          "unread:existing": unreadableThreadDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
       }),
@@ -137,6 +161,8 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
   expect(keepCacheFiles.mock.calls.flatMap(([paths]) => paths).sort()).toEqual([
     "composer-attachments/new.txt",
     "composer-attachments/old.txt",
+    "composer-attachments/unread-thread-thumb.png",
+    "composer-attachments/unread-thread.png",
     "composer-attachments/unread.txt",
   ]);
 
@@ -240,11 +266,17 @@ it("keeps a draft it cannot read beside the one typed since, until its environme
   setComposerDraftText("unread:thread", "Typed over it");
   expect(await savedDocument()).toMatchObject({
     drafts: { "env:typing": { text: "Unsent draft" }, "unread:thread": { text: "Typed over it" } },
-    unreadableDrafts: [{ key: "unread:thread", draft: unreadableDraft }],
+    unreadableDrafts: [
+      { key: "unread:thread", draft: unreadableDraft },
+      { key: "unread:existing", draft: unreadableThreadDraft },
+    ],
   });
 
   for (const clear of environmentClears) await clear("unread");
   expect((await savedDocument()).unreadableDrafts).toBeUndefined();
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/unread.txt");
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/unread-thread.png");
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/unread-thread-thumb.png");
 });
 
 it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {

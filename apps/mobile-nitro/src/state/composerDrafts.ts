@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   EnvironmentId,
   ProjectId,
   ThreadId,
@@ -94,10 +95,14 @@ export function queuedEditDraftKey(threadKey: string, runId: string): string {
   return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
 }
 
-const draftFiles = (draft: Pick<ComposerDraft, "files" | "newChatPicks">) => [
-  ...(draft.files?.attachments ?? []),
-  ...(draft.newChatPicks?.attachments ?? []),
-];
+const draftFiles = (draft: {
+  readonly files?:
+    | { readonly attachments: ReadonlyArray<typeof SavedDraftAttachment.Type> }
+    | undefined;
+  readonly newChatPicks?:
+    | { readonly attachments: ReadonlyArray<typeof SavedDraftAttachment.Type> }
+    | undefined;
+}) => [...(draft.files?.attachments ?? []), ...(draft.newChatPicks?.attachments ?? [])];
 
 /** Records only back mention chips inside `text`, so whitespace-only text has no live draft. */
 export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean {
@@ -122,9 +127,13 @@ const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
 const decodeDocument = Schema.decodeUnknownOption(draftsDocument(Schema.Unknown));
 const decodeDraft = Schema.decodeUnknownOption(SavedDraft);
 const encodeDocument = Schema.encodeUnknownSync(draftsDocument(SavedDraft));
+const UnreadableAttachmentList = Schema.Struct({
+  attachments: ForwardCompatibleArray(SavedDraftAttachment),
+});
 const decodeUnreadableFiles = Schema.decodeUnknownOption(
   Schema.Struct({
-    newChatPicks: Schema.Struct({ attachments: ForwardCompatibleArray(SavedDraftAttachment) }),
+    files: ForwardCompatibleOptional(UnreadableAttachmentList),
+    newChatPicks: ForwardCompatibleOptional(UnreadableAttachmentList),
   }),
 );
 
@@ -176,7 +185,7 @@ function keepDraftFiles(drafts: ReadonlyArray<Pick<ComposerDraft, "files" | "new
 
 function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
   const files = decodeUnreadableFiles(draft);
-  return Option.isSome(files) ? files.value.newChatPicks.attachments : [];
+  return Option.isSome(files) ? draftFiles(files.value) : [];
 }
 
 function load() {
