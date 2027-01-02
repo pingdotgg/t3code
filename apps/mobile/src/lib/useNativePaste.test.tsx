@@ -2,48 +2,50 @@ import type { PasteEventPayload } from "expo-paste-input";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vite-plus/test";
-import { useNativePaste } from "./useNativePaste";
+import {
+  type PastedImages,
+  pastedImageCount,
+  pastedImageUris,
+  useNativePaste,
+} from "./useNativePaste";
 
 function setup() {
   const root = createRoot(document.createElement("div"));
-  const log: string[] = [];
-  let pending = 0;
+  const pastes: PastedImages[] = [];
   let paste: (payload: PasteEventPayload) => void;
   function Probe() {
-    paste = useNativePaste(
-      (uris) => log.push(`images ${uris.length} while ${pending} pending`),
-      (count) => {
-        pending += count;
-        return () => {
-          pending -= count;
-        };
-      },
-    );
+    paste = useNativePaste((pasted) => pastes.push(pasted));
     return null;
   }
   act(() => root.render(<Probe />));
-  return { log, paste: paste!, pending: () => pending, unmount: () => act(() => root.unmount()) };
+  return { pastes, paste: paste!, unmount: () => act(() => root.unmount()) };
 }
 
-it("keeps a paste pending from the moment Android accepts it until its images arrive", () => {
+it("reports an Android paste when it is accepted and delivers its images to that paste", async () => {
   const state = setup();
   state.paste({ type: "pending", delta: 2 });
-  // A send tapped here, while the images are still being staged, must see the paste.
-  expect(state.pending()).toBe(2);
+  // Whatever the user does from here on, the paste already belongs to its draft and selection.
+  expect(state.pastes.map(pastedImageCount)).toEqual([2]);
   state.paste({ type: "images", uris: ["file:///a.png", "file:///b.png"] });
   state.paste({ type: "pending", delta: -2 });
-  expect(state.log).toEqual(["images 2 while 2 pending"]);
-  expect(state.pending()).toBe(0);
+  expect(state.pastes).toHaveLength(1);
+  expect(await pastedImageUris(state.pastes[0]!)).toEqual(["file:///a.png", "file:///b.png"]);
   state.unmount();
 });
 
-it("settles a paste whose view went away before staging ended, and one that failed", () => {
+it("settles a paste that failed and one whose view went away, with no images", async () => {
   const state = setup();
   state.paste({ type: "pending", delta: 1 });
   state.paste({ type: "unsupported" });
   state.paste({ type: "pending", delta: -1 });
-  expect(state.pending()).toBe(0);
   state.paste({ type: "pending", delta: 3 });
   state.unmount();
-  expect(state.pending()).toBe(0);
+  expect(await Promise.all(state.pastes.map(pastedImageUris))).toEqual([[], []]);
+});
+
+it("passes through images that were never staged", () => {
+  const state = setup();
+  state.paste({ type: "images", uris: ["file:///a.png"] });
+  expect(state.pastes).toEqual([["file:///a.png"]]);
+  state.unmount();
 });

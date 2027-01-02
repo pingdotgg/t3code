@@ -63,6 +63,7 @@ import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
+import type { PastedFiles } from "../ui/ComposerEditor.tsx";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
@@ -848,15 +849,20 @@ async function importPastedImages(
   input: {
     readonly key: string;
     readonly environmentId: EnvironmentId;
-    readonly existingCount: number;
-    readonly fileURLs: ReadonlyArray<string>;
-    readonly providerFailed: boolean;
+    /** A queued message's own attachments, which count against the limit until the paste moves. */
+    readonly readExistingCount: () => number;
+    /** Still being staged when the paste starts, so the paste follows its draft from there. */
+    readonly staged: Promise<PastedFiles | null>;
     readonly onFailure: () => void;
   },
   readTarget: () => ImportTarget<typeof input> | null,
   addition: AttachmentAddition,
 ): Promise<void> {
-  const pastesFiles = input.fileURLs.some(
+  const staged = await input.staged;
+  const draft = readTarget();
+  if (staged === null || draft === null) return;
+  const { fileURLs, providerFailed } = staged;
+  const pastesFiles = fileURLs.some(
     (url) => pastedFileName(url.slice(url.lastIndexOf("/") + 1)) !== null,
   );
   const title = pastesFiles
@@ -868,11 +874,12 @@ async function importPastedImages(
     void showAlert(title, message);
   };
   const unreadable = msg("Some images could not be read.");
-  if (input.fileURLs.length === 0) return fail(mNow(unreadable));
-  const draftLimit = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
-  const remaining = draftLimit - readDraftAttachments(input.key).length;
+  if (fileURLs.length === 0) return fail(mNow(unreadable));
+  const draftLimit =
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - (draft.moved ? 0 : input.readExistingCount());
+  const remaining = draftLimit - readDraftAttachments(draft.key).length;
   if (remaining <= 0) return fail(mNow(ATTACHMENT_LIMIT_MESSAGE));
-  const files = input.fileURLs.slice(0, remaining);
+  const files = fileURLs.slice(0, remaining);
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
   try {
     picker ??= new T3UIKit();
@@ -886,10 +893,10 @@ async function importPastedImages(
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
   const problems: string[] = [];
-  if (input.fileURLs.length > remaining) problems.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
+  if (fileURLs.length > remaining) problems.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
   const failedFiles = result.failedNames.flatMap((name) => pastedFileName(name) ?? []);
   if (
-    input.providerFailed ||
+    providerFailed ||
     result.failedNames.length > failedFiles.length ||
     result.attachments.length + failedFiles.length < files.length
   ) {

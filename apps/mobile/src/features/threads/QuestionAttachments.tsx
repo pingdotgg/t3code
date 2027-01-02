@@ -5,7 +5,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Dialog from "../../components/ui/Dialog";
 import { TextInputWrapper } from "expo-paste-input";
 import { AppTextInput as TextInput } from "../../components/ui/AppText";
-import { useNativePaste } from "../../lib/useNativePaste";
+import { pastedImageUris, useNativePaste } from "../../lib/useNativePaste";
 import {
   convertPastedImagesToAttachments,
   type ComposerMediaSource,
@@ -107,17 +107,20 @@ export function QuestionAttachments(props: {
       addition,
     });
   };
-  const pasteKey = () =>
-    props.disabled || !configs.get(environmentId)
-      ? null
-      : questionAttachmentDraftKey(environmentId, threadId, props.requestId, props.question.id);
-  const pasteImages = (uris: ReadonlyArray<string>) => {
+  const paste = useNativePaste((pasted) => {
     const scope = pickerScope.current;
-    const key = pasteKey();
-    if (key === null) return;
+    if (props.disabled || !configs.get(environmentId)) return;
+    const key = questionAttachmentDraftKey(
+      environmentId,
+      threadId,
+      props.requestId,
+      props.question.id,
+    );
     const preparation = startQuestionImagePreparation(key);
     void loadResizeImageAttachments()
-      .then((resizeImages) => convertPastedImagesToAttachments({ uris, resizeImages }))
+      .then(async (resizeImages) =>
+        convertPastedImagesToAttachments({ uris: await pastedImageUris(pasted), resizeImages }),
+      )
       .then((result) =>
         preparation.complete(result, {
           isActive: () => scope.active,
@@ -135,15 +138,7 @@ export function QuestionAttachments(props: {
         Dialog.alert(gt`Could not paste image`, errorDisplayMessage(error, m) ?? gt`Try again.`),
       )
       .finally(preparation.finish);
-  };
-  const paste = useNativePaste(
-    pasteImages,
-    // Holds the answer while Android stages the images; their own preparation starts before this ends.
-    () => {
-      const key = pasteKey();
-      return key === null ? () => {} : startQuestionImagePreparation(key).finish;
-    },
-  );
+  });
   if (props.question.allowCustomAnswer === false) return null;
   const capabilities = configs.get(environmentId)?.environment.capabilities;
   const canAttach = capabilities !== undefined;

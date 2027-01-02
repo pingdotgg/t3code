@@ -135,6 +135,7 @@ import {
   type ForkLatest,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
+import type { PastedImages } from "../../lib/useNativePaste";
 import {
   resolveComposerSendPresentation,
   type ComposerSendPresentation,
@@ -223,7 +224,7 @@ export interface ThreadComposerProps {
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
-  readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
+  readonly onNativePasteImages: (pasted: PastedImages) => Promise<boolean>;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<boolean>;
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
@@ -1258,9 +1259,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     rememberComposerDraftSelection(composerDraftKey, accepted, caret);
                     composerMenu.onSelectionChange(caret);
                   }}
-                  onPasteImages={(uris) => {
+                  onPasteImages={(pasted) => {
                     if (isEditorLocked) return;
-                    void nativePasteSubmit.pasteImages(uris);
+                    void nativePasteSubmit.pasteImages(pasted);
                   }}
                   onPasteImagesPending={nativePasteSubmit.imagesPending}
                   onPasteText={(paste) => {

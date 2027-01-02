@@ -226,9 +226,8 @@ it("keeps a pasted picture ahead of a text pasted while the picture was copied",
   const picture = addPastedImages({
     key,
     environmentId,
-    existingCount: 0,
-    fileURLs: ["file:///tmp/picture.png"],
-    providerFailed: false,
+    readExistingCount: () => 0,
+    staged: Promise.resolve({ fileURLs: ["file:///tmp/picture.png"], providerFailed: false }),
     onFailure: () => {},
   });
   await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
@@ -254,6 +253,27 @@ it("keeps a pasted picture ahead of a text pasted while the picture was copied",
   ]);
 });
 
+it("drops a paste whose draft was discarded while native was still staging it", async () => {
+  const { environmentId } = environment("canceled-paste", "reconnecting", {});
+  const staged = Promise.withResolvers<{ fileURLs: string[]; providerFailed: boolean }>();
+  importAttachmentFiles.mockClear();
+  const paste = addPastedImages({
+    key: "canceled-edit",
+    environmentId,
+    readExistingCount: () => 0,
+    staged: staged.promise,
+    onFailure: () => {},
+  });
+  // The paste holds its draft's send from the moment it is accepted.
+  expect(draftImportsPending("canceled-edit")).toBe(true);
+  clearDraftAttachments("canceled-edit", environmentId);
+  staged.resolve({ fileURLs: ["file:///tmp/picture.png"], providerFailed: false });
+  await paste;
+
+  expect(importAttachmentFiles).not.toHaveBeenCalled();
+  expect(readDraftAttachments("canceled-edit")).toEqual([]);
+});
+
 it("keeps a moved draft's text ahead of a picture still being copied when it moved", async () => {
   const { environmentId } = environment("moved-order", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
@@ -264,9 +284,8 @@ it("keeps a moved draft's text ahead of a picture still being copied when it mov
   const picture = addPastedImages({
     key: "moved-order-edit",
     environmentId,
-    existingCount: 0,
-    fileURLs: ["file:///tmp/picture.png"],
-    providerFailed: false,
+    readExistingCount: () => 0,
+    staged: Promise.resolve({ fileURLs: ["file:///tmp/picture.png"], providerFailed: false }),
     onFailure: () => {},
   });
   moveDraftAttachments("moved-order-edit", "moved-order-thread", environmentId);
@@ -450,12 +469,14 @@ it("attaches a document pasted on iOS under its original name, within the server
   await addPastedImages({
     key: "paste-file-draft",
     environmentId,
-    existingCount: 0,
-    fileURLs: [
-      `file:///tmp/t3-composer-paste/${staged}-Q3%20report%20100%25.pdf`,
-      `file:///tmp/t3-composer-paste/${staged}-scan.pdf`,
-    ],
-    providerFailed: false,
+    readExistingCount: () => 0,
+    staged: Promise.resolve({
+      fileURLs: [
+        `file:///tmp/t3-composer-paste/${staged}-Q3%20report%20100%25.pdf`,
+        `file:///tmp/t3-composer-paste/${staged}-scan.pdf`,
+      ],
+      providerFailed: false,
+    }),
     onFailure,
   });
 

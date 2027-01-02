@@ -13,6 +13,11 @@ import {
 
 export type { ComposerChip, ComposerEditorState };
 
+export interface PastedFiles {
+  readonly fileURLs: ReadonlyArray<string>;
+  readonly providerFailed: boolean;
+}
+
 interface NativeProps extends SharedViewProps {
   placeholder?: string;
   placeholderHint?: string;
@@ -131,11 +136,11 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
   readonly onSelectionChange: (state: ComposerEditorState) => void;
   readonly onFocusChange?: (focused: boolean) => void;
   readonly onSubmit?: (alternate: boolean) => void;
-  readonly onPasteImages?: (
-    urls: ReadonlyArray<string>,
-    loading: boolean,
-    providerFailed: boolean,
-  ) => void;
+  /**
+   * Called when a paste is accepted, so it belongs to the draft it was made in. `staged` settles
+   * once native has its files, and with null when the editor went away first.
+   */
+  readonly onPasteImages?: (staged: Promise<PastedFiles | null>) => void;
   readonly onPasteText?: (text: string, state: ComposerEditorState) => void;
   readonly onChipPress?: (source: string, start: number, end: number) => void;
   readonly onContentSizeChange?: (width: number, height: number, viewWidth: number) => void;
@@ -166,9 +171,17 @@ export function ComposerEditor(props: ComposerEditorProps) {
     });
     view.setOnFocusChange((focused) => handlers.current.onFocusChange?.(focused));
     view.setOnSubmit((alternate) => handlers.current.onSubmit?.(alternate));
-    view.setOnPasteImages((urls, loading, providerFailed) =>
-      handlers.current.onPasteImages?.(urls, loading, providerFailed),
-    );
+    // Native announces each paste (loading, with nothing else) and then sends its files, in order.
+    const staging: Array<(files: PastedFiles | null) => void> = [];
+    view.setOnPasteImages((fileURLs, loading, providerFailed) => {
+      if (loading && fileURLs.length === 0 && !providerFailed) {
+        handlers.current.onPasteImages?.(new Promise((resolve) => staging.push(resolve)));
+        return;
+      }
+      const settle = staging.shift();
+      if (settle) settle({ fileURLs, providerFailed });
+      else handlers.current.onPasteImages?.(Promise.resolve({ fileURLs, providerFailed }));
+    });
     view.setOnPasteText((text, state) => handlers.current.onPasteText?.(text, state));
     view.setOnChipPress((source, start, end) => handlers.current.onChipPress?.(source, start, end));
     view.setOnContentSizeChange((width, height, viewWidth) =>
@@ -195,6 +208,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       view.setOnFocusChange(undefined);
       view.setOnSubmit(undefined);
       view.setOnPasteImages(undefined);
+      for (const settle of staging.splice(0)) settle(null);
       view.setOnPasteText(undefined);
       view.setOnChipPress(undefined);
       view.setOnContentSizeChange(undefined);

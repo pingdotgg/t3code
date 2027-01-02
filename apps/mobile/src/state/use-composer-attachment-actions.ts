@@ -37,6 +37,7 @@ import { startComposerDraftOperation } from "./composerDraftOperations";
 import { getQueuedRunEdit, keptQueuedEditAttachments } from "./queued-run-edit";
 import { loadResizeImageAttachments } from "./preferences";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
+import { type PastedImages, pastedImageCount, pastedImageUris } from "../lib/useNativePaste";
 
 type ComposerDraftOperationHandle = ReturnType<typeof startComposerDraftOperation>;
 
@@ -181,19 +182,22 @@ export function useComposerAttachmentActions(props: {
       );
     });
   };
-  const onNativePasteImages = async (uris: ReadonlyArray<string>) => {
+  const onNativePasteImages = async (pasted: PastedImages) => {
     const key = props.draftKey;
-    if (!key || props.locked || !uris.length) return false;
+    if (!key || props.locked || pastedImageCount(pasted) === 0) return false;
+    // A paste still being staged keeps the draft and selection it was pasted into.
     const insertion = captureComposerDraftInsertion(key);
-    const fileUris = uris.filter(isPastedFileUri);
-    const failureTitle = fileUris.length
-      ? m(msg("Could not attach file"))
-      : m(msg("Could not paste images"));
     const maxFileBytes =
       capabilities?.fileAttachments === undefined ? undefined : PROVIDER_SEND_TURN_MAX_FILE_BYTES;
     return withDraftOperation(key, async (operation) => {
       const { signal } = operation;
       operation.startAttachmentImport();
+      const uris = await pastedImageUris(pasted);
+      if (!uris.length) return false;
+      const fileUris = uris.filter(isPastedFileUri);
+      const failureTitle = fileUris.length
+        ? m(msg("Could not attach file"))
+        : m(msg("Could not paste images"));
       try {
         const images = await convertPastedImagesToAttachments({
           uris: uris.filter((uri) => !isPastedFileUri(uri)),

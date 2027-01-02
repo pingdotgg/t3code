@@ -1345,9 +1345,9 @@ registerComposerAttachmentUnusedHandler((attachment) => {
   scheduleUnusedComposerAttachmentCleanup([attachment]);
 });
 
-// Older versions hashed a paste's base64 text. A new paste hashes bytes, so a saved image is
-// rehashed from its file before the first paste that could repeat it; nothing is read otherwise.
-registerPastedImageDigestUpgrade(async () => {
+// Older versions hashed a paste's base64 text. A new paste hashes bytes, so a saved image that
+// the paste could repeat (same name, type and size) is rehashed from its file; no other is read.
+registerPastedImageDigestUpgrade(async (pasted) => {
   await waitForComposerDraftsLoaded();
   const digests = new Map<string, string>();
   for (const draft of Object.values(appAtomRegistry.get(composerDraftsAtom))) {
@@ -1356,7 +1356,10 @@ registerPastedImageDigestUpgrade(async () => {
         attachment.type !== "image" ||
         attachment.fileUri === undefined ||
         attachment.contentDigest === undefined ||
-        isRawBytesDigest(attachment.contentDigest)
+        isRawBytesDigest(attachment.contentDigest) ||
+        attachment.name !== pasted.name ||
+        attachment.mimeType !== pasted.mimeType ||
+        attachment.sizeBytes !== pasted.sizeBytes
       )
         continue;
       try {

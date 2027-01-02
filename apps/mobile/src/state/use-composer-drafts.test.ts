@@ -156,13 +156,21 @@ vi.mock("expo-file-system", () => ({
   Paths: { document: { uri: "file:///documents" } },
 }));
 
-const pastedImageDigests = vi.hoisted(() => new Map<string, string>());
+const pastedImageDigests = vi.hoisted(() => ({
+  files: new Map<string, string>(),
+  upgradeFor: async (_pasted: { name: string; mimeType: string; sizeBytes: number }) => {},
+}));
 vi.mock("../lib/composerImages", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/composerImages")>()),
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
+  registerPastedImageDigestUpgrade: (upgrade: typeof pastedImageDigests.upgradeFor) => {
+    pastedImageDigests.upgradeFor = upgrade;
+  },
+  // Fails for a file the test did not expect to be read.
   hashPastedImageFile: async (uri: string) => {
-    const digest = pastedImageDigests.get(uri);
-    if (digest === undefined) throw new Error("unreadable file");
+    const digest = pastedImageDigests.files.get(uri);
+    if (digest === undefined) throw new Error(`unexpected read of ${uri}`);
+    pastedImageDigests.files.delete(uri);
     return digest;
   },
 }));
@@ -192,10 +200,7 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
   loadIncomingShareDrafts: incomingShareStorageMocks.load,
 }));
 
-import {
-  convertPastedImagesToAttachments,
-  type DraftComposerAttachment,
-} from "../lib/composerImages";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
@@ -1026,20 +1031,30 @@ describe("mobile composer drafts", () => {
     });
     const storedKey = "new-task:environment-1:project-stored-pastes";
     appendComposerDraftAttachments(storedKey, [makeStoredPaste("red", "digest-red")]);
-    // A draft saved before pastes hashed raw bytes is rehashed when the next paste is prepared:
-    // the same image is still a repeat, and another image of the same size is not.
+    // A draft saved before pastes hashed raw bytes is rehashed when a paste it could repeat is
+    // prepared: the same image is still a repeat, and another image of the same size is not.
+    const makeShot = (id: string, contentDigest: string) => ({
+      ...makeStoredPaste(id, contentDigest),
+      name: "screenshot.png",
+    });
     const upgradedKey = "new-task:environment-1:project-upgraded-pastes";
-    const saved = makeStoredPaste("saved", "digest-of-base64");
-    appendComposerDraftAttachments(upgradedKey, [saved]);
-    pastedImageDigests.set(saved.fileUri, "bytes:red");
-    await convertPastedImagesToAttachments({ uris: [] });
+    const saved = makeShot("saved", "digest-of-base64");
+    const larger = { ...makeShot("larger", "digest-of-larger"), sizeBytes: 5 };
+    appendComposerDraftAttachments(upgradedKey, [saved, larger]);
+    pastedImageDigests.files.set(saved.fileUri, "bytes:red");
+    const warn = vi.spyOn(console, "warn");
+    await pastedImageDigests.upgradeFor(makeShot("again", "bytes:red"));
+    // The larger image cannot be a repeat, so its file is not read; nor is the upgraded one again.
+    await pastedImageDigests.upgradeFor(makeShot("other", "bytes:blue"));
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
     appendComposerDraftAttachments(upgradedKey, [
-      makeStoredPaste("again", "bytes:red"),
-      makeStoredPaste("other", "bytes:blue"),
+      makeShot("again", "bytes:red"),
+      makeShot("other", "bytes:blue"),
     ]);
     expect(
       appAtomRegistry.get(composerDraftsAtom)[upgradedKey]?.attachments.map(({ id }) => id),
-    ).toEqual(["saved", "other"]);
+    ).toEqual(["saved", "larger", "other"]);
 
     const repeatCleanup = Promise.withResolvers<void>();
     onTestFinished(() => {

@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
+import { type PastedImages, pastedImageCount } from "../../lib/useNativePaste";
 
 type HeldSend = { readonly followUp?: ActiveTurnComposerAction };
 type PasteState = {
@@ -102,7 +103,7 @@ export function useSubmitAfterNativeImages(props: {
   readonly draftKey: string;
   readonly readResetGeneration: () => number;
   readonly blocked: boolean;
-  readonly onPasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
+  readonly onPasteImages: (pasted: PastedImages) => Promise<boolean>;
   readonly onSubmit: (followUp?: ActiveTurnComposerAction) => void;
 }) {
   const { draftKey } = props;
@@ -127,9 +128,9 @@ export function useSubmitAfterNativeImages(props: {
     ...queue,
     pendingImages,
     pendingText,
-    pasteImages: (uris: ReadonlyArray<string>) => {
-      const finish = queue.beginImages(uris.length);
-      return props.onPasteImages(uris).then(finish, () => finish(false));
+    pasteImages: (pasted: PastedImages) => {
+      const finish = queue.beginImages(pastedImageCount(pasted));
+      return props.onPasteImages(pasted).then(finish, () => finish(false));
     },
   };
 }

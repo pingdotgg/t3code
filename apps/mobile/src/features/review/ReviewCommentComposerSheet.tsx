@@ -23,7 +23,7 @@ import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
 import type { ComposerMediaSource, DraftComposerImageAttachment } from "../../lib/composerImages";
 import { convertPastedImagesToAttachments, pickComposerImages } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
-import { useNativePaste } from "../../lib/useNativePaste";
+import { pastedImageUris, useNativePaste } from "../../lib/useNativePaste";
 import { scheduleUnusedComposerAttachmentCleanup } from "../../state/use-composer-drafts";
 import { setPendingConnectionError } from "../../state/use-remote-environment-registry";
 import { appendReviewCommentToDraft } from "../../state/use-thread-composer-state";
@@ -139,9 +139,11 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     clearReviewCommentTarget();
     navigation.goBack();
   };
-  const handleNativePaste = useNativePaste((uris) => {
+  const handleNativePaste = useNativePaste((pasted) => {
     const addition = beginAttachmentAddition();
     void (async () => {
+      const uris = await pastedImageUris(pasted);
+      if (uris.length === 0) return;
       const result = await convertPastedImagesToAttachments({
         uris,
         existingCount: attachmentsRef.current.length,

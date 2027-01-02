@@ -804,10 +804,16 @@ export function isRawBytesDigest(digest: string): boolean {
   return digest.startsWith(RAW_BYTES_DIGEST_PREFIX);
 }
 
-let upgradeSavedDigests: (() => Promise<void>) | null = null;
+type PastedImageIdentity = Pick<DraftComposerImageAttachment, "name" | "mimeType" | "sizeBytes">;
+let upgradeSavedDigests: ((pasted: PastedImageIdentity) => Promise<void>) | null = null;
 
-/** The draft store rehashes images it saved with a base64-text digest before a paste is compared. */
-export function registerPastedImageDigestUpgrade(upgrade: () => Promise<void>): void {
+/**
+ * The draft store rehashes the images it saved with a base64-text digest that `pasted` could
+ * repeat, before the paste is compared with them.
+ */
+export function registerPastedImageDigestUpgrade(
+  upgrade: (pasted: PastedImageIdentity) => Promise<void>,
+): void {
   upgradeSavedDigests = upgrade;
 }
 
@@ -851,11 +857,6 @@ export async function convertPastedImagesToAttachments(input: {
       : PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
   const attachments: DraftComposerImageAttachment[] = [];
   let error: string | null = null;
-  try {
-    await upgradeSavedDigests?.();
-  } catch (cause) {
-    console.warn("[composer-attachments] could not rehash saved pasted images", cause);
-  }
 
   for (const [index, uri] of input.uris.entries()) {
     const temporaryUris = isOwnedPastedImageUri(uri) ? [uri] : [];
@@ -924,6 +925,11 @@ export async function convertPastedImagesToAttachments(input: {
           : `${originalName.replace(/\.[^.]+$/, "")}.${extension}`
         : `pasted-image.${extension}`;
       const contentDigest = await hashPastedImageFile(source.uri);
+      try {
+        await upgradeSavedDigests?.({ name, mimeType, sizeBytes });
+      } catch (cause) {
+        console.warn("[composer-attachments] could not rehash saved pasted images", cause);
+      }
       const fileUri = await persistComposerAttachmentFile(
         source.uri,
         name,
