@@ -52,6 +52,7 @@ import {
   GitBranchIcon,
   PinIcon,
   PinOffIcon,
+  ShipWheelIcon,
   SquarePenIcon,
   TerminalIcon,
   Undo2Icon,
@@ -1092,13 +1093,16 @@ const NO_INTENT_PREFETCH = {
 
 const rowToken = (id: SidebarRowItemId): SidebarRowToken => ({ id, form: null, key: id });
 
-/** A captain's card names it and says how its threads are doing, whatever rows show. */
+/**
+ * A captain's card names it and says how its threads are doing, whatever rows show. It coordinates
+ * work across repos through its threads, so the bottom line leads with the captain glyph rather than
+ * its home project, which would read as a single-repo scope the captain does not have.
+ */
 const CAPTAIN_CARD_LAYOUT: SidebarRowLayout = {
   top: [rowToken("title")],
   middle: [],
   bottom: [
     rowToken("projectIcon"),
-    rowToken("projectName"),
     rowToken("spacer"),
     rowToken("subagents"),
     rowToken("pullRequest"),
@@ -1731,6 +1735,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
     />
   ) : null;
+  // A captain's scope is its threads, not its home project, so its card leads with the captain glyph.
+  const captainGlyph = !isCaptainCard ? null : (
+    <SharedTooltipTrigger
+      render={
+        <span role="img" aria-label={gt`Captain`} className="inline-flex shrink-0 items-center" />
+      }
+      side="top"
+      label={gt`Captain`}
+    >
+      <ShipWheelIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
+    </SharedTooltipTrigger>
+  );
   const compactEnvironment =
     props.environmentLabel === null ? null : (
       <SharedTooltipTrigger
@@ -1841,7 +1857,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
-        return projectFavicon;
+        return isCaptainCard ? captainGlyph : projectFavicon;
       case "projectName":
         return props.projectDisplayName ? (
           <span

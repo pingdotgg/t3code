@@ -1,6 +1,6 @@
 import { captainStatusText, type CaptainStatus } from "@t3tools/client-runtime/state/captain";
 import { T, useMessages } from "gt-react";
-import { CircleDashedIcon, CircleHelpIcon } from "lucide-react";
+import { CircleDashedIcon, CircleHelpIcon, CircleSlashIcon } from "lucide-react";
 
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { InlineButton } from "../ui/button";
@@ -45,7 +45,8 @@ export function CaptainStatusLine(props: {
           {status.label}
         </span>
       ) : (
-        <span className="flex items-center gap-1.5">
+        <span role="status" className="flex h-4 items-center gap-1.5">
+          <CircleSlashIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           {captainStatusText(status, m)}
           <InlineButton onClick={props.onShowActivity}>
             <T>Show its activity</T>
