@@ -341,7 +341,6 @@ describe("makeSharedAcpProcesses", () => {
       yield* abandoned.runtime.start().pipe(Effect.forkChild({ startImmediately: true }));
       yield* agents[0]!.next("authenticate");
       yield* abandoned.close;
-      yield* TestClock.adjust("20 seconds");
       stuck = false;
 
       yield* (yield* connect("a")).runtime.start();
@@ -369,6 +368,108 @@ describe("makeSharedAcpProcesses", () => {
       yield* TestClock.adjust("1 hour");
       expect(Option.map(yield* Fiber.join(started), Exit.isFailure)).toEqual(Option.some(true));
     }),
+  );
+
+  it.effect("does not join a sign-in that a connected client gave up on", () =>
+    Effect.gen(function* () {
+      let stuck = true;
+      const { agents, connect } = yield* setup((message, count) =>
+        stuck && message.method === "authenticate" ? undefined : answerLikeAnAgent(message, count),
+      );
+      const first = yield* connect("a");
+      const started = yield* first.runtime
+        .start()
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* agents[0]!.next("authenticate");
+      yield* TestClock.adjust("90 seconds");
+      expect(Exit.isFailure(yield* Fiber.join(started))).toBe(true);
+      stuck = false;
+      yield* (yield* connect("b")).runtime.start();
+      expect(agents).toHaveLength(2);
+    }),
+  );
+
+  it.effect("lets the user finish a sign-in link that the agent asked for", () =>
+    Effect.gen(function* () {
+      const agent = yield* makeAgent((message, count) =>
+        message.method === "authenticate" ? undefined : answerLikeAnAgent(message, count),
+      );
+      // Not shared: a shared process rejects requests that name no session.
+      const runtime = yield* AcpSessionRuntime.make({
+        spawn: { command: "unused", args: [] },
+        connect: Effect.succeed(agent.agent),
+        cwd: "/a",
+        clientInfo: { name: "test", version: "0" },
+        clientCapabilities: { elicitation: { url: {} } },
+        authMethodId: "test",
+        authenticateEagerly: true,
+      }).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.die("the agent is already running")),
+        ),
+      );
+      const consent = yield* Deferred.make<void>();
+      const asked = yield* Deferred.make<void>();
+      yield* runtime.handleElicitation(() =>
+        Deferred.succeed(asked, undefined).pipe(
+          Effect.andThen(Deferred.await(consent)),
+          Effect.as({ action: "accept" } as const),
+        ),
+      );
+      const started = yield* runtime.start().pipe(Effect.forkChild({ startImmediately: true }));
+      const { id } = yield* agent.next("authenticate");
+      yield* agent.say({
+        id: "link",
+        method: "elicitation/create",
+        params: {
+          requestId: id,
+          mode: "url",
+          elicitationId: "link",
+          url: "https://example.com/sign-in",
+          message: "Sign in",
+        },
+      });
+      yield* Deferred.await(asked);
+      yield* TestClock.adjust("5 minutes");
+      yield* Deferred.succeed(consent, undefined);
+      expect(yield* agent.next(undefined)).toMatchObject({ result: { action: "accept" } });
+      // Now in the browser.
+      yield* TestClock.adjust("5 minutes");
+      yield* agent.say({ id, result: {} });
+      expect((yield* Fiber.join(started)).sessionId).toBe("session-1");
+    }),
+  );
+
+  it.effect.each(["session/new", "session/resume", "session/fork"] as const)(
+    "fails %s on a started runtime when the agent never answers",
+    (method) =>
+      Effect.gen(function* () {
+        let silent = false;
+        const { agents, connect } = yield* setup((message, count) =>
+          silent ? undefined : answerLikeAnAgent(message, count),
+        );
+        const { runtime } = yield* connect("a");
+        yield* runtime.start();
+        yield* agents[0]!.next("session/new");
+        silent = true;
+        const request = {
+          "session/new": runtime.newSession(),
+          "session/resume": runtime.resumeSession("saved"),
+          "session/fork": runtime.forkSession("session-1"),
+        }[method];
+        const failed = yield* request.pipe(
+          Effect.flip,
+          Effect.timeoutOption("1 hour"),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* agents[0]!.next(method);
+        yield* TestClock.adjust("1 hour");
+        expect(Option.getOrUndefined(yield* Fiber.join(failed))).toMatchObject({
+          _tag: "AcpTransportError",
+          method,
+        });
+      }),
   );
 
   it.effect.each([

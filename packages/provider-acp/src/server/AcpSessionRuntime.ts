@@ -68,6 +68,8 @@ export type AcpSessionRuntimeEvent =
 
 // A live child that never answers the handshake would otherwise hold the start open forever.
 const startupRequestTimeout = Duration.seconds(90);
+// An agent that asked the user something during sign-in can wait for their browser after the answer.
+const interactiveSignInTimeout = Duration.minutes(10);
 const cancelTimeout = Duration.seconds(15);
 const maxStartupMetadataUpdates = 32;
 // Antigravity can emit an accepted 16 KiB Google authorization URL on stderr.
@@ -534,6 +536,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const logRequest = (event: AcpSessionRequestLogEvent) =>
     options.requestLogger ? options.requestLogger(event) : Effect.void;
 
+  const startupTimeoutError = (method: string) =>
+    new EffectAcpErrors.AcpTransportError({
+      operation: "call-rpc",
+      method,
+      detail: `${method} timed out waiting for RPC response`,
+      cause: undefined,
+    });
+
   const withStartupTimeout = <A>(
     method: string,
     effect: Effect.Effect<A, EffectAcpErrors.AcpError>,
@@ -541,15 +551,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     effect.pipe(
       Effect.timeoutOrElse({
         duration: startupRequestTimeout,
-        orElse: () =>
-          Effect.fail(
-            new EffectAcpErrors.AcpTransportError({
-              operation: "call-rpc",
-              method,
-              detail: `${method} timed out waiting for RPC response`,
-              cause: undefined,
-            }),
-          ),
+        orElse: () => Effect.fail(startupTimeoutError(method)),
       }),
     );
 
@@ -1074,12 +1076,50 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     };
   };
 
+  let openElicitations = 0;
+  let elicitationAnsweredAt: bigint | undefined;
+  const handleElicitation: typeof acp.handleElicitation = (handler) =>
+    acp.handleElicitation((request, context) =>
+      Effect.suspend(() => {
+        openElicitations += 1;
+        return handler(request, context);
+      }).pipe(
+        Effect.ensuring(
+          Effect.map(Clock.monotonicTimeNanos, (now) => {
+            openElicitations -= 1;
+            elicitationAnsweredAt = now;
+          }),
+        ),
+      ),
+    );
+
   const authenticateOnStart = (payload: EffectAcpSchema.AuthenticateRequest) => {
     const request = acp.agent.authenticate(payload);
+    // Counts an agent's silence, not the time its user takes to sign in.
+    const wentSilent = Effect.gen(function* () {
+      const startedAt = yield* Clock.monotonicTimeNanos;
+      let wait = startupRequestTimeout;
+      while (true) {
+        yield* Effect.sleep(wait);
+        if (openElicitations > 0) {
+          wait = startupRequestTimeout;
+          continue;
+        }
+        if (elicitationAnsweredAt === undefined || elicitationAnsweredAt < startedAt) return;
+        const silentFor = Duration.nanos((yield* Clock.monotonicTimeNanos) - elicitationAnsweredAt);
+        if (Duration.isGreaterThanOrEqualTo(silentFor, interactiveSignInTimeout)) return;
+        wait = Duration.subtract(interactiveSignInTimeout, silentFor);
+      }
+    });
     return runLoggedRequest(
       "authenticate",
       payload,
-      options.callerLimitsSignIn === true ? request : withStartupTimeout("authenticate", request),
+      options.callerLimitsSignIn === true
+        ? request
+        : Effect.raceFirst(
+            request,
+            wentSilent.pipe(Effect.andThen(Effect.fail(startupTimeoutError("authenticate")))),
+          ),
     );
   };
 
@@ -1394,7 +1434,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   return {
     handleRequestPermission: acp.handleRequestPermission,
-    handleElicitation: acp.handleElicitation,
+    handleElicitation,
     handleMcpConnect: acp.handleMcpConnect,
     handleMcpMessage: acp.handleMcpMessage,
     handleMcpDisconnect: acp.handleMcpDisconnect,
@@ -1437,7 +1477,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           return runLoggedRequest(
             "session/new",
             requestPayload,
-            acp.agent.createSession(requestPayload),
+            withStartupTimeout("session/new", acp.agent.createSession(requestPayload)),
           );
         }),
         Effect.flatMap((response) => adoptSession(response.sessionId, response)),
@@ -1467,7 +1507,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           return runLoggedRequest(
             "session/resume",
             requestPayload,
-            acp.agent.resumeSession(requestPayload),
+            withStartupTimeout("session/resume", acp.agent.resumeSession(requestPayload)),
           );
         }),
         Effect.flatMap((response) => adoptSession(sessionId, response)),
@@ -1485,7 +1525,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           return runLoggedRequest(
             "session/fork",
             requestPayload,
-            acp.agent.forkSession(requestPayload),
+            withStartupTimeout("session/fork", acp.agent.forkSession(requestPayload)),
           );
         }),
         Effect.flatMap((response) => adoptSession(response.sessionId, response)),

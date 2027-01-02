@@ -10800,7 +10800,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }).pipe(
             // This process may never answer, so the next attempt needs another one.
             Effect.tapError((error) =>
-              error._tag === "AcpTransportError" && error.method === "authenticate"
+              EffectAcpErrors.isAcpHandshakeTransportError(error)
                 ? requireRuntimeRestart
                 : Effect.void,
             ),

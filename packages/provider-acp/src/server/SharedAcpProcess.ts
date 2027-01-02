@@ -18,8 +18,8 @@ import type { AcpAgentProcess } from "./AcpSessionRuntime.ts";
 const SESSION_CLOSE_TIMEOUT = "5 seconds";
 // A closing thread first asks for its session's end itself, and gives that 10 seconds.
 const SESSION_RELEASE_TIMEOUT = "20 seconds";
-// Clients wait longer than this for an answer, but nobody new should join them.
-const HANDSHAKE_STALLED_MS = 20_000;
+// When clients give up on a handshake themselves. One that gave up can still be connected.
+const HANDSHAKE_TIMEOUT_MS = 90_000;
 // The limit clients set themselves. A longer line goes to them unfinished, and they end over it.
 const MAX_LINE_LENGTH = 16 * 1024 * 1024;
 const INVALID_PARAMS = -32602;
@@ -456,7 +456,7 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
   }, Effect.uninterruptible);
 
   return {
-    /** Undefined once the process has ended or is about to, or while it leaves a handshake open. */
+    /** Undefined once the process has ended or is about to, or while it has an abandoned handshake. */
     connect: Effect.fnUntraced(function* (onSession: Connection["onSession"]) {
       const connection: Connection = {
         stdout: yield* Queue.unbounded<Uint8Array, Cause.Done>(),
@@ -465,10 +465,12 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
         onSession,
       };
       const now = yield* Clock.currentTimeMillis;
-      const stalled = [...pending.values()].some(
-        (request) =>
-          request._tag === "Handshake" && now - request.handshake.sentAt >= HANDSHAKE_STALLED_MS,
-      );
+      const stalled = handshakes
+        .values()
+        .some(
+          ({ result, waiting, sentAt }) =>
+            result === undefined && (waiting.length === 0 || now - sentAt >= HANDSHAKE_TIMEOUT_MS),
+        );
       if (closed || stalled) return undefined;
       connections.add(connection);
       if (!reading) yield* startReading;

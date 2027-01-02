@@ -855,31 +855,63 @@ describe("Regressions: Provider turn startup", () => {
     },
   );
 
-  it.effect("[#71729] an unanswered sign-in keeps the native conversation", () => {
-    const thread = Thread.ref("sign-in-unanswered");
-    return Story.make({ name: "sign-in-unanswered" })(
-      Story.runningTurn(thread, "Baseline"),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.when(Thread.send(thread, "Continue here")),
-      Story.call(Provider.startTurn, { threadId: thread }),
-      Story.fail(
-        Provider.startTurn,
-        Provider.startError(
-          new EffectAcpErrors.AcpTransportError({
-            operation: "call-rpc",
-            method: "authenticate",
-            cause: undefined,
-          }),
+  const assertKeepsNativeConversation = (thread: ThreadId) => [
+    Story.runs(thread, ["completed", "failed"]),
+    Story.projection(thread, ({ contextHandoffs, providerThreads }) => {
+      assert.deepEqual(
+        providerThreads.map((item) => item.nativeThreadRef?.nativeId),
+        [`native:codex:${thread}`],
+      );
+      assert.isEmpty(contextHandoffs);
+    }),
+  ];
+  const handshakeTimeout = (method: string) =>
+    new EffectAcpErrors.AcpTransportError({ operation: "call-rpc", method, cause: undefined });
+
+  it.effect.each(["initialize", "authenticate"])(
+    "[#71729] an unanswered %s at turn start keeps the native conversation",
+    (method) => {
+      const thread = Thread.ref(`start-unanswered-${method}`);
+      return Story.make({ name: `start-unanswered-${method}` })(
+        Story.runningTurn(thread, "Baseline"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Continue here")),
+        Story.call(Provider.startTurn, { threadId: thread }),
+        Story.fail(Provider.startTurn, Provider.startError(handshakeTimeout(method))),
+        ...assertKeepsNativeConversation(thread),
+      );
+    },
+  );
+
+  it.effect.each(["initialize", "authenticate"])(
+    "[#71729] an unanswered %s at resume keeps the native conversation",
+    (method) => {
+      const thread = Thread.ref(`resume-unanswered-${method}`);
+      const unanswered = [
+        Story.call(Provider.resumeThread, { threadId: thread }),
+        Story.fail(
+          Provider.resumeThread,
+          ({ driver, providerThreadId }) =>
+            new ProviderAdapter.ProviderAdapterResumeThreadError({
+              driver,
+              providerThreadId,
+              providerSessionId: ProviderSessionId.make("unanswered"),
+              cause: handshakeTimeout(method),
+            }),
         ),
-      ),
-      Story.runs(thread, ["completed", "failed"]),
-      Story.projection(thread, ({ contextHandoffs, providerThreads }) => {
-        assert.deepEqual(
-          providerThreads.map((item) => item.nativeThreadRef?.nativeId),
-          [`native:codex:${thread}`],
-        );
-        assert.isEmpty(contextHandoffs);
-      }),
-    );
-  });
+      ];
+      return Story.make({
+        name: `resume-unanswered-${method}`,
+        providers: { codex: { scriptResumeThread: true } },
+      })(
+        Story.runningTurn(thread, "Baseline"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.emit(Provider.streamEnded(thread)),
+        Story.when(Thread.send(thread, "Continue here")),
+        unanswered,
+        ...retryDelays.map((delay) => [Story.advance(delay), ...unanswered]),
+        ...assertKeepsNativeConversation(thread),
+      );
+    },
+  );
 });
