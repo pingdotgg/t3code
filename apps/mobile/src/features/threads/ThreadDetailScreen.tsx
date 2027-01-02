@@ -293,15 +293,22 @@ import { threadOpens } from "../../state/threadOpens";
 import { reviewPrompt } from "../app-store/reviewPrompt";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
+import { draftHeadingLayout } from "../layout/draft-heading-layout";
+
+// The first accessibility text size. A draft's pickers no longer share one row, nor does a
+// full-height editor leave them room above the keyboard.
+const LARGE_TEXT_SCALE = 1.5;
+
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
-    /** viewportHeight excludes the composer so draft chrome can resize it without feedback. */
     readonly content: (
       headerInset: number,
-      bottomInset: number,
-      viewportHeight: number,
+      layout: ReturnType<typeof draftHeadingLayout>,
+      onHeadingHeightChange: (height: number | null) => void,
     ) => React.ReactNode;
-    readonly controls: (viewportHeight: number) => React.ReactNode;
+    readonly controls: React.ReactNode;
+    /** The heading's pickers and messages, for the composer while the heading does not fit. */
+    readonly pickers: (hasLargeText: boolean) => React.ReactNode;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
@@ -753,7 +760,8 @@ function ThreadDetailBody(
       setKeyboardStateSuspect(false);
     }
   };
-  const windowHeight = useWindowDimensions().height;
+  const { height: windowHeight, fontScale } = useWindowDimensions();
+  const hasLargeText = fontScale >= LARGE_TEXT_SCALE;
   const navigationHeaderHeight = useBarOverlap();
   const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
   const columnMetrics = useNativeColumnLayoutMetrics();
@@ -816,6 +824,10 @@ function ThreadDetailBody(
   // effects when shown, so each show arms a fresh scope.
   const threadScope = useRef(new AbortController());
   const [composerHeight, setComposerHeight] = useState<number | null>(null);
+  // What the heading's pickers add to composerHeight; it must not decide whether they show.
+  const [draftPickersHeight, setDraftPickersHeight] = useState(0);
+  const [draftHeadingHeight, setDraftHeadingHeight] = useState<number | null>(null);
+  const draftControlsHeight = useRef({ shown: 0, withoutPickers: 0 });
   // The composer animates its height and reports a layout every frame. The feed follows those
   // frames on the UI thread through measureComposerOverlay; this is only an estimate, so committing
   // each frame would re-render the whole screen for the length of the animation.
@@ -828,7 +840,12 @@ function ThreadDetailBody(
     composerHeightSettle.current = setTimeout(() => {
       composerHeightSettle.current = null;
       setComposerHeight(height);
+      const { shown, withoutPickers } = draftControlsHeight.current;
+      setDraftPickersHeight(shown - withoutPickers);
     }, COMPOSER_HEIGHT_SETTLE_MS);
+  };
+  const handleDraftControlsLayout: ThreadComposerProps["onDraftControlsLayout"] = (height) => {
+    Object.assign(draftControlsHeight.current, height);
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(true);
@@ -1452,7 +1469,19 @@ function ThreadDetailBody(
     );
   };
   const screenAreaHeight = screenHeight ?? windowHeight;
-  const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
+  const draftBodyHeight = screenAreaHeight - navigationHeaderHeight;
+  const draftComposerBottom =
+    controlInsets.bottom +
+    (keyboardStickyEnabled && liveKeyboardHeight > 0
+      ? liveKeyboardHeight - composerKeyboardOffset
+      : 0);
+  const draftLayout = draftHeadingLayout({
+    bodyHeight: draftBodyHeight,
+    keyboardHeight: liveKeyboardHeight,
+    composerHeight: estimatedOverlayHeight - draftPickersHeight,
+    composerBottom: draftComposerBottom,
+    headingHeight: draftHeadingHeight,
+  });
   const { height: keyboardTranslation, progress: keyboardProgress } =
     useReanimatedKeyboardAnimation();
   // Match KeyboardStickyView's translation so the menu stays below the header as the keyboard moves.
@@ -2041,11 +2070,7 @@ function ThreadDetailBody(
       />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
-        props.draftMode.content(
-          navigationHeaderHeight,
-          liveKeyboardHeight + estimatedOverlayHeight + 24,
-          draftViewportHeight,
-        )
+        props.draftMode.content(navigationHeaderHeight, draftLayout, setDraftHeadingHeight)
       ) : showContent ? (
         <View
           style={{ flex: 1 }}
@@ -2502,7 +2527,17 @@ function ThreadDetailBody(
                             : gt`Ask anything`
                         }
                         contentMaxWidth={contentMaxWidth}
-                        draftControls={props.draftMode?.controls(draftViewportHeight)}
+                        draftControls={props.draftMode?.controls}
+                        draftPickers={
+                          draftLayout.isVisible ? null : props.draftMode?.pickers(hasLargeText)
+                        }
+                        onDraftControlsLayout={handleDraftControlsLayout}
+                        draftMaxHeight={draftBodyHeight - draftComposerBottom}
+                        draftEditorMaxHeight={
+                          props.draftMode && hasLargeText
+                            ? (draftBodyHeight - liveKeyboardHeight) * 0.3
+                            : undefined
+                        }
                         commandMenuStyle={commandMenuStyle}
                         connectionState={props.connectionStateLabel}
                         environmentLabel={props.environmentLabel}

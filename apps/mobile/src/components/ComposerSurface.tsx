@@ -1,5 +1,6 @@
+import { estimateDraftLines } from "@t3tools/client-runtime/composer-editor/draft-lines";
 import { useState, type ReactNode } from "react";
-import { I18nManager, Platform, type ViewStyle } from "react-native";
+import { Dimensions, I18nManager, Platform, type ViewStyle } from "react-native";
 import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
@@ -42,17 +43,32 @@ function collapsedEditorInset(text: ScaledTextRole): number {
 }
 
 const EXPANDED_EDITOR_INSET = 14;
+const COMPOSER_MARGIN = 12;
 // Room under the expanded editor for the toolbar row.
 const EXPANDED_EDITOR_BOTTOM = 52;
+
+/** The size a saved draft opens at, until the editor reports its own. */
+function estimateDraftSize(draft: string, text: ScaledTextRole) {
+  if (draft === "") return { width: 0, height: 0 };
+  const characterWidth = text.fontSize / 2;
+  const rowWidth = Dimensions.get("window").width - 2 * (EXPANDED_EDITOR_INSET + COMPOSER_MARGIN);
+  const lines = estimateDraftLines(draft, Math.max(1, Math.floor(rowWidth / characterWidth)), 4);
+  return {
+    width: lines > 1 ? rowWidth : draft.length * characterWidth,
+    height: lines * text.lineHeight,
+  };
+}
 
 /** `hasContent`: a draft, or a placeholder that wraps (`placeholderHint`), so it may need the row. */
 export function useCompactComposerEditor(
   text: ScaledTextRole,
+  draft: string,
   hasContent: boolean,
   animate: boolean,
   expandedSuggestionHeight = 0,
+  maxEditorHeight = Infinity,
 ) {
-  const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
+  const [contentSize, setContentSize] = useState(() => estimateDraftSize(draft, text));
   const [compactWidth, setCompactWidth] = useState(0);
   const contentHeight = Math.max(contentSize.height, expandedSuggestionHeight);
   const rowWidth = useSharedValue(0);
@@ -61,9 +77,13 @@ export function useCompactComposerEditor(
   const inset =
     Platform.OS === "android" ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
   const minimum = Math.max(INLINE_EDITOR_HEIGHT, Math.ceil(text.lineHeight) + 2 * inset);
+  const maxLines = Math.max(
+    1,
+    Math.min(4, Math.floor((maxEditorHeight - 2 * inset) / text.lineHeight)),
+  );
   const height = Math.max(
     minimum,
-    Math.min(text.lineHeight * 4 + 2 * inset, contentHeight + 2 * inset),
+    Math.min(text.lineHeight * maxLines + 2 * inset, contentHeight + 2 * inset),
   );
   // A line that fits the expanded editor may still overflow its compact slot.
   // Compare its measured width too so widening cannot trigger a collapse loop.
@@ -126,6 +146,8 @@ export function useCompactComposerEditor(
   const containerStyle = useAnimatedStyle(() => ({ height: rowHeight.value }));
   return {
     isExpanded,
+    showsOneLine: maxLines === 1,
+    settledRowHeight: isExpanded ? expandedRowHeight : compactRowHeight,
     contentHeight,
     rowHeight,
     containerStyle,
@@ -152,7 +174,7 @@ export function useCompactComposerEditor(
     },
     editorProps: {
       singleLineCentered: !isExpanded,
-      scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * 4,
+      scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * maxLines,
       contentInsetVertical: inset,
       onContentSizeChange: (size: { width: number; height: number }) => {
         setContentSize(size);

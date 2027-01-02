@@ -3,7 +3,8 @@ import { parseCaptainCommand } from "@t3tools/shared/composerTrigger";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
-import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
+import { DraftHeadingViewport } from "../layout/DraftHeadingViewport";
+import type { draftHeadingLayout } from "../layout/draft-heading-layout";
 import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
@@ -38,8 +39,8 @@ import {
   useRoute,
 } from "@react-navigation/native";
 import { useEffect, useRef, useState } from "react";
+import { cn } from "../../lib/cn";
 import { Platform, Pressable, View } from "react-native";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
@@ -115,9 +116,6 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
-// Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
-// so the project and environment pickers move into the composer controls instead.
-const SHORT_DRAFT_VIEWPORT_HEIGHT = 380;
 const NO_CONNECTION_PHASE_ATOM = Atom.make(undefined);
 const HEADING_PROJECT_SLOT = "\uE000";
 
@@ -942,95 +940,81 @@ export function NewTaskDraftScreen(props: {
       {shareUnavailableNotice}
     </View>
   );
-  // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
-  const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
-    viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
-      <NativeScrollEdgeEffectsContext
-        value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
-      >
-        <View
-          collapsable={false}
-          style={{
-            position: "absolute",
-            top: headerInset,
-            bottom: bottomInset,
-            left: 0,
-            right: 0,
-            overflow: "hidden",
-          }}
-        >
-          <ScrollView
-            alwaysBounceVertical={false}
-            className="flex-1"
-            contentInsetAdjustmentBehavior="never"
-            contentContainerClassName="grow items-center"
-            contentContainerStyle={{ paddingVertical: 24 }}
-            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            style={{ flex: 1 }}
-            testID="new-task-hero-scroll"
-          >
-            <View style={{ flexGrow: 1 }} />
-            {hero}
-            <View style={{ flexGrow: 2 }} />
-          </ScrollView>
-        </View>
-      </NativeScrollEdgeEffectsContext>
-    );
+  const heroViewport = (
+    headerInset: number,
+    layout: ReturnType<typeof draftHeadingLayout>,
+    onHeadingHeightChange: (height: number | null) => void,
+  ) => (
+    <DraftHeadingViewport
+      headerInset={headerInset}
+      layout={layout}
+      keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+      onHeadingHeightChange={onHeadingHeightChange}
+    >
+      {hero}
+    </DraftHeadingViewport>
+  );
 
   const contextProjectLabel = flow.isScratchDraft
     ? gt`No project`
     : (selectedProjectLabel ?? selectedProject.title);
-  const contextControls = (
-    <View className="flex-row items-center gap-1 px-2">
-      <View className="min-w-0 shrink">
-        <ComposerInlineControl
-          accessibilityHint={gt`Opens the project picker`}
-          accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          icon="folder"
-          label={contextProjectLabel}
-          maxWidth="100%"
-          onPress={chooseProject}
-        />
+  const contextControls = (hasLargeText: boolean) => (
+    <>
+      <View className={cn("flex-row items-center gap-x-1 px-2", hasLargeText && "flex-wrap")}>
+        <View className="min-w-0 shrink">
+          <ComposerInlineControl
+            growsWithText
+            accessibilityHint={gt`Opens the project picker`}
+            accessibilityLabel={gt`Project: ${{ project: contextProjectLabel }}`}
+            chevronDirection="right"
+            disabled={isComposerInteractionLocked}
+            icon="folder"
+            label={contextProjectLabel}
+            maxWidth="100%"
+            onPress={chooseProject}
+          />
+        </View>
+        <View className="min-w-0 shrink">
+          <ComposerInlineControl
+            growsWithText
+            accessibilityLabel={
+              machineLocked
+                ? showsOffline
+                  ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Offline` }}`
+                  : environmentConnected
+                    ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Connected` }}`
+                    : undefined
+                : showsOffline
+                  ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
+                  : environmentConnected
+                    ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
+                    : undefined
+            }
+            chevronDirection="right"
+            disabled={isComposerInteractionLocked}
+            renderIcon={(size) => (
+              <EnvironmentMachineSymbol
+                kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
+                size={size}
+                tintColorClassName="accent-icon-muted"
+              />
+            )}
+            label={selectedEnvironmentLabel}
+            maxWidth="100%"
+            static={machineLocked}
+            showChevron={!machineLocked}
+            onPress={() => openContextPicker("NewTaskEnvironment")}
+            suffix={
+              showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null
+            }
+          />
+        </View>
       </View>
-      <View className="min-w-0 shrink">
-        <ComposerInlineControl
-          accessibilityLabel={
-            machineLocked
-              ? showsOffline
-                ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Offline` }}`
-                : environmentConnected
-                  ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Connected` }}`
-                  : undefined
-              : showsOffline
-                ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
-                : environmentConnected
-                  ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
-                  : undefined
-          }
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          renderIcon={(size) => (
-            <EnvironmentMachineSymbol
-              kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
-              size={size}
-              tintColorClassName="accent-icon-muted"
-            />
-          )}
-          label={selectedEnvironmentLabel}
-          maxWidth="100%"
-          static={machineLocked}
-          showChevron={!machineLocked}
-          onPress={() => openContextPicker("NewTaskEnvironment")}
-          suffix={
-            showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null
-          }
-        />
+      <View className="items-start gap-1 px-4">
+        {groupNote}
+        {shareUnavailableNotice}
       </View>
-    </View>
+    </>
   );
 
   const startsNewWorktree = flow.workspaceMode === "worktree";
@@ -1039,6 +1023,7 @@ export function NewTaskDraftScreen(props: {
   const workspaceControls = (
     <View className="flex-row flex-wrap items-center gap-x-1 px-2">
       <ComposerInlineControl
+        growsWithText
         accessibilityHint={
           flow.workspaceMode === "local"
             ? gt`Switches to a new worktree`
@@ -1062,6 +1047,7 @@ export function NewTaskDraftScreen(props: {
       {offersRepositoryChoice ? (
         <View className="min-w-0 shrink">
           <ComposerInlineControl
+            growsWithText
             accessibilityHint={gt`Chooses the repositories the new worktree holds`}
             accessibilityLabel={gt`Repositories in the new worktree: ${{ selection: flow.worktreeRepositorySelection.label }}`}
             chevronDirection="right"
@@ -1086,6 +1072,7 @@ export function NewTaskDraftScreen(props: {
       ) : (
         <View className="min-w-0 shrink">
           <ComposerInlineControl
+            growsWithText
             accessibilityLabel={
               startsNewWorktree
                 ? gt`Base branch: ${{ branch: selectedBranchLabel }}`
@@ -1103,7 +1090,7 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const draftControls = (viewportHeight: number) => (
+  const draftControls = (
     <View className="pb-1">
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
@@ -1129,7 +1116,6 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
       {flow.canChooseWorkspace ? workspaceControls : null}
     </View>
   );
@@ -1190,6 +1176,7 @@ export function NewTaskDraftScreen(props: {
         draftMode={{
           content: heroViewport,
           controls: draftControls,
+          pickers: contextControls,
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
