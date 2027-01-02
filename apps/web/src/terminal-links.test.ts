@@ -41,6 +41,14 @@ describe("extractTerminalLinks", () => {
     ["app/a/b/(..)(..)photo/page.tsx:3:5", ["app/a/b/(..)(..)photo/page.tsx:3:5"]],
     ["(.)[id]/page.tsx:3:5", ["(.)[id]/page.tsx:3:5", "/page.tsx:3:5"]],
     ["routes/$id.tsx", ["routes/$id.tsx"]],
+    [
+      "file:///repo/(app)/a.mjs,file:///repo/b,c.ts",
+      ["file:///repo/(app)/a.mjs", "file:///repo/b,c.ts"],
+    ],
+    [
+      "file:///repo/(app)/a.mjs:1:7,/repo/b.ts:2:8",
+      ["file:///repo/(app)/a.mjs:1:7,/repo/b.ts#L2C8", "/repo/b.ts:2:8"],
+    ],
     ["گزارش‌ها/界.md", ["گزارش‌ها/界.md"]],
     [String.raw`C:\repo\a.ts:3`, [String.raw`C:\repo\a.ts:3`]],
   ])("finds the paths in %j", (line, paths) => {
@@ -56,6 +64,8 @@ describe("extractTerminalLinks", () => {
     ["a.cs(3,7): error", "a.cs:3:7"],
     ["    at main (/repo/a.js:2:9)", "/repo/a.js:2:9"],
     ["    at file:///repo/a%20b.mjs:2:9", "file:///repo/a%20b.mjs#L2C9"],
+    ["    at main (file:///repo/(app)/index.mjs:1:7)", "file:///repo/(app)/index.mjs#L1C7"],
+    ["file:///repo/a.ts(3,7): error", "file:///repo/a.ts"],
     ['  File "main.py", line 12, in f', "main.py:12"],
     ["./run.sh: line 3: foo", "./run.sh:3"],
     ["run.sh: line 3: foo", "run.sh:3"],

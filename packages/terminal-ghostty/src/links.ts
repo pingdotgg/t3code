@@ -36,7 +36,9 @@ const URL_PATTERN = new RegExp(
   String.raw`https?://(?:[${WORD}\-.~:/?#@!$&*+,;=%]|\([^\s()]*\)|\[[^\s[\]]*\])+(?<![.,:;!?*])`,
   "giu",
 );
-const FILE_URL_PATTERN = /file:\/\/[^\s"'`<>()]+(?<![.,:;!?*])/giu;
+// Parentheses belong to a folder name such as `(app)`; the ones in `a.ts(3,7)` hold a position.
+const FILE_URL_PATTERN =
+  /file:\/\/(?:(?!file:\/\/)[^\s"'`<>()]|\([^\s"'`<>()]*\)(?=\/))+(?<![.,:;!?*])/giu;
 
 const FIRST_CHAR = String.raw`[${WORD}.~@$+\-]`;
 const TOKEN_START = String.raw`(?<![${WORD}.~@$+\-/\\])`;
@@ -75,10 +77,19 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     );
     links.push({ kind: "path", text, start, end: start + url.length });
   }
-  const urls = [...links];
+  // Past a folder such as `(app)`, a file URL may run into the next path: `(app)/a.ts,/repo/b.ts`.
+  const urls = links.map(({ kind, text, start, end }) => {
+    const folder = kind === "path" ? text.indexOf("(") : -1;
+    return { start, end, certainEnd: folder === -1 ? end : start + folder };
+  });
+  const isInUrl = (start: number, end: number) =>
+    urls.some(
+      (url) =>
+        start < url.end && url.start < end && (start < url.certainEnd || line[start - 1] === ")"),
+    );
   const addPath = (path: string, start: number) => {
     const end = start + path.length;
-    if (urls.some((url) => start < url.end && url.start < end)) return;
+    if (isInUrl(start, end)) return;
     const position = /:\d+$/u.test(path) ? null : POSITION_AFTER_PATH_PATTERN.exec(line.slice(end));
     const row = position?.[1] ?? position?.[3];
     const column = position?.[2];
