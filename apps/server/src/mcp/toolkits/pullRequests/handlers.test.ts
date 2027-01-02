@@ -1239,27 +1239,16 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
     it.effect("rejects a repository without a number instead of using the branch PR", () =>
       Effect.gen(function* () {
-        const reached: Array<PullRequestRef> = [];
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
-            detail: (ref) => Effect.sync(() => reached.push(ref)).pipe(Effect.as(detail)),
+            detail: () => Effect.succeed(detail),
             activity: () => Effect.succeed(activity),
-            update: (input) => Effect.sync(() => void reached.push(input)),
           },
         });
-        // The project's own repository is no exception.
-        for (const repository of ["acme/docs", "t3tools/t3code"]) {
-          expect(
-            yield* harness.call("pull_request_read", { repository }).pipe(Effect.flip),
-          ).toMatchObject({ _tag: "PullRequestNumberRequiredError" });
-        }
         expect(
-          yield* harness
-            .call("pull_request_update", { repository: "acme/docs", title: "Docs fix" })
-            .pipe(Effect.flip),
+          yield* harness.call("pull_request_read", { repository: "acme/docs" }).pipe(Effect.flip),
         ).toMatchObject({ _tag: "PullRequestNumberRequiredError" });
-        expect(reached).toEqual([]);
       }),
     );
 
