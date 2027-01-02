@@ -14,6 +14,12 @@ const COPILOT_BOT_EMAIL = /^\d+\+copilot@users\.noreply\.github\.com$/;
 const GENERATED_BY_AGENT =
   /^(?:🤖\s*)?generated (?:with|by)\s+(?:claude(?: code)?|codex|cursor|github copilot|copilot|opencode|grok|antigravity)[.!]?$/i;
 
+const AGENT_SESSION_TRAILER =
+  /^(?:claude-session:\s*https:\/\/claude\.ai\/code\/session_\w+|copilot-session:\s*[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i;
+
+// Claude Code ends pull request descriptions with this link in a paragraph of its own.
+const CLAUDE_SESSION_LINK = /^https:\/\/claude\.ai\/code\/session_\w+$/;
+
 const CO_AUTHOR_PREFIX = /^co-authored-by:/i;
 
 function isAgentAuthor(text: string): boolean {
@@ -34,7 +40,7 @@ function isAgentAuthor(text: string): boolean {
 export function removeAgentCredits(message: string): string {
   let fence: string | undefined;
   let removed = false;
-  const lines = message.split(/(?<=\n)/).filter((rawLine) => {
+  const lines = message.split(/(?<=\n)/).filter((rawLine, index, rawLines) => {
     const line = rawLine.replace(/\r?\n$/, "");
     if (/^(?: {4}|\t)/.test(line)) return true;
     const delimiter = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/.exec(line);
@@ -54,7 +60,9 @@ export function removeAgentCredits(message: string): string {
     }
     if (fence !== undefined) return true;
     const text = line.trim().replace(/^(?:[-*]\s+)/, "");
-    if (!isAgentAuthor(text)) {
+    // GitHub wraps long lines, so a link right below text can be the end of a sentence.
+    const isSessionLink = CLAUDE_SESSION_LINK.test(line.trim()) && !rawLines[index - 1]?.trim();
+    if (!isAgentAuthor(text) && !AGENT_SESSION_TRAILER.test(text) && !isSessionLink) {
       const footer = text.replace(
         /\[([^[\]\r\n]+)\]\(https:\/\/(?:claude\.ai|claude\.com|www\.anthropic\.com|chatgpt\.com|openai\.com|cursor\.com|github\.com|opencode\.ai|x\.ai|antigravity\.google)(?:\/[^\s)[\]]*)?\)/gi,
         "$1",
