@@ -19,7 +19,8 @@ import {
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
+import { gitBashPathToWindows } from "@t3tools/shared/path";
+import { isCommandAvailable, resolveSpawnCommand, withPathScanIndex } from "@t3tools/shared/shell";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -34,6 +35,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { SERVICE_UNIT_ENV } from "../cloud/serviceProtocol.ts";
 import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
 import * as WindowsShellOpen from "./windowsShellOpen.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
@@ -86,6 +88,11 @@ const POWERSHELL_ARGUMENTS_PREFIX = [
 
 // Detached Windows PowerShell exits 0 without executing; only WSL interop keeps detached launches.
 const WINDOWS_POWERSHELL_DETACHED = false;
+
+// Windows applies a hidden launch's SW_HIDE to the first window the process shows, which would be
+// the Explorer window already open on the folder. A throwaway form takes it instead.
+const ABSORB_HIDDEN_LAUNCH_SOURCE =
+  "$ProgressPreference = 'SilentlyContinue'; Add-Type -AssemblyName System.Windows.Forms; $form = New-Object System.Windows.Forms.Form; $form.Show(); $form.Dispose(); ";
 
 const DETACHED_IGNORE_STDIO_OPTIONS = {
   detached: true,
@@ -516,7 +523,7 @@ const readEditorEnv = Effect.fn("externalLauncher.readEditorEnv")(function* () {
 const resolveAvailableEditors = Effect.fn("externalLauncher.resolveAvailableEditors")(function* () {
   const platform = yield* HostProcess.Platform;
   const env = yield* readEditorEnv();
-  return yield* buildAvailableEditors(platform, env);
+  return yield* withPathScanIndex(buildAvailableEditors(platform, env), env);
 });
 
 const resolveFileManagerRevealKind = Effect.fn("externalLauncher.resolveFileManagerRevealKind")(
@@ -638,7 +645,7 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     return {
       ...powerShellFileManagerLaunch(
         fileManagerTarget,
-        `Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(normalizeWindowsFileManagerPath(fileManagerTarget))}`,
+        `${ABSORB_HIDDEN_LAUNCH_SOURCE}Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(normalizeWindowsFileManagerPath(fileManagerTarget))}`,
         resolvePowerShellPath(env),
       ),
       detached: WINDOWS_POWERSHELL_DETACHED,
@@ -1133,12 +1140,13 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
 ) {
   // Clients send `~/` host paths as written, and launches run without a shell to expand them.
   const home = yield* HostProcess.HomeDirectory;
-  const cwd = expandHomePath(input.cwd, home);
-  const projectRoot =
-    input.projectRoot === undefined ? undefined : expandHomePath(input.projectRoot, home);
+  const platform = yield* HostProcess.Platform;
+  const editorPath = (path: string) =>
+    expandHomePath(platform === "win32" ? gitBashPathToWindows(path) : path, home);
+  const cwd = editorPath(input.cwd);
+  const projectRoot = input.projectRoot === undefined ? undefined : editorPath(input.projectRoot);
   const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot });
   if (input.editor === "file-manager" && input.reveal === true) {
-    const platform = yield* HostProcess.Platform;
     if (
       platform === "linux" &&
       launch.command === "xdg-open" &&
@@ -1232,10 +1240,39 @@ const readGraphicalSessionEnv = Effect.fn("externalLauncher.readGraphicalSession
   Effect.orElseSucceed((): NodeJS.ProcessEnv => ({})),
 );
 
+// Stopping the systemd service SIGKILLs its whole cgroup, detached apps included; a scope leaves it.
+const resolveServiceScopeLaunch = Effect.fn("externalLauncher.resolveServiceScopeLaunch")(
+  function* (
+    launch: ProcessLaunch,
+  ): Effect.fn.Return<ProcessLaunch, never, FileSystem.FileSystem | Path.Path> {
+    const env = yield* HostProcess.Environment;
+    if (
+      (yield* HostProcess.Platform) !== "linux" ||
+      !env[SERVICE_UNIT_ENV]?.trim() ||
+      !env.XDG_RUNTIME_DIR ||
+      // systemd-run would hide a missing command's spawn error, which callers report or fall back on.
+      !(yield* isCommandAvailable(launch.command, { env })) ||
+      !(yield* isCommandAvailable("systemd-run", { env }))
+    ) {
+      return launch;
+    }
+    return {
+      ...launch,
+      command: "systemd-run",
+      args: ["--user", "--scope", "--quiet", "--collect", "--", launch.command, ...launch.args],
+    };
+  },
+);
+
 const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
-  launch: ProcessLaunch,
+  requestedLaunch: ProcessLaunch,
   onError: (cause: unknown) => ExternalLauncherError,
-): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
+): Effect.fn.Return<
+  void,
+  ExternalLauncherError,
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+> {
+  const launch = yield* resolveServiceScopeLaunch(requestedLaunch);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // Inherited ELECTRON_RUN_AS_NODE would make Electron apps opened by this launcher run as Node and exit.
   const { ELECTRON_RUN_AS_NODE: _runAsNode, ...env } = yield* HostProcess.Environment;
@@ -1274,7 +1311,11 @@ const isSpawnNotFound = (error: ExternalLauncherError) =>
 
 const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
   target: string,
-): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
+): Effect.fn.Return<
+  void,
+  ExternalLauncherError,
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+> {
   const { launch, env } = yield* resolveBrowserLaunch(target);
   const spawnBrowser = (command: string) =>
     launchProcess(
@@ -1419,7 +1460,7 @@ export const make = Effect.gen(function* () {
     }),
     launchBrowser: Effect.fnUntraced(
       function* (target) {
-        return yield* launchBrowser(target);
+        return yield* provideCommandResolutionServices(launchBrowser(target));
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),

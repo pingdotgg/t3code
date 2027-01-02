@@ -109,22 +109,23 @@ export const layer = Layer.effect(
               AND json_extract(b.payload_json, '$.startedAt') IS NULL
               AND json_extract(b.payload_json, '$.restartContinuationOfRunId') IS NULL
             )
-            -- Mirrors isScheduledFreshRun: the run's first prompt, else its userMessageId's row. Older SQLite
-            -- (Node 22 ships 3.51) rejects an outer column in a subquery's ORDER BY, so the lookups are separate.
+            -- Mirrors isScheduledFreshRun: the run's first prompt, else its userMessageId's row. The lookups
+            -- are separate so each reads its own index.
             AND (
               CASE
                 WHEN EXISTS (
                   SELECT 1
                   FROM orchestration_v2_projection_turn_items AS own
-                    INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
-                  WHERE own.thread_id = b.thread_id
+                    INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+                  WHERE own.inline_work_output >= 0 AND own.thread_id = b.thread_id
                     AND own.type = 'user_message'
                     AND own.run_id = b.run_id
                 )
                 THEN (
                   SELECT json_extract(ti.payload_json, '$.scheduledTaskId')
                   FROM orchestration_v2_projection_turn_items AS ti
-                  WHERE ti.thread_id = b.thread_id
+                    INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+                  WHERE ti.inline_work_output >= 0 AND ti.thread_id = b.thread_id
                     AND ti.type = 'user_message'
                     AND ti.run_id = b.run_id
                   ORDER BY ti.ordinal

@@ -195,6 +195,8 @@ export function useLinkedThreadView(
   const view = useAtomValue(peerLinkEnvironment.lastThreadView(targetOf(surface)));
   return {
     view,
+    /** `view` is what was kept: this stream has not answered yet. */
+    syncing: !live.isSuccess && live.failure === null,
     /** Why the stream is not running: it ended, or it waits to ask again. */
     error: live.failure ?? view?.error ?? null,
     /** Asks again now. */

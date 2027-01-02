@@ -2,7 +2,10 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  idleCompactionOf,
+  isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
+  isNativeMaintenanceCommand,
   type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
@@ -15,7 +18,8 @@ import type {
 } from "./ProjectionStore.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
-import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
+import { originalTaskId } from "./captain.ts";
+import { isPromptCacheWarm } from "./IdleCompaction.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
@@ -53,8 +57,11 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
       fields: ReadonlyArray<K>,
       filter: ProjectionRecordFilter,
     ) => Effect.Effect<ProjectionRecords<K>, E>,
-    thread: Pick<ProjectionRuntimeRecoveryState["thread"], "id" | "lineage" | "forkedFrom">,
-    source: Pick<OrchestrationV2Run, "id" | "delegatedTaskId">,
+    thread: Pick<
+      ProjectionRuntimeRecoveryState["thread"],
+      "id" | "lineage" | "forkedFrom" | "takenOver"
+    >,
+    source: Pick<OrchestrationV2Run, "id" | "delegatedTaskId" | "requestedAt">,
   ) {
     const { turnItems } = yield* getThreadRecords(thread.id, ["turnItems"], {
       turnItemRunIds: [source.id],
@@ -63,9 +70,8 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
     });
     if (turnItems.some((item) => item.runId === source.id && item.type === "run_interrupt_request"))
       return true;
-    const { lineage, forkedFrom } = thread;
-    const taskId =
-      source.delegatedTaskId ?? (forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined);
+    const { lineage } = thread;
+    const taskId = source.delegatedTaskId ?? originalTaskId(thread);
     if (
       lineage.relationshipToParent !== "subagent" ||
       lineage.parentThreadId === null ||
@@ -83,12 +89,22 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
       !isOrchestrationV2WorkActive(task.status)
     )
       return false;
-    return (
-      (yield* getThreadRecords(lineage.parentThreadId, ["turnItems"], {
+    const { turnItems: parentStops } = yield* getThreadRecords(
+      lineage.parentThreadId,
+      ["turnItems"],
+      {
         turnItemTypes: ["run_interrupt_request"],
         turnItemStatuses: ["completed"],
         turnItemRunIds: [task.runId],
-      })).turnItems.length > 0
+      },
+    );
+    // Work can start under a run that was stopped before, or a captain can take it over then.
+    const sinceMs = Math.max(
+      DateTime.toEpochMillis(source.requestedAt),
+      thread.takenOver == null ? 0 : Date.parse(thread.takenOver.at),
+    );
+    return parentStops.some(
+      (item) => DateTime.toEpochMillis(item.startedAt ?? item.updatedAt) >= sinceMs,
     );
   },
 );
@@ -200,6 +216,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     readonly threadId: ThreadId;
     readonly sourceRunId: RunId;
     readonly processLossCount?: number;
+    readonly unheldQueuedRunIds?: ReadonlyArray<RunId>;
     readonly cause?: BackgroundWorkLossCause;
   }) {
     const ids = { threadId: input.threadId, sourceRunId: input.sourceRunId };
@@ -229,12 +246,8 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       !continuationFailedBeforePrompt(source, projection.providerTurns)
     )
       return yield* skip("source-ineligible");
-    const reason = restartContinuationBlockReason(
-      projection,
-      source,
-      yield* DateTime.now,
-      isRestartNoteSource(source, projection.providerTurns),
-    );
+    const settled = isRestartNoteSource(source, projection.providerTurns);
+    const reason = restartContinuationBlockReason(projection, source, yield* DateTime.now, settled);
     if (reason) return yield* skip(reason);
     if (
       projection.runs.some(
@@ -276,8 +289,24 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageIds: [source.userMessageId],
     })).messages.find((message) => message.id === source.userMessageId);
-    if (sourceMessage !== undefined && isNativeMaintenanceCommand(sourceMessage))
+    const compact =
+      sourceMessage && isCompactionCommandMessage(sourceMessage) ? sourceMessage : undefined;
+    if (sourceMessage && isNativeMaintenanceCommand(sourceMessage) && (!compact || settled))
       return yield* skip("maintenance-command");
+    // With nothing waiting, this /compact only pays off while the cache it was sent to beat is warm.
+    if (
+      compact &&
+      idleCompactionOf(compact) === "beforeCacheExpires" &&
+      !projection.runs.some(
+        (run) => run.status === "queued" && input.unheldQueuedRunIds?.includes(run.id),
+      ) &&
+      !isPromptCacheWarm(
+        projection.providerTurns,
+        source.providerThreadId,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      )
+    )
+      return yield* skip("prompt-cache-expired");
     const note = restartContinuationNote(
       source,
       projection.runs,
@@ -300,23 +329,27 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         commandId: CommandId.make(`command:restart-continuation:${input.sourceRunId}`),
         threadId: input.threadId,
         messageId,
-        text,
-        notification: {
-          source: { kind: "system" },
-          outcome: "updated",
-          summary:
-            input.cause === "provider_exit"
-              ? "The agent runtime exited and stopped background work"
-              : note.settled
-                ? "T3 Code restarted and stopped background work"
-                : "T3 Code restarted and resumed this turn",
-          detail: text,
-        },
+        text: compact?.text ?? text,
+        idleCompaction: compact && idleCompactionOf(compact),
+        notification: compact
+          ? undefined
+          : {
+              source: { kind: "system" },
+              outcome: "updated",
+              summary:
+                input.cause === "provider_exit"
+                  ? "The agent runtime exited and stopped background work"
+                  : note.settled
+                    ? "T3 Code restarted and stopped background work"
+                    : "T3 Code restarted and resumed this turn",
+              detail: text,
+            },
         attachments: [],
         modelSelection: source.modelSelection,
         dispatchMode: { type: "start_immediately" },
-        createdBy: "agent",
-        creationSource: "server",
+        createdBy: compact?.createdBy ?? "agent",
+        // A client send would release all holds. An agent's source distinguishes manual and idle compactions.
+        creationSource: compact?.createdBy === "agent" ? compact.creationSource : "server",
         restartContinuationOfRunId: input.sourceRunId,
       })
       .pipe(

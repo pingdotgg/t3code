@@ -1,3 +1,4 @@
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import {
   CommandId,
   EnvironmentId,
@@ -326,6 +327,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
     name: Name,
     params: Parameters<typeof toolkit.handle<Name>>[1],
     capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["issues"],
+    client?: McpInvocationContext.McpClientCaller,
   ) =>
     toolkit.handle(name, params).pipe(
       Stream.unwrap,
@@ -333,7 +335,10 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...invocation(capabilities),
+        ...(client === undefined ? {} : { thread: undefined, client }),
+      }),
       Effect.provideContext(built),
     );
   return { links, call, threadIssues };
@@ -475,6 +480,47 @@ describe("issue toolkit handlers", () => {
             .call("read_issue", { projectId: PROJECT_ID, url: detail.url }, ["pull-requests"])
             .pipe(Effect.flip),
         ).toMatchObject(refused);
+      }),
+    ),
+  );
+
+  it.effect("lets outside clients read issues, and change them only at full access", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const writes = yield* Ref.make<ReadonlyArray<string>>([]);
+        const wrote = (name: string) => Ref.update(writes, (names) => [...names, name]);
+        const harness = yield* makeHarness({
+          issueOverrides: {
+            ...defaultIssueOverrides,
+            create: () =>
+              wrote("create").pipe(Effect.as({ key: "8", url: detail.url, displayKey: "#8" })),
+            comment: () => wrote("comment"),
+            setState: () => wrote("setState"),
+          },
+        });
+        const target = { projectId: PROJECT_ID, key: "7" };
+        for (const access of AuthMcpClientAccess.literals) {
+          const client = { sessionId: "session-1", label: "Outside", access };
+          expect(yield* harness.call("read_issue", target, ["issues"], client)).toMatchObject({
+            title: "Seven",
+          });
+          const results = yield* Effect.all([
+            harness
+              .call("create_issue", { projectId: PROJECT_ID, title: "New" }, ["issues"], client)
+              .pipe(Effect.result),
+            harness
+              .call("comment_on_issue", { ...target, body: "Hi" }, ["issues"], client)
+              .pipe(Effect.result),
+            harness
+              .call("set_issue_state", { ...target, state: "closed" }, ["issues"], client)
+              .pipe(Effect.result),
+          ]);
+          for (const result of results) {
+            if (access === "full-access") expect(result._tag, access).toBe("Success");
+            else expect(result, access).toMatchObject({ failure: { code: "capability_denied" } });
+          }
+        }
+        expect(yield* Ref.get(writes)).toEqual(["create", "comment", "setState"]);
       }),
     ),
   );
