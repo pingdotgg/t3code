@@ -5,14 +5,11 @@ import {
   type AuthClientMetadata,
   connectDeviceVerificationCode,
 } from "@t3tools/contracts/auth";
-import {
-  connectApprovalCode,
-  connectApprovalCommitment,
-  connectApprovalNonce,
-} from "@t3tools/shared/e2eeTunnel";
+import { connectApprovalCode, connectApprovalCommitment } from "@t3tools/shared/e2eeTunnel";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
@@ -1201,7 +1198,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             );
         const current = "Kq3vZ8sYbTn0eW1pLr5uXc7dHf9gJm2aQs4tVw6yBzE";
         const client = { ...requestMetadata, os: "iOS" };
-        const firstNonce = connectApprovalNonce();
+        const nonce = (byte: number) => Base64Url.encode(new Uint8Array(32).fill(byte));
+        const [firstNonce, deviceNonce, otherNonce] = [nonce(1), nonce(2), nonce(3)];
         const first = yield* ask(current, client, {
           approvalCommit: connectApprovalCommitment(firstNonce)!,
         });
@@ -1209,7 +1207,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         expect(first.hostNonce).toBeDefined();
         expect(yield* shownTo("iOS")).toBeUndefined();
         // A device that restarted before revealing commits again and gets a fresh host nonce.
-        const deviceNonce = connectApprovalNonce();
         const approvalCommit = connectApprovalCommitment(deviceNonce)!;
         const committed = yield* ask(current, client, { approvalCommit });
         expect(committed.hostNonce).toBeDefined();
@@ -1229,7 +1226,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           connectApprovalCode(current, hostKeyPin, deviceNonce, committed.hostNonce!),
         );
         // Once revealed, the nonces are final.
-        const otherCommit = connectApprovalCommitment(connectApprovalNonce())!;
+        const otherCommit = connectApprovalCommitment(otherNonce)!;
         expect((yield* ask(current, client, { approvalCommit: otherCommit }))._tag).toBe(
           "ServerAuthInvalidCredentialError",
         );

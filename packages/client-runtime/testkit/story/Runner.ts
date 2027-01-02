@@ -330,6 +330,7 @@ const runStory = Effect.fn("ClientStory.run")(function* (
       ...(includeDpopSigner ? [dpopSigner.layer] : []),
       layerRelayClient,
       layerDeterministicRandom,
+      SecureRandom.layerWebCrypto,
       ...(options.extraLayer === undefined ? [] : [options.extraLayer]),
     );
     const fullLayer = ClientState.layer().pipe(
@@ -339,7 +340,6 @@ const runStory = Effect.fn("ClientStory.run")(function* (
           BoundedThreadSnapshotHttp.layer,
           ThreadHistoryController.layer,
           PullRequestDiffLoader.layer,
-          SecureRandom.layerWebCrypto,
         ).pipe(
           Layer.provideMerge(
             ConnectionLayer.layerWithOptions(connectionOptions).pipe(Layer.provideMerge(baseDeps)),

@@ -1,11 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { AuthAccessTokenType } from "@t3tools/contracts/auth";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import {
-  connectApprovalCode,
-  connectApprovalCommitment,
-  connectApprovalNonce,
-} from "@t3tools/shared/e2eeTunnel";
+import { connectApprovalCode, connectApprovalCommitment } from "@t3tools/shared/e2eeTunnel";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -14,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { afterEach, vi } from "vite-plus/test";
 
 import { BearerConnectionTarget, RelayConnectionTarget } from "../src/connection/model.ts";
 import { fakeClerkToken } from "../testkit/FakePlatform.ts";
@@ -1320,7 +1317,9 @@ describe("Spec: Encrypted tunnel", () => {
     });
     return (...steps: ReadonlyArray<StoryStep>) =>
       story(
+        // React Native has no global `crypto`.
         Story.do("the host has a tunnel key", (state) => {
+          vi.stubGlobal("crypto", undefined);
           const host = state.host(box);
           host.descriptor = { ...host.descriptor, e2eeTunnelPin: pin };
         }),
@@ -1328,6 +1327,7 @@ describe("Spec: Encrypted tunnel", () => {
         ...steps,
       );
   };
+  afterEach(() => void vi.unstubAllGlobals());
   const connect = [
     Story.Client.registerRelay(box),
     Story.Client.awaitConnected(box, { minGeneration: 1 }),
@@ -1445,7 +1445,8 @@ describe("Spec: Encrypted tunnel", () => {
     tunnelled("tunnel-approval-commit-reveal")(
       Story.do("walk one approval through the token exchange", (state) =>
         Effect.gen(function* () {
-          const [firstNonce, secondNonce] = [connectApprovalNonce(), connectApprovalNonce()];
+          const nonce = (byte: number) => Base64Url.encode(new Uint8Array(32).fill(byte));
+          const [firstNonce, secondNonce] = [nonce(1), nonce(2)];
           const answers = [firstNonce, firstNonce, secondNonce, null];
           const exchanges: Array<URLSearchParams> = [];
           state.relay.environments.get(box.environmentId)!.bootstrapCredential = "waiting";

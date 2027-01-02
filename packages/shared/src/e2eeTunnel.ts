@@ -5,7 +5,6 @@
  */
 import { PAIRING_CODE_ALPHABET } from "@t3tools/contracts/auth";
 import { sha256 } from "@noble/hashes/sha2";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
@@ -26,10 +25,6 @@ export function e2eeTunnelUrl(httpBaseUrl: string): string {
 }
 
 const encoder = new TextEncoder();
-
-/** A fresh approval nonce: 32 random bytes, base64url. */
-export const connectApprovalNonce = (): string =>
-  Base64Url.encode(SecureRandom.randomBytesUnsafe(32));
 
 /** What a device commits to before it learns the host's nonce. Undefined for a malformed nonce. */
 export function connectApprovalCommitment(deviceNonce: string): string | undefined {

@@ -6,11 +6,7 @@ import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environm
 import type { EnvironmentConnectApprovalPendingError } from "@t3tools/contracts/environmentHttp";
 import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import {
-  connectApprovalCode,
-  connectApprovalCommitment,
-  connectApprovalNonce,
-} from "@t3tools/shared/e2eeTunnel";
+import { connectApprovalCode, connectApprovalCommitment } from "@t3tools/shared/e2eeTunnel";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
   directWebSocketUrl,
@@ -49,7 +45,9 @@ import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as TokenStore from "./tokenStore.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -297,6 +295,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const tokenStore = yield* TokenStore.RemoteDpopAccessTokenStore;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const httpClient = yield* HttpClient.HttpClient;
+  const random = yield* SecureRandom.SecureRandom;
   const secureEndpoint = yield* makeSecureEndpoint;
   const tokenLock = yield* Semaphore.make(1);
   const startedAt = yield* Clock.monotonicTimeNanos;
@@ -310,10 +309,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   // Saved tokens that hosts issued, not the relay.
   const hostIssuedTokens = new Map<EnvironmentId, string>();
   const pendingApprovals = new Map<EnvironmentId, PendingApproval>();
-  const approvalFor = (environmentId: EnvironmentId, credential: string) => {
+  const approvalFor = Effect.fnUntraced(function* (
+    environmentId: EnvironmentId,
+    credential: string,
+  ) {
     const current = pendingApprovals.get(environmentId);
     if (current?.credential === credential) return current;
-    const deviceNonce = connectApprovalNonce();
+    const deviceNonce = Base64Url.encode(yield* random.randomBytes(32));
     const approval: PendingApproval = {
       credential,
       deviceNonce,
@@ -321,7 +323,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     };
     pendingApprovals.set(environmentId, approval);
     return approval;
-  };
+  });
   // An unreachable relay must not hold up a mint on a learned direct route.
   const pendingTokens = new Map<
     string,
@@ -608,7 +610,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       // Commit-then-reveal binds the code to the host key, so only a device with a pin commits.
       const pin = endpoint.pin;
       const approval =
-        pin === undefined ? undefined : approvalFor(environmentId, bootstrap.credential);
+        pin === undefined ? undefined : yield* approvalFor(environmentId, bootstrap.credential);
       const signIn =
         descriptor.capabilities.connectSessionRenewal === true
           ? yield* cloudSession.signIn ?? Effect.succeedNone
