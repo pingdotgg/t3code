@@ -1,5 +1,6 @@
 import {
   EventId,
+  type MessageId,
   type NodeId,
   type ProviderThreadId,
   type ThreadId,
@@ -150,19 +151,36 @@ export const captainSaidNotice = (
   },
 });
 
-/** What happened to this captain's threads that its agent has not heard of, oldest first. */
+/**
+ * What happened to this captain's threads that its agent has not heard of, oldest first. A message
+ * that is being sent again, or that a Stop cancelled before the agent read it, told it nothing.
+ */
 export const readUntoldMoves = Effect.fn("Captain.readUntoldMoves")(function* (
   projections: ProjectionStoreV2["Service"],
   captainThreadId: ThreadId,
+  sendingAgain?: MessageId,
 ) {
   const { turnItems } = yield* projections.getThreadRecords(captainThreadId, ["turnItems"], {
     turnItemTypes: ["system_notice"],
     turnItemStatuses: ["completed"],
   });
-  return turnItems.flatMap((item) =>
-    item.type === "system_notice" && item.captainThread?.told === false
+  const moves = turnItems.flatMap((item) =>
+    item.type === "system_notice" && item.captainThread !== undefined
       ? [{ ...item, captainThread: item.captainThread }]
       : [],
+  );
+  const unread = new Set<MessageId>();
+  if (moves.some(({ captainThread }) => captainThread.told && captainThread.toldBy !== undefined)) {
+    const { turnItems: cancelled } = yield* projections.getThreadRecords(
+      captainThreadId,
+      ["turnItems"],
+      { turnItemTypes: ["user_message"], turnItemStatuses: ["cancelled"] },
+    );
+    for (const item of cancelled) if (item.type === "user_message") unread.add(item.messageId);
+  }
+  if (sendingAgain !== undefined) unread.add(sendingAgain);
+  return moves.filter(
+    ({ captainThread: { told, toldBy } }) => !told || (toldBy !== undefined && unread.has(toldBy)),
   );
 });
 
@@ -191,14 +209,17 @@ export const markMovesTold = Effect.fn("Captain.markMovesTold")(function* (
   const ids = new Set(told.map((item) => item.id));
   const now = yield* DateTime.now;
   return (yield* readUntoldMoves(projections, message.threadId)).flatMap((item) =>
-    ids.has(item.id)
+    ids.has(item.id) && item.captainThread.toldBy !== message.id
       ? [
           {
             id: EventId.make(`event:captain-told:${item.id}:${message.id}`),
             type: "turn-item.updated" as const,
             threadId: message.threadId,
             occurredAt: now,
-            payload: { ...item, captainThread: { ...item.captainThread, told: true } },
+            payload: {
+              ...item,
+              captainThread: { ...item.captainThread, told: true, toldBy: message.id },
+            },
           },
         ]
       : [],

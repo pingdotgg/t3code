@@ -3270,7 +3270,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Another message told the captain of its moved threads already, or the moves were undone.
     if (messageId.startsWith("message:captain-moved:")) {
       const threadId = projection.thread.id;
-      const untold = yield* readUntoldMoves(projectionStore, threadId).pipe(
+      const untold = yield* readUntoldMoves(projectionStore, threadId, messageId).pipe(
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       );
       return untold.every(({ captainThread }) => captainThread.said !== undefined);
@@ -21892,7 +21892,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId: command.threadId,
               cleanup: true,
               occurredAt: yield* DateTime.now,
-              payload: { ...item, captainThread: { ...item.captainThread, told: true } },
+              // No message told it, so none being cancelled can bring the move back.
+              payload: {
+                ...item,
+                captainThread: { ...item.captainThread, told: true, toldBy: undefined },
+              },
             });
           }
         }

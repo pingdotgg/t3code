@@ -467,7 +467,9 @@ export const layer: Layer.Layer<
           );
           const { captain } = yield* projections.getThread(input.threadId);
           const untoldMoves =
-            captain == null ? [] : yield* readUntoldMoves(projections, input.threadId);
+            captain == null
+              ? []
+              : yield* readUntoldMoves(projections, input.threadId, storedMessage.id);
           const captainText =
             captain == null
               ? steerText
