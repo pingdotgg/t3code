@@ -27,15 +27,27 @@ const draftWith = (...assets) => ({
 // The first `hiddenLookups` lookups find nothing, as when GitHub answers from a stale copy.
 async function publish(
   t,
-  { release = {}, existing = [], faults = {}, hiddenLookups = 0, patterns = FILES, notes },
+  {
+    release = {},
+    existing = [],
+    faults = {},
+    hiddenLookups = 0,
+    patterns = FILES,
+    contents = {},
+    notes,
+  },
 ) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "t3-publish-release-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   for (const file of FILES) fs.writeFileSync(path.join(directory, file), file);
+  for (const [file, text] of Object.entries(contents)) {
+    fs.writeFileSync(path.join(directory, file), text);
+  }
   const notesFile = path.join(directory, "release-notes.md");
   if (notes) fs.writeFileSync(notesFile, notes);
 
   const releases = structuredClone(existing);
+  const uploaded = {};
   let nextId = 100;
   let lookups = 0;
   const httpError = (status) => Object.assign(new Error(`HTTP ${status}`), { status });
@@ -100,7 +112,8 @@ async function publish(
     const found = byId(Number(pathname.slice(1)));
     const name = searchParams.get("name");
     assert.ok(found.draft, "uploaded to a public release");
-    for await (const _chunk of body);
+    let text = "";
+    for await (const chunk of body) text += chunk;
     if (found.assets.some((asset) => asset.name === name)) {
       return new Response("exists", { status: 422 });
     }
@@ -108,6 +121,7 @@ async function publish(
     found.assets.push(asset);
     fail(name, "refused");
     Object.assign(asset, { state: "uploaded", size: Number(headers["content-length"]) });
+    uploaded[name] = text;
     fail(name, "lost");
     return Response.json(asset, { status: 201 });
   };
@@ -140,7 +154,7 @@ async function publish(
     error = caught;
   }
   const names = releases.map(({ assets }) => assets.map(({ name }) => name).sort());
-  return { error, releases, names };
+  return { error, releases, names, uploaded };
 }
 
 const ALL = [...FILES].sort();
@@ -194,6 +208,23 @@ test("a release stays a draft when a file cannot be uploaded", async (t) => {
     releases.map(({ draft }) => draft),
     [true],
   );
+});
+
+test("a patch that cannot be uploaded is left out of the release and its checksums", async (t) => {
+  const contents = {
+    SHA256SUMS: "a1  app.dmg\nb2  good.patch\nc3  bad.patch\n",
+    "good.patch": "good",
+    "bad.patch": "bad",
+  };
+  const { error, releases, names, uploaded } = await publish(t, {
+    contents,
+    patterns: [...FILES, "*.patch"],
+    faults: { "bad.patch": Array(9).fill("refused") },
+  });
+  assert.ifError(error);
+  assert.equal(releases[0].draft, false);
+  assert.deepEqual(names, [[...ALL, "good.patch"].sort()]);
+  assert.equal(uploaded.SHA256SUMS, "a1  app.dmg\nb2  good.patch\n");
 });
 
 test("a re-run replaces everything on the draft an earlier attempt left", async (t) => {

@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -71,6 +72,7 @@ const asOperationFailed = (prefix: string) =>
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -553,6 +555,22 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const isRepository = (cwd: string) =>
+    gitWorkflow.repositoryRoot(cwd).pipe(Effect.map((root) => root !== null));
+
+  // A removed worktree can leave its folder behind, even with a partial `.git` (only
+  // `info/exclude`). Git then answers for a repository around it.
+  const hasCheckoutMetadata = Effect.fn("WorktreeMcpService.hasCheckoutMetadata")(function* (
+    worktreePath: string,
+  ) {
+    const dotGit = path.join(worktreePath, ".git");
+    const entry = yield* fileSystem
+      .stat(dotGit)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+    if (entry === undefined) return false;
+    return entry.type !== "Directory" || (yield* fileSystem.exists(path.join(dotGit, "HEAD")));
+  });
+
   const status: WorktreeMcpService["Service"]["status"] = Effect.fn("WorktreeMcpService.status")(
     function* (callerScope) {
       yield* requireCapability(callerScope);
@@ -563,10 +581,16 @@ const make = Effect.gen(function* () {
       const defaultStartFromOrigin = yield* readDefaultStartFromOrigin(project.id);
       const { worktreePath, branch: recordedBranch } = projection.thread;
       // The record follows HEAD only while a client watches it or at turn end; ask Git instead.
-      const checkedOutBranch =
-        worktreePath === null
-          ? null
-          : yield* gitWorkflow.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null));
+      const checkout = worktreePath ?? project.workspaceRoot;
+      const checkedOutBranch = yield* Effect.gen(function* () {
+        if (worktreePath !== null && !(yield* hasCheckoutMetadata(worktreePath))) {
+          return recordedBranch;
+        }
+        const branch = yield* gitWorkflow.currentBranch(checkout);
+        if (branch !== null || recordedBranch === null) return branch;
+        const detached = yield* isRepository(checkout);
+        return detached ? null : recordedBranch;
+      }).pipe(Effect.orElseSucceed(() => recordedBranch));
       if (
         worktreePath !== null &&
         checkedOutBranch !== null &&
@@ -579,7 +603,7 @@ const make = Effect.gen(function* () {
       const result: WorktreeMcpStatusResult = {
         attached: worktreePath !== null,
         worktreePath,
-        branch: checkedOutBranch ?? recordedBranch,
+        branch: checkedOutBranch,
         projectWorkspaceRoot: project.workspaceRoot,
         defaultStartFromOrigin,
       };
@@ -590,14 +614,13 @@ const make = Effect.gen(function* () {
   const listRefs: WorktreeMcpService["Service"]["listRefs"] = Effect.fn(
     "WorktreeMcpService.listRefs",
   )(function* ({ worktreePath, workspaceRoot, ...refs }) {
-    // Storage cleanup removes a worktree but keeps its path on the thread; leftovers can keep the folder.
     if (
       worktreePath !== null &&
       worktreePath !== workspaceRoot &&
-      (yield* fileSystem.exists(worktreePath))
+      (yield* hasCheckoutMetadata(worktreePath))
     ) {
       const worktreeRefs = yield* gitWorkflow.listRefs({ ...refs, cwd: worktreePath });
-      if (worktreeRefs.isRepo) {
+      if (worktreeRefs.isRepo && worktreeRefs.isAtRepositoryRoot !== false) {
         return worktreeRefs;
       }
     }
@@ -612,6 +635,7 @@ export const layer: Layer.Layer<
   never,
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
+  | Path.Path
   | ThreadManagementService.ThreadManagementService
   | ProjectService.ProjectService
   | ServerSettings.ServerSettingsService
