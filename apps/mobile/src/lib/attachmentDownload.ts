@@ -151,8 +151,12 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
         if (Sharing === null || disposed) return;
         const endHandoff = beginForegroundHandoff();
         try {
+          const reported = attachment.mimeType.split(";", 1)[0]?.trim();
+          const mimeType = externalFileMimeType(attachment);
           const options: SharingOptions = {
-            mimeType: externalFileMimeType(attachment),
+            // expo-sharing on iOS appends the type's extension (SCAN.PDF.pdf), so a type that
+            // came from the name is left out there.
+            ...(Platform.OS === "ios" && mimeType !== reported ? {} : { mimeType }),
             dialogTitle: attachment.name,
           };
           if (sourceIdentifier) {
