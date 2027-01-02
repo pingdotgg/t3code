@@ -99,7 +99,15 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
-import { ActionRow, Note, SettingsPage, StatusRow, TextBlock, ValueRow } from "./controls.tsx";
+import {
+  ActionRow,
+  Note,
+  SETTINGS_SECTION_GAP,
+  SettingsPage,
+  StatusRow,
+  TextBlock,
+  ValueRow,
+} from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import {
   type SettingsTarget,
@@ -231,7 +239,7 @@ function TaskList(props: {
   const permitted = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const target = environments.find((entry) => permitted.has(entry.environmentId));
   return (
-    <>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       <GroupedSection separated>
         {failures.map(({ environment, failure }) => (
           <StatusRow
@@ -295,7 +303,7 @@ function TaskList(props: {
           ))}
         </GroupedSection>
       ) : null}
-    </>
+    </View>
   );
 }
 
