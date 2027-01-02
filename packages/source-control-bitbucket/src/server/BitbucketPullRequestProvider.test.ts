@@ -171,7 +171,11 @@ it.effect.each([
           number: 1,
         }),
       );
-      expect(error).toMatchObject({ reason, detail });
+      expect(error).toMatchObject({
+        reason,
+        detail,
+        cause: { _tag: "BitbucketResponseError", status: 404 },
+      });
     }),
 );
 

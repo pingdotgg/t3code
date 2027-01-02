@@ -185,7 +185,7 @@ export const make = Effect.gen(function* () {
         operation,
         ...bitbucketProviderFailure(error),
         detail: error._tag === "SettingsSecretUnresolvedError" ? error.message : error.detail,
-        cause: error,
+        cause,
       });
     };
 
