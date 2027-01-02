@@ -2482,6 +2482,45 @@ it("a captain's thread list counts the thread moved to it, not that thread's old
   await expect.element(list.getByRole("heading")).toHaveTextContent("1 thread");
 });
 
+// regression: #71929
+it("a captain's status line counts the same working threads as its thread list", async () => {
+  const working = { working: true as const };
+  const history = threadWithHistory("counting-captain", 1);
+  const captain: FakeThread = {
+    ...history,
+    captain: true,
+    items: [
+      history.items[0]!,
+      {
+        ...history.items[1]!,
+        type: "dynamic_tool",
+        toolName: "mcp__t3-code__message_user",
+        input: { message: "On it." },
+        output: { structuredContent: { sentMessage: "On it." }, content: [] },
+      } as never,
+    ],
+    pendingBackgroundTasks: [{ taskId: "worker", kind: "subagent" }],
+  };
+  const worker = {
+    ...threadWithHistory("worker", 1),
+    ...working,
+    providerSubagentOf: captain.id,
+  };
+  const nested = { ...threadWithHistory("nested", 1), ...working, providerSubagentOf: worker.id };
+  using _environment = installFakeEnvironment([captain, worker, nested]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  await expect
+    .element(page.getByTestId("captain-threads").getByRole("button", { name: /^Working/ }))
+    .toHaveTextContent("Working2");
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-captain-status=threads]")?.textContent).toBe(
+      "2 threads working",
+    ),
+  );
+});
+
 // regression: #71667
 it("a captain's turn end is announced, and its steps are not at the default level", async () => {
   const history = threadWithHistory("heard-captain", 1);
