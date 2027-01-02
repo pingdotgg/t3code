@@ -4,6 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
@@ -316,6 +317,57 @@ describe("makeSharedAcpProcesses", () => {
       // The first process still serves whoever was on it.
       yield* agents[0]!.say(chunk("session-1", "still here"));
       expect(yield* Queue.take(other.updates)).toBe("session-1:still here");
+    }),
+  );
+
+  it.effect("signs in on a new process when the agent never answered an abandoned sign-in", () =>
+    Effect.gen(function* () {
+      let stuck = false;
+      const { agents, connect } = yield* setup((message, count) =>
+        stuck && message.method === "authenticate" ? undefined : answerLikeAnAgent(message, count),
+      );
+      const other = yield* connect("other");
+      yield* other.runtime.start();
+      // A refused request drops the remembered sign-in, so the next client has to sign in again.
+      const expired = yield* other.runtime
+        .prompt({ prompt: [] })
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      const { id } = yield* agents[0]!.next("session/prompt");
+      yield* agents[0]!.say({ id, error: { code: -32000, message: "Authentication required" } });
+      yield* Fiber.join(expired);
+
+      stuck = true;
+      const abandoned = yield* connect("a");
+      yield* abandoned.runtime.start().pipe(Effect.forkChild({ startImmediately: true }));
+      yield* agents[0]!.next("authenticate");
+      yield* abandoned.close;
+      yield* TestClock.adjust("20 seconds");
+      stuck = false;
+
+      yield* (yield* connect("a")).runtime.start();
+      expect(agents).toHaveLength(2);
+      // The first process still serves whoever was on it.
+      yield* agents[0]!.say(chunk("session-1", "still here"));
+      expect(yield* Queue.take(other.updates)).toBe("session-1:still here");
+    }),
+  );
+
+  it.effect("fails a start whose sign-in the agent never answers", () =>
+    Effect.gen(function* () {
+      const { agents, connect } = yield* setup((message, count) =>
+        message.method === "authenticate" ? undefined : answerLikeAnAgent(message, count),
+      );
+      const { runtime } = yield* connect("a");
+      const started = yield* runtime
+        .start()
+        .pipe(
+          Effect.exit,
+          Effect.timeoutOption("1 hour"),
+          Effect.forkChild({ startImmediately: true }),
+        );
+      yield* agents[0]!.next("authenticate");
+      yield* TestClock.adjust("1 hour");
+      expect(Option.map(yield* Fiber.join(started), Exit.isFailure)).toEqual(Option.some(true));
     }),
   );
 
