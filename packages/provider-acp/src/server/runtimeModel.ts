@@ -936,6 +936,8 @@ export interface AcpMcpToolCallIdentity {
   readonly server: string;
   readonly tool: string;
   readonly input?: Record<string, unknown>;
+  /** The call is a shell command that ran the tool, so its arguments are not reported. */
+  readonly anyInput?: true;
 }
 
 const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?!\S)/gu;
@@ -1124,7 +1126,7 @@ export function extractMcpToolCallIdentity(
       );
     }
     if (commandTool !== undefined && T3_MCP_TOOL_NAMES.has(commandTool)) {
-      return { server: "t3-code", tool: commandTool };
+      return { server: "t3-code", tool: commandTool, anyInput: true };
     }
   }
   const serverCommandCall = T3_MCP_SERVER_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
@@ -1133,7 +1135,7 @@ export function extractMcpToolCallIdentity(
     T3_MCP_TOOL_NAMES.has(serverCommandCall.tool) &&
     !/^\s*(?:--help|-h)\s*$/.test(serverCommandCall.args ?? "")
   ) {
-    return { server: "t3-code", tool: serverCommandCall.tool };
+    return { server: "t3-code", tool: serverCommandCall.tool, anyInput: true };
   }
   const candidates = [
     toolCall.data.name,

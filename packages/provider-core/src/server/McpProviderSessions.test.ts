@@ -204,6 +204,37 @@ it.effect("a thread's MCP sign-in stays until that thread recovers or is unloade
 describe("McpProviderSessions tool results", () => {
   const threadId = ThreadId.make("thread-tool-results");
 
+  // regression: #71581 a shell command that ran the tool reports no arguments to match.
+  it.effect("takes a result for any input only when the tool's kept results agree", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const anyInputThread = ThreadId.make("thread-tool-results-any-input");
+      const record = (tool: string, message: string) =>
+        sessions.recordToolResult(anyInputThread, tool, { message }, { sentMessage: message });
+      yield* record("message_user", "A");
+      yield* record("message_user", "B");
+      yield* record("send_to_user", "C");
+
+      assert.strictEqual(
+        yield* sessions.takeToolResultForAnyInput(anyInputThread, "message_user"),
+        undefined,
+      );
+      assert.deepEqual(
+        yield* sessions.takeToolResultForAnyInput(anyInputThread, "message_user", {
+          sentMessage: "A",
+        }),
+        { sentMessage: "A" },
+      );
+      assert.deepEqual(yield* sessions.takeToolResultForAnyInput(anyInputThread, "message_user"), {
+        sentMessage: "B",
+      });
+      assert.deepEqual(
+        yield* sessions.takeToolResult(anyInputThread, "send_to_user", { message: "C" }),
+        { sentMessage: "C" },
+      );
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
+
   it.effect(
     "requires exact (tool, input, output) match when reported and refuses ambiguous differing outputs",
     () =>

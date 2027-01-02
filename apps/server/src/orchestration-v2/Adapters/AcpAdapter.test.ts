@@ -2207,20 +2207,36 @@ describe("AcpAdapter", () => {
 
   // regression: #71581 shapes captured from omp 19.9.2, which cuts each bash output line at 768 bytes.
   it.effect.each([
-    { route: "a grouped command", program: "mcp-t3_code message_user", message: "It is 51." },
+    { route: "a grouped command", script: "mcp-t3_code message_user", message: "It is 51." },
     {
       route: "a command with cut output",
-      program: "mcp__t3_code_message_user",
+      script: "mcp__t3_code_message_user",
       message: "Tides follow the Moon. ".repeat(50),
     },
-  ])("keeps the captain reply omp sends through $route", ({ program, message }) =>
+    {
+      route: "a script that reads the help first",
+      script: 'mcp-t3_code message_user --help; echo "---"; mcp-t3_code message_user',
+      message: "It is 51.",
+      help: "Usage: mcp-t3_code message_user --message <text>\n---\n",
+    },
+  ])("keeps the captain reply omp sends through $route", ({ script, message, help = "" }) =>
     Effect.gen(function* () {
-      const command = `${program} "${message}"`;
+      const command = `${script} --message "${message}"`;
       const result = encodeJson({ sentMessage: message, message: "Sent to the user." });
       const printed = result.length > 768 ? `${result.slice(0, 765)}…\n` : `${result}\n`;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const threadId = ThreadId.make("thread-acp-shell-reply");
       const acp = yield* openAcpHarness({
+        threadId,
         runtime: {
           onPrompt: Effect.fn("omp.onPrompt")(function* (_p, _o, ctrl) {
+            // T3's MCP server keeps each tool result while the turn runs.
+            yield* mcpSessions.recordToolResult(
+              threadId,
+              "message_user",
+              { message },
+              { sentMessage: message },
+            );
             yield* emit(
               ctrl,
               u.tc("reply", `$ ${command}`, "execute", "pending", {
@@ -2228,25 +2244,7 @@ describe("AcpAdapter", () => {
                 rawInput: { command },
               }),
               u.done("reply", {
-                rawOutput: {
-                  content: [{ type: "text", text: printed }],
-                  details: {
-                    toolCommands: [
-                      {
-                        tool: "mcp__t3_code_message_user",
-                        mode: "execute",
-                        exitCode: 0,
-                        args: { message },
-                        inner: {
-                          serverName: "t3-code",
-                          mcpToolName: "message_user",
-                          isError: false,
-                          rawContent: [{ type: "text", text: result }],
-                        },
-                      },
-                    ],
-                  },
-                },
+                rawOutput: { content: [{ type: "text", text: `${help}${printed}` }] },
               }),
             );
             return END_TURN;

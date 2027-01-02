@@ -1547,31 +1547,6 @@ function withinRecoveredImageBudget(
   return output;
 }
 
-// A shell that runs an MCP tool as a command prints the result through its own output limits,
-// which can cut the JSON. Its report may carry the first command's whole MCP result beside the text.
-function shellCommandMcpResult(
-  rawOutput: Record<string, unknown> | undefined,
-  t3Tool: string,
-): unknown {
-  const commands = unknownRecord(rawOutput?.details)?.toolCommands;
-  const result = unknownRecord(
-    unknownRecord(Array.isArray(commands) ? commands[0] : undefined)?.inner,
-  );
-  if (
-    result === undefined ||
-    typeof result.serverName !== "string" ||
-    !/^t3[-_ ]?code$/i.test(result.serverName) ||
-    typeof result.mcpToolName !== "string" ||
-    resolveT3McpToolId(result.mcpToolName) !== t3Tool
-  ) {
-    return undefined;
-  }
-  return mcpToolResultOutput({
-    content: result.rawContent,
-    structuredContent: result.structuredContent,
-  });
-}
-
 function acpMcpToolCallOutput(rawOutput: unknown): unknown {
   const record = unknownRecord(rawOutput);
   if (record === undefined) return rawOutput;
@@ -7374,6 +7349,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               mcpIdentity.input ?? unknownRecord(rawInputRecord?.arguments) ?? rawInputRecord ?? {};
             let output = rawOutput === undefined ? undefined : acpMcpToolCallOutput(rawOutput);
             const resolvedT3Tool = resolveT3McpToolId(toolName);
+            const takeT3ToolResult = (tool: string, reported?: Record<string, unknown>) =>
+              mcpIdentity.anyInput
+                ? mcpSessions.takeToolResultForAnyInput(context.input.threadId, tool, reported)
+                : mcpSessions.takeToolResult(context.input.threadId, tool, input, reported);
             const isHtmlRender = resolvedT3Tool === HTML_RENDER_TOOL_NAME;
             const isError =
               compactDynamicToolOutput(output)?.isError === true ||
@@ -7429,12 +7408,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   !context.drainedToolResultKeys.has(callInputKey) &&
                   reportedError !== undefined
                 ) {
-                  const drained = yield* mcpSessions.takeToolResult(
-                    context.input.threadId,
-                    resolvedT3Tool,
-                    input,
-                    reportedError,
-                  );
+                  const drained = yield* takeT3ToolResult(resolvedT3Tool, reportedError);
                   if (drained !== undefined) {
                     context.drainedToolResultKeys.add(callInputKey);
                   }
@@ -7466,28 +7440,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               callInputKey !== undefined &&
               !isError
             ) {
-              let reportedOutput = compactT3McpToolOutput(resolvedT3Tool, output);
-              if (reportedOutput === undefined) {
-                const whole = shellCommandMcpResult(rawOutputRecord, resolvedT3Tool);
-                const wholeOutput =
-                  whole === undefined ? undefined : compactT3McpToolOutput(resolvedT3Tool, whole);
-                if (wholeOutput !== undefined && wholeOutput.isError !== true) {
-                  output = whole;
-                  reportedOutput = wholeOutput;
-                }
-              }
+              const reportedOutput = compactT3McpToolOutput(resolvedT3Tool, output);
               // ACP runtimes may omit or summarize MCP results, including across repeated or
               // interleaved in_progress updates. Claims are keyed by (callId, tool, inputHash).
               const claimedOutput = context.claimedToolResults.get(callInputKey);
               if (reportedOutput !== undefined) {
                 context.claimedToolResults.set(callInputKey, reportedOutput);
                 if (!context.drainedToolResultKeys.has(callInputKey)) {
-                  const drained = yield* mcpSessions.takeToolResult(
-                    context.input.threadId,
-                    resolvedT3Tool,
-                    input,
-                    reportedOutput,
-                  );
+                  const drained = yield* takeT3ToolResult(resolvedT3Tool, reportedOutput);
                   if (drained !== undefined) {
                     context.drainedToolResultKeys.add(callInputKey);
                   }
@@ -7500,12 +7460,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   !context.closedInputRecoveryKeys.has(callInputKey)
                 ) {
                   context.closedInputRecoveryKeys.add(callInputKey);
-                  recoveredOutput = yield* mcpSessions.takeToolResult(
-                    context.input.threadId,
-                    resolvedT3Tool,
-                    input,
-                    undefined,
-                  );
+                  recoveredOutput = yield* takeT3ToolResult(resolvedT3Tool);
                   if (recoveredOutput !== undefined) {
                     context.drainedToolResultKeys.add(callInputKey);
                     recoveredOutput = withinRecoveredImageBudget(context, recoveredOutput);

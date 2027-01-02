@@ -193,6 +193,13 @@ export class McpProviderSessions extends Context.Service<
       input: unknown,
       reported?: Record<string, unknown>,
     ) => Effect.Effect<Record<string, unknown> | undefined>;
+    // For a call reported without the tool's arguments, such as a shell command that ran the tool:
+    // the same rules as `takeToolResult`, over every result kept for the tool.
+    readonly takeToolResultForAnyInput: (
+      threadId: ThreadId,
+      toolName: string,
+      reported?: Record<string, unknown>,
+    ) => Effect.Effect<Record<string, unknown> | undefined>;
     readonly clearToolResults: (threadId: ThreadId) => Effect.Effect<void>;
     // The provider's client hands an adapter a server name and the message. This is how the
     // adapter learns a request is T3's own, and what it names, from T3 itself: kept from when
@@ -288,21 +295,22 @@ const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput
 const matchingToolResultIndex = (
   kept: ReadonlyArray<KeptToolResult>,
   toolName: string,
-  input: unknown,
+  inputHash: string | undefined,
   reported?: Record<string, unknown>,
 ): number => {
-  const inputHash = hashToolInput(input);
   if (reported !== undefined) {
     const reportedJson = stableStringify(reported);
     return kept.findIndex(
       (entry) =>
         entry.toolName === toolName &&
-        entry.inputHash === inputHash &&
+        (inputHash === undefined || entry.inputHash === inputHash) &&
         entry.outputJson === reportedJson,
     );
   }
   const matches = kept.flatMap((entry, index) =>
-    entry.toolName === toolName && entry.inputHash === inputHash ? [index] : [],
+    entry.toolName === toolName && (inputHash === undefined || entry.inputHash === inputHash)
+      ? [index]
+      : [],
   );
   if (matches.length === 0) return -1;
   if (matches.length === 1) return matches[0]!;
@@ -414,6 +422,30 @@ const make = Effect.gen(function* () {
           : new Map(current.approvalRequests).set(threadId, rest);
       return [taken, { ...current, approvalRequests }];
     });
+  const takeKeptToolResult = (
+    threadId: ThreadId,
+    toolName: string,
+    inputHash: string | undefined,
+    reported: Record<string, unknown> | undefined,
+  ) => {
+    const canonicalTool = resolveT3McpToolId(toolName) ?? toolName;
+    return Ref.modify(store, (current) => {
+      const state = current.toolResultState;
+      const kept = state.entries.get(threadId) ?? [];
+      const index = matchingToolResultIndex(kept, canonicalTool, inputHash, reported);
+      if (index === -1) {
+        return [undefined, current];
+      }
+      const rest = kept.filter((_, keptIndex) => keptIndex !== index);
+      const entries = new Map(state.entries);
+      if (rest.length === 0) {
+        entries.delete(threadId);
+      } else {
+        entries.set(threadId, rest);
+      }
+      return [kept[index]!.output, { ...current, toolResultState: { ...state, entries } }];
+    });
+  };
   return McpProviderSessions.of({
     startupFailures: SubscriptionRef.get(failures),
     startupFailureChanges: SubscriptionRef.changes(failures),
@@ -651,23 +683,12 @@ const make = Effect.gen(function* () {
     ),
     takeToolResult: Effect.fn("McpProviderSessions.takeToolResult")(
       function (threadId, toolName, input, reported) {
-        const canonicalTool = resolveT3McpToolId(toolName) ?? toolName;
-        return Ref.modify(store, (current) => {
-          const state = current.toolResultState;
-          const kept = state.entries.get(threadId) ?? [];
-          const index = matchingToolResultIndex(kept, canonicalTool, input, reported);
-          if (index === -1) {
-            return [undefined, current];
-          }
-          const rest = kept.filter((_, keptIndex) => keptIndex !== index);
-          const entries = new Map(state.entries);
-          if (rest.length === 0) {
-            entries.delete(threadId);
-          } else {
-            entries.set(threadId, rest);
-          }
-          return [kept[index]!.output, { ...current, toolResultState: { ...state, entries } }];
-        });
+        return takeKeptToolResult(threadId, toolName, hashToolInput(input), reported);
+      },
+    ),
+    takeToolResultForAnyInput: Effect.fn("McpProviderSessions.takeToolResultForAnyInput")(
+      function (threadId, toolName, reported) {
+        return takeKeptToolResult(threadId, toolName, undefined, reported);
       },
     ),
     clearToolResults: Effect.fn("McpProviderSessions.clearToolResults")(function (threadId) {
