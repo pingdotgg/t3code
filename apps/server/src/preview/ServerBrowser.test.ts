@@ -1267,6 +1267,87 @@ it.effect.each([
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a person keeps control of an agent's tab when its page crashes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const attach = (sessionId: string) =>
+        browser.attachViewer({ ...viewerInput(tabId, true), sessionId });
+      const act = broker.invoke<void>({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "1" },
+      });
+      const refused = { reason: "humanControl" };
+      yield* (yield* attach("person")).input({ type: "takeControl" });
+      contexts[0]!.page.emit("crash");
+      expect(yield* act.pipe(Effect.flip)).toMatchObject(refused);
+
+      yield* (yield* attach("someone-else")).input({ type: "takeControl" });
+      const returned = yield* attach("person");
+      expect(yield* act.pipe(Effect.flip)).toMatchObject(refused);
+
+      yield* returned.input({ type: "releaseControl" });
+      expect(Exit.isSuccess(yield* act.pipe(Effect.exit))).toBe(true);
+
+      // An agent's close that ran out of time must not close the page that comes back later.
+      desktopRendersNext = true;
+      const desktopTab = PreviewTabId.make(
+        (yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { open: false, reuseExistingTab: false },
+        })).tabId!,
+      );
+      yield* Effect.promise(() => desktopDetachReady.promise);
+      desktopConnections[0]!.context.page.emit("crash");
+      const closing = yield* broker
+        .invoke<void>({ scope, tabId: desktopTab, operation: "close", input: {}, timeoutMs: 1 })
+        .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust(1);
+      // "Not found" would make the broker forget a tab that is still open.
+      expect(yield* Fiber.join(closing)).toMatchObject({ _tag: "PreviewAutomationTimeoutError" });
+      // So would a status without the tab, and the next open would add a second one.
+      expect(yield* broker.invoke({ scope, operation: "status", input: {} })).toMatchObject({
+        tabId: desktopTab,
+      });
+      const key = { threadId: scope.thread.threadId, tabId: desktopTab };
+      desktopDetaches.emit("detach", key);
+      desktopDetaches.emit("attach", key);
+      yield* broker.invoke<void>({
+        scope,
+        tabId: desktopTab,
+        operation: "evaluate",
+        input: { expression: "1" },
+      });
+      const manager = yield* Manager.PreviewManager;
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      expect(sessions.map((session) => session.tabId)).toContain(desktopTab);
+
+      // Closing the tab while an agent waits for its next page must not set it up again.
+      desktopConnections.at(-1)!.context.page.emit("crash");
+      const connections = desktopConnections.length;
+      const waiting = yield* broker
+        .invoke<void>({
+          scope,
+          tabId: desktopTab,
+          operation: "evaluate",
+          input: { expression: "1" },
+        })
+        .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      yield* broker.invoke({ scope, tabId: desktopTab, operation: "status", input: {} });
+      yield* manager.close(key);
+      desktopDetaches.emit("detach", key);
+      expect(yield* Fiber.join(waiting)).toMatchObject({
+        _tag: "PreviewAutomationTabNotFoundError",
+      });
+      expect(desktopConnections).toHaveLength(connections);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("enforces provider ownership and explicit targets when a session has multiple tabs", () =>
   Effect.scoped(
     Effect.gen(function* () {

@@ -140,6 +140,7 @@ function PaletteRow(props: {
   const mutedForegroundClassName = props.selected
     ? "text-thread-selected-foreground-muted"
     : "text-foreground-muted";
+  const gt = useGT();
   const m = useMessages();
   const detail = props.searchMatch ? (
     <ThreadSearchMatchExcerpt
@@ -230,6 +231,11 @@ function PaletteRow(props: {
         </View>
         {detail ? <View className="ps-10">{detail}</View> : null}
       </View>
+      {props.item.offline ? (
+        <Text className={cn("text-sm", mutedForegroundClassName)}>
+          {gt({ context: "connection status" })`Offline`}
+        </Text>
+      ) : null}
       {props.index < 9 ? (
         <NativeText
           numberOfLines={1}
@@ -472,6 +478,7 @@ export function CommandPalette(props: {
       actions.unshift({
         key: "newThread",
         kind: "action",
+        offline: activeProject.offline,
         title: gt`New thread in ${{ project: activeProject.title }}`,
         searchTerms: ["new task", "chat", "create"],
         run: () => {
@@ -563,6 +570,7 @@ export function CommandPalette(props: {
           key: `project:${scopedProjectKey(project.environmentId, project.id)}`,
           kind: "project",
           project,
+          offline: project.offline,
           title: project.title,
           detail: gt`New thread · ${{ environment: savedConnectionsById[project.environmentId]?.environmentLabel ?? project.environmentId }}`,
           searchTerms: [...(pathTerm ? [pathTerm] : []), "new thread", "project"],

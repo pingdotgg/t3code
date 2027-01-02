@@ -74,6 +74,7 @@ export function makeSubagentChildThread(input: {
     artifactRemovals: _artifactRemovals,
     artifactsScannedAt: _artifactsScannedAt,
     captain: _captain,
+    linkedThreads: _linkedThreads,
     captainEndedAt: _captainEndedAt,
     takenOver: _takenOver,
     ...inherited
