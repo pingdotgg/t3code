@@ -4,7 +4,9 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { AssetResource } from "@t3tools/contracts/assets";
 import {
+  ChatAttachment,
   ChatAttachmentId,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
@@ -15,6 +17,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
@@ -43,6 +46,9 @@ const layerTest = AssetSigner.layer.pipe(
     ),
   ),
 );
+
+const isChatAttachment = Schema.is(ChatAttachment);
+const isAssetResource = Schema.is(AssetResource);
 
 const uploadInput = {
   name: "screenshot.png",
@@ -233,6 +239,88 @@ describe("AttachmentUpload", () => {
 
       expect(yield* fileSystem.exists(pendingPath)).toBe(false);
       expect(yield* fileSystem.exists(claimedPath)).toBe(true);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps appended .svg names within the 255-character attachment contract", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+      const cases = [
+        {
+          inputName: "a".repeat(255),
+          expectedName: `${"a".repeat(251)}.svg`,
+        },
+        {
+          inputName: `${"a".repeat(250)}😀b`,
+          expectedName: `${"a".repeat(250)}.svg`,
+        },
+        {
+          inputName: `${"a".repeat(249)}  b`,
+          expectedName: `${"a".repeat(249)}.svg`,
+        },
+        {
+          inputName: `${"a".repeat(249)} 😀b`,
+          expectedName: `${"a".repeat(249)}.svg`,
+        },
+        {
+          inputName: `${"a".repeat(251)}.svg`,
+          expectedName: `${"a".repeat(251)}.svg`,
+        },
+        {
+          inputName: "diagram",
+          expectedName: "diagram.svg",
+        },
+      ];
+
+      for (const { inputName, expectedName } of cases) {
+        const issued = yield* issueAttachmentUploadUrl({
+          type: "file",
+          name: inputName,
+          mimeType: "image/svg+xml",
+          sizeBytes: bytes.byteLength,
+        });
+        const claims = yield* validateAttachmentUploadToken(
+          issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length),
+        );
+        if (!claims) throw new Error("Expected valid upload claims.");
+        expect(claims.name).toBe(expectedName);
+        expect(claims.name.length).toBeLessThanOrEqual(255);
+        expect(issued.attachmentId).toMatch(/-svg$/);
+        expect(yield* storeAttachmentUpload(claims, bytes)).toEqual({ ok: true });
+        expect(
+          yield* fileSystem.exists(path.join(config.attachmentsDir, `${issued.attachmentId}.svg`)),
+        ).toBe(true);
+
+        const claimed = yield* claimPendingAttachments({
+          threadId: "svg-length-thread",
+          attachments: [
+            {
+              type: "file",
+              id: ChatAttachmentId.make(issued.attachmentId),
+              name: inputName,
+              mimeType: "image/svg+xml",
+              sizeBytes: bytes.byteLength,
+            },
+          ],
+        });
+        const attachment = claimed.attachments[0]!;
+        expect(attachment.name).toBe(expectedName);
+        expect(claimed.claimedPaths[0]).toBe(
+          path.join(config.attachmentsDir, `${attachment.id}.svg`),
+        );
+        expect(isChatAttachment(attachment)).toBe(true);
+        expect(
+          isAssetResource({
+            _tag: "attachment",
+            attachmentId: attachment.id,
+            fileName: attachment.name,
+            mimeType: attachment.mimeType,
+          }),
+        ).toBe(true);
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 

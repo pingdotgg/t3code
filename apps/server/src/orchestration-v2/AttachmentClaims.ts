@@ -10,6 +10,7 @@ import { isSvgAttachment } from "@t3tools/shared/image";
 
 import { attachmentStoragePaths, extractedTextPath } from "../attachmentPaths.ts";
 import {
+  appendSvgExtension,
   parseThreadSegmentFromAttachmentId,
   PENDING_ATTACHMENT_THREAD_SEGMENT,
   planAttachmentClaim,
@@ -118,7 +119,7 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
               attachment.type === "file" &&
               isSvgAttachment(attachment) &&
               !/\.svg$/i.test(attachment.name)
-                ? `${attachment.name}.svg`
+                ? appendSvgExtension(attachment.name)
                 : attachment.name,
             mimeType: attachment.mimeType.toLowerCase(),
           };

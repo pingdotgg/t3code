@@ -21,6 +21,7 @@ import * as Stream from "effect/Stream";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import {
+  appendSvgExtension,
   attachmentFileExtension,
   createPendingAttachmentId,
   parseThreadSegmentFromAttachmentId,
@@ -90,7 +91,7 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
   const attachmentType = input.type ?? "image";
   const name =
     attachmentType === "file" && isSvgAttachment(input) && !/\.svg$/i.test(input.name)
-      ? `${input.name}.svg`
+      ? appendSvgExtension(input.name)
       : input.name;
   const attachmentId = createPendingAttachmentId(
     attachmentType === "file" ? attachmentFileExtension(name) : undefined,
