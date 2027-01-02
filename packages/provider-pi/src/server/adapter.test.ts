@@ -1498,8 +1498,9 @@ describe("PiAdapter", () => {
 
       const beforeUpdate = afterEvents(harness);
       yield* fake.emit(pi.toolUpdate("call_code/1", "subagent", textResult("halfway"), parent));
-      const updated = yield* awaitToolEvents(harness, "call_code/1", beforeUpdate);
-      assert.deepInclude(updated.item, {
+      const updated = yield* awaitItem(harness, "dynamic_tool", undefined, beforeUpdate);
+      assert.deepInclude(updated, {
+        id: started.item.id,
         status: "running",
         runId: started.item.runId,
         providerTurnId: started.item.providerTurnId,
@@ -1653,6 +1654,64 @@ describe("PiAdapter", () => {
           }
         }
       }
+    }),
+  );
+
+  piTest(
+    "sends a tool's growing partial output at most once a second, and always the last of it",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* beginTurn(thread, fake);
+      const args = { query: "logs" };
+      const call = { toolCallId: "chatty", toolName: "search", args };
+      const partial = (text: string) => ({
+        type: "tool_execution_update",
+        ...call,
+        partialResult: textResult(text),
+      });
+      // The status shows that Pi's updates were read before the clock moves.
+      const read = Effect.fn("PiTest.read")(function* (
+        key: string,
+        ...records: ReadonlyArray<Record<string, unknown>>
+      ) {
+        yield* fake.emitAll(...records, pi.status(key, "done", key));
+        yield* harness.awaitEventOf("provider_session.updated", (e) =>
+          (e.providerSession.extensionStatuses ?? []).some((s) => s.key === key),
+        );
+      });
+      const items = () =>
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) =>
+            turnItem.type === "dynamic_tool"
+              ? [`${turnItem.status}: ${turnItemOutputText(turnItem) ?? ""}`]
+              : [],
+          );
+      yield* read(
+        "a",
+        { type: "tool_execution_start", ...call },
+        partial("1"),
+        partial("12"),
+        partial("123"),
+      );
+      assert.deepEqual(items(), ["running: ", "running: 1"]);
+      // A tool that goes quiet still shows the last thing it said.
+      yield* TestClock.adjust(Duration.seconds(1));
+      assert.deepEqual(items().slice(2), ["running: 123"]);
+      yield* read("b", partial("1234"), {
+        type: "tool_execution_end",
+        ...call,
+        result: textResult("12345"),
+        isError: false,
+      });
+      yield* TestClock.adjust(Duration.seconds(5));
+      assert.deepEqual(items().slice(3), ["completed: 12345"]);
+      assert.deepEqual(
+        harness
+          .eventsOf("node.updated")
+          .flatMap(({ node }) => (node.kind === "tool_call" ? [node.status] : [])),
+        ["running", "completed"],
+      );
     }),
   );
 

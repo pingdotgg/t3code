@@ -127,6 +127,8 @@ const PI_DRIVER_KIND = PI_PROVIDER;
 const PI_INHERIT_MODEL_SLUG = "default";
 
 const STREAM_FLUSH_MS = 50;
+/** Each partial result repeats the whole output so far, so a running tool stores one per interval. */
+const TOOL_UPDATE_INTERVAL_MS = 1_000;
 const PI_REQUEST_TIMEOUT_MS = 15_000;
 const PI_BARE_COMMAND_LOOKUP_TIMEOUT_MS = 5_000;
 const PI_SUBAGENT_ASYNC_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
@@ -332,6 +334,15 @@ interface OpenPiSubagentTask {
   readonly model: string | null;
 }
 
+/** What a running tool's row was last sent with, replaced on every send. */
+interface PiSentTool {
+  readonly args: unknown;
+  /** When its last partial result was sent. */
+  readonly partialSentAt: number | undefined;
+  /** The newest partial result since then, sent once the interval is over. */
+  held: PiRpcRecord | undefined;
+}
+
 interface ActivePiTurn {
   readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
   readonly providerTurn: OrchestrationV2ProviderTurn;
@@ -348,6 +359,7 @@ interface ActivePiTurn {
     { readonly toolCallId: string; readonly toolName: string; partialJson: string }
   >;
   readonly commandOutputBytes: Map<string, number>;
+  readonly sentTools: Map<string, PiSentTool>;
   /** Calls that Stop caught before Pi ran them, while one of their batch waited for approval. */
   stoppedAwaitingApproval?: Set<string>;
   /** Names of calls another tool made, such as from a codemode script, outside the model's batch. */
@@ -1558,8 +1570,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const emitToolItem = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
         event: PiRpcRecord,
-        phase: "stream" | "start" | "update" | "end",
-      ) {
+        phase: "stream" | "start" | "update" | "heldUpdate" | "end",
+      ): Effect.fn.Return<void> {
         const toolCallId = recordString(event, "toolCallId");
         const toolName = recordString(event, "toolName") ?? "tool";
         // Pi tags every phase of a call made through ctx.executeTool, such as from a codemode script.
@@ -1593,6 +1605,43 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const completed = phase === "end";
         const isError = event["isError"] === true;
         const resultRecord = completed ? event["result"] : event["partialResult"];
+        const partial = phase === "update" || phase === "heldUpdate";
+        const sent = turn.sentTools.get(toolCallId);
+        const unchanged =
+          partial && sent !== undefined && NodeUtil.isDeepStrictEqual(sent.args, args);
+        const nowMs = DateTime.toEpochMillis(emittedAt);
+        if (phase === "update" && unchanged && sent.partialSentAt !== undefined) {
+          const wait = sent.partialSentAt + TOOL_UPDATE_INTERVAL_MS - nowMs;
+          if (wait > 0) {
+            const scheduled = sent.held !== undefined;
+            sent.held = event;
+            if (toolName === "subagent") {
+              yield* emitSubagentTasks(turn, toolCallId, resultRecord, false);
+            }
+            if (scheduled) return;
+            yield* Effect.sleep(Duration.millis(wait)).pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  sent.held !== undefined &&
+                  turn.sentTools.get(toolCallId) === sent &&
+                  openTools.has(toolCallId)
+                    ? emitToolItem(turn, sent.held, "heldUpdate")
+                    : Effect.void,
+                ),
+              ),
+              Effect.forkIn(scope),
+            );
+            return;
+          }
+        }
+        if (completed) turn.sentTools.delete(toolCallId);
+        else {
+          turn.sentTools.set(toolCallId, {
+            args,
+            partialSentAt: partial ? nowMs : undefined,
+            held: undefined,
+          });
+        }
         const outputText = contentText(recordField(resultRecord, "content"));
         const status = completed
           ? isError
@@ -1602,15 +1651,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             : "completed"
           : "running";
         const base = baseItemFields(turn, toolCallId, startedAt, emittedAt, parentToolCallId);
-        yield* emitItemNode(
-          turn,
-          toolCallId,
-          "tool_call",
-          status,
-          startedAt,
-          completed ? emittedAt : null,
-          parentToolCallId,
-        );
+        if (!unchanged) {
+          yield* emitItemNode(
+            turn,
+            toolCallId,
+            "tool_call",
+            status,
+            startedAt,
+            completed ? emittedAt : null,
+            parentToolCallId,
+          );
+        }
         const shared = {
           ...base,
           status,
@@ -1697,7 +1748,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
           },
         });
-        if (toolName === "subagent") {
+        if (toolName === "subagent" && phase !== "heldUpdate") {
           turn.usedSubagents = true;
           yield* emitSubagentTasks(turn, toolCallId, resultRecord, completed);
           if (completed) {
@@ -4570,6 +4621,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               streamedToolCalls: new Map(),
               streamToolBlocks: new Map(),
               commandOutputBytes: new Map(),
+              sentTools: new Map(),
               interrupted: false,
               nativeAborted: false,
               sawAgentActivity: false,
