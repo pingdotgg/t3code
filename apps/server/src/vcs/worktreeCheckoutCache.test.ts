@@ -18,6 +18,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
+import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
 import { makeWorktreeCheckoutCache, type PreparedCheckout } from "./worktreeCheckoutCache.ts";
 
@@ -324,6 +325,47 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       assert.isFalse(fixture.checkedOutWithGit("fast"));
       const commit = sh(fixture.repo, ["rev-parse", "main"]);
       assert.equal(NodeFS.readFileSync(marker, "utf8").trim(), `${"0".repeat(40)} ${commit} 1`);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("clones without running the repository's hooks when they are off", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      yield* fixture.build(yield* fixture.create("base", "main", false));
+      const marker = NodePath.join(fixture.root, "hook-ran");
+      for (const name of ["post-checkout", "post-index-change"]) {
+        const hook = NodePath.join(fixture.repo, ".git", "hooks", name);
+        NodeFS.writeFileSync(hook, `#!/bin/sh\necho ${name} >> "${marker}"\n`, { mode: 0o755 });
+      }
+
+      yield* fixture
+        .create("hooks-off")
+        .pipe(Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }));
+      assert.isFalse(fixture.checkedOutWithGit("hooks-off"));
+      assert.isFalse(NodeFS.existsSync(marker));
+
+      // The cache cannot run this index hook as Git would, so with hooks on it leaves it to Git.
+      yield* fixture.create("hooks-on");
+      assert.isTrue(fixture.checkedOutWithGit("hooks-on"));
+      assert.include(NodeFS.readFileSync(marker, "utf8"), "post-index-change");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  // Git runs configured hooks since 2.54; an older one passes this without the hooks being off.
+  it.effect("a hook in Git's configuration edits neither the cached checkout nor its source", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const stock = yield* fixture.create("stock", "main", false);
+      const committed = snapshot(stock);
+      sh(fixture.repo, ["config", "hook.probe.event", "post-index-change"]);
+      sh(fixture.repo, ["config", "hook.probe.command", "echo hooked >> README.md"]);
+      yield* fixture.build(stock);
+
+      const created = yield* fixture
+        .create("hooks-off")
+        .pipe(Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }));
+      assert.isFalse(fixture.checkedOutWithGit("hooks-off"));
+      assert.deepStrictEqual([snapshot(created), snapshot(stock)], [committed, committed]);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
