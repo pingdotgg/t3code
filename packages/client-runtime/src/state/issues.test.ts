@@ -1,25 +1,38 @@
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
+  IssueOperationError,
   IssueTrackerKind,
   type IssueComment,
   type IssueCommentsPage,
+  type IssueDetail,
   type IssueListEntry,
   type IssueListResult,
 } from "@t3tools/contracts/issue";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@effect/vitest";
+import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
+import { EnvironmentRegistry } from "../connection/registry.ts";
+import { EnvironmentSupervisor } from "../connection/supervisor.ts";
+import { layerRemoteHttpClient } from "../rpc/http.ts";
 import {
   createIssueCommentPager,
+  createIssueEnvironmentAtoms,
   createMergedIssueListAtoms,
   issueListPersistence,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+import { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
@@ -225,3 +238,76 @@ describe("issueListPersistence", () => {
     );
   });
 });
+
+it.effect("an open issue shows a comment that was saved although posting it failed", () =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("issues");
+    const target = { environmentId, label: "Issues", httpBaseUrl: "https://issues.example.test" };
+    const row = entry({ key: "1" });
+    let saved: ReadonlyArray<IssueComment> = [];
+    const client = {
+      [WS_METHODS.issuesDetail]: () =>
+        Effect.sync(
+          () => ({ ...row, body: "", comments: saved, states: [] }) as unknown as IssueDetail,
+        ),
+      [WS_METHODS.issuesComment]: () =>
+        Effect.suspend(() => {
+          saved = [comment("saved")];
+          return new IssueOperationError({ operation: "comment", detail: "Timed out." });
+        }),
+    };
+    const supervisor = {
+      target,
+      state: yield* SubscriptionRef.make({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
+      session: yield* SubscriptionRef.make(
+        Option.some({
+          client,
+          closed: Effect.never,
+          initialConfig: Effect.succeed({ environment: { capabilities: {} } }),
+        }),
+      ),
+      prepared: yield* SubscriptionRef.make(
+        Option.some({ ...target, httpAuthorization: { _tag: "Bearer", token: "token" }, target }),
+      ),
+    } as unknown as EnvironmentSupervisor["Service"];
+    const session = {
+      authenticated: true,
+      auth: {
+        policy: "remote-reachable",
+        bootstrapMethods: [],
+        sessionMethods: [],
+        sessionCookieName: "t3_session",
+      },
+      scopes: [AuthSourceControlWriteScope],
+    };
+    const registry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    const atoms = createIssueEnvironmentAtoms(
+      Atom.runtime(
+        Layer.mergeAll(
+          layerRemoteHttpClient(async () => Response.json(session)),
+          Layer.succeed(EnvironmentRegistry, {
+            run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
+              Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+            followStream: (_id: EnvironmentId, stream: Stream.Stream<unknown>) =>
+              Stream.provideService(stream, EnvironmentSupervisor, supervisor),
+          } as unknown as EnvironmentRegistry["Service"]),
+          Layer.succeed(PullRequestRefreshes, {} as PullRequestRefreshes["Service"]),
+        ),
+      ),
+    );
+    const input = { projectId: row.projectId, tracker: row.tracker, scope: row.scope, key: "1" };
+    const detail = atoms.detail({ environmentId, input });
+    registry.mount(detail);
+    const shown = AtomRegistry.getResult(registry, detail, { suspendOnWaiting: true }).pipe(
+      Effect.map((issue) => issue.comments.map(({ id }) => id)),
+    );
+    expect(yield* shown).toEqual([]);
+
+    const posted = yield* Effect.exit(
+      atoms.comment.run(registry, { environmentId, input: { ...input, body: "Hello" } }),
+    );
+    expect(posted._tag).toBe("Failure");
+    expect(yield* shown).toEqual(["saved"]);
+  }),
+);

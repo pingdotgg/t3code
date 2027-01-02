@@ -591,7 +591,8 @@ export function createIssueEnvironmentAtoms<R, E>(
       tag: WS_METHODS.issuesComment,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
-      onSuccess: refreshDetail,
+      // A failed comment can still be on the tracker, such as when its answer was lost.
+      onSettled: refreshDetail,
     }),
     update: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:update",
