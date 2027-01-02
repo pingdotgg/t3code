@@ -399,6 +399,17 @@ function appendRetainedOutput(
   };
 }
 
+// The parameter is a number and may end in an empty one, so `?04m` and `?4;m` ask the same.
+const MODIFY_KEYS_QUERY = /\x1b\[\?0*4[;:]?m/g;
+
+/**
+ * Servers that shipped libghostty-vt 1.0.2, which ignored this query, kept it in their history and
+ * saved logs. A newer emulator would answer it into the shell. CAN draws nothing.
+ */
+export function withoutSavedModifyKeysQuery(history: string): string {
+  return history.replace(MODIFY_KEYS_QUERY, (query) => "\x18".repeat(query.length));
+}
+
 function resetOutput(
   current: TerminalOutputState,
   snapshot: Pick<TerminalSessionSnapshot, "history" | "historySequenceState">,
@@ -406,7 +417,7 @@ function resetOutput(
 ): TerminalOutputState {
   const retained = retainTerminalSnapshotHistory(snapshot.history, maxBufferBytes);
   const reset = splitOutputChunks(
-    retained.history,
+    withoutSavedModifyKeysQuery(retained.history),
     0,
     Math.min(DEFAULT_TERMINAL_CHUNK_BYTES, Math.max(1, maxBufferBytes)),
   );
@@ -444,10 +455,10 @@ function clearOutput(
   return { ...cleared, textStartOffset: cleared.nextOffset };
 }
 
-// Status, attribute, mode, version, keyboard, size and colour queries, which an emulator answers
-// into the PTY. The server strips them from the history it sends; live output still has them.
+// Status, attribute, mode, version, keyboard, modified key, size and colour queries, which an
+// emulator answers into the PTY. The server strips them from the history it sends; live output still has them.
 const TERMINAL_QUERIES =
-  /\x1b(?:\[(?:\??[\d;]*n|[>=?]?[\d;]*c|\??[\d;]*\$p|>[\d;]*q|\?u|(?:1[468]|21)t)|\](?:1[0-2](?:;\?){1,3}|4(?:;\d+;\?){1,256})(?:\x07|\x1b\\)|P[$+]q[\x20-\x7e]*\x1b\\)/g;
+  /\x1b(?:\[(?:\??[\d;]*n|[>=?]?[\d;]*c|\??[\d;]*\$p|>[\d;]*q|\?u|\?0*4[;:]?m|(?:1[468]|21)t)|\](?:1[0-2](?:;\?){1,3}|4(?:;\d+;\?){1,256})(?:\x07|\x1b\\)|P[$+]q[\x20-\x7e]*\x1b\\)/g;
 
 /**
  * Blanks queries that were already answered live, so a new view does not answer them again.

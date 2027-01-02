@@ -30,7 +30,7 @@ The script verifies the upstream ZIP checksum and checks the release revision ag
 ## Rebuilding libghostty-vt for Android
 
 The checked-in Android shared libraries and headers are pinned to the revision recorded in
-`native/libghostty-vt/VERSION` at the repository root. Set `ANDROID_NDK_HOME` and run:
+`native/libghostty-vt/VERSION` at the repository root. Set `ANDROID_NDK_HOME` to NDK r28c and run:
 
 ```bash
 apps/mobile/modules/t3-terminal/scripts/build-libghostty-android.sh

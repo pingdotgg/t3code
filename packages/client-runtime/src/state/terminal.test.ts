@@ -649,7 +649,7 @@ effectIt.effect(
             type: "output",
             threadId,
             terminalId: "term-1",
-            data: "\u001b]11;?\u001b\\\u001b[6nworld\r\n",
+            data: "\u001b]11;?\u001b\\\u001b[6n\u001b[?04mworld\r\n",
             sequence: 3,
           });
           return yield* waitForVersion(firstRegistry, 2);
@@ -693,7 +693,7 @@ effectIt.effect(
           yield* Queue.offer(harness.events, {
             type: "snapshot",
             snapshot: makeSnapshot({
-              history: "missed\r\n",
+              history: "\u001b[?04mmissed\r\n",
               incremental: true,
               sessionGeneration: "gen-1",
               sequence: 4,
@@ -704,7 +704,7 @@ effectIt.effect(
       );
       // Replaying a query the first view answered would type its reply into the shell.
       expect(terminalOutputText(afterIncremental.output)).toBe(
-        `hello\r\n${"\u0018".repeat(12)}world\r\nmissed\r\n`,
+        `hello\r\n${"\u0018".repeat(18)}world\r\n${"\u0018".repeat(6)}missed\r\n`,
       );
       expect(afterIncremental.output.generation).toBe(afterSnapshot.output.generation);
       expect(afterIncremental.attachGeneration).toBe(afterSnapshot.attachGeneration + 1);

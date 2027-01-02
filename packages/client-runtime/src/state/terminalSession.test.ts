@@ -220,13 +220,16 @@ describe("terminal session reducers", () => {
   });
 
   it("delivers all output when several events arrive before a renderer reads", () => {
+    // An older server keeps the modifyOtherKeys query in history; only a live one may be answered.
     const initial = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
       type: "snapshot",
-      snapshot: BASE_SNAPSHOT,
+      snapshot: { ...BASE_SNAPSHOT, history: "hel\u001b[?4m\u001b[?04;mlo" },
     });
-    const cursor = readTerminalOutputUpdate(initial.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
+    const reset = readTerminalOutputUpdate(initial.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
+    expect(reset).toMatchObject({ type: "reset", data: `hel${"\u0018".repeat(12)}lo` });
+    const { cursor } = reset;
     let state = initial;
-    for (const data of [" one", " two", " three"]) {
+    for (const data of [" one", " two\u001b[?4m", " three"]) {
       state = applyTerminalAttachStreamEvent(state, {
         type: "output",
         threadId: TARGET.threadId,
@@ -235,7 +238,7 @@ describe("terminal session reducers", () => {
       });
     }
     const update = readTerminalOutputUpdate(state.output, cursor);
-    expect(update).toMatchObject({ type: "append", data: " one two three" });
+    expect(update).toMatchObject({ type: "append", data: " one two\u001b[?4m three" });
     expect(readTerminalOutputUpdate(state.output, update.cursor).type).toBe("none");
   });
 
