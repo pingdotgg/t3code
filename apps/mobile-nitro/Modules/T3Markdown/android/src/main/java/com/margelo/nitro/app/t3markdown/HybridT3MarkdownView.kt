@@ -840,6 +840,7 @@ private constructor(
       val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
       var taskCount = 0
       var missingImages = false
+      var inTable = false
       val images = HashMap<String, Bitmap>()
 
       /** Changes when the same text would link elsewhere: other reference definitions, other variants. */
@@ -993,7 +994,7 @@ private constructor(
             }
           }
           val hasMath = context.math?.expand(sb) == true
-          emit(TextSegment(SpannedString(sb), blockImages, hasMath))
+          emit(TextSegment(SpannedString(sb), blockImages, images.size > blockImages.size, hasMath))
         }
         pendingTop = carriedTop
         pendingBars = carriedBars
@@ -1285,6 +1286,7 @@ private constructor(
           val columns = ArrayList<Layout.Alignment>(header.size)
           for (column in header.indices) columns.add(alignments.getOrNull(column) ?: Layout.Alignment.ALIGN_NORMAL)
           val rows = ArrayList<List<CharSequence>>()
+          context.inTable = true
           rows.add(
             header.map { cell ->
               val text = SpannableStringBuilder()
@@ -1307,6 +1309,7 @@ private constructor(
             )
             i++
           }
+          context.inTable = false
           beginView()
           val tableSource = lines.subList(tableStart, i).joinToString("\n")
           val source = context.math?.restore(tableSource) ?: tableSource
@@ -1817,6 +1820,8 @@ private constructor(
                 density = density,
                 placeholderBg = style.codeBlockBg,
                 placeholderFg = style.blockquoteColor,
+                // A column is as wide as its content, so a cell has no line to fit its image to.
+                inlineLimitPx = if (context.inTable) 280f * density else Float.POSITIVE_INFINITY,
               ),
               start,
               sb.length,
@@ -2376,7 +2381,8 @@ internal class TaskCheckboxSpan(
 
 /**
  * An image the text draws. One that is all of its paragraph or list item fills the line, up to
- * `maxHeightPx`, at its own aspect ratio; one beside text is an icon of the line's height.
+ * `maxHeightPx`, at its own aspect ratio; one beside text is an icon of the line's height,
+ * made smaller when it is wider than `inlineLimitPx`.
  */
 internal class MarkdownImageSpan(
   val url: String,
@@ -2388,6 +2394,7 @@ internal class MarkdownImageSpan(
   private val density: Float,
   placeholderBg: Int,
   placeholderFg: Int,
+  private val inlineLimitPx: Float,
 ) : ReplacementSpan() {
   /** What its line loses to the margins around it, and the width its text view was last offered. */
   var leadingPx = 0
@@ -2403,16 +2410,22 @@ internal class MarkdownImageSpan(
     textPaint.textSize = 12f * density
   }
 
-  private fun inlineTop(baseline: Int, paint: Paint): Float =
-    baseline + (paint.ascent() + paint.descent() - inlineSizePx) / 2f
+  /** A copy narrow enough for `limitPx`, or null when this one already is. */
+  fun fittedTo(limitPx: Float): MarkdownImageSpan? = if (block || displayWidth() <= limitPx) null else MarkdownImageSpan(
+    url, alt, bitmap, block, maxHeightPx, inlineSizePx, density, bgPaint.color, textPaint.color, limitPx,
+  )
+
+  private fun inlineTop(baseline: Int, paint: Paint, height: Float): Float =
+    baseline + (paint.ascent() + paint.descent() - height) / 2f
 
   fun containsPoint(layout: Layout, offset: Int, x: Float, y: Float): Boolean {
     if (!rect.isEmpty) return rect.contains(x, y)
     // A table can rebind between touch events, before its new inline images have drawn.
     val width = displayWidth()
+    val height = displayHeight(width)
     val left = layout.getPrimaryHorizontal(offset) - if (layout.isRtlCharAt(offset)) width.roundToInt() else 0
-    val top = inlineTop(layout.getLineBaseline(layout.getLineForOffset(offset)), layout.paint)
-    return x >= left && x < left + width && y >= top && y < top + inlineSizePx
+    val top = inlineTop(layout.getLineBaseline(layout.getLineForOffset(offset)), layout.paint, height)
+    return x >= left && x < left + width && y >= top && y < top + height
   }
 
   private fun loaded(): Bitmap? = bitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
@@ -2424,16 +2437,15 @@ internal class MarkdownImageSpan(
 
   private fun displayWidth(): Float {
     val bmp = loaded()
-    if (!block) return if (bmp == null) inlineSizePx else inlineSizePx * bmp.width / bmp.height
+    if (!block) return min(inlineLimitPx, if (bmp == null) inlineSizePx else inlineSizePx * bmp.width / bmp.height)
     if (bmp == null) return min(lineWidth(), 160f * density)
     val width = lineWidth()
     return min(width, maxHeightPx * bmp.width / bmp.height)
   }
 
   private fun displayHeight(width: Float): Float {
-    if (!block) return inlineSizePx
-    val bmp = loaded() ?: return 40f * density
-    return width * bmp.height / bmp.width
+    val bmp = loaded() ?: return if (block) 40f * density else inlineSizePx
+    return (width * bmp.height / bmp.width).coerceAtLeast(1f)
   }
 
   override fun getSize(
@@ -2469,7 +2481,7 @@ internal class MarkdownImageSpan(
     val width = displayWidth()
     val height = displayHeight(width)
     // An icon is centred on its line's text; a block image stands on the baseline.
-    val drawTop = if (block) y - height else inlineTop(y, paint)
+    val drawTop = if (block) y - height else inlineTop(y, paint, height)
     rect.set(x, drawTop, x + width, drawTop + height)
     val bmp = loaded()
     if (bmp != null) {
