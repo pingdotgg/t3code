@@ -750,8 +750,9 @@ export type TailscaleServeRootHolder =
   | { readonly ours: false; readonly loopback?: { readonly host: string; readonly port: number } };
 
 /**
- * What answers at the root of `servePort` outside any Tailscale Service, where
- * `ensureTailscaleServe` publishes, or undefined when the status cannot be read.
+ * What holds the root of `servePort` outside any Tailscale Service, where `ensureTailscaleServe`
+ * publishes, or undefined when the status cannot be read. An app on Funnel at another path counts:
+ * publishing at the root ends Funnel for every path on the port.
  */
 export const parseTailscaleServeRootHolders = (
   rawServeStatusJson: string,
@@ -784,7 +785,15 @@ export const parseTailscaleServeRootHolders = (
       ];
     },
   );
-  return [...tcp, ...web];
+  const funnel = Object.entries(config?.Web ?? {}).flatMap(
+    ([hostPort, site]): ReadonlyArray<TailscaleServeRootHolder> =>
+      hostPort.endsWith(`:${String(servePort)}`) &&
+      config?.AllowFunnel?.[hostPort] === true &&
+      Object.keys(site.Handlers ?? {}).some((mount) => mount !== "/")
+        ? [{ ours: false }]
+        : [],
+  );
+  return [...tcp, ...web, ...funnel];
 };
 
 const readTailscaleServeRootHolders = (
