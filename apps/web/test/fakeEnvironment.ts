@@ -702,11 +702,20 @@ export function installFakeEnvironment(
   };
 }
 
+/** Starts a turn on an idle thread, as the server reports it on the shell stream. */
+export function startThread(id: ThreadId): void {
+  replaceThread({ ...threads.find((candidate) => candidate.id === id)!, working: true });
+}
+
 /** Ends a working thread's turn, as the server reports it on the shell stream. */
 export function finishThread(id: ThreadId): void {
-  if (shellSubscriber === null) throw new Error("No shell subscription");
   const { working: _, ...thread } = threads.find((candidate) => candidate.id === id)!;
-  threads = threads.map((candidate) => (candidate.id === id ? thread : candidate));
+  replaceThread(thread);
+}
+
+function replaceThread(thread: FakeThread): void {
+  if (shellSubscriber === null) throw new Error("No shell subscription");
+  threads = threads.map((candidate) => (candidate.id === thread.id ? thread : candidate));
   sequence += 1;
   Effect.runSync(
     Queue.offer(shellSubscriber, {
