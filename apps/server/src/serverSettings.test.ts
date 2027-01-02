@@ -17,6 +17,7 @@ import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import { createModelSelection } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -488,6 +489,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const writerId = ProviderInstanceId.make("writer");
         const fallbackInstanceId = ProviderInstanceId.make("codex");
         const selection = { instanceId: writerId, model: "claude-sonnet-4-6" };
+        const projectId = ProjectId.make("project-custom-default");
+        const projectDefault = {
+          instanceId: fallbackInstanceId,
+          model: "my-custom-model",
+          options: [{ id: "reasoningEffort", value: "low" }],
+        };
         const providerInstances = {
           [ProviderInstanceId.make("claudeAgent")]: {
             driver: ProviderDriverKind.make("claudeAgent"),
@@ -496,7 +503,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           [fallbackInstanceId]: {
             driver: ProviderDriverKind.make("codex"),
             enabled: true,
-            config: {},
+            config: { customModels: [projectDefault.model] },
           },
           [writerId]: {
             driver: ProviderDriverKind.make("claudeAgent"),
@@ -508,6 +515,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         yield* serverSettings.updateSettings({
           providerInstances,
           textGenerationModelSelection: selection,
+          projectSettingsOverrides: { [projectId]: { defaultModelSelection: projectDefault } },
         });
         const changes = yield* serverSettings.subscribeChanges;
 
@@ -526,6 +534,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           (yield* serverSettings.getSettings).textGenerationModelSelection,
           fallbackSelection,
         );
+        // The project's custom default still decides the model on the fallback instance.
+        assert.deepEqual(
+          resolveProjectSettings(next, projectId).settings.textGenerationModelSelection,
+          projectDefault,
+        );
         const change = Option.getOrUndefined(yield* Stream.runHead(changes));
         assert.deepEqual(change?.textGenerationModelSelection, fallbackSelection);
 
@@ -536,6 +549,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
         const restored = yield* serverSettings.updateSettings({ providerInstances });
         assert.deepEqual(restored.textGenerationModelSelection, selection);
+
+        // A model the user picked is not a fallback, even on the project default's instance.
+        const picked = yield* serverSettings.updateSettings({
+          textGenerationModelSelection: { instanceId: fallbackInstanceId, model: "gpt-5" },
+        });
+        assert.equal(
+          resolveProjectSettings(picked, projectId).settings.textGenerationModelSelection.model,
+          "gpt-5",
+        );
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );

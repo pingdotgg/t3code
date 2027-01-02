@@ -9,7 +9,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveProjectDefaultModelSelection } from "@t3tools/shared/projectSettings";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
@@ -128,10 +128,10 @@ export const make = Effect.gen(function* () {
         ),
       );
       const rejected = selection;
-      const { defaultModelSelection } = resolveProjectSettings(
+      const defaultModelSelection = resolveProjectDefaultModelSelection(
         settings,
         projectId ?? null,
-      ).settings;
+      );
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,

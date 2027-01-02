@@ -116,6 +116,40 @@ export function resolveProjectFileBackedSetting<K extends ProjectFileBackedSetti
     : { value: fromFile, source: "t3.json" };
 }
 
+function isProjectDefaultModelUsable(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+  selection: ModelSelection | null,
+): boolean {
+  if (selection === null) return true;
+  const { instanceId, model } = selection;
+  if (!resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)) return false;
+  // Clients resolve a hidden model to the catalog's first visible one, so a
+  // hidden project default would silently pick a model nobody chose.
+  // Custom models stay visible even when listed as hidden, as in the clients.
+  const config = settings.providerInstances[instanceId]?.config as
+    | { customModels?: unknown }
+    | undefined;
+  return (
+    !settings.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(model) ||
+    readCustomModelEntries(config?.customModels).some((entry) => entry.slug === model)
+  );
+}
+
+/** `resolveProjectSettings(...).settings.defaultModelSelection` without resolving every other setting. */
+export function resolveProjectDefaultModelSelection(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+): ModelSelection | null {
+  const stored =
+    projectId === null
+      ? undefined
+      : settings.projectSettingsOverrides[projectId]?.defaultModelSelection;
+  return stored !== undefined && isProjectDefaultModelUsable(settings, projectId, stored)
+    ? stored
+    : settings.defaultModelSelection;
+}
+
 function resolveProjectOverrides(
   settings: ServerSettings,
   projectId: ProjectId | null,
@@ -165,8 +199,7 @@ function resolveProjectOverrides(
     if (
       (key === "textGenerationModelSelection" ||
         key === "sourceControlWriterModelSelection" ||
-        key === "reviewGuideModelSelection" ||
-        key === "defaultModelSelection") &&
+        key === "reviewGuideModelSelection") &&
       value !== undefined &&
       value !== null &&
       !(
@@ -177,29 +210,32 @@ function resolveProjectOverrides(
     ) {
       continue;
     }
-    // Clients resolve a hidden model to the catalog's first visible one, so a
-    // hidden project default would silently pick a model nobody chose.
-    // Custom models stay visible even when listed as hidden, as in the clients.
-    if (key === "defaultModelSelection" && value !== null) {
-      const { instanceId, model } = value as ModelSelection;
-      const config = settings.providerInstances[instanceId]?.config as
-        | { customModels?: unknown }
-        | undefined;
-      if (
-        settings.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(model) &&
-        !readCustomModelEntries(config?.customModels).some((entry) => entry.slug === model)
-      ) {
-        continue;
-      }
+    if (
+      key === "defaultModelSelection" &&
+      !isProjectDefaultModelUsable(settings, projectId, value as ModelSelection | null)
+    ) {
+      continue;
     }
     effective[key] = value;
     sources[key] = "project";
   }
   const textGeneration = effective.textGenerationModelSelection as ModelSelection;
-  if (!resolveTextGenerationSelectionEnabled(settings, projectId, textGeneration.instanceId)) {
+  const enabled = resolveTextGenerationSelectionEnabled(
+    settings,
+    projectId,
+    textGeneration.instanceId,
+  );
+  const isFallback =
+    settings.textGenerationModelIsFallback === true &&
+    sources.textGenerationModelSelection === "environment";
+  if (!enabled || isFallback) {
     const fallback = fallbackTextGenerationModelSelection(
       settings.providerInstances,
-      (instanceId) => resolveProjectProviderInstanceEnabled(settings, projectId, instanceId),
+      // The server's fallback instance already passed its policy; only its model depends on the project.
+      (instanceId) =>
+        enabled
+          ? instanceId === textGeneration.instanceId
+          : resolveProjectProviderInstanceEnabled(settings, projectId, instanceId),
       { defaultModelSelection: effective.defaultModelSelection as ModelSelection | null },
     );
     if (fallback !== null) effective.textGenerationModelSelection = fallback;

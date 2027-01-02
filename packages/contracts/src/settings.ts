@@ -1783,6 +1783,8 @@ export const ServerSettings = Schema.Struct({
       }),
     ),
   ),
+  /** Set by the server, never saved: the selection above stands in for a saved one that is disabled. */
+  textGenerationModelIsFallback: Schema.optionalKey(Schema.Boolean),
   threadTitleInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   branchNamingMode: BranchNamingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("static" as const)),
