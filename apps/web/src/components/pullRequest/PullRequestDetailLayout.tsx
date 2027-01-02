@@ -114,13 +114,13 @@ export function PullRequestDetailTabBar<Tab extends string>({
   useEffect(() => () => clearTimeout(pointerIntent.current), []);
   return (
     <nav
-      className="col-span-2 flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2"
+      className="col-span-2 flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2 @max-sm/pr-header:px-2"
       aria-label={gt`Pull request tabs`}
       inert={inert}
     >
       <ToggleGroup
         className="max-w-full shrink-0 flex-wrap"
-        size="segmented"
+        size={tabs.length > 4 ? "compact" : "segmented"}
         variant="segmented"
         value={[value]}
         onValueChange={(next) => {
