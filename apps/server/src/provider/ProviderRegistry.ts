@@ -324,10 +324,14 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
     isAntigravity && provider.status === "warning" && provider.auth.status === "unknown";
   const isPendingInitialProbe =
     provider.enabled && !provider.installed && provider.status === "warning";
-  // A cold OpenCode server can finish its probe as a warning before it lists any models.
+  // A cold OpenCode server can finish its probe as a warning before it lists any models. One that
+  // sets `modelsRetained` itself did list them all.
   const isIncompleteInstalledProbe =
     provider.installed &&
-    (provider.status === "error" || ((isCodex || isOpenCode) && provider.status === "warning"));
+    (provider.status === "error" ||
+      ((isCodex || isOpenCode) &&
+        provider.status === "warning" &&
+        provider.modelsRetained !== true));
   return isPendingAntigravityAuthentication || isPendingInitialProbe || isIncompleteInstalledProbe;
 };
 

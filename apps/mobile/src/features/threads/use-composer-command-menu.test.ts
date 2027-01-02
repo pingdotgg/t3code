@@ -138,7 +138,15 @@ describe("mobile model mentions", () => {
         option("old:gpt-5", { label: "GPT-5", isLegacy: true }),
       ],
       "gpt",
-      ["traex", "opencode", "hidden", "gone", "old"].map((id) => provider(id)),
+      [
+        ...["traex", "hidden", "gone", "old"].map((id) => provider(id)),
+        // One rejected key leaves its other models usable.
+        provider("opencode", {
+          status: "warning",
+          auth: { status: "unknown" },
+          modelsRetained: true,
+        }),
+      ],
     );
     expect(items.map((item) => [item.id, item.description]).toSorted()).toEqual([
       ["model:opencode:traex/gpt-6.1", "OpenCode · Traex"],

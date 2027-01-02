@@ -675,91 +675,128 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each([{ name: "reads no Go key before usage access is allowed", usageAccess: false }])(
-    "$name when the local server has no Console workspace",
-    ({ usageAccess }) =>
-      Effect.gen(function* () {
-        let goUsageReads = 0;
-        const usageStarted = yield* Deferred.make<void>();
-        const server = HttpClient.make((request) => {
-          if (request.url === "https://opencode.ai/zen/go/v1/usage") {
-            goUsageReads += 1;
-            assert.strictEqual(request.headers.authorization, "Bearer test-go-key");
-            const window = { percent: 10, resetsAt: "2026-11-01T00:00:00.000Z" };
-            return Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                Response.json({ usage: { rolling: window, weekly: window, monthly: window } }),
-              ),
-            );
-          }
-          const path = new URL(request.url).pathname;
-          if (path === "/api/experimental/usage/limits") {
-            const response = HttpClientResponse.fromWeb(
+  it.effect("follows the Go key's validity from usage reads once access is allowed", () =>
+    Effect.gen(function* () {
+      let usageAccess = false;
+      let keyWorks = false;
+      let goUsageReads = 0;
+      let catalogReads = 0;
+      const usageStarted = yield* Deferred.make<void>();
+      const server = HttpClient.make((request) => {
+        if (request.url === "https://opencode.ai/zen/go/v1/usage") {
+          goUsageReads += 1;
+          assert.strictEqual(request.headers.authorization, "Bearer test-go-key");
+          const window = { percent: 10, resetsAt: "2026-11-01T00:00:00.000Z" };
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
               request,
-              Response.json({ location: { directory: "/work" }, data: null }),
-            );
-            return Deferred.succeed(usageStarted, undefined).pipe(Effect.as(response));
-          }
-          const body =
-            path === "/api/info"
-              ? JSON.parse(OPENCODE_2_RESPONSES["/api/info"].body)
-              : { location: { directory: "/work" }, data: [] };
-          return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
-        });
-        const runtime = {
-          ...openCode2Runtime,
-          startOpenCodeServerProcess: ({
-            verify,
-          }: Parameters<
-            OpenCodeRuntime.OpenCodeRuntime["Service"]["startOpenCodeServerProcess"]
-          >[0]) =>
-            Effect.gen(function* () {
-              const url = "http://127.0.0.1:4096";
-              const version = verify ? yield* verify(url) : "2.0.18";
-              return { url, version, isRunning: Effect.succeed(true), exitCode: Effect.never };
-            }),
-        };
-        const instance = yield* OpenCodeDriver.create({
-          instanceId: ProviderInstanceId.make("opencode-go-key-only"),
-          usageAccess: Effect.succeed(usageAccess),
-          displayName: undefined,
-          environment: [
-            {
-              name: "OPENCODE_AUTH_CONTENT",
-              sensitive: true,
-              value: JSON.stringify({ "opencode-go": { type: "api", key: "test-go-key" } }),
-            },
-            { name: "OPENCODE_API_KEY", sensitive: true, value: "" },
-          ],
-          enabled: true,
-          config: OpenCodeDriver.defaultConfig(),
-        }).pipe(
-          Effect.provide(TestProviderHost.layer()),
-          Effect.provideService(HttpClient.HttpClient, server),
-          Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
-        );
-        const initial = yield* instance.snapshot.streamChanges.pipe(
-          Stream.filter((entry) => entry.usageLimits !== undefined),
-          Stream.take(1),
-          Stream.runCollect,
-          Effect.forkChild,
-        );
-        yield* Deferred.await(usageStarted);
-        yield* TestClock.adjust("5 seconds");
-        const [snapshot] = Array.from(yield* Fiber.join(initial));
-        assert.strictEqual(snapshot?.usageLimits?.unavailable, undefined);
-        if (!usageAccess) {
-          assert.strictEqual(snapshot?.usageLimits?.needsUsageAccess, true);
-          assert.strictEqual(goUsageReads, 0);
-          return;
+              keyWorks
+                ? Response.json({ usage: { rolling: window, weekly: window, monthly: window } })
+                : new Response(null, { status: 401 }),
+            ),
+          );
         }
-        assert.deepStrictEqual(
-          snapshot?.usageLimits?.windows.map((window) => window.kind),
-          ["session", "weekly", "monthly"],
-        );
-        assert.strictEqual(goUsageReads, 1);
-      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+        const path = new URL(request.url).pathname;
+        if (path === "/api/experimental/usage/limits") {
+          const response = HttpClientResponse.fromWeb(
+            request,
+            Response.json({ location: { directory: "/work" }, data: null }),
+          );
+          return Deferred.succeed(usageStarted, undefined).pipe(Effect.as(response));
+        }
+        const body =
+          path === "/api/info"
+            ? JSON.parse(OPENCODE_2_RESPONSES["/api/info"].body)
+            : {
+                location: { directory: "/work" },
+                data:
+                  path === "/api/model" ? [openCode2Model("opencode", "big-pickle", "Pickle")] : [],
+              };
+        if (path === "/api/model") catalogReads += 1;
+        return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
+      });
+      const runtime = {
+        ...openCode2Runtime,
+        startOpenCodeServerProcess: ({
+          verify,
+        }: Parameters<
+          OpenCodeRuntime.OpenCodeRuntime["Service"]["startOpenCodeServerProcess"]
+        >[0]) =>
+          Effect.gen(function* () {
+            const url = "http://127.0.0.1:4096";
+            const version = verify ? yield* verify(url) : "2.0.18";
+            return { url, version, isRunning: Effect.succeed(true), exitCode: Effect.never };
+          }),
+      };
+      const instance = yield* OpenCodeDriver.create({
+        instanceId: ProviderInstanceId.make("opencode-go-key-only"),
+        usageAccess: Effect.sync(() => usageAccess),
+        displayName: undefined,
+        environment: [
+          {
+            name: "OPENCODE_AUTH_CONTENT",
+            sensitive: true,
+            value: JSON.stringify({ "opencode-go": { type: "api", key: "test-go-key" } }),
+          },
+          { name: "OPENCODE_API_KEY", sensitive: true, value: "" },
+        ],
+        enabled: true,
+        config: OpenCodeDriver.defaultConfig(),
+      }).pipe(
+        Effect.provide(TestProviderHost.layer()),
+        Effect.provideService(HttpClient.HttpClient, server),
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
+      );
+      const initial = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((entry) => entry.usageLimits !== undefined),
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(usageStarted);
+      yield* TestClock.adjust("5 seconds");
+      const [snapshot] = Array.from(yield* Fiber.join(initial));
+      assert.strictEqual(snapshot?.status, "ready");
+      assert.strictEqual(snapshot?.auth.status, "unknown");
+      assert.strictEqual(snapshot?.usageLimits?.needsUsageAccess, true);
+      assert.strictEqual(goUsageReads, 0);
+
+      const refreshUsage = Effect.gen(function* () {
+        const refresh = yield* Effect.forkChild(instance.snapshot.refreshUsage!({ fresh: true }));
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(refresh);
+        return yield* instance.snapshot.getSnapshot;
+      });
+      usageAccess = true;
+      const rejected = yield* refreshUsage;
+      assert.strictEqual(rejected.status, "warning");
+      assert.strictEqual(rejected.auth.status, "unknown");
+      assert.match(rejected.message ?? "", /Check the OpenCode Go API key/);
+
+      // Idle intervals reread only the key; they start no server and list no models.
+      yield* TestClock.adjust("1 minute");
+      const readsWhenRejected = { goUsageReads, catalogReads };
+      yield* TestClock.adjust("5 minutes");
+      yield* TestClock.adjust("5 minutes");
+      assert.isAbove(goUsageReads, readsWhenRejected.goUsageReads);
+      assert.strictEqual(catalogReads, readsWhenRejected.catalogReads);
+
+      keyWorks = true;
+      const recovered = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((entry) => entry.auth.status === "authenticated"),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("5 minutes");
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(recovered);
+
+      keyWorks = false;
+      const expired = yield* refreshUsage;
+      assert.strictEqual(expired.auth.status, "unknown");
+      assert.strictEqual(expired.usageLimits?.windows.length, 3);
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
   it.effect(

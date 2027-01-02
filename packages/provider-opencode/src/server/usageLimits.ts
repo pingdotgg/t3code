@@ -1,6 +1,9 @@
 import * as NodeSqlite from "node:sqlite";
 
-import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import type {
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts/providerUsageLimits";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -19,7 +22,9 @@ import {
   makeUnavailableUsageLimits,
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
+import type { CredentialStanding } from "@t3tools/provider-core/server/managedProvider";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { OpenCodeSettings } from "../settings.ts";
 
 const AuthFile = Schema.Struct({ "opencode-go": Schema.optionalKey(Schema.Unknown) });
 const ApiAuth = Schema.Struct({ type: Schema.Literal("api"), key: Schema.String });
@@ -86,6 +91,21 @@ const readStoredApiKey = (databasePath: string, integrationId: "opencode" | "ope
     catch: (cause) => new OpenCodeCredentialReadError({ databasePath, cause }),
   }).pipe(Effect.orElseSucceed(() => ""));
 
+/** Reported when OpenCode Go rejected every key. */
+export const OPENCODE_GO_KEY_REJECTED_MESSAGE =
+  "OpenCode Go usage request failed (HTTP 401). Check the OpenCode Go API key.";
+
+/** A configured server owns its credentials, and a fingerprint means OpenCode itself read the account. */
+export const openCodeGoKeyStanding = (
+  settings: Pick<OpenCodeSettings, "serverUrl">,
+  limits: ServerProviderUsageLimits | undefined,
+): CredentialStanding =>
+  limits?.unavailable?.message === OPENCODE_GO_KEY_REJECTED_MESSAGE
+    ? "rejected"
+    : limits?.needsUsageAccess && !limits.credentialFingerprint && !settings.serverUrl.trim()
+      ? "unchecked"
+      : "accepted";
+
 /** External OpenCode servers own their credentials; never read the host's account for them. */
 export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(function* (input: {
   readonly enabled: boolean;
@@ -148,19 +168,19 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
         ),
       );
     let response = yield* readUsage(apiKey);
+    let acceptedWithoutGo = response.status === 403;
     for (const key of keys.slice(1)) {
       if (response.status !== 401 && response.status !== 403) break;
       apiKey = key;
       response = yield* readUsage(apiKey);
+      acceptedWithoutGo ||= response.status === 403;
     }
-    // A valid Zen key can exist without a Go subscription.
-    if (response.status === 403) return unsupported;
+    // A valid Zen key can exist without a Go subscription, even next to a stale Go key.
+    if (response.status === 403 || (response.status === 401 && acceptedWithoutGo))
+      return unsupported;
+    if (response.status === 401) return failed(OPENCODE_GO_KEY_REJECTED_MESSAGE);
     if (response.status < 200 || response.status >= 300)
-      return failed(
-        `OpenCode Go usage request failed (HTTP ${response.status}).${
-          response.status === 401 ? " Check the OpenCode Go API key." : ""
-        }`,
-      );
+      return failed(`OpenCode Go usage request failed (HTTP ${response.status}).`);
     const decoded = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(response).pipe(
       Effect.option,
     );

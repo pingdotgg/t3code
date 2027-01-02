@@ -356,7 +356,8 @@ export const ServerProvider = Schema.Struct({
   models: Schema.Array(ServerProviderModel),
   // Pickers group `models` under these, in order, by `subProvider`.
   subProviders: Schema.optional(Schema.Array(ServerProviderSubProvider)),
-  // Set for the one failed check that follows a ready one: pickers keep offering `models`.
+  // Pickers keep offering `models` despite a failed check: the first one after a ready check, or
+  // one that listed them completely and warns about something else.
   modelsRetained: Schema.optionalKey(Schema.Boolean),
   // Set by a ready check whose `models` may lack some the provider still offers, so they are kept.
   modelsIncomplete: Schema.optionalKey(Schema.Boolean),

@@ -15,6 +15,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { beforeEach } from "vite-plus/test";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 
 import { OpenCodeSettings } from "../settings.ts";
@@ -26,6 +28,8 @@ import {
   makeOpenCode2CatalogWatch,
   makeOpenCode2ModelLoader,
   openCode2ProviderModels,
+  withOpenCode2Catalog,
+  withOpenCodeGoKeyStanding,
   type OpenCode2Model,
 } from "./status.ts";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
@@ -131,6 +135,7 @@ it.effect(
         consoleRow = consoleKey,
         active = 1,
         consoleStatus = 200,
+        goStatus,
         inline = false,
         environmentKey,
         databaseFile,
@@ -142,6 +147,7 @@ it.effect(
         },
         { consoleStatus: 401, requested: ["console-key", "go-key"] },
         { consoleStatus: 403, requested: ["console-key", "go-key"] },
+        { consoleStatus: 403, goStatus: 401, requested: ["console-key", "go-key"] },
         { consoleStatus: 500, requested: ["console-key"] },
         { active: 0, requested: ["go-key"] },
         { active: 0, environmentKey: "env-key", requested: ["go-key"] },
@@ -214,7 +220,13 @@ it.effect(
               authorizations.push(key);
               // The legacy key is expired in the regression; it only works in fallback scenarios.
               const status =
-                key === "console-key" ? consoleStatus : requested.includes(key) ? 200 : 401;
+                key === "console-key"
+                  ? consoleStatus
+                  : goStatus !== undefined && key === "go-key"
+                    ? goStatus
+                    : requested.includes(key)
+                      ? 200
+                      : 401;
               return Effect.succeed(
                 HttpClientResponse.fromWeb(
                   request,
@@ -233,12 +245,16 @@ it.effect(
           limits.unavailable,
           consoleStatus === 500
             ? { reason: "probeFailed", message: "OpenCode Go usage request failed (HTTP 500)." }
-            : undefined,
+            : goStatus === 401
+              ? { reason: "unsupported" }
+              : undefined,
         );
-        NodeAssert.equal(limits.windows.length, consoleStatus === 500 ? 0 : 3);
+        NodeAssert.equal(limits.windows.length, consoleStatus === 500 || goStatus === 401 ? 0 : 3);
         NodeAssert.equal(
           limits.credentialFingerprint,
-          consoleStatus === 500 ? undefined : fingerprints.get(requested.at(-1)!),
+          consoleStatus === 500 || goStatus === 401
+            ? undefined
+            : fingerprints.get(requested.at(-1)!),
         );
       }
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -908,4 +924,58 @@ it("marks a default OpenCode 2 model so clients do not take the alphabetically f
 
   NodeAssert.notEqual(resolved?.slug, "opencode-go/beam-contributor");
   NodeAssert.ok(models.some((model) => model.isDefault));
+});
+
+it("keeps what is known about the OpenCode Go key when a later catalog arrives", () => {
+  const listed: OpenCode2Model = {
+    providerID: "opencode-go",
+    id: "model",
+    name: "Model",
+    variants: [],
+  };
+  const checked: ServerProvider = {
+    instanceId: ProviderInstanceId.make("opencode"),
+    driver: ProviderDriverKind.make("opencode"),
+    enabled: true,
+    installed: true,
+    version: "2.7.0",
+    status: "warning",
+    auth: { status: "unknown" },
+    checkedAt: "2027-01-01T00:00:00.000Z",
+    message: "OpenCode 2 is running, but it did not list any models yet.",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+  const published = withOpenCode2Catalog(
+    withOpenCodeGoKeyStanding(checked, "rejected"),
+    { customModels: [], serverUrl: "" },
+    [listed],
+  );
+  NodeAssert.equal(published.status, "warning");
+  NodeAssert.equal(published.auth.status, "unknown");
+  NodeAssert.match(published.message ?? "", /Check the OpenCode Go API key/);
+  NodeAssert.deepEqual(
+    published.models.map((model) => model.slug),
+    ["opencode-go/model"],
+  );
+  // Without this, pickers hide every OpenCode model, including other providers' ones.
+  NodeAssert.equal(published.modelsRetained, true);
+
+  const recovered = withOpenCode2Catalog(checked, { customModels: [], serverUrl: "" }, [listed]);
+  NodeAssert.equal(recovered.status, "ready");
+  NodeAssert.equal(recovered.auth.status, "authenticated");
+
+  const usageLimits = {
+    checkedAt: checked.checkedAt,
+    windows: [],
+    needsUsageAccess: true as const,
+  };
+  const unchecked = withOpenCode2Catalog(
+    { ...checked, usageLimits },
+    { customModels: [], serverUrl: "" },
+    [listed],
+  );
+  NodeAssert.equal(unchecked.status, "ready");
+  NodeAssert.equal(unchecked.auth.status, "unknown");
 });

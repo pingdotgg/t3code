@@ -1430,6 +1430,18 @@ it.layer(
       assert.deepStrictEqual(mergedEmptyCatalog.models, [...previousProvider.models]);
       assert.deepStrictEqual(mergedEmptyCatalog.slashCommands, previousProvider.slashCommands);
       assert.deepStrictEqual(mergedEmptyCatalog.skills, previousProvider.skills);
+
+      // A rejected OpenCode Go key warns about a listing that is complete.
+      const remaining = { ...previousProvider.models[0], slug: "opencode/big-pickle" };
+      const rejectedKeyProvider = {
+        ...emptyCatalogProvider,
+        models: [remaining],
+        modelsRetained: true,
+      } satisfies ServerProvider;
+      assert.deepStrictEqual(
+        ProviderRegistry.mergeProviderSnapshot(previousProvider, rejectedKeyProvider).models,
+        [remaining],
+      );
     });
 
     describe("Pi model inventories", () => {
