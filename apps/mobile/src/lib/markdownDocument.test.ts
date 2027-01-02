@@ -1,5 +1,6 @@
 import { unified } from "unified";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { nativeUserMessageMarkdown } from "@t3tools/client-runtime/user-message";
 import { markdownWithInertLinkLabels } from "@t3tools/shared/markdownNativeAutolinks";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
@@ -38,6 +39,19 @@ it.each([
     { latexMath: true, permissiveAutolinks: true },
   );
   expect(tree.children).toMatchObject([{ type: "Paragraph", children }]);
+});
+
+it("strikes only double tildes in a user message", async () => {
+  const paragraph = async (text: string) =>
+    (await parseEnrichedMarkdown(render(nativeUserMessageMarkdown(text, true)))).children;
+  expect(await paragraph("compare ~/a and (~/b here")).toMatchObject([
+    { type: "Paragraph", children: [{ type: "Text", content: "compare ~/a and (~/b here" }] },
+  ]);
+  expect(await paragraph("drop ~~old~~ now")).toMatchObject([
+    { children: [{ content: "drop " }, { type: "Strikethrough" }, { content: " now" }] },
+  ]);
+  for (const text of ["`~/a (~/b`", "see /x/~me/a.ts and /x/~me/b.ts", "https://a.dev/~b/(~c"])
+    expect(nativeUserMessageMarkdown(text)).toBe(text);
 });
 
 describe("bare URLs", () => {

@@ -21,6 +21,7 @@ import {
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
 import { markdownImageStarts } from "@t3tools/shared/markdownLinks";
+import { markdownWithLiteralSingleTildes } from "@t3tools/shared/markdownSingleTildes";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -90,6 +91,11 @@ export function withLiteralBareMarkers(text: string, imageChipsAreLinks = false)
     (mark, index: number) =>
       (images ??= markdownImageStarts(text)).has(index) ? `\\${mark}` : mark,
   );
+}
+
+/** A user message as the phones' native Markdown renderers take it, drawn as it was typed. */
+export function nativeUserMessageMarkdown(text: string, imageChipsAreLinks = false): string {
+  return markdownWithLiteralSingleTildes(withLiteralBareMarkers(text, imageChipsAreLinks));
 }
 
 export function fileQuotePreview(record: ReviewCommentContextRecord) {

@@ -105,6 +105,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
+  nativeUserMessageMarkdown,
   resolveUserMessageDelivery,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
@@ -3465,7 +3466,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
   if (!hasReviewComment) {
     return (
       <SelectableMarkdownText
-        markdown={withLiteralBareMarkers(text, true)}
+        markdown={nativeUserMessageMarkdown(text, true)}
         userMessage
         contextClipboardFragment={contextClipboardFragment}
         skills={props.skills}
@@ -3499,7 +3500,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
         return (
           <SelectableMarkdownText
             key={segment.id}
-            markdown={withLiteralBareMarkers(text, true)}
+            markdown={nativeUserMessageMarkdown(text, true)}
             userMessage
             contextClipboardFragment={contextClipboardFragment}
             skills={props.skills}
