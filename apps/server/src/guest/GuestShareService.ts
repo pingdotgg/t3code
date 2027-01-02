@@ -25,6 +25,7 @@ import type {
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { markdownDestinationHostPath } from "@t3tools/shared/markdownLinks";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -966,7 +967,17 @@ const make = Effect.gen(function* () {
       if (
         repliesShowImage(path, [reply], (candidate) => {
           if (candidate.sources !== undefined) return candidate.sources;
-          const sources = chatMarkdownImageSources(candidate.text ?? "");
+          // Copy host-image sources into standalone strings so V8 does not retain the full reply
+          // body via SlicedString references once `candidate.text` is cleared, and skip non-host
+          // destinations (e.g. data/http URLs) that `media()` can never serve.
+          const uniqueSources = new Set<string>();
+          for (const source of chatMarkdownImageSources(candidate.text ?? "")) {
+            const hostPath = markdownDestinationHostPath(source);
+            if (hostPath !== null && guestHostImageType(hostPath) !== null) {
+              uniqueSources.add(Buffer.from(source, "utf16le").toString("utf16le"));
+            }
+          }
+          const sources = [...uniqueSources];
           candidate.sources = sources;
           if (candidate.text !== undefined) {
             record.unparsedTextChars -= candidate.text.length;
