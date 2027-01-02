@@ -48,9 +48,10 @@ there is no option to trust it. Try another network, or check the proxy or relay
 ## What isn't end-to-end encrypted
 
 - **The web app in a browser**, including app.t3.codes and the page a machine serves itself. A
-  browser can't hold the machine's key the way the apps do. Its connection is still encrypted on the
-  way, like any website over HTTPS, but a relay in between, such as T3 Connect, handles it as
-  regular web traffic. Use the desktop or mobile app when that matters to you.
+  browser can't hold the machine's key the way the apps do. Over HTTPS its connection is encrypted on
+  the way, like any website, but a relay in between, such as T3 Connect, handles it as regular web
+  traffic. At a plain HTTP address on your network it isn't encrypted at all. Use the desktop or
+  mobile app when that matters to you.
 - **[Guest links](./remote-access.md#guest-links)**, for the same reason: a guest opens them in a browser.
 - **What a machine says about itself before you connect**: its name, ID, version, and whether it
   requires encryption. Something in between can read this and could change it. The time and size of your traffic are visible too, as with any connection.
