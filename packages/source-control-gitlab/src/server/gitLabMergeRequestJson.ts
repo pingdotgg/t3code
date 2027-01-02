@@ -256,6 +256,8 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly viewerCanDeleteBranch?: boolean;
   /** Set by the detail read, which asks GraphQL; REST carries no label permission. */
   readonly viewerCanEditLabels?: boolean;
+  /** Set by the detail read; absent when GitLab did not answer. */
+  readonly viewerCanPushHead?: boolean | undefined;
   /** Every reviewer id, even one without a username to show, since writes replace the set. */
   readonly reviewerIds: ReadonlyArray<number>;
   /** The candidate list leads with these, since one page of project users need not reach them. */
@@ -2195,7 +2197,7 @@ export function decodeMergeRequestStatsJson(
 export const LABEL_PERMISSION_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!) {
   project(fullPath: $fullPath) {
     mergeRequest(iid: $iid) {
-      userPermissions { adminMergeRequest }
+      userPermissions { adminMergeRequest pushToSourceBranch }
       labels(first: 100) { nodes { title color description } }
     }
   }
@@ -2208,7 +2210,10 @@ const decodeLabelPermission = decodeJsonResult(
         Schema.Struct({
           mergeRequest: Schema.NullOr(
             Schema.Struct({
-              userPermissions: Schema.Struct({ adminMergeRequest: Schema.Boolean }),
+              userPermissions: Schema.Struct({
+                adminMergeRequest: Schema.Boolean,
+                pushToSourceBranch: Schema.optional(Schema.Boolean),
+              }),
               labels: Schema.optional(
                 Schema.NullOr(
                   Schema.Struct({
@@ -2238,6 +2243,7 @@ const decodeLabelPermission = decodeJsonResult(
 
 export interface GitLabLabelPermission {
   readonly viewerCanEditLabels: boolean;
+  readonly viewerCanPushHead?: boolean | undefined;
   readonly labels: ReadonlyArray<PullRequestLabel> | null;
 }
 
@@ -2251,6 +2257,7 @@ export function decodeLabelPermissionJson(
   const mergeRequest = decoded.success.data.project?.mergeRequest;
   return Result.succeed({
     viewerCanEditLabels: mergeRequest?.userPermissions.adminMergeRequest === true,
+    viewerCanPushHead: mergeRequest?.userPermissions.pushToSourceBranch,
     labels:
       mergeRequest?.labels == null
         ? null

@@ -303,6 +303,50 @@ it.effect.each([
   }),
 );
 
+it.effect.each([
+  { head: "acme/web", writable: "fork/web", mergeability: "conflicting", pushHead: false },
+  { head: "fork/web", writable: "acme/web", mergeability: "conflicting", pushHead: false },
+  { head: "fork/web", writable: "acme/web", mergeability: "mergeable", pushHead: false },
+] as const)(
+  "reports push access to $head as $pushHead on a $mergeability pull request",
+  ({ head, writable, mergeability, pushHead }) =>
+    Effect.gen(function* () {
+      const pullRequest = Result.getOrThrow(
+        decodePullRequestJson(
+          JSON.stringify({
+            id: 1,
+            title: "Push access",
+            state: "OPEN",
+            source: { branch: { name: "feature" }, repository: { full_name: head } },
+            destination: { branch: { name: "main" }, repository: { full_name: "acme/web" } },
+            created_on: "2026-09-16T00:00:00Z",
+            updated_on: "2026-09-16T00:00:00Z",
+            links: { html: { href: "https://bitbucket.org/acme/web/pull-requests/1" } },
+          }),
+        ),
+      );
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
+            getPullRequest: () => Effect.succeed(pullRequest),
+            getDiffStat: () => Effect.succeed({ additions: 0, deletions: 0, changedFiles: 0 }),
+            getMergeability: () => Effect.succeed(mergeability),
+            listChecks: () => Effect.succeed([]),
+            getRepositoryPermission: ({ repository }) => Effect.succeed(repository === writable),
+          }),
+        ),
+      );
+      const detail = yield* provider.getChangeRequest({
+        cwd: "/repo",
+        repository: "acme/web",
+        host: "bitbucket.org",
+        number: 1,
+      });
+
+      expect(detail.viewerPermissions.pushHead).toBe(pushHead);
+    }),
+);
+
 it.effect("serves only Bitbucket Cloud hosts unless an API base url is configured", () =>
   Effect.gen(function* () {
     const servedHosts = (env: Record<string, string>) =>

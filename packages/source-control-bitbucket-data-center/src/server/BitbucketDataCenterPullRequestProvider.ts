@@ -405,6 +405,7 @@ export const make = Effect.gen(function* () {
       verdicts: isAuthor ? ["comment"] : CAPABILITIES.review.verdicts,
       requestReviewers: input.canWrite || isAuthor,
       editChangeRequest: input.canWrite || isAuthor,
+      pushHead: input.canWriteHead,
       ...(input.canWriteHead ? { updateMethods: CAPABILITIES.updateMethods ?? [] } : {}),
     };
   };

@@ -123,6 +123,7 @@ describe("pull request primary control", () => {
     mergeability: "mergeable" as const,
     checksState: "passing" as const,
     autoMergeEnabled: false,
+    canResolveConflicts: false,
     hasMergeMethod: true,
     canMerge: true,
     canMarkReady: true,
@@ -137,6 +138,12 @@ describe("pull request primary control", () => {
     expect(resolvePullRequestPrimaryControl({ ...open, checksState: "failing" })).toBe(
       "enable-auto-merge",
     );
+  });
+
+  it("offers a conflicting draft's ready action when the viewer cannot resolve", () => {
+    const conflicting = { ...open, mergeability: "conflicting" as const };
+    expect(resolvePullRequestPrimaryControl({ ...conflicting, isDraft: true })).toBe("ready");
+    expect(resolvePullRequestPrimaryControl(conflicting)).toBeNull();
   });
 });
 
@@ -943,6 +950,23 @@ describe("the compact row's single action slot", () => {
         openDetail({ mergeability: "conflicting", isDraft: true, checks: [check("failure")] }),
       ),
     ).toBe("resolve");
+    expect(
+      resolveThreadPanelPullRequestAction(
+        openDetail({
+          mergeability: "conflicting",
+          viewerPermissions: { actions: ["ready", "merge"], pushHead: false },
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      resolveThreadPanelPullRequestAction(
+        openDetail({
+          mergeability: "conflicting",
+          isDraft: true,
+          viewerPermissions: { actions: ["ready", "merge"], pushHead: false },
+        }),
+      ),
+    ).toBe("ready");
     expect(
       resolveThreadPanelPullRequestAction(
         openDetail({ isDraft: true, checks: [check("failure")] }),
