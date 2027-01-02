@@ -853,20 +853,17 @@ export function extractInlineCodeSpans(text: string): string[] {
   return spans;
 }
 
-/** Fenced and indented code lines, and inline code that closes on its own line, in text order. */
+/** Fenced and indented code lines, and inline code, in text order. */
 export function markdownCodeRanges(text: string) {
   const ranges: Array<{ start: number; end: number }> = [];
   if (!/`|~~~| {4}|\t/.test(text)) return ranges;
-  visitMarkdownLines(normalizeLoneCarriageReturns(text), (line, start, code) => {
-    if (code) {
-      ranges.push({ start, end: start + line.length });
-      return;
-    }
-    visitLineCodeSpans(line, (open, close, ticks) => {
-      ranges.push({ start: start + open, end: start + close + ticks });
-    });
+  const markdown = normalizeLoneCarriageReturns(text);
+  visitMarkdownLines(markdown, (line, start, code) => {
+    if (code) ranges.push({ start, end: start + line.length });
   });
-  return ranges;
+  if (!markdown.includes("`")) return ranges;
+  visitLinkTails(markdown, undefined, (start, end) => ranges.push({ start, end }));
+  return ranges.sort((left, right) => left.start - right.start);
 }
 
 /**

@@ -47,6 +47,7 @@ describe("collectComposerInlineTokens", () => {
   it.each([
     "```sh\necho $deploy now\n```",
     "Why does `echo $deploy now` fail?",
+    "Why does `echo $deploy &&\necho done` fail?",
     ">     echo $deploy now",
   ])("takes no variable in code for a skill, only one in prose: %s", (code) => {
     expect(collectComposerInlineTokens(code)).toEqual([]);
@@ -55,6 +56,11 @@ describe("collectComposerInlineTokens", () => {
         (token) => token.value,
       ),
     ).toEqual(["review", "ship"]);
+  });
+
+  it("finds a skill between inline code that runs over a line break and more code", () => {
+    const text = "Why does `a &&\nb` fail? Use $review on `it`.";
+    expect(collectComposerInlineTokens(text).map((token) => token.value)).toEqual(["review"]);
   });
 
   it("leaves digits-only dollar amounts and compact monetary expressions as text", () => {
