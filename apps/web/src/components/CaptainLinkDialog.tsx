@@ -62,8 +62,9 @@ function CaptainLinkDialog({ request }: { readonly request: Request }) {
         environmentId={source}
         open
         // The server says whether what was linked is enough when the move goes again.
+        onLinked={() => request.answer(true)}
         onOpenChange={(open) => {
-          if (!open) request.answer(true);
+          if (!open) request.answer(false);
         }}
         prefill={{ choice: target, access: "full-access" }}
       />

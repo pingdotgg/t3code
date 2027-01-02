@@ -282,7 +282,7 @@ live(
 
     assert.deepEqual(yield* move(here, "take"), { settled: true });
     const [claim] = (yield* here.read(captainId)).linkedThreads!;
-    assert.include(claim, { state: "held", threadId: loginId, title: "login" });
+    assert.include(claim, { threadId: loginId, title: "login" });
     const taken = yield* there.read(loginId);
     assert.deepEqual(taken.delegatedFrom, {
       environmentId: laptop.environmentId,
@@ -431,128 +431,107 @@ live(
 );
 
 live(
-  "a stop meant for a thread the user took back stops nothing",
+  "moving a thread back to the captain works when the user freed it unseen",
   Effect.gen(function* () {
     const { here, there } = yield* setup();
-    yield* here.setRun(captainId, "running");
-    const runId = yield* there.setRun(loginId, "running");
     yield* move(here, "take");
-    const [claim] = (yield* here.read(captainId)).linkedThreads!;
     yield* there.threads.dispatch({
       type: "thread.captain.assign",
       commandId: CommandId.make("command:take-back-there"),
       threadId: loginId,
       captainThreadId: null,
     });
-    for (const command of [
-      { type: "thread.stop" as const },
-      { type: "run.interrupt" as const, runId },
-    ]) {
-      const refused = yield* there.threads
-        .dispatch({
-          ...command,
-          commandId: CommandId.make(`command:late:${command.type}`),
-          threadId: loginId,
-          expectedClaimId: claim!.claimId,
-        })
-        .pipe(Effect.flip);
-      assert.include(String(refused.cause), "runs this thread now");
-    }
+    assert.deepEqual(yield* move(here, "take"), { settled: true });
+    const claims = (yield* here.read(captainId)).linkedThreads!;
+    assert.lengthOf(claims, 1);
+    assert.strictEqual((yield* there.read(loginId)).delegatedFrom?.claimId, claims[0]!.claimId);
   }),
 );
 
 live(
-  "a take whose reply was lost is undone, also when the captain's machine restarts first",
-  Effect.gen(function* () {
-    const { here, there } = yield* setup();
-    const failed = yield* move(here, "take").pipe(yield* losingReplies, Effect.flip);
-    assert.strictEqual(failed.reason, "unreachable");
-    assert.isDefined((yield* there.read(loginId)).delegatedFrom);
-    const restarted = yield* makeMachine(laptop, here.kept);
-    yield* restarted.claims.start();
-    yield* until(
-      there,
-      loginId,
-      there.read(loginId),
-      (thread) => thread.delegatedFrom === undefined,
-    );
-    yield* until(
-      restarted,
-      captainId,
-      restarted.read(captainId),
-      (captain) => captain.linkedThreads?.length === 0,
-    );
-    // And the thread can move again.
-    assert.deepEqual(yield* move(restarted, "take"), { settled: true });
-  }),
-);
-
-live(
-  "a take that arrives after its own release is refused",
-  Effect.gen(function* () {
-    const { there } = yield* setup();
-    const claimId = "claim-late";
-    yield* there.threads.dispatch({
-      type: "thread.captain-claim.release",
-      commandId: CommandId.make(`command:captain-claim:release:${claimId}`),
-      threadId: loginId,
-      claimId,
-    });
-    const refused = yield* there.threads
-      .dispatch({
-        type: "thread.captain-claim.take",
-        commandId: CommandId.make(`command:captain-claim:take:${claimId}`),
-        threadId: loginId,
-        claimId,
-        captain: { environmentId: laptop.environmentId, threadId: captainId, title: "captain" },
-      })
-      .pipe(Effect.flip);
-    assert.include(String(refused.cause), "already undone");
-    assert.isUndefined((yield* there.read(loginId)).delegatedFrom);
-  }),
-);
-
-live(
-  "with the link gone, giving back is not settled, and ending the role releases once it is back",
+  "a release meant for another captain, or from a link that may not, frees nothing",
   Effect.gen(function* () {
     const { here, there, served } = yield* setup();
     yield* move(here, "take");
-    yield* here.links.unlink(box.environmentId);
+    const stale = yield* there.threads
+      .dispatch({
+        type: "thread.captain.assign",
+        commandId: CommandId.make("command:stale-local-removal"),
+        threadId: loginId,
+        captainThreadId: null,
+        expectedCaptainThreadId: ThreadId.make("thread:local-captain"),
+      })
+      .pipe(Effect.flip);
+    assert.include(String(stale.cause), "Another captain");
+    // The claim id is no secret: whoever can read the thread can read it.
+    yield* linkTo(here.links, served, "auto");
     assert.deepEqual(yield* move(here, "give_back"), { settled: false });
-    assert.strictEqual((yield* here.read(captainId)).linkedThreads?.[0]?.state, "returning");
     assert.isDefined((yield* there.read(loginId)).delegatedFrom);
+  }),
+);
 
-    // The user frees it there, links again and moves it once more, with the old release pending.
-    yield* there.threads.dispatch({
+live(
+  "ending the role drops the results of its threads here and there from one wake",
+  Effect.gen(function* () {
+    const { here, there } = yield* setup();
+    yield* here.remote.start();
+    const docsId = ThreadId.make("thread:docs");
+    yield* here.addThread(docsId);
+    const captainRun = yield* here.setRun(captainId, "completed");
+    yield* here.setRun(docsId, "running");
+    yield* there.setRun(loginId, "running");
+    yield* here.threads.dispatch({
       type: "thread.captain.assign",
-      commandId: CommandId.make("command:take-back-there"),
-      threadId: loginId,
-      captainThreadId: null,
+      commandId: CommandId.make("command:take-docs"),
+      threadId: docsId,
+      captainThreadId: captainId,
     });
-    yield* linkTo(here.links, served, "full-access");
     yield* move(here, "take");
-    assert.deepEqual(yield* move(here, "give_back"), { settled: true });
-    assert.isUndefined((yield* there.read(loginId)).delegatedFrom);
-    yield* move(here, "take");
-    yield* here.claims.start();
+    yield* here.setRun(docsId, "completed");
+    yield* there.setRun(loginId, "completed");
+    yield* until(here, captainId, tasks(here), (all) =>
+      all.every((task) => task.completionDelivery?.state === "claimed"),
+    );
     yield* here.threads.dispatch({
       type: "thread.captain.set",
       commandId: CommandId.make("command:end-role"),
       threadId: captainId,
       captain: false,
     });
-    yield* until(
-      there,
-      loginId,
-      there.read(loginId),
-      (thread) => thread.delegatedFrom === undefined,
+    assert.deepEqual(
+      (yield* tasks(here)).map((task) => task.completionDelivery?.state),
+      ["disposed", "disposed"],
     );
-    yield* until(
-      here,
-      captainId,
-      here.read(captainId),
-      (captain) => captain.linkedThreads?.length === 0,
-    );
+    const { runs } = yield* here.threads.getThreadRecords(captainId, ["runs"]);
+    const owner = runs.find((run) => run.id === captainRun);
+    assert.isNull(owner?.delegatedCompletion?.delivery ?? null);
+  }),
+);
+
+live(
+  "a lost reply is an error and leaves the thread with the user",
+  Effect.gen(function* () {
+    const { here, there } = yield* setup();
+    const failed = yield* move(here, "take").pipe(yield* losingReplies, Effect.flip);
+    assert.strictEqual(failed.reason, "unreachable");
+    assert.isUndefined((yield* there.read(loginId)).delegatedFrom);
+    assert.isUndefined((yield* here.read(captainId)).linkedThreads);
+  }),
+);
+
+live(
+  "ending the role gives its linked threads back",
+  Effect.gen(function* () {
+    const { here, there } = yield* setup();
+    yield* here.claims.start();
+    yield* move(here, "take");
+    yield* here.threads.dispatch({
+      type: "thread.captain.set",
+      commandId: CommandId.make("command:end-role"),
+      threadId: captainId,
+      captain: false,
+    });
+    yield* until(there, loginId, there.read(loginId), (thread) => !thread.delegatedFrom);
   }),
 );
 

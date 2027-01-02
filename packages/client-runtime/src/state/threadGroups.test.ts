@@ -132,7 +132,6 @@ it("undoes every thread of a group that moved to a captain, and alerts once", as
           return AsyncResult.success(undefined);
         },
         moveLinked: () => Promise.reject(new Error("all on one machine")),
-        claimOf: () => undefined,
         offerLink: () => Promise.reject(new Error("all on one machine")),
       },
       alert: (_title, message) => alerts.push(message),

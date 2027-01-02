@@ -8,7 +8,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
@@ -421,9 +421,7 @@ export function hasAnyThreadSubagents(input: {
 }): boolean {
   const projection = input.projection;
   let rolledBackRunIds: Set<RunId> | null = null;
-  const subagents =
-    projection == null ? [] : withLinkedThreads(projection.subagents, projection.thread);
-  if (projection != null && subagents.length > 0) {
+  if (projection != null && (projection.subagents.length > 0 || projection.thread?.linkedThreads)) {
     for (const run of projection.runs) {
       if (run.status === "rolled_back") {
         rolledBackRunIds ??= new Set();
@@ -431,8 +429,10 @@ export function hasAnyThreadSubagents(input: {
       }
     }
     let shellIds: Set<ThreadId> | null = null;
-    for (const subagent of subagents) {
-      if (subagent.runId !== null && rolledBackRunIds?.has(subagent.runId) === true) continue;
+    const shown = projection.subagents.filter(
+      (subagent) => subagent.runId === null || rolledBackRunIds?.has(subagent.runId) !== true,
+    );
+    for (const subagent of withLinkedThreads(shown, projection.thread)) {
       // Matches deriveThreadSubagentsOverview.
       if (input.excludedChildIds != null) {
         shellIds ??= new Set(input.shells.map((shell) => shell.id));
@@ -501,7 +501,7 @@ function withLinkedThreads(
   subagents: ReadonlyArray<Subagent>,
   thread: LinkedThreadsOwner | undefined,
 ): ReadonlyArray<Subagent> {
-  const held = (thread?.linkedThreads ?? []).filter((claim) => claim.state === "held");
+  const held = thread?.linkedThreads ?? [];
   const claimIds = new Set(held.map((claim) => claim.claimId));
   const tasked = new Set<string>();
   const own = subagents.filter(({ remoteChild }) => {
@@ -526,21 +526,20 @@ function withLinkedThreads(
               origin: "app_owned",
               createdBy: "user",
               driver: ProviderDriverKind.make("remote"),
-              providerInstanceId:
-                claim.modelSelection?.instanceId ?? ProviderInstanceId.make("remote"),
+              providerInstanceId: claim.modelSelection.instanceId,
               providerThreadId: null,
               childThreadId: null,
               remoteChild: {
                 environmentId: claim.environmentId,
                 threadId: claim.threadId,
                 label: claim.label,
-                ...(claim.title === undefined ? {} : { title: claim.title }),
+                title: claim.title,
                 claimId: claim.claimId,
               },
               nativeTaskRef: null,
-              prompt: claim.title ?? claim.label,
-              title: claim.title ?? null,
-              model: claim.modelSelection?.model ?? null,
+              prompt: claim.title,
+              title: claim.title,
+              model: claim.modelSelection.model,
               status: "completed",
               result: null,
               startedAt: null,

@@ -60,8 +60,7 @@ export interface CaptainMoveClient {
     thread: ScopedThreadRef,
     move:
       | { readonly to: ScopedThreadRef["threadId"] }
-      | { readonly from: ScopedThreadRef["threadId"] }
-      | { readonly release: string | undefined },
+      | { readonly from: ScopedThreadRef["threadId"] },
   ) => Promise<AtomCommandResult<unknown, unknown>>;
   /** Asks the captain's machine to move a thread on another one. */
   readonly moveLinked: (
@@ -69,8 +68,6 @@ export interface CaptainMoveClient {
     thread: ScopedThreadRef,
     move: "take" | "give_back",
   ) => Promise<AtomCommandResult<{ readonly settled: boolean }, unknown>>;
-  /** The takeover a thread is under now, as its own machine last said. */
-  readonly claimOf: (thread: ScopedThreadRef) => string | undefined;
   /** Asks the user to make the link. Resolves to whether to try the move again. */
   readonly offerLink: (need: CaptainLinkNeed) => Promise<boolean>;
 }
@@ -88,14 +85,12 @@ async function sendOne(
     );
   }
   if ("to" in move) return client.moveLinked(captain, thread, "take");
-  // Read before the call: a release that gets through takes it off the thread.
-  const release = client.claimOf(thread);
   const asked = await client.moveLinked(captain, thread, "give_back");
   if (asked._tag === "Success" ? asked.value.settled : isAtomCommandInterrupted(asked)) {
     return asked;
   }
   // The captain's machine is off, or cannot reach the thread's. This client may reach it.
-  return client.assign(thread, { release });
+  return client.assign(thread, { from: captain.threadId });
 }
 
 /**

@@ -218,13 +218,13 @@ describe("deriveThreadSubagentsOverview", () => {
   });
 
   it("lists a captain's threads on other machines while it has them, with or without a task", () => {
-    const linked = (claimId: string, state: "held" | "returning" = "held") => ({
+    const linked = (claimId: string) => ({
       claimId,
       environmentId: EnvironmentId.make("box"),
       threadId: ThreadId.make(`thread-${claimId}`),
       label: "Box",
       title: claimId,
-      state,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     });
     const task = (claimId: string) =>
       subagent({
@@ -241,7 +241,7 @@ describe("deriveThreadSubagentsOverview", () => {
         thread: {
           id: parentId,
           createdAt: at("2026-06-20T00:00:00.000Z"),
-          linkedThreads: [linked("busy"), linked("idle"), linked("returned", "returning")],
+          linkedThreads: [linked("busy"), linked("idle")],
         },
       },
       shells: [],
@@ -251,22 +251,24 @@ describe("deriveThreadSubagentsOverview", () => {
       ["idle", false],
     ]);
     // One idle thread is enough to offer the list, and one given back is not.
-    const offersList = (claim: ReturnType<typeof linked>) =>
+    const offersList = (claim: ReturnType<typeof linked> | null, rolledBack = "returned") =>
       hasAnyThreadSubagents({
         currentThreadId: parentId,
         projection: {
-          runs: [],
-          subagents: [task("returned")],
+          runs: [run("run-1", rolledBack === "returned" ? "completed" : "rolled_back")],
+          subagents: [task(rolledBack)],
           thread: {
             id: parentId,
             createdAt: at("2026-06-20T00:00:00.000Z"),
-            linkedThreads: [claim],
+            linkedThreads: claim === null ? [] : [claim],
           },
         },
         shells: [],
       });
     expect(offersList(linked("idle"))).toBe(true);
-    expect(offersList(linked("returned", "returning"))).toBe(false);
+    expect(offersList(null)).toBe(false);
+    // Nor does a rewind past its only task take the thread from the captain.
+    expect(offersList(linked("idle"), "idle")).toBe(true);
   });
 
   it("keeps an active grandchild under its settled parent", () => {

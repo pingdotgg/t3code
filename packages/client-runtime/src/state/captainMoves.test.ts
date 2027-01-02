@@ -27,7 +27,6 @@ const client = (overrides: Partial<CaptainMoveClient>) => {
       calls.push(`${move} ${threadId}`);
       return AsyncResult.success({ settled: true });
     },
-    claimOf: () => "claim",
     offerLink: async () => {
       calls.push("offer");
       return false;
@@ -82,7 +81,7 @@ describe("moving threads to a captain on another machine", () => {
       expect(tags(await sendCaptainMoves([thread!], { from: captain }, moves))).toEqual([
         "Success",
       ]);
-      expect(calls).toEqual(['assign a {"release":"claim"}']);
+      expect(calls).toEqual(['assign a {"from":"captain"}']);
     }
     const settled = client({});
     await sendCaptainMoves([thread!], { from: captain }, settled.moves);

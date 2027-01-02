@@ -335,16 +335,15 @@ import {
 } from "./ThreadForkService.ts";
 import {
   canBeCaptain,
-  captainClaimCommandId,
   captainRoleNotice,
   captainSaidNotice,
   captainThreadNotice,
   holdsClaim,
+  isCaptainHere,
   isRunBy,
   originalTaskId,
   readRunsForCaptain,
   readUntoldMoves,
-  returningLinkedThreads,
 } from "./captain.ts";
 import { hasReleasableDelegationClaim } from "./remoteDelegatedTask.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
@@ -1086,9 +1085,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.handoff.update":
     case "thread.link-origin.adopt":
     case "thread.delegated-from.release":
-    case "thread.captain-claim.take":
-    case "thread.captain-claim.release":
-    case "thread.linked-thread.update":
+    case "thread.captain-claim.set":
+    case "thread.linked-thread.set":
     case "provider.switch":
       return command.threadId;
     case "delegated_task.request":
@@ -7270,7 +7268,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             captain: command.captain ? { promotedAt: DateTime.formatIso(now) } : null,
             captainEndedAt: command.captain ? null : DateTime.formatIso(now),
-            ...(command.captain ? {} : returningLinkedThreads(thread)),
             updatedAt: now,
           };
         case "thread.group.set":
@@ -13902,48 +13899,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return new Set(released.flatMap(({ thread, nestedIds }) => [thread.id, ...nestedIds]));
   });
 
-  /** Ends what a captain still waits for or has yet to hear from these threads. Their work goes on. */
+  /**
+   * Ends what a captain still waits for or has yet to hear from these threads, and from those on
+   * other machines it ran under `claimIds`. Their work goes on. All of them go in one call: one wake
+   * can carry the results of several, and each call rewrites it from what is stored.
+   */
   const dropCaptainTasks = Effect.fnUntraced(function* (
     command: OrchestrationV2ServerCommand,
     captainThreadId: ThreadId,
-    childThreadIds: ReadonlyArray<ThreadId>,
+    given: {
+      readonly childThreadIds?: ReadonlyArray<ThreadId>;
+      readonly claimIds?: ReadonlyArray<string>;
+    },
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
-    if (childThreadIds.length === 0) return new Map<RunId, "delegatedCompletion">();
-    const { subagents } = yield* projectionStore
-      .getThreadRecords(captainThreadId, ["subagents"], { subagentChildThreadIds: childThreadIds })
-      .pipe(mapDispatchError(command));
-    return yield* dropOwedTasks(command, captainThreadId, subagents, events);
-  });
-
-  /** The same for threads in linked environments, by the takeovers they were the captain's under. */
-  const dropClaimTasks = Effect.fnUntraced(function* (
-    command: OrchestrationV2ServerCommand,
-    captainThreadId: ThreadId,
-    claimIds: ReadonlyArray<string>,
-    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-  ) {
-    if (claimIds.length === 0) return new Map<RunId, "delegatedCompletion">();
-    const { subagents } = yield* projectionStore
-      .getThreadRecords(captainThreadId, ["subagents"], { omitSettledSubagents: true })
-      .pipe(mapDispatchError(command));
-    return yield* dropOwedTasks(
-      command,
-      captainThreadId,
-      subagents.filter(
-        ({ remoteChild }) =>
-          remoteChild?.claimId !== undefined && claimIds.includes(remoteChild.claimId),
-      ),
-      events,
-    );
-  });
-
-  const dropOwedTasks = Effect.fnUntraced(function* (
-    command: OrchestrationV2ServerCommand,
-    captainThreadId: ThreadId,
-    subagents: ReadonlyArray<OrchestrationV2Subagent>,
-    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-  ) {
+    const { childThreadIds = [], claimIds = [] } = given;
+    const local =
+      childThreadIds.length === 0
+        ? []
+        : (yield* projectionStore
+            .getThreadRecords(captainThreadId, ["subagents"], {
+              subagentChildThreadIds: childThreadIds,
+            })
+            .pipe(mapDispatchError(command))).subagents;
+    const linked =
+      claimIds.length === 0
+        ? []
+        : (yield* projectionStore
+            .getThreadRecords(captainThreadId, ["subagents"], { omitSettledSubagents: true })
+            .pipe(mapDispatchError(command))).subagents.filter(
+            ({ remoteChild }) =>
+              remoteChild?.claimId !== undefined && claimIds.includes(remoteChild.claimId),
+          );
+    const subagents = [...local, ...linked];
     const updates = new Map<RunId, "delegatedCompletion">();
     const owed = subagents.filter(
       (task) =>
@@ -14010,15 +13998,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
     const captain = yield* findThread(command.threadId);
-    const linked = yield* dropClaimTasks(
+    const givenBack = yield* giveBackTakenOverThreads(command, familyIds, events);
+    return yield* dropCaptainTasks(
       command,
       command.threadId,
-      (captain?.linkedThreads ?? []).map(({ claimId }) => claimId),
+      {
+        childThreadIds: [...givenBack],
+        claimIds: (captain?.linkedThreads ?? []).map(({ claimId }) => claimId),
+      },
       events,
     );
-    const givenBack = yield* giveBackTakenOverThreads(command, familyIds, events);
-    const local = yield* dropCaptainTasks(command, command.threadId, [...givenBack], events);
-    return new Map([...linked, ...local]);
   });
 
   /**
@@ -14028,7 +14017,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const emitCaptainThreadNotice = Effect.fnUntraced(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
-      { readonly type: "thread.captain.assign" | "thread.linked-thread.update" }
+      { readonly type: "thread.captain.assign" | "thread.linked-thread.set" }
     >,
     captainThreadId: ThreadId,
     thread: Parameters<typeof captainThreadNotice>[2],
@@ -14073,7 +14062,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const awaiting = yield* captainThreadsAwaitingPullRequests(captain).pipe(
       mapDispatchError(command),
     );
-    return yield* dropCaptainTasks(command, captain.id, awaiting, events);
+    return yield* dropCaptainTasks(command, captain.id, { childThreadIds: awaiting }, events);
   });
 
   /** The captain that runs a thread, directly or through one of its threads. */
@@ -14107,38 +14096,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : undefined;
 
   const dispatchCaptainClaim = Effect.fn("orchestrationV2.dispatch.captainClaim")(function* (
-    command: Extract<
-      OrchestrationV2InternalCommand,
-      { readonly type: "thread.captain-claim.take" | "thread.captain-claim.release" }
-    >,
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "thread.captain-claim.set" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
+    const { captain, claimId } = command;
     const thread = yield* projectionStore
       .getThread(command.threadId)
       .pipe(mapDispatchError(command));
     const now = yield* DateTime.now;
-    if (command.type === "thread.captain-claim.release") {
-      if (thread.deletedAt !== null || thread.delegatedFrom?.claimId !== command.claimId) return;
-      yield* emitThreadLineage({
-        command,
-        events,
-        thread: withoutCaptain(thread, now),
-        nestedIds: [],
-        now,
-      });
-      return;
-    }
-    const released = yield* commandReceipts
-      .getByCommandId(captainClaimCommandId("release", command.claimId))
-      .pipe(mapDispatchError(command));
-    const { environmentId } = command.captain;
     const refused =
       thread.deletedAt !== null
         ? "The thread is deleted."
-        : Option.isSome(released) || environmentId === undefined
-          ? "This takeover was already undone."
-          : refuseTakeover(thread);
-    if (refused !== undefined || environmentId === undefined) {
+        : captain !== null
+          ? refuseTakeover(thread)
+          : thread.delegatedFrom?.claimId !== claimId
+            ? "Another captain runs this thread now."
+            : undefined;
+    if (refused !== undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -14148,150 +14122,128 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* emitThreadLineage({
       command,
       events,
-      thread: {
-        ...thread,
-        delegatedFrom: {
-          environmentId,
-          threadId: command.captain.threadId,
-          title: command.captain.title ?? "",
-          claimId: command.claimId,
-        },
-        takenOver: { at: DateTime.formatIso(now), lineage: thread.lineage },
-      },
+      thread:
+        captain === null
+          ? withoutCaptain(thread, now)
+          : {
+              ...thread,
+              delegatedFrom: { ...captain, claimId },
+              takenOver: { at: DateTime.formatIso(now), lineage: thread.lineage },
+            },
       nestedIds: [],
       now,
     });
   });
 
-  const dispatchLinkedThreadUpdate = Effect.fn("orchestrationV2.dispatch.linkedThreadUpdate")(
-    function* (
-      command: Extract<
-        OrchestrationV2InternalCommand,
-        { readonly type: "thread.linked-thread.update" }
-      >,
-      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-    ): Effect.fn.Return<RunFieldUpdates | undefined, OrchestratorV2Error> {
-      const { change, claimId } = command;
-      const refuse = (cause: string) =>
-        new OrchestratorDispatchError({
+  const dispatchLinkedThreadSet = Effect.fn("orchestrationV2.dispatch.linkedThreadSet")(function* (
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "thread.linked-thread.set" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ): Effect.fn.Return<RunFieldUpdates | undefined, OrchestratorV2Error> {
+    const { change } = command;
+    const captain = yield* projectionStore
+      .getThread(command.threadId)
+      .pipe(mapDispatchError(command));
+    const claims = captain.linkedThreads ?? [];
+    const now = yield* DateTime.now;
+    const added = change.type === "add" ? change.linked : undefined;
+    if (added !== undefined) {
+      yield* ensureCaptainsOn(command);
+      if (!isCaptainHere(captain) || captain.deletedAt !== null || captain.archivedAt !== null) {
+        return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause,
+          cause: "The other thread is not a captain.",
         });
-      const captain = yield* projectionStore
-        .getThread(command.threadId)
-        .pipe(mapDispatchError(command));
-      const claims = captain.linkedThreads ?? [];
-      const claim = claims.find((candidate) => candidate.claimId === claimId);
-      const now = yield* DateTime.now;
-      const write = (linkedThreads: NonNullable<OrchestrationV2AppThread["linkedThreads"]>) =>
-        emit(
-          events,
-          command,
-        )({
-          type: "thread.tags-updated",
-          threadId: captain.id,
-          providerInstanceId: captain.providerInstanceId,
-          occurredAt: now,
-          payload: { ...captain, linkedThreads },
-        });
-      const captainRefusal =
-        captain.deletedAt !== null || captain.captain == null
-          ? "The other thread is not a captain."
-          : captain.archivedAt !== null
-            ? "Unarchive the thread first."
-            : captain.handoff?.state === "departing" || captain.handoff?.state === "departed"
-              ? "The captain is moving, or has moved, to another machine."
-              : undefined;
-
-      if (change.type === "take") {
-        yield* ensureCaptainsOn(command);
-        if (captainRefusal !== undefined) return yield* refuse(captainRefusal);
-        if (claim !== undefined) return yield* refuse("This takeover already started.");
-        yield* write([
-          ...claims,
-          {
-            claimId,
-            environmentId: change.environmentId,
-            threadId: change.linkedThreadId,
-            label: change.label,
-            state: "taking",
-          },
-        ]);
-        return undefined;
       }
-      if (claim === undefined) return yield* refuse("This takeover is not in progress.");
-      const named = {
-        id: claim.threadId,
-        environmentId: claim.environmentId,
-        title: claim.title ?? claim.label,
-      };
-      if (change.type !== "hold") {
-        yield* write(
-          change.type === "remove"
-            ? claims.filter((candidate) => candidate !== claim)
-            : claims.map((candidate) =>
-                candidate === claim ? { ...claim, state: "returning" } : candidate,
-              ),
-        );
-        if (claim.state !== "held") return undefined;
-        yield* emitCaptainThreadNotice(command, captain.id, named, false, now, events);
-        return yield* dropClaimTasks(command, captain.id, [claimId], events);
-      }
-
-      if (claim.state !== "taking") return yield* refuse("This takeover was already undone.");
-      if (captainRefusal !== undefined) return yield* refuse(captainRefusal);
-      const { modelSelection, runs, title } = change;
-      yield* write(
-        claims.map((candidate) =>
-          candidate === claim ? { ...claim, state: "held", title, modelSelection } : candidate,
-        ),
+    }
+    // Taken again, a thread the user freed unseen replaces what is left of the last time.
+    const gone = claims.filter((claim) =>
+      change.type === "add"
+        ? claim.environmentId === change.linked.environmentId &&
+          claim.threadId === change.linked.threadId
+        : claim.claimId === change.claimId,
+    );
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.tags-updated",
+      threadId: captain.id,
+      providerInstanceId: captain.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...captain,
+        linkedThreads: [
+          ...claims.filter((claim) => !gone.includes(claim)),
+          ...(added === undefined ? [] : [added]),
+        ],
+      },
+    });
+    const notify = ({ environmentId, threadId, title }: (typeof claims)[number]) =>
+      emitCaptainThreadNotice(
+        command,
+        captain.id,
+        { id: threadId, environmentId, title },
+        added !== undefined,
+        now,
+        events,
       );
-      yield* emitCaptainThreadNotice(command, captain.id, { ...named, title }, true, now, events);
-      if (runs.length === 0) return undefined;
-      const owner = followUpOwnerRun(
-        (yield* projectionStore
-          .getThreadRecords(captain.id, ["runs"], {
-            runStatuses: ["preparing", "starting", "running", "waiting"],
-            includeLatestExecutedRun: true,
-          })
-          .pipe(mapDispatchError(command))).runs,
-      );
-      yield* reopenStoppedCohort(command, events, owner, now);
-      const ordinal = yield* nextTurnItemOrdinal({ thread: captain });
-      for (const [index, run] of runs.entries()) {
-        yield* emitRemoteTask({
-          command,
-          events,
-          key: CommandId.make(`${command.commandId}:${run.runId}`),
-          parentThreadId: captain.id,
-          owner,
-          parentNodeId: null,
-          ordinal: ordinal + index,
-          prompt: title,
+    const dropped = yield* dropCaptainTasks(
+      command,
+      captain.id,
+      { claimIds: gone.map(({ claimId }) => claimId) },
+      events,
+    );
+    if (change.type === "remove") {
+      // One whose role ended has no agent to tell.
+      if (isCaptainHere(captain)) yield* Effect.forEach(gone, notify, { discard: true });
+      return dropped;
+    }
+    const { runs, linked } = change;
+    const { claimId, modelSelection, title } = linked;
+    yield* notify(linked);
+    if (runs.length === 0) return dropped;
+    const owner = followUpOwnerRun(
+      (yield* projectionStore
+        .getThreadRecords(captain.id, ["runs"], {
+          runStatuses: ["preparing", "starting", "running", "waiting"],
+          includeLatestExecutedRun: true,
+        })
+        .pipe(mapDispatchError(command))).runs,
+    );
+    yield* reopenStoppedCohort(command, events, owner, now);
+    const ordinal = yield* nextTurnItemOrdinal({ thread: captain });
+    for (const [index, run] of runs.entries()) {
+      yield* emitRemoteTask({
+        command,
+        events,
+        key: CommandId.make(`${command.commandId}:${run.runId}`),
+        parentThreadId: captain.id,
+        owner,
+        parentNodeId: null,
+        ordinal: ordinal + index,
+        prompt: title,
+        title,
+        // The driver runs there; this side only labels the task with it.
+        driver: ProviderDriverKind.make("remote"),
+        modelSelection,
+        remoteChild: {
+          environmentId: linked.environmentId,
+          threadId: linked.threadId,
+          label: linked.label,
           title,
-          // The driver runs there; this side only labels the task with it.
-          driver: ProviderDriverKind.make("remote"),
-          modelSelection,
-          remoteChild: {
-            environmentId: claim.environmentId,
-            threadId: claim.threadId,
-            label: claim.label,
-            title,
-            runId: run.runId,
-            claimId,
-          },
-          createdBy: "user",
-          completionWake: "always",
-          status: run.queued ? "pending" : "running",
-          now,
-        });
-      }
-      return owner === null
-        ? undefined
-        : new Map<RunId, "delegatedCompletion">([[owner.id, "delegatedCompletion"]]);
-    },
-  );
+          runId: run.runId,
+          claimId,
+        },
+        createdBy: "user",
+        completionWake: "always",
+        status: run.queued ? "pending" : "running",
+        now,
+      });
+    }
+    if (owner !== null) dropped.set(owner.id, "delegatedCompletion");
+    return dropped;
+  });
 
   /** `nestedIds` are the threads that work for this one, read under their locks. */
   const dispatchThreadCaptainAssign = Effect.fn("orchestrationV2.dispatch.threadCaptainAssign")(
@@ -14314,8 +14266,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       if (command.captainThreadId === null && thread.delegatedFrom?.claimId !== undefined) {
         if (
-          command.expectedClaimId !== undefined &&
-          command.expectedClaimId !== thread.delegatedFrom.claimId
+          command.expectedCaptainThreadId !== undefined &&
+          command.expectedCaptainThreadId !== thread.delegatedFrom.threadId
         ) {
           return yield* refuse("Another captain runs this thread now.");
         }
@@ -14353,7 +14305,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           now,
         });
         yield* emitCaptainThreadNotice(command, captain.id, thread, false, now, events);
-        return yield* dropCaptainTasks(command, captain.id, [thread.id], events);
+        return yield* dropCaptainTasks(
+          command,
+          captain.id,
+          { childThreadIds: [thread.id] },
+          events,
+        );
       }
 
       yield* ensureCaptainsOn(command);
@@ -14641,7 +14598,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       const { handoff: _previous, ...rest } = thread;
-      const linked = command.handoff?.state === "departed" ? returningLinkedThreads(thread) : {};
       yield* emit(
         events,
         command,
@@ -14652,7 +14608,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: {
           ...rest,
-          ...linked,
           ...(command.handoff === null ? {} : { handoff: command.handoff }),
           updatedAt: now,
         },
@@ -17187,15 +17142,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const checkExpectedParent = (
     command: Extract<
       OrchestrationV2Command,
-      { readonly type: "thread.stop" | "queued-run.cancel" | "run.interrupt" }
+      { readonly type: "thread.stop" | "queued-run.cancel" }
     >,
     thread: OrchestrationV2AppThread,
   ) =>
-    (command.type === "run.interrupt" ||
-      command.expectedParentThreadId === undefined ||
-      isRunBy(thread.lineage, command.expectedParentThreadId)) &&
-    (command.expectedClaimId === undefined ||
-      command.expectedClaimId === thread.delegatedFrom?.claimId)
+    command.expectedParentThreadId === undefined ||
+    isRunBy(thread.lineage, command.expectedParentThreadId)
       ? Effect.void
       : Effect.fail(
           new OrchestratorDispatchError({
@@ -22516,12 +22468,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchSubagentStop(command, events, effects);
         break;
       case "run.interrupt":
-        if (command.expectedClaimId !== undefined) {
-          yield* checkExpectedParent(
-            command,
-            yield* projectionStore.getThread(command.threadId).pipe(mapDispatchError(command)),
-          );
-        }
         if (pendingRestartStop !== undefined) {
           yield* markStoppedRun({
             ...pendingRestartStop,
@@ -22702,12 +22648,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.delegated-from.release":
         yield* dispatchThreadDelegatedFromRelease(command, events);
         break;
-      case "thread.captain-claim.take":
-      case "thread.captain-claim.release":
+      case "thread.captain-claim.set":
         yield* dispatchCaptainClaim(command, events);
         break;
-      case "thread.linked-thread.update":
-        runFieldUpdates = yield* dispatchLinkedThreadUpdate(command, events);
+      case "thread.linked-thread.set":
+        runFieldUpdates = yield* dispatchLinkedThreadSet(command, events);
         break;
       case "delegated_task.remote.complete":
         updateDelegatedCompletionOnlyRunId = yield* dispatchRemoteDelegatedTaskComplete(
@@ -22936,8 +22881,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A pending restart may already have a stop marker from another command.
           pendingRestartStop !== undefined ||
           isUnobservedAcknowledgement(command) ||
-          // On record even with nothing to release, so a take that arrives late is refused.
-          command.type === "thread.captain-claim.release" ||
           command.type === "thread.background-work.settle" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
@@ -23276,7 +23219,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "thread.captain.assign" ||
       command.type === "thread.captain.set" ||
-      command.type === "thread.linked-thread.update"
+      command.type === "thread.linked-thread.set"
     ) {
       const claimedBy = new Set(
         committed.storedEvents.flatMap(({ event }) =>

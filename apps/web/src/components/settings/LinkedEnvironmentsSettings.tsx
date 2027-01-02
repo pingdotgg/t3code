@@ -321,12 +321,15 @@ export function LinkEnvironmentDialog({
   environmentId,
   open,
   onOpenChange,
+  onLinked,
   trigger = null,
   prefill,
 }: {
   readonly environmentId: EnvironmentId;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  /** Runs once a link is made, before the dialog closes. */
+  readonly onLinked?: () => void;
   readonly trigger?: ReactNode;
   readonly prefill?: LinkEnvironmentPrefill;
 }) {
@@ -586,6 +589,7 @@ export function LinkEnvironmentDialog({
           back.detail ?? linkBatchFailureLabel(back.failure, await getMessages()),
         );
       }
+      onLinked?.();
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
       linkFailureToast(

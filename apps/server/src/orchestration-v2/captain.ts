@@ -1,5 +1,4 @@
 import {
-  CommandId,
   type EnvironmentId,
   EventId,
   type NodeId,
@@ -382,25 +381,18 @@ export const isRunBy = (
 ): boolean =>
   lineage.relationshipToParent === "subagent" && lineage.parentThreadId === parentThreadId;
 
-/** One takeover's take and release, each recorded once however often it is sent. */
-export const captainClaimCommandId = (action: "take" | "release", claimId: string) =>
-  CommandId.make(`command:captain-claim:${action}:${claimId}`);
-
 /** Whether this captain runs the thread it took over from a linked environment under this claim. */
 export const holdsClaim = (
-  captain: Pick<OrchestrationV2AppThread, "linkedThreads">,
+  captain: Pick<OrchestrationV2AppThread, "captain" | "handoff" | "linkedThreads">,
   claimId: string,
 ): boolean =>
-  captain.linkedThreads?.some((claim) => claim.claimId === claimId && claim.state === "held") ===
-  true;
+  isCaptainHere(captain) &&
+  captain.linkedThreads?.some((claim) => claim.claimId === claimId) === true;
 
-/** Gives back every linked thread. `CaptainClaims` tells their environments. */
-export const returningLinkedThreads = (
-  thread: Pick<OrchestrationV2AppThread, "linkedThreads">,
-): Pick<OrchestrationV2AppThread, "linkedThreads"> =>
-  thread.linkedThreads === undefined
-    ? {}
-    : { linkedThreads: thread.linkedThreads.map((claim) => ({ ...claim, state: "returning" })) };
+/** False once the role ended, or the captain went on in another environment. */
+export const isCaptainHere = (
+  thread: Pick<OrchestrationV2AppThread, "captain" | "handoff">,
+): boolean => thread.captain != null && thread.handoff?.state !== "departed";
 
 /**
  * What a thread does right now, which reports to a captain that takes it over like work the

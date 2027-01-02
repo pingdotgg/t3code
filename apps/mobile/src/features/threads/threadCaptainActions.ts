@@ -185,9 +185,6 @@ const moveThreads = (threads: ReadonlyArray<ScopedThreadRef>, move: CaptainMove,
             },
             { reportFailure: false },
           ),
-        claimOf: (thread) =>
-          appAtomRegistry.get(environmentThreadShells.threadShellAtom(thread))?.delegatedFrom
-            ?.claimId,
         offerLink: (need) => offerLink(need, m),
       },
       alert: (title, message) => Dialog.alert(title, message),

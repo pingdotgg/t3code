@@ -595,9 +595,7 @@ const make = Effect.gen(function* () {
         );
       const claim = parent?.thread.linkedThreads?.find(
         (candidate) =>
-          candidate.environmentId === environmentId &&
-          candidate.threadId === sent.threadId &&
-          candidate.state === "held",
+          candidate.environmentId === environmentId && candidate.threadId === sent.threadId,
       );
       if (
         claim !== undefined &&
@@ -645,10 +643,10 @@ const make = Effect.gen(function* () {
         claim === undefined
           ? there[0]
           : {
-              title: claim.title ?? null,
+              title: claim.title,
               driver: ProviderDriverKind.make("remote"),
-              providerInstanceId: claim.modelSelection?.instanceId,
-              model: claim.modelSelection?.model ?? null,
+              providerInstanceId: claim.modelSelection.instanceId,
+              model: claim.modelSelection.model,
               remoteChild: { label: claim.label },
             };
       // Bound as a follow-up here is: a background caller's foreground run may have ended.
@@ -656,7 +654,6 @@ const make = Effect.gen(function* () {
       if (
         known?.remoteChild === undefined ||
         known.model === null ||
-        known.providerInstanceId === undefined ||
         parentRun === null ||
         parentRun.rootNodeId === null
       )

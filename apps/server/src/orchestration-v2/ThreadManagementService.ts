@@ -292,8 +292,6 @@ export interface ThreadManagementInterruptInput {
   readonly reason?: string;
   /** The thread whose agent asked for the stop. */
   readonly stoppedBy?: OrchestrationV2ThreadReference;
-  /** Stops nothing once the linked captain this names no longer runs the thread. */
-  readonly expectedClaimId?: string;
 }
 
 export type ThreadManagementInterruptResult =
@@ -2385,7 +2383,6 @@ const make = Effect.gen(function* () {
         runId: explicitRun.id,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
         ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
-        ...(input.expectedClaimId === undefined ? {} : { expectedClaimId: input.expectedClaimId }),
       });
       if (result.dispatch !== undefined) {
         return { type: "interrupt_requested", run: result.run, dispatch: result.dispatch } as const;
@@ -2434,7 +2431,6 @@ const make = Effect.gen(function* () {
         commandId: input.commandId,
         threadId: input.threadId,
         runId: explicitRun.id,
-        ...(input.expectedClaimId === undefined ? {} : { expectedClaimId: input.expectedClaimId }),
       });
     }
     const interruptibleRun = latestActiveRun(
@@ -2462,7 +2458,6 @@ const make = Effect.gen(function* () {
       runId: interruptibleRun.id,
       ...(input.reason === undefined ? {} : { reason: input.reason }),
       ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
-      ...(input.expectedClaimId === undefined ? {} : { expectedClaimId: input.expectedClaimId }),
     });
   });
 

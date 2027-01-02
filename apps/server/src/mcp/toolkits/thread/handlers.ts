@@ -667,7 +667,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }
       if (input.environmentId !== undefined && input.environmentId !== scope.environmentId) {
         const claims = yield* CaptainClaims.CaptainClaims;
-        yield* claims
+        const { settled } = yield* claims
           .move({
             captainThreadId: caller.id,
             environmentId: input.environmentId,
@@ -689,6 +689,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 }),
             ),
           );
+        if (!settled) {
+          return yield* new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message:
+              "The thread no longer reports to you, but its machine did not answer. The user can remove it from you in the thread itself.",
+          });
+        }
         const { threads } = yield* readCaller();
         const sequence = yield* threads
           .getThreadEventSequence(caller.id)

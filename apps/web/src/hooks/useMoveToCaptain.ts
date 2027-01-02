@@ -64,7 +64,6 @@ export function useMoveToCaptain() {
               move: input,
             },
           }),
-        claimOf: (thread) => readThreadShell(thread)?.delegatedFrom?.claimId,
         offerLink: offerCaptainLink,
       });
     const moving = threads

@@ -318,10 +318,7 @@ export const CaptainLinkedThreadInput = Schema.Struct({
 export type CaptainLinkedThreadInput = typeof CaptainLinkedThreadInput.Type;
 
 export const CaptainLinkedThreadResult = Schema.Struct({
-  /**
-   * False when a give-back was not confirmed there: this environment keeps trying, and a client
-   * that reaches that one releases the thread itself.
-   */
+  /** False when the thread's environment did not confirm a give-back. The client then asks it. */
   settled: Schema.Boolean,
 });
 export type CaptainLinkedThreadResult = typeof CaptainLinkedThreadResult.Type;
