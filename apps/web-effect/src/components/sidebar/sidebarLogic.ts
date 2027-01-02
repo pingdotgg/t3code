@@ -253,6 +253,11 @@ export function isSnoozedNow(thread: ThreadState, now: string): boolean {
   return effectiveSnoozed(snoozeShellOf(thread), { now });
 }
 
+/** client-runtime's threadGroupSnoozeTargets test: snoozed now, settled or not. */
+export function hasActiveSnooze(thread: ThreadState, now: string): boolean {
+  return effectiveSnoozed(snoozeShellOf(thread), { now });
+}
+
 export function canSnoozeNow(thread: ThreadState, now: string): boolean {
   return canSnooze(snoozeShellOf(thread), { now });
 }

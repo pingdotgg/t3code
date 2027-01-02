@@ -314,7 +314,13 @@ export const SidebarModel = Schema.Struct({
     }),
   ),
   /** The threads the shared custom snooze dialog is open for. */
-  customSnooze: Schema.NullOr(Schema.Struct({ threads: Schema.Array(ScopedThreadRef) })),
+  customSnooze: Schema.NullOr(
+    Schema.Struct({
+      threads: Schema.Array(ScopedThreadRef),
+      /** A group heading's snooze: it skips members that left the group or were snoozed meanwhile. */
+      groupId: Schema.optional(Schema.String),
+    }),
+  ),
   /**
    * apps/web's ThreadGroupDialog: adding threads to a group (`add`), or renaming or ungrouping a
    * group's members. `name` is the field as typed.
