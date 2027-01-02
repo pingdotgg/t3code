@@ -218,6 +218,7 @@ export function PullRequestsPage() {
   const resolve = useMessages();
   const search = useSearch({ from: "/_chat/pull-requests" });
   const sort = search.sort ?? "ready";
+  const listSort = sort === "newest" ? ("created" as const) : undefined;
   const statsPolicy: PullRequestStatsPolicy =
     sort === "ready" || sort === "largest" || sort === "smallest" ? "eager" : "visible";
   const navigate = useNavigate({ from: "/pull-requests" });
@@ -359,7 +360,7 @@ export function PullRequestsPage() {
   const turnRefreshToken = turnRefreshes
     .map(([environmentId, revision]) => `${environmentId}:${revision}`)
     .join("|");
-  const scopeKey = `${environmentKey}:${assignmentKey}:${search.state}:${search.involvement}:${scopedProjectId ?? ""}:${search.host ?? ""}:${search.draft ?? ""}:${search.review ?? ""}:${search.checks ?? ""}:${search.author ?? ""}:${search.labels?.join("\u0000") ?? ""}`;
+  const scopeKey = `${environmentKey}:${assignmentKey}:${search.state}:${search.involvement}:${listSort ?? ""}:${scopedProjectId ?? ""}:${search.host ?? ""}:${search.draft ?? ""}:${search.review ?? ""}:${search.checks ?? ""}:${search.author ?? ""}:${search.labels?.join("\u0000") ?? ""}`;
   const filterKey = `${scopeKey}:${sentQuery}`;
   const statsScope: PullRequestStatsScope = { key: filterKey, policy: statsPolicy };
   const [page, setPage] = useState<{
@@ -418,6 +419,7 @@ export function PullRequestsPage() {
             ...(search.host ? { host: search.host } : {}),
             ...(hasFilters ? { filters } : {}),
             ...(sentParsed.text ? { query: sentParsed.text } : {}),
+            ...(listSort ? { sort: listSort } : {}),
             ...(cursors === undefined ? {} : { cursors }),
           } satisfies PullRequestListInput,
         },
@@ -447,6 +449,7 @@ export function PullRequestsPage() {
         ...(projectIds ? { projectIds } : {}),
         ...(search.host ? { host: search.host } : {}),
         ...(menuFiltered ? { filters: menuFilters } : {}),
+        ...(listSort ? { sort: listSort } : {}),
       } satisfies PullRequestListInput,
     }));
   const baselineTargets = baselineTargetsFor(environmentQueries);
@@ -503,6 +506,7 @@ export function PullRequestsPage() {
           ...(projectIds ? { projectIds } : {}),
           ...(search.host ? { host: search.host } : {}),
           ...(menuFiltered ? { filters: menuFilters } : {}),
+          ...(listSort ? { sort: listSort } : {}),
         } satisfies PullRequestListInput,
       }));
     return { authored: targetsFor("authored"), reviewing: targetsFor("reviewing") };

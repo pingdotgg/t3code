@@ -24,6 +24,10 @@ export type PullRequestState = typeof PullRequestState.Type;
 export const PullRequestListState = Schema.Literals(["all", "open", "closed", "merged"]);
 export type PullRequestListState = typeof PullRequestListState.Type;
 
+/** Newest first by the named date. */
+export const PullRequestListSort = Schema.Literals(["updated", "created"]);
+export type PullRequestListSort = typeof PullRequestListSort.Type;
+
 export const PullRequestReviewDecision = Schema.Literals([
   "approved",
   "changes-requested",
@@ -431,6 +435,8 @@ export const PullRequestListInput = Schema.Struct({
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
   cursors: Schema.optional(PullRequestListCursors),
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /** Absent means `updated`. */
+  sort: Schema.optional(PullRequestListSort),
 });
 export type PullRequestListInput = typeof PullRequestListInput.Type;
 

@@ -210,6 +210,7 @@ export function pullRequestListInput(
     limit: PR_LIST_PAGE_SIZE,
     ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
     ...(parsed.text ? { query: parsed.text } : {}),
+    ...(controls.sort === "created" ? { sort: "created" as const } : {}),
   };
 }
 

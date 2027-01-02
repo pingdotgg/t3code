@@ -137,6 +137,24 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("orders and pages by created_on when sort is created", () =>
+    Effect.gen(function* () {
+      mockedRequest.mockReturnValueOnce(Effect.succeed(response(page(0, 1))));
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+      yield* api.listPullRequests({
+        repository: "acme/web",
+        state: "open",
+        limit: 50,
+        sort: "created",
+        cursor: { updatedBefore: "2026-07-02T00:00:00+00:00", delivered: 50 },
+      });
+
+      expect(callAt(0).url).toContain("sort=-created_on");
+      expect(filterOfCall(0)).toBe('state = "OPEN" AND created_on < 2026-07-02T00:00:00.001Z');
+    }),
+  );
+
   it.effect.each([
     {
       involvement: "authored",

@@ -628,6 +628,105 @@ it.effect(
     }),
 );
 
+it.effect(
+  "orders, paginates, and caches separately by createdAt when sort is created even when updatedAt is tied",
+  () =>
+    Effect.gen(function* () {
+      const sameUpdatedAt = "2027-01-02T07:58:12Z";
+      const tiedCreatedAt = "2026-12-29T12:15:00Z";
+      const rows: ReadonlyArray<ProviderChangeRequest> = [
+        {
+          ...changeRequest(5191, sameUpdatedAt),
+          createdAt: "2026-12-29T14:29:26Z",
+        },
+        {
+          ...changeRequest(5190, sameUpdatedAt),
+          createdAt: tiedCreatedAt,
+        },
+        {
+          ...changeRequest(5189, sameUpdatedAt),
+          createdAt: tiedCreatedAt,
+        },
+        {
+          ...changeRequest(5180, sameUpdatedAt),
+          createdAt: "2026-12-29T07:49:48Z",
+        },
+        {
+          ...changeRequest(2894, "2027-01-02T07:58:14Z"),
+          createdAt: "2026-07-08T15:07:36Z",
+        },
+      ];
+      const requestedSorts: Array<string | undefined> = [];
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "p1",
+            title: "web",
+            workspaceRoot: "/w",
+            repository: "acme/web",
+            provider: "gitlab",
+            host: "gitlab.com",
+          }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+            listChangeRequests: ({ cursor, limit, sort }) =>
+              Effect.sync(() => {
+                requestedSorts.push(sort);
+                const ordered = [...rows].sort((left, right) =>
+                  sort === "created"
+                    ? right.createdAt.localeCompare(left.createdAt)
+                    : right.updatedAt.localeCompare(left.updatedAt),
+                );
+                const seen = new Set(cursor?.seenAt ?? []);
+                const dateOf = (row: ProviderChangeRequest) =>
+                  sort === "created" ? row.createdAt : row.updatedAt;
+                const matching = ordered.filter(
+                  (row) =>
+                    (cursor === undefined || dateOf(row) <= cursor.updatedBefore) &&
+                    !(dateOf(row) === cursor?.updatedBefore && seen.has(row.number)),
+                );
+                return {
+                  items: matching.slice(0, limit),
+                  truncated: matching.length > limit,
+                  continues: true,
+                };
+              }),
+          }),
+        ],
+      });
+
+      const byUpdated = yield* service.list({ state: "open", limit: 2 });
+      assert.deepStrictEqual(
+        byUpdated.entries.map((entry) => entry.number),
+        [2894, 5191],
+      );
+
+      let page = yield* service.list({ state: "open", sort: "created", limit: 2 });
+      assert.deepStrictEqual(
+        page.entries.map((entry) => entry.number),
+        [5191, 5190],
+      );
+      for (const expected of [[5189, 5180], [2894]]) {
+        assert.isTrue(page.truncated);
+        assert.isNotEmpty(page.nextCursors);
+        page = yield* service.list({
+          state: "open",
+          sort: "created",
+          limit: 2,
+          cursors: page.nextCursors,
+        });
+        assert.deepStrictEqual(
+          page.entries.map((entry) => entry.number),
+          expected,
+        );
+      }
+      assert.isFalse(page.truncated);
+      assert.deepStrictEqual(page.nextCursors, {});
+      assert.deepStrictEqual(requestedSorts, ["updated", "created", "created", "created"]);
+    }),
+);
+
 it.effect("cuts a merged page to its limit and still sends every row once", () =>
   Effect.gen(function* () {
     const at = (day: number) => `2026-07-${String(day).padStart(2, "0")}T00:00:00Z`;

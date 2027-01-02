@@ -266,6 +266,7 @@ export const make = Effect.gen(function* () {
           limit: input.limit,
           query: input.query,
           cursor: input.cursor,
+          sort: input.sort,
           viewerAs: viewerRole(input),
           draft: input.filters?.draft === undefined ? undefined : input.filters.draft === "only",
         })

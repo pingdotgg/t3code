@@ -401,6 +401,7 @@ export const make = Effect.gen(function* () {
             query: input.query,
             cursor: input.cursor,
             filters: input.filters,
+            sort: input.sort,
             graphql,
           }),
         ),
