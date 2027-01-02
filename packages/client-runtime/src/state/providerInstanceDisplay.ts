@@ -144,8 +144,11 @@ export function normalizeProviderAccentColor(value: string | undefined): string 
  * opaque because the tag covers part of the provider logo.
  */
 export function providerAccentTagColors(accentColor: string, appearance: "light" | "dark") {
+  // A black or near-black tag would vanish into a dark theme, so its color is lifted first.
+  const color =
+    appearance === "dark" ? themeColorWithContrast(accentColor, "#111111", 2.5) : accentColor;
   const mix = (amount: number, base: string) =>
-    flattenThemeColor(themeColorWithAlpha(accentColor, amount), base);
+    flattenThemeColor(themeColorWithAlpha(color, amount), base);
   const [fill, letters] =
     appearance === "dark"
       ? [mix(0.26, "#111111"), mix(0.5, "#ffffff")]
