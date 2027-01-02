@@ -381,16 +381,6 @@ it("leaves another file's conversation alone during a review and still marks Shi
       ],
     },
   ];
-  // One conversation is drawn early, so neither its neighbour nor the next file's may be.
-  for (const path of ["early-0.ts", "early-1.test.ts"]) {
-    reviewThreads.push({
-      ...reviewThreads[0]!,
-      id: path,
-      path,
-      line: 4,
-      comments: [{ ...reviewThreads[0]!.comments[0]!, id: path, body: "Later question" }],
-    });
-  }
   await using screen = await render(tab(0, null, undefined, undefined, reviewThreads), {
     container,
   });
@@ -398,11 +388,9 @@ it("leaves another file's conversation alone during a review and still marks Shi
   const expand = screen.getByRole("button", { name: "Expand diff", exact: true });
   const lines = screen.getByText("three()", { exact: true });
   await expect.element(checkboxes.nth(3)).toBeInTheDocument();
-  expect(container.textContent, "comments drawn in a file that never opened").not.toContain(
-    "Later question",
-  );
+  expect(mocks.conversationRenders, "comments drawn in a file that never opened").toBe(0);
   await expand.first().click();
-  await expect.element(screen.getByText("Later question", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Open · 1 comment" })).toBeVisible();
   // The checkbox is slotted into a shadow root, where Playwright's hit test rejects pointer clicks.
   const click = (index: number, shiftKey = false) =>
     checkboxes
@@ -429,27 +417,24 @@ it("opens a file on its latest conversation and keeps its reply until it is sent
   const { tab } = setup({ paged: true });
   mocks.shortPages = true;
   const reviewTab = (body: string, isResolved = false) => {
-    const thread = (path: string, text: string, resolved: boolean) => ({
-      id: path,
-      path,
-      line: 3,
-      side: "right" as const,
-      isResolved: resolved,
-      isOutdated: false,
-      comments: [
-        {
-          id: path,
-          author: { login: "r", name: null, avatarUrl: null },
-          body: text,
-          createdAt: "2026-09-01T00:00:00Z",
-          url: null,
-        },
-      ],
-    });
-    // The first conversation is drawn early, so the second one is under test.
     const element = tab(0, null, undefined, undefined, [
-      thread("early-0.ts", "Hi", false),
-      thread("late.ts", body, isResolved),
+      {
+        id: "thread",
+        path: "late.ts",
+        line: 3,
+        side: "right",
+        isResolved,
+        isOutdated: false,
+        comments: [
+          {
+            id: "c1",
+            author: { login: "r", name: null, avatarUrl: null },
+            body,
+            createdAt: "2026-09-01T00:00:00Z",
+            url: null,
+          },
+        ],
+      },
     ]);
     const view = element.props.detail;
     return cloneElement(element, {

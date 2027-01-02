@@ -150,6 +150,7 @@ import {
   PendingReviewCommentCard,
   ReviewThreadCard,
   toViewerSide,
+  UnopenedReviewFilesContext,
 } from "./PullRequestReviewAnnotation";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { getFileViewedRange, isLineInFileDiff } from "./pullRequestDiff.logic";
@@ -471,6 +472,17 @@ export interface PullRequestAgentSelectionInput {
 // A fold belongs to the file even when filtering or a refresh replaces its viewer item.
 function buildFileDiffFoldKey(fileDiff: FileDiffMetadata): string {
   return buildFileDiffIdentityKey(fileDiff);
+}
+
+/** The file whose header an event hit, unless a control inside it that matches `except` was. */
+function headerFileKey(event: Event, except: string): string | null {
+  // Headers live in shadow DOM; composedPath crosses that boundary.
+  for (const node of event.composedPath()) {
+    if (!isElementOfAnyWindow(node)) continue;
+    if (node.matches(except)) return null;
+    if (node.hasAttribute("data-diffs-header")) return getDiffHeaderFileKey(node);
+  }
+  return null;
 }
 
 function isRemovedLine(fileDiff: FileDiffMetadata, oldLine: number): boolean {
@@ -1119,6 +1131,11 @@ function PullRequestCodeTab({
   const collapsedFileKeys = new Set(
     items.filter((item) => item.collapsed === true).map((item) => item.id),
   );
+  // A press draws the file's comments, so they are ready when the release opens it.
+  const [pressedFileKey, setPressedFileKey] = useState<string | null>(null);
+  const unopenedFileKeys = new Set(
+    [...collapsedFileKeys].filter((fileKey) => fileKey !== pressedFileKey),
+  );
   const allFilesCollapsed = areAllDiffFilesCollapsed(fileKeys, collapsedFileKeys);
 
   // Do not re-arm the visible sentinel after failure; it would retry indefinitely.
@@ -1458,11 +1475,6 @@ function PullRequestCodeTab({
   // Derived below the last hook: a value used on both sides of one would keep the compiler from
   // caching this renderer, and a new one redraws every file's conversations.
   const reviewKey = pullRequestReviewKey(reference);
-  // The first comment drawn costs far more than later ones, so one conversation pays that before a
-  // click. Resolved ones draw no comment.
-  const warmThreadId = annotatedFiles
-    .flatMap(({ annotations }) => annotations.flatMap(({ metadata }) => metadata.threads))
-    .find((thread) => !thread.isResolved)?.id;
   const renderAnnotation = (
     ...[annotation, , item]: CodeViewAnnotationArgs<ReviewAnnotationGroup>
   ) => {
@@ -1492,8 +1504,7 @@ function PullRequestCodeTab({
         ) : null}
         <InlineReviewThreads
           threads={annotation.metadata.threads}
-          deferred={item.collapsed === true}
-          warmThreadId={warmThreadId}
+          fileKey={item.id}
           renderThread={renderThreadCard}
         />
         {annotation.metadata.pending.map((comment) => (
@@ -2204,44 +2215,40 @@ function PullRequestCodeTab({
           aria-keyshortcuts="Space Shift+Space"
           onWheelCapture={codeViewReveal.cancel}
           onTouchStartCapture={codeViewReveal.cancel}
-          onPointerDownCapture={codeViewReveal.cancel}
+          onPointerDownCapture={(event) => {
+            codeViewReveal.cancel();
+            const fileKey = headerFileKey(event.nativeEvent, "a, [data-viewed-toggle]");
+            if (fileKey) setPressedFileKey(fileKey);
+          }}
           onKeyDownCapture={codeViewReveal.cancel}
-          // Headers live in shadow DOM; composedPath crosses that boundary.
           onClickCapture={(event) => {
-            const composedPath = event.nativeEvent.composedPath?.() ?? [];
-            for (const node of composedPath) {
-              if (!isElementOfAnyWindow(node)) continue;
-              if (node.matches("button, a")) return;
-              if (node.hasAttribute("data-viewed-toggle")) return;
-              if (node.hasAttribute("data-diffs-header")) {
-                const fileKey = getDiffHeaderFileKey(node);
-                if (fileKey) toggleFile(fileKey);
-                return;
-              }
-            }
+            const fileKey = headerFileKey(event.nativeEvent, "button, a, [data-viewed-toggle]");
+            if (fileKey) toggleFile(fileKey);
           }}
         >
           {/* The viewer must own its scroll element to position virtual rows within it. */}
-          <StyledDiffCodeView<ReviewAnnotationGroup>
-            key={scopeKey}
-            className="@container h-full overflow-auto [scrollbar-gutter:stable]"
-            containerRef={(node) => {
-              // Pierre sets tabIndex -1 on this root and forwards no data attributes.
-              node?.setAttribute("data-workspace-focus-default", "");
-              scrollerRef(node);
-            }}
-            viewerRef={attachCodeView}
-            onScroll={codeViewScroll.onScroll}
-            items={items}
-            selectedLines={selectedLines}
-            onSelectedLinesChange={setSelectedLines}
-            options={diffViewOptions}
-            renderCodeViewFooter={renderCodeViewFooter}
-            renderHeaderPrefix={renderHeaderPrefix}
-            renderHeaderMetadata={renderHeaderMetadata}
-            renderAnnotation={renderAnnotation}
-            unsafeCSSExtra={pullRequestCodeTabCss}
-          />
+          <UnopenedReviewFilesContext value={unopenedFileKeys}>
+            <StyledDiffCodeView<ReviewAnnotationGroup>
+              key={scopeKey}
+              className="@container h-full overflow-auto [scrollbar-gutter:stable]"
+              containerRef={(node) => {
+                // Pierre sets tabIndex -1 on this root and forwards no data attributes.
+                node?.setAttribute("data-workspace-focus-default", "");
+                scrollerRef(node);
+              }}
+              viewerRef={attachCodeView}
+              onScroll={codeViewScroll.onScroll}
+              items={items}
+              selectedLines={selectedLines}
+              onSelectedLinesChange={setSelectedLines}
+              options={diffViewOptions}
+              renderCodeViewFooter={renderCodeViewFooter}
+              renderHeaderPrefix={renderHeaderPrefix}
+              renderHeaderMetadata={renderHeaderMetadata}
+              renderAnnotation={renderAnnotation}
+              unsafeCSSExtra={pullRequestCodeTabCss}
+            />
+          </UnopenedReviewFilesContext>
         </div>
         {fileTreeOpen ? (
           <FileExplorerPane

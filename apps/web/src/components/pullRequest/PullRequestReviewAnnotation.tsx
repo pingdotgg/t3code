@@ -17,7 +17,14 @@ import {
   CircleIcon,
 } from "lucide-react";
 import { type M, msg, T, useGT, plural, part } from "gt-react";
-import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { RelativeTime } from "~/components/RelativeTime";
@@ -163,18 +170,21 @@ export function PendingReviewCommentCard({
   );
 }
 
+/**
+ * Folded files nobody is opening. The viewer passes an annotation its file's new fold only after
+ * measuring the open file, and comments added then make it lay the file out twice. Context arrives
+ * before that.
+ */
+export const UnopenedReviewFilesContext = createContext<ReadonlySet<string>>(new Set());
+
 /** The conversations on one diff line. Resolved ones hide behind their authors' avatars. */
 export function InlineReviewThreads({
   threads,
-  deferred,
-  warmThreadId,
+  fileKey,
   renderThread,
 }: {
   threads: ReadonlyArray<PullRequestReviewThread>;
-  /** Set for a folded file. The viewer still mounts its annotations, with no row to show. */
-  deferred: boolean;
-  /** The one conversation drawn even while its file waits to open. */
-  warmThreadId: string | undefined;
+  fileKey: string;
   renderThread: (
     thread: PullRequestReviewThread,
     hidden: boolean,
@@ -188,9 +198,11 @@ export function InlineReviewThreads({
   if (open.some((thread) => !shown.has(thread.id))) {
     setShown(new Set([...shown, ...open.map((thread) => thread.id)]));
   }
+  // The viewer mounts a folded file's annotations with no row to show, so they wait for it to open.
   // Stays set when the file folds again, so its cards keep loaded comments and open editors.
-  const [hasOpened, setHasOpened] = useState(!deferred);
-  if (!deferred && !hasOpened) setHasOpened(true);
+  const unopened = useContext(UnopenedReviewFilesContext).has(fileKey);
+  const [hasOpened, setHasOpened] = useState(!unopened);
+  if (!unopened && !hasOpened) setHasOpened(true);
   const resolved = threads.filter((thread) => thread.isResolved);
   const expanded = resolved.every((thread) => shown.has(thread.id));
   const authors = new Map<string, PullRequestActor | null>();
@@ -233,11 +245,7 @@ export function InlineReviewThreads({
         </SharedTooltipTrigger>
       ) : null}
       {threads.map((thread) =>
-        renderThread(
-          thread,
-          thread.isResolved && !shown.has(thread.id),
-          !hasOpened && thread.id !== warmThreadId,
-        ),
+        renderThread(thread, thread.isResolved && !shown.has(thread.id), !hasOpened),
       )}
     </>
   );
