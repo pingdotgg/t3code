@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- spawns jj in colocated cleanup test.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { GitCommandError } from "@t3tools/contracts/git";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -4429,6 +4431,48 @@ describe("settled worktree rechecks", () => {
             "Thread activity or shared worktree changed since check",
           );
           expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+        }),
+      ),
+  );
+  const jjAvailable =
+    NodeChildProcess.spawnSync("jj", ["workspace", "add", "--help"], {
+      encoding: "utf8",
+    }).stdout?.includes("--colocate") === true;
+  it.live.skipIf(!jjAvailable)(
+    "removes a colocated jj worktree under any-local-files and forgets its secondary workspace",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
+          const devNull = (yield* HostProcess.isWindows) ? "NUL" : "/dev/null";
+          const jj = (...args: string[]) => {
+            const r = NodeChildProcess.spawnSync("jj", ["--no-pager", "--color=never", ...args], {
+              cwd: repo,
+              env: { ...process.env, GIT_CONFIG_GLOBAL: devNull, JJ_CONFIG: devNull },
+              encoding: "utf8",
+            });
+            expect(r.status, r.stderr).toBe(0);
+            return r.stdout.trim();
+          };
+          yield* command(repo, ["worktree", "remove", "--force", worktree]);
+          jj("git", "init", "--colocate");
+          yield* (yield* GitVcsDriver.GitVcsDriver).createWorktree({
+            cwd: repo,
+            refName: "feature",
+            path: worktree,
+          });
+          expect((yield* fs.stat(`${worktree}/.jj/repo`)).type).toBe("File");
+          expect(
+            jj("--ignore-working-copy", "workspace", "list", "-T", 'name ++ "\\n"').split("\n")
+              .length,
+          ).toBe(2);
+          setPolicy("any-local-files");
+          const report = yield* service.runNow;
+          expect(report.entries[0]?.outcome).toBe("removed");
+          expect(yield* fs.exists(worktree)).toBe(false);
+          expect(jj("--ignore-working-copy", "workspace", "list", "-T", 'name ++ "\\n"')).toBe(
+            "default",
+          );
         }),
       ),
   );

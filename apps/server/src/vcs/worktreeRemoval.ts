@@ -13,6 +13,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
+import { colocatedJjMainRoot, forgetJjWorkspace, secondaryJjWorkspaceName } from "./colocatedJj.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { HEAD_FILES } from "./worktreeContentsWorker.ts";
 
@@ -479,6 +480,9 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       );
   }
 
+  const jjMainRoot = yield* colocatedJjMainRoot(commonDir);
+  const jjWorkspaceName =
+    jjMainRoot === null ? null : yield* secondaryJjWorkspaceName(jjMainRoot, worktreePath);
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
   const folderFailure = yield* runRemovalWorker([
     "__remove-worktree-contents",
@@ -501,7 +505,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly
   // because `safe.bareRepository=explicit` refuses to discover it.
-  return yield* input.run(
+  const removed = yield* input.run(
     [
       `--git-dir=${commonDir}`,
       "worktree",
@@ -512,4 +516,20 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     ],
     commonDir,
   );
+  const runSucceeded =
+    typeof removed !== "object" ||
+    removed === null ||
+    !("exitCode" in removed) ||
+    removed.exitCode === 0;
+  if (
+    jjMainRoot !== null &&
+    jjWorkspaceName !== null &&
+    runSucceeded &&
+    !(yield* fileSystem
+      .exists(path.join(worktreePath, ".jj"))
+      .pipe(Effect.orElseSucceed(() => true)))
+  ) {
+    yield* forgetJjWorkspace(jjMainRoot, jjWorkspaceName);
+  }
+  return removed;
 }, Effect.scoped);

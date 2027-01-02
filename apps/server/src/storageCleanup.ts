@@ -42,6 +42,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
@@ -73,6 +74,7 @@ import {
   managedWorktreesDirectories,
 } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
+import { secondaryJjWorkspaceName } from "./vcs/colocatedJj.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
@@ -394,6 +396,8 @@ const make = Effect.gen(function* () {
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const env = yield* HostProcess.Environment;
   const taskFolders = yield* TaskFolders.TaskFolders;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const orphanSizes = new Map<string, number | null>();
@@ -1225,6 +1229,23 @@ const make = Effect.gen(function* () {
     );
     if (hidden !== null) return hidden;
     if (rules.worktreeKeepWhen !== "any-local-files") return null;
+    const hasJjRepoFile =
+      (yield* fs.stat(path.join(cwd, ".jj", "repo")).pipe(Effect.orElseSucceed(() => null)))
+        ?.type === "File";
+    const colocatedJj = hasJjRepoFile
+      ? yield* worktreeRepository(cwd).pipe(
+          Effect.flatMap((repoRoot) =>
+            secondaryJjWorkspaceName(repoRoot, cwd).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+              Effect.provideService(Path.Path, path),
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provideService(HostProcess.Environment, env),
+            ),
+          ),
+          Effect.map((name) => name !== null),
+          Effect.orElseSucceed(() => false),
+        )
+      : false;
     const file = yield* Effect.scoped(
       Effect.gen(function* () {
         const found = yield* Deferred.make<string | null, GitCommandError>();
@@ -1247,7 +1268,9 @@ const make = Effect.gen(function* () {
             progress: {
               onStdoutLine: (line) => {
                 const entry = line.startsWith('"') ? unquoteGitPatchPath(line) : line;
-                return entry === "" || /(^|\/)node_modules\/$/.test(entry)
+                return entry === "" ||
+                  /(^|\/)node_modules\/$/.test(entry) ||
+                  (colocatedJj && (entry === ".jj/" || entry.startsWith(".jj/")))
                   ? Effect.void
                   : Deferred.succeed(found, entry).pipe(Effect.asVoid);
               },
