@@ -564,6 +564,48 @@ describe("Spec: Delegated Completion Delivery", () => {
     );
   });
 
+  it.effect(
+    "[#71819] a parent hears a queued job that runs after a usage limit and a retry",
+    () => {
+      const parent = Thread.ref("queued-limit-parent");
+      const child = Thread.ref("queued-limit-child");
+      const fromParent = {
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: parent,
+      } as const;
+      return story(
+        Story.runningTurn(parent, "delegate two jobs"),
+        Story.when(Thread.delegate(parent, "first job", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /first job/),
+        Story.when(Thread.queue(child, "second job", fromParent)),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(
+          Provider.turnFailed(child, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            code: "usage_limit",
+            resetInMs: 60 * 60_000,
+          }),
+        ),
+        Story.turnStarts(parent, /Usage limit reached/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.advance("61 minutes"),
+        Story.when(Thread.send(child, "try again", fromParent)),
+        Story.turnStarts(child, /try again/),
+        Story.emit(Provider.assistantMessage(child, "RETRY_ANSWER")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /RETRY_ANSWER/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(child, /second job/),
+        Story.emit(Provider.assistantMessage(child, "SECOND_ANSWER")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /SECOND_ANSWER/),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
   const queuedSecondJob = (
     name: string,
     second: (child: ReturnType<typeof Thread.ref>) => ReadonlyArray<ReturnType<typeof Story.emit>>,

@@ -13602,6 +13602,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly prompt: string;
     /** False for work another agent asked for: the parent lists it but is not woken for it. */
     readonly wakes?: boolean;
+    /** The queued run waits on a usage limit, which nobody waits out, as with a held one. */
+    readonly parked?: boolean;
     readonly now: DateTime.Utc;
   }) {
     const { child, command, now, owner } = input;
@@ -13639,7 +13641,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       completionDelivery: { state: "pending", observedByRunId: null },
       status:
         run.status === "queued"
-          ? run.queueHeld === true
+          ? run.queueHeld === true || input.parked === true
             ? "idle"
             : "pending"
           : run.status === "waiting"
@@ -21032,9 +21034,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const task = options.task;
         // A held answer continues started work, so the task stays active for Stop and cancel to reach.
         if (childRun.queueHeld === true && taskRuns.some((run) => run.startedAt !== null)) return;
+        // Nobody waits out a usage limit, so a run it blocks parks its task as a held one does.
         const status: OrchestrationV2Subagent["status"] =
           childRun.status === "queued"
-            ? childRun.queueHeld === true
+            ? childRun.queueHeld === true || options.limitedRunIds.has(childRun.id)
               ? "idle"
               : "pending"
             : childRun.status === "waiting"
@@ -21512,6 +21515,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runs: [run],
         createdBy: message.createdBy,
         prompt: message.text,
+        parked: true,
         now: yield* DateTime.now,
       });
       yield* eventSink.writeWithEffects({ events: yield* Ref.get(events), effects: [] });
@@ -21628,7 +21632,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (task.id === firstTaskId && settled === true) originalSettled = true;
     }
     const original = parent.subagents.find((task) => task.id === firstTaskId);
-    // The controls hold the prompt of every held run, so finding such a job reads nothing.
+    // The original closes over queued runs that are held or that a usage limit blocks. The
+    // controls hold a held run's prompt; a limited run's is read under the child's lock.
     const unboundQueuedRunIds =
       original !== undefined &&
       original.cancelledRunId === undefined &&
@@ -21636,11 +21641,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (original.result !== null || originalSettled)
         ? childControls.runs.flatMap((run) =>
             run.status === "queued" &&
-            run.queueHeld === true &&
             run.delegatedTaskId === undefined &&
-            childControls.messages.some(
-              (message) => message.id === run.userMessageId && isParentJob(message, parentThreadId),
-            )
+            (run.queueHeld === true
+              ? childControls.messages.some(
+                  (message) =>
+                    message.id === run.userMessageId && isParentJob(message, parentThreadId),
+                )
+              : limitedRunIds.has(run.id))
               ? [run.id]
               : [],
           )
