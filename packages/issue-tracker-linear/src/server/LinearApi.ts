@@ -278,12 +278,13 @@ export const make = Effect.gen(function* () {
     run: (
       linear: typeof client,
     ) => Effect.Effect<A, GraphQLClientError.GraphQLClientError, LinearToken>,
-    token?: string,
+    options: { readonly token?: string | undefined; readonly creates?: true } = {},
   ): Effect.fn.Return<A, IssueTrackerError> {
     yield* Effect.annotateCurrentSpan({ "linear.operation": operation });
-    const key = token ?? (yield* storedToken(operation));
-    return yield* run(client).pipe(
-      Effect.timeout(REQUEST_TIMEOUT),
+    const key = options.token ?? (yield* storedToken(operation));
+    const request = run(client);
+    // A create cut short may still land, and a workflow that resumes its failed step would repeat it.
+    return yield* (options.creates ? request : Effect.timeout(request, REQUEST_TIMEOUT)).pipe(
       Effect.catch((error) =>
         Cause.isTimeoutError(error)
           ? Effect.fail(unreachable(operation, error))
@@ -301,7 +302,7 @@ export const make = Effect.gen(function* () {
       : Effect.fail(fail(operation, "failed", "Linear did not apply the change."));
 
   const viewer: LinearApi["Service"]["viewer"] = (token) =>
-    call("viewer", (linear) => linear.T3Viewer(), token).pipe(
+    call("viewer", (linear) => linear.T3Viewer(), { token }).pipe(
       Effect.map((data) => ({
         viewer: data.viewer,
         workspace: data.organization.urlKey,
@@ -378,7 +379,7 @@ export const make = Effect.gen(function* () {
     );
 
   const createIssue: LinearApi["Service"]["createIssue"] = (input) =>
-    call("createIssue", (linear) => linear.T3IssueCreate({ input })).pipe(
+    call("createIssue", (linear) => linear.T3IssueCreate({ input }), { creates: true }).pipe(
       Effect.flatMap(({ issueCreate }) =>
         issueCreate.success && issueCreate.issue !== null
           ? Effect.succeed(issueCreate.issue)
@@ -392,7 +393,7 @@ export const make = Effect.gen(function* () {
     );
 
   const createComment: LinearApi["Service"]["createComment"] = (input) =>
-    call("createComment", (linear) => linear.T3CommentCreate({ input })).pipe(
+    call("createComment", (linear) => linear.T3CommentCreate({ input }), { creates: true }).pipe(
       Effect.flatMap(({ commentCreate }) => applied("createComment", commentCreate)),
     );
 

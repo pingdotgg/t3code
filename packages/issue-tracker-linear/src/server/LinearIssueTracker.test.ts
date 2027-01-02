@@ -430,6 +430,26 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
+  it.effect("waits for a slow create, which a workflow would otherwise resume and repeat", () =>
+    Effect.gen(function* () {
+      const { tracker } = fakeLinear(
+        {
+          T3Issue: () => ({ issue: bareDetail("ENG-7") }),
+          T3CommentCreate: () => ({ commentCreate: { success: true } }),
+        },
+        "lin_api_stored",
+        (operation) => (operation === "T3CommentCreate" ? Effect.sleep("1 minute") : Effect.void),
+      );
+      const api = yield* tracker;
+      const comment = yield* Effect.forkChild(
+        api.comment({ ...target, key: "ENG-7", body: "Hello" }),
+        { startImmediately: true },
+      );
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.join(comment);
+    }),
+  );
+
   it.effect("reads every label before the label picker replaces the issue's labels", () =>
     Effect.gen(function* () {
       const labels = Array.from({ length: 51 }, (_, index) => ({
