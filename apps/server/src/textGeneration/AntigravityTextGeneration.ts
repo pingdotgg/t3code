@@ -1,6 +1,8 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
+import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -19,6 +21,11 @@ import {
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 import {
+  antigravityFailureContext,
+  antigravityStreamedFailure,
+  watchAntigravityPromptOutcome,
+} from "../provider/acp/AntigravityTurnOutcome.ts";
+import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
 } from "../provider/antigravityAuthSupport.ts";
@@ -33,6 +40,81 @@ const MAX_OUTPUT_CHARS = 128_000;
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
+const DISABLED_ACCOUNT_MESSAGE = /\bdisabled in this account\b/iu;
+const HTTP_STATUS_PREFIX = /^(\d{3})(?: |$)/;
+const KNOWN_FAILURE_CODES = new Set([
+  "CANCELLED",
+  "UNKNOWN",
+  "INVALID_ARGUMENT",
+  "DEADLINE_EXCEEDED",
+  "NOT_FOUND",
+  "ALREADY_EXISTS",
+  "PERMISSION_DENIED",
+  "RESOURCE_EXHAUSTED",
+  "FAILED_PRECONDITION",
+  "ABORTED",
+  "OUT_OF_RANGE",
+  "UNIMPLEMENTED",
+  "INTERNAL",
+  "UNAVAILABLE",
+  "DATA_LOSS",
+  "UNAUTHENTICATED",
+  "QUOTA_EXHAUSTED",
+  "RATE_LIMIT_EXCEEDED",
+  "VALIDATION_REQUIRED",
+  "INVALID_MEDIA",
+  "INVALID_THINKING_SIGNATURE",
+  "INLINE_MEDIA_BUDGET_EXCEEDED",
+  "STREAM_IDLE_TIMEOUT",
+  "NETWORK_ERROR",
+  "EMPTY_RESPONSE",
+]);
+
+function antigravityFailureDetail(failure: OrchestrationV2ProviderFailure): string {
+  const context = antigravityFailureContext(failure);
+  const code =
+    failure.code !== null && KNOWN_FAILURE_CODES.has(failure.code) ? failure.code : undefined;
+  const httpStatus =
+    context?.httpStatus ??
+    (failure.code !== null ? Number(failure.code.match(HTTP_STATUS_PREFIX)?.[1]) : NaN);
+  const numericStatus =
+    Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599 ? httpStatus : undefined;
+  if (context?.reason === "RATE_LIMIT_EXCEEDED") {
+    return "Antigravity rate limit reached (HTTP 429). Try again shortly.";
+  }
+  if (context?.reason === "QUOTA_EXHAUSTED" || code === "QUOTA_EXHAUSTED") {
+    return "You have reached your Antigravity quota for this period.";
+  }
+  if (failure.class === "usage_limit") {
+    return "Antigravity rate limit reached (HTTP 429). Try again shortly.";
+  }
+  if (code === "UNAUTHENTICATED" || numericStatus === 401) {
+    return "Antigravity rejected your credentials (HTTP 401 UNAUTHENTICATED). Sign in again or check your credentials in Settings.";
+  }
+  if (code === "VALIDATION_REQUIRED") {
+    return "Google account verification is required for Antigravity (HTTP 403 VALIDATION_REQUIRED). Verify your Google account and try again.";
+  }
+  if (code === "PERMISSION_DENIED" || numericStatus === 403) {
+    return DISABLED_ACCOUNT_MESSAGE.test(failure.message)
+      ? "Antigravity is disabled for this account (HTTP 403 PERMISSION_DENIED)."
+      : "Antigravity denied this request (HTTP 403 PERMISSION_DENIED).";
+  }
+  if (numericStatus === 402) {
+    return "Your Antigravity account is out of credits (HTTP 402).";
+  }
+  if (code === "STREAM_IDLE_TIMEOUT") {
+    return "Antigravity timed out waiting for a response from the server.";
+  }
+  if (code === "NETWORK_ERROR") {
+    return "There was a network issue connecting to Antigravity.";
+  }
+  if (code !== undefined) {
+    return `Antigravity failed the text generation request (${code}).`;
+  }
+  return numericStatus === undefined
+    ? "Antigravity stopped text generation because of an error."
+    : `Antigravity failed the text generation request (HTTP ${numericStatus}).`;
+}
 
 type AntigravityTextRuntime = Pick<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -134,7 +216,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
           ),
         );
 
-        const rawResult = yield* Effect.gen(function* () {
+        const attempt = yield* Effect.gen(function* () {
           const runtime = yield* options.makeRuntime(cwd);
           yield* runtime.getEvents().pipe(
             Stream.runForEach((event) =>
@@ -236,6 +318,10 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               models: yield* options.models ?? Effect.succeed([]),
             });
 
+            const checkOutcome = yield* watchAntigravityPromptOutcome(
+              options.profileDirectory,
+              sessionId,
+            );
             const prompt = runtime.prompt({
               prompt: [
                 {
@@ -265,7 +351,14 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                 detail: "Antigravity text generation was cancelled.",
               });
             }
-            return (yield* Ref.get(output)).trim();
+            const outcome = yield* checkOutcome(result);
+            return {
+              rawResult: (yield* Ref.get(output)).trim(),
+              failure:
+                outcome !== undefined && outcome !== "completed" && !("blankReply" in outcome)
+                  ? outcome.failure
+                  : undefined,
+            };
           }).pipe(Effect.raceFirst(Deferred.await(rejected)));
         }).pipe(Effect.scoped);
 
@@ -275,13 +368,58 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
             detail: "Antigravity wrote files during text generation.",
           });
         }
-        if (!rawResult) {
+        if (attempt.failure !== undefined) {
+          let failure = attempt.failure;
+          if (
+            failure.code === null &&
+            antigravityFailureContext(failure)?.httpStatus === undefined &&
+            attempt.rawResult.length > 0
+          ) {
+            const streamed = antigravityStreamedFailure(attempt.rawResult, yield* DateTime.now);
+            if (
+              streamed !== undefined &&
+              (streamed.code !== null ||
+                streamed.class !== "provider_error" ||
+                antigravityFailureContext(streamed)?.httpStatus !== undefined)
+            ) {
+              failure = streamed;
+            }
+          }
+          return yield* new TextGenerationError({
+            operation,
+            detail: antigravityFailureDetail(failure),
+            cause: failure,
+          });
+        }
+        if (!attempt.rawResult) {
           return yield* new TextGenerationError({
             operation,
             detail: "Antigravity returned empty text generation output.",
           });
         }
-        return yield* TextGenerationOperations.decodeJsonReply(input, "Antigravity", rawResult);
+        return yield* TextGenerationOperations.decodeJsonReply(
+          input,
+          "Antigravity",
+          attempt.rawResult,
+        ).pipe(
+          Effect.catchTags({
+            TextGenerationError: (error) =>
+              DateTime.now.pipe(
+                Effect.flatMap((now) => {
+                  const streamedFailure = antigravityStreamedFailure(attempt.rawResult, now);
+                  return Effect.fail(
+                    streamedFailure === undefined
+                      ? error
+                      : new TextGenerationError({
+                          operation,
+                          detail: antigravityFailureDetail(streamedFailure),
+                          cause: streamedFailure,
+                        }),
+                  );
+                }),
+              ),
+          }),
+        );
       }).pipe(
         Effect.scoped,
         Effect.timeoutOption(ANTIGRAVITY_TIMEOUT_MS),

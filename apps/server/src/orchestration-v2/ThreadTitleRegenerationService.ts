@@ -4,9 +4,10 @@ import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContext
 import { CommandId, type MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { TextGenerationError } from "@t3tools/contracts/git";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ConversationMessage,
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  OrchestrationV2ProviderFailure,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
@@ -57,12 +58,17 @@ const MAX_FAILURE_MESSAGE_LENGTH = 300;
 // Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
 const INITIAL_TITLE_TIMEOUT = "45 seconds";
 const isTextGenerationError = Schema.is(TextGenerationError);
+const isProviderFailure = Schema.is(OrchestrationV2ProviderFailure);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
-const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
+const PROVIDER_REFUSAL =
+  /\b(?:40[13]|forbidden|unauthori[sz]ed|unauthenticated|permission_denied|validation_required|quota(?:_exhausted)?|usage limit)\b/iu;
 
-const isRetryableFailure = (error: unknown) =>
-  !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
+const isRetryableFailure = (error: unknown) => {
+  if (!isTextGenerationError(error)) return true;
+  if (isProviderFailure(error.cause) && error.cause.retryable === false) return false;
+  return !PROVIDER_REFUSAL.test(error.detail);
+};
 
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
