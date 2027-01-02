@@ -981,7 +981,7 @@ function UsageOverview({
               <tr className="border-b border-border text-right text-xs text-muted-foreground">
                 <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
                 <th className="w-full py-2 text-left font-normal">
-                  {byProject ? gt`Project` : gt`Model`}
+                  {byProject ? gt`Project` : <T>Model</T>}
                 </th>
                 <th className="py-2 pl-6 font-normal">
                   <T>Cost</T>
