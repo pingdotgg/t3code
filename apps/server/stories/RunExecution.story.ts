@@ -934,7 +934,27 @@ describe("Regressions: Run Execution", () => {
           (item.type === "command_execution" || item.type === "dynamic_tool") &&
           item.status === "running",
       );
-    return story(
+    let busyReads = 0;
+    return Story.make({
+      name: "failed-write-tools",
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: (threadId, fields, filter) =>
+          Effect.suspend(() => {
+            // Only the lookup of the work a lost run leaves open asks for these three.
+            if (busyReads === 0 || fields.join() !== "subagents,nodes,turnItems") {
+              return store.getThreadRecords(threadId, fields, filter);
+            }
+            busyReads -= 1;
+            return Effect.fail(
+              new ProjectionStore.ProjectionStoreReadError({
+                threadId,
+                cause: Object.assign(new Error("database is locked"), { errcode: 5 }),
+              }),
+            );
+          }),
+      }),
+    })(
       Story.runningTurn(t1, "build and read"),
       Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
       Story.emit(
@@ -948,6 +968,7 @@ describe("Regressions: Run Execution", () => {
       ),
       Story.projection(t1, (p) => {
         assert.lengthOf(openTools(p), 2);
+        busyReads = 1;
       }),
       Story.failWrites(true),
       Story.emit(Provider.noWait(Provider.assistantMessage(t1, "Reading"))),
@@ -955,6 +976,7 @@ describe("Regressions: Run Execution", () => {
       Story.advance("30 seconds"),
       Story.runs(t1, ["failed"]),
       Story.projection(t1, (p) => {
+        assert.equal(busyReads, 0);
         assert.deepEqual(
           openTools(p).map((item) => item.id),
           [],

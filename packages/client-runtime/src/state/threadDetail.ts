@@ -156,7 +156,6 @@ const runStopByProjection = new WeakMap<
   Pick<ThreadStructure, "runs" | "turnItems">,
   RunStopPresentation | null
 >();
-const queuedCountByProjection = new WeakMap<OrchestrationV2ThreadProjection, number>();
 const checkpointSummariesByCheckpoints = new WeakMap<
   ThreadStructure["checkpoints"],
   {
@@ -186,6 +185,7 @@ function isNonWorkflowMessageReplacement(
   const after = next[replacedIndex]!;
   if (
     before.id !== after.id ||
+    before.createdBy !== after.createdBy ||
     (before.delegatedCompletion !== undefined) !== (after.delegatedCompletion !== undefined) ||
     (before.notification !== undefined) !== (after.notification !== undefined)
   ) {
@@ -785,7 +785,7 @@ export function makeRunStopSelector() {
 
 /** @public */
 export function makeQueuedCountSelector() {
-  let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "messages"> | null = null;
+  let previous: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages"> | null = null;
   let count = 0;
   return (state: EnvironmentThreadState): number => {
     const projection = Option.getOrNull(state.data);
@@ -794,20 +794,16 @@ export function makeQueuedCountSelector() {
       count = 0;
     } else if (
       previous === null ||
+      projection.thread.captain !== previous.thread.captain ||
       projection.runs !== previous.runs ||
       (projection.messages !== previous.messages &&
         !isNonWorkflowMessageReplacement(previous.messages, projection.messages, null))
     ) {
-      const { runs, messages } = projection;
-      previous = { runs, messages };
-      let cached = queuedCountByProjection.get(projection);
-      if (cached === undefined) {
-        cached = getUserQueuedThreadRuns(previous).length;
-        queuedCountByProjection.set(projection, cached);
-      }
-      count = cached;
+      const { thread, runs, messages } = projection;
+      previous = { thread, runs, messages };
+      count = getUserQueuedThreadRuns(previous).length;
     } else if (projection.messages !== previous.messages) {
-      previous = { runs: projection.runs, messages: projection.messages };
+      previous = { ...previous, messages: projection.messages };
     }
     return count;
   };

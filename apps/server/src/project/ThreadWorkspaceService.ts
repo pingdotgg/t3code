@@ -405,7 +405,7 @@ const make = Effect.gen(function* () {
           // A folder change moved the thread alone, and a child can be in another project.
           const followed =
             directoryTarget === null
-              ? threads.getNestedThreadIds(threadId).pipe(
+              ? threads.getThreadIdsMovingWith(threadId).pipe(
                   Effect.flatMap(Effect.forEach((id) => threads.getThreadShell(id))),
                   Effect.map((shells) =>
                     shells.flatMap((shell) => (shell?.projectId === projectId ? [shell.id] : [])),
