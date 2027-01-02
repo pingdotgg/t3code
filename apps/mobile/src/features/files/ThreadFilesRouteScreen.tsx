@@ -736,7 +736,9 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const activeMode =
     relativePath !== null && modeOverride?.path === relativePath
       ? modeOverride.mode
-      : targetLine !== null && filePreviewDelimiter({ name: relativePath ?? "" }) !== null
+      : targetLine !== null &&
+          (filePreviewDelimiter({ name: relativePath ?? "" }) !== null ||
+            isSvgImagePreviewFile(relativePath ?? ""))
         ? "source"
         : defaultViewMode(relativePath);
   const resolvedActiveMode =

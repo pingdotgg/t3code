@@ -181,6 +181,7 @@ import {
   useFileSaveSession,
 } from "./fileSaveSessions";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+import { projectFileWriteRevision } from "@t3tools/client-runtime/state/projects";
 import {
   getOptimisticProjectFileQueryData,
   getProjectFileContents,
@@ -1945,6 +1946,9 @@ function FilePreviewPanelContent({
     true,
     Schema.Boolean,
   );
+  const svgWriteRevision = useAtomValue(
+    isSvg ? projectFileWriteRevision(environmentId, cwd) : NO_FILE_REVISION_ATOM,
+  );
   const tableDelimiter =
     previewPath && attachment === undefined ? filePreviewDelimiter({ name: previewPath }) : null;
   const revealHandled =
@@ -1975,7 +1979,9 @@ function FilePreviewPanelContent({
             : null;
   // Document and binary file previews render their own actions, including the rendered toggle.
   const rendersDocumentPreview =
-    !isMedia && !renderBrowserFile && (isDocument || file.readError?.failure === "binary_file");
+    !isMedia &&
+    !renderBrowserFile &&
+    (isDocument || (!isSvg && file.readError?.failure === "binary_file"));
   const canToggleRendered =
     previewPath !== null &&
     attachment === undefined &&
@@ -2546,7 +2552,11 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               alt={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={
+                isSvg
+                  ? withRefreshRevision(workspaceMutationId, svgWriteRevision ?? 0)
+                  : workspaceMutationId
+              }
               refreshRevision={fileRefreshRevision}
             />
           ) : relativePath && renderBrowserFile && absolutePath ? (
@@ -2585,7 +2595,7 @@ function FilePreviewPanelContent({
             />
           ) : relativePath &&
             absolutePath &&
-            (isDocument || file.readError?.failure === "binary_file") ? (
+            (isDocument || (!isSvg && file.readError?.failure === "binary_file")) ? (
             <WorkspaceDocumentPreview
               key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
               environmentId={environmentId}
@@ -2732,7 +2742,7 @@ function FilePreviewPanelContent({
                 {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf && !isMedia) refreshFile();
+                        if (!isDocument && !isPdf && (!isMedia || isSvg)) refreshFile();
                         setFileRefreshRevision((value) => value + 1);
                       },
                     }
