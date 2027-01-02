@@ -965,25 +965,14 @@ function migrateLegacyProviderSettings(
     readonly providerInstanceId: string | null;
   }>,
 ): ServerSettings {
-  const usedProviders = new Set<string>(providerHistory.map(({ providerName }) => providerName));
-  const usedProviderInstances = new Set<string>(
-    providerHistory.map(
-      ({ providerName, providerInstanceId }) => providerInstanceId ?? providerName,
-    ),
-  );
-
-  const providerInstances: Record<ProviderInstanceId, ProviderInstanceConfig> = {};
-  for (const [instanceId, instance] of Object.entries(settings.providerInstances) as Array<
-    [ProviderInstanceId, ProviderInstanceConfig]
-  >) {
-    providerInstances[instanceId] =
-      instance.enabled === undefined &&
-      HISTORY_RESTORED_DRIVERS.has(instance.driver) &&
-      usedProviderInstances.has(instanceId)
-        ? { ...instance, enabled: true }
-        : instance;
+  const usedInstances = new Map<string, Set<string>>();
+  for (const { providerName, providerInstanceId } of providerHistory) {
+    const ids = usedInstances.get(providerName) ?? new Set<string>();
+    ids.add(providerInstanceId ?? providerName);
+    usedInstances.set(providerName, ids);
   }
 
+  const providerInstances = { ...settings.providerInstances };
   const legacyEntries = new Map(Object.entries(legacyProviders));
   for (const driver of HISTORY_RESTORED_DRIVERS) {
     if (!legacyEntries.has(driver)) legacyEntries.set(driver, {});
@@ -995,22 +984,21 @@ function migrateLegacyProviderSettings(
     const instanceId = defaultInstanceIdForDriver(driver);
     const { enabled: rawEnabled, ...config } = blob as Record<string, unknown>;
     const existing = providerInstances[instanceId];
+    const explicitEnabled = typeof rawEnabled === "boolean" ? rawEnabled : undefined;
     if (existing !== undefined) {
-      // Older builds saved enabled-only default instances and still read config from the legacy blob.
-      if (
-        existing.config === undefined &&
-        existing.driver === driver &&
-        Object.keys(config).length > 0
-      ) {
-        providerInstances[instanceId] = { ...existing, config };
-      }
+      if (existing.driver !== driver) continue;
+      providerInstances[instanceId] = {
+        ...existing,
+        ...(existing.enabled === undefined && explicitEnabled !== undefined
+          ? { enabled: explicitEnabled }
+          : {}),
+        ...(existing.config === undefined && Object.keys(config).length > 0 ? { config } : {}),
+      };
       continue;
     }
 
-    const explicitEnabled = typeof rawEnabled === "boolean" ? rawEnabled : undefined;
     const enabled =
-      explicitEnabled ??
-      (HISTORY_RESTORED_DRIVERS.has(driver) && usedProviders.has(driver) ? true : undefined);
+      explicitEnabled ?? (usedInstances.get(driver)?.has(instanceId) ? true : undefined);
     const driverDefault = resolveProviderInstanceEnabled({ driver, config: {} });
     if (Object.keys(config).length === 0 && (enabled === undefined || enabled === driverDefault)) {
       continue;
@@ -1020,6 +1008,12 @@ function migrateLegacyProviderSettings(
       ...(enabled === undefined ? {} : { enabled }),
       config,
     } satisfies ProviderInstanceConfig;
+  }
+
+  for (const [id, instance] of Object.entries(providerInstances)) {
+    if (instance.enabled === undefined && usedInstances.get(instance.driver)?.has(id)) {
+      providerInstances[ProviderInstanceId.make(id)] = { ...instance, enabled: true };
+    }
   }
 
   return {
@@ -1424,12 +1418,11 @@ const make = Effect.gen(function* () {
             ),
           );
 
+    const normalized = normalizeProviderInstances(settings);
     const loaded = migrateProviderDisplayNames(
-      normalizeProviderInstances(
-        legacyProviders === undefined
-          ? settings
-          : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
-      ),
+      legacyProviders === undefined
+        ? normalized
+        : migrateLegacyProviderSettings(normalized, legacyProviders, yield* readProviderHistory),
     );
     const folded = settingsFileTrusted
       ? foldLegacyProjectSettings(loaded, legacyProjectRows)

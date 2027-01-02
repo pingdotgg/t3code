@@ -601,6 +601,66 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect.each(["opencode", "cursor"])(
+    "restores only the matching OpenCode instance for %s work history",
+    (driver) =>
+      Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* sql`
+          INSERT INTO projection_thread_sessions
+            (thread_id, status, provider_name, provider_instance_id, updated_at)
+          VALUES ('thread', 'idle', ${driver}, 'work', CURRENT_TIMESTAMP)
+        `;
+        yield* fs.writeFileString(
+          settingsPath,
+          JSON.stringify({ providers: {}, providerInstances: { work: { driver: "opencode" } } }),
+        );
+
+        const { providerInstances } = yield* service.getSettings;
+        assert.deepEqual(providerInstances, {
+          [ProviderInstanceId.make("work")]: {
+            driver: ProviderDriverKind.make("opencode"),
+            ...(driver === "opencode" ? { enabled: true } : {}),
+          },
+        });
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("keeps explicit default flags ahead of legacy session history", () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      yield* sql`
+        INSERT INTO provider_session_runtime
+          (thread_id, provider_name, adapter_key, status, last_seen_at)
+        VALUES ('one', 'cursor', 'cursor', 'idle', CURRENT_TIMESTAMP),
+               ('two', 'opencode', 'opencode', 'idle', CURRENT_TIMESTAMP)
+      `;
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({
+          providers: { opencode: { enabled: false } },
+          providerInstances: { opencode: { driver: "opencode", config: { binaryPath: "custom" } } },
+        }),
+      );
+
+      yield* service.getSettings;
+      const saved = JSON.parse(yield* fs.readFileString(settingsPath));
+      assert.isUndefined(saved.providers);
+      assert.equal(saved.providerInstances.cursor.enabled, true);
+      assert.deepEqual(saved.providerInstances.opencode, {
+        driver: "opencode",
+        enabled: false,
+        config: { binaryPath: "custom" },
+      });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("reads settings secrets once per settings change", () => {
     let reads = 0;
     const layerSecret = Layer.effect(
