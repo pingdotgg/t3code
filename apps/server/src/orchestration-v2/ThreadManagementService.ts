@@ -2269,13 +2269,20 @@ const make = Effect.gen(function* () {
         )
       )
         return true;
+      // Settling cancels queued automatic runs, except a captain's. Archiving checks the queue itself.
+      const waitsForQueue = input.action === "settle" && records.thread.captain == null;
+      // Queued PR notices keep an older ordinal while later messages run ahead of them.
+      if (
+        waitsForQueue &&
+        records.runs.some(
+          (candidate) => candidate.status === "queued" && candidate.ordinal < run.ordinal,
+        )
+      )
+        return false;
       // A message removed from the queue, or moved into this turn by Send now, leaves a run that
       // never started. It did nothing, so it does not supersede the request.
-      // Queued PR notices keep an older ordinal while later messages run ahead of them.
       const following = records.runs.filter(
-        (candidate) =>
-          (candidate.ordinal > run.ordinal || candidate.status === "queued") &&
-          !cancelledBeforeStart(candidate),
+        (candidate) => candidate.ordinal > run.ordinal && !cancelledBeforeStart(candidate),
       );
       if (following.length > 0) {
         const { messages } = yield* getProjectThreadRecords(input, ["messages"], {
@@ -2297,11 +2304,19 @@ const make = Effect.gen(function* () {
         ) {
           return true;
         }
-        if (following.some((candidate) => !isTerminalRunStatus(candidate.status))) return false;
+        if (
+          following.some((candidate) =>
+            candidate.status === "queued" ? waitsForQueue : !isTerminalRunStatus(candidate.status),
+          )
+        )
+          return false;
         // A wake cancelled before it started (its result was already read in-turn) did nothing.
         if (
           following.some(
-            (candidate) => candidate.status !== "completed" && !cancelledBeforeStart(candidate),
+            (candidate) =>
+              candidate.status !== "queued" &&
+              candidate.status !== "completed" &&
+              !cancelledBeforeStart(candidate),
           )
         )
           return true;

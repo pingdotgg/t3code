@@ -4209,11 +4209,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([
-    { wake: "queued after the turn", ordinal: 3, ending: "completed" },
+    { wake: "queued after the turn until it is completed", ordinal: 3, ending: "completed" },
     // PR notices keep their older ordinal while user messages run ahead of them.
-    { wake: "overtaken by the turn", ordinal: 1, ending: "cancelled" },
+    { wake: "overtaken by the turn until it is cancelled", ordinal: 1, ending: "cancelled" },
+    { wake: "queued after the turn, except a captain's", ordinal: 3, ending: null },
   ] as const)(
-    "holds an agent's settle of its own thread for a notification $wake until it is $ending",
+    "holds an agent's settle of its own thread for a notification $wake",
     ({ ordinal, ending }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4233,7 +4234,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         yield* eventSink.write({
           events: [
-            threadCreatedEvent(`${key}-thread`, makeThread(threadId, now)),
+            threadCreatedEvent(
+              `${key}-thread`,
+              makeThread(
+                threadId,
+                now,
+                ending === null ? { captain: { promotedAt: DateTime.formatIso(now) } } : {},
+              ),
+            ),
             runEvent(`${key}-run`, "run.created", run),
             messageUpdatedEvent(
               `${key}-wake-message`,
@@ -4253,15 +4261,16 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ],
         });
 
-        const steps = yield* Queue.unbounded<"checked the wake" | "tried to settle">();
+        const steps = yield* Queue.unbounded<"kept waiting" | "tried to settle">();
         const getRecords = orchestrator.getThreadRecords;
         using _records = vi
           .spyOn(orchestrator, "getThreadRecords")
           .mockImplementation((target, fields, filter) =>
             getRecords(target, fields, filter).pipe(
               Effect.tap(() =>
-                filter?.messageRunIds?.includes(wake.id)
-                  ? Queue.offer(steps, "checked the wake")
+                // Read only after a first check that did not settle.
+                filter?.turnItemTypes?.includes("run_interrupt_request")
+                  ? Queue.offer(steps, "kept waiting")
                   : Effect.void,
               ),
             ),
@@ -4299,13 +4308,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             ),
           ],
         });
-        // The recorded Stop makes an undecided request check twice, so the second check proves
-        // the first one did not settle.
-        assert.equal(yield* Queue.take(steps), "checked the wake");
-        assert.equal(yield* Queue.take(steps), "checked the wake");
-        const held = yield* orchestrator.getThreadProjection(threadId);
-        assert.isNull(held.thread.settledOverride);
-        assert.equal(held.runs.find(({ id }) => id === wake.id)?.status, "queued");
+        assert.equal(
+          yield* Queue.take(steps),
+          ending === null ? "tried to settle" : "kept waiting",
+        );
+        if (ending === null) yield* Fiber.join(close);
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(before.thread.settledOverride, ending === null ? "settled" : null);
+        assert.equal(before.runs.find(({ id }) => id === wake.id)?.status, "queued");
+        if (ending === null) return;
 
         yield* eventSink.write({
           events: [
