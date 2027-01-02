@@ -7,6 +7,7 @@ import {
   type ProviderThreadId,
   type RunAttemptId,
   type RunId,
+  type ScheduledTaskId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   isDelegatedAppThread,
@@ -644,6 +645,12 @@ export const make = Effect.gen(function* () {
           Date.parse(failure.resetAt) > DateTime.toEpochMillis(now)
         );
       });
+      const isRecurringTask = (taskId: ScheduledTaskId) =>
+        sql`
+          SELECT 1 FROM scheduled_tasks
+          WHERE task_id = ${taskId}
+            AND json_extract(schedule_json, '$.type') IN ('interval', 'fixed_time')
+        `.pipe(Effect.map((rows) => rows.length > 0));
       const resendCandidates = continueAfterRestart
         ? [...unstartedRuns, ...preparingRuns].filter((run) => {
             if (run.status === "preparing") return systemMessageIds.has(run.userMessageId);
@@ -712,13 +719,16 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (systemMessageIds.has(run.userMessageId) && !(yield* belongsToStep(run))) continue;
+        const scheduledTaskId = queuedMessages.find(
+          (message) => message.id === run.userMessageId,
+        )?.scheduledTaskId;
         if (
-          queuedMessages.some(
-            (message) => message.id === run.userMessageId && message.scheduledTaskId !== undefined,
-          ) &&
+          scheduledTaskId !== undefined &&
           (yield* scheduledResendLimited(run).pipe(Effect.mapError(readFailed)))
         ) {
-          retryableMessageIds.add(run.userMessageId);
+          // A held occurrence stops its recurring task until someone resumes it, so skip it instead.
+          if (!(yield* isRecurringTask(scheduledTaskId).pipe(Effect.mapError(readFailed))))
+            retryableMessageIds.add(run.userMessageId);
           continue;
         }
         resentRuns.push(run);

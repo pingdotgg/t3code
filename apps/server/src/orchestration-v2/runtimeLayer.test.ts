@@ -54,6 +54,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
 import type {
   OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderFailure,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ShellSnapshot,
@@ -4822,6 +4823,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         status: "completed" | "failed",
         revision = "",
         patch: Partial<OrchestrationV2Run> = {},
+        failure: Partial<OrchestrationV2ProviderFailure> = {},
       ) =>
         Effect.gen(function* () {
           const run = yield* runFor(key);
@@ -4860,6 +4862,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                           message: "Provider failed.",
                           code: "provider_failed",
                           retryable: null,
+                          ...failure,
                         },
                       },
                     },
@@ -5467,6 +5470,75 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         [],
       );
     }),
+  );
+
+  it.effect.each([
+    { task: "recurring", limit: "active", schedule: "interval", resends: 0, status: "cancelled" },
+    { task: "one-time", limit: "active", schedule: "once", resends: 0, status: "queued" },
+    { task: "one-time", limit: "expired", schedule: "once", resends: 1, status: "starting" },
+  ] as const)(
+    "[#44755] a restart leaves a $task scheduled prompt $status when the usage limit is $limit",
+    ({ task, limit, schedule, resends, status }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const sql = yield* SqlClient.SqlClient;
+        const threadId = ThreadId.make(`restart-limited-${task}-${limit}`);
+        const taskId = ScheduledTaskId.make(`${threadId}:task`);
+        const now = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
+          task_id: taskId,
+          title: "task",
+          prompt: "scheduled",
+          enabled: 1,
+          schedule_json: JSON.stringify({ type: schedule }),
+          project_id: `${threadId}:project`,
+          thread_id: threadId,
+          workspace_strategy_json: '{"type":"root"}',
+          model_selection_json: JSON.stringify(modelSelection),
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_by: "user",
+          creation_source: "web",
+          created_at: now,
+          updated_at: now,
+          last_run_status: "succeeded",
+          run_count: 1,
+        })}`;
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("limited", "user", true);
+        const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+        yield* thread.end("limited", "failed", "", {}, { class: "usage_limit", resetAt });
+        if (limit === "expired") yield* TestClock.adjust("2 hours");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "server",
+          commandId: CommandId.make(`${threadId}:scheduled`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:message:scheduled`),
+          scheduledTaskId: taskId,
+          text: "scheduled",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust("1 second");
+        yield* recovery.recover;
+        const run = yield* thread.runFor("scheduled");
+        assert.equal(run.status, status);
+        assert.equal(run.queueHeld === true, status === "queued");
+        const sent = yield* outbox.listByCommandId(
+          CommandId.make(`command:restart-resend:${run.id}`),
+        );
+        assert.lengthOf(
+          sent.filter((effect) => effect.status === "pending"),
+          resends,
+        );
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect("[#69369] stops resuming a limited thread whose resume keeps crashing the server", () =>
