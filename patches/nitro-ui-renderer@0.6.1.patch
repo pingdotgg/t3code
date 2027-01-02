@@ -4030,7 +4030,7 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..40c214bbef101577fe5904e4ffee7735
        editor.includeFontPadding = false
        editor.minWidth = 0
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt
-index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672d8026039 100644
+index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..4c5d35f32eb4d4a9747adcf92bbf525468284989 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridViewController.kt
 @@ -27,6 +27,7 @@ class HybridViewController : HybridViewControllerSpec(), ActivityAttachment {
@@ -4050,6 +4050,15 @@ index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672
      if (!nativeView.isAttachedToWindow) return
      val value = rootState.safeAreaInsets
      val previous = lastSafeAreaInsets
+@@ -88,6 +89,8 @@ class HybridViewController : HybridViewControllerSpec(), ActivityAttachment {
+     fragment = NitroFragment()
+     fragment.content = nativeView
+     modalContainer = null
++    // Screens read 0 while detached, so the next Activity reports its insets even when they are the same.
++    lastSafeAreaInsets = null
+   }
+ 
+   override val keyboardInset: Double
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..cb61181840d1f79ea4b90f8d23ebfa474a188041 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
