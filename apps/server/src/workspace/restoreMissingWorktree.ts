@@ -15,9 +15,9 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { linkedAdminDir, REMOVAL_MARK, undoStoppedRemoval } from "../vcs/worktreeRemoval.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
-import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
@@ -29,12 +29,21 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
   "WorktreeRecreateError",
   {
     worktreePath: Schema.String,
-    branch: Schema.String,
+    /** Null when only the commit Git held for this folder could come back. */
+    branch: Schema.NullOr(Schema.String),
+    /** Has to be moved away before the next try: a failed restore's copy, files or a link. */
+    keptFolder: Schema.optional(Schema.String),
+    hasFiles: Schema.optional(Schema.Boolean),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return `Could not recreate the worktree for branch '${this.branch}' at ${this.worktreePath}.`;
+    const branch = this.branch === null ? "" : ` for branch '${this.branch}'`;
+    const failed = `Could not recreate the worktree${branch} at ${this.worktreePath}.`;
+    if (this.keptFolder === undefined) return failed;
+    // Windows cannot move a folder a program works in, only what is in it.
+    const inside = this.hasFiles === true ? ", or everything in it," : "";
+    return `${failed} Move ${this.keptFolder}${inside} somewhere else, then send a message to try again.`;
   }
 }
 
@@ -49,6 +58,8 @@ class WorktreeRecreateNoBaseError extends Schema.TaggedError<WorktreeRecreateNoB
 
 // `git worktree remove` skips pnpm junctions on Windows, leaving these behind without a checkout.
 const LEFTOVER_WORKTREE_ENTRIES = new Set(["node_modules", ".next"]);
+
+const isUuid = Schema.is(Schema.String.check(Schema.isUUID(4)));
 
 // A stopped turn can interrupt recovery after `git worktree add` and before the submodules are in.
 // Kept in the worktree's Git admin folder: it outlasts a restart and leaves with the worktree.
@@ -110,19 +121,30 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
+  const projects = yield* ProjectService.ProjectService;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isRemoved = (worktreePath: string) => isRemovedWorktree(fileSystem, path, worktreePath);
   return Effect.fn("findRemovedWorktree")(function* (
-    thread: Pick<WorktreeThread, "worktreePath" | "branch">,
+    thread: Pick<WorktreeThread, "projectId" | "worktreePath" | "branch">,
   ) {
     const { worktreePath } = thread;
-    if (worktreePath === null || thread.branch === null) return Option.none<string>();
+    if (worktreePath === null) return Option.none<string>();
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder === null) {
-      return (yield* isRemoved(worktreePath)) && (yield* isManagedWorktreePath(worktreePath))
-        ? Option.some(worktreePath)
-        : Option.none<string>();
+      if (!(yield* isRemoved(worktreePath)) || !(yield* isManagedWorktreePath(worktreePath)))
+        return Option.none<string>();
+      if (thread.branch !== null) return Option.some(worktreePath);
+      return yield* projects.getById(thread.projectId).pipe(
+        Effect.flatMap(Effect.fromOption),
+        Effect.flatMap(({ workspaceRoot: cwd }) =>
+          gitWorkflow.holdsDeletedWorktreeHead({ cwd, path: worktreePath }),
+        ),
+        Effect.map((held) => (held ? Option.some(worktreePath) : Option.none<string>())),
+        Effect.orElseSucceed(() => Option.none<string>()),
+      );
     }
+    if (thread.branch === null) return Option.none<string>();
     // A project folder that is not a checkout itself may hold nothing but its repositories' links.
     if (
       !taskFolder.projectIsWorktree &&
@@ -138,6 +160,36 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
       isRemoved,
     );
   });
+});
+
+/**
+ * Checks a removed worktree out again on what storage cleanup recorded it had, which is not always
+ * the thread's branch. Returns the record, which the caller forgets once it keeps the checkout, or
+ * null when there is none.
+ */
+export const addSavedCheckout = Effect.fn("restoreMissingWorktree.addSavedCheckout")(function* (
+  gitWorkflow: GitWorkflowService.GitWorkflowService["Service"],
+  input: { readonly cwd: string; readonly worktreePath: string; readonly branch: string },
+  createWorktreeOptions: GitVcsDriver.CreateWorktreeOptions,
+) {
+  const { cwd, worktreePath } = input;
+  const saved = yield* gitWorkflow.findSavedWorktreeHead({ cwd, path: worktreePath });
+  if (saved === null) return null;
+  const { refName, savedRef } = saved;
+  // Git detaches HEAD for a ref outside refs/heads.
+  yield* gitWorkflow
+    .createWorktree({ cwd, refName, path: worktreePath }, createWorktreeOptions)
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new WorktreeRecreateError({
+            worktreePath,
+            branch: refName === savedRef ? input.branch : refName,
+            cause,
+          }),
+      ),
+    );
+  return saved;
 });
 
 export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree")(function* (
@@ -195,35 +247,43 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       Effect.uninterruptible,
     );
   const taskFolders = yield* TaskFolders.TaskFolders;
-  const pendingSubmodulesMark = Effect.fn("restoreMissingWorktree.pendingSubmodulesMark")(
-    function* (worktreePath: string) {
-      const adminDir = parseGitfileTarget(
-        yield* fileSystem.readFileString(path.join(worktreePath, ".git")),
-      );
-      return adminDir === undefined
-        ? null
-        : path.join(path.resolve(worktreePath, adminDir), PENDING_SUBMODULES_MARK);
-    },
-    Effect.orElseSucceed(() => null),
-  );
   const recordPendingSubmodules = Effect.fn("restoreMissingWorktree.recordPendingSubmodules")(
     function* (worktreePath: string) {
-      const mark = yield* pendingSubmodulesMark(worktreePath);
-      if (mark !== null) yield* fileSystem.writeFileString(mark, "");
+      const adminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
+      if (adminDir === null) return null;
+      const mark = path.join(adminDir, PENDING_SUBMODULES_MARK);
+      yield* fileSystem.writeFileString(mark, "");
       return mark;
     },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
   );
-  const findPendingSubmodules = Effect.fn("restoreMissingWorktree.findPendingSubmodules")(
+  // Every turn start asks, so one listing of the small admin folder answers for both marks.
+  const findInterrupted = Effect.fn("restoreMissingWorktree.findInterrupted")(
     function* (worktreePath: string) {
-      const mark = yield* pendingSubmodulesMark(worktreePath);
-      return mark !== null && (yield* fileSystem.exists(mark)) ? mark : null;
+      const adminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
+      if (adminDir === null) return null;
+      const names = yield* fileSystem.readDirectory(adminDir);
+      return {
+        adminDir,
+        removal: names.includes(REMOVAL_MARK),
+        submodules: names.includes(PENDING_SUBMODULES_MARK),
+      };
     },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
     Effect.orElseSucceed(() => null),
   );
-  const finishPendingSubmodules = Effect.fn("restoreMissingWorktree.finishPendingSubmodules")(
+  const finishInterrupted = Effect.fn("restoreMissingWorktree.finishInterrupted")(
     function* (checkout: { readonly cwd: string; readonly worktreePath: string }) {
-      const mark = yield* findPendingSubmodules(checkout.worktreePath);
-      if (mark === null) return;
+      const interrupted = yield* findInterrupted(checkout.worktreePath);
+      if (interrupted?.removal)
+        yield* undoStoppedRemoval(checkout.worktreePath, interrupted.adminDir).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+      if (!interrupted?.submodules) return;
+      const mark = path.join(interrupted.adminDir, PENDING_SUBMODULES_MARK);
       yield* Effect.logWarning("finishing an interrupted worktree checkout", checkout);
       yield* gitWorkflow.updateWorktreeSubmodules(checkout);
       yield* fileSystem.remove(mark, { force: true });
@@ -265,6 +325,11 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   ) {
     const { cwd, worktreePath, branch } = input;
     yield* gitWorkflow.pruneWorktrees({ cwd, path: worktreePath, branch });
+    const saved = yield* addSavedCheckout(gitWorkflow, input, createWorktreeOptions);
+    if (saved !== null) {
+      yield* gitWorkflow.forgetWorktreeHead({ cwd, saved }).pipe(Effect.ignore({ log: true }));
+      return;
+    }
     const localBranchNames = yield* gitWorkflow.listLocalBranchNames(cwd);
     if (localBranchNames.includes(branch)) {
       yield* gitWorkflow.createWorktree(
@@ -328,10 +393,11 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
     const { worktreePath, branch } = thread;
     if (worktreePath === null) return;
-    if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
+    if (branch === null) yield* recreateScratchFolder(thread, worktreePath);
     // A task folder can miss one repository's worktree while the thread's own folder is there.
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder !== null) {
+      if (branch === null) return;
       // An empty plain project folder lost only its repositories, so it counts only when gone.
       const folderRemoved = taskFolder.projectIsWorktree
         ? isRemovedWorktree(fileSystem, path, worktreePath)
@@ -364,7 +430,8 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
                 }),
               ),
               Effect.mapError((cause) =>
-                cause._tag === "WorktreeRecreateNoBaseError"
+                cause._tag === "WorktreeRecreateNoBaseError" ||
+                cause._tag === "WorktreeRecreateError"
                   ? cause
                   : new WorktreeRecreateError({
                       worktreePath: checkout.worktreePath,
@@ -386,7 +453,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
                   worktreePath: repository.worktreePath,
                 })),
               ],
-              finishPendingSubmodules,
+              finishInterrupted,
               { discard: true },
             ),
           ),
@@ -406,17 +473,88 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       );
       return project === undefined ? undefined : { project, worktreePath };
     }
-    const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
+    // Windows says a broken link exists.
+    const exists = yield* (
+      branch === null
+        ? fileSystem.realPath(worktreePath).pipe(
+            Effect.as(true),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+          )
+        : fileSystem.exists(worktreePath)
+    ).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
-    const pending = exists && !leftover && (yield* findPendingSubmodules(worktreePath)) !== null;
-    if ((exists && !leftover && !pending) || !(yield* isManagedWorktreePath(worktreePath))) return;
+    const interrupted = exists && !leftover ? yield* findInterrupted(worktreePath) : null;
+    if (interrupted?.removal) {
+      yield* undoStoppedRemoval(worktreePath, interrupted.adminDir).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
+      );
+    }
+    const pending = branch !== null && interrupted?.submodules === true;
+    const hasGit = fileSystem.exists(path.join(worktreePath, ".git"));
+    const noCheckout =
+      exists && !leftover && !(yield* hasGit.pipe(Effect.orElseSucceed(() => true)));
+    if (
+      (exists && !leftover && !pending && !noCheckout) ||
+      !(yield* isManagedWorktreePath(worktreePath))
+    )
+      return;
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
     if (project === undefined) return;
-    if (pending) {
-      yield* finishPendingSubmodules({ cwd: project.workspaceRoot, worktreePath }).pipe(
+    const target = { cwd: project.workspaceRoot, path: worktreePath };
+    if (noCheckout) {
+      // Files took the folder's place while it was restored: the saved commit is still there.
+      const saved = yield* gitWorkflow
+        .findSavedWorktreeHead(target)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (saved === null) return;
+      const cause = "The folder has files but no checkout.";
+      return yield* new WorktreeRecreateError({
+        worktreePath,
+        branch,
+        keptFolder: worktreePath,
+        hasFiles: true,
+        cause,
+      });
+    }
+    if (branch === null) {
+      const parent = path.dirname(worktreePath);
+      const stagedPrefix = worktreePath + GitVcsDriver.STAGED_RESTORE;
+      const findKeptCopy = fileSystem.readDirectory(parent).pipe(
+        Effect.map((names) => names.map((name) => path.join(parent, name))),
+        Effect.map((all) =>
+          all.find(
+            (folder) =>
+              folder.startsWith(stagedPrefix) && isUuid(folder.slice(stagedPrefix.length)),
+          ),
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const restore = findKeptCopy.pipe(
+        Effect.filterOrFail((kept) => kept === undefined),
+        Effect.andThen(gitWorkflow.restoreDeletedWorktree(target)),
+      );
+      const restored = yield* gitWorkflow.holdsDeletedWorktreeHead(target).pipe(
+        Effect.flatMap((held) => (held ? restore : Effect.succeed(false))),
+        Effect.tapError(() => markRetainedCheckout(worktreePath)),
+        Effect.catch(
+          Effect.fnUntraced(function* (cause) {
+            const keptFolder =
+              cause._tag === "PlatformError" && cause.reason._tag === "AlreadyExists"
+                ? String(cause.reason.pathOrDescriptor)
+                : yield* findKeptCopy;
+            return yield* new WorktreeRecreateError({ worktreePath, branch, keptFolder, cause });
+          }),
+        ),
+      );
+      // With nothing held, turn start reports the missing folder.
+      if (!restored) return;
+    } else if (pending) {
+      yield* finishInterrupted({ cwd: project.workspaceRoot, worktreePath }).pipe(
         Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
       );
     } else {
@@ -431,7 +569,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         ),
         Effect.tapError(() => markRetainedCheckout(worktreePath)),
         Effect.mapError((cause) =>
-          cause._tag === "WorktreeRecreateNoBaseError"
+          cause._tag === "WorktreeRecreateNoBaseError" || cause._tag === "WorktreeRecreateError"
             ? cause
             : new WorktreeRecreateError({ worktreePath, branch, cause }),
         ),

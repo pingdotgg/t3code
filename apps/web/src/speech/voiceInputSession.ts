@@ -1,14 +1,19 @@
 import {
   postProcessEnvironmentTranscript,
   VoiceInputController,
+  voiceConnectionLost,
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
-  type VoiceRecordingHandler,
   type VoiceInputFailure,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
@@ -22,11 +27,12 @@ import type {
   SpeechStreamText,
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts/speech";
-import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
+import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
+import { readPreparedConnection } from "../state/session";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import {
   createAppleSpeechVoiceInputPlatform,
@@ -49,6 +55,7 @@ export const IDLE_VOICE_STATE: VoiceInputState = { phase: "idle", error: null, e
 type DraftInput = {
   readonly text: string;
   readonly selection: { readonly start: number; readonly end: number };
+  readonly appendBoundary?: VoiceDraftSnapshot["appendBoundary"];
 };
 
 /** What a recording needs from its editor, read once when it starts. */
@@ -64,7 +71,9 @@ export type VoiceRecordingContext = {
 };
 
 export type VoiceInputTarget = {
-  readonly attachRecording?: VoiceRecordingHandler | null;
+  readonly attachRecording?:
+    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<void>)
+    | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
@@ -97,7 +106,7 @@ export type VoiceInputSessionActivity = {
 
 type SessionKey = {
   /** Apple Speech and attachment-only sessions don't need an environment. */
-  readonly prepared: PreparedConnection | null;
+  readonly environmentId: EnvironmentId | null;
   readonly grantId: string | null;
   readonly cloudProvider: CloudSpeechProvider | undefined;
   readonly cloudModel: CloudSpeechModelId | undefined;
@@ -147,6 +156,7 @@ export class VoiceInputSession {
   private readonly activityListeners = new Set<() => void>();
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
+  private prepared: PreparedConnection | null = null;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
 
   constructor(key: SessionKey) {
@@ -156,7 +166,7 @@ export class VoiceInputSession {
       | {
           readonly cleanup: SpeechPostProcessingOptions | null;
           readonly cleanupGrant: string | null;
-          readonly cleanupPrepared: PreparedConnection | null;
+          readonly cleanupEnvironmentId: EnvironmentId | null;
         }
       | undefined;
     const platformInput = {
@@ -180,7 +190,7 @@ export class VoiceInputSession {
         });
         recordingPreferences = {
           cleanupGrant,
-          cleanupPrepared: context.cleanupPrepared,
+          cleanupEnvironmentId: context.cleanupPrepared?.environmentId ?? null,
           cleanup: cleanupEnabled
             ? {
                 speechCustomWords,
@@ -210,10 +220,13 @@ export class VoiceInputSession {
         if (!this.disposed) void this.controller.interruptRecording(failure);
       },
     };
-    const platform = key.prepared
+    const platform = key.environmentId
       ? createBrowserVoiceInputPlatform({
           ...platformInput,
-          prepared: key.prepared,
+          getPrepared: () => {
+            if (!this.prepared) throw voiceConnectionLost();
+            return this.prepared;
+          },
           cloudProvider: key.cloudProvider,
           cloudModel: key.cloudModel,
           onText: (preview) => {
@@ -233,13 +246,17 @@ export class VoiceInputSession {
         this.target?.ownerKey !== options.draft.ownerKey
       )
         return null;
-      if (!preferences.cleanupPrepared)
+      // A reconnect since the recording started has replaced the connection.
+      const cleanupPrepared =
+        preferences.cleanupEnvironmentId &&
+        readPreparedConnection(preferences.cleanupEnvironmentId);
+      if (!cleanupPrepared)
         return Promise.reject(
           translatableError(msg("The draft's environment is unavailable for transcript cleanup.")),
         );
       return runEnvironmentSpeech(
         postProcessEnvironmentTranscript(
-          preferences.cleanupPrepared,
+          cleanupPrepared,
           transcript,
           cleanupContext(options.draft),
           preferences.cleanup,
@@ -253,11 +270,23 @@ export class VoiceInputSession {
       recorder: platform.recorder,
       canStart: () => !this.target?.attachRecording || readRawAudioChoice() === true,
       getRecordingHandler: () => {
-        const target = this.target;
-        const attach = target?.attachRecording;
-        if (!target || !attach) return null;
+        if (!this.target?.attachRecording) return null;
         return async (uri, options) => {
-          await attach(uri, options);
+          // The recording has ended: what joins the draft while it is read goes behind it.
+          const addition = beginAttachmentAddition();
+          try {
+            const response = await fetch(uri, { signal: options.signal });
+            const samples = new Float32Array(await response.arrayBuffer());
+            options.signal.throwIfAborted();
+            // An editor that remounted during the read has replaced the target.
+            const attach = this.target?.attachRecording;
+            if (!attach) throw translatableError(msg("This draft is no longer available."));
+            await attach(encodeSpeechWav(samples), addition);
+          } finally {
+            endAttachmentAddition(addition);
+          }
+          const target = this.target;
+          if (!target) return;
           const waiting = this.pendingSubmission && target.waitForSubmission?.(options.signal);
           if (waiting) await waiting;
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
@@ -357,6 +386,12 @@ export class VoiceInputSession {
   };
 
   readonly getActivity = (): VoiceInputSessionActivity => this.activity;
+
+  setConnection(prepared: PreparedConnection | null): void {
+    if (prepared === this.prepared) return;
+    this.prepared = prepared;
+    this.controller.connectionChanged();
+  }
 
   /** The recording's levels so far, mutated in place as each one arrives. */
   readonly getLevelHistory = (): Float32Array => this.levelHistory;
@@ -477,7 +512,7 @@ export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boo
 
 function sameKey(session: VoiceInputSession, key: SessionKey): boolean {
   return (
-    session.key.prepared === key.prepared &&
+    session.key.environmentId === key.environmentId &&
     session.key.grantId === key.grantId &&
     session.key.cloudProvider === key.cloudProvider &&
     session.key.cloudModel === key.cloudModel
@@ -523,7 +558,13 @@ function activeRecording() {
   return null;
 }
 
+export function cancelRawRecordingMatching(matches: (ownerKey: string) => boolean): void {
+  const recording = activeRecording();
+  if (recording?.ownerKey && matches(recording.ownerKey)) recording.cancel();
+}
+
 export function useRetainedVoiceInputSession(input: {
+  readonly environmentId: EnvironmentId | null;
   readonly prepared: PreparedConnection | null;
   readonly grantId: string | null;
   readonly onDevice?: boolean | undefined;
@@ -535,17 +576,20 @@ export function useRetainedVoiceInputSession(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain raw capture independently of changes to the transcription destination
   useEffect(() => (recording ? retainVoiceInputSession(recording.key) : undefined), [recording]);
   const { cloudProvider, cloudModel } = input;
-  const prepared = input.onDevice ? null : input.prepared;
-  const grantId = input.onDevice || prepared ? input.grantId : null;
+  const { prepared } = input;
+  const environmentId = input.onDevice ? null : input.environmentId;
+  const grantId = input.onDevice || environmentId ? input.grantId : null;
   const ready = grantId !== null || rawAudio === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
     if (!ready || typeof navigator === "undefined") return;
-    return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel });
-  }, [ready, prepared, grantId, cloudProvider, cloudModel]);
+    return retainVoiceInputSession({ environmentId, grantId, cloudProvider, cloudModel });
+  }, [ready, environmentId, grantId, cloudProvider, cloudModel]);
   const destinationSession = useSyncExternalStore(subscribeRegistry, () =>
-    ready ? findSession({ prepared, grantId, cloudProvider, cloudModel }) : null,
+    ready ? findSession({ environmentId, grantId, cloudProvider, cloudModel }) : null,
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a reconnect replaces the connection the shared session sends on
+  useEffect(() => destinationSession?.setConnection(prepared), [destinationSession, prepared]);
   return { session: recording ?? destinationSession, destinationSession };
 }
 

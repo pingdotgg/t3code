@@ -26,6 +26,11 @@ it("follows an install by what the environment reports, until it reports the pro
   expect(step(null)).toMatchObject({ kind: "checking" });
   expect(step(idle)).toMatchObject({
     kind: "offer",
+    note: "Runs OpenAI's installer, which may also change your shell profile.",
+  });
+  // T3 Code downloads this one into its own folder.
+  const chatGpt = { ...codex, runtimePaths: { homePath: "/home/.codex", shadowHomePath: null } };
+  expect(step(idle, chatGpt)).toMatchObject({
     note: "Downloads 97 MB to Mac mini.",
   });
   expect(
@@ -80,6 +85,11 @@ it("offers each action for a downloaded program in one place on the provider's p
     canRemove: true,
   });
   expect(program(antigravity, behind, true)).toMatchObject({ action: null, canRemove: true });
+  // That it is installed goes without saying: the page has its version.
+  expect(program(antigravity, { ...behind, installedVersion: "1.5.22" })).toMatchObject({
+    status: null,
+    action: "Reinstall Antigravity",
+  });
   // Signing in offers the install. What a broken download left behind can still be removed.
   const missing = { ...antigravity, installed: false, status: "error" } as ServerProvider;
   const broken = { ...behind, phase: "failed", installedVersion: null } as ProviderInstallState;

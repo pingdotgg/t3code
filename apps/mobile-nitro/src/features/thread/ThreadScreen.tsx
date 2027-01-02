@@ -1,4 +1,15 @@
+import {
+  type CaptainStatus,
+  canRemoveFromCaptain,
+  captainCounts,
+  composerQuestions,
+  captainStatus,
+  captainStatusText,
+  selectCaptainConversation,
+} from "@t3tools/client-runtime/state/captain";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -12,6 +23,18 @@ import {
 } from "@t3tools/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  finishThreadMessageJump,
+  pendingThreadMessageJump,
+  subscribeThreadMessageJump,
+  threadMessageJumpStep,
+} from "@t3tools/client-runtime/thread-message-jump";
+import {
+  connectionRetryLabel,
+  connectionUnavailableLabel,
+  projectThreadContentPresentation,
+  threadSyncStatusLabel,
+} from "@t3tools/client-runtime/thread-connection-status";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
@@ -21,21 +44,25 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import {
   type EnvironmentProject,
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  backgroundWorkRefusedRunId,
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
+  isBackgroundWorkRefusal,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadStatus,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -56,19 +83,29 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
-import { imageMimeType } from "@t3tools/shared/image";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { videoMimeType } from "@t3tools/shared/video";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
+import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -82,6 +119,9 @@ import {
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
+import { environmentCatalog } from "../../state/environmentCatalog.ts";
+import { useDelayedStatus } from "../../lib/useDelayedStatus.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import {
   SplitInspector,
@@ -100,29 +140,47 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
+  environmentSession,
   readEnvironmentScope,
   serverEnvironment,
   useEnvironmentScope,
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
-import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
-import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
+  resumeThreadRun,
+  stopThread,
+  useComposerNotice,
+  useThreadRunControls,
+} from "../../state/threadRun.ts";
+import {
+  editQueuedReply,
+  type PendingThreadMessage,
+  retireDeliveredReplies,
+  threadPendingMessageAtom,
+  threadPendingRepliesAtom,
+} from "../../state/threadOutbox.ts";
+import {
+  captainRequestThreadsAtom,
   composerSettingsAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  runningCaptainAtom,
+  threadActiveAgentCountAtom,
   threadEnvironment,
+  threadSendsInFlightAtom,
   threadStateAtom,
   unconfirmedEnvironmentAtom,
-  visitThread,
 } from "../../state/threads.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -145,11 +203,20 @@ import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands
 import { prewarmMarkdown } from "../markdown/Markdown.tsx";
 import { PendingReviewComments } from "../review/PendingReviewComments.tsx";
 import { ThreadReviewScreen } from "../review/ThreadReviewScreen.tsx";
+import { reconnectEnvironment } from "../settings/environmentActions.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
+import { CaptainRequests } from "./CaptainRequests.tsx";
+import { CaptainWorkerBar } from "./CaptainWorkerBar.tsx";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
-import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
+import { ArtifactTemplateCard, renderArtifactTemplate } from "./ArtifactTemplateCard.tsx";
+import {
+  appendComposerTemplate,
+  Composer,
+  insertComposerCitation,
+  useComposerQuoteLocked,
+} from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
@@ -157,13 +224,9 @@ import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
+import { QueuedPill } from "./QueueSheet.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
-import {
-  ThreadAgentsScreen,
-  ThreadInlineWorkflowCards,
-  ThreadStatusPills,
-  useThreadHasSubagents,
-} from "./ThreadAgentsScreen.tsx";
+import { ThreadAgentsScreen, useThreadHasSubagents } from "./ThreadAgentsScreen.tsx";
 import {
   ThreadInspectorPreviewContext,
   type ThreadInspectorPreviewTarget,
@@ -177,6 +240,11 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
 import { PendingMergeBackRow } from "./ThreadHandoffRow.tsx";
+import {
+  ThreadLifecycleRow,
+  type ThreadLifecycle,
+  useThreadLifecycle,
+} from "./ThreadLifecycleRow.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
@@ -185,11 +253,13 @@ import {
   INITIAL_RUN_FOLD_EXPANSION_STATE,
   isRunFoldLoadFailed,
 } from "./runFoldExpansion.ts";
+import { moveThreadToCaptain } from "./threadCaptainActions.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
 import {
   automationRowId,
   isAutomationMessage,
   LoadEarlier,
+  CaptainStatusRow,
   PendingGuestMessageRow,
   type TimelineActions,
   TimelineContext,
@@ -224,6 +294,14 @@ const ENTRY_CELL_TYPES = [
 ] as const;
 type EntryCellType = (typeof ENTRY_CELL_TYPES)[number];
 
+interface JumpAnchor {
+  readonly type: EntryCellType;
+  readonly key: string;
+  readonly alignment: number;
+  readonly sourceId: MessageId;
+  readonly lastUserMessageKey: string | undefined;
+}
+
 function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
   switch (entry.type) {
     case "message":
@@ -249,7 +327,13 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
   worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
+  captainStatus: {
+    readonly kind: CaptainStatus["kind"];
+    readonly needsYou: boolean;
+    readonly text: string;
+  };
   mergeBack: null;
+  lifecycle: { readonly threadRef: ScopedThreadRef; readonly lifecycle: ThreadLifecycle };
 };
 
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
@@ -268,6 +352,8 @@ const sameEntryRow = (
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
   left.data.dimmed === right.data.dimmed &&
+  left.data.waiting === right.data.waiting &&
+  left.data.editable === right.data.editable &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
 
 const sameHistoryRow = (
@@ -291,6 +377,14 @@ const samePendingGuestRow = (
   right: { readonly data: Rows["pendingGuest"] },
 ) => left.data.guestName === right.data.guestName && left.data.message === right.data.message;
 
+const sameCaptainStatusRow = (
+  left: { readonly data: Rows["captainStatus"] },
+  right: { readonly data: Rows["captainStatus"] },
+) =>
+  left.data.kind === right.data.kind &&
+  left.data.needsYou === right.data.needsYou &&
+  left.data.text === right.data.text;
+
 const renderers = {
   ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, renderEntry])) as Record<
     EntryCellType,
@@ -308,7 +402,13 @@ const renderers = {
   pendingGuest: ({ item }: { readonly item: { readonly data: Rows["pendingGuest"] } }) => (
     <PendingGuestMessageRow guestName={item.data.guestName} message={item.data.message} />
   ),
+  captainStatus: ({ item }: { readonly item: { readonly data: Rows["captainStatus"] } }) => (
+    <CaptainStatusRow {...item.data} />
+  ),
   mergeBack: () => <PendingMergeBackRow />,
+  lifecycle: ({ item }: { readonly item: { readonly data: Rows["lifecycle"] } }) => (
+    <ThreadLifecycleRow {...item.data} />
+  ),
 } satisfies ListRenderers<Rows>;
 
 const MAX_RETAINED_FEED_CACHES = 8;
@@ -335,34 +435,25 @@ const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left === right ||
   (left.length === right.length && left.every((id, index) => id === right[index]));
 
+const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
 const NO_APPROVALS: ReadonlyArray<never> = [];
 
 /** A new thread's first message as its feed row, until the server lists the real one. */
 function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"] {
-  const recordings = pending.attachments.filter((file) => voiceMessageDuration(file) !== null);
-  const media: string[] = [];
-  const files: string[] = [];
-  for (const file of pending.attachments) {
-    if (voiceMessageDuration(file) !== null) continue;
-    if (recordings.length > 0 && (imageMimeType(file) !== null || videoMimeType(file) !== null)) {
-      media.push(file.name);
-    } else {
-      files.push(file.name);
-    }
-  }
+  const local = pending.attachments.filter((file) => "path" in file);
   return {
     type: "message",
     id: pending.messageId,
     createdAt: pending.createdAt,
-    pendingRecordings: recordings.filter((file) => "path" in file),
-    pendingMediaLabel: media.join(", "),
-    pendingFileLabel: recordings.length > 0 ? files.join(", ") : "",
+    pendingRecordings: local.filter((file) => voiceMessageDuration(file) !== null),
+    pendingFiles: local.filter((file) => voiceMessageDuration(file) === null),
     message: {
       id: pending.messageId,
       role: "user",
-      text: recordings.length > 0 || pending.text.trim() ? pending.text : files.join(", "),
-      attachments: recordings.filter((file) => "type" in file),
+      text: pending.text,
+      attachments: pending.attachments.filter((file) => "type" in file),
+      ...(pending.context ? { context: pending.context } : {}),
       runId: null,
       streaming: false,
       visibility: "local",
@@ -413,33 +504,147 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
   readonly onBackToAgents?: () => void;
 };
 
+const RECONNECT_ERROR_DELAY_MS = 5_000;
+
 /**
- * apps/mobile's thread sync status: cached messages are checking in while the environment is
- * connected, shown once that has lasted `SYNCING_SHOW_DELAY_MS`. A thread that reads live can
- * still be behind while its socket has not answered since the app came back.
+ * apps/mobile's thread status: what the header says while the environment reconnects or the
+ * messages check in, and the label above the composer when it is not connecting at all. A thread
+ * that reads live can still be behind while its socket has not answered since the app came back.
  */
-function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
+function useThreadStatus(threadRef: ScopedThreadRef, hasDetail: boolean) {
   const { environmentId, threadId } = threadRef;
-  // A stream error keeps `cached` but shows as an error, so it never reads as syncing.
-  const status = useAtomValue(threadStateAtom(environmentId, threadId), (result) => {
-    const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
-    return Option.isSome(state.error) ? null : state.status;
-  });
+  const m = useMessages();
+  const { status, failed } = useAtomValue(threadStateAtom(environmentId, threadId), selectSync);
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
-  const connected =
-    useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
-  const checkingIn =
-    hasDetail &&
-    connected &&
-    (status === "cached" || status === "synchronizing" || (unconfirmed && status === "live"));
-  const [shown, setShown] = useState(false);
-  if (!checkingIn && shown) setShown(false);
-  useEffect(() => {
-    if (!checkingIn) return;
-    const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [checkingIn]);
-  return checkingIn && shown;
+  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const connection = presentation?.connection ?? null;
+  // A thread whose environment is gone closes by itself; until then it has no connection to report.
+  const phase = connection?.phase ?? "connected";
+  const retrying = phase === "connecting" || phase === "reconnecting";
+  const failedAttempt = retrying && connection !== null && connection.error !== null;
+  // Each attempt clears and sets the error again, so only one that lasts changes the label.
+  const retryError = useDelayedStatus(
+    `${environmentId}:${failedAttempt}`,
+    failedAttempt ? "failed" : null,
+    RECONNECT_ERROR_DELAY_MS,
+  );
+  // A machine that keeps failing to answer is as good as disconnected, though it is still retried.
+  const settledPhase = retryError === null ? phase : "available";
+  const connectionLabel = connectionRetryLabel(
+    {
+      connectionError: retryError,
+      connectionState: phase,
+      connectionAwaitingApproval: connection?.awaitingApproval === true,
+    },
+    m,
+  );
+  const content = projectThreadContentPresentation(
+    {
+      hasDetail,
+      detailError: null,
+      detailDeleted: status === "deleted",
+      connectionState: settledPhase,
+    },
+    m,
+  );
+  const syncLabel =
+    connectionLabel === null && (phase === "connected" || !hasDetail || failed)
+      ? threadSyncStatusLabel(
+          unconfirmed && status === "live" ? "synchronizing" : status,
+          content.kind,
+          failed,
+          m,
+        )
+      : null;
+  const key = `${environmentId}:${threadId}`;
+  const shownConnection = useDelayedStatus(key, connectionLabel);
+  const shownSync = useDelayedStatus(key, syncLabel, SYNCING_SHOW_DELAY_MS);
+  return {
+    headerLabel: shownConnection ?? shownSync,
+    syncingMessages: shownConnection === null && shownSync !== null && hasDetail && !failed,
+    // The environment's page has the error; a raw one does not fit one line.
+    unavailableLabel: connectionUnavailableLabel(
+      {
+        connectionError: null,
+        connectionState: settledPhase,
+        environmentLabel: presentation?.entry.target.label ?? null,
+      },
+      m,
+    ),
+    uncached: content.kind === "unavailable" ? content : null,
+  };
+}
+
+// Held while equal, so a streamed update does not render the screen.
+const selectSync = (() => {
+  const values = new Map<string, { readonly status: EnvironmentThreadStatus; failed: boolean }>();
+  return (result: Atom.Type<ReturnType<typeof threadStateAtom>>) => {
+    const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
+    const failed = Option.isSome(state.error);
+    const key = `${state.status}:${failed}`;
+    let value = values.get(key);
+    if (value === undefined) values.set(key, (value = { status: state.status, failed }));
+    return value;
+  };
+})();
+
+/** apps/mobile's floating connection status: why the thread is not updating; a tap reconnects. */
+function ThreadConnectionPill(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string | null;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { environmentId, label } = props;
+  if (label === null) return null;
+  return (
+    <View layout={{ alignItems: "center" }}>
+      <Pressable
+        onPress={() => reconnectEnvironment(environmentId)}
+        accessibilityTitle={`${label}. ${m(msg("Reconnect"))}`}
+      >
+        <GlassSurface
+          cornerRadius={22}
+          interactive
+          layout={{
+            height: 44,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingLeft: 12,
+            paddingRight: 12,
+          }}
+        >
+          <Icon name="wifi.slash" size={13} color={theme.foreground} />
+          <Text fontSize={12} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+            {label}
+          </Text>
+        </GlassSurface>
+      </Pressable>
+    </View>
+  );
+}
+
+// apps/mobile's createScreenVisitTracker: a result that lands in the background or under another
+// screen is still unread, and its phone alert must go out.
+function createScreenVisitTracker(screen: {
+  readonly isFocused: () => boolean;
+  readonly addListener: (type: "focus" | "blur", listener: () => void) => () => void;
+}) {
+  return createThreadVisitTracker({
+    threadOpens: appThreadOpens,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+    visit: threadEnvironment.visit,
+    viewingAtom: Atom.make((get) => {
+      const isViewed = () => screen.isFocused() && currentAppState() === "active";
+      const update = () => get.setSelf(isViewed());
+      get.addFinalizer(onAppStateChange(update));
+      get.addFinalizer(screen.addListener("focus", update));
+      get.addFinalizer(screen.addListener("blur", update));
+      return isViewed();
+    }).pipe(Atom.withLabel("nitro:thread-viewed")),
+  });
 }
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
@@ -466,14 +671,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
-  const syncingMessages = useSyncingMessages(threadRef, thread !== null);
+  const { headerLabel, syncingMessages, unavailableLabel, uncached } = useThreadStatus(
+    threadRef,
+    thread !== null,
+  );
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
-  const userInput = requests?.userInputs[0] ?? null;
+  const questions = requests?.userInputs ?? [];
+  const userInput = (shell?.captain ? composerQuestions(questions) : questions)[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
   const guestShare = useThreadGuestShare(threadRef);
 
@@ -501,9 +710,22 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {
     if (missingWorkspace !== null) return;
-    await resumeThreadRun(
+    const result = await resumeThreadRun(
       threadRef,
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
+    );
+    if (result?._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    if (isBackgroundWorkRefusal(error)) {
+      showBackgroundWork();
+      return;
+    }
+    // The composer already says that this connection cannot control the task.
+    const session = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
+    if (sessionDeniesScope(session, AuthOrchestrationOperateScope)) return;
+    void showAlert(
+      m(msg("Could not resume thread")),
+      errorDisplayMessage(error, m) ?? m(msg("Try again.")),
     );
   };
 
@@ -527,9 +749,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const projectTitle =
     useAtomValue(environmentProjects.projectsAtom, selectProjectTitle) ?? params.subtitle;
 
-  useEffect(() => {
-    void visitThread(threadRef);
-  }, [threadRef]);
+  // The tracker follows focus and the app state itself, so returning is not a new open, and a
+  // result that lands while the thread is on screen is read.
+  const [threadVisitTracker] = useState(() => createScreenVisitTracker(navigation));
+  useAtomMount(threadVisitTracker(inspectorPreview === undefined ? threadRef : null));
 
   const focused = useIsFocused();
   const shellRun = shell?.latestRun ?? null;
@@ -558,6 +781,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const projection = thread?.projection ?? null;
   const promptSuggestion = usePromptSuggestion(environmentId, shell, projection?.runs ?? []);
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
+  const runningCaptain = useAtomValue(runningCaptainAtom(threadRef));
+  const isCaptain = shell?.captain != null;
+  const captainRequestThreads = useAtomValue(
+    isCaptain ? captainRequestThreadsAtom(threadRef) : NO_REQUEST_THREADS_ATOM,
+  );
+  const counts =
+    shell === null
+      ? { asks: false, needsYou: 0, working: 0 }
+      : captainCounts(shell, captainRequestThreads);
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
   const canMoveThreads = useCanMoveThreads(environmentId);
   const canMoveWorkspace =
@@ -729,6 +961,21 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   ) {
     setAccessory(null);
   }
+  // A refused message says to press Stop, which only the background line has.
+  const refusedRunId = canShowBackground ? backgroundWorkRefusedRunId(shell) : null;
+  const [seenRefusedRunId, setSeenRefusedRunId] = useState<string | null>(null);
+  if (refusedRunId !== seenRefusedRunId) {
+    setSeenRefusedRunId(refusedRunId);
+    if (refusedRunId !== null) setAccessory("background");
+  }
+  const showBackgroundWork = useCallback(() => setAccessory("background"), []);
+  // So does a refused message that came back to the composer.
+  const notice = useComposerNotice(threadRef);
+  const [seenNotice, setSeenNotice] = useState<typeof notice>(null);
+  if (notice !== seenNotice) {
+    setSeenNotice(notice);
+    if (notice?.blockedByBackgroundWork) setAccessory("background");
+  }
   const hideAccessory = useCallback(() => setAccessory(null), []);
   const activityMenuItems = [
     ...(canShowSideChats
@@ -774,7 +1021,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ? [
           {
             id: "thread-agents",
-            title: m(msg("Agents")),
+            title: isCaptain ? m(msg("Threads")) : m(msg("Agents")),
             icon: "person.2",
             onPress: openAgents,
           },
@@ -1198,11 +1445,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   // A running git action shows here, like apps/mobile's progress toast.
   const subtitle =
     gitMenu.busy ??
-    (syncingMessages
-      ? m(msg("Syncing messages…"))
-      : environmentLabel !== undefined
-        ? `${projectTitle} · ${environmentLabel}`
-        : projectTitle);
+    headerLabel ??
+    (environmentLabel !== undefined ? `${projectTitle} · ${environmentLabel}` : projectTitle);
   const header =
     titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
       ? iosThreadMenuTitle(
@@ -1221,9 +1465,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         : navigation.push("ThreadReview", { environmentId, threadId }),
     [canUseInspectorColumn, environmentId, navigation, openInspectorMode, threadId],
   );
-  const toggleAgentsInspector = useCallback(
-    () => toggleInspectorMode("agents"),
-    [toggleInspectorMode],
+  const openThread = useCallback(
+    (target: ScopedThreadRef, targetTitle: string) => {
+      const state = navigation.getState();
+      if (
+        inspectorPreview === undefined &&
+        threadLinkStep(state.routes, state.index, target) === "pop"
+      ) {
+        navigation.goBack();
+        return;
+      }
+      navigation.push("Thread", { ...target, title: targetTitle, subtitle: "" });
+    },
+    [inspectorPreview, navigation],
   );
   const runHandlersRef = useRef({ stop, resume });
   useLayoutEffect(() => {
@@ -1266,7 +1520,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             environmentId={environmentId}
           />
         ) : null}
-        <ChildThreadApprovals threadRef={threadRef} />
+        {isCaptain ? (
+          // The captain's own question takes the composer's place, so its threads' wait.
+          userInput === null ? (
+            <CaptainRequests threadRef={threadRef} onOpenThread={openThread} />
+          ) : null
+        ) : (
+          <ChildThreadApprovals threadRef={threadRef} />
+        )}
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
@@ -1284,14 +1545,31 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             onClose={accessory === "background" ? hideAccessory : null}
           />
         ) : null}
-        <ThreadInlineWorkflowCards threadRef={threadRef} />
-        <ThreadStatusPills
-          threadRef={threadRef}
-          queuedCount={runControls.queuedCount}
-          hasSubagents={hasSubagents}
-          onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
-        />
+        <ThreadConnectionPill environmentId={environmentId} label={unavailableLabel} />
+        <QueuedPill target={threadRef} count={runControls.queuedCount} />
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
+        {runningCaptain !== null && shell ? (
+          <CaptainWorkerBar
+            captainTitle={runningCaptain.title}
+            onRemove={
+              canOperate && canRemoveFromCaptain(shell.source, runningCaptain.id)
+                ? () =>
+                    void moveThreadToCaptain(threadRef, {
+                      from: {
+                        environmentId: runningCaptain.environmentId,
+                        threadId: runningCaptain.id,
+                      },
+                    })
+                : undefined
+            }
+            onOpenCaptain={() =>
+              openThread(
+                { environmentId: runningCaptain.environmentId, threadId: runningCaptain.id },
+                runningCaptain.title,
+              )
+            }
+          />
+        ) : null}
         {approval ? (
           <PendingApprovalCard
             key={approval.requestId}
@@ -1307,10 +1585,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       approval,
       backgroundTasks.length,
       canOperate,
-      canUseInspectorColumn,
+      isCaptain,
+      openThread,
+      runningCaptain,
+      userInput,
       environmentId,
       guestShare,
-      hasSubagents,
       hideAccessory,
       missingWorkspace,
       openThreadReview,
@@ -1318,7 +1598,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       shell,
       sideChatsShown,
       threadRef,
-      toggleAgentsInspector,
+      unavailableLabel,
     ],
   );
 
@@ -1396,9 +1676,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
           syncingMessages={syncingMessages}
+          uncached={uncached}
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={activeWorkStartedAt}
+          workingThreads={counts.working}
+          threadsNeedingYou={counts.needsYou}
+          captainAsks={counts.asks}
           hasSubagents={hasSubagents}
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
@@ -1424,6 +1708,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               gap: 6,
             }}
           >
+            <ThreadConnectionPill environmentId={environmentId} label={unavailableLabel} />
             <ThreadHandoffCard thread={shell} />
             <ChildThreadApprovals threadRef={threadRef} />
             <ProviderSubagentBar
@@ -1435,6 +1720,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 shell.modelSelection,
                 providerSubagentProvider?.models,
               )}
+              environmentId={environmentId}
               status={providerSubagentStatus}
               inspect={
                 providerSubagentProvider?.driver === "antigravity"
@@ -1444,18 +1730,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               onOpenParent={
                 shell.lineage.parentThreadId === null
                   ? null
-                  : () => {
-                      const parent = { environmentId, threadId: shell.lineage.parentThreadId! };
-                      const state = navigation.getState();
-                      if (
-                        inspectorPreview === undefined &&
-                        threadLinkStep(state.routes, state.index, parent) === "pop"
-                      ) {
-                        navigation.goBack();
-                        return;
-                      }
-                      navigation.push("Thread", { ...parent, title: "", subtitle: "" });
-                    }
+                  : () => openThread({ environmentId, threadId: shell.lineage.parentThreadId! }, "")
               }
             />
           </View>
@@ -1469,6 +1744,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               gap: 6,
             }}
           >
+            <ThreadConnectionPill environmentId={environmentId} label={unavailableLabel} />
             <ThreadHandoffCard thread={shell} />
           </View>
         ) : (
@@ -1491,9 +1767,16 @@ interface ThreadTimelinePaneProps {
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
   readonly syncingMessages: boolean;
+  /** Why this device has no messages to show, when it is not loading them. */
+  readonly uncached: { readonly title: string; readonly detail: string } | null;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly runlessWorkStartedAt: string | null;
   readonly activeWorkStartedAt: string | null;
+  /** Threads this one runs that are at work now. */
+  readonly workingThreads: number;
+  /** Threads this captain runs that wait for the user. */
+  readonly threadsNeedingYou: number;
+  readonly captainAsks: boolean;
   readonly hasSubagents: boolean;
   readonly cwd: string | null;
   readonly canQuoteBase: boolean;
@@ -1501,6 +1784,8 @@ interface ThreadTimelinePaneProps {
   readonly contentSidesLeft: number;
   readonly contentSidesRight: number;
 }
+
+const NOT_CATCHING_UP_ATOM = Atom.make(false);
 
 /**
  * Isolated timeline sibling so tool updates and fold/row toggles never re-render
@@ -1515,9 +1800,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     shellPreparing,
     hasWorktree,
     syncingMessages,
+    uncached,
     latestRun,
     runlessWorkStartedAt,
     activeWorkStartedAt,
+    workingThreads,
+    threadsNeedingYou,
+    captainAsks,
     hasSubagents,
     cwd,
     canQuoteBase,
@@ -1528,6 +1817,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const projection =
     useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ?? null;
   const { environmentId, threadId } = threadRef;
+  const activeAgentCount = useAtomValue(threadActiveAgentCountAtom(threadRef));
+  const workflowAgents = useAtomValue(environmentThreadDetails.workflowAgentCountsAtom(threadRef));
   const theme = useTheme();
   const m = useMessages();
   const locale = useLocale();
@@ -1549,7 +1840,11 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     loading: historyLoading,
     error: historyError,
   } = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
+  const threadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
+  const loadError =
+    projection === null && threadError !== null ? threadErrorText(threadError, m) : null;
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
+  const foldBackgroundUpdates = useAtomValue(preferencesAtom, (p) => p.foldBackgroundUpdates);
   const openAtLastUserMessage = useAtomValue(
     preferencesAtom,
     (p) => p.openThreadsAtLastUserMessage,
@@ -1559,7 +1854,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     () => guestShare?.messages.filter((message) => message.status === "pending") ?? [],
     [guestShare],
   );
-  const mergeBackPending = hasPendingMergeBack(threadId, projection?.contextTransfers);
+  const lifecycle = useThreadLifecycle(threadRef);
   const [feedCache] = useState(() => acquireThreadFeedCache(threadRef));
   const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
   const [foldExpansion] = useState(() =>
@@ -1583,7 +1878,24 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     foldExpansion.activate();
     return () => foldExpansion.dispose();
   }, [foldExpansion]);
+  const [previousLatestRun, setPreviousLatestRun] = useState(latestRun);
+  if (previousLatestRun !== latestRun) {
+    setPreviousLatestRun(latestRun);
+    if (latestRun && previousLatestRun) {
+      foldExpansion.latestRunChanged(previousLatestRun, latestRun);
+    }
+  }
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
+  const threadKey = scopedThreadKey(threadRef);
+  const jumpId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+    pendingThreadMessageJump(threadKey),
+  );
+  // Read only for a jump, so a plain open does not rebuild the rows when its sync answers.
+  const catchingUp = useAtomValue(
+    jumpId === null ? NOT_CATCHING_UP_ATOM : environmentThreadDetails.catchingUpAtom(threadRef),
+  );
+  const [jumpAnchor, setJumpAnchor] = useState<JumpAnchor | null>(null);
+  const revealedMessageId = jumpId ?? jumpAnchor?.sourceId ?? null;
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
   // Latched from the first rows: the user message the thread opens at, or null for its end.
@@ -1601,12 +1913,32 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           history: sameHistoryRow,
           worktreeSetup: sameWorktreeSetupRow,
           pendingGuest: samePendingGuestRow,
+          captainStatus: sameCaptainStatusRow,
           mergeBack: () => true,
+          lifecycle: (left, right) => left.data.lifecycle === right.data.lifecycle,
         },
       }),
   );
 
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
+  const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(threadRef));
+  // A message on its way is already taking the merged context along.
+  const sendsInFlight = useAtomValue(threadSendsInFlightAtom(scopedThreadKey(threadRef)));
+  const pendingReplies = useAtomValue(threadPendingRepliesAtom(scopedThreadKey(threadRef)));
+  const sequence = useAtomValue(environmentThreadDetails.sequenceAtom(threadRef), (value) =>
+    pendingReplies.length === 0 ? 0 : value,
+  );
+  const messages = pendingReplies.length === 0 ? undefined : projection?.messages;
+  useEffect(() => {
+    if (pendingReplies.length === 0) return;
+    retireDeliveredReplies(scopedThreadKey(threadRef), { sequence, messages });
+  }, [pendingReplies, sequence, messages, threadRef]);
+  const mergeBackPending =
+    pendingReplies.length === 0 &&
+    queuedCount === 0 &&
+    pendingMessage === null &&
+    sendsInFlight === 0 &&
+    hasPendingMergeBack(threadId, projection?.contextTransfers);
   const outboxEntry = useMemo(
     () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
     [pendingMessage],
@@ -1625,6 +1957,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       ),
     [items],
   );
+  const replyEntries = useMemo(() => {
+    const listed = new Set<string>(userMessages.map(({ id }) => id));
+    return pendingReplies
+      .filter(({ reply }) => !listed.has(reply.messageId))
+      .map(({ reply, ...state }) => ({ entry: pendingMessageEntry(reply), ...state }));
+  }, [pendingReplies, userMessages]);
   // The outbox retires its stand-in once the thread list counts the message, which lands before
   // this thread's own detail does; keep showing it until the detail lists a message too.
   const listsMessage = userMessages.length > 0;
@@ -1654,6 +1992,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       worktreeSetupSnapshot === null
         ? null
         : {
+            environmentId,
             snapshot: worktreeSetupSnapshot,
             turnStarted: setupTurnStarted,
             onCancel: () =>
@@ -1687,7 +2026,23 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {
-    const feed = buildThreadFeed(items, {
+    const captain = projection?.thread.captain ?? null;
+    const shownItems = selectCaptainConversation(items, captain);
+    const working = activeWorkStartedAt !== null || threadFeedRunIsUnsettled(latestRun);
+    const captainLine =
+      captain === null
+        ? null
+        : captainStatus(
+            {
+              rows: items,
+              shown: shownItems,
+              sending: false,
+              working,
+              counts: { asks: captainAsks, needsYou: threadsNeedingYou, working: workingThreads },
+            },
+            m,
+          );
+    const feed = buildThreadFeed(shownItems, {
       ...(projection ? { attempts: projection.attempts, nodes: projection.nodes } : {}),
       cache: feedCache,
       resolve: m,
@@ -1699,14 +2054,22 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       latestRun,
       expandedRuns,
       expandedGroups,
-      worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
-      runlessWorkActive,
+      // A captain's turns are hidden, so its status row stands in for the feed's working row.
+      captain !== null || (worktreeSetupProps !== null && !setupTurnStarted)
+        ? null
+        : activeWorkStartedAt,
+      captain === null && runlessWorkActive,
       feedCache,
       {
         toolCallVisibility,
-        revealedMessageId: null,
+        foldBackgroundUpdates,
+        revealedMessageId,
         windowsHost,
-        hasSubagents,
+        cutOffRun: cutOffRun(hasMoreHistory ? items[0]?.item : undefined, projection?.runs ?? []),
+        // The captain's status row opens its threads.
+        hasSubagents: hasSubagents && captain === null,
+        activeAgentCount,
+        workflowAgents,
         environmentId,
         childThreadInputs,
       },
@@ -1801,6 +2164,31 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           compactionActive: false,
         },
       });
+      if (loadError !== null) {
+        listed.splice(1, 0, {
+          type: "history",
+          key: "load-error",
+          data: {
+            loading: false,
+            error: `${m(msg("Could not load conversation"))}\n${loadError}`,
+            hasMore: false,
+          },
+        });
+      }
+    }
+    for (const { entry, waiting, editable } of replyEntries) {
+      listed.push({
+        type: "user-message",
+        key: entry.id,
+        data: {
+          entry,
+          expandedRowIds: NO_EXPANDED_ROWS,
+          showAssistantMeta: false,
+          compactionActive: false,
+          waiting,
+          editable,
+        },
+      });
     }
     if (hasMoreHistory || historyError !== null) {
       listed.unshift({
@@ -1826,6 +2214,24 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         },
       });
     }
+    if (captainLine !== null) {
+      listed.push({
+        type: "captainStatus",
+        key: `captain-status:${threadId}`,
+        data: {
+          kind: captainLine.kind,
+          needsYou: captainLine.kind === "threads" && captainLine.needsYou,
+          text: captainStatusText(captainLine, m),
+        },
+      });
+    }
+    if (lifecycle !== null && projection !== null) {
+      listed.push({
+        type: "lifecycle",
+        key: `lifecycle:${threadId}`,
+        data: { threadRef, lifecycle },
+      });
+    }
 
     const lastUserMessage = listed.findLast((item) => item.type === "user-message");
     // Setup and pending rows can arrive before the feed; only its own rows decide the anchor.
@@ -1842,6 +2248,49 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     ) {
       // A message sent after opening takes the anchor, so its turn comes into view.
       setOpenAnchorKey(lastUserMessage.key);
+    }
+    if (jumpId !== null) {
+      const step = threadMessageJumpStep({
+        sourceId: jumpId,
+        feed,
+        presented,
+        latestRun,
+        display: { toolCallVisibility, foldBackgroundUpdates, hasSubagents },
+      });
+      if (step._tag === "show") {
+        const { id: key } = step.entry;
+        setOpenAnchorKey(null);
+        setJumpAnchor((previous) => ({
+          type: entryCellType(step.entry),
+          key,
+          // The list only moves for a changed anchor, so a repeated jump to one row must differ.
+          alignment: previous?.key === key && previous.alignment === 0 ? 0.001 : 0,
+          sourceId: jumpId,
+          lastUserMessageKey: lastUserMessage?.key,
+        }));
+        finishThreadMessageJump(threadKey);
+      } else if (step._tag === "unfold") {
+        foldExpansion.toggle(step.fold.runId, step.fold.deferredWorkItemIds);
+      } else if (step._tag === "load" && (projection === null || historyLoading)) {
+        // The rows that arrive run this again.
+      } else if (
+        step._tag === "load" &&
+        historyError === null &&
+        (hasMoreHistory || items.some((row) => row.item.deferredWork?.deferredTurn === true))
+      ) {
+        void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
+          environmentId,
+          input: { threadId, throughEntryId: jumpId },
+        });
+      } else if (step._tag === "load" && catchingUp) {
+        // The message can be newer than the saved copy on screen, so let the thread catch up first.
+      } else {
+        finishThreadMessageJump(threadKey);
+      }
+    } else if (jumpAnchor !== null && lastUserMessage?.key !== jumpAnchor.lastUserMessageKey) {
+      // A sent message takes the view back from the jump.
+      setJumpAnchor(null);
+      if (openAtLastUserMessage && lastUserMessage) setOpenAnchorKey(lastUserMessage.key);
     }
     // Retaining row versions alone still queues a UIKit snapshot.
     let cancelled = false;
@@ -1925,7 +2374,21 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
             !samePendingGuestRow(previous, item)
           );
         }
+        if (previous.type === "captainStatus" || item.type === "captainStatus") {
+          return (
+            previous.type !== "captainStatus" ||
+            item.type !== "captainStatus" ||
+            !sameCaptainStatusRow(previous, item)
+          );
+        }
         if (previous.type === "mergeBack" || item.type === "mergeBack") return false;
+        if (previous.type === "lifecycle" || item.type === "lifecycle") {
+          return (
+            previous.type !== "lifecycle" ||
+            item.type !== "lifecycle" ||
+            previous.data.lifecycle !== item.data.lifecycle
+          );
+        }
         return !sameEntryRow(previous, item);
       })
     ) {
@@ -1950,6 +2413,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
   }, [
     activeWorkStartedAt,
+    workingThreads,
+    threadsNeedingYou,
+    captainAsks,
+    catchingUp,
     embedWidth,
     environmentId,
     expandedGroups,
@@ -1962,12 +2429,18 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     hasMoreHistory,
     childThreadInputs,
     hasSubagents,
+    activeAgentCount,
+    workflowAgents,
     historyError,
     historyLoading,
     items,
+    jumpAnchor,
+    jumpId,
     openAnchorKey,
     openAtLastUserMessage,
     latestRun,
+    lifecycle,
+    loadError,
     locale,
     m,
     mergeBackPending,
@@ -1975,13 +2448,18 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     pendingGuestMessages,
     preparingWorktree,
     projection,
+    replyEntries,
+    revealedMessageId,
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,
     syncingMessages,
     theme,
     threadId,
+    threadKey,
+    threadRef,
     toolCallVisibility,
+    foldBackgroundUpdates,
     windowsDrivePaths,
     windowsHost,
     worktreeSetupProps,
@@ -1998,12 +2476,28 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const quoteLocked = useComposerQuoteLocked(threadRef);
   const canQuote = canQuoteBase && !quoteLocked;
 
+  // Apart from `canQuote`, whose changes would redraw every reply for it.
+  const renderTemplate = useMemo<TimelineActions["renderTemplate"]>(
+    () =>
+      canQuoteBase
+        ? (template) => (
+            <ArtifactTemplateCard
+              template={template}
+              onUse={() => appendComposerTemplate(threadRef, template)}
+            />
+          )
+        : renderArtifactTemplate,
+    [canQuoteBase, threadRef],
+  );
+
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
       workspaceRoot: cwd,
       canQuote,
+      canQuoteBase,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
+      renderTemplate,
       copyWorkRow: (request, onCopied) => {
         let coordinator = workRowCopyRef.current;
         if (coordinator === null) {
@@ -2028,6 +2522,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           },
         });
       },
+      editPending: (messageId) =>
+        void editQueuedReply(messageId).catch((error: unknown) =>
+          showAlert(mNow(msg("Edit pending message")), errorDisplayMessage(error, mNow) ?? ""),
+        ),
       toggleRow: (rowId, groupId) => {
         setExpandedRows((current) => toggled(current, rowId));
         // A lone call stands in for its group: they open and close together.
@@ -2042,7 +2540,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           input: { threadId },
         }),
     }),
-    [canQuote, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [
+      canQuote,
+      canQuoteBase,
+      cwd,
+      environmentId,
+      foldExpansion,
+      openAgents,
+      renderTemplate,
+      threadId,
+      threadRef,
+    ],
   );
 
   const timeline = useMemo(
@@ -2051,7 +2559,11 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={140}
-        {...(openAnchorKey ? { anchorItem: { type: "user-message", key: openAnchorKey } } : {})}
+        {...(jumpAnchor
+          ? { anchorItem: jumpAnchor }
+          : openAnchorKey
+            ? { anchorItem: { type: "user-message" as const, key: openAnchorKey } }
+            : {})}
         // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
           left: contentSidesLeft,
@@ -2062,7 +2574,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         layout={{ flex: 1 }}
       />
     ),
-    [rows, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
   );
 
   const showEmptyPlaceholder =
@@ -2073,23 +2585,49 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     activeWorkStartedAt === null &&
     pendingGuestMessages.length === 0 &&
     pendingEntry === null &&
+    replyEntries.length === 0 &&
     !historyLoading &&
     !hasMoreHistory;
 
   return (
     <TimelineContext.Provider value={actions}>
       {timeline}
+      {loadError !== null && pendingEntry === null ? (
+        <ThreadPlaceholder
+          title={m(msg("Could not load conversation"))}
+          detail={loadError}
+          left={contentSidesLeft}
+          right={contentSidesRight}
+        />
+      ) : null}
+      {uncached !== null &&
+      loadError === null &&
+      pendingEntry === null &&
+      replyEntries.length === 0 ? (
+        <ThreadPlaceholder {...uncached} left={contentSidesLeft} right={contentSidesRight} />
+      ) : null}
       {showEmptyPlaceholder ? (
-        <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
+        <ThreadPlaceholder
+          title={m(msg("No conversation yet"))}
+          detail={m(
+            msg("Ask the agent to inspect the repo, run a command, or continue the active thread."),
+          )}
+          left={contentSidesLeft}
+          right={contentSidesRight}
+        />
       ) : null}
     </TimelineContext.Provider>
   );
 });
 
-/** Mounted only when the thread is empty, so reading top safe area never runs during timeline scroll. */
-function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: number }) {
+/** Mounted only when the thread has no messages to show, so reading top safe area never runs during timeline scroll. */
+function ThreadPlaceholder(props: {
+  readonly title: string;
+  readonly detail: string;
+  readonly left: number;
+  readonly right: number;
+}) {
   const theme = useTheme();
-  const m = useMessages();
   const vertical = useSafeArea("top");
   const bottomInset = useBottomInset();
   return (
@@ -2112,7 +2650,7 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
         textAlign="center"
         numberOfLines={0}
       >
-        {m(msg("No conversation yet"))}
+        {props.title}
       </Text>
       <Text
         fontSize={14}
@@ -2121,7 +2659,7 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
         numberOfLines={0}
         layout={{ maxWidth: 320 }}
       >
-        {m(msg("Ask the agent to inspect the repo, run a command, or continue the active thread."))}
+        {props.detail}
       </Text>
     </View>
   );

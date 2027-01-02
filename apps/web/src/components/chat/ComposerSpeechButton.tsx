@@ -86,7 +86,8 @@ type SpeechControlsProps = {
   size?: "default" | "compact" | undefined;
   /**
    * Errors, a model download and transcript cleanup report in `ComposerSpeechNotice`, floating
-   * beside this control, so the control keeps one size in every state.
+   * beside this control, so the control keeps one size in every state: the size of the Send
+   * button it sits next to.
    */
   floatingStatus?: boolean | undefined;
   /** A first-use model download in progress: the mic waits as a spinner until it ends. */
@@ -110,9 +111,8 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const recording = phase === "recording";
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (phase === "idle" || phase === "error") && download === null;
-  // A failed transcription keeps its audio, so the next press retries it instead of recording.
-  const retries =
-    !props.rawAudio && phase === "error" && props.state.errorCode === "transcription-failed";
+  // A kept recording or transcript is retried by the next press instead of recording.
+  const retries = !props.rawAudio && props.state.hasRetainedRetry === true;
   const label = idle
     ? retries
       ? gt`Retry transcription`
@@ -139,8 +139,10 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
       render={
         <Button
           type="button"
-          size={props.size === "compact" ? "icon-xs" : "icon-sm"}
-          variant="ghost"
+          size={
+            props.size === "compact" ? "icon-xs" : props.floatingStatus ? "icon-pill" : "icon-sm"
+          }
+          variant={recording ? "secondary" : "ghost"}
           aria-label={label}
           aria-busy={!idle && !recording ? true : undefined}
           aria-disabled={!idle && !recording ? true : undefined}
@@ -194,6 +196,7 @@ export function ComposerSpeechControls(
         error={props.state.error}
         errorAction={props.state.errorAction}
         errorCode={props.state.errorCode}
+        hasRetainedRetry={props.state.hasRetainedRetry}
         disabled={props.disabled ?? false}
         cancelShortcutLabel="Esc"
         onRetry={props.onStart}
@@ -353,6 +356,7 @@ export function ComposerSpeechNotice(props: {
         error={props.state.error}
         errorAction={props.state.errorAction}
         errorCode={props.state.errorCode}
+        hasRetainedRetry={props.state.hasRetainedRetry}
         disabled={props.disabled ?? false}
         cancelShortcutLabel="Esc"
         onRetry={props.onStart}

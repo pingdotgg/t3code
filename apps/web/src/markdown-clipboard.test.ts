@@ -211,6 +211,34 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(serializeRenderedMarkdownFragment(asNode(container))).toBe("first line\nsecond line");
   });
 
+  it("keeps line breaks in preformatted commands copied with surrounding prose", () => {
+    const container = new FakeElement("DIV").append(
+      new FakeElement("P").append(new FakeText("Run")),
+      new FakeElement("PRE").append(
+        new FakeText("npm install"),
+        new FakeElement("BR"),
+        new FakeText("npm test"),
+      ),
+      new FakeElement("P").append(new FakeText("Done")),
+    );
+
+    expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(
+      "Run\n\nnpm install\nnpm test\n\nDone",
+    );
+  });
+
+  it("keeps literal whitespace around nested breaks when copying only a pre", () => {
+    const span = new FakeElement("SPAN").append(
+      new FakeText("  first  "),
+      new FakeElement("BR"),
+      new FakeText("\t# second\n\n"),
+    );
+    const pre = new FakeElement("PRE").append(new FakeElement("CODE").append(span));
+    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(pre)))).toBe(
+      "  first  \n\t# second\n",
+    );
+  });
+
   it.each([
     String.raw`see C:\me\.t3\shot.png`,
     String.raw`edit C:\proj\pkg\__init__.py and C:/temp/**bold**.txt`,
@@ -415,6 +443,17 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(quote)))).toBe(
       "> Note:\n>\n> import os\n>\n>\n> def main():",
     );
+  });
+
+  it("keeps a list with negative numbers one list", () => {
+    const list = new FakeElement("OL", [], { start: "-1" }).append(
+      new FakeElement("LI").append(new FakeText("alpha")),
+      new FakeElement("LI").append(new FakeText("beta")),
+      new FakeElement("LI", [], { value: "-5" }).append(new FakeText("gamma")),
+    );
+    const copied = serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)));
+    expect(copied).toBe("0. alpha\n0. beta\n0. gamma");
+    expect(elementsOf(readBack(copied)).map(textOf)).toEqual(["alpha", "beta", "gamma"]);
   });
 });
 

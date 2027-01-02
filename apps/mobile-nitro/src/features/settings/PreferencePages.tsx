@@ -5,8 +5,7 @@ import {
   HOME_PROJECT_SORT_ORDER_LABELS,
   HomeProjectSortOrder,
 } from "@t3tools/client-runtime/state/home-project-scopes";
-import { SidebarProjectGroupingMode, TimestampFormat } from "@t3tools/contracts/settings";
-import * as Schema from "effect/Schema";
+import { type SidebarProjectGroupingMode, TimestampFormat } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -21,12 +20,15 @@ import {
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
-
-const isGroupingMode = Schema.is(SidebarProjectGroupingMode);
-const isTimestampFormat = Schema.is(TimestampFormat);
-const isHomeProjectSortOrder = Schema.is(HomeProjectSortOrder);
+import {
+  ActionRow,
+  ChoiceMenuRow,
+  ChoiceRow,
+  Note,
+  SettingsPage,
+  ToggleRow,
+  ValueRow,
+} from "./controls.tsx";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -57,18 +59,19 @@ export function KeyboardScreen() {
   const preferences = useAtomValue(preferencesAtom);
   return (
     <SettingsPage>
-      <GroupedSection title={m(msg("Return key"))}>
-        {ENTER_BEHAVIOR_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.behavior}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={preferences.composerEnterBehavior === option.behavior}
-            onPress={() => void savePreferences({ composerEnterBehavior: option.behavior })}
-          />
-        ))}
+      <GroupedSection
+        footer={m(msg("Applies to the composer when a hardware keyboard is connected."))}
+      >
+        <ChoiceMenuRow
+          label={m(msg("Return key"))}
+          options={ENTER_BEHAVIOR_OPTIONS.map(({ behavior, ...option }) => ({
+            id: behavior,
+            ...option,
+          }))}
+          selected={preferences.composerEnterBehavior}
+          onSelect={(composerEnterBehavior) => void savePreferences({ composerEnterBehavior })}
+        />
       </GroupedSection>
-      <Note>{m(msg("Applies to the composer when a hardware keyboard is connected."))}</Note>
       <GroupedSection title={m(msg("Shortcuts"))}>
         <ActionRow
           icon="command"
@@ -84,28 +87,37 @@ export function KeyboardScreen() {
         <GroupedRow title={m(msg("Review changes"))} detail="⇧⌘R" />
         <GroupedRow title={m(msg("Copy PR link or thread"))} detail="⇧⌘C" />
         <GroupedRow title={m(msg("Next machine"))} detail="⇧⌘H" />
+        <GroupedRow title={m(msg("Arrange threads"))} detail="⌥⌘O" />
       </GroupedSection>
     </SettingsPage>
   );
 }
 
-const GROUPING_OPTIONS: Record<
-  SidebarProjectGroupingMode,
-  { readonly title: string; readonly description: string }
-> = {
-  repository: {
+const GROUPING_OPTIONS: ReadonlyArray<{
+  readonly mode: SidebarProjectGroupingMode;
+  readonly title: string;
+  readonly description: string;
+}> = [
+  {
+    mode: "repository",
     title: msg("Repository"),
     description: msg("Matching repositories appear as one project."),
   },
-  repository_path: {
+  {
+    mode: "repository_path",
     title: msg("Repository path"),
     description: msg("Keep monorepo paths separate."),
   },
-  separate: {
+  {
+    mode: "separate",
     title: msg("Separate"),
     description: msg("Show every workspace as its own project."),
   },
-};
+];
+
+/** A client enum's choices for a menu row. */
+const choices = <Id extends string>(ids: ReadonlyArray<Id>, labels: Readonly<Record<Id, string>>) =>
+  ids.map((id) => ({ id, title: labels[id] }));
 
 export function GeneralScreen() {
   const m = useMessages();
@@ -124,65 +136,25 @@ export function GeneralScreen() {
           chevron="right"
           onPress={() => navigation.navigate("Language")}
         />
-        <ValueRow
+        <ChoiceMenuRow
           label={m(msg("Time format"))}
-          value={m(TIMESTAMP_FORMAT_LABELS[preferences.timestampFormat])}
-          chevron="down"
-          menu={
-            <MenuOverlay
-              accessibilityTitle={m(msg("Time format"))}
-              items={TimestampFormat.literals.map((id) => ({
-                id,
-                title: m(TIMESTAMP_FORMAT_LABELS[id]),
-                group: "timestampFormat",
-                on: id === preferences.timestampFormat,
-              }))}
-              onSelect={(id) => {
-                if (isTimestampFormat(id)) void savePreferences({ timestampFormat: id });
-              }}
-            />
-          }
+          options={choices(TimestampFormat.literals, TIMESTAMP_FORMAT_LABELS)}
+          selected={preferences.timestampFormat}
+          onSelect={(timestampFormat) => void savePreferences({ timestampFormat })}
         />
       </GroupedSection>
       <GroupedSection separated title={m(msg("Projects"))}>
-        <ValueRow
+        <ChoiceMenuRow
           label={m(msg("Project grouping"))}
-          value={m(GROUPING_OPTIONS[preferences.projectGroupingMode].title)}
-          chevron="down"
-          menu={
-            <MenuOverlay
-              accessibilityTitle={m(msg("Project grouping"))}
-              items={SidebarProjectGroupingMode.literals.map((id) => ({
-                id,
-                title: m(GROUPING_OPTIONS[id].title),
-                subtitle: m(GROUPING_OPTIONS[id].description),
-                group: "projectGroupingMode",
-                on: id === preferences.projectGroupingMode,
-              }))}
-              onSelect={(id) => {
-                if (isGroupingMode(id)) void savePreferences({ projectGroupingMode: id });
-              }}
-            />
-          }
+          options={GROUPING_OPTIONS.map(({ mode, ...option }) => ({ id: mode, ...option }))}
+          selected={preferences.projectGroupingMode}
+          onSelect={(projectGroupingMode) => void savePreferences({ projectGroupingMode })}
         />
-        <ValueRow
+        <ChoiceMenuRow
           label={m(msg("Project order"))}
-          value={m(HOME_PROJECT_SORT_ORDER_LABELS[preferences.projectSortOrder])}
-          chevron="down"
-          menu={
-            <MenuOverlay
-              accessibilityTitle={m(msg("Project order"))}
-              items={HomeProjectSortOrder.literals.map((id) => ({
-                id,
-                title: m(HOME_PROJECT_SORT_ORDER_LABELS[id]),
-                group: "projectSortOrder",
-                on: id === preferences.projectSortOrder,
-              }))}
-              onSelect={(id) => {
-                if (isHomeProjectSortOrder(id)) void savePreferences({ projectSortOrder: id });
-              }}
-            />
-          }
+          options={choices(HomeProjectSortOrder.literals, HOME_PROJECT_SORT_ORDER_LABELS)}
+          selected={preferences.projectSortOrder}
+          onSelect={(projectSortOrder) => void savePreferences({ projectSortOrder })}
         />
       </GroupedSection>
       <GroupedSection separated title={m(msg("Confirmations"))}>
@@ -217,6 +189,17 @@ export function GeneralScreen() {
           title={m(msg("Working section"))}
           value={preferences.workingShelfEnabled}
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
+        />
+      </GroupedSection>
+      <GroupedSection
+        footer={m(
+          msg`Organize threads into project folders, similar to ${{ claudeCode: "Claude Code" }} and ${{ codex: "Codex" }}.`,
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Boring sidebar"))}
+          value={preferences.boringSidebarEnabled}
+          onChange={(boringSidebarEnabled) => void savePreferences({ boringSidebarEnabled })}
         />
       </GroupedSection>
       <GroupedSection title={m(msg("New threads"))}>
@@ -280,15 +263,15 @@ export function ChatScreen() {
   return (
     <SettingsPage>
       <GroupedSection title={m(msg("While the agent is running"))}>
-        {FOLLOW_UP_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.behavior}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={preferences.followUpBehavior === option.behavior}
-            onPress={() => void savePreferences({ followUpBehavior: option.behavior })}
-          />
-        ))}
+        <ChoiceMenuRow
+          label={m(msg("Your messages"))}
+          options={FOLLOW_UP_OPTIONS.map(({ behavior, ...option }) => ({
+            id: behavior,
+            ...option,
+          }))}
+          selected={preferences.followUpBehavior}
+          onSelect={(followUpBehavior) => void savePreferences({ followUpBehavior })}
+        />
       </GroupedSection>
       <Note>
         {m(msg("Long-press on send, which uses the other option once, is not available yet."))}

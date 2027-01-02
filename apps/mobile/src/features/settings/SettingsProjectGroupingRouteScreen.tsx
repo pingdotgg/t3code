@@ -22,7 +22,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { LanguageSettingsRow } from "./SettingsLanguageRouteScreen";
-import { NewThreadSettingsSection, WorkingSectionSettings } from "./ThreadSettingsSections";
+import { NewThreadSettingsSection, SidebarSettings } from "./ThreadSettingsSections";
 
 const isGroupingMode = Schema.is(SidebarProjectGroupingMode);
 const isTimestampFormat = Schema.is(TimestampFormat);
@@ -74,8 +74,8 @@ export function SettingsProjectGroupingRouteScreen() {
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
   const preferences = AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value : null;
+  const preferencesReady = preferences !== null;
   const timestampFormat = preferences?.timestampFormat ?? "locale";
   const projectSortOrder = preferences?.projectSortOrder ?? "updated_at";
   const groupingMode = resolveMobileProjectGroupingSettings(
@@ -160,7 +160,7 @@ export function SettingsProjectGroupingRouteScreen() {
             />
           ))}
         </SettingsSection>
-        <WorkingSectionSettings />
+        <SidebarSettings />
         <NewThreadSettingsSection />
       </ScrollView>
     </SettingsScreen>
