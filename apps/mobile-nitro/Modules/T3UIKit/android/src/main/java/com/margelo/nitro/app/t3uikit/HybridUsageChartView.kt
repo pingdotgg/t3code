@@ -73,7 +73,7 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
   var onSelectIndex: Callback<(index: Double) -> Unit>? = null
 
   fun update(dataJson: String, ruleColorHex: String) {
-    rulePaint.color = parseHexColor(ruleColorHex) ?: 0xAA888888.toInt()
+    rulePaint.color = parseCssColor(ruleColorHex) ?: 0xAA888888.toInt()
     val parsed = ArrayList<ChartBucket>()
     var peak = 0.0
     runCatching {
@@ -90,7 +90,7 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
             segs.add(
               ChartSegment(
                 value = s.optDouble("value", 0.0),
-                color = parseHexColor(s.optString("color")) ?: Color.GRAY,
+                color = parseCssColor(s.optString("color")) ?: Color.GRAY,
               ),
             )
           }
@@ -127,7 +127,7 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
         if (segHeight <= 0f) continue
         val top = max(0f, bottom - segHeight)
         barPaint.color = seg.color
-        barPaint.alpha = if (dimmed) 90 else 255
+        if (dimmed) barPaint.alpha = (barPaint.alpha * 90) / 255
         rect.set(left, top, right, bottom)
         if (segIndex == bucket.segments.lastIndex) {
           canvas.drawRoundRect(rect, radius, radius, barPaint)
@@ -170,21 +170,5 @@ private class UsageBarChartCanvasView(context: Context) : View(context) {
       }
     }
     return super.onTouchEvent(event)
-  }
-
-  private fun parseHexColor(raw: String?): Int? {
-    if (raw.isNullOrBlank()) return null
-    val text = raw.trim()
-    return runCatching {
-      when {
-        text.length == 9 && text.startsWith("#") -> {
-          val rrggbb = text.substring(1, 7)
-          val aa = text.substring(7, 9)
-          Color.parseColor("#$aa$rrggbb")
-        }
-        text.startsWith("#") -> Color.parseColor(text)
-        else -> null
-      }
-    }.getOrNull()
   }
 }

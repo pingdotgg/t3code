@@ -98,7 +98,7 @@ final class UsageChartHostView: UIView {
   }
 
   func update(dataJson: String, ruleColorHex: String) {
-    model.ruleColor = Self.color(from: ruleColorHex) ?? .secondary
+    model.ruleColor = cssColor(ruleColorHex).map(SwiftUI.Color.init(uiColor:)) ?? .secondary
     guard let data = dataJson.data(using: .utf8),
       let parsed = try? JSONDecoder().decode([ChartBucketDTO].self, from: data)
     else {
@@ -128,7 +128,7 @@ final class UsageChartHostView: UIView {
               day: bucket.day,
               provider: segment.provider,
               value: segment.value,
-              color: Self.color(from: segment.color) ?? .secondary
+              color: cssColor(segment.color).map(SwiftUI.Color.init(uiColor:)) ?? .secondary
             ))
         }
       }
@@ -138,20 +138,6 @@ final class UsageChartHostView: UIView {
     if let selected = model.selectedIndex, selected >= parsed.count {
       model.selectedIndex = nil
     }
-  }
-
-  private static func color(from hex: String) -> SwiftUI.Color? {
-    let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
-    let raw = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
-    guard raw.count == 6 || raw.count == 8, let value = UInt64(raw, radix: 16) else { return nil }
-    let rgba = raw.count == 6 ? (value << 8) | 0xFF : value
-    return SwiftUI.Color(
-      .sRGB,
-      red: Double((rgba >> 24) & 0xFF) / 255.0,
-      green: Double((rgba >> 16) & 0xFF) / 255.0,
-      blue: Double((rgba >> 8) & 0xFF) / 255.0,
-      opacity: Double(rgba & 0xFF) / 255.0
-    )
   }
 }
 
