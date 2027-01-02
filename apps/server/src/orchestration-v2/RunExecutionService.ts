@@ -2279,6 +2279,14 @@ export const layer: Layer.Layer<
         const withMessageMedia = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
         ) {
+          // Runs that share a provider session all see its events. Each keeps its own images.
+          const reply =
+            event.type === "message.updated"
+              ? event.message
+              : event.type === "turn_item.updated"
+                ? event.turnItem
+                : null;
+          if (reply?.threadId === input.run.threadId && reply.runId !== input.run.id) return event;
           if (
             event.type === "message.updated" &&
             event.message.role === "assistant" &&
@@ -2815,18 +2823,14 @@ export const layer: Layer.Layer<
                   event.type !== "prompt_suggestion.updated" &&
                   event.type !== "provider_session.updated",
               ),
+              Stream.mapEffect(withMessageMedia),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>
               event.type === "idle_flush"
                 ? flushIdleSnapshots(event.at)
                 : Effect.gen(function* () {
-                    const routed = yield* routeEvent(event);
-                    yield* ingestEvent(
-                      routed.accepted
-                        ? { accepted: true, event: yield* withMessageMedia(routed.event) }
-                        : routed,
-                    );
+                    yield* ingestEvent(yield* routeEvent(event));
                   }),
             Effect.gen(function* () {
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
