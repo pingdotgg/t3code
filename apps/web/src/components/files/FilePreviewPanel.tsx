@@ -1975,15 +1975,13 @@ function FilePreviewPanelContent({
             : null;
   // Document and binary file previews render their own actions, including the rendered toggle.
   const rendersDocumentPreview =
-    !isMedia &&
-    !renderBrowserFile &&
-    (isDocument || (!isSvg && file.readError?.failure === "binary_file"));
+    !isMedia && !renderBrowserFile && (isDocument || file.readError?.failure === "binary_file");
   const canToggleRendered =
     previewPath !== null &&
     attachment === undefined &&
     renderedMode !== null &&
-    // HTML keeps it: it swaps in the browser preview, which the document preview cannot.
-    (isHtml || !rendersDocumentPreview) &&
+    // HTML and SVG keep it: it swaps in the panel's own preview, which the document preview cannot.
+    (isHtml || isSvg || !rendersDocumentPreview) &&
     (!isMarkdown || markdownRenderable);
   const showsRawText =
     previewPath !== null &&
@@ -2591,15 +2589,15 @@ function FilePreviewPanelContent({
             />
           ) : relativePath &&
             absolutePath &&
-            (isDocument || (!isSvg && file.readError?.failure === "binary_file")) ? (
+            (isDocument || file.readError?.failure === "binary_file") ? (
             <WorkspaceDocumentPreview
               key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
               environmentId={environmentId}
               threadRef={threadRef}
               draft={draft}
               document={isDocument}
-              // The panel's toggle already chose source over its own browser preview.
-              sourceOnly={isHtml}
+              // The panel's toggle already chose source over its own rendered view.
+              sourceOnly={isHtml || isSvg}
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath.split(/[\\/]/).at(-1) || relativePath}
