@@ -1575,7 +1575,8 @@ class StopRawVoice extends Command.Service<StopRawVoice>()("t3/ComposerStopRawVo
                     : attachRecordingToDraft(owners, api, uploads, key, environmentId, left),
                 ),
                 Effect.ignore,
-                Effect.forkDetach,
+                // Started here, not on the leaving composer's dispatcher, which may never run it.
+                Effect.forkDetach({ startImmediately: true }),
               ),
             ),
           );
@@ -9216,7 +9217,12 @@ const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string)
 
 const selectModelOption = ($: ComposerStep, id: string, value: string | boolean) => {
   const key = modelKey($.props.provider, $.props.model);
-  const next = withSelection(optionsFor($.model, $.props), id, value);
+  const next = withSelection(
+    findCatalogModel(viewOf($).catalog, $.props.provider, $.props.model),
+    optionsFor($.model, $.props),
+    id,
+    value,
+  );
   // apps/web's persistSticky: the model's traits are remembered for its next pick.
   const sticky = withStickyOptions($.model.stickyOptions, key, next);
   const step = $.evolve({

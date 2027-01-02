@@ -4,6 +4,7 @@ import {
   T3_FILE_ICON_SPRITE,
   T3_PIERRE_ICONS,
 } from "@t3tools/shared/fileTreeIcons";
+import { INLINE_CODE_POSITION_PATTERN } from "@t3tools/shared/markdownLinks";
 import { fileBasename } from "@t3tools/shared/path";
 
 // Pierre's coloured file-type icons (as apps/web's tree draws them) as an inline style, so any
@@ -77,7 +78,11 @@ function symbolMask(name: string): string | undefined {
  */
 export const fileTypeIconStyle = (path: string, size = 14): string | null => {
   // Pierre splits paths only on `/`, so a Windows path would lose its filename-specific icon.
-  const icon = getResolver().resolveIcon("file-tree-icon-file", fileBasename(path));
+  // A line position (`:12`, `#L12`) is not part of the name, as apps/web's resolveFileIcon.
+  const icon = getResolver().resolveIcon(
+    "file-tree-icon-file",
+    fileBasename(path).replace(INLINE_CODE_POSITION_PATTERN, ""),
+  );
   const mask = symbolMask(icon.name);
   if (mask === undefined) return null;
   const documentColor = DOCUMENT_ICON_COLORS[icon.name];

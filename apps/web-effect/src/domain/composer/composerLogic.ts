@@ -372,8 +372,11 @@ export function buildMenuItems(
         threadId: thread.threadId,
         matchedByTypo: thread.matchedByTypo === true,
       }));
-    // The picker hides older models by default, so they don't fill the mention list's cap.
-    const mentionable = context.modelOptions.filter((option) => option.isLegacy !== true);
+    // The picker hides older models by default, so they don't fill the mention list's cap. A
+    // model Settings hides stays listed only for the thread already on it, as apps/web.
+    const mentionable = context.modelOptions.filter(
+      (option) => option.isLegacy !== true && option.isHidden !== true,
+    );
     const models = rankComposerModelMentions(mentionable, trigger.query, (option) => ({
       driverKind: option.provider,
       providerDisplayName: option.providerLabel,

@@ -106,6 +106,17 @@ function rowRanges(row: Element, query: string): Array<Range> {
   return ranges;
 }
 
+/** How far to scroll `box` to show a match at `rect` with some margin. */
+const revealDelta = (rect: DOMRect, box: DOMRect) => {
+  const margin = Math.min(FIND_MATCH_VIEW_MARGIN, Math.max(0, (box.height - rect.height) / 2));
+  // A match taller than the space keeps its top in view rather than its bottom.
+  return rect.top < box.top + margin
+    ? rect.top - box.top - margin
+    : rect.bottom > box.bottom - margin
+      ? Math.min(rect.bottom - box.bottom + margin, rect.top - box.top - margin)
+      : 0;
+};
+
 /**
  * Paints find matches in the rows the timeline has rendered with the CSS Custom Highlight API,
  * so markdown is never rewritten, and brings the active one into view once its row renders.
@@ -155,20 +166,18 @@ export const HighlightFindMatches = Mount.make(
       };
       const reveal = (range: Range) => {
         const viewport = node.closest<HTMLElement>("[data-thread-timeline]");
-        const rect = range.getBoundingClientRect();
+        let rect = range.getBoundingClientRect();
         if (!viewport || rect.height === 0) return false;
-        const box = viewport.getBoundingClientRect();
-        const margin = Math.min(
-          FIND_MATCH_VIEW_MARGIN,
-          Math.max(0, (box.height - rect.height) / 2),
+        // apps/web: a long message keeps its height limit and scrolls to the match itself.
+        const start = range.startContainer;
+        const body = (start.nodeType === 1 ? (start as Element) : start.parentElement)?.closest(
+          "[data-thread-find-scroll]",
         );
-        // A match taller than the space keeps its top in view rather than its bottom.
-        const delta =
-          rect.top < box.top + margin
-            ? rect.top - box.top - margin
-            : rect.bottom > box.bottom - margin
-              ? Math.min(rect.bottom - box.bottom + margin, rect.top - box.top - margin)
-              : 0;
+        if (body) {
+          body.scrollTop += revealDelta(rect, body.getBoundingClientRect());
+          rect = range.getBoundingClientRect();
+        }
+        const delta = revealDelta(rect, viewport.getBoundingClientRect());
         if (Math.abs(delta) >= 1) viewport.scrollTop += delta;
         return true;
       };

@@ -256,7 +256,15 @@ const rowsByProjection = new WeakMap<OrchestrationV2ThreadProjection, ReadonlyAr
 const guestRows = (projection: OrchestrationV2ThreadProjection) => {
   let rows = rowsByProjection.get(projection);
   if (rows === undefined) {
-    rows = projectThreadSnapshot(projection).rows;
+    rows = projectThreadSnapshot(
+      projection,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    ).rows;
     rowsByProjection.set(projection, rows);
   }
   return rows;

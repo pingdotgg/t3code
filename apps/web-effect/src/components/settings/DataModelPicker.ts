@@ -14,7 +14,10 @@ import {
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type ProviderOptionDescriptor } from "@t3tools/contracts/model";
-import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+import {
+  compatibleProviderOptionSelections,
+  getProviderOptionDescriptors,
+} from "@t3tools/shared/model";
 import { selectsPlanAgent, withoutPlanAgentOption } from "../composer/modelOptions.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -735,21 +738,23 @@ export const DataModelPicker = Html.component({
         if (index === -1) return $.model;
         const id = value.slice(0, index);
         const choice = value.slice(index + SEPARATOR.length);
-        const descriptor = modelDescriptors(
-          $.props.models.find(
-            (option) =>
-              option.provider === $.props.value?.instanceId &&
-              option.model === $.props.value?.model,
-          ),
-          $.props.optionValues,
-        ).find((entry) => entry.id === id);
+        const active = $.props.models.find(
+          (option) =>
+            option.provider === $.props.value?.instanceId && option.model === $.props.value?.model,
+        );
+        const descriptor = modelDescriptors(active, $.props.optionValues).find(
+          (entry) => entry.id === id,
+        );
         const next: string | boolean = descriptor?.type === "boolean" ? choice === "on" : choice;
+        const picked = { id, value: next };
+        // apps/web's replaceDescriptorCurrentValue: options the model cannot run with the pick move.
         return $.emit(
           DataModelPickerEvents.ChangedOptions({
-            options: [
-              ...$.props.optionValues.filter((entry) => entry.id !== id),
-              { id, value: next },
-            ],
+            options: compatibleProviderOptionSelections(
+              active?.descriptors ?? [],
+              [...$.props.optionValues.filter((entry) => entry.id !== id), picked] as never,
+              [picked] as never,
+            ),
           }),
         );
       },

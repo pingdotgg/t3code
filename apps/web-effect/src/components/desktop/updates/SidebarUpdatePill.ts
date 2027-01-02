@@ -84,7 +84,7 @@ const SidebarUpdatePillMessage = UiSchema.TaggedEnum({
     description: Schema.optional(Schema.String),
   },
   Ticked: { now: Schema.Number },
-  FinishedProviderCheck: {},
+  FinishedDialogCheck: {},
   CheckedProviders: { lines: Schema.Array(Schema.String) },
   CountedRunningThreads: { stopped: Schema.Number, continuing: Schema.Number },
   PressedConfirmEverything: {},
@@ -259,7 +259,8 @@ const PillModel = Schema.Struct({
   confirming: Schema.Boolean,
   /** Holds the downloaded version the question named, which is the one installed. */
   confirmingInstall: ConfirmDialog.State(Schema.String),
-  checkingProviders: Schema.Boolean,
+  /** Checks the Update everything dialog started that still run; reopening can start more. */
+  dialogChecks: Schema.Number,
   running: Schema.NullOr(Schema.Struct({ stopped: Schema.Number, continuing: Schema.Number })),
   now: Schema.Number,
   /** The language when the first machines arrived, for the notices that report a run after this app relaunched. */
@@ -447,7 +448,7 @@ export const SidebarUpdatePill = Html.component({
       run: null,
       confirming: false,
       confirmingInstall: null,
-      checkingProviders: false,
+      dialogChecks: 0,
       running: null,
       now: 0,
     }),
@@ -511,18 +512,21 @@ export const SidebarUpdatePill = Html.component({
         const everything = everythingOf($.model, messagesFor(locale));
         if (everything.confirmsEverything) {
           // Machines that still cache an older latest version add their rows while it is open.
-          const opened = $.evolve({ confirming: true, checkingProviders: true, running: null });
           // With no app update on offer, a newer build found now adds this app's row too.
-          const checked =
-            $.reads.desktop && everything.action === "none" && canCheckForUpdate(state)
-              ? opened.run(CheckForDesktopUpdate.make({ locale }).pipe(Command.asNoop))
-              : opened;
+          const checksApp =
+            $.reads.desktop && everything.action === "none" && canCheckForUpdate(state);
+          // apps/web: it says it is checking until every check it started ends.
+          const finished = () => SidebarUpdatePillMessage.FinishedDialogCheck();
+          const opened = $.evolve({
+            confirming: true,
+            dialogChecks: (count) => count + (checksApp ? 2 : 1),
+            running: null,
+          });
+          const checked = checksApp
+            ? opened.run(CheckForDesktopUpdate.make({ locale }).pipe(Command.map(finished)))
+            : opened;
           return checked
-            .run(
-              RefreshProviderUpdates.make({ locale: null }).pipe(
-                Command.map(() => SidebarUpdatePillMessage.FinishedProviderCheck()),
-              ),
-            )
+            .run(RefreshProviderUpdates.make({ locale: null }).pipe(Command.map(finished)))
             .run(
               CountRunningThreads.make(restartIds(everything.plan)).pipe(
                 Command.map((counts) => SidebarUpdatePillMessage.CountedRunningThreads(counts)),
@@ -571,7 +575,7 @@ export const SidebarUpdatePill = Html.component({
         const step = $.evolve({ pending: false });
         return toast === null ? step : step.send(Toast.Owner, toast);
       },
-      FinishedProviderCheck: ($) => $.evolve({ checkingProviders: false }),
+      FinishedDialogCheck: ($) => $.evolve({ dialogChecks: (count) => Math.max(0, count - 1) }),
       CheckedProviders: ($, { lines }) =>
         lines.length === 0
           ? $.model
@@ -644,7 +648,7 @@ export const SidebarUpdatePill = Html.component({
             ? []
             : [everything.plan.uncheckedProvidersNote],
         running: model.running,
-        checking: model.checkingProviders,
+        checking: model.dialogChecks > 0,
         onConfirm: SidebarUpdatePillMessage.PressedConfirmEverything(),
         onClose: SidebarUpdatePillMessage.PressedCancelEverything(),
       });

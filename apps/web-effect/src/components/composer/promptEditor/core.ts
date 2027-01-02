@@ -1,4 +1,5 @@
 import {
+  commands,
   Editor,
   Extension,
   InputRule,
@@ -25,6 +26,7 @@ import {
   NodeSelection,
   Plugin,
   PluginKey,
+  Selection,
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
@@ -585,6 +587,20 @@ function isComposingSelectAll(view: EditorView, event: KeyboardEvent) {
 }
 
 // macOS can consume Cmd+A to commit marked text while ProseMirror skips its keymap.
+/** apps/web's ComposerForwardDelete: Delete at the very end keeps the last blank line. */
+const ComposerForwardDelete = Extension.create({
+  name: "composer-forward-delete",
+  addCommands() {
+    return {
+      // Tiptap removes the empty block itself, even when there is nothing after the caret.
+      deleteCurrentNode: () => (props) => {
+        const { doc, selection } = props.tr;
+        return !selection.eq(Selection.atEnd(doc)) && commands.deleteCurrentNode()(props);
+      },
+    };
+  },
+});
+
 const ComposerImeSelectAll = Extension.create({
   name: "composer-ime-select-all",
   addProseMirrorPlugins() {
@@ -818,6 +834,7 @@ function createExtensions(richText: boolean, context: ChipContext, codeBlocks: C
     }),
     // Ctrl/Cmd+click would node-select and outline the whole line (Wispr Flow holds Ctrl to dictate).
     Paragraph.extend({ selectable: false }),
+    ComposerForwardDelete,
     ComposerUndoGroupingExtension,
     ComposerTextDirectionExtension,
     ...chipNodes(context),

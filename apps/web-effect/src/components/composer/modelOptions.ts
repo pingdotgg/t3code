@@ -12,6 +12,7 @@ import { DEFAULT_MODEL_BY_PROVIDER, type ProviderOptionDescriptor } from "@t3too
 import { isProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
+  compatibleProviderOptionSelections,
   getProviderOptionCurrentLabel,
   getProviderOptionDescriptors,
 } from "@t3tools/shared/model";
@@ -110,12 +111,22 @@ export function explicitSelections(
   );
 }
 
+/**
+ * `selections` with option `id` set to `value`. As apps/web's replaceDescriptorCurrentValue, other
+ * options the model cannot run with the pick move to their nearest value.
+ */
 export function withSelection(
+  model: ComposerCatalogModel | undefined,
   selections: ReadonlyArray<ModelOptionSelection>,
   id: string,
   value: string | boolean,
 ): ReadonlyArray<ModelOptionSelection> {
-  return [...selections.filter((selection) => selection.id !== id), { id, value }];
+  const picked = { id, value };
+  return compatibleProviderOptionSelections(
+    withoutPlanAgentOption(model?.descriptors ?? []),
+    [...selections.filter((selection) => selection.id !== id), picked] as never,
+    [picked] as never,
+  ) as ReadonlyArray<ModelOptionSelection>;
 }
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;

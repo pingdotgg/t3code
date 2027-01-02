@@ -75,6 +75,8 @@ export const ProviderModelOption = Schema.Struct({
   modelLabel: Schema.String,
   /** Older models the picker folds behind "Show more". */
   isLegacy: Schema.optional(Schema.Boolean),
+  /** A model Settings hides, listed only because the thread is on it. */
+  isHidden: Schema.optional(Schema.Boolean),
 });
 export type ProviderModelOption = typeof ProviderModelOption.Type;
 
@@ -529,7 +531,10 @@ export function extractModelOptions(
   const options: Array<ProviderModelOption> = [];
   for (const provider of config.providers) {
     if (!provider.enabled) continue;
-    const models = visibleModelsForProviderInstance(
+    // It marks the kept model Settings hides with `isHidden`.
+    const models = visibleModelsForProviderInstance<
+      (typeof provider.models)[number] & { readonly isHidden?: boolean }
+    >(
       provider.models,
       config.settings.providerModelPreferences?.[provider.instanceId],
       kept?.provider === provider.instanceId ? kept.model : null,
@@ -541,6 +546,7 @@ export function extractModelOptions(
         model: model.slug,
         modelLabel: model.name,
         ...(model.isLegacy ? { isLegacy: true } : {}),
+        ...(model.isHidden ? { isHidden: true } : {}),
       });
     }
   }

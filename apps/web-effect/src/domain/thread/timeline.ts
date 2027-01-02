@@ -3078,6 +3078,11 @@ export function projectThreadSnapshot(
   providers?: ProviderDrivers,
   /** Labs: a brief background update folds once a newer reply replaces it; zen ignores it. */
   foldBackgroundUpdates = false,
+  /**
+   * No thread behind the view, as on a guest page: as apps/web, its requests read as answered
+   * elsewhere and offer no form, and nothing offers a retry.
+   */
+  viewOnly = false,
 ): ThreadSnapshot {
   let attemptFolds = NO_ATTEMPT_FOLDS;
   const foldWork = (hidden: ReadonlyArray<Entry>) => {
@@ -3159,6 +3164,7 @@ export function projectThreadSnapshot(
     const createdAt = iso(item.startedAt ?? item.updatedAt);
     const time = { runId, at: createdAt, end: createdAt, item, attempt: attemptOf(item) };
     const local = visible.visibility === "local";
+    const eventVisibility = viewOnly ? "inherited" : visible.visibility;
     // Turns across a gap are not adjacent, so a rewind there has no known previous turn.
     if (local && nextGap < gaps.length && item.ordinal >= gaps[nextGap]!.ordinal) {
       while (nextGap < gaps.length && item.ordinal >= gaps[nextGap]!.ordinal) nextGap += 1;
@@ -3430,7 +3436,7 @@ export function projectThreadSnapshot(
         continue;
       }
       case "handoff_request": {
-        const display = handoffRequestDisplay(item, visible.visibility, encode);
+        const display = handoffRequestDisplay(item, eventVisibility, encode);
         card("standalone", display.kind === "answered" ? display.label : display.kind, () =>
           ThreadRow.HandoffRequest({
             id: item.id,
@@ -3543,7 +3549,9 @@ export function projectThreadSnapshot(
       case "run_interrupt_result": {
         interruptedRuns.add(runId);
         const retryRunId =
-          local && item.runId !== null && retryableRuns.has(item.runId) ? item.runId : null;
+          eventVisibility === "local" && item.runId !== null && retryableRuns.has(item.runId)
+            ? item.runId
+            : null;
         card("standalone", retryRunId ?? "", () =>
           ThreadRow.Divider({
             id: item.id,
@@ -3604,7 +3612,7 @@ export function projectThreadSnapshot(
         });
         continue;
       case "secret_request": {
-        const display = secretRequestDisplay(item, visible.visibility, encode);
+        const display = secretRequestDisplay(item, eventVisibility, encode);
         const reason = secretRequestReasonParts(item);
         card("standalone", display.kind, () =>
           ThreadRow.SecretRequest({
@@ -3630,7 +3638,7 @@ export function projectThreadSnapshot(
         continue;
       }
       case "feedback_request": {
-        const display = feedbackRequestDisplay(item, visible.visibility, encode);
+        const display = feedbackRequestDisplay(item, eventVisibility, encode);
         const outcome =
           display.kind === "answered"
             ? display.outcome
@@ -3657,7 +3665,7 @@ export function projectThreadSnapshot(
         continue;
       }
       case "link_request": {
-        const display = linkRequestDisplay(item, visible.visibility, (access) => access);
+        const display = linkRequestDisplay(item, eventVisibility, (access) => access);
         card("standalone", display.kind, () =>
           ThreadRow.LinkRequest({
             id: item.id,
@@ -3671,7 +3679,7 @@ export function projectThreadSnapshot(
             linkedLabel: item.linkedLabel ?? null,
             linkedAccess: item.linkedAccess ?? null,
             failure: item.failure ?? null,
-            local: visible.visibility === "local",
+            local: eventVisibility === "local",
             pending: display.kind === "pending",
             statusLabel: display.kind === "pending" ? "" : display.label,
           }),

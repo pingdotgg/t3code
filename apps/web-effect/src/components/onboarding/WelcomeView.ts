@@ -926,7 +926,12 @@ export const WelcomeView = Html.component({
       // On the document, after popups and the sign-in terminal, which take Escape first.
       (model.reviewingProjects || model.backInHistory) &&
         HtmlSubscription.onDocument("keydown", (press) =>
-          press.key === "Escape" && !press.defaultPrevented && !press.composing
+          // apps/web: an Escape held on from closing a dialog, or a modified one, stays here.
+          press.key === "Escape" &&
+          !press.defaultPrevented &&
+          !press.composing &&
+          !press.repeat &&
+          !(press.alt || press.ctrl || press.meta || press.shift)
             ? WelcomeMessage.PressedBackToSettings()
             : undefined,
         ),

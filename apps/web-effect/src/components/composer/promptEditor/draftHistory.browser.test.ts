@@ -210,3 +210,15 @@ it("reports Select All over a draft led by a heading as the whole draft, as apps
     editor.remove();
   }
 });
+
+it("Delete at the end keeps the draft's last blank line, as apps/web (#70435)", async () => {
+  const editor = mounted("thread-delete-70435", "");
+  try {
+    await editor.type("hello{Enter}{Enter}");
+    const before = editor.controller.current().value;
+    await userEvent.keyboard("{Delete}");
+    assert.strictEqual(editor.controller.current().value, before);
+  } finally {
+    editor.remove();
+  }
+});

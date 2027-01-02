@@ -1079,3 +1079,69 @@ it.live("narrowing the window keeps the line the reader was on in the timeline, 
     }).pipe(Effect.provide(layer));
   }),
 );
+
+const LONG_BODY = Array.from({ length: 60 }, (_, line) => `Line ${line + 1}`).join("\n");
+const ScrollFindHost = Html.component({
+  name: "ThreadFindScrollHost",
+  props: Schema.Struct({}),
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    h.div
+      .attr("data-thread-timeline", "")
+      .attr("style", "height:400px;overflow:auto")
+      .children(
+        h.div
+          .onMount(
+            HighlightFindMatches({
+              active: true,
+              query: "Line 58",
+              activeRowId: "message",
+              activeOccurrence: 0,
+              navigation: "find-1",
+            }),
+          )
+          .children(
+            h.div
+              .attr("data-timeline-row-id", "message")
+              .children(
+                h.div
+                  .attr("data-thread-find-scroll", "")
+                  .attr("data-thread-find-text", "true")
+                  .attr(
+                    "style",
+                    "max-height:120px;overflow:auto;white-space:pre-wrap;line-height:20px",
+                  )
+                  .children(LONG_BODY),
+              ),
+          ),
+      ),
+});
+
+it.live(
+  "Find in Thread scrolls a long message to its match instead of expanding it, as apps/web (#70673)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(ScrollFindHost, {}, container));
+      const body = () => container.querySelector<HTMLElement>("[data-thread-find-scroll]")!;
+      // The body keeps its height limit and brings the match into its own view.
+      yield* Effect.promise(() => expectBrowser.poll(() => body().scrollTop > 0).toBe(true));
+      expect(body().clientHeight).toBe(120);
+      const match = document.createRange();
+      const text = body().firstChild!;
+      const start = LONG_BODY.indexOf("Line 58");
+      match.setStart(text, start);
+      match.setEnd(text, start + "Line 58".length);
+      const rect = match.getBoundingClientRect();
+      const box = body().getBoundingClientRect();
+      expect(rect.top).toBeGreaterThanOrEqual(box.top);
+      expect(rect.bottom).toBeLessThanOrEqual(box.bottom);
+    }),
+);

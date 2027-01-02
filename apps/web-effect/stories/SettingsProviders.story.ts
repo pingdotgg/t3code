@@ -1129,3 +1129,49 @@ it.effect("a provider accent takes shorthand hex from Add color, as apps/web (#6
     yield* play.expect(HtmlLocator.label("Custom hex accent color")).toHaveValue("#ff8800");
   }).pipe(Effect.provide(providersApp("/settings/providers"))),
 );
+
+it.effect(
+  "a held or modified Escape keeps a custom model's edits; a fresh one cancels, as apps/web (#70482)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(providerRow("Codex")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Edit my-model" }));
+      const displayName = Locator.attr("id", "custom-model-name-my-model");
+      yield* play.type(displayName, "Renamed");
+      // Held on from closing an option menu, or pressed with a modifier, Escape keeps the draft.
+      yield* play.keydown(displayName, "Escape", { repeat: true });
+      yield* play.expectIgnored();
+      yield* play.keydown(displayName, "Escape", { shift: true });
+      yield* play.expectIgnored();
+      yield* play.expect(displayName).toHaveValue("Renamed");
+      yield* play.keydown(displayName, "Escape");
+      yield* play.expect(displayName).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: {
+            providers: [
+              provider({
+                ...CODEX_ENCODED,
+                models: [
+                  ...CODEX_ENCODED.models,
+                  { slug: "my-model", name: "my-model", isCustom: true, capabilities: null },
+                ],
+              }),
+              claude,
+            ],
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              providerInstances: {
+                [ProviderInstanceId.make("codex")]: {
+                  driver: ProviderDriverKind.make("codex"),
+                  config: { customModels: [{ slug: "my-model", name: "my-model" }] },
+                },
+              },
+            },
+          },
+        }),
+      ),
+    ),
+);

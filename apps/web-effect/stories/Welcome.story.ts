@@ -116,6 +116,24 @@ it.effect("the importer Settings opened goes back to Settings with Back, as apps
   }).pipe(Effect.provide(welcomeApp("/welcome#projects:local", [readyClaude]))),
 );
 
+it.effect(
+  "a held or modified Escape stays on Welcome; a fresh one goes back, as apps/web (#70507)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* play.expect(Locator.text("/Users/memory/code/t3code", { exact: false })).toExist();
+      // Held on from closing a dialog, or pressed with a modifier, Escape keeps the page.
+      yield* play.press("Escape", { repeat: true });
+      yield* play.expectIgnored();
+      yield* play.press("Escape", { shift: true });
+      yield* play.expectIgnored();
+      assert.strictEqual(router.location().route._tag, "Welcome");
+      yield* play.press("Escape");
+      assert.strictEqual(router.location().route._tag, "SettingsSection");
+    }).pipe(Effect.provide(welcomeApp("/welcome#projects:local", [readyClaude]))),
+);
+
 it.effect("agent setup opened from another page goes back there with Back (#63541)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

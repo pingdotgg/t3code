@@ -2,6 +2,7 @@ import type {
   DesktopBridge,
   DesktopThreadNotificationEvent,
   DesktopThreadNotification,
+  DesktopThreadNotificationTarget,
 } from "@t3tools/contracts/ipc";
 import { DEFAULT_CLIENT_SETTINGS, type NotificationMode } from "@t3tools/contracts/settings";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -34,6 +35,7 @@ const windowsDesktop = (notificationMode: NotificationMode) => {
   const bridge: Partial<DesktopBridge> = {
     ...DESKTOP_WINDOW,
     getClientPlatform: () => "win32",
+    revealWindow: () => Promise.resolve(),
     getClientSettings: async () => ({ ...DEFAULT_CLIENT_SETTINGS, notificationMode }),
     setClientSettings: () => Promise.resolve(),
     threadNotifications: {
@@ -49,6 +51,15 @@ const windowsDesktop = (notificationMode: NotificationMode) => {
   return {
     bridge,
     closed,
+    /** The user clicks a notification the desktop showed, which opens its thread. */
+    activate: (target: Omit<DesktopThreadNotificationTarget, "sideChatParentId">) =>
+      Effect.andThen(
+        Effect.sync(() => {
+          for (const listener of listeners)
+            listener({ type: "activated", target: { ...target, sideChatParentId: null } });
+        }),
+        TestHost.settle,
+      ),
     /** The desktop hands back the notifications it kept on screen across a restart. */
     restore: (
       notifications: ReadonlyArray<
@@ -146,4 +157,18 @@ it.effect(
       yield* savedOffDesktop.restore([kept("thread-1", "20:00")]);
       assert.deepStrictEqual(savedOffDesktop.closed, ["native-thread-1"]);
     }).pipe(Effect.provide(desktopApp(savedOffDesktop))),
+);
+
+const activatedDesktop = windowsDesktop("notifications");
+it.effect(
+  "on Windows, a clicked notification tells the desktop once its thread has had frames to open, as apps/web (#70354)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Unread", { exact: false })).toExist();
+      const { tag: _tag, visitedAtMs: _visited, ...target } = kept("thread-1", null);
+      yield* activatedDesktop.activate(target);
+      // Until this, the desktop would open the thread again if the page crashed.
+      assert.deepStrictEqual(activatedDesktop.closed, ["native-thread-1"]);
+    }).pipe(Effect.provide(desktopApp(activatedDesktop))),
 );
