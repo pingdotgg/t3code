@@ -2144,11 +2144,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ],
     }).pipe(Effect.map((refs) => refs.stdout.trim() || null));
 
-  // Git skips objects the repository already has, so this measures only content no checkpoint holds.
+  interface NewLfsObject {
+    readonly from: string;
+    readonly to: string;
+  }
+
+  // Git skips objects the repository already has. LFS writes a private copy even for a known oid.
   const checkNewObjectsBudget = Effect.fn("GitVcsDriver.checkpoints.checkNewObjectsBudget")(
     function* (input: {
       readonly cwd: string;
       readonly privateObjects: string;
+      readonly newLfsObjects: ReadonlyArray<NewLfsObject>;
       readonly checkpointRef: string;
     }) {
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
@@ -2165,8 +2171,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             { concurrency: 16 },
           );
           for (const stat of stats) if (stat.type === "File") bytes += Number(stat.size);
-          if (bytes > checkpointNewObjectsMaxBytes) break;
+          if (bytes > checkpointNewObjectsMaxBytes) return bytes;
         }
+        const lfsStats = yield* Effect.forEach(
+          input.newLfsObjects,
+          ({ from }) => fileSystem.lstat(from),
+          { concurrency: 16 },
+        );
+        for (const stat of lfsStats) bytes += Number(stat.size);
         return bytes;
       }).pipe(
         // An object that cannot be measured must not slip past the limit.
@@ -2454,7 +2466,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // git-lfs's clean filter copies each file into <lfs.storage>/tmp while hashing it and strands
       // that copy when killed. Give it storage that is removed with the capture's private objects.
       const privateLfs = path.join(privateObjects, "lfs");
-      const publishLfsObjects = Effect.gen(function* () {
+      const publishError = (cause: PlatformError.PlatformError) =>
+        new VcsCheckpointStorageError({ operation, cwd: input.cwd, stage: "publish", cause });
+      const listNewLfsObjects = Effect.gen(function* () {
         const source = path.join(privateLfs, "objects");
         const objects = (yield* fileSystem.readDirectory(source, { recursive: true }).pipe(
           // Absent when no file went through the filter; any other failure must stop publication.
@@ -2462,17 +2476,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             (cause) => cause.reason._tag === "NotFound",
             () => Effect.succeed([]),
           ),
-          Effect.mapError(
-            (cause) =>
-              new VcsCheckpointStorageError({
-                operation,
-                cwd: input.cwd,
-                stage: "publish",
-                cause,
-              }),
-          ),
+          Effect.mapError(publishError),
         )).filter((entry) => /^[0-9a-f]{2}[\\/][0-9a-f]{2}[\\/][0-9a-f]{64}$/.test(entry));
-        if (objects.length === 0) return;
+        if (objects.length === 0) return [];
         const configured = yield* execute({
           operation,
           cwd: input.cwd,
@@ -2483,13 +2489,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         // It resolves a relative lfs.storage against the common Git directory.
         const configuredStorage = configured.stdout.split("\0", 1)[0] ?? "";
         const storage = path.resolve(gitCommonDir, configuredStorage || "lfs");
-        yield* Effect.forEach(
+        return yield* Effect.filter(
+          objects.map((entry) => ({
+            from: path.join(source, entry),
+            to: path.join(storage, "objects", entry),
+          })),
+          ({ to }) => fileSystem.exists(to).pipe(Effect.map((exists) => !exists)),
+          { concurrency: 16 },
+        ).pipe(Effect.mapError(publishError));
+      });
+      const publishLfsObjects = (objects: ReadonlyArray<NewLfsObject>) =>
+        Effect.forEach(
           objects,
-          (entry) =>
+          ({ from, to }) =>
             Effect.gen(function* () {
-              const from = path.join(source, entry);
-              const to = path.join(storage, "objects", entry);
-              if (yield* fileSystem.exists(to)) return;
               yield* fileSystem.makeDirectory(path.dirname(to), { recursive: true });
               // Identical oids are interchangeable, so losing a race to another writer is fine.
               // lfs.storage may be on another volume, where only a copy can move the object.
@@ -2511,13 +2524,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               );
             }),
           { concurrency: 16, discard: true },
-        ).pipe(
-          Effect.mapError(
-            (cause) =>
-              new VcsCheckpointStorageError({ operation, cwd: input.cwd, stage: "publish", cause }),
-          ),
-        );
-      });
+        ).pipe(Effect.mapError(publishError));
       const commitEnv: NodeJS.ProcessEnv = {
         GIT_INDEX_FILE: tempIndexPath,
         GIT_OBJECT_DIRECTORY: privateObjects,
@@ -3048,10 +3055,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               { concurrency: 16, discard: true },
             ),
           ),
-          Effect.mapError(
-            (cause) =>
-              new VcsCheckpointStorageError({ operation, cwd: input.cwd, stage: "publish", cause }),
-          ),
+          Effect.mapError(publishError),
         );
 
         let captureIncomplete = false;
@@ -3201,11 +3205,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }),
         );
 
+        const newLfsObjects = yield* listNewLfsObjects;
         // Also before preparing publishes: a later capture finds those stored and measures nothing.
         if (!input.anySize) {
           yield* checkNewObjectsBudget({
             cwd: input.cwd,
             privateObjects,
+            newLfsObjects,
             checkpointRef: input.checkpointRef,
           });
         }
@@ -3225,7 +3231,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           })).stdout.trim();
           // A capture trusting this index does not filter its files again, so their Git LFS
           // objects have to be stored now.
-          yield* publishLfsObjects;
+          yield* publishLfsObjects(newLfsObjects);
           yield* publishObjects;
           yield* captureIndexes.save({
             ...captureIndex,
@@ -3438,7 +3444,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           });
         }
 
-        yield* publishLfsObjects;
+        yield* publishLfsObjects(newLfsObjects);
         yield* publishObjects;
 
         yield* execute({

@@ -1934,7 +1934,7 @@ export const Composer = memo(function Composer(props: {
     const token = reference ? undefined : collectComposerInlineTokens(`${source} `)[0];
     const path =
       record?.kind === "mention" ? record.path : token?.type === "mention" ? token.value : null;
-    if (path !== null && props.run !== undefined) {
+    if (path !== null && (props.run !== undefined || cwd !== null)) {
       navigation.push("ThreadFile", { ...props.threadRef, path });
     }
   };

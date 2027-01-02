@@ -270,6 +270,13 @@ export function openTabDetail(tab: keyof TabRoutes, name: string, params?: objec
   });
 }
 
+/** Pushes a detail screen onto the active tab, so Back returns to the screen it was opened from. */
+export function openActiveTabDetail(name: string, params?: object): void {
+  const tab = activeTabEntry()?.name ?? "Chats";
+  // Usage is the one tab whose stack does not mount `detailScreens`.
+  openTabDetail(tab === "UsageTab" ? "Chats" : tab, name, params);
+}
+
 /**
  * Selects `primary` in `tab`'s split detail column (closing prior details cleanly, or reusing an
  * open route with the same `getId`), then pushes any `followUps` on top of it.
