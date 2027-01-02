@@ -543,16 +543,17 @@ const make = Effect.gen(function* () {
     const folderFor = (idPart: string) =>
       path.join(root.value, [date, words, idPart].filter(Boolean).join("-"));
     yield* makeScratchFolder(root.value);
-    const fullFolder = folderFor(id);
+    // A delegated task's thread id holds its whole request key; file systems cap names at 255 bytes.
+    const longFolder = folderFor(id.slice(-64));
     return yield* claimFreeFolder(
       (attempt) =>
         attempt === 1
           ? Effect.succeedSome(folderFor(id.slice(-8)))
           : attempt === 2
-            ? Effect.succeedSome(fullFolder)
+            ? Effect.succeedSome(longFolder)
             : random.uuidV4().pipe(
-                Effect.map((uuid) => Option.some(`${fullFolder}-${uuid.slice(0, 8)}`)),
-                Effect.mapError((cause) => new ScratchFolderError({ folder: fullFolder, cause })),
+                Effect.map((uuid) => Option.some(`${longFolder}-${uuid.slice(0, 8)}`)),
+                Effect.mapError((cause) => new ScratchFolderError({ folder: longFolder, cause })),
               ),
       (folder, cause) => new ScratchFolderError({ folder, cause }),
     );

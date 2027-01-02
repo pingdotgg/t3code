@@ -37,6 +37,8 @@ type UndoOptions = {
 type UndoNotice = {
   action: UndoOptions["action"];
   count: number;
+  /** When the newest of its actions started. */
+  sequence: number;
   undo: () => Promise<void>;
 };
 
@@ -190,6 +192,9 @@ let expiry: ReturnType<typeof setTimeout> | undefined;
 // A new notice owns mod+z even inside a text field, until the user presses
 // another key or edits text. After that, mod+z is the field's own undo again.
 let shortcutClaimed = false;
+// The claim normally needs the notice on screen. Actions that started before a command closed the
+// sidebar sheet keep it; a later action ran with the sidebar already hidden.
+let sheetClosedAt = 0;
 
 function scheduleExpiry() {
   clearTimeout(expiry);
@@ -223,6 +228,7 @@ function refreshNotice() {
   setNotice({
     action: latest.action,
     count: group.length,
+    sequence: Math.max(...group.map(({ claim }) => claim.sequence)),
     undo: async () => {
       const current = group.filter((entry) => liveUndos.includes(entry) && entry.claim.isCurrent());
       if (current.length === 0) return;
@@ -300,13 +306,20 @@ export function undoLatestThreadAction(): boolean {
 }
 
 /** Whether mod+z should undo the notice's actions even while a text field is focused. */
-export function threadUndoClaimsShortcut(): boolean {
-  return shortcutClaimed && useThreadUndoNotice.getState().notice !== null;
+export function threadUndoClaimsShortcut(sidebarVisible: boolean): boolean {
+  const notice = useThreadUndoNotice.getState().notice;
+  return shortcutClaimed && notice !== null && (sidebarVisible || notice.sequence < sheetClosedAt);
+}
+
+/** Called when a command closes the sidebar sheet, and the notice with it. */
+export function keepThreadUndoShortcut() {
+  sheetClosedAt = ThreadUndo.nextSequence();
 }
 
 /** Called on any other keypress or text edit; hands mod+z back to text fields. */
 export function releaseThreadUndoShortcut() {
   shortcutClaimed = false;
+  sheetClosedAt = 0;
 }
 
 /** Shows one compact confirmation for the currently undoable thread actions. */

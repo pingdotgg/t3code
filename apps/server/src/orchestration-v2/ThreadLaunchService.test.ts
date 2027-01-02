@@ -946,6 +946,8 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
       const command = (args: ReadonlyArray<string>) =>
         git.execute({ operation: "launch-test", cwd: repo, args });
       yield* command(["branch", "feature/idle"]);
+      yield* command(["remote", "add", "origin", repo]);
+      yield* command(["update-ref", "refs/remotes/origin/feature/idle", "HEAD"]);
       yield* command(["branch", temporaryBranch]);
       yield* command(["tag", "refs/heads/feature/tagged"]);
       yield* command(["worktree", "add", "-b", "feature/taken", `${tmp}/taken`]);
@@ -978,6 +980,17 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
             ["feature/tagged", "accepted"],
           ],
         );
+        assert.deepEqual(yield* check("review-idle", "idle"), [
+          "review-idle",
+          "ThreadLaunchBaseRefError",
+        ]);
+        assert.deepEqual(yield* check("review-tag", "tagged"), [
+          "review-tag",
+          "ThreadLaunchBaseRefError",
+        ]);
+        yield* command(["remote", "add", "team/fork", repo]);
+        yield* command(["update-ref", "refs/remotes/team/fork/idle", "HEAD"]);
+        assert.deepEqual(yield* check("review-idle", "idle"), ["review-idle", "accepted"]);
         assert.deepEqual(yield* check("feature/taken", ":/initial"), [
           "feature/taken",
           "ThreadLaunchBranchExistsError",
