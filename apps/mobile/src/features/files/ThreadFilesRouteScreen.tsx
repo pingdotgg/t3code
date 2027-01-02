@@ -995,7 +995,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
 
   const fileMenuActions = (() => {
     if (relativePath === null) return [];
-    const canToggleMode = canPreview && !isImageFile && !isVideoFile && !isAudioFile && !isEpubFile;
+    const canToggleMode =
+      canPreview &&
+      (!isImageFile || isSvgImagePreviewFile(relativePath)) &&
+      !isVideoFile &&
+      !isAudioFile &&
+      !isEpubFile;
     return [
       canToggleMode
         ? ({

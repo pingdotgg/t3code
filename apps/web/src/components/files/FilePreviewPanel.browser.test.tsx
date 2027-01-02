@@ -1040,6 +1040,46 @@ describe("unchanged workspace previews", () => {
   });
 });
 
+describe("workspace SVG previews", () => {
+  it("toggles between the image and its source, and keeps the choice", async () => {
+    using _settings = setup();
+    localStorage.removeItem("t3code.renderSvg");
+    using _svgSetting = { [Symbol.dispose]: () => localStorage.removeItem("t3code.renderSvg") };
+    const contents = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>\n';
+    state.file = {
+      relativePath: "icon.svg",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    state.assetUrl = {
+      _tag: "Success",
+      url: "/favicon-16x16.png",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      fileRevision: "revision-1",
+    };
+    const image = () => screen.container.querySelector("img[src^='/favicon-16x16.png']");
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
+
+    await using screen = await render(filePreview("icon.svg"));
+    await vi.waitFor(() => expect(image()).not.toBeNull(), { timeout: 5_000 });
+    await screen.getByRole("button", { name: "Show SVG source" }).click();
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("http://www.w3.org/2000/svg"));
+    expect(image()).toBeNull();
+
+    await screen.unmount();
+    await using reopened = await render(filePreview("icon.svg"));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("http://www.w3.org/2000/svg"));
+    await reopened.getByRole("button", { name: "Show rendered image" }).click();
+    await vi.waitFor(() =>
+      expect(reopened.container.querySelector("img[src^='/favicon-16x16.png']")).not.toBeNull(),
+    );
+  });
+});
+
 describe("open file in preview browser", () => {
   it("mints a fresh asset URL on every click so the browser cannot reuse cached bytes", async () => {
     using _settings = setup();
