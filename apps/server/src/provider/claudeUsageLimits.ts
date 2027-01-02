@@ -1,4 +1,4 @@
-import type { SDKControlGetUsageResponse, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKControlGetUsageResponse } from "@anthropic-ai/claude-agent-sdk";
 import type {
   ProviderUsageLimitsUpdate,
   ServerProviderUsageLimits,
@@ -78,20 +78,25 @@ function percentFromAmounts(used: number | null | undefined, limit: number | nul
   return Number.isFinite(percent) ? clampPercent(percent) : undefined;
 }
 
-function readSpendPercent(rateLimits: NonNullable<SDKControlGetUsageResponse["rate_limits"]>) {
+type ClaudeRateLimits = NonNullable<SDKControlGetUsageResponse["rate_limits"]>;
+
+function readSpendBudget(rateLimits: ClaudeRateLimits) {
   const spend = Option.getOrUndefined(
     decodeSpendBudget((rateLimits as { readonly spend?: unknown }).spend),
   );
   // Minor-unit ratios require matching currency and scale; spend.percent is rounded.
-  if (
-    spend?.enabled &&
+  return spend?.enabled &&
     spend.used.currency.trim().length > 0 &&
     spend.used.currency.trim() === spend.limit.currency.trim() &&
     spend.used.exponent === spend.limit.exponent
-  ) {
-    const percent = percentFromAmounts(spend.used.amount_minor, spend.limit.amount_minor);
-    if (percent !== undefined) return percent;
-  }
+    ? { used: spend.used.amount_minor, limit: spend.limit.amount_minor }
+    : undefined;
+}
+
+function readSpendPercent(rateLimits: ClaudeRateLimits) {
+  const budget = readSpendBudget(rateLimits);
+  const budgetPercent = percentFromAmounts(budget?.used, budget?.limit);
+  if (budgetPercent !== undefined) return budgetPercent;
 
   const extra = rateLimits.extra_usage;
   if (extra?.is_enabled !== true) return undefined;
@@ -99,6 +104,15 @@ function readSpendPercent(rateLimits: NonNullable<SDKControlGetUsageResponse["ra
   return typeof percent === "number" && Number.isFinite(percent) && percent >= 0
     ? clampPercent(percent)
     : undefined;
+}
+
+function creditsHaveRoom(rateLimits: ClaudeRateLimits, spendPercent: number | undefined) {
+  const extra = rateLimits.extra_usage;
+  const cap =
+    readSpendBudget(rateLimits)?.limit ?? (extra?.is_enabled ? extra.monthly_limit : undefined);
+  if (cap === undefined || cap === 0) return false;
+  // A null cap is unlimited; a cap without a readable spend proves nothing.
+  return spendPercent === undefined ? cap === null : spendPercent < 100;
 }
 
 /**
@@ -122,8 +136,8 @@ function readModelScoped(rateLimits: object): ReadonlyArray<ModelScopedWindow> {
   );
 }
 
-function isoFromEpochSeconds(value: number | undefined): string | undefined {
-  if (value === undefined || !Number.isFinite(value) || value <= 0) return undefined;
+function isoFromEpochSeconds(value: unknown): string | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
   const dt = DateTime.make(value * 1000);
   return Option.isSome(dt) ? DateTime.formatIso(dt.value) : undefined;
 }
@@ -148,30 +162,82 @@ function makeWindow(
   };
 }
 
+/** The SDK types this on rate limit events but not on the blocked assistant replies that repeat it. */
+interface ClaudeRateLimitInfo {
+  readonly status: string;
+  readonly rateLimitType?: unknown;
+  readonly utilization?: unknown;
+  readonly resetsAt?: unknown;
+  readonly overageStatus?: string;
+  readonly overageDisabledReason?: unknown;
+  readonly overageEnabled?: boolean;
+  readonly isUsingOverage?: boolean;
+  readonly overageInUse?: boolean;
+  readonly errorCode?: unknown;
+}
+
+export function claudeOverageAllowed(
+  info: Omit<ClaudeRateLimitInfo, "status">,
+): boolean | undefined {
+  if (
+    info.overageStatus === "rejected" ||
+    (typeof info.overageDisabledReason === "string" &&
+      info.overageDisabledReason.length > 0 &&
+      info.overageDisabledReason !== "fetch_error") ||
+    info.overageEnabled === false ||
+    info.errorCode === "credits_required"
+  )
+    return false;
+  if (
+    info.overageStatus === "allowed" ||
+    info.overageStatus === "allowed_warning" ||
+    info.isUsingOverage ||
+    info.overageInUse
+  )
+    return true;
+  return undefined;
+}
+
 /** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
-export function claudeRateLimitEventToUpdate(
-  info: SDKRateLimitInfo,
-  names: ClaudeScopedLimitNames,
-): ProviderUsageLimitsUpdate | undefined {
-  const type: string | undefined = info.rateLimitType;
-  if (!type || typeof info.utilization !== "number") {
-    return undefined;
-  }
+function rateLimitWindow(info: ClaudeRateLimitInfo, names: ClaudeScopedLimitNames) {
+  const type = info.rateLimitType;
+  if (typeof type !== "string" || typeof info.utilization !== "number") return undefined;
   const usedPercent = info.utilization * 100;
   const resetsAt = isoFromEpochSeconds(info.resetsAt);
   if (type in WINDOWS) {
     const window = makeWindow(type, usedPercent, resetsAt);
-    if (resetsAt) {
-      return { windows: [window] };
-    }
+    if (resetsAt) return window;
     // Omit duration without a reset so borrowed weekly timestamps do not gain session pace.
     const { windowDurationMins: _, ...withoutDuration } = window;
-    return { windows: [withoutDuration] };
+    return withoutDuration;
   }
   if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
-    return { windows: [scopedWindow(names.overageIncluded, usedPercent, resetsAt)] };
+    return scopedWindow(names.overageIncluded, usedPercent, resetsAt);
   }
   return undefined;
+}
+
+export function claudeRateLimitEventToUpdate(
+  info: ClaudeRateLimitInfo,
+  names: ClaudeScopedLimitNames,
+  previous?: ServerProviderUsageLimits,
+): ProviderUsageLimitsUpdate | undefined {
+  const window = rateLimitWindow(info, names);
+  const overage = claudeOverageAllowed(info);
+  const windows: ServerProviderUsageWindow[] = [];
+  if (window) {
+    if (overage === undefined && info.status !== "rejected") windows.push(window);
+    else windows.push({ ...window, overageAllowed: overage === true });
+  }
+  // A denial can arrive on the credit bucket alone, without a plan window or utilization.
+  // Repeat it for windows already denied: a probe in flight may still report credits.
+  if (overage === false || (info.rateLimitType === "overage" && info.status === "rejected")) {
+    for (const prior of previous?.windows ?? []) {
+      if (prior.id !== "monthly_spend" && prior.id !== window?.id)
+        windows.push({ ...prior, overageAllowed: false });
+    }
+  }
+  return windows.length ? { windows } : undefined;
 }
 
 /** get_usage percentages are already 0-100. */
@@ -189,15 +255,15 @@ export function claudeUsageResponseToLimits(input: {
       names: { overageIncluded: undefined },
     };
   }
-  const windows: ServerProviderUsageWindow[] = [];
+  const planWindows: ServerProviderUsageWindow[] = [];
   for (const id of Object.keys(WINDOWS)) {
     const window = response.rate_limits[id as "five_hour" | "seven_day"];
     if (!window || typeof window.utilization !== "number") continue;
-    windows.push(makeWindow(id, window.utilization, isoFromString(window.resets_at)));
+    planWindows.push(makeWindow(id, window.utilization, isoFromString(window.resets_at)));
   }
   // An unstarted session has no clock; while the weekly limit is spent, it opens at the weekly reset.
-  const session = windows.find((window) => window.id === "five_hour");
-  const weekly = windows.find((window) => window.id === "seven_day");
+  const session = planWindows.find((window) => window.id === "five_hour");
+  const weekly = planWindows.find((window) => window.id === "seven_day");
   if (
     session &&
     session.usedPercent === 0 &&
@@ -206,19 +272,22 @@ export function claudeUsageResponseToLimits(input: {
     weekly.usedPercent >= 100
   ) {
     const { windowDurationMins: _, ...unstartedSession } = session;
-    windows[windows.indexOf(session)] = { ...unstartedSession, resetsAt: weekly.resetsAt };
+    planWindows[planWindows.indexOf(session)] = { ...unstartedSession, resetsAt: weekly.resetsAt };
   }
   // The CLI's overage allowlist currently has one model; events refer to its first entry.
   let overageIncluded: string | undefined;
   for (const entry of readModelScoped(response.rate_limits)) {
     if (typeof entry.utilization !== "number") continue;
-    windows.push(
+    planWindows.push(
       scopedWindow(entry.display_name, entry.utilization, isoFromString(entry.resets_at)),
     );
     overageIncluded ??= entry.display_name;
   }
   const spendPercent = readSpendPercent(response.rate_limits);
   const extra = response.rate_limits.extra_usage;
+  const windows = creditsHaveRoom(response.rate_limits, spendPercent)
+    ? planWindows.map((window) => ({ ...window, overageAllowed: true }))
+    : planWindows;
   if (spendPercent !== undefined) {
     windows.push({
       id: "monthly_spend",

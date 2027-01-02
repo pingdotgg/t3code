@@ -58,6 +58,10 @@ const probes = new WeakMap<
   ServerProviderUsageLimits | null
 >();
 const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
+// Without an explicit live decision, eligibility dates from the snapshot's probe.
+const liveOverageTimes = new WeakMap<ServerProviderUsageWindow, string>();
+// The snapshot's latest live decision, so a probe skips the merge when there is none.
+const lastOverageTime = new WeakMap<ServerProviderUsageLimits["windows"], string>();
 // A usage or health check can omit the workspace id. Its windows are fresh, but
 // the retained id still dates from the last probe that supplied it.
 const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits["windows"], string>();
@@ -65,6 +69,8 @@ const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits["windows"], 
 export const usageCredentialKeys = new WeakMap<ServerProvider["auth"], string>();
 // A fallback credential can report its own limits after a workspace confirmed no budgets.
 export const workspaceUsage = new WeakMap<ServerProviderUsageLimits, ServerProviderUsageLimits>();
+
+const latest = (a = "", b = "") => (a > b ? a : b);
 
 export type UsageReport = ServerProvider & { readonly partial?: boolean };
 
@@ -88,7 +94,8 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
   const reports: UsageReport[] = probe ? [{ ...provider, usageLimits: probe }] : [];
   for (const [checkedAt, windows] of Map.groupBy(
     planUsageWindows(provider.driver, limits.windows),
-    (w) => updateTimes.get(w),
+    // A live credit decision is news even when the utilization beside it is not.
+    (w) => latest(updateTimes.get(w), liveOverageTimes.get(w)),
   )) {
     if (checkedAt && (!probe || checkedAt > probe.checkedAt))
       reports.push({ ...provider, partial: true, usageLimits: { checkedAt, windows } });
@@ -108,11 +115,15 @@ export function applyUsageLimitsUpdate(input: {
   const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
   // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
   let changed = false;
+  let decidedAt = previous && lastOverageTime.get(previous.windows);
   for (const window of update.windows) {
     const existing = merged.get(window.id);
     const next: ServerProviderUsageWindow = {
       ...window,
       usedPercent: clampPercent(window.usedPercent),
+      ...(window.overageAllowed === undefined && existing?.overageAllowed !== undefined
+        ? { overageAllowed: existing.overageAllowed }
+        : {}),
       ...(window.resetsAt === undefined && existing?.resetsAt !== undefined
         ? { resetsAt: existing.resetsAt }
         : {}),
@@ -120,18 +131,31 @@ export function applyUsageLimitsUpdate(input: {
         ? { windowDurationMins: existing.windowDurationMins }
         : {}),
     };
-    if (existing === undefined || !usageWindowEquals(existing, next)) {
-      updateTimes.set(next, input.checkedAt);
+    const usageMoved = !existing || !usageWindowEquals(existing, next);
+    // No decision reads the same as a denial.
+    const moved = usageMoved || !existing.overageAllowed !== !next.overageAllowed;
+    const overageAt =
+      window.overageAllowed !== undefined
+        ? input.checkedAt
+        : existing && liveOverageTimes.get(existing);
+    if (window.overageAllowed !== undefined) decidedAt = input.checkedAt;
+    // A repeated decision refreshes its time without publishing an unchanged snapshot.
+    if (overageAt) liveOverageTimes.set(moved ? next : existing, overageAt);
+    if (moved) {
+      const usageAt = usageMoved ? input.checkedAt : updateTimes.get(existing);
+      if (usageAt) updateTimes.set(next, usageAt);
       merged.set(window.id, next);
       changed = true;
     }
   }
   if (!changed && previous !== undefined) {
+    if (decidedAt) lastOverageTime.set(previous.windows, decidedAt);
     return previous;
   }
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
   const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
+  if (decidedAt) lastOverageTime.set(limits.windows, decidedAt);
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {
@@ -148,7 +172,6 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
     a.kind === b.kind &&
     a.label === b.label &&
     a.usedPercent === b.usedPercent &&
-    a.overageAllowed === b.overageAllowed &&
     (a.modelIds === b.modelIds ||
       (a.modelIds !== undefined &&
         b.modelIds !== undefined &&
@@ -192,28 +215,40 @@ export function resolveUsageLimitsAfterProbe(input: {
   )
     return probed;
   if (probed?.unavailable?.reason === "probeFailed") return published;
+  if (!probed || probed.unavailable || probed.needsUsageAccess) return probed;
+  const decidedAt = lastOverageTime.get(published.windows) ?? "";
+  const ticked = Date.parse(published.checkedAt) > Date.parse(probed.checkedAt);
   if (
-    probed &&
-    !probed.unavailable &&
-    !probed.needsUsageAccess &&
-    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
-  ) {
-    // A tick during a probe only supersedes the windows it updated.
-    if (
-      previous !== undefined &&
-      (!previous || previous.unavailable || previous.checkedAt < probed.checkedAt)
-    ) {
-      const merged = new Map(probed.windows.map((window) => [window.id, window]));
-      for (const window of published.windows) {
-        if ((updateTimes.get(window) ?? "") > probed.checkedAt) merged.set(window.id, window);
-      }
-      const windows = sortWindows(merged.values());
-      probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
-    }
+    ticked &&
+    (previous === undefined ||
+      (previous && !previous.unavailable && previous.checkedAt >= probed.checkedAt))
+  )
     return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+  if (!ticked && decidedAt <= probed.checkedAt) return probed;
+  // A tick during a probe only supersedes the windows it updated. A repeated overage
+  // decision supersedes the probe's too, though it left the published snapshot alone.
+  let checkedAt = ticked ? published.checkedAt : probed.checkedAt;
+  const merged = new Map(probed.windows.map((window) => [window.id, window]));
+  for (const window of published.windows) {
+    const probedWindow = merged.get(window.id);
+    const updatedAt = updateTimes.get(window) ?? "";
+    const overageAt = liveOverageTimes.get(window) ?? "";
+    const base = updatedAt > probed.checkedAt ? window : probedWindow;
+    const decided = overageAt > probed.checkedAt;
+    if (!base || (base === probedWindow && !decided)) continue;
+    const { overageAllowed: _prior, ...usage } = base;
+    const overageAllowed = (decided ? window : probedWindow)?.overageAllowed;
+    const next = overageAllowed === undefined ? usage : { ...usage, overageAllowed };
+    if (base === window) updateTimes.set(next, updatedAt);
+    if (decided) liveOverageTimes.set(next, overageAt);
+    checkedAt = latest(checkedAt, latest(updatedAt, overageAt));
+    merged.set(window.id, next);
   }
-  return probed;
+  if (checkedAt === probed.checkedAt) return probed;
+  const windows = sortWindows(merged.values());
+  if (decidedAt > probed.checkedAt) lastOverageTime.set(windows, decidedAt);
+  probes.set(windows, probed);
+  return { ...probed, checkedAt, windows };
 }
 
 /** What a provider reports when its limits need the user's usage access first. */

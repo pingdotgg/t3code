@@ -17,7 +17,6 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 import * as PubSub from "effect/PubSub";
-import * as Stream from "effect/Stream";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
@@ -31,8 +30,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -40,6 +41,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -348,6 +350,118 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect(
+  "releases held Claude delegates once account credits cover an exhausted weekly limit",
+  () =>
+    Effect.gen(function* () {
+      const instance = ProviderInstanceId.make("claudeAgent");
+      const holdAt = yield* DateTime.now;
+      const initialCheckedAt = DateTime.formatIso(holdAt);
+      const refreshedCheckedAt = DateTime.formatIso(DateTime.add(holdAt, { seconds: 10 }));
+      const resetAt = DateTime.formatIso(DateTime.add(holdAt, { days: 7 }));
+      const updates = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+      const snapshot = (checkedAt: string, extraEnabled: boolean): ServerProvider => ({
+        instanceId: instance,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated", type: "oauth", email: "user@example.com" },
+        checkedAt,
+        models: [],
+        slashCommands: [],
+        skills: [],
+        usageLimits: claudeUsageResponseToLimits({
+          checkedAt,
+          response: {
+            rate_limits_available: true,
+            rate_limits: {
+              seven_day: { utilization: 100, resets_at: resetAt },
+              ...({
+                model_scoped: [{ display_name: "Fable", utilization: 100, resets_at: resetAt }],
+              } as object),
+              extra_usage: {
+                is_enabled: extraEnabled,
+                monthly_limit: extraEnabled ? 100 : null,
+                used_credits: extraEnabled ? 10 : null,
+                utilization: extraEnabled ? 10 : null,
+              },
+            },
+          },
+        }).limits,
+      });
+      const current = yield* Ref.make<ReadonlyArray<ServerProvider>>([
+        snapshot(initialCheckedAt, false),
+      ]);
+      const providerRegistry = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (base) => ({
+          ...base,
+          getProviders: Ref.get(current),
+          streamChanges: Stream.fromQueue(updates),
+        })),
+      ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+
+      yield* Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        yield* launches.observe(
+          instance,
+          {
+            id: TurnItemId.make("claude-weekly-limit"),
+            providerThreadId,
+            startedAt: holdAt,
+            updatedAt: holdAt,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              message: "Weekly limit reached",
+              resetAt,
+              code: "usageLimitExceeded",
+              retryable: null,
+            },
+          },
+          {
+            timedRetries: new Map(),
+            model: "claude-fable",
+            modelCooldown: { model: "claude-fable", resetAt, accountResetAt: resetAt },
+          },
+        );
+        const slot = { capacity: 1, release: Effect.void };
+        const attempt = RunAttemptId.make("claude-delegate-after-credits");
+        const beforeCredits = yield* launches
+          .acquire(instance, threadId, attempt, slot, "claude-fable")
+          .pipe(Effect.scoped, Effect.exit);
+        if (!Exit.isFailure(beforeCredits)) {
+          assert.fail("expected DelegateQuotaExceeded before credits");
+        }
+        const beforeError = Option.getOrUndefined(Cause.findErrorOption(beforeCredits.cause));
+        assert.equal(beforeError?._tag, "DelegateQuotaExceeded");
+        if (beforeError?._tag === "DelegateQuotaExceeded") {
+          assert.equal(beforeError.resetAt, resetAt);
+        }
+
+        const withCredits = [snapshot(refreshedCheckedAt, true)];
+        yield* Ref.set(current, withCredits);
+        yield* Queue.offer(updates, withCredits);
+        yield* TestClock.adjust("1 second");
+        const afterCredits = yield* launches
+          .acquire(instance, threadId, attempt, slot, "claude-fable")
+          .pipe(
+            Effect.flatMap((admission) => admission.valid),
+            Effect.scoped,
+          );
+        assert.isTrue(afterCredits);
+      }).pipe(
+        Effect.provide(
+          DelegateLaunches.layer.pipe(
+            Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, providerRegistry)),
+          ),
+        ),
+      );
+    }),
 );
 
 const lockedIndexMessage =

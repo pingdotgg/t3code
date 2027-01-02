@@ -172,6 +172,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import type {
   ProviderApprovalDecision,
   ProviderApprovalFullAccessOverride,
@@ -286,6 +287,7 @@ import {
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
+  claudeOverageAllowed,
   claudeRateLimitEventToUpdate,
   type ClaudeScopedLimitNames,
 } from "../../provider/claudeUsageLimits.ts";
@@ -6350,9 +6352,11 @@ const isClaudeBlockedAssistantRateLimit = Schema.is(
       rate_limit_info: Schema.Struct({
         status: Schema.Literal("rejected"),
         rateLimitType: Schema.optionalKey(Schema.Unknown),
+        utilization: Schema.optionalKey(Schema.Unknown),
         resetsAt: Schema.optionalKey(Schema.Unknown),
         overageStatus: Schema.optionalKey(Schema.String),
         overageDisabledReason: Schema.optionalKey(Schema.Unknown),
+        overageEnabled: Schema.optionalKey(Schema.Boolean),
         errorCode: Schema.optionalKey(Schema.Unknown),
         isUsingOverage: Schema.optionalKey(Schema.Boolean),
         overageInUse: Schema.optionalKey(Schema.Boolean),
@@ -7468,6 +7472,10 @@ export interface ClaudeAdapterOptions {
     cwd: string | null,
     login: LoginCheck,
   ) => Effect.Effect<void>;
+  readonly readUsageLimits?: (
+    cwd: string | null,
+    login: LoginCheck,
+  ) => Effect.Effect<ServerProviderUsageLimits | undefined>;
   readonly captureUsageLogin?: (launchToken: string | undefined) => Effect.Effect<LoginCheck>;
   /**
    * Called with the requested cwd on a process's first init message, after its synchronous
@@ -14296,6 +14304,38 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             : settled;
         });
 
+        const readScopedLimitNames = adapterOptions.scopedLimitNames
+          ? Ref.get(adapterOptions.scopedLimitNames)
+          : Effect.succeed<ClaudeScopedLimitNames>({ overageIncluded: undefined });
+        const applyRateLimitInfo = Effect.fnUntraced(function* (
+          info: Parameters<typeof claudeRateLimitEventToUpdate>[0],
+          liveQuery: ClaudeLiveQueryContext,
+          query: ClaudeAgentSdkQuerySession,
+        ) {
+          const login = queryLogins.get(query);
+          if (!adapterOptions.onUsageLimits || !login) return;
+          const names = yield* readScopedLimitNames;
+          const now = yield* DateTime.now;
+          const needsPrevious =
+            claudeOverageAllowed(info) === false ||
+            (info.rateLimitType === "overage" && info.status === "rejected");
+          const previous =
+            needsPrevious && adapterOptions.readUsageLimits
+              ? yield* adapterOptions.readUsageLimits(liveQuery.settingsCwd, login)
+              : undefined;
+          const update = claudeRateLimitEventToUpdate(info, names, previous);
+          if (update) {
+            yield* adapterOptions.onUsageLimits(
+              {
+                ...update,
+                checkedAt: DateTime.formatIso(now),
+              },
+              liveQuery.settingsCwd,
+              login,
+            );
+          }
+        });
+
         const handleSdkMessageFrame = Effect.fnUntraced(function* (input: {
           readonly query: ClaudeAgentSdkQuerySession;
           readonly message: SDKMessage;
@@ -14391,30 +14431,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               current.has(message.task_id) ? current : new Set(current).add(message.task_id),
             );
           }
+          if (
+            message.type === "assistant" &&
+            message.error === "rate_limit" &&
+            input.replayed !== true &&
+            !bufferedWakeSources.has(message) &&
+            isClaudeBlockedAssistantRateLimit(message)
+          ) {
+            yield* applyRateLimitInfo(
+              message.api_error_params.rate_limit_info,
+              liveQuery,
+              input.query,
+            );
+          }
           if (message.type === "rate_limit_event") {
             const rateLimitInfo = message.rate_limit_info;
             if (!rateLimitInfo) return;
-            const names = adapterOptions.scopedLimitNames
-              ? yield* Ref.get(adapterOptions.scopedLimitNames)
-              : { overageIncluded: undefined };
-            const update = claudeRateLimitEventToUpdate(rateLimitInfo, names);
+            const names = yield* readScopedLimitNames;
             const now = yield* DateTime.now;
             // The live frame already reported its usage. Replay only reconstructs the turn.
-            const login = queryLogins.get(input.query);
-            if (
-              update &&
-              login &&
-              adapterOptions.onUsageLimits &&
-              !bufferedWakeSources.has(message)
-            ) {
-              yield* adapterOptions.onUsageLimits(
-                {
-                  ...update,
-                  checkedAt: DateTime.formatIso(now),
-                },
-                liveQuery.settingsCwd,
-                login,
-              );
+            if (!bufferedWakeSources.has(message)) {
+              yield* applyRateLimitInfo(rateLimitInfo, liveQuery, input.query);
             }
             const context = yield* Ref.get(activeTurn);
             if (context === null) {
@@ -14425,11 +14462,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               });
               return;
             }
-            const overageAllowed =
-              rateLimitInfo.overageStatus === "allowed" ||
-              rateLimitInfo.overageStatus === "allowed_warning" ||
-              rateLimitInfo.isUsingOverage === true ||
-              rateLimitInfo.overageInUse === true;
+            const overageAllowed = claudeOverageAllowed(rateLimitInfo);
             const blocked =
               rateLimitInfo.status === "rejected" &&
               !overageAllowed &&
@@ -15165,13 +15198,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 message.error === "rate_limit" ? { type: null, resetAt: null } : null;
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
                 const info = message.api_error_params.rate_limit_info;
-                const overageAllowed =
-                  info.overageStatus === "allowed" ||
-                  info.overageStatus === "allowed_warning" ||
-                  info.isUsingOverage === true ||
-                  info.overageInUse === true;
                 if (isClaudeNonResettingRateLimit(info)) context.latestAssistantRateLimit = null;
-                else if (!overageAllowed) {
+                else if (!claudeOverageAllowed(info)) {
                   context.latestAssistantRateLimit = {
                     type: typeof info.rateLimitType === "string" ? info.rateLimitType : "unknown",
                     resetAt: claudeUsageLimitResetAt(info.resetsAt),
@@ -21196,6 +21224,7 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       ClaudeAdapterOptions,
       | "scopedLimitNames"
       | "onUsageLimits"
+      | "readUsageLimits"
       | "captureUsageLogin"
       | "onSessionInit"
       | "modelCatalog"

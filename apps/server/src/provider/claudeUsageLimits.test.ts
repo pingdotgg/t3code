@@ -1,4 +1,8 @@
-import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
+import type { SDKControlGetUsageResponse, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
+import {
+  applyUsageLimitsUpdate,
+  resolveUsageLimitsAfterProbe,
+} from "@t3tools/provider-core/server/usageLimits";
 import { paceOf, paceRemainingPercent } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -174,14 +178,81 @@ describe("claudeUsageResponseToLimits", () => {
         kind: "session",
         label: "Session",
         usedPercent: 12,
+        overageAllowed: true,
         windowDurationMins: 300,
       },
       monthlyWindow,
     ]);
   });
+
+  it("only lets a full weekly allowance use enabled credits with room to spend", () => {
+    const credits = { is_enabled: true, monthly_limit: 100, used_credits: 99, utilization: 100 };
+    type Extra = NonNullable<SDKControlGetUsageResponse["rate_limits"]>["extra_usage"];
+    const allowed = (extra_usage: NonNullable<Extra>) =>
+      claudeUsageResponseToLimits({
+        checkedAt,
+        response: {
+          rate_limits_available: true,
+          rate_limits: {
+            seven_day: { utilization: 100, resets_at: null },
+            extra_usage,
+          },
+        },
+      }).limits.windows[0]?.overageAllowed === true;
+
+    expect(allowed(credits)).toBe(true);
+    expect(allowed({ ...credits, used_credits: 100 })).toBe(false);
+    expect(allowed({ ...credits, is_enabled: false })).toBe(false);
+    expect(allowed({ ...credits, monthly_limit: 0, utilization: 0 })).toBe(false);
+    expect(allowed({ ...credits, monthly_limit: null, utilization: null })).toBe(true);
+  });
 });
 
 describe("claudeRateLimitEventToUpdate", () => {
+  it("keeps overage through a usage tick and revokes it when Claude rejects credits", () => {
+    const tick = { status: "allowed", rateLimitType: "seven_day", utilization: 1 } as const;
+    const previous = applyUsageLimitsUpdate({
+      checkedAt,
+      previous: undefined,
+      update: claudeRateLimitEventToUpdate({ ...tick, overageStatus: "allowed" }, noNames)!,
+    });
+    const apply = (info: SDKRateLimitInfo, base = previous) => {
+      const update = claudeRateLimitEventToUpdate(info, noNames, base);
+      const next = update ? applyUsageLimitsUpdate({ checkedAt, previous: base, update }) : base;
+      return next?.windows[0]?.overageAllowed === true;
+    };
+
+    expect(apply(tick)).toBe(true);
+    expect(apply({ ...tick, overageDisabledReason: "fetch_error" })).toBe(true);
+    expect(apply({ ...tick, overageStatus: "rejected", isUsingOverage: true })).toBe(false);
+    const denial = {
+      status: "rejected",
+      rateLimitType: "overage",
+      overageDisabledReason: "out_of_credits",
+    } as const;
+    expect(apply(denial)).toBe(false);
+
+    // The same denial again, while an older probe that still saw credits is in flight.
+    const probe = { ...previous!, checkedAt: "2026-07-18T10:00:02.000Z", unavailable: undefined };
+    const deny = (base: typeof previous, at: string) =>
+      applyUsageLimitsUpdate({
+        checkedAt: at,
+        previous: base,
+        update: claudeRateLimitEventToUpdate(denial, noNames, base)!,
+      });
+    const denied = deny(probe, "2026-07-18T10:00:03.000Z");
+    const repeated = deny(denied, "2026-07-18T10:00:05.000Z");
+    expect(repeated).toBe(denied);
+    const lower = { ...probe, windows: [{ ...probe.windows[0]!, usedPercent: 99 }] };
+    for (const published of [repeated, deny(lower, "2026-07-18T10:00:05.000Z")])
+      expect(
+        resolveUsageLimitsAfterProbe({
+          published,
+          probed: { ...probe, checkedAt: "2026-07-18T10:00:04.000Z" },
+        })?.windows[0],
+      ).toMatchObject({ usedPercent: 100, overageAllowed: false });
+  });
+
   it("scales the 0–1 utilization and epoch-second reset onto the probe's window id", () => {
     expect(
       claudeRateLimitEventToUpdate(
@@ -236,6 +307,7 @@ describe("claudeRateLimitEventToUpdate", () => {
       kind: "session",
       label: "Session",
       usedPercent: 12,
+      overageAllowed: false,
       resetsAt: "2026-07-24T08:59:00.000Z",
     });
     const twoHoursBeforeWeekly = Date.parse("2026-07-24T06:59:00.000Z");
@@ -261,6 +333,7 @@ describe("claudeRateLimitEventToUpdate", () => {
       kind: "session",
       label: "Session",
       usedPercent: 10,
+      overageAllowed: false,
       windowDurationMins: 300,
       resetsAt: "2026-07-24T13:59:00.000Z",
     });

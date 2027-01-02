@@ -256,6 +256,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               if (!(yield* isCurrent(usageCredentialKeys.get(current.auth) ?? null))) return;
               yield* snapshot.applyUsageLimits(update);
             }),
+            readUsageLimits: Effect.fnUntraced(function* (cwd, isCurrent) {
+              const key = cwd ? yield* workspaceTokenKey(cwd) : undefined;
+              if (!(yield* isCurrent(key))) return undefined;
+              if (key) return yield* Ref.get(yield* Cache.get(workspaceLimits, key));
+              const current = yield* snapshot.getSnapshot;
+              if (!(yield* isCurrent(usageCredentialKeys.get(current.auth) ?? null)))
+                return undefined;
+              return current.usageLimits;
+            }),
             captureUsageLogin: (launchToken) =>
               tokenHash(
                 launchToken === undefined ? undefined : { CLAUDE_CODE_OAUTH_TOKEN: launchToken },

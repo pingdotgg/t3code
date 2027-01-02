@@ -109,6 +109,51 @@ describe("resolveUsageLimitsAfterProbe", () => {
     const newer = { ...probed, checkedAt: "2026-09-03T12:00:06.000Z" };
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: sameTime })).toEqual(sameTime);
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: newer })).toEqual(newer);
+
+    // The tick's utilization survives both probes, but its inherited eligibility does not.
+    const liveTick = applyUsageLimitsUpdate({
+      previous: undefined,
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [{ ...weekly, usedPercent: 100 }] },
+    });
+    const probedWithCredits = {
+      checkedAt,
+      windows: [{ ...weekly, usedPercent: 100, overageAllowed: true }],
+    };
+    const mergedTick = resolveUsageLimitsAfterProbe({
+      published: liveTick,
+      probed: probedWithCredits,
+    });
+    expect(mergedTick?.windows[0]?.overageAllowed).toBe(true);
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: mergedTick,
+        probed: { checkedAt: "2026-09-03T12:00:01.000Z", windows: [weekly] },
+      })?.windows,
+    ).toStrictEqual([{ ...weekly, usedPercent: 100 }]);
+  });
+
+  it("keeps a repeated overage denial over an older probe, with or without a later tick", () => {
+    const denied = { ...weekly, overageAllowed: false };
+    const repeated = applyUsageLimitsUpdate({
+      previous: { checkedAt, windows: [denied] },
+      checkedAt: "2026-09-03T12:00:02.000Z",
+      update: { windows: [{ ...denied }] },
+    });
+    expect(repeated?.checkedAt).toBe(checkedAt);
+    const tick = applyUsageLimitsUpdate({
+      previous: repeated,
+      checkedAt: "2026-09-03T12:00:04.000Z",
+      update: { windows: [{ ...weekly, usedPercent: 100 }] },
+    });
+    const probeAt = (checkedAt: string, published = tick) =>
+      resolveUsageLimitsAfterProbe({
+        published,
+        probed: { checkedAt, windows: [{ ...weekly, overageAllowed: true }] },
+      })?.windows[0]?.overageAllowed;
+    expect(probeAt("2026-09-03T12:00:01.000Z")).toBe(false);
+    expect(probeAt("2026-09-03T12:00:03.000Z")).toBe(true);
+    expect(probeAt("2026-09-03T12:00:01.000Z", repeated)).toBe(false);
   });
 
   it("keeps the last good windows or a bare unsupported through a failed probe", () => {
