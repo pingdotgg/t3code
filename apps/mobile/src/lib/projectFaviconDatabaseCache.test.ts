@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { PROJECT_FAVICON_MAX_DATA_URL_LENGTH } from "@t3tools/client-runtime/project-favicon-cache";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Effect from "effect/Effect";
 
 const native = vi.hoisted(() => ({
   load: vi.fn(async (_url: string, options: { maxWidth: number; maxHeight: number }) => ({
@@ -27,6 +29,7 @@ vi.mock("expo-file-system", () => ({
   },
 }));
 
+import type { MobileDatabase } from "../persistence/mobile-database";
 import { downscaleProjectFavicon } from "./projectFaviconDatabaseCache";
 
 const png = "iVBORw0KGgoAAAAA";
@@ -53,5 +56,40 @@ describe("mobile project icon thumbnails", () => {
     expect(native.remove).toHaveBeenCalledTimes(2);
     for (const call of native.load.mock.results)
       expect((await call.value).release).toHaveBeenCalledOnce();
+  });
+});
+
+describe("saved project icons at a launch", () => {
+  const environmentId = EnvironmentId.make("environment-1");
+  const target = { environmentId, cwd: "/repo", faviconPath: null };
+  const launch = Promise.withResolvers<void>();
+  const load = async () => {
+    vi.resetModules();
+    const module = await import("./projectFaviconDatabaseCache");
+    const entry = { ...target, revision: "1", dataUrl: `data:image/png;base64,${png}` };
+    const listCache = vi.fn(() => Effect.succeed([JSON.stringify(entry)]));
+    module.attachProjectFaviconDatabase(
+      { listCache, removeCache: () => Effect.void } as unknown as MobileDatabase["Service"],
+      () => launch.promise,
+    );
+    return { cache: module.projectFaviconDatabaseCache, listCache, dataUrl: entry.dataUrl };
+  };
+
+  it("are read once the live rows are in, unless a clear needs them sooner", async () => {
+    const shown = await load();
+    void shown.cache.hydrate();
+    const icon = shown.cache.resolve(target, null, new AbortController().signal);
+    const cleared = await load();
+    void cleared.cache.hydrate();
+
+    await cleared.cache.clearEnvironment(environmentId);
+    expect(cleared.listCache).toHaveBeenCalledOnce();
+    expect(cleared.cache.peek(target)).toBeNull();
+    // The other one had the same time to read.
+    expect(shown.listCache).not.toHaveBeenCalled();
+
+    launch.resolve();
+    expect(await icon).toBe(shown.dataUrl);
+    expect(shown.listCache).toHaveBeenCalledOnce();
   });
 });
