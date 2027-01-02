@@ -90,7 +90,7 @@ import * as Stream from "effect/Stream";
 import { holdsClaim, isRunBy } from "./captain.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
-import { isDirectUserMessage, providerTurnCapabilities } from "./CommandPolicy.ts";
+import { claimsOutput, isDirectUserMessage, providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -112,7 +112,12 @@ import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
-import { checkOutput, outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
+import {
+  checkOutput,
+  outputRequestProblem,
+  startedByAnswerMessage,
+  wasCutOwingOutput,
+} from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 /** The run without lost work of runs the wait is not for, which is only recorded on it. */
@@ -1546,9 +1551,14 @@ const make = Effect.gen(function* () {
     const watchContinuation = (run: OrchestrationV2Run) => {
       Queue.offerUnsafe(continuations, run);
     };
-    const runInterrupts = yield* Queue.sliding<OrchestrationV2Run>(1);
-    const watchRunInterrupt = (run: OrchestrationV2Run) => {
-      Queue.offerUnsafe(runInterrupts, run);
+    // Stopping the cut run or dismissing its question ends the wait without a run update. Offered
+    // once per cut, as the watch replays earlier request updates.
+    const recoveredQuestions = yield* Queue.sliding<RunId>(1);
+    let watchedCutRunId: RunId | undefined;
+    const watchRecoveredQuestion = (run: OrchestrationV2Run) => {
+      if (watchedCutRunId === run.id) return;
+      watchedCutRunId = run.id;
+      Queue.offerUnsafe(recoveredQuestions, run.id);
     };
     // Stop discards an unread steer after its run ended, and a delivery effect settles without an
     // event. Watched only while a steer blocks the wait, as turn items stream constantly.
@@ -1586,8 +1596,15 @@ const make = Effect.gen(function* () {
       );
       if (runIds.length === 0) return undefined;
       const runs = yield* readRunsWith(runIds);
+      const { turnItems: answerItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
+        turnItemRunIds: runIds,
+        turnItemTypes: ["user_message"],
+      });
+      // A queued answer takes on the owed result only once it starts.
       const answers = runs.filter(
-        (run) => messageIds.includes(run.userMessageId) && run.outputSchema !== undefined,
+        (run) =>
+          startedByAnswerMessage(run, messageIds, answerItems) &&
+          (run.outputSchema !== undefined || run.status === "queued"),
       );
       const answer = answers.find((run) => run.output !== undefined) ?? answers.at(-1);
       return answer === undefined ? undefined : { runs, answer };
@@ -1682,7 +1699,19 @@ const make = Effect.gen(function* () {
       let latest =
         input.runId === undefined ? answeringRestartContinuation(chain, current) : current;
       let questionPending = false;
-      while (input.runId !== undefined) {
+      let cuts: OrchestrationV2Run[] = [];
+      let unansweredCut: OrchestrationV2Run | undefined;
+      let submitted: OrchestrationV2Run | undefined;
+      follow: while (input.runId !== undefined) {
+        if (latest.output !== undefined) {
+          submitted = latest;
+          cuts = [];
+        }
+        if (wasCutOwingOutput(latest)) {
+          // Set before looking for answers, so one committed in between is still found.
+          followsAnswers = true;
+          cuts.push(latest);
+        }
         const next = follows(latest)
           ? chain.find((candidate) => candidate.restartContinuationOfRunId === latest.id)
           : undefined;
@@ -1691,22 +1720,31 @@ const make = Effect.gen(function* () {
           latest = next;
           continue;
         }
-        if (!wasCutOwingOutput(latest)) break;
-        // The answer to its open question starts the run that gives the result. Checked before
-        // looking for that run, so an answer committed in between is still found.
-        followsAnswers = true;
-        questionPending = yield* orchestrator
-          .recoveredQuestionPending(input.threadId, latest)
-          .pipe(Effect.mapError(loadError));
-        const answered = yield* readAnswerRuns(latest);
-        if (answered === undefined || followed.has(answered.answer.id)) break;
-        questionPending = false;
-        chain = answered.runs;
-        latest = answered.answer;
-        followed.add(latest.id);
+        // After a stop, no answer owes the result.
+        if (claimsOutput(latest) || latest.status === "interrupted") break;
+        // The continuations ended without the result, so the answer to a cut run's question owes
+        // it. A newer open question must not hide the answer to an older one.
+        for (let cut = cuts.pop(); cut !== undefined; cut = cuts.pop()) {
+          const unanswered = yield* orchestrator
+            .recoveredQuestionPending(input.threadId, cut)
+            .pipe(Effect.mapError(loadError));
+          const answered = yield* readAnswerRuns(cut);
+          if (answered !== undefined && !followed.has(answered.answer.id)) {
+            chain = answered.runs;
+            latest = answered.answer;
+            followed.add(latest.id);
+            continue follow;
+          }
+          if (unanswered) unansweredCut ??= cut;
+        }
+        if (unansweredCut !== undefined) {
+          latest = unansweredCut;
+          questionPending = true;
+        }
+        break;
       }
-      if (questionPending) watchRunInterrupt(latest);
-      if (input.runId !== undefined && owesOutput(latest)) {
+      if (questionPending) watchRecoveredQuestion(latest);
+      if (input.runId !== undefined && submitted === undefined && owesOutput(latest)) {
         latest = (yield* rerunWithOutput(followed)) ?? latest;
         followed.add(latest.id);
       }
@@ -1714,10 +1752,15 @@ const make = Effect.gen(function* () {
       const continuationPending =
         terminal && follows(latest) && (yield* orchestrator.restartContinuationPending(latest));
       const pending = questionPending || continuationPending;
+      // The work has ended, so a result given before its last continuation answers the wait.
+      const answering =
+        input.untilOutput === true && terminal && !pending && latest.output === undefined
+          ? (submitted ?? latest)
+          : latest;
       const run =
         input.runId === undefined
           ? latest
-          : withOwnLostWork(latest, (runId) => followed.has(runId));
+          : withOwnLostWork(answering, (runId) => followed.has(runId));
       if (continuationPending) watchContinuation(run);
       // The turn can end before an unread steer is requeued. Check ownership last so
       // a requeue committed during the delivery check cannot pass for a read steer.
@@ -1930,7 +1973,7 @@ const make = Effect.gen(function* () {
           .recoveredQuestionPending(input.threadId, resultRun, all.runtimeRequests)
           .pipe(Effect.mapError(loadError))
       ) {
-        watchRunInterrupt(resultRun);
+        watchRecoveredQuestion(resultRun);
         return { resultRun: undefined, runs: records.runs };
       }
       if (dropped.size === 0) {
@@ -2052,15 +2095,14 @@ const make = Effect.gen(function* () {
         );
       }),
     );
+    const watchesRequests = input.questionCursor !== undefined || untilDelegatedWorkSettled;
     const wait = Stream.merge(
       Stream.mergeAll(
         (
           [
             "run.updated",
             "thread.deleted",
-            ...(input.questionCursor === undefined && !untilDelegatedWorkSettled && !followsAnswers
-              ? []
-              : (["runtime-request.updated"] as const)),
+            ...(watchesRequests ? (["runtime-request.updated"] as const) : []),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
             // A newly queued delivery or a change to its parent's resume choice
             // can settle a delegated wait without a run status change.
@@ -2101,9 +2143,20 @@ const make = Effect.gen(function* () {
         Stream.fromQueue(continuations).pipe(
           Stream.switchMap((run) => Stream.fromEffect(orchestrator.awaitRestartContinuation(run))),
         ),
-        Stream.fromQueue(runInterrupts).pipe(
-          Stream.switchMap((run) =>
-            Stream.fromEffect(orchestrator.awaitRunInterrupt(input.threadId, run.id)),
+        Stream.fromQueue(recoveredQuestions).pipe(
+          Stream.switchMap((runId) =>
+            Stream.merge(
+              Stream.fromEffect(orchestrator.awaitRunInterrupt(input.threadId, runId)),
+              watchesRequests
+                ? Stream.empty
+                : orchestrator
+                    .streamStoredEventsFrom({
+                      threadId: input.threadId,
+                      afterSequence,
+                      eventType: "runtime-request.updated",
+                    })
+                    .pipe(Stream.mapError(loadError)),
+            ),
           ),
         ),
       ),

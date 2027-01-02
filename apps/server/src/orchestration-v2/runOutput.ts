@@ -1,4 +1,9 @@
-import { type OrchestrationV2Run, parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+  parseGoalCommand,
+} from "@t3tools/contracts/orchestrationV2";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 import * as JsonSchema from "effect/JsonSchema";
@@ -115,6 +120,33 @@ export const wasCutOwingOutput = (
   run: Pick<OrchestrationV2Run, "status" | "outputSchema" | "output">,
 ): boolean =>
   run.status === "cancelled" && run.outputSchema !== undefined && run.output === undefined;
+
+/**
+ * Whether `run` was started by one of `messageIds`, not merely steered by one.
+ * A steer restart replaces `run.userMessageId`, so the original `user_message` turn item
+ * keeps ownership across in-place restarts.
+ */
+export const startedByAnswerMessage = (
+  run: Pick<OrchestrationV2Run, "id" | "userMessageId">,
+  messageIds: ReadonlyArray<MessageId>,
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+): boolean => {
+  let sawItem = false;
+  for (const item of turnItems) {
+    if (
+      item.type !== "user_message" ||
+      item.runId !== run.id ||
+      !messageIds.includes(item.messageId)
+    ) {
+      continue;
+    }
+    sawItem = true;
+    if (item.inputIntent === "turn_start" || item.inputIntent === "queued_turn") {
+      return true;
+    }
+  }
+  return !sawItem && messageIds.includes(run.userMessageId);
+};
 
 /** Appended to the turn's prompt: the agent learns the shape and how to hand the result back. */
 export const outputInstructions = (schema: OutputSchema): string =>

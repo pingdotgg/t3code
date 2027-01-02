@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  MessageId,
   RunId,
   RuntimeRequestId,
   ScheduledTaskId,
@@ -827,6 +828,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
       Story.turnStarts(thread, /ask for a color/),
       askQuestion(thread, "color"),
+      askQuestion(thread, "size"),
       Story.reconcile("startup"),
       Story.turnStarts(thread, /./),
       Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
@@ -835,6 +837,81 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.projection(thread, (p) => {
         assert.lengthOf(p.runs, 3);
         assert.deepEqual(p.runs[2]?.outputSchema, outputSchema);
+      }),
+      // If the next answer misses that same turn, its follow-up owes the result.
+      Story.when(Thread.respond(thread, "size", { answers: { size: "Large" } })),
+      Story.call(Provider.steerTurn, { threadId: thread }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      Story.turnStarts(thread, /Large/),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.runs[3]?.outputSchema, outputSchema);
+      }),
+      // A client's own message id can look like an answer's without naming a request.
+      Story.when(
+        Thread.steer(thread, "one more note", { messageId: MessageId.make("async-answer:") }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: thread }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      Story.turnStarts(thread, /one more note/),
+    );
+  });
+
+  it.effect("an answer queued behind an empty restart continuation owes the result", () => {
+    const thread = Thread.ref("queued-answer");
+    const outputSchema = { type: "object" };
+    const queuingStory = Story.make({
+      name: "delegated-restart-queued-answer",
+      continueThreadsAfterServerUpdate: true,
+      providers: {
+        codex: { driver: "codex", capabilities: { turns: { supportsActiveSteering: false } } },
+      },
+    });
+    return queuingStory(
+      Story.runningTurn(thread, "get ready"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+      Story.turnStarts(thread, /ask for a color/),
+      askQuestion(thread, "color"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /./),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+      Story.runs(thread, ["completed", "cancelled", "running", "queued"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, /Teal/),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.runs[3]?.outputSchema, outputSchema);
+      }),
+    );
+  });
+
+  it.effect("answering another question steers an answer run that was restarted in place", () => {
+    const thread = Thread.ref("restarted-answer");
+    const outputSchema = { type: "object" };
+    return autoContinueStory(
+      Story.runningTurn(thread, "get ready"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+      Story.turnStarts(thread, /ask for a color/),
+      askQuestion(thread, "color"),
+      askQuestion(thread, "size"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /./),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+      Story.turnStarts(thread, /Teal/),
+      Story.when(Thread.restart(thread, "actually use navy")),
+      Story.call(Provider.interruptTurn, { threadId: thread }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.turnStarts(thread, /actually use navy/),
+      Story.when(Thread.respond(thread, "size", { answers: { size: "Large" } })),
+      Story.call(Provider.steerTurn, { threadId: thread }),
+      Story.succeed(Provider.steerTurn),
+      Story.projection(thread, (p) => {
+        assert.lengthOf(p.runs, 4);
+        assert.deepEqual(p.runs[3]?.outputSchema, outputSchema);
       }),
     );
   });
