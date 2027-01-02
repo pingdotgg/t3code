@@ -4,6 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { isServerConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
+import type { RebasedDraft } from "@t3tools/client-runtime/scheduled-task-draft-rebase";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
@@ -133,6 +134,7 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import { insertLocalizedDigits } from "~/lib/localizedDigits";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
@@ -1737,7 +1739,9 @@ function ScheduledTaskEditorForm({
   });
   const managedPolicy = useManagedPolicy(environmentId);
   const webhookDenial = managedCapabilityDenial(managedPolicy, "webhookTasks", messages);
-  const [session, setSession] = useState(() => {
+  const [session, setSession] = useState<
+    RebasedDraft<DraftState> & { readonly task: ScheduledTask | null }
+  >(() => {
     const opened: DraftState = task
       ? taskToDraft(task)
       : {
@@ -2368,6 +2372,7 @@ function ScheduledTaskEditorForm({
                     max={MAX_WEBHOOK_DELIVERY_AGE_MINUTES}
                     placeholder={gt`Run every request`}
                     value={draft.maxDeliveryAgeMinutes}
+                    onBeforeInput={insertLocalizedDigits}
                     onChange={(event) =>
                       setDraft((current) => ({
                         ...current,
@@ -2424,6 +2429,7 @@ function ScheduledTaskEditorForm({
                     max={3600}
                     placeholder="120"
                     value={draft.coalesceWindowSeconds}
+                    onBeforeInput={insertLocalizedDigits}
                     onChange={(event) =>
                       setDraft((current) => ({
                         ...current,
@@ -2607,6 +2613,7 @@ function ScheduledTaskEditorForm({
                   step="any"
                   className="w-24"
                   value={draft.intervalMinutes}
+                  onBeforeInput={insertLocalizedDigits}
                   onChange={(event) =>
                     setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
                   }
