@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -64,6 +65,34 @@ it.effect("does not reuse a rolled-back first slot claimed by another item", () 
       yield* positions.allocate({ ...input, turnItemId: TurnItemId.make("item:other") }),
       0,
     );
+    assert.equal(claim(), 1);
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
+it.effect("gives a saved item its place back when its move is rolled back", () =>
+  Effect.gen(function* () {
+    const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const input = {
+      threadId: ThreadId.make("thread:undone-move"),
+      turnItemId: TurnItemId.make("item:moved"),
+      runId: null,
+    };
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+      VALUES (${input.turnItemId}, ${input.threadId}, 1, 'user_message', 'completed', '', '{}')
+    `;
+    yield* positions.allocate({ ...input, turnItemId: TurnItemId.make("item:last") });
+    const undo: Array<() => void> = [];
+    assert.equal(
+      yield* positions
+        .allocate({ ...input, moveToEnd: true })
+        .pipe(Effect.provideService(TurnItemPositionStore.Undo, undo)),
+      3,
+    );
+    const claim = yield* positions.prepare(input);
+    for (const revert of undo.reverse()) revert();
     assert.equal(claim(), 1);
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );

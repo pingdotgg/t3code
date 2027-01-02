@@ -2620,6 +2620,58 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
           [true],
         );
 
+        // A sent message looks up its place in the chat on a reader, then is written at once.
+        posted.length = 0;
+        const message = makeTurnItem(
+          threadId,
+          TurnItemId.make("item:batch-commit"),
+          DateTime.add(later, { seconds: 1 }),
+          {
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            runId,
+            messageId: MessageId.make("message:batch-commit"),
+            inputIntent: "turn_start",
+            text: "hello",
+            attachments: [],
+          },
+        );
+        const sent = yield* sink.commitCommand({
+          commandId: CommandId.make("command:batch-commit:send"),
+          threadId,
+          commandType: "message.dispatch",
+          acceptedAt: now,
+          events: [turnItemUpdatedEvent("event:batch-commit:item", message)],
+          effects: [],
+        });
+        assert.deepEqual(
+          posted.map((request) => request.atomic),
+          [undefined, undefined, true],
+        );
+        const stored = sent.storedEvents[0]?.event;
+        assert.equal(stored?.type === "turn-item.updated" && stored.payload.ordinal, 1_000_001);
+
+        // A write that had to wait for another one still goes out in one piece.
+        posted.length = 0;
+        yield* Effect.forEach(
+          ["first", "second"],
+          (id) =>
+            sink.write({
+              events: [
+                threadCreatedEvent(
+                  `event:batch-commit:${id}`,
+                  makeThread(ThreadId.make(`thread:batch-commit:${id}`), now),
+                ),
+              ],
+            }),
+          { concurrency: "unbounded", discard: true },
+        );
+        assert.deepEqual(
+          posted.map((request) => request.atomic),
+          [true, true],
+        );
+
         const storedThread = yield* projections.getThread(threadId);
         assert.equal(storedThread.activeProviderThreadId, ptId);
         assert.equal(

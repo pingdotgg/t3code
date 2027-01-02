@@ -1015,9 +1015,7 @@ const layerBase: Layer.Layer<
         event.payload.type === "user_input_request" &&
         event.payload.questionAnswer === undefined);
 
-    // Prepare ordinary writes without a round trip. At submission the lane rechecks
-    // both the predicted first sequence and whether the thread acquired pending work.
-    const prepareWrite = Effect.fnUntraced(function* (input: {
+    interface OrdinaryWrite {
       readonly commandId?: CommandId;
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
       readonly effects?: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
@@ -1025,22 +1023,24 @@ const layerBase: Layer.Layer<
       readonly keepStoredContextUsage?: boolean;
       /** The events already went through normalizeEvents. */
       readonly normalized?: boolean;
-      readonly base?: number;
-    }) {
+    }
+    /** Nothing stored has to be read first, except the places of its chat items. */
+    const isOrdinary = ({ events, normalized, keepStoredContextUsage }: OrdinaryWrite) =>
+      events.length > 0 &&
+      !events.some(
+        (event) =>
+          ProjectionStore.projectionReadsStoredRow(event) ||
+          (!normalized && normalizationReadsStoredRow(event, keepStoredContextUsage)),
+      );
+
+    // Prepare ordinary writes without a round trip. The publication lane must be held, so that
+    // the sequences are right.
+    const prepareWrite = Effect.fnUntraced(function* (input: OrdinaryWrite) {
       const { events, normalized = false } = input;
-      if (
-        events.length === 0 ||
-        events.some(
-          (event) =>
-            ProjectionStore.projectionReadsStoredRow(event) ||
-            (!normalized && normalizationReadsStoredRow(event, input.keepStoredContextUsage)),
-        )
-      ) {
-        return undefined;
-      }
+      if (!isOrdinary(input)) return undefined;
       if (!normalized && events.some((event) => event.type === "turn-item.updated"))
         return undefined;
-      const base = input.base ?? allocated;
+      const base = allocated;
       const prepared = yield* eventStore.prepareAppend({
         ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
         events,
@@ -1061,7 +1061,6 @@ const layerBase: Layer.Layer<
       }
       statements.push(...(yield* effectOutbox.prepareEnqueue(input.effects ?? [])));
       return {
-        base,
         statements,
         stored: (results: ReadonlyArray<ReadonlyArray<unknown>>) => {
           const stored = prepared.stored(insertIndexes.map((index) => results[index]!));
@@ -1069,6 +1068,70 @@ const layerBase: Layer.Layer<
           return stored;
         },
       };
+    });
+
+    // Stores and publishes an ordinary write in one round trip to the writer. The places of its
+    // chat items are read before that, on a reader. Null means it needs a transaction, undefined
+    // that the command was already stored.
+    const writeAtOnce = Effect.fnUntraced(function* (
+      input: OrdinaryWrite & { readonly effects: NonNullable<OrdinaryWrite["effects"]> },
+      threadIds: ReadonlyArray<ThreadId>,
+      receipt?: ReturnType<typeof commandReceipts.prepareCommit>,
+    ) {
+      const { events } = input;
+      if (progress.has(threadIds)) return null;
+      const outcomes = yield* prepareKnownOutcomes(events);
+      if (outcomes === undefined) return null;
+      const undo: Array<() => void> = [];
+      const runOrdinals = runOrdinalsIn(events);
+      const claims = yield* Effect.forEach(
+        events,
+        Effect.fnUntraced(function* (event): Effect.fn.Return<
+          () => OrchestrationV2DomainEvent | undefined,
+          TurnItemPositionStore.TurnItemPositionStoreError
+        > {
+          if (event.type !== "turn-item.updated") return () => event;
+          const { payload, threadId } = event;
+          const head = recent.heads.get(threadId);
+          const claim = yield* turnItemPositions.prepare(
+            TurnItemPositionStore.positionInput(
+              payload,
+              payload.runId === null ? undefined : runOrdinals.get(payload.runId),
+              payload.id === input.moveTurnItemToEnd,
+            ),
+          );
+          // The place is only right while nothing else was stored or streamed in the thread.
+          return () =>
+            recent.heads.get(threadId) === head
+              ? { ...event, payload: { ...payload, ordinal: claim() } }
+              : undefined;
+        }),
+        { concurrency: "unbounded" },
+      ).pipe(NodeSqliteClient.readOnly, Effect.provideService(TurnItemPositionStore.Undo, undo));
+      return yield* commitAtomicAndPublish(
+        (batch) =>
+          Effect.gen(function* () {
+            if (progress.has(threadIds)) return null;
+            const placed = claims.flatMap((claim) => claim() ?? []);
+            if (placed.length < events.length) return null;
+            const prepared = yield* prepareWrite({ ...input, events: placed, normalized: true });
+            if (prepared === undefined) return null;
+            const { statements, stored } = prepared;
+            if (receipt === undefined) return stored(yield* batch(statements));
+            return yield* batch([receipt.reserve, ...statements, receipt.settle]).pipe(
+              Effect.map((results) => stored(results.slice(1))),
+              Effect.catchIf(isCommandIdTaken, () => Effect.undefined),
+            );
+          }).pipe(
+            Effect.onExit((exit) =>
+              Effect.sync(() => {
+                if (Exit.isSuccess(exit) && exit.value != null) return;
+                for (const revert of undo.reverse()) revert();
+              }),
+            ),
+          ),
+        (stored) => (stored == null ? Effect.void : publishWrite(input.effects, stored, outcomes)),
+      );
     });
 
     // The enclosing write or commit span already traces this per-event projection merge.
@@ -1270,26 +1333,16 @@ const layerBase: Layer.Layer<
         input.onlyIf === undefined &&
         input.unlessNativeThreadOwned === undefined &&
         input.replaceProviderSessionSequences === undefined &&
+        // Imported items keep the places they came with.
+        input.importedOrdinals !== true &&
+        isOrdinary(input) &&
         input.updateDelegatedCompletionOnly !== true &&
         input.guardPendingRequestCancellations !== true &&
         input.skipUnchangedNode !== true &&
         Option.isNone(yield* Effect.serviceOption(sql.transactionService))
       ) {
-        const outcomes = yield* prepareKnownOutcomes(input.events);
-        const prepared = outcomes && (yield* prepareWrite({ ...input, base: recent.head }));
-        if (prepared !== undefined) {
-          const result = yield* commitAtomicAndPublish(
-            (batch) =>
-              Effect.suspend(() =>
-                allocated !== prepared.base || progress.has(projectedThreadIds(input.events))
-                  ? Effect.undefined
-                  : batch(prepared.statements).pipe(Effect.map(prepared.stored)),
-              ),
-            (stored) =>
-              stored === undefined ? Effect.void : publishWrite(input.effects, stored, outcomes!),
-          );
-          if (result !== undefined) return result;
-        }
+        const stored = yield* writeAtOnce(input, projectedThreadIds(input.events));
+        if (stored != null) return stored;
       }
       const { committed } = yield* commitThenPublish(
         projectedThreadIds(input.events),
@@ -1814,16 +1867,7 @@ const layerBase: Layer.Layer<
         (yield* CurrentProviderBatch) === undefined &&
         Option.isNone(yield* Effect.serviceOption(sql.transactionService))
       ) {
-        const outcomes = yield* prepareKnownOutcomes(input.events);
-        const prepared =
-          outcomes &&
-          (yield* prepareWrite({
-            base: recent.head,
-            commandId: input.commandId,
-            events: input.events,
-            effects: input.effects,
-          }));
-        if (prepared !== undefined) {
+        if (isOrdinary(input)) {
           const reserved: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
             threadId: input.threadId,
@@ -1833,20 +1877,10 @@ const layerBase: Layer.Layer<
             status: "accepted",
             error: null,
           };
-          const { reserve, settle } = commandReceipts.prepareCommit(reserved);
-          const storedEvents = yield* commitAtomicAndPublish(
-            (batch) =>
-              Effect.suspend(() =>
-                allocated !== prepared.base ||
-                progress.has([input.threadId, ...projectedThreadIds(input.events)])
-                  ? Effect.succeed(null)
-                  : batch([reserve, ...prepared.statements, settle]).pipe(
-                      Effect.map((results) => prepared.stored(results.slice(1))),
-                      Effect.catchIf(isCommandIdTaken, () => Effect.undefined),
-                    ),
-              ),
-            (stored) =>
-              stored == null ? Effect.void : publishWrite(input.effects, stored, outcomes!),
+          const storedEvents = yield* writeAtOnce(
+            input,
+            [input.threadId, ...projectedThreadIds(input.events)],
+            commandReceipts.prepareCommit(reserved),
           );
           if (storedEvents !== null) {
             if (storedEvents !== undefined) {
