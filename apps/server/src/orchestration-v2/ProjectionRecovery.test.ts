@@ -2157,6 +2157,115 @@ it.effect("a delegated result found during startup recovery leaves the parent a 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+// regression: #71819 a message queued behind a delegated task's first run shared that task's one result
+it.effect.each(["completed", "stopped and retried"] as const)(
+  "a parent hears every answer when it queues a message behind a first job that is %s",
+  (firstJob) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const parentThreadId = ThreadId.make("a-parent");
+      yield* startThread(parentThreadId);
+      const childThreadId = yield* delegate(parentThreadId);
+      const send = (key: string, text: string, type: "queue_after_active" | "start_immediately") =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(key),
+          threadId: childThreadId,
+          messageId: MessageId.make(key),
+          senderThreadId: parentThreadId,
+          text,
+          attachments: [],
+          dispatchMode: { type },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      const firstMessageId = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!
+        .userMessageId;
+      yield* send("second-job", "also list open ports", "queue_after_active");
+      // A queued run that another run overtakes gets a new ordinal, so runs are found by message.
+      const runOf = (messageId: string) =>
+        orchestrator
+          .getThreadProjection(childThreadId)
+          .pipe(Effect.map(({ runs }) => runs.find((run) => run.userMessageId === messageId)!));
+      const finish = Effect.fnUntraced(function* (
+        messageId: string,
+        status: "completed" | "interrupted",
+        text: string,
+      ) {
+        const run = yield* runOf(messageId);
+        const now = yield* DateTime.now;
+        const common = { threadId: childThreadId, runId: run.id, occurredAt: now };
+        yield* eventSink.write({
+          events: [
+            {
+              ...common,
+              id: EventId.make(`${run.id}:answer`),
+              type: "message.updated",
+              payload: {
+                id: MessageId.make(`${run.id}:answer`),
+                threadId: childThreadId,
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                role: "assistant",
+                text,
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              ...common,
+              id: EventId.make(`${run.id}:finished`),
+              type: "run.updated",
+              payload: { ...run, status, queueHeld: false, startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+      });
+      if (firstJob === "completed") {
+        yield* finish(firstMessageId, "completed", "The crash is a null pointer.");
+      } else {
+        // The user's Stop holds the queue, so the retry runs ahead of the second job.
+        const queued = yield* runOf("second-job");
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("hold-second-job"),
+              type: "run.updated",
+              threadId: childThreadId,
+              runId: queued.id,
+              occurredAt: yield* DateTime.now,
+              payload: { ...queued, queueHeld: true },
+            },
+          ],
+        });
+        yield* finish(firstMessageId, "interrupted", "");
+        yield* send("retry", "try again", "start_immediately");
+        yield* finish("retry", "completed", "The crash is a null pointer.");
+      }
+      yield* finish("second-job", "completed", "Ports 22 and 443 are open.");
+
+      const heard = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents
+        .map((task) => task.result ?? "")
+        .join("\n");
+      assert.include(heard, "The crash is a null pointer.");
+      assert.include(heard, "Ports 22 and 443 are open.");
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "queued-behind-first-job" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          { runEffectWorker: false },
+        ),
+      ),
+    ),
+);
+
 it.effect("a parent resumes its cut turn before it gets a delegated result after a restart", () => {
   const activated = Deferred.makeUnsafe<void>();
   return Effect.gen(function* () {
