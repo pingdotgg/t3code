@@ -104,7 +104,14 @@ import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
+import {
+  checkedOutPullRequestKey,
+  configuredFetchUrl,
+  gitVersionAtLeast,
+  isAliasOfUpstreamHead,
+  isNonRepositoryGitStderr,
+  isPullRequestWorktreeLocalBranchName,
+} from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -398,19 +405,6 @@ function parseRemoteNames(stdout: string): ReadonlyArray<string> {
     .filter((name) => name.length > 0);
 }
 
-// Git fetches from the first configured URL; from Git 2.46 an empty value clears the ones before it.
-function configuredFetchUrl(urls: readonly string[], emptyResets: boolean): string | null {
-  const start = emptyResets ? urls.lastIndexOf("") + 1 : 0;
-  return urls[start]?.split("\n", 1)[0]?.trim() || null;
-}
-
-const gitResetsRemoteUrls = (versionOutput: string): boolean => {
-  const match = /^git version (\d+)\.(\d+)/.exec(versionOutput);
-  if (match === null) return false;
-  const major = Number(match[1]);
-  return major > 2 || (major === 2 && Number(match[2]) >= 46);
-};
-
 interface OpenPrInfo {
   number: number;
   title: string;
@@ -469,11 +463,6 @@ export function pullRequestRepositoryKey(value: string): string | null {
 /** Null when the host did not name the repository the head lives in. */
 function resolveHeadRepositoryNameWithOwner(pullRequest: PullRequestHeadRemoteInfo): string | null {
   return normalizeOptionalString(pullRequest.headRepositoryNameWithOwner);
-}
-
-// Both names `resolvePullRequestWorktreeLocalBranchName` gives a fork pull request's branch.
-function isPullRequestWorktreeLocalBranchName(branch: string): boolean {
-  return /^t3code[/-]pr-\d+[/-]/u.test(branch);
 }
 
 const isCommitSha = (value: string) => /^[0-9a-f]{7,64}$/i.test(value);
@@ -959,7 +948,7 @@ export const make = Effect.gen(function* () {
         .execute({ operation: "GitManager.gitVersion", cwd, args: ["version"] })
         .pipe(Effect.option);
       if (Option.isNone(version)) return configuredFetchUrl(urls, false);
-      emptyRemoteUrlResets = gitResetsRemoteUrls(version.value.stdout);
+      emptyRemoteUrlResets = gitVersionAtLeast(version.value.stdout, 46);
     }
     return configuredFetchUrl(urls, emptyRemoteUrlResets);
   });
@@ -1148,11 +1137,20 @@ export const make = Effect.gen(function* () {
   ) {
     if (!status.branch) return false;
     if (!status.hasUpstream || status.aheadCount > 0) return true;
-    // A current upstream says nothing about a separate push remote, which may lack HEAD.
-    const target = yield* gitCore
-      .resolvePushTarget(cwd, { branch: status.branch, hasUpstream: true })
-      .pipe(Effect.orElseSucceed(() => null));
-    return target?.viaPushRemote === true;
+    // A current upstream says nothing about a separate push remote or a branch that tracks its base.
+    const target = yield* gitCore.resolvePushTarget(cwd, {
+      branch: status.branch,
+      hasUpstream: true,
+      matchesUpstream: true,
+    });
+    if (target?.needsPushWhenCurrent === null) {
+      return yield* new GitManagerError({
+        operation: "createPullRequest",
+        cwd,
+        detail: `Cannot tell whether ${status.branch} tracks its base or its published head. To publish it under its own name, run git push -u <remote> HEAD. To keep the current upstream as the head, set branch.${status.branch}.t3-merge-base to the actual base branch with git config. Then retry.`,
+      });
+    }
+    return target?.needsPushWhenCurrent === true;
   });
   const readWorktreeCreationSettings = serverSettingsService.getSettings.pipe(
     Effect.map((settings) => ({
@@ -4380,8 +4378,6 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.t3-pull-request`;
-
   const branchPullRequest: GitManager["Service"]["branchPullRequest"] = Effect.fn(
     "branchPullRequest",
   )(function* ({ cwd, branch }, options) {
@@ -5321,6 +5317,10 @@ export const make = Effect.gen(function* () {
               ),
             )
           : { status: "skipped_not_requested" as const };
+        // With no new commit, the combined action can also end up opening a level upstream.
+        if (input.action === "commit_push_pr" && commitStep.status === "skipped_no_changes") {
+          yield* createPrNeedsPush(input.cwd, initialStatus);
+        }
         return {
           branchStep,
           commitStep,

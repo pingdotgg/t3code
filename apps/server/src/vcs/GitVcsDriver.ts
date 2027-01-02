@@ -264,7 +264,7 @@ export interface GitPushResult {
   status: "pushed" | "skipped_up_to_date";
   branch: string;
   upstreamBranch?: string | undefined;
-  /** Set when `upstreamBranch` is on a configured push remote instead of the tracked upstream. */
+  /** The remote of `upstreamBranch` when the tracked upstream does not name the pushed head. */
   pushRemote?: string | undefined;
   setUpstream?: boolean | undefined;
 }
@@ -272,8 +272,8 @@ export interface GitPushResult {
 export interface GitPushTarget {
   remoteName: string;
   branchName: string;
-  /** The tracked upstream is current, yet pushes go to this configured push remote. */
-  viaPushRemote: boolean;
+  /** Null when the upstream could be either the base or an already published head. */
+  needsPushWhenCurrent: boolean | null;
 }
 
 export interface GitRangeContext {
@@ -539,7 +539,12 @@ export class GitVcsDriver extends Context.Service<
     /** Where `pushCurrentBranch` would push the checked-out branch; null with no remote or when Git picks. */
     readonly resolvePushTarget: (
       cwd: string,
-      current: { readonly branch: string; readonly hasUpstream: boolean },
+      current: {
+        readonly branch: string;
+        readonly hasUpstream: boolean;
+        /** Also looks up whether that upstream is only the branch's base. */
+        readonly matchesUpstream?: boolean;
+      },
     ) => Effect.Effect<GitPushTarget | null, GitCommandError>;
     readonly readRangeContext: (
       cwd: string,

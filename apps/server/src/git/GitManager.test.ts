@@ -4104,8 +4104,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       NodeFS.writeFileSync(NodePath.join(repoDir, "first.txt"), "first\n");
       yield* runGit(repoDir, ["add", "first.txt"]);
       yield* runGit(repoDir, ["commit", "-m", "First commit"]);
-      const remoteHead = (branch: string) =>
-        runGit(repoDir, ["ls-remote", "origin", `refs/heads/${branch}`]).pipe(
+      const remoteHead = (branch: string, remote = "origin") =>
+        runGit(repoDir, ["ls-remote", remote, `refs/heads/${branch}`]).pipe(
           Effect.map((result) => result.stdout.split("\t")[0]),
         );
       const localHead = () =>
@@ -4137,6 +4137,107 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       });
       expect(yield* remoteHead("feature/unpushed")).toBe(yield* localHead());
       expect(created(ahead.providerCalls)).toHaveLength(1);
+
+      // A branch cut from a differently named upstream is published even while level with it.
+      const openBranch = (branch: string, providerScenario: FakeProviderScenario) =>
+        Effect.gen(function* () {
+          const { manager, providerCalls } = yield* makeManager({ providerScenario });
+          const result = yield* manager.createPullRequest({
+            cwd: repoDir,
+            projectId: ProjectId.make("project-1"),
+            headBranch: branch,
+            baseBranch: "main",
+            title: "Level",
+            body: "Body",
+          });
+          return { result, created: created(providerCalls) };
+        });
+      const selected = "release-fix";
+      yield* runGit(repoDir, ["checkout", "--track", "-b", selected, "origin/feature/unpushed"]);
+      // Without the creation record, the upstream could also be an existing published head.
+      yield* runGit(repoDir, ["reflog", "expire", "--expire=all", "refs/heads/release-fix"]);
+      const ambiguous = yield* Effect.flip(openBranch(selected, { prListSequence: [[], []] }));
+      expect(ambiguous.message).toContain("git push -u");
+      expect(yield* remoteHead(selected)).toBe("");
+      yield* runGit(repoDir, ["config", `branch.${selected}.t3-merge-base`, "feature/unpushed"]);
+      // Git refuses to overwrite duplicate entries, so recording the new remote fails.
+      yield* runGit(repoDir, ["config", "--add", `branch.${selected}.remote`, "origin"]);
+      const tracked = yield* openBranch(selected, { prListSequence: [[], []] });
+      expect(tracked.created).toMatchObject([{ headSelector: selected }]);
+      expect(yield* remoteHead(selected)).toBe(yield* localHead());
+      const upstream = yield* runGit(repoDir, ["rev-parse", "--symbolic-full-name", "@{upstream}"]);
+      expect(upstream.stdout.trim()).toBe("refs/remotes/origin/feature/unpushed");
+
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
+      yield* runGit(repoDir, ["push", "fork", "HEAD:refs/heads/topic"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "fork",
+        "git@github.com:contributor/codething-mvp.git",
+        forkDir,
+      );
+      // Git fetches from the first URL. The mirror is not the fork owner.
+      yield* runGit(repoDir, ["config", "--add", "remote.fork.url", yield* createBareRemote()]);
+      const backport = "backport/topic";
+      yield* runGit(repoDir, ["checkout", "--track", "-b", backport, "fork/topic"]);
+      const backported = yield* openBranch(backport, { prListSequence: [[], []] });
+      expect(backported.created).toMatchObject([{ headSelector: backport }]);
+      expect(yield* remoteHead(backport)).toBe(yield* localHead());
+
+      // An upstream that is the branch's own head keeps its PR, and the local name stays local.
+      const ownPr = {
+        number: 91,
+        title: "Open PR",
+        url: "https://github.com/pingdotgg/codething-mvp/pull/91",
+        baseRefName: "main",
+        headRefName: "feature/unpushed",
+        state: "open" as const,
+      };
+      const forkPr = {
+        ...ownPr,
+        headRefName: "topic",
+        isCrossRepository: true,
+        headRepositoryNameWithOwner: "contributor/codething-mvp",
+        headRepositoryOwnerLogin: "contributor",
+      };
+      for (const { branch, upstream, pr, config } of [
+        { branch: "t3code/pr-91/topic", upstream: "fork/topic", pr: forkPr },
+        { branch: "contributor/topic", upstream: "fork/topic", pr: forkPr },
+        // Forgejo's name for a checkout of a same-repository PR.
+        {
+          branch: "pulls/91",
+          upstream: "origin/feature/unpushed",
+          pr: ownPr,
+          config: ["t3-pull-request", ownPr.url],
+        },
+        // A T3 branch cut from main and pushed under another name.
+        {
+          branch: "t3code/a123",
+          upstream: "origin/feature/unpushed",
+          pr: ownPr,
+          config: ["t3-merge-base", "main"],
+        },
+      ]) {
+        yield* runGit(repoDir, ["checkout", "--track", "-b", branch, upstream]);
+        if (config) yield* runGit(repoDir, ["config", `branch.${branch}.${config[0]}`, config[1]!]);
+        const level = yield* openBranch(branch, {
+          prListByHeadSelector: { [pr.headRefName]: [pr] },
+        });
+        expect(level.result).toMatchObject({ status: "opened_existing", number: 91 });
+        expect(yield* remoteHead(branch)).toBe("");
+      }
+      // Follow-up commits use the normal push destination, even for a fork checkout.
+      const followUp = "t3code/pr-91/topic";
+      yield* runGit(repoDir, ["checkout", followUp]);
+      const forkHead = yield* localHead();
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Follow up"]);
+      const published = yield* openBranch(followUp, { prListSequence: [[], []] });
+      expect(published.created).toMatchObject([{ headSelector: followUp }]);
+      expect(yield* remoteHead(followUp)).toBe(yield* localHead());
+      expect(yield* remoteHead("topic", "fork")).toBe(forkHead);
+      yield* runGit(repoDir, ["remote", "remove", "fork"]);
+      yield* runGit(repoDir, ["checkout", "feature/unpushed"]);
 
       // A rejected push fails with git's reason and opens nothing; it never forces.
       const otherDir = yield* makeTempDir("t3code-git-manager-other-");
