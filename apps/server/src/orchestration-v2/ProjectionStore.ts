@@ -23,6 +23,7 @@ import { type GuestShareListResult, pendingGuestMessageCount } from "@t3tools/co
 import {
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
+  orchestrationV2SubagentDisplayStatus,
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
   IDLE_COMPACTION_TEXT,
@@ -11506,6 +11507,41 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
     );
 
+    const annotateGoneSubagentChildren = Effect.fnUntraced(function* (
+      subagents: ReadonlyArray<OrchestrationV2Subagent>,
+    ) {
+      const childIds = new Set<ThreadId>();
+      for (const subagent of subagents) {
+        if (
+          subagent.childThreadId !== null &&
+          subagent.childThreadGone !== true &&
+          !isOrchestrationV2WorkActive(orchestrationV2SubagentDisplayStatus(subagent))
+        ) {
+          childIds.add(subagent.childThreadId);
+        }
+      }
+      if (childIds.size === 0) return subagents;
+      const rows = yield* sql<{ readonly thread_id: string }>`
+        SELECT wanted.value AS thread_id
+        FROM json_each(${encodeIdList([...childIds])}) AS wanted
+        LEFT JOIN orchestration_v2_projection_threads AS child
+          ON child.thread_id = wanted.value
+        WHERE child.thread_id IS NULL
+          OR child.archived_at IS NOT NULL
+          OR child.deleted_at IS NOT NULL
+      `;
+      if (rows.length === 0) return subagents;
+      const gone = new Set(rows.map((row) => row.thread_id));
+      return subagents.map((subagent) =>
+        subagent.childThreadId !== null &&
+        subagent.childThreadGone !== true &&
+        gone.has(subagent.childThreadId) &&
+        !isOrchestrationV2WorkActive(orchestrationV2SubagentDisplayStatus(subagent))
+          ? { ...subagent, childThreadGone: true as const }
+          : subagent,
+      );
+    });
+
     const getThreadSnapshot: ProjectionStoreV2Shape["getThreadSnapshot"] = (threadId) =>
       sql
         .withTransaction(
@@ -11514,13 +11550,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             // Deletion keeps the rows for surviving forks; a client reads the thread as gone.
             if (projection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+            const subagents = yield* annotateGoneSubagentChildren(projection.subagents);
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
             SELECT last_sequence AS snapshot_sequence FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
           `;
             return {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
-              projection,
+              projection:
+                subagents === projection.subagents ? projection : { ...projection, subagents },
             };
           }),
         )
@@ -13263,7 +13301,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const subagentIds = rows.flatMap(({ sourceThreadId, item }) =>
               item.type === "subagent" && sourceThreadId === threadId ? [item.subagentId] : [],
             );
-            const subagents =
+            const rawSubagents =
               subagentIds.length === 0
                 ? []
                 : yield* sql<PayloadRow>`
@@ -13272,6 +13310,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(subagentIds)}))
             ORDER BY COALESCE(started_at, ''), subagent_id ASC
           `.pipe(Effect.flatMap(decodeRows(decodeSubagentPayload, threadId)));
+            const subagents = yield* annotateGoneSubagentChildren(rawSubagents);
             const hasMoreHistory = bounded.hasMoreHistory || page.hasMoreHistory;
             const hasEarlierUserMessage =
               workMode === "work" || !hasMoreHistory
@@ -13885,13 +13924,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         left.ordinal - right.ordinal || left.id.localeCompare(right.id),
                     ),
                   };
+            const subagents = yield* annotateGoneSubagentChildren(windowProjection.subagents);
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
               SELECT last_sequence AS snapshot_sequence FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
             `;
             return {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
-              projection: windowProjection,
+              projection:
+                subagents === windowProjection.subagents
+                  ? windowProjection
+                  : { ...windowProjection, subagents },
               ...(detachedPrompt === undefined ? {} : { detachedPrompt }),
             };
           }),
@@ -14163,7 +14206,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<ShellThreadRow>`
             SELECT
               t.thread_id,
-              ${awarenessOnly ? sql`json_remove(t.payload_json, '$.issues')` : sql`t.payload_json`} AS payload_json,
+              ${
+                awarenessOnly
+                  ? sql`json_remove(t.payload_json, '$.issues')`
+                  : familyOf !== undefined
+                    ? sql`CASE WHEN t.thread_id <> ${familyOf}
+                        AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+                      THEN json_remove(t.payload_json, '$.issues')
+                      ELSE t.payload_json END`
+                    : sql`t.payload_json`
+              } AS payload_json,
               t.updated_at, t.last_sequence,
               ${inheritsShellHistory} AS inherits_history,
               json_extract(t.payload_json, '$.worktreePath') AS worktree_path,

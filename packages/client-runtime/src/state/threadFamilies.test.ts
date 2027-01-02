@@ -327,4 +327,98 @@ describe("createThreadFamilyAtoms", () => {
       expect(mergedIds()).toEqual(["parent", "idle-child"]);
     }),
   );
+
+  it.effect(
+    "mountedFamilyAtom stays null without issuing RPCs until another caller mounts it",
+    () =>
+      Effect.gen(function* () {
+        let rpcCalls = 0;
+        const client = {
+          [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: () => {
+            rpcCalls += 1;
+            return Effect.succeed({ snapshotSequence: 3, threads: [row("idle-child")] });
+          },
+        } as unknown as WsRpcProtocolClient;
+        const session = {
+          client,
+          initialConfig: Effect.succeed({ shellThreadFamilies: true } as never),
+          ready: Effect.void,
+          probe: Effect.void,
+          closed: Effect.never,
+        } as unknown as RpcSession.RpcSession;
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            desired: true,
+            network: "online",
+            phase: "connected",
+            attempt: 1,
+            generation: 1,
+          }),
+          session: yield* SubscriptionRef.make(Option.some(session)),
+          prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+        const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
+          _environmentId,
+          effect,
+        ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+        const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
+          _environmentId,
+          stream,
+        ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+        const runtime = Atom.runtime(
+          Layer.succeed(
+            EnvironmentRegistry.EnvironmentRegistry,
+            EnvironmentRegistry.EnvironmentRegistry.of({
+              run,
+              followStream,
+            } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+          ),
+        );
+        const shellState = Atom.make<AsyncResult.AsyncResult<EnvironmentShellState>>(
+          AsyncResult.success<EnvironmentShellState>({
+            ...EMPTY_SHELL_STATE,
+            status: "live",
+            generation: 1,
+            snapshot: Option.some({
+              schemaVersion: 1,
+              snapshotSequence: 3,
+              projects: [],
+              threads: [row("parent")],
+              archivedThreads: [],
+            } as OrchestrationV2ShellSnapshot),
+          }),
+        );
+        const families = createThreadFamilyAtoms(runtime, () => shellState);
+        const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+          Effect.sync(() => registry.dispose()),
+        );
+        const parentId = ThreadId.make("parent");
+        const passive = families.mountedFamilyAtom(TARGET.environmentId, parentId);
+        registry.mount(passive);
+
+        expect(registry.get(passive)).toBeNull();
+        expect(rpcCalls).toBe(0);
+
+        const release = families.mount(registry, TARGET.environmentId, parentId);
+        yield* Effect.yieldNow;
+        const loaded = yield* AtomRegistry.getResult(
+          registry,
+          families.familyAtom(TARGET.environmentId, parentId),
+          { suspendOnWaiting: true },
+        );
+        expect(loaded.threads.map((thread) => thread.id)).toEqual(["idle-child"]);
+        expect(rpcCalls).toBe(1);
+        const passiveResult = registry.get(passive);
+        expect(passiveResult).not.toBeNull();
+        expect(threadFamilyRead(passiveResult!)).toBe("settled");
+
+        release();
+        expect(registry.get(passive)).toBeNull();
+      }),
+  );
 });

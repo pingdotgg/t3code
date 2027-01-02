@@ -47,6 +47,7 @@ import {
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
 } from "@t3tools/contracts/environment";
 import { GitManagerError } from "@t3tools/contracts/git";
+import { IssueTrackerKind, type ThreadIssueLink } from "@t3tools/contracts/issue";
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
@@ -3984,8 +3985,10 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
   readonly projectId: ProjectId;
   readonly instanceId: ProviderInstanceId;
   readonly parentThreadId?: ThreadId | null;
+  readonly relationshipToParent?: "subagent" | "fork" | null;
   readonly rootThreadId?: ThreadId;
   readonly worktreePath?: string | null;
+  readonly issues?: ReadonlyArray<ThreadIssueLink>;
   readonly archived?: boolean;
   readonly deleted?: boolean;
 }) {
@@ -3997,9 +4000,11 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
     providerInstanceId: input.instanceId,
     modelSelection: { instanceId: input.instanceId, model: "gpt-5.4" },
     worktreePath: input.worktreePath ?? null,
+    ...(input.issues === undefined ? {} : { issues: input.issues }),
     lineage: {
       parentThreadId,
-      relationshipToParent: parentThreadId === null ? null : "subagent",
+      relationshipToParent:
+        input.relationshipToParent ?? (parentThreadId === null ? null : "subagent"),
       rootThreadId: input.rootThreadId ?? input.id,
     },
   });
@@ -4151,6 +4156,79 @@ it.effect(
         compactDecoded.threads.map((thread) => thread.id).toSorted(),
         [activeChildId, rootId].toSorted(),
       );
+    }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
+);
+
+it.effect(
+  "getThreadFamily strips issues from non-target subagent shells while preserving them on the requested thread and non-subagents",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:family-issues");
+      const instanceId = ProviderInstanceId.make("codex-family-issues");
+      const rootId = ThreadId.make("thread:family-issues-root");
+      const forkId = ThreadId.make("thread:family-issues-fork");
+      const childId = ThreadId.make("thread:family-issues-child");
+      const sampleIssues: ReadonlyArray<ThreadIssueLink> = [
+        {
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "acme/widgets",
+          key: "42",
+          projectId,
+          url: "https://github.com/acme/widgets/issues/42",
+          source: "agent",
+          linkedAt: "2026-10-23T00:00:00.000Z",
+          displayKey: "#42",
+          title: "Sample issue",
+        },
+      ];
+
+      yield* seedOmittableShellThread({
+        id: rootId,
+        projectId,
+        instanceId,
+        issues: sampleIssues,
+      });
+      yield* seedOmittableShellThread({
+        id: forkId,
+        projectId,
+        instanceId,
+        parentThreadId: rootId,
+        relationshipToParent: "fork",
+        rootThreadId: rootId,
+        issues: sampleIssues,
+      });
+      yield* seedOmittableShellThread({
+        id: childId,
+        projectId,
+        instanceId,
+        parentThreadId: rootId,
+        relationshipToParent: "subagent",
+        rootThreadId: rootId,
+        issues: sampleIssues,
+      });
+
+      const call = yield* makeOmittableShellWireCaller();
+      const fromRoot = yield* decodeWireThreadFamily(
+        yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+          threadId: rootId,
+          compactShell: true,
+        }),
+      );
+      const byIdFromRoot = new Map(fromRoot.threads.map((thread) => [thread.id, thread]));
+      assert.strictEqual(byIdFromRoot.get(rootId)?.issues?.length, 1);
+      assert.strictEqual(byIdFromRoot.get(forkId)?.issues?.length, 1);
+      assert.isUndefined(byIdFromRoot.get(childId)?.issues);
+
+      const fromChild = yield* decodeWireThreadFamily(
+        yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+          threadId: childId,
+          compactShell: true,
+        }),
+      );
+      const byIdFromChild = new Map(fromChild.threads.map((thread) => [thread.id, thread]));
+      assert.strictEqual(byIdFromChild.get(childId)?.issues?.length, 1);
+      assert.strictEqual(byIdFromChild.get(rootId)?.issues?.length, 1);
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );
 
