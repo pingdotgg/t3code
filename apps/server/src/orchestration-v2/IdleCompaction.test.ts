@@ -28,6 +28,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -866,13 +867,10 @@ describe("IdleCompactionService", () => {
   );
 
   it.effect.each([
-    { label: "once its delegated task reports", reports: true, compactedRun: "run-2" },
-    {
-      label: "before the cache expires when its delegated task outlasts it",
-      reports: false,
-      compactedRun: "run-1",
-    },
-  ])("compacts a scheduled run $label", (test) =>
+    { mode: "onReturn", task: "still runs", reports: false, compactedRun: "run-1" },
+    { mode: "onReturn", task: "reported", reports: true, compactedRun: "run-2" },
+    { mode: "beforeCacheExpires", task: "reported", reports: true, compactedRun: "run-2" },
+  ] as const)("$mode: compacts before expiry when a scheduled run's delegated task $task", (test) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const taskId = ScheduledTaskId.make("task-1");
@@ -884,15 +882,13 @@ describe("IdleCompactionService", () => {
         messages: [message],
         turnItems: [delegatedTaskItem("running")],
       };
-      const firstStep = yield* Deferred.make<string>();
-      const dispatched = yield* Deferred.make<string>();
+      const steps = yield* Queue.unbounded<string>();
       const clock = yield* Clock.Clock;
       const runtimeLayer = makeIdleCompactionRuntime({
-        settings: { idleCompaction: "onReturn" },
+        settings: { idleCompaction: test.mode },
         tasks: new Map([[taskId, continuingTask(taskId, 2 * 60 * MINUTE_MS)]]),
         onDispatch: (commandId) => {
-          Deferred.doneUnsafe(firstStep, Effect.succeed("dispatched"));
-          Deferred.doneUnsafe(dispatched, Effect.succeed(commandId));
+          Queue.offerUnsafe(steps, commandId);
         },
       });
       const commandId = yield* Effect.gen(function* () {
@@ -903,7 +899,7 @@ describe("IdleCompactionService", () => {
           Effect.provideService(Clock.Clock, {
             ...clock,
             sleep: (duration) => {
-              Deferred.doneUnsafe(firstStep, Effect.succeed("waiting"));
+              Queue.offerUnsafe(steps, "waiting");
               return clock.sleep(duration);
             },
           }),
@@ -921,7 +917,7 @@ describe("IdleCompactionService", () => {
             },
           ],
         });
-        expect(yield* Deferred.await(firstStep)).toBe("waiting");
+        expect(yield* Queue.take(steps)).toBe("waiting");
         if (test.reports) {
           const reportRun = {
             ...run,
@@ -962,10 +958,10 @@ describe("IdleCompactionService", () => {
               },
             ],
           });
-        } else {
-          yield* TestClock.adjust(58 * MINUTE_MS);
+          expect(yield* Queue.take(steps)).toBe("waiting");
         }
-        return yield* Deferred.await(dispatched);
+        yield* TestClock.adjust(58 * MINUTE_MS);
+        return yield* Queue.take(steps);
       }).pipe(Effect.provide(runtimeLayer));
       expect(commandId).toBe(`server:idle-compact:${threadId}:${test.compactedRun}`);
     }),

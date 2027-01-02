@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { type ScheduledTask, scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
 import {
+  type IdleCompactionMode,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
@@ -40,9 +41,9 @@ function nextRunInThreadMs(task: ScheduledTask, threadId: ThreadId): number | nu
 
 /**
  * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
- * away after a scheduled run and its delegated tasks when the next task to continue it runs after
- * expiry (Codex's cache never expires). Timers live in memory, so a restart skips compactions
- * still waiting.
+ * away after a scheduled run when the next task to continue it runs after expiry (Codex's cache
+ * never expires). A scheduled run that delegated tasks waits for the expiry too, since their reports
+ * reuse the cache. Timers live in memory, so a restart skips compactions still waiting.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -56,16 +57,18 @@ export const make = Effect.gen(function* () {
   const scheduledContinuation = Effect.fn("IdleCompactionService.scheduledContinuation")(function* (
     threadId: ThreadId,
     completedRun: CompletedRun,
+    mode: IdleCompactionMode,
   ) {
     let run: CompletedRun | undefined = completedRun;
     let message: OrchestrationV2ConversationMessage | undefined;
-    // A run that handles a delegated report belongs to the run that delegated the task.
+    // A run that handles a delegated report belongs to the run that delegated the task. With
+    // beforeCacheExpires it compacts before expiry either way, so its origin does not matter.
     while (true) {
       if (run === undefined || run.freshContext) return null;
       message = (yield* projections.getMessagesById(threadId, [run.userMessageId])).get(
         run.userMessageId,
       );
-      if (message?.delegatedCompletion === undefined) break;
+      if (message?.delegatedCompletion === undefined || mode === "beforeCacheExpires") break;
       // Report chains can be long, so follow one only in a thread that a task continues.
       if (run === completedRun) {
         const { tasks } = yield* scheduledTasks.list();
@@ -75,12 +78,15 @@ export const make = Effect.gen(function* () {
     }
     if (message?.scheduledTaskId === undefined) return null;
     const task = yield* scheduledTasks.findSettled(message.scheduledTaskId);
+    const handlesReport = run !== completedRun;
     // A one-time task can already be gone when its turn completes.
-    if (task === null) return { nextRunMs: null };
+    if (task === null) return { nextRunMs: null, handlesReport };
     if (!continuesThread(task, threadId)) return null;
     const nextRunMs = nextRunInThreadMs(task, threadId);
     // Only a one-time task is finished without a next run; a webhook can fire again at any time.
-    return nextRunMs === null && task.schedule.type !== "once" ? null : { nextRunMs };
+    return nextRunMs === null && task.schedule.type !== "once"
+      ? null
+      : { nextRunMs, handlesReport };
   });
 
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
@@ -104,7 +110,7 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
-        const scheduled = yield* scheduledContinuation(threadId, run);
+        const scheduled = yield* scheduledContinuation(threadId, run, mode);
         if (mode !== "beforeCacheExpires" && scheduled === null) return;
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
@@ -174,8 +180,11 @@ export const make = Effect.gen(function* () {
             nextRuns.length > 0 && nextRuns.every((runMs) => runMs > window.endMs);
         }
         if (!compactForSchedule && recordsMode !== "beforeCacheExpires") return;
-        // A delegated report may still reuse the warm cache, so wait for it as long as that lasts.
-        const compactNow = compactForSchedule && !window.hasDelegatedBackgroundWork;
+        // Delegated reports reuse the warm cache, so keep it for as long as it lasts.
+        const compactNow =
+          compactForSchedule &&
+          !window.hasDelegatedBackgroundWork &&
+          scheduled?.handlesReport === false;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
