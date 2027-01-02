@@ -1,10 +1,10 @@
 import * as ManagedRuntime from "effect/ManagedRuntime";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 
 import { HostYield } from "@t3tools/client-runtime/platform";
-import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
+import { LocalNetworkBlockProbe, layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import * as RelayTracing from "@t3tools/shared/relayTracing";
 import * as PrimaryEnvironmentHttpClient from "../environments/primary/httpClient";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
@@ -36,11 +36,21 @@ const layerRelayTracing = RelayTracing.layer(
   { consent: relayTracingConsent },
 ).pipe(Layer.provide(layerHttpClient));
 
+const layerLocalNetworkBlockProbe = Layer.succeed(LocalNetworkBlockProbe, {
+  mayBeBlocked: Effect.fn("LocalNetworkBlockProbe.mayBeBlocked")(function* (url: string) {
+    const checkLocalNetworkBlock =
+      typeof window === "undefined" ? undefined : window.desktopBridge?.checkLocalNetworkBlock;
+    if (checkLocalNetworkBlock === undefined) return false;
+    return yield* Effect.promise(() => checkLocalNetworkBlock(url).catch(() => false));
+  }),
+});
+
 type RuntimeLayerSource =
   | typeof layerHttpClient
   | typeof Dpop.layer
   | typeof Socket.layerWebSocketConstructorGlobal
   | typeof layerRelayTracing
+  | typeof layerLocalNetworkBlockProbe
   | typeof ClientTracer.layer
   | ReturnType<typeof ManagedRelayLayer.layer>;
 
@@ -76,6 +86,7 @@ const layerRuntime = Layer.mergeAll(
   Socket.layerWebSocketConstructorGlobal,
   ClientTracer.layer,
   layerRelayTracing,
+  layerLocalNetworkBlockProbe,
   ManagedRelayLayer.layer(configuredRelayUrl()).pipe(
     Layer.provide(Layer.mergeAll(layerHttpClient, Dpop.layer)),
   ),
