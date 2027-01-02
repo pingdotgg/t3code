@@ -274,6 +274,8 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     "ServerAliveInterval=15",
     "-o",
     "ServerAliveCountMax=3",
+    // Launching, pairing, stopping and reading logs don't need the alias's port forwards.
+    ...(input.remoteCommandArgs ? ["-o", "ClearAllForwardings=yes"] : []),
     ...(input.preHostArgs ?? []),
     "--",
     hostSpec,
@@ -416,10 +418,16 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
   );
 });
 
-export const resolveSshTarget = Effect.fn("ssh/command.resolveSshTarget")(function* (
+interface ResolvedSshConfig {
+  readonly target: DesktopSshEnvironmentTarget;
+  /** Set when the alias has options that add to, or clear, a command-line forward. */
+  readonly forwards: { readonly proxyJump: string | null } | null;
+}
+
+export const resolveSshConfig = Effect.fn("ssh/command.resolveSshConfig")(function* (
   alias: string,
 ): Effect.fn.Return<
-  DesktopSshEnvironmentTarget,
+  ResolvedSshConfig,
   SshCommandError | SshInvalidTargetError,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
@@ -438,22 +446,33 @@ export const resolveSshTarget = Effect.fn("ssh/command.resolveSshTarget")(functi
     },
     { preHostArgs: ["-G"] },
   ).pipe(
-    Effect.map((result) => parseSshResolveOutput(trimmedAlias, result.stdout)),
-    Effect.tap((target) =>
+    Effect.map(({ stdout }) => ({
+      target: parseSshResolveOutput(trimmedAlias, stdout),
+      forwards: /^(?:(?:local|remote|dynamic)forward |clearallforwardings yes)/mu.test(stdout)
+        ? { proxyJump: /^proxyjump (\S+)/mu.exec(stdout)?.[1] ?? null }
+        : null,
+    })),
+    Effect.tap(({ target }) =>
       Effect.logDebug("ssh.target.resolve.succeeded", sshTargetLogFields(target)),
     ),
     Effect.catch((cause) =>
       Effect.logDebug("ssh.target.resolve.fallback", { alias: trimmedAlias, cause }).pipe(
         Effect.as({
-          alias: trimmedAlias,
-          hostname: trimmedAlias,
-          username: null,
-          port: null,
+          target: {
+            alias: trimmedAlias,
+            hostname: trimmedAlias,
+            username: null,
+            port: null,
+          },
+          forwards: null,
         }),
       ),
     ),
   );
 });
+
+export const resolveSshTarget = (alias: string) =>
+  resolveSshConfig(alias).pipe(Effect.map(({ target }) => target));
 
 /** The control path of the user's signed-in ControlMaster for `target`, or null when none is live. */
 export const findLiveControlPath = Effect.fn("ssh/command.findLiveControlPath")(function* (
