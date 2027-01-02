@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
+import { pullRequestListKey } from "./pullRequestList.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import { toSortableTimestamp } from "./state/threadSort.ts";
 
@@ -78,6 +79,7 @@ export function mergePullRequestLists(
   const providers = new Map<string, PullRequestListResult["providers"][number]>();
   const refinedProjectKeys = new Set<string>();
   const entries = new Map<string, EnvironmentPullRequestEntry>();
+  const urls = new Map<string, string>();
   const errors: EnvironmentPullRequestError[] = [];
   const nextCursors: Record<string, PullRequestListCursors> = {};
   let truncated = false;
@@ -102,12 +104,17 @@ export function mergePullRequestLists(
       );
     }
     for (const entry of answer.entries) {
-      const held = entries.get(entry.url);
+      const row = { ...entry, environmentId };
+      // Two projects of one environment can list a pull request under two spellings of its URL.
+      const spelling = `${environmentId} ${pullRequestListKey(row)}`;
+      const url = urls.get(spelling) ?? entry.url;
+      urls.set(spelling, url);
+      const held = entries.get(url);
       if (
         held === undefined ||
         (held.environmentId === environmentId && comparePullRequestsByRecency(entry, held) < 0)
       ) {
-        entries.set(entry.url, { ...entry, environmentId });
+        entries.set(url, row);
       }
     }
     errors.push(...answer.errors.map((error) => ({ ...error, environmentId })));

@@ -1,5 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestAction } from "@t3tools/contracts/pullRequest";
+import {
+  isSelectedPullRequestRow,
+  pullRequestSelectionKey,
+} from "@t3tools/client-runtime/pull-request-list";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type LucideIcon } from "lucide-react";
 import { useMessages } from "gt-react";
@@ -78,6 +82,7 @@ export function PullRequestListGroups({
   query: string;
   selected: {
     readonly environmentId: string | undefined;
+    readonly projectId: string;
     readonly repository: string;
     readonly host: string | undefined;
     readonly number: number;
@@ -96,6 +101,11 @@ export function PullRequestListGroups({
   // opening the page from blocking on the whole list.
   const shownGroups = useDeferredValue(groups, firstPaintGroups(groups));
   const counts = new Map(groups.map((group) => [group.key, group.entries.length]));
+  // A panel whose environment or host is unknown names no row.
+  const selectionKey =
+    selected?.environmentId === undefined || selected.host === undefined
+      ? null
+      : pullRequestSelectionKey({ ...selected, environmentId: selected.environmentId });
   return (
     <PullRequestSpeedModeProvider>
       <div className={cn("space-y-3", sweepingKeys.size > 0 && "**:pointer-events-none")}>
@@ -124,12 +134,7 @@ export function PullRequestListGroups({
                       query.length > 0 &&
                       scorePullRequestMatch(entry, query) <= MATCHED_ELSEWHERE_SCORE
                     }
-                    selected={
-                      selected?.environmentId === entry.environmentId &&
-                      selected.repository === entry.repository &&
-                      selected.host?.toLowerCase() === entry.host.toLowerCase() &&
-                      selected.number === entry.number
-                    }
+                    selected={isSelectedPullRequestRow(selectionKey, entry)}
                     onSelect={onSelect}
                     onIntent={onIntent}
                     hostActions={hostActionsOf(entry)}

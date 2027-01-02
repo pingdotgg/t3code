@@ -6,6 +6,10 @@ import {
   mergePullRequestLists,
   type EnvironmentPullRequestEntry,
 } from "@t3tools/client-runtime/pull-request-list-merge";
+import {
+  isSelectedPullRequestRow,
+  pullRequestSelectionKey,
+} from "@t3tools/client-runtime/pull-request-list";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { pullRequestMergeReadinessTier } from "@t3tools/client-runtime/thread-pull-requests";
 import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
@@ -225,12 +229,11 @@ describe("ranking what a search found", () => {
         url,
       });
 
-    expect(
-      search(
-        row({ host: "GitHub.com", repository: "Pingdotgg/T3Code" }),
-        row({ host: "github.com", repository: "pingdotgg/t3code" }),
-      ),
-    ).toHaveLength(1);
+    const loaded = entry({ number: 1 });
+    const found = search(row({ host: "GitHub.com", repository: "Pingdotgg/T3Code" }), loaded);
+    expect(found).toHaveLength(1);
+    // The row opened from the loaded list stays the current one under the answer's spelling.
+    expect(isSelectedPullRequestRow(pullRequestSelectionKey(loaded), found[0]!)).toBe(true);
     expect(
       search(
         azure("https://dev.azure.com/acme/platform/_git/web/pullrequest/7", "web"),
@@ -445,6 +448,24 @@ describe("merging the environments' own listings", () => {
       [ENV_2, 2],
       [ENV_1, 1],
     ]);
+  });
+
+  it("keeps one row when two projects of an environment spell a pull request's URL differently", () => {
+    const azure = (url: string, projectId: string) =>
+      entry({
+        number: 7,
+        provider: SourceControlProviderKind.make("azure-devops"),
+        host: new URL(url).host,
+        projectId: projectId as EnvironmentPullRequestEntry["projectId"],
+        repository: "web",
+        url,
+      });
+    const legacy = azure("https://acme.visualstudio.com/platform/_git/web/pullrequest/7", "a");
+    const modern = azure("https://dev.azure.com/acme/platform/_git/web/pullrequest/7", "b");
+    const other = azure("https://dev.azure.com/other/platform/_git/web/pullrequest/7", "c");
+    const merged = mergePullRequestLists([[ENV_1, answer({ entries: [legacy, modern, other] })]]);
+    expect(merged?.entries.map((row) => row.projectId)).toEqual(["a", "c"]);
+    expect(new Set(merged?.entries.map(pullRequestEntryKey)).size).toBe(2);
   });
 
   it("puts unreadable times last and keeps equal times in arrival order", () => {

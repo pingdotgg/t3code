@@ -169,7 +169,8 @@ export function isSelectedPullRequestRow(
   selectionKey: string | null | undefined,
   row: PullRequestListEntry & { readonly environmentId: string },
 ) {
-  if (!selectionKey) return false;
+  // Most rows differ in environment or number, which needs no case folding to tell.
+  if (!selectionKey?.startsWith(`${row.environmentId}:${row.number}:`)) return false;
   const [pullRequest, host, projectId] = selectionKey.split("\n");
   return (
     pullRequest === `${row.environmentId}:${row.number}:${row.repository.toLowerCase()}` &&
