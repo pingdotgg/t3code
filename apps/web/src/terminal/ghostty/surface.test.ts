@@ -80,6 +80,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     const frames = new Map<number, FrameRequestCallback>();
     const resizeTargets = new Map<(entries: { target: Element }[]) => void, Set<Element>>();
     const paint = vi.fn((_operation: string, _args: ReadonlyArray<unknown>) => {});
+    const setTransform = vi.fn((..._args: number[]) => {});
     let frameId = 0;
     // A layout read after a DOM write in the same task forces a synchronous browser layout.
     const layout = { dirty: false, forced: 0 };
@@ -192,7 +193,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       resetTransform() {},
       restore() {},
       save() {},
-      setTransform() {},
+      setTransform,
       fillRect: (...args: number[]) => paint("fillRect", args),
       strokeRect: (...args: number[]) => paint("strokeRect", args),
       fillText: (...args: [string, number, number, number?]) => paint("fillText", args),
@@ -261,6 +262,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       mount,
       frames,
       paint,
+      setTransform,
       requestFrame,
       snapshot,
       onData,
@@ -387,6 +389,85 @@ describe("GhosttyTerminalSurface visibility", () => {
     surface.resetAndWrite(wrapped);
     harness.flushFrame();
     expect(output?.textContent).toBe(wrapped);
+  });
+
+  it("releases the canvas backing while hidden and repaints everything on show", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("visible");
+    harness.flushFrame();
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
+
+    surface.setVisible(false);
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
+    surface.releaseCanvasBacking();
+    harness.paint.mockClear();
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([0, 0]);
+
+    // Output, layout reads, font/theme changes and resize observers while hidden must not
+    // reallocate the backing store.
+    expect(surface.fit()).toBe(false);
+    surface.write("hidden");
+    surface.setTheme({
+      foreground: { r: 255, g: 255, b: 255 },
+      background: { r: 0, g: 0, b: 0 },
+      cursor: { r: 255, g: 255, b: 255 },
+    });
+    await surface.setFont({ size: 14 });
+    harness.flushFrame();
+    harness.resize();
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([0, 0]);
+    expect(harness.paint).not.toHaveBeenCalled();
+
+    // Showing again restores the backing store and paints the output written while hidden.
+    surface.setVisible(true);
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
+    const paintedText = harness.paint.mock.calls
+      .filter(([operation]) => operation === "fillText")
+      .map(([, args]) => String(args[0]))
+      .join("");
+    expect(paintedText).toContain("hidden");
+
+    // A release that arrives after reopening must not blank the visible terminal.
+    surface.releaseCanvasBacking();
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
+  });
+
+  it("repaints the committed frame at the new DPR when synchronized output is still open", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("committed");
+    harness.flushFrame();
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
+
+    surface.setVisible(false);
+    surface.releaseCanvasBacking();
+    surface.write("\x1b[?2026h\r\x1b[2Kpartial");
+    // Find reads the partial group, but it must not replace the committed frame.
+    const matches = surface.findMatches("partial");
+    expect(matches).toHaveLength(1);
+    surface.revealMatch(matches[0]!, "partial");
+    Object.assign(window, { devicePixelRatio: 2 });
+    harness.paint.mockClear();
+    harness.setTransform.mockClear();
+
+    surface.setVisible(true);
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([336, 208]);
+    expect(harness.setTransform).toHaveBeenCalledWith(2, 0, 0, 2, 0, 0);
+    const paintedText = () =>
+      harness.paint.mock.calls
+        .filter(([operation]) => operation === "fillText")
+        .map(([, args]) => String(args[0]))
+        .join("");
+    expect(paintedText()).toContain("committed");
+    expect(paintedText()).not.toContain("partial");
+
+    // Closing the synchronized group reveals the rows it buffered.
+    harness.paint.mockClear();
+    surface.write("\x1b[?2026l");
+    harness.flushFrame();
+    expect(paintedText()).toContain("partial");
+    expect(paintedText()).not.toContain("committed");
   });
 
   it("holds the cursor's line and caret in the focused input, but never while text arrives in it", async () => {

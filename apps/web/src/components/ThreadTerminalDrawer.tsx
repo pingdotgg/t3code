@@ -511,6 +511,8 @@ function terminalContextMenuItems(
   ];
 }
 
+const CANVAS_RELEASE_BUFFER_MS = 50;
+
 const isTerminalProcessChanged = Schema.is(TerminalProcessChangedError);
 
 /**
@@ -704,6 +706,9 @@ function TerminalSessionViewport({
   });
   const canAddSelectionToChat = useEffectEvent(() => onAddTerminalContext !== undefined);
   const readTerminalLabel = useEffectEvent(() => terminalLabel);
+  const panelAnimationDurationMs = useClientSettings(
+    (settings) => settings.panelAnimationDurationMs,
+  );
   const terminalFontFamily = useClientSettings((settings) =>
     resolveTerminalFontPreference({
       advanced: advancedTypography,
@@ -804,13 +809,22 @@ function TerminalSessionViewport({
     };
   }, [linkMetadataQueries]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes visibility into the terminal surface before paint and consumes focus requests made while hidden
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes visibility into the terminal surface before paint, consumes focus requests made while hidden and frees the hidden canvas
   useLayoutEffect(() => {
     visibleRef.current = visible;
     terminalRef.current?.setVisible(visible);
     // A request made while this viewport was hidden could not focus it.
-    if (visible) consumePendingTerminalFocus(threadRef, terminalId);
-  }, [terminalId, threadRef, visible]);
+    if (visible) {
+      consumePendingTerminalFocus(threadRef, terminalId);
+      return;
+    }
+    // A closing panel still shows its last frame while it slides shut.
+    const timeout = window.setTimeout(
+      () => terminalRef.current?.releaseCanvasBacking(),
+      panelAnimationDurationMs + CANVAS_RELEASE_BUFFER_MS,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [panelAnimationDurationMs, terminalId, threadRef, visible]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies font family and size changes to the live Ghostty terminal surface
   useEffect(() => {

@@ -693,6 +693,7 @@ export class GhosttyTerminalSurface {
   private readonly stopObservingResize: () => void;
   private readonly scrollbarThumb: HTMLDivElement;
   private snapshot: GhosttySnapshot | null = null;
+  private committedScrollbarState: GhosttyScrollbar | null = null;
   // Scrollback search reads the entire terminal. Selection and scrolling do
   // not change screen coordinates, but output and reflow do.
   private findCache: {
@@ -843,6 +844,7 @@ export class GhosttyTerminalSurface {
     this.reducedMotionMedia?.addEventListener("change", this.onReducedMotionChange);
     mount.ownerDocument.fonts.addEventListener("loadingdone", this.onFontsLoaded);
     this.stopObservingResize = this.host.observeResize(mount, () => this.fit());
+    if (!this.visible) this.releaseCanvasBacking();
   }
 
   static async create(
@@ -979,6 +981,16 @@ export class GhosttyTerminalSurface {
       return;
     }
     this.fit();
+  }
+
+  /** Frees a hidden surface's canvas memory. Showing it again repaints the last frame. */
+  releaseCanvasBacking(): void {
+    if (this.disposed || this.visible) return;
+    this.canvas.width = 0;
+    this.canvas.height = 0;
+    this.canvasConfigured = false;
+    this.canvasDevicePixelRatio = 0;
+    this.pendingCanvasConfiguration = null;
   }
 
   write(data: string): void {
@@ -1331,8 +1343,12 @@ export class GhosttyTerminalSurface {
     // Columns come from the cells, as wide characters take two columns for one character.
     // Read them directly: a render can defer during synchronized output and leave the snapshot stale.
     // The full render requested below repaints every row this read marked clean.
-    this.snapshot = this.core.snapshot();
-    const row = this.snapshot.rowData[point.y];
+    // The core replaces rows in place, so detach the committed frame a reopened canvas repaints.
+    if (this.snapshot) {
+      this.snapshot = { ...this.snapshot, rowData: [...this.snapshot.rowData] };
+    }
+    const snapshot = this.core.snapshot();
+    const row = snapshot.rowData[point.y];
     if (!row) return;
     const lengths: number[] = [];
     const offsets = findThreadSearchOccurrences(terminalRowText(row, false), query, lengths);
@@ -2572,16 +2588,15 @@ export class GhosttyTerminalSurface {
       this.cancelRender();
       return;
     }
-    if (this.deferSynchronizedRender()) return;
-    const canvasConfiguration = this.pendingCanvasConfiguration;
-    if (canvasConfiguration !== null) {
-      this.pendingCanvasConfiguration = null;
-      this.canvas.width = canvasConfiguration.width;
-      this.canvas.height = canvasConfiguration.height;
-      this.context.setTransform(canvasConfiguration.ratio, 0, 0, canvasConfiguration.ratio, 0, 0);
-      this.canvasConfigured = true;
-      this.canvasDevicePixelRatio = canvasConfiguration.ratio;
+    if (this.deferSynchronizedRender()) {
+      // A released canvas would stay blank until the group ends, so repaint the committed frame.
+      if (this.pendingCanvasConfiguration !== null && this.snapshot !== null) {
+        this.applyPendingCanvasConfiguration();
+        this.repaintCommittedFrame(this.snapshot, mountHeight);
+      }
+      return;
     }
+    const canvasReconfigured = this.applyPendingCanvasConfiguration();
     const previousBackground = this.snapshot?.background;
     this.snapshot = this.core.snapshot();
     // Only a full render repaints the padding around the rows in the new default background.
@@ -2591,6 +2606,7 @@ export class GhosttyTerminalSurface {
     if (!this.blinkEnabled()) this.cursorOn = true;
     // Move the origin only on full repaint; dirty-row updates cannot mix origins.
     const scrollState = this.readScrollbarState();
+    this.committedScrollbarState = scrollState;
     const anchorBottom = scrollState !== null && scrollState.total > scrollState.len;
     const nextOriginY = terminalContentOriginY(
       this.mountHeight,
@@ -2599,30 +2615,14 @@ export class GhosttyTerminalSurface {
       this.metrics.height,
       anchorBottom,
     );
-    const geometryChanged = canvasConfiguration !== null || nextOriginY !== this.originY;
+    const geometryChanged = canvasReconfigured || nextOriginY !== this.originY;
     if (nextOriginY !== this.originY) {
       this.originY = nextOriginY;
       this.forceFullRender = true;
     }
     this.updateLinkRowStability(geometryChanged);
     this.refreshHoveredLink();
-    renderGhosttySnapshot({
-      context: this.context,
-      snapshot: this.snapshot,
-      metrics: this.metrics,
-      fontSize: this.fontSize,
-      fontFamily: this.fontFamily,
-      padding: CONTENT_PADDING,
-      originY: this.originY,
-      forceFull: this.forceFullRender,
-      cursorOn: this.cursorOn,
-      previousCursorY: this.renderedCursorY,
-      focused: this.focused,
-      hoveredLinkRange: this.hoveredLink?.range ?? null,
-      ...(this.theme.selectionBackground !== undefined
-        ? { selectionBackground: this.theme.selectionBackground }
-        : {}),
-    });
+    this.paintSnapshot(this.snapshot, this.forceFullRender);
     const output = this.snapshot.rowData.map(accessibleRowText).join("").trimEnd();
     if (this.accessibleOutput.textContent !== output) this.accessibleOutput.textContent = output;
     this.positionInput();
@@ -2638,6 +2638,56 @@ export class GhosttyTerminalSurface {
     }
     this.forceFullRender = false;
     this.scheduleCursorBlink();
+  }
+
+  private applyPendingCanvasConfiguration(): boolean {
+    const configuration = this.pendingCanvasConfiguration;
+    if (configuration === null) return false;
+    this.pendingCanvasConfiguration = null;
+    this.canvas.width = configuration.width;
+    this.canvas.height = configuration.height;
+    this.context.setTransform(configuration.ratio, 0, 0, configuration.ratio, 0, 0);
+    this.canvasConfigured = true;
+    this.canvasDevicePixelRatio = configuration.ratio;
+    return true;
+  }
+
+  private paintSnapshot(snapshot: GhosttySnapshot, forceFull: boolean): void {
+    renderGhosttySnapshot({
+      context: this.context,
+      snapshot,
+      metrics: this.metrics,
+      fontSize: this.fontSize,
+      fontFamily: this.fontFamily,
+      padding: CONTENT_PADDING,
+      originY: this.originY,
+      forceFull,
+      cursorOn: this.cursorOn,
+      previousCursorY: this.renderedCursorY,
+      focused: this.focused,
+      hoveredLinkRange: this.hoveredLink?.range ?? null,
+      ...(this.theme.selectionBackground !== undefined
+        ? { selectionBackground: this.theme.selectionBackground }
+        : {}),
+    });
+  }
+
+  /** Must not read rows or scroll state from the core: its synchronized group is still open. */
+  private repaintCommittedFrame(snapshot: GhosttySnapshot, mountHeight: number): void {
+    const committedScroll = this.committedScrollbarState;
+    const anchorBottom = committedScroll !== null && committedScroll.total > committedScroll.len;
+    this.originY = terminalContentOriginY(
+      mountHeight,
+      CONTENT_PADDING,
+      snapshot.rows,
+      this.metrics.height,
+      anchorBottom,
+    );
+    this.paintSnapshot(snapshot, true);
+    this.positionInput();
+    this.updateScrollbar(committedScroll, mountHeight);
+    this.renderedCursorY =
+      this.cursorOn && snapshot.cursorVisible && snapshot.cursorY >= 0 ? snapshot.cursorY : null;
   }
 
   private scheduleCursorBlink(): void {
