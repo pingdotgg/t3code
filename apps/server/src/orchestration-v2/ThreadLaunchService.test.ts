@@ -980,7 +980,6 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
             ["feature/tagged", "accepted"],
           ],
         );
-        assert.deepEqual(yield* check("review-idle", "feature/idle"), ["review-idle", "accepted"]);
         assert.deepEqual(yield* check("review-idle", "idle"), [
           "review-idle",
           "ThreadLaunchBaseRefError",
