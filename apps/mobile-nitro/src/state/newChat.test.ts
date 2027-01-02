@@ -90,6 +90,7 @@ vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
     threadShellAtom: ({ threadId }: { threadId: string }) =>
       Atom.make(threadId === "sent" ? {} : null),
+    threadShellsAtom: Atom.make([]),
   },
   composerSettingsAtom: ({ threadId }: { readonly threadId: string }) =>
     threadId === "unsent"

@@ -10,7 +10,7 @@ import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import type { MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
-import React, { useEffect, useEffectEvent, useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { type EnvironmentId, CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
@@ -396,14 +396,16 @@ export function NewTaskFlowProvider(
     refresh: refreshWorktreeRepositoryChoices,
   } = useWorktreeRepositoryChoices(props.active === false ? null : selectedProject);
   const projectSettings = projectDefaults.projectSettings;
-  const inheritedRuntimeMode = {
-    projectDefaultSet: projectRuntimeModeIsSet(projectSettings.sources.defaultRuntimeMode),
-    lastUsed: useLastUsedRuntimeMode(
-      selectedProject
-        ? { environmentId: selectedProject.environmentId, projectId: selectedProject.id }
-        : null,
-    ),
-  };
+  const projectDefaultSource = projectSettings.sources.defaultRuntimeMode;
+  const projectDefaultSet = useMemo(
+    () => projectRuntimeModeIsSet(projectDefaultSource),
+    [projectDefaultSource],
+  );
+  const lastUsedRuntimeMode = useLastUsedRuntimeMode(
+    selectedProject
+      ? { environmentId: selectedProject.environmentId, projectId: selectedProject.id }
+      : null,
+  );
   const canChooseWorkspace = !isScratchDraft;
   const defaultWorkspaceMode: WorkspaceMode = projectDefaults.defaultWorkspaceMode;
   const branchState = usePaginatedBranches({
@@ -458,7 +460,7 @@ export function NewTaskFlowProvider(
     selectedProjectDraft.runtimeMode,
     defaultRuntimeMode,
     managedPolicy,
-    inheritedRuntimeMode,
+    { projectDefaultSet, lastUsed: lastUsedRuntimeMode },
   );
 
   // Antigravity keeps unavailable selections so sign-out or a catalog change
@@ -867,7 +869,7 @@ export function NewTaskFlowProvider(
         draft.runtimeMode,
         defaultRuntimeMode,
         managedPolicy,
-        inheritedRuntimeMode,
+        { projectDefaultSet, lastUsed: lastUsedRuntimeMode },
       ),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       creation: {
