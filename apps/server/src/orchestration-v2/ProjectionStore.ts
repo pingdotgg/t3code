@@ -8567,7 +8567,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         })();
         const rows = yield* sql<{ readonly thread_id: string }>`
           SELECT thread_id FROM orchestration_v2_projection_threads
-          WHERE deleted_at IS NULL
+          WHERE ${
+            kind === "subagent-results"
+              ? // A stop right after a delete leaves the live parent waiting for this child's result.
+                sql`(deleted_at IS NULL OR EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_subagents AS task
+                    INDEXED BY orchestration_v2_projection_subagents_child_thread_idx
+                  JOIN orchestration_v2_projection_threads AS parent
+                    ON parent.thread_id = task.thread_id
+                  WHERE task.child_thread_id = orchestration_v2_projection_threads.thread_id
+                    AND task.origin = 'app_owned'
+                    AND task.status IN ('idle', 'pending', 'running', 'waiting')
+                    AND parent.deleted_at IS NULL
+                ))`
+              : sql`deleted_at IS NULL`
+          }
             AND thread_id IN (${candidates})
             ${projects?.include === undefined ? sql`` : sql`AND project_id IN (SELECT value FROM json_each(${encodeIdList(projects.include)}))`}
             ${projects?.exclude === undefined ? sql`` : sql`AND project_id NOT IN (SELECT value FROM json_each(${encodeIdList(projects.exclude)}))`}
