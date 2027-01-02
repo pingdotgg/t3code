@@ -1,5 +1,6 @@
 import {
   CHATGPT_USAGE_URL,
+  collectHttpQuotaPools,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -817,31 +818,46 @@ function PoolSection({
   links,
   showOtherModels,
   onShowOtherModelsChange,
+  title,
+  subtitle,
+  showIcon = true,
+  color: colorOverride,
 }: {
   readonly pool: LimitPool;
   readonly now: number;
   readonly showOtherModels: boolean;
   readonly onShowOtherModelsChange: (show: boolean) => void;
   readonly links: readonly ExternalUsageLink[];
+  readonly title?: string;
+  readonly subtitle?: string | undefined;
+  readonly showIcon?: boolean;
+  readonly color?: string;
 }) {
-  const color = barColor(pool.driver);
-  const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+  const color = colorOverride ?? barColor(pool.driver);
+  const label = title ?? providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const { windows, hasOtherModels } = limitPageWindows(pool, showOtherModels);
   const gt = useGT();
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">
       <div className="flex items-center gap-1">
-        <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <ProviderInstanceIcon
-            driverKind={pool.driver}
-            displayName={label}
-            indicatorBackground="var(--background)"
-            className="size-5"
-            iconClassName="size-4 text-foreground/80"
-          />
-          {label}
-        </h2>
+        <div className="flex min-w-0 flex-col">
+          <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
+            {showIcon ? (
+              <ProviderInstanceIcon
+                driverKind={pool.driver}
+                displayName={label}
+                indicatorBackground="var(--background)"
+                className="size-5"
+                iconClassName="size-4 text-foreground/80"
+              />
+            ) : null}
+            {label}
+          </h2>
+          {subtitle && subtitle !== label ? (
+            <span className="text-xs text-muted-foreground">{subtitle}</span>
+          ) : null}
+        </div>
         {links.map((link) => (
           <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
         ))}
@@ -904,14 +920,14 @@ export function UsageLimitsPooled({
   readonly presentations: LimitPresentations;
   readonly now: number;
 }) {
-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const gt = useGT();
   const m = useMessages();
   const [showOtherModels] = useLocalStorage(SHOW_OTHER_MODELS_KEY, false, Schema.Boolean);
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
+  const quotaPools = collectHttpQuotaPools(quotaSources, now);
+  const allPools = [...pools, ...quotaPools];
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   const unplacedLinks = externalLinks.filter(
@@ -939,6 +955,22 @@ export function UsageLimitsPooled({
             />
           </Fragment>
         ))}
+        {quotaPools.map((pool) => (
+          <PoolSection
+            key={pool.key}
+            pool={pool}
+            now={now}
+            links={[]}
+            showOtherModels={false}
+            onShowOtherModelsChange={saveShowOtherModels}
+            title={pool.sourceLabel}
+            subtitle={
+              pool.accounts.length === 1 ? (pool.accounts[0]?.displayName ?? undefined) : undefined
+            }
+            showIcon={false}
+            color="var(--contrast-foreground)"
+          />
+        ))}
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
         {({ payload }) =>
@@ -947,7 +979,7 @@ export function UsageLimitsPooled({
               handle={segmentPopover}
               actions={segmentPopoverActions}
               payload={payload}
-              pools={pools}
+              pools={allPools}
               showOtherModels={showOtherModels}
               presentations={presentations}
               now={now}
@@ -955,34 +987,6 @@ export function UsageLimitsPooled({
           ) : null
         }
       </Popover>
-      {quotaSources.map((source) => (
-        <section key={source.key} className="space-y-3 rounded-xl border p-4">
-          <h2 className="text-sm font-medium">{source.label}</h2>
-          {source.quotaAccounts?.map((account) => (
-            <div key={account.id} className="space-y-1">
-              <h3 className="text-sm font-medium">{account.label}</h3>
-              {account.windows.map((window) => {
-                const remaining = remainingPercent(window);
-                const reset = formatResetsIn(window, now, m);
-                return (
-                  <div
-                    key={window.id}
-                    className="flex justify-between gap-3 text-sm text-muted-foreground"
-                  >
-                    <span>{window.label}</span>
-                    <span>
-                      {showUsed
-                        ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
-                        : gt`${{ remaining }}% left`}
-                      {reset ? ` · ${reset}` : ""}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </section>
-      ))}
       {unplacedLinks.map((link) => (
         <section
           key={`${link.driver}:${link.url}`}

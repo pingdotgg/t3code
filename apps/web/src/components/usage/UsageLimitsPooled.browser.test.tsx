@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -87,4 +88,55 @@ it.each([
     default: await popoverBadge(/12% left/, "12%"),
     second: await popoverBadge(/100% left/, "100%"),
   }).toEqual({ default: defaultBadge, second: secondBadge });
+});
+
+it("renders HTTP quota source windows through the provider bar", async () => {
+  const presentations = new Map([
+    [
+      EnvironmentId.make("primary"),
+      {
+        entry: { target: { label: "Local" } },
+        serverConfig: {
+          providers: [],
+          usageLimitSources: [
+            {
+              id: UsageLimitSourceId.make("token-pass"),
+              kind: "http" as const,
+              label: "Vercel AI Gateway",
+              checkedAt: "2026-01-01T00:00:00.000Z",
+              accounts: [],
+              quotaAccounts: [
+                {
+                  id: "token-pass",
+                  label: "Token Pass",
+                  windows: [
+                    {
+                      id: "monthly",
+                      kind: "monthly" as const,
+                      label: "Monthly allowance",
+                      usedPercent: 20,
+                      resetsAt: "2026-01-08T00:00:00.000Z",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  ]);
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled now={now} presentations={presentations} />
+    </RegistryContext.Provider>,
+  );
+
+  const segment = screen.getByRole("button", { name: /Token Pass: 80% left/ });
+  await expect.element(segment).toBeVisible();
+  await segment.first().hover();
+  const panel = () => page.getByRole("dialog").query()?.textContent ?? "";
+  await expect.poll(panel).toContain("Token Pass");
+  await expect.poll(panel).toContain("Vercel AI Gateway");
+  await expect.poll(panel).toContain("80%");
 });

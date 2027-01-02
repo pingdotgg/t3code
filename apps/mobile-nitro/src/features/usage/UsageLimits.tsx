@@ -4,6 +4,7 @@ import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  collectHttpQuotaPools,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -198,8 +199,9 @@ function PoolWindowRow(props: {
   readonly label?: string | null;
   readonly heading?: ReactNode;
   readonly description?: string;
+  readonly interactive?: boolean;
 }) {
-  const { pool, now } = props;
+  const { pool, now, interactive = true } = props;
   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
@@ -232,7 +234,9 @@ function PoolWindowRow(props: {
             ? m(msg`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`)
             : m(msg`${{ remaining: pool.remainingPercent }}% left`)}
         </Text>
-        {single ? <Icon name="chevron.right" size={12} color={theme.tertiary} /> : null}
+        {single && interactive ? (
+          <Icon name="chevron.right" size={12} color={theme.tertiary} />
+        ) : null}
       </View>
       {props.description ? (
         <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
@@ -304,13 +308,8 @@ function PoolWindowRow(props: {
               </View>
             );
           }
-          return (
-            <Pressable
-              key={account.key}
-              onPress={() => openAccount(account)}
-              layout={{ flex: 1, height: 28, overflow: "hidden" }}
-              style={{ background: theme.subtle, cornerRadius: 6 }}
-            >
+          const content = (
+            <>
               {fill}
               <View
                 layout={{ ...FILL, justifyContent: "center", alignItems: "center" }}
@@ -320,7 +319,25 @@ function PoolWindowRow(props: {
                   {String(index + 1)}
                 </Text>
               </View>
+            </>
+          );
+          return interactive ? (
+            <Pressable
+              key={account.key}
+              onPress={() => openAccount(account)}
+              layout={{ flex: 1, height: 28, overflow: "hidden" }}
+              style={{ background: theme.subtle, cornerRadius: 6 }}
+            >
+              {content}
             </Pressable>
+          ) : (
+            <View
+              key={account.key}
+              layout={{ flex: 1, height: 28, overflow: "hidden" }}
+              style={{ background: theme.subtle, cornerRadius: 6 }}
+            >
+              {content}
+            </View>
           );
         })}
       </View>
@@ -343,6 +360,9 @@ function PoolWindowRow(props: {
   );
 
   if (single) {
+    if (!interactive) {
+      return <View layout={{ minHeight: 44 }}>{summary}</View>;
+    }
     return (
       <Pressable onPress={() => openAccount(single.account)} layout={{ minHeight: 44 }}>
         {summary}
@@ -358,12 +378,8 @@ function PoolWindowRow(props: {
           if (!window) return null;
           const color = normalizeProviderAccentColor(account.accentColor) ?? props.color;
           const reset = resetLabels(window, now, m);
-          return (
-            <Pressable
-              key={account.key}
-              onPress={() => openAccount(account)}
-              layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 }}
-            >
+          const content = (
+            <>
               <View
                 layout={{
                   width: 20,
@@ -402,7 +418,23 @@ function PoolWindowRow(props: {
                 </View>
               ) : null}
               <CreditCount account={account} />
+            </>
+          );
+          return interactive ? (
+            <Pressable
+              key={account.key}
+              onPress={() => openAccount(account)}
+              layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
+              {content}
             </Pressable>
+          ) : (
+            <View
+              key={account.key}
+              layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
+              {content}
+            </View>
           );
         })}
       </View>
@@ -419,13 +451,16 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
   readonly pool: LimitPool;
   readonly now: number;
   readonly environmentIds: readonly string[] | null;
+  readonly title?: string;
+  readonly showIcon?: boolean;
+  readonly interactive?: boolean;
 }) {
-  const { pool, now, environmentIds } = props;
+  const { pool, now, environmentIds, title, showIcon = true, interactive = true } = props;
   const theme = useTheme();
   const colors = useProviderColors();
   const m = useMessages();
   const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
-  const label = providerClients.get(pool.driver)?.label ?? pool.driver;
+  const label = title ?? providerClients.get(pool.driver)?.label ?? pool.driver;
   const showOtherModels = useAtomValue(
     preferencesAtom,
     (preferences) => preferences.usageLimitsShowOtherModels,
@@ -433,7 +468,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
   const { windows, hasOtherModels } = limitPageWindows(pool, showOtherModels);
   const heading = (
     <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <ProviderIcon driver={pool.driver} size={20} />
+      {showIcon ? <ProviderIcon driver={pool.driver} size={20} /> : null}
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
           {label}
@@ -479,57 +514,8 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
             heading={inlineHeading ? heading : null}
             label={details?.label}
             description={details?.description}
+            interactive={interactive}
           />
-        ))}
-      </View>
-    </View>
-  );
-});
-
-const QuotaSourceCard = memo(function QuotaSourceCard(props: {
-  readonly source: ReturnType<typeof collectHttpQuotaSources>[number];
-  readonly now: number;
-}) {
-  const { source, now } = props;
-  const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
-  const theme = useTheme();
-  const m = useMessages();
-  return (
-    <View layout={CARD_SLOT_LAYOUT}>
-      <View
-        layout={{ gap: 12, padding: 16 }}
-        style={{ background: theme.groupedCard, cornerRadius: 24 }}
-      >
-        <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
-          {source.label}
-        </Text>
-        {source.quotaAccounts?.map((account) => (
-          <View key={account.id} layout={{ gap: 4 }}>
-            <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-              {account.label}
-            </Text>
-            {account.windows.map((window) => {
-              const remaining = remainingPercent(window);
-              const reset = resetLabels(window, now, m);
-              return (
-                <View
-                  key={window.id}
-                  layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}
-                >
-                  <Text fontSize={14} color={theme.secondary} layout={{ flexShrink: 1 }}>
-                    {window.label}
-                  </Text>
-                  <Text fontSize={14} color={theme.secondary}>
-                    {`${
-                      showUsed
-                        ? m(msg`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`)
-                        : m(msg`${{ remaining }}% left`)
-                    }${reset ? ` · ${reset.compact}` : ""}`}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
         ))}
       </View>
     </View>
@@ -646,6 +632,7 @@ export function useUsageLimitBlocks(props: {
     const selected = selectPresentations(presentations, selectedEnvironmentIds);
     const pools = collectLimitPools(collectLimitAccounts(selected), now);
     const quotaSources = collectHttpQuotaSources(selected);
+    const quotaPools = collectHttpQuotaPools(quotaSources, now);
     const notices = collectLimitNotices(selected, m);
     const externalLinks = collectExternalUsageLinks(selected, m);
     const blocks: { readonly key: string; readonly node: ReactNode; readonly signature: string }[] =
@@ -680,11 +667,20 @@ export function useUsageLimitBlocks(props: {
       });
       return blocks;
     }
-    for (const source of quotaSources) {
+    for (const pool of quotaPools) {
       blocks.push({
-        key: `limits:quota:${source.key}`,
-        signature: JSON.stringify([source, now]),
-        node: <QuotaSourceCard source={source} now={now} />,
+        key: `limits:quota:${pool.key}`,
+        signature: JSON.stringify([pool, now, environmentIds]),
+        node: (
+          <LimitPoolCard
+            pool={pool}
+            now={now}
+            environmentIds={null}
+            title={pool.sourceLabel}
+            showIcon={false}
+            interactive={false}
+          />
+        ),
       });
     }
     for (const pool of pools) {
