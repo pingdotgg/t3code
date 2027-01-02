@@ -2784,6 +2784,19 @@ it.effect.each([
     retryable: true,
   },
   {
+    name: "proxy DNS failure",
+    stderr:
+      "fatal: unable to access 'https://example.com/private/': Could not resolve proxy: proxy.example.com",
+    expected: "could not reach the remote",
+    retryable: true,
+  },
+  {
+    name: "SSH timeout on macOS",
+    stderr: "ssh: connect to host git.example.com port 22: Operation timed out",
+    expected: "could not reach the remote",
+    retryable: true,
+  },
+  {
     name: "missing remote",
     stderr: "remote: Repository not found.",
     expected: "could not access the remote repository",
