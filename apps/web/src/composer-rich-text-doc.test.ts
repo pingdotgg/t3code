@@ -270,6 +270,7 @@ describe("composer rich text document model", () => {
     "@@ -20,3 +20,3 @@\n function cn() {\n-  return a;\n+  return b;\n }",
     "@@ -1,5 +1,5 @@\n import a;\n\n function f() {\n-  return a;\n+  return b;\n }",
     "**bold** then @README.md then *italic*",
+    '"include": ["src/**/*", "tests/**/*"]',
   ])("round-trips %s through a real ProseMirror document", (value) => {
     expect(roundTrip(value).value).toBe(value);
   });
