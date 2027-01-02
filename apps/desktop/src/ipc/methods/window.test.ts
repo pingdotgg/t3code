@@ -6,9 +6,11 @@ import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
@@ -39,6 +41,7 @@ import {
   pickFolder,
   probeRemoteEditors,
   readMedia,
+  reloadIgnoringCache,
   syncHtmlFullscreen,
   toLocalBackendPath,
 } from "./window.ts";
@@ -487,6 +490,77 @@ describe("syncHtmlFullscreen", () => {
       assert.strictEqual(setFullScreen.mock.calls.length, 0);
     }).pipe(Effect.provide(layer));
   });
+});
+
+describe("reloadIgnoringCache", () => {
+  it.effect("clears HTTP cache before reloading only for the main window", () =>
+    Effect.gen(function* () {
+      const order: string[] = [];
+      let resolveClear: (() => void) | undefined;
+      let rejectClear: ((reason?: unknown) => void) | undefined;
+      let hangClear = false;
+      const clearCache = vi.fn(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            if (hangClear) return;
+            resolveClear = () => {
+              order.push("clearCache:done");
+              resolve();
+            };
+            rejectClear = (reason) => {
+              order.push("clearCache:rejected");
+              reject(reason);
+            };
+          }),
+      );
+      const reload = vi.fn(() => {
+        order.push("reloadIgnoringCache");
+      });
+      const main = {
+        isDestroyed: () => false,
+        webContents: {
+          id: 1,
+          session: { clearCache },
+          reloadIgnoringCache: reload,
+        },
+      } as unknown as Electron.BrowserWindow;
+      const invoke = (senderId: number) =>
+        reloadIgnoringCache
+          .handler(undefined, { sender: { id: senderId } })
+          .pipe(
+            Effect.provide(
+              Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(main) }),
+            ),
+          );
+
+      assert.isFalse(yield* invoke(2));
+      assert.deepEqual(order, []);
+
+      // Reload must wait for clearCache() to settle, not merely start.
+      const normalFiber = yield* Effect.forkChild(invoke(1));
+      yield* TestClock.adjust("1 millis");
+      assert.strictEqual(clearCache.mock.calls.length, 1);
+      assert.deepEqual(order, []);
+      resolveClear?.();
+      assert.isTrue(yield* Fiber.join(normalFiber));
+      assert.deepEqual(order, ["clearCache:done", "reloadIgnoringCache"]);
+
+      order.length = 0;
+      const rejectedFiber = yield* Effect.forkChild(invoke(1));
+      yield* TestClock.adjust("1 millis");
+      rejectClear?.(new Error("cache busy"));
+      assert.isTrue(yield* Fiber.join(rejectedFiber));
+      assert.deepEqual(order, ["clearCache:rejected", "reloadIgnoringCache"]);
+
+      // A hung clearCache() must still proceed to reloadIgnoringCache() once the bound expires.
+      order.length = 0;
+      hangClear = true;
+      const hungFiber = yield* Effect.forkChild(invoke(1));
+      yield* TestClock.adjust("2 seconds");
+      assert.isTrue(yield* Fiber.join(hungFiber));
+      assert.deepEqual(order, ["reloadIgnoringCache"]);
+    }),
+  );
 });
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
