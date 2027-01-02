@@ -1,5 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
+import { useNavigate } from "@tanstack/react-router";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Volume2Icon } from "lucide-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
@@ -28,8 +30,30 @@ type ReadAloudButtonProps = {
 
 export function ReadAloudButton(props: ReadAloudButtonProps) {
   const settings = useClientSettings((value) => value.readAloud);
-  if (settings.provider === "off") return null;
+  if (settings.provider === "off") return <ReadAloudSetupButton />;
   return <EnabledReadAloudButton {...props} settings={settings} />;
+}
+
+function ReadAloudSetupButton() {
+  const navigate = useNavigate();
+  const gt = useGT();
+  const label = `${gt`Read aloud`} · ${gt`Voice settings`}`;
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          aria-label={label}
+          onClick={() => void navigate({ to: "/settings/voice", hash: "read-aloud" })}
+        />
+      }
+    >
+      <Volume2Icon className="size-3" />
+    </SharedTooltipTrigger>
+  );
 }
 
 function EnabledReadAloudButton({

@@ -68,4 +68,4 @@ On web and desktop, **Settings → Chat → Screen reader announcements** reads 
 
 ## Read replies aloud
 
-In **Settings → Voice → Read aloud**, choose a device voice, download a model on the environment or select a paid provider. Cloud voices send reply text through your environment to that provider. Check local model licenses before commercial use. Choose **Read aloud** beside a reply to start or stop, or select text → **Read from here**. For dictation see [Voice input](./voice-input.md).
+Select the speaker beside a completed reply. On desktop, hover over the reply to show its actions. If reading is off, the speaker opens voice settings. Under **Read aloud**, choose a device voice, download a model on the environment or select a paid provider. Cloud voices send reply text through your environment to that provider. Check local model licenses before commercial use. Return to the reply and select the speaker to start or stop playback, or select text → **Read from here**. For dictation see [Voice input](./voice-input.md).
