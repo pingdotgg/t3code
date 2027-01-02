@@ -7883,6 +7883,38 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #71421 the fork fallback notice shows the failure's direct cause
+  it.effect("reports Codex's own reason when a fork is rejected", () =>
+    Effect.gen(function* () {
+      const reason = "error returned from database: (code: 11) database disk image is malformed";
+      const { thread } = yield* openCodexHarness({
+        scenario: "codex-fork-rejected",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/fork"
+              ? Effect.fail(codexRpcError(method, -32603, reason))
+              : fallback(),
+        },
+      });
+      const sourceTurn = makeSourceTurn({
+        id: "provider-turn-first",
+        ordinal: 1,
+        nativeId: "native-turn-first",
+        providerThreadId: thread.currentProviderThread().id,
+        now: yield* DateTime.now,
+      });
+      const error = yield* thread
+        .fork({
+          sourceProviderTurns: [sourceTurn],
+          providerTurnId: sourceTurn.id,
+          targetThreadId: ThreadId.make("thread-fork-rejected-target"),
+        })
+        .pipe(Effect.flip);
+      assert.equal(error._tag, "ProviderAdapterForkThreadError");
+      assert.include(String(error.cause), reason);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     {
       name: "to thread start keeps imported history",
