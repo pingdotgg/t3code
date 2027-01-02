@@ -189,12 +189,16 @@ export function useUpdateScopedSettings() {
   };
 }
 
+// A text typed before a reset must not come back in its field after it.
+const NO_FAILED_TEXTS = {};
+
 export function useClearScopedSettings() {
   const m = useMessages();
   const context = useOptionalSettingsScope();
   const run = useRunScopedPlan();
   return (keys: readonly ProjectScopedServerSettingKey[], field?: SettingField) => {
     if (context === null) return;
+    context.setFailedTexts(NO_FAILED_TEXTS);
     run(context.environments, (current) =>
       planScopedSettingsClear(context.scope, current, keys, field, m),
     );
@@ -211,6 +215,7 @@ export function useClearProjectOverrides() {
     field?: SettingField,
   ) => {
     if (context === null) return;
+    context.setFailedTexts(NO_FAILED_TEXTS);
     run(context.environments, (current) =>
       planProjectOverridesClear(current, entries, keys, field, m),
     );

@@ -1,7 +1,6 @@
 import {
   forgetSavedSelectionTexts,
   putSentSettingsTexts,
-  putSettingsTextDrafts,
   readSettingsTextDrafts,
   type SettingsTextDrafts,
   type SettingsTextDraftsBySelection,
@@ -50,7 +49,7 @@ export function useWorktreeTexts(props: {
     changed,
     /** For a reset: text typed before it must not be saved after it. */
     discard: () => {
-      setAllDrafts((all) => putSettingsTextDrafts(all, { targetsKey, texts: {} }));
+      setAllDrafts({ current: null, left: null });
       setDiscards((count) => count + 1);
     },
     save: () => {

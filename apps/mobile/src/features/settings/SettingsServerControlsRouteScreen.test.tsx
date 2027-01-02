@@ -20,6 +20,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     alert: vi.fn<typeof Alert.alert>(),
     targets: [] as ReturnType<typeof environment>[],
     rerender: () => {},
+    clearOverrides: () => {},
     readOnly: new Set<string>(),
     projectSelected: false,
   },
@@ -167,6 +168,12 @@ vi.mock("./components/SettingsSelectRow", () => ({
   },
 }));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
+vi.mock("./components/SettingsProjectOverridesSection", () => ({
+  SettingsProjectOverridesSection: (props: { onClear: () => void }) => {
+    mocks.clearOverrides = props.onClear;
+    return null;
+  },
+}));
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => {
     [, mocks.rerender] = useReducer((count: number) => count + 1, 0);
@@ -357,6 +364,38 @@ describe("SettingsServerControlsRouteScreen", () => {
     await show(local, remote);
     expect(mocks.worktree.texts!.changed).toBe(false);
     await show(local);
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "one of its environments", first: ["local", "remote"], reset: ["local"] },
+    { name: "a wider selection", first: ["local"], reset: ["local", "remote"] },
+  ])("does not send text typed for a project after a reset of $name", async (selections) => {
+    const environments = [environment("local", "Local"), environment("remote", "Remote")];
+    const show = (ids: readonly string[]) =>
+      act(async () => {
+        mocks.targets = environments.filter(({ environmentId }) => ids.includes(environmentId));
+        mocks.rerender();
+      });
+    mocks.updateSettings.mockImplementation(async ({ environmentId }) =>
+      environmentId === "remote"
+        ? AsyncResult.failure(Cause.fail("offline"))
+        : AsyncResult.success(undefined),
+    );
+    mocks.projectSelected = true;
+    mocks.targets = environments.filter((target) =>
+      selections.first.includes(target.environmentId),
+    );
+    act(() => root.render(<SettingsWorktreesRouteScreen />));
+    act(() => mocks.worktree.texts!.field("branchNamePrefix").setText("feat/"));
+    await show(selections.reset);
+    expect(mocks.updateSettings).toHaveBeenCalled();
+    await act(async () => mocks.clearOverrides());
+    mocks.updateSettings.mockClear();
+
+    await show(selections.first);
+    expect(mocks.worktree.texts!.changed).toBe(false);
+    await show(selections.reset);
     expect(mocks.updateSettings).not.toHaveBeenCalled();
   });
 

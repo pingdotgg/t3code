@@ -119,7 +119,7 @@ export function typeSettingsText<Key extends string>(
 }
 
 /** Replaces the texts of one selection, wherever they are kept. */
-export function putSettingsTextDrafts<Key extends string>(
+function putSettingsTextDrafts<Key extends string>(
   all: SettingsTextDraftsBySelection<Key>,
   drafts: SettingsTextDrafts<Key>,
 ): SettingsTextDraftsBySelection<Key> {
