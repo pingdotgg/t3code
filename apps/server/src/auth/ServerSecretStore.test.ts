@@ -62,38 +62,37 @@ const layerConcurrentCreateSecretStore = () =>
   );
 
 // The first `failures` renames onto an existing secret fail as Windows does while it is open.
-const layerLockedSecretStore =
-  (failures: number) => (failures: number, locked: Deferred.Deferred<void>) =>
-    ServerSecretStore.layer.pipe(
-      Layer.provide(layerServerConfig()),
-      Layer.provide(Layer.succeed(HostProcess.Platform, "win32")),
-      Layer.provide(
-        Layer.effect(
-          FileSystem.FileSystem,
-          Effect.gen(function* () {
-            const fileSystem = yield* FileSystem.FileSystem;
-            let failed = 0;
-            return {
-              ...fileSystem,
-              rename: (from, to) =>
-                fileSystem.exists(to).pipe(
-                  Effect.flatMap((exists) => {
-                    if (!exists || failed >= failures) return fileSystem.rename(from, to);
-                    failed += 1;
-                    return PlatformError.systemError({
-                      _tag: "PermissionDenied",
-                      module: "FileSystem",
-                      method: "rename",
-                      pathOrDescriptor: to,
-                      cause: Object.assign(new Error("EPERM"), { code: "EPERM" }),
-                    });
-                  }),
-                ),
-            } satisfies FileSystem.FileSystem;
-          }),
-        ).pipe(Layer.provide(NodeServices.layer)),
-      ),
-    );
+const layerLockedSecretStore = (failures: number) =>
+  ServerSecretStore.layer.pipe(
+    Layer.provide(layerServerConfig()),
+    Layer.provide(Layer.succeed(HostProcess.Platform, "win32")),
+    Layer.provide(
+      Layer.effect(
+        FileSystem.FileSystem,
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          let failed = 0;
+          return {
+            ...fileSystem,
+            rename: (from, to) =>
+              fileSystem.exists(to).pipe(
+                Effect.flatMap((exists) => {
+                  if (!exists || failed >= failures) return fileSystem.rename(from, to);
+                  failed += 1;
+                  return PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "rename",
+                    pathOrDescriptor: to,
+                    cause: Object.assign(new Error("EPERM"), { code: "EPERM" }),
+                  });
+                }),
+              ),
+          } satisfies FileSystem.FileSystem;
+        }),
+      ).pipe(Layer.provide(NodeServices.layer)),
+    ),
+  );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStore.layer", (it) => {
   it.effect("reuses an existing secret instead of regenerating it", () =>
@@ -123,17 +122,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       }
       assert.isTrue(Option.isNone(yield* secretStore.get("session-signing-key")));
     }).pipe(Effect.provide(layerServerSecretStore())),
-  );
-
-  it.live("saves a renewed secret once Windows stops holding the old file", () =>
-    Effect.gen(function* () {
-      const secretStore = yield* ServerSecretStore.ServerSecretStore;
-      const text = (value: string) => new TextEncoder().encode(value);
-      yield* secretStore.set("token", text("spent"));
-      yield* secretStore.set("token", text("renewed"));
-      const saved = Option.getOrThrow(yield* secretStore.get("token"));
-      assert.equal(new TextDecoder().decode(saved), "renewed");
-    }).pipe(Effect.provide(layerLockedSecretStore(2))),
   );
 
   it.effect("replaces an empty persisted secret with a fresh random one", () =>
@@ -168,3 +156,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
     }).pipe(Effect.provide(layerConcurrentCreateSecretStore())),
   );
 });
+
+it.live("saves a renewed secret once Windows stops holding the old file", () =>
+  Effect.gen(function* () {
+    const secretStore = yield* ServerSecretStore.ServerSecretStore;
+    const text = (value: string) => new TextEncoder().encode(value);
+    yield* secretStore.set("token", text("spent"));
+    yield* secretStore.set("token", text("renewed"));
+    const saved = Option.getOrThrow(yield* secretStore.get("token"));
+    assert.equal(new TextDecoder().decode(saved), "renewed");
+  }).pipe(
+    Effect.provide(
+      Layer.provideMerge(
+        layerLockedSecretStore(2),
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+      ),
+    ),
+  ),
+);
