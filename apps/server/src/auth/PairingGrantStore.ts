@@ -343,6 +343,7 @@ const toPairingLink = (row: AuthPairingLinks.AuthPairingLinkRecord): AuthPairing
 });
 const DESKTOP_BOOTSTRAP_TTL_HOURS = Duration.hours(24);
 const DEV_STARTUP_TTL_HOURS = Duration.hours(24);
+const CONNECT_DENIAL_TTL = Duration.days(1);
 const PAIRING_TOKEN_REJECTION_LIMIT =
   Math.floor(256 / PAIRING_CODE_ALPHABET.length) * PAIRING_CODE_ALPHABET.length;
 
@@ -728,13 +729,21 @@ const make = Effect.gen(function* () {
   )(
     function* (proofKeyThumbprint) {
       const now = yield* DateTime.now;
-      const row = yield* pairingLinks.findPendingConnect({ proofKeyThumbprint, now });
+      const denialTtl = { milliseconds: Duration.toMillis(CONNECT_DENIAL_TTL) };
+      const row = yield* pairingLinks.findPendingConnect({
+        proofKeyThumbprint,
+        now,
+        deniedSince: DateTime.subtract(now, denialTtl),
+      });
       return Option.map(row, (link): IssuedBootstrapCredential => ({
         id: link.id,
         credential: link.credential,
         ...(link.label ? { label: link.label } : {}),
         proofKeyThumbprint,
-        expiresAt: link.expiresAt,
+        // Only denials are returned revoked. The relay drops a mint proof whose exp has
+        // passed, so a denial must look unexpired for as long as it answers the device.
+        expiresAt:
+          link.revokedAt === null ? link.expiresAt : DateTime.add(link.createdAt, denialTtl),
       }));
     },
     Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })),
