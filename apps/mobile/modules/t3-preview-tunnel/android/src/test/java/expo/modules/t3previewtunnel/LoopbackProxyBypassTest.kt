@@ -18,6 +18,7 @@ class LoopbackProxyBypassTest {
         val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved("proxy.test", port))
         ProxySelector.setDefault(object : ProxySelector() {
           override fun select(uri: URI?) = listOf(proxy)
+
           override fun connectFailed(uri: URI?, address: SocketAddress?, error: IOException?) = Unit
         })
         LoopbackProxyBypass.install()

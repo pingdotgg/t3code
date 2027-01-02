@@ -143,14 +143,19 @@ class TlsPumpTest {
   ) : X509KeyManager {
     override fun chooseServerAlias(type: String?, issuers: Array<out Principal>?, socket: Socket?) =
       "server"
+
     override fun getServerAliases(type: String?, issuers: Array<out Principal>?) = arrayOf("server")
+
     override fun getCertificateChain(alias: String?) = arrayOf(certificate)
+
     override fun getPrivateKey(alias: String?) = key
+
     override fun chooseClientAlias(
       types: Array<out String>?,
       issuers: Array<out Principal>?,
       socket: Socket?
     ): String? = null
+
     override fun getClientAliases(
       type: String?,
       issuers: Array<out Principal>?
