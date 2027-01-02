@@ -7,12 +7,16 @@ import {
   Text,
   View,
   type ViewProps,
+  type ViewRef,
 } from "nitro-ui-renderer";
 
 // Long enough that a scroll moves past `allowableMovement` first, so flicks never count as a press.
 const PRESS_START_SECONDS = 0.05;
 const LONG_PRESS_SECONDS = 0.5;
 const FILL_LAYOUT = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
+
+/** The view that was pressed. */
+export type PressedView = Pick<ViewRef, "getFrameInWindow">;
 
 /**
  * Recognizers for a view that call `onTouchStart` when a finger lands anywhere in it. They always
@@ -42,7 +46,7 @@ export function useTouchStart(onTouchStart: (() => void) | undefined) {
  * press, `onLongPress` replaces the press after half a second. `disabled` fires nothing.
  */
 interface PressHandlers {
-  readonly onPress: () => void;
+  readonly onPress: (view: PressedView) => void;
   readonly onPressStart?: () => void;
   readonly onPressCancel?: () => void;
   readonly onLongPress?: () => void;
@@ -51,7 +55,7 @@ interface PressHandlers {
 
 export function Pressable(
   props: Omit<ViewProps, "gestureRecognizers"> & {
-    readonly onPress: () => void;
+    readonly onPress: (view: PressedView) => void;
     readonly onPressStart?: () => void;
     readonly onPressCancel?: () => void;
     readonly onLongPress?: () => void;
@@ -90,8 +94,8 @@ export function Pressable(
   const gestureRecognizers = useMemo(() => {
     const tap = new TapGestureRecognizer();
     tap.isEnabled = recognizersEnabled;
-    tap.onTap = () => {
-      if (handlers.current.enabled) handlers.current.onPress();
+    tap.onTap = (_, view) => {
+      if (handlers.current.enabled) handlers.current.onPress(view);
     };
     if (observesLongPress) {
       const longPress = new LongPressGestureRecognizer();
@@ -108,13 +112,13 @@ export function Pressable(
     const hold = new LongPressGestureRecognizer();
     hold.isEnabled = recognizersEnabled;
     hold.minimumPressDuration = PRESS_START_SECONDS;
-    hold.onLongPress = (recognizer) => {
+    hold.onLongPress = (recognizer, view) => {
       switch (recognizer.state) {
         case GestureRecognizerState.Began:
           if (handlers.current.enabled) handlers.current.onPressStart?.();
           break;
         case GestureRecognizerState.Ended:
-          if (handlers.current.enabled) handlers.current.onPress();
+          if (handlers.current.enabled) handlers.current.onPress(view);
           break;
         case GestureRecognizerState.Cancelled:
         case GestureRecognizerState.Failed:

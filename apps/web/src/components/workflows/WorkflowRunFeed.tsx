@@ -91,7 +91,10 @@ import {
   type WorkflowQuickSteps,
   type WorkflowRunNode,
   type WorkflowRunTone,
+  createDoubleAnswerGuard,
+  type WorkflowPressArea,
 } from "@t3tools/client-runtime/workflows";
+import { clickArea } from "./workflowInbox.logic";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
@@ -1987,6 +1990,9 @@ function DecisionLink({
   );
 }
 
+// Outlives the card: the run's next question is a new one.
+const doubleAnswer = createDoubleAnswerGuard();
+
 function WorkflowQuestionCard({
   environmentId,
   question,
@@ -2018,8 +2024,9 @@ function WorkflowQuestionCard({
   const reachable =
     useWorkflowThreadOpen(environmentId, threadEnvironmentId).open !== "unavailable";
   const [reasonFor, setReasonFor] = useState<string | null>(null);
-  const choose = async (choice: WorkflowQuestionChoice) => {
-    if (busy) return;
+  const choose = async (choice: WorkflowQuestionChoice, area: WorkflowPressArea | null) => {
+    const press = { question, area, atMs: Date.now() };
+    if (busy || doubleAnswer.isTrailing(press)) return;
     const given = reason?.trim() ?? "";
     // The server refuses it without a reason, so the field opens and says so instead.
     if (choice.requireReason && given === "") {
@@ -2027,6 +2034,7 @@ function WorkflowQuestionCard({
       if (reason === null) setReason("");
       return;
     }
+    doubleAnswer.answered(press);
     setBusy(true);
     const result = await answer({
       environmentId,
@@ -2082,7 +2090,7 @@ function WorkflowQuestionCard({
               size="sm"
               variant={index === 0 ? "default" : "outline"}
               disabled={busy || !canAnswer}
-              onClick={() => void choose(choice)}
+              onClick={(event) => void choose(choice, clickArea(event))}
             >
               {choice.value}
             </Button>

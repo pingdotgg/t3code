@@ -267,6 +267,55 @@ describe("WorkflowInbox", () => {
     ]);
   });
 
+  it("a double click on a choice does not answer the next question", async () => {
+    setup();
+    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash"), run("b", "#2 Slow")],
+      questions: [question("a", 1), question("b", 2)],
+    };
+    await using screen = await render(
+      <WorkflowInbox
+        environmentId={environmentId}
+        scope="needs-you"
+        selectedRunId={null}
+        runOpen={false}
+        onOpenRunDetail={vi.fn()}
+        onCloseRunDetail={vi.fn()}
+        onOpenRun={vi.fn()}
+        shownTab={null}
+        onOpenReference={vi.fn()}
+        onCloseLinked={vi.fn()}
+        onOpenThread={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+    const answered = () => state.commands.map((command) => (command as { runId: string }).runId);
+
+    // The second click is sent by hand, so it always lands after the next question is up. Like a
+    // second tap on a touch screen, it counts as a first click.
+    const box = screen.getByRole("button", { name: /Bug/ }).element().getBoundingClientRect();
+    await userEvent.click(screen.getByRole("button", { name: /Bug/ }));
+    await vi.waitFor(() => expect(selectedRow()).toContain("#2 Slow"));
+    const next = screen.getByRole("button", { name: /Bug/ });
+    await expect.element(next).toBeEnabled();
+    next.element().dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        detail: 1,
+        clientX: box.x + box.width / 2,
+        clientY: box.y + box.height / 2,
+      }),
+    );
+    expect(answered()).toEqual(["a"]);
+
+    // A click elsewhere still answers the question that came up.
+    await userEvent.click(screen.getByRole("button", { name: /Intended/ }));
+    expect(answered()).toEqual(["a", "b"]);
+  });
+
   it("moves with J on a non-Latin layout unless a shortcut is configured on the key", async () => {
     setup();
     await using _ = await desktop();

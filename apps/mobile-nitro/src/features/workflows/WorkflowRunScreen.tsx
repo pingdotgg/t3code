@@ -3,6 +3,7 @@ import { askedAgo, workflowStartedAgo } from "@t3tools/client-runtime/relative-t
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
+  createDoubleAnswerGuard,
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAnswer,
@@ -13,6 +14,7 @@ import {
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
   withWorkflowRun,
+  type WorkflowPressArea,
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
@@ -61,6 +63,8 @@ function focusOnMount(input: TextInputRef | null) {
 // Opened by a choice the server refuses without a reason; it goes with the answer sent next.
 type QuestionReason = { readonly for: string; readonly text: string };
 
+const doubleAnswer = createDoubleAnswerGuard();
+
 function QuestionCard(props: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
@@ -78,13 +82,19 @@ function QuestionCard(props: {
   const { question, reason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
   const [busy, setBusy] = useState<string | null>(null);
-  const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
-    if (busy !== null || !props.canAnswer) return;
+  const choose = async (
+    { value: choice, requireReason }: WorkflowQuestionChoice,
+    // Taps carry no place, but two in the same place hit buttons that overlap there.
+    area: WorkflowPressArea,
+  ) => {
+    const press = { question, area, atMs: Date.now() };
+    if (busy !== null || !props.canAnswer || doubleAnswer.isTrailing(press)) return;
     const given = reason?.text.trim() ?? "";
     if (requireReason && given === "") {
       setReason({ for: choice, text: reason?.text ?? "" });
       return;
     }
+    doubleAnswer.answered(press);
     setBusy(choice);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -142,7 +152,7 @@ function QuestionCard(props: {
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
               disabled={!props.canAnswer || busy !== null}
-              onPress={() => void choose(choice)}
+              onPress={(view) => void choose(choice, view.getFrameInWindow())}
             />
             {choice.description === null ? null : (
               <Text fontSize={12} color={theme.muted}>

@@ -12,6 +12,7 @@ import {
   allWorkflowRunNodes,
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  createDoubleAnswerGuard,
   defaultWorkflowListTab,
   groupWorkflowRuns,
   readWorkflowQuestion,
@@ -29,6 +30,7 @@ import {
   workflowSaidStart,
   workflowRunsAboutIssue,
   workflowRunsAboutPullRequest,
+  workflowTouchArea,
 } from "./workflows.ts";
 
 const two = (value: number) => String(value).padStart(2, "0");
@@ -484,6 +486,25 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine('Split on "." and "?" only. Tests pass.')).toBe(
       'Split on "." and "?" only.',
     );
+  });
+});
+
+describe("createDoubleAnswerGuard", () => {
+  it("drops only a quick press in the same place on another question", () => {
+    const guard = createDoubleAnswerGuard();
+    const press = (name: string, y: number, atMs: number) => ({
+      question: { runId: "r1", name, askedAt: "2026-01-01T00:00:00.000Z" },
+      area: workflowTouchArea(200, y),
+      atMs,
+    });
+    // Nothing was sent yet: a tap that only opened the reason field is not recorded.
+    expect(guard.isTrailing(press("b", 600, 1_000))).toBe(false);
+    guard.answered(press("a", 600, 1_000));
+    expect(guard.isTrailing(press("b", 610, 1_300))).toBe(true);
+    // Another card on screen at the same time, a retry, and a press of its own all go through.
+    expect(guard.isTrailing(press("b", 300, 1_300))).toBe(false);
+    expect(guard.isTrailing(press("a", 600, 1_300))).toBe(false);
+    expect(guard.isTrailing(press("b", 600, 1_500))).toBe(false);
   });
 });
 
