@@ -115,3 +115,22 @@ it("stays on screen and usable when the window shrinks under an open submenu", a
   press("Enter");
   await expect(result).resolves.toBe("rename");
 });
+
+it("keeps the chosen submenu action when the window shrinks and both menus still fit", async () => {
+  const { innerWidth, innerHeight } = window;
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => resizeWindow(innerWidth, innerHeight),
+  };
+  await resizeWindow(1280, 800);
+  using _fixture = setup();
+  const result = showContextMenuFallback(items, { x: 40, y: 40 });
+  press("End");
+  press("ArrowRight");
+  press("ArrowDown");
+  expect(label()).toBe("Branch");
+
+  await resizeWindow(1200, 800);
+  expect(label()).toBe("Branch");
+  press("Enter");
+  await expect(result).resolves.toBe("branch");
+});

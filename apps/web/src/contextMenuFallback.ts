@@ -250,6 +250,16 @@ function clampMenuPosition(
   menu.style.top = `${top}px`;
 }
 
+/** Whether a placed menu still has the margin `clampMenuPosition` gives it, less a pixel for rounding. */
+function fitsWindow(menu: HTMLDivElement, view: Window) {
+  const rect = menu.getBoundingClientRect();
+  return (
+    rect.top >= windowControlsOverlayHeight(view) + 3 &&
+    rect.right <= view.innerWidth - 3 &&
+    rect.bottom <= view.innerHeight - 3
+  );
+}
+
 function isNodeWithinMenuStack(target: EventTarget | null, menuStack: readonly HTMLDivElement[]) {
   // Not `instanceof Node`: a thread pop-out's own nodes belong to its window.
   if (typeof Node !== "undefined" && target !== null && "nodeType" in target) {
@@ -438,13 +448,24 @@ export function showContextMenuFallback<T extends string>(
     };
     const onWindowBlur = () => cleanup(null, false);
     const onWindowResize = () => {
-      if (menuStack.length > 1) closeMenu(1);
-      const menu = menuStack[0]!;
-      // A fixed menu shrinks to the space right of it; measure its real width from the left edge.
-      menu.style.left = "4px";
-      clampMenuPosition(menu, position?.x ?? 0, position?.y ?? 0, view);
+      const root = menuStack[0]!;
+      const rootMoves = !fitsWindow(root, view);
+      const detachedLevel = menuStack.findIndex((menu, level) => {
+        if (level === 0) return false;
+        // A shorter window can clip the row a submenu hangs from.
+        const isTriggerClipped =
+          submenuTriggerStack[level]!.getBoundingClientRect().top >=
+          menuStack[level - 1]!.getBoundingClientRect().bottom;
+        return rootMoves || isTriggerClipped || !fitsWindow(menu, view);
+      });
+      if (detachedLevel > 0) closeMenu(detachedLevel);
+      if (rootMoves) {
+        // A fixed menu shrinks to the space right of it; measure its real width from the left edge.
+        root.style.left = "4px";
+        clampMenuPosition(root, position?.x ?? 0, position?.y ?? 0, view);
+      }
       const focused = ownerDocument.activeElement;
-      if (menu.contains(focused)) focused?.scrollIntoView({ block: "nearest" });
+      if (isNodeWithinMenuStack(focused, menuStack)) focused?.scrollIntoView({ block: "nearest" });
     };
 
     const onPointerDown = (event: PointerEvent) => {
