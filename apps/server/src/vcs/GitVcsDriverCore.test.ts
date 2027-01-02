@@ -787,15 +787,26 @@ it.effect("repeat local-only status reads reuse checkout paths until the checkou
       );
 
       // A nested repository that loses its HEAD is invalid; Git then discovers the parent
-      // repository, so the cached nested entry must not be reused. The same applies to a
-      // HEAD Git can no longer parse, and to missing `objects`/`refs`.
-      yield* fileSystem.remove(NodePath.join(nested, ".git", "HEAD"));
+      // repository, so the cached nested entry must not be reused.
+      const headPath = NodePath.join(nested, ".git", "HEAD");
+      const headContents = yield* fileSystem.readFileString(headPath);
+      yield* fileSystem.remove(headPath);
       const afterHeadRemoval = yield* driver.statusDetailsLocal(nested, {
         includeDivergence: false,
       });
       assert.equal(afterHeadRemoval.workingTree.rootPath, NodeFS.realpathSync.native(cwd));
-      yield* fileSystem.writeFileString(NodePath.join(nested, ".git", "HEAD"), "");
+
+      // A HEAD Git can no longer parse is equally invalid. The removal read above discards the
+      // nested entry, so restore and warm it, verify the hit, then empty the file.
+      yield* fileSystem.writeFileString(headPath, headContents);
+      yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+      spawnedArgs.length = 0;
+      yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+      if (gitAtLeast(42)) assert.equal(pathReads(), 0);
+      yield* fileSystem.writeFileString(headPath, "");
+      spawnedArgs.length = 0;
       const afterEmptyHead = yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+      if (gitAtLeast(31)) assert.equal(pathReads(), 1);
       assert.equal(afterEmptyHead.workingTree.rootPath, NodeFS.realpathSync.native(cwd));
 
       // A linked worktree replaced at the same path keeps its `.git` path but not its index.
