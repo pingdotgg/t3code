@@ -340,6 +340,8 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
     ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
     : gt`Video unavailable`;
   const lone = props.loneMaxWidth !== undefined;
+  // A sent message's videos draw their own edge and keep their actions below it, on the right.
+  const sent = props.borderRadius !== undefined;
   const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(() => {
     const thumbnail = lone ? cachedVideoThumbnail(props.thumbnailKey) : null;
     return thumbnail && { width: thumbnail.width, height: thumbnail.height };
@@ -451,7 +453,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
           </Pressable>
         </MediaActionsMenu>
       )}
-      {lone ? (
+      {sent ? (
         <View
           pointerEvents="none"
           className="absolute inset-0 border border-border"
@@ -465,7 +467,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
     <VideoActionBar
       media={mediaActions}
       hideMoreActions={props.hideMoreActions}
-      align={props.fitToVideo || lone ? "end" : "start"}
+      align={props.fitToVideo || sent ? "end" : "start"}
     />
   ) : null;
   if (!props.fitToVideo) {
