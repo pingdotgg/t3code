@@ -27,13 +27,20 @@ export interface BrowserImportPathContext {
   readonly localAppData: string | undefined;
 }
 
+interface BrowserImportAlternateLinuxRoot {
+  readonly directory: string;
+  readonly label: string;
+}
+
 export interface BrowserImportSourceDefinition {
   readonly id: BrowserImportSourceId;
   readonly name: string;
   readonly engine: BrowserImportEngine;
   readonly platforms: ReadonlyArray<NodeJS.Platform>;
   readonly userDataDirectory: (context: BrowserImportPathContext) => string | undefined;
-  readonly alternateLinuxRoots?: (context: BrowserImportPathContext) => ReadonlyArray<string>;
+  readonly alternateLinuxRoots?: (
+    context: BrowserImportPathContext,
+  ) => ReadonlyArray<BrowserImportAlternateLinuxRoot>;
   readonly keychainService?: string;
   readonly keychainAccount?: string;
   readonly linuxSecretApplication?: string;
@@ -193,7 +200,17 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
       return context.path.join(context.home, ".mozilla", "firefox");
     },
     alternateLinuxRoots: (context) => [
-      context.path.join(context.home, "snap", "firefox", "common", ".mozilla", "firefox"),
+      {
+        directory: context.path.join(
+          context.home,
+          "snap",
+          "firefox",
+          "common",
+          ".mozilla",
+          "firefox",
+        ),
+        label: "Snap",
+      },
     ],
   },
   {
@@ -209,8 +226,11 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
       return context.path.join(context.linuxConfigHome, "zen");
     },
     alternateLinuxRoots: (context) => [
-      context.path.join(context.home, ".zen"),
-      context.path.join(context.home, ".var", "app", "app.zen_browser.zen", "zen"),
+      { directory: context.path.join(context.home, ".zen"), label: ".zen" },
+      {
+        directory: context.path.join(context.home, ".var", "app", "app.zen_browser.zen", "zen"),
+        label: "Flatpak",
+      },
     ],
   },
 ];
@@ -532,6 +552,68 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
   );
 });
 
+interface ListedSourceProfile {
+  readonly root: string;
+  readonly label: string | undefined;
+  readonly profile: BrowserImportSourceProfile;
+}
+
+const profileNameKey = (name: string): string => name.trim().replace(/\s+/g, " ");
+
+/** Qualify alternate-root profile names only when multiple roots share the same display name. */
+const qualifyCollidingProfileNames = (
+  entries: ReadonlyArray<ListedSourceProfile>,
+  path: Path.Path,
+): ReadonlyArray<BrowserImportSourceProfile> => {
+  const rootsByName = new Map<string, Set<string>>();
+  const usedNames = new Set<string>();
+  for (const entry of entries) {
+    const nameKey = profileNameKey(entry.profile.name);
+    usedNames.add(nameKey);
+    let roots = rootsByName.get(nameKey);
+    if (roots === undefined) {
+      roots = new Set();
+      rootsByName.set(nameKey, roots);
+    }
+    roots.add(entry.root);
+  }
+
+  const claimName = (candidates: ReadonlyArray<string>, fallback: (suffix: number) => string) => {
+    for (const candidate of candidates) {
+      const key = profileNameKey(candidate);
+      if (!usedNames.has(key)) {
+        usedNames.add(key);
+        return candidate;
+      }
+    }
+    for (let suffix = 2; ; suffix += 1) {
+      const candidate = fallback(suffix);
+      const key = profileNameKey(candidate);
+      if (!usedNames.has(key)) {
+        usedNames.add(key);
+        return candidate;
+      }
+    }
+  };
+
+  return entries.map((entry) => {
+    const nameKey = profileNameKey(entry.profile.name);
+    if (entry.label === undefined || (rootsByName.get(nameKey)?.size ?? 0) <= 1) {
+      return entry.profile;
+    }
+    const { label, profile } = entry;
+    const name = claimName(
+      [
+        `${profile.name} (${label})`,
+        `${profile.name} (${label}, ${path.basename(profile.directory)})`,
+        `${profile.name} (${profile.directory})`,
+      ],
+      (suffix) => `${profile.name} (${label} ${suffix})`,
+    );
+    return { ...profile, name };
+  });
+};
+
 /** Keep alternate-root profile paths absolute so cookie reads and locks use the correct installation. */
 export const listSourceProfiles = Effect.fn("BrowserImportSources.listSourceProfiles")(function* (
   definition: BrowserImportSourceDefinition,
@@ -543,9 +625,12 @@ export const listSourceProfiles = Effect.fn("BrowserImportSources.listSourceProf
 
   const root = definition.userDataDirectory(context);
   if (root === undefined) return [];
-  const roots = [root, ...(definition.alternateLinuxRoots?.(context) ?? [])];
-  const profiles = new Map<string, BrowserImportSourceProfile>();
-  for (const directory of roots) {
+  const roots: ReadonlyArray<{ readonly directory: string; readonly label?: string }> = [
+    { directory: root },
+    ...(definition.alternateLinuxRoots?.(context) ?? []),
+  ];
+  const profiles = new Map<string, ListedSourceProfile>();
+  for (const { directory, label } of roots) {
     const found = yield* listSourceProfilesInDirectory(
       { ...definition, userDataDirectory: () => directory },
       context,
@@ -553,11 +638,15 @@ export const listSourceProfiles = Effect.fn("BrowserImportSources.listSourceProf
     for (const profile of found) {
       const absolute = context.path.resolve(directory, profile.directory);
       if (!profiles.has(absolute)) {
-        profiles.set(absolute, directory === root ? profile : { ...profile, directory: absolute });
+        profiles.set(absolute, {
+          root: directory,
+          label,
+          profile: directory === root ? profile : { ...profile, directory: absolute },
+        });
       }
     }
   }
-  return [...profiles.values()];
+  return qualifyCollidingProfileNames([...profiles.values()], context.path);
 });
 
 const databaseFileExists = Effect.fnUntraced(function* (path: string) {
