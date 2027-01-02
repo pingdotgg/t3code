@@ -242,16 +242,17 @@ export function numberedListItems(list: Element): { item: Element; number: numbe
 function serializeList(list: Element, ordered: boolean, inTableCell: boolean): string {
   const items = numberedListItems(list);
   if (items.length === 0) return "";
-  // CommonMark markers stop at nine digits and only the first sets the numbering, so items
-  // counted on from a valid marker stay at the limit instead of turning into paragraph text.
+  // CommonMark markers run from 0 to nine digits and only the first sets the numbering, so
+  // negative items and items counted on past the limit are clamped instead of turning into
+  // paragraph text. A table cell holds no list, so it keeps the numbers as shown.
   let cap = Infinity;
   return `${items
     .map(({ item, number }, index) => {
       if (index === 0 || item.hasAttribute("value")) {
         cap = number <= 999_999_999 ? 999_999_999 : Infinity;
-        return serializeListItem(item, ordered, number, inTableCell);
       }
-      return serializeListItem(item, ordered, Math.min(number, cap), inTableCell);
+      const marker = inTableCell ? number : Math.min(Math.max(number, 0), cap);
+      return serializeListItem(item, ordered, marker, inTableCell);
     })
     .join("\n")}\n\n`;
 }
@@ -287,14 +288,14 @@ function summaryText(node: Node | null): string | undefined {
   return elementScriptNumber(node as Element, text) ?? text;
 }
 
-function serializeDetails(details: Element): string {
+function serializeDetails(details: Element, inTableCell: boolean): string {
   const summary =
     summaryText(details.querySelector(":scope > [data-markdown-details-summary]"))?.trim() ??
     "Details";
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
-  const content = contentNode ? serializeChildren(contentNode).trim() : "";
+  const content = contentNode ? serializeChildren(contentNode, inTableCell).trim() : "";
   const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
-  return `<details${open}>\n<summary>${escapeHtml(summary).replaceAll(CELL_LINE_BREAK, "<br>")}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
+  return `<details${open}>\n<summary>${escapeTablePipes(escapeHtml(summary).replaceAll(CELL_LINE_BREAK, "<br>"), inTableCell)}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
@@ -814,7 +815,7 @@ function serializeNode(
   if (element.hasAttribute(ALERT_LABEL) && element.parentElement?.hasAttribute(ALERT_ATTRIBUTE))
     return "";
   if (element.hasAttribute("data-markdown-details")) {
-    return escapeTablePipes(serializeDetails(element), inTableCell);
+    return serializeDetails(element, inTableCell);
   }
   const markdownCopy = element.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) {

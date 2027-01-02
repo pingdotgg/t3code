@@ -52,6 +52,21 @@ it.each([{ width: 1920, height: 1080, axis: "width", typed: "2560", expected: "2
   },
 );
 
+it.each([
+  { axis: "width", typed: "۲۵۶۰", value: 2560, expected: "2560 × 1440" },
+  { axis: "height", typed: "٧٢٠", value: 720, expected: "1280 × 720" },
+])("accepts Persian and Arabic-Indic digits in $axis", async (testCase) => {
+  await using screen = await render(<Viewport />);
+  const input = screen.getByRole("spinbutton", { name: `Viewport ${testCase.axis}` });
+  await userEvent.clear(input);
+  await userEvent.type(input, testCase.typed);
+  await expect.element(input).toHaveValue(testCase.value);
+  await screen.getByRole("button", { name: "Leave toolbar" }).click();
+  await expect
+    .element(screen.getByRole("status", { name: "Saved viewport" }))
+    .toHaveTextContent(testCase.expected);
+});
+
 it("keeps another client's resize when an untouched field loses focus", async () => {
   const onChange = vi.fn(async () => {});
   const toolbar = (width: number, height: number) => (

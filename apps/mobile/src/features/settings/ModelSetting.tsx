@@ -1,8 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  pendingModelWritesAtom,
-  withPendingModelWrites,
-} from "@t3tools/client-runtime/settings-save-queue";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import {
   describeModelSetting,
@@ -22,24 +18,17 @@ import { ListRow } from "../../components/ui/ListRow";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
-import {
-  planServerSettingsWrites,
-  type ScopedMobileSettingsTarget,
-} from "./settings-scoped-server";
-import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
-import { useSettingsWriter } from "./useSettingsWriter";
+import { type ScopedSettings, useScopedSettingsTargets } from "./useScopedSettingsTargets";
 
-function useModelSettingTargets(targets: readonly ScopedMobileSettingsTarget[]) {
+function useModelSettingTargets(targets: ScopedSettings["targets"]) {
   const configs = useAtomValue(environmentServerConfigsAtom);
-  return withPendingModelWrites(targets, useAtomValue(pendingModelWritesAtom)).map(
-    ({ environment, projectId, settings }) => ({
-      environmentId: environment.environmentId,
-      label: environment.label,
-      projectId,
-      settings,
-      providers: configs.get(environment.environmentId)?.providers ?? null,
-    }),
-  );
+  return targets.map(({ environment, projectId, settings }) => ({
+    environmentId: environment.environmentId,
+    label: environment.label,
+    projectId,
+    settings,
+    providers: configs.get(environment.environmentId)?.providers ?? null,
+  }));
 }
 
 /** The current model for the selected targets, opening the picker. */
@@ -47,23 +36,20 @@ export function ModelSettingRow(props: {
   readonly icon: AppSymbolName;
   readonly setting: ModelSettingKey;
   readonly label: string;
-  readonly targets: readonly ScopedMobileSettingsTarget[];
-  readonly disabled: boolean;
+  readonly page: ScopedSettings;
 }) {
   const m = useMessages();
   const navigation = useNavigation();
-  const { value, note } = describeModelSetting(
-    useModelSettingTargets(props.targets),
-    props.setting,
-    m,
-  );
+  const { targets, disabled, note: skipped } = props.page.availability([props.setting]);
+  const { value, note } = describeModelSetting(useModelSettingTargets(targets), props.setting, m);
+  const line = skipped ?? note;
   return (
     <ListRow
       icon={props.icon}
       label={props.label}
       detail={value}
-      {...(note === null ? {} : { description: note, oneLine: true })}
-      disabled={props.disabled}
+      {...(line === null ? {} : { description: line, oneLine: true })}
+      disabled={disabled}
       onPress={() => navigation.navigate("SettingsModel", { setting: props.setting })}
     />
   );
@@ -78,13 +64,13 @@ export function SettingsModelRouteScreen({
   const m = useMessages();
   const navigation = useNavigation();
   const configs = useAtomValue(environmentServerConfigsAtom);
-  const { targets, projectSelected } = useScopedSettingsTargets();
+  const { availability, write } = useScopedSettingsTargets();
+  const { targets } = availability([setting]);
   const modelTargets = useModelSettingTargets(targets);
   const { selection, unset } = describeModelSetting(modelTargets, setting, m);
   const textGeneration = setting === "textGenerationModelSelection";
   const shown = targets[0];
   const shownModels = modelTargets[0];
-  const writeSettings = useSettingsWriter();
   const save = (next: ModelSelection | null) => {
     if (targets.length === 0) {
       Dialog.alert(gt`The environment is not connected. Reconnect it and try again.`);
@@ -98,16 +84,8 @@ export function SettingsModelRouteScreen({
       m,
     );
     if (note !== null) Dialog.alert(note);
-    const plan = (current: typeof targets) =>
-      planServerSettingsWrites(
-        current.filter(
-          ({ environment, projectId }) =>
-            !keeps({ environmentId: environment.environmentId, projectId }),
-        ),
-        projectSelected,
-        { [setting]: next ?? unsetModelSetting(setting) },
-      );
-    void writeSettings(targets, plan);
+    const able = targets.filter((target) => !keeps(target));
+    if (able.length > 0) void write({ [setting]: next ?? unsetModelSetting(setting) }, able);
   };
 
   const environmentConfig = shown && configs.get(shown.environment.environmentId);
