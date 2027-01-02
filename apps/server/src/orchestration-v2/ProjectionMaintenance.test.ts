@@ -917,6 +917,15 @@ it.effect.each([false, true])(
         )
       `;
 
+      yield* sql`
+        INSERT INTO agent_feedback (
+          id, thread_id, created_at, kind, subject, expected, actual, workaround, source
+        ) VALUES (
+          'feedback:purge-backfill', ${deleted.id}, '2026-11-01T00:00:00.000Z', 'bug', 'general',
+          'expected', 'actual', '', 'mcp'
+        )
+      `;
+
       // An earlier effect still reads the thread, so the pass waits for it.
       yield* prune();
       assert.isAbove(yield* contentRowCount(deleted.id), 0);
@@ -925,6 +934,7 @@ it.effect.each([false, true])(
       assert.isAbove((yield* prune()).purgedRowCount, 0);
       assert.equal(yield* contentRowCount(deleted.id), 0);
       assert.deepEqual(yield* sql`SELECT effect_id FROM orchestration_v2_effect_outbox`, []);
+      assert.deepEqual(yield* sql`SELECT id FROM agent_feedback`, []);
       const stream = yield* EventStore.EventStoreV2.pipe(
         Effect.flatMap((store) => store.read({ threadId: deleted.id }).pipe(Stream.runCollect)),
       );
