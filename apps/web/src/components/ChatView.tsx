@@ -404,7 +404,6 @@ import type {
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { CaptainRequests } from "./chat/CaptainRequests";
-import { CaptainWorkerBar } from "./chat/CaptainWorkerBar";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
@@ -3283,6 +3282,17 @@ export default function ChatView(props: ChatViewProps) {
         captainMenuState(activeThreadShell, captainsEnabled) === false);
   const setThreadCaptain = useSetThreadCaptain();
   const moveToCaptain = useMoveToCaptain();
+  const canRemoveRunningCaptain =
+    canOperateThread &&
+    activeThread !== undefined &&
+    runningCaptain !== null &&
+    canRemoveFromCaptain(activeThread.source, runningCaptain.id);
+  const removeFromCaptainStable = useStableCallback(() => {
+    if (runningCaptain === null) return;
+    void moveToCaptain([scopeThreadRef(environmentId, threadId)], {
+      from: scopeThreadRef(runningCaptain.environmentId, runningCaptain.id),
+    });
+  });
   const becomeCaptainStable = useStableCallback(async () => {
     if (isLocalDraftThread) {
       setDraftThreadContext(composerDraftTarget, { captain: true });
@@ -4719,31 +4729,14 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
-                            {runningCaptain !== null && composerMounted ? (
-                              <CaptainWorkerBar
-                                captainTitle={runningCaptain.title}
-                                onAsk={askCaptainStable}
-                                onRemove={
-                                  canOperateThread &&
-                                  activeThread !== undefined &&
-                                  canRemoveFromCaptain(activeThread.source, runningCaptain.id)
-                                    ? () =>
-                                        void moveToCaptain(
-                                          [scopeThreadRef(environmentId, threadId)],
-                                          {
-                                            from: scopeThreadRef(
-                                              runningCaptain.environmentId,
-                                              runningCaptain.id,
-                                            ),
-                                          },
-                                        )
-                                    : undefined
-                                }
-                              />
-                            ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
                                 embedded={embedded}
+                                captainTitle={runningCaptain?.title ?? null}
+                                onAskCaptain={askCaptainStable}
+                                onRemoveFromCaptain={
+                                  canRemoveRunningCaptain ? removeFromCaptainStable : undefined
+                                }
                                 onPromptEdit={prepareWorktreeOnEdit}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}

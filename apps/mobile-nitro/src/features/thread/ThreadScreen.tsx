@@ -1437,28 +1437,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ) : null}
         <QueuedPill target={threadRef} count={runControls.queuedCount} />
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
-        {runningCaptain !== null && shell ? (
-          <CaptainWorkerBar
-            captainTitle={runningCaptain.title}
-            onRemove={
-              canOperate && canRemoveFromCaptain(shell.source, runningCaptain.id)
-                ? () =>
-                    void moveThreadToCaptain(threadRef, {
-                      from: {
-                        environmentId: runningCaptain.environmentId,
-                        threadId: runningCaptain.id,
-                      },
-                    })
-                : undefined
-            }
-            onOpenCaptain={() =>
-              openThread(
-                { environmentId: runningCaptain.environmentId, threadId: runningCaptain.id },
-                runningCaptain.title,
-              )
-            }
-          />
-        ) : null}
         {approval ? (
           <PendingApprovalCard
             key={approval.requestId}
@@ -1476,7 +1454,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       canOperate,
       isCaptain,
       openThread,
-      runningCaptain,
       userInput,
       environmentId,
       guestShare,
@@ -1488,6 +1465,33 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       sideChatsShown,
       threadRef,
     ],
+  );
+
+  const captainBar = useMemo(
+    () =>
+      runningCaptain !== null && shell ? (
+        <CaptainWorkerBar
+          captainTitle={runningCaptain.title}
+          onRemove={
+            canOperate && canRemoveFromCaptain(shell.source, runningCaptain.id)
+              ? () =>
+                  void moveThreadToCaptain(threadRef, {
+                    from: {
+                      environmentId: runningCaptain.environmentId,
+                      threadId: runningCaptain.id,
+                    },
+                  })
+              : undefined
+          }
+          onOpenCaptain={() =>
+            openThread(
+              { environmentId: runningCaptain.environmentId, threadId: runningCaptain.id },
+              runningCaptain.title,
+            )
+          }
+        />
+      ) : null,
+    [canOperate, openThread, runningCaptain, shell, threadRef],
   );
 
   return (
@@ -1639,6 +1643,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
             accessory={composerAccessory}
+            captainBar={captainBar}
           />
         )}
       </KeyboardInset>
