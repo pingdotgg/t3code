@@ -329,18 +329,21 @@ describe("JiraIssueTracker", () => {
             {
               transitions: [
                 { id: "31", name: "Finish", to: DONE },
-                { id: "41", name: "Cancel", to: DONE },
+                { id: "41", name: "Review", to: DONE },
+                { id: "51", name: "Start review", to: status("Review", "indeterminate") },
               ],
             },
           ),
         "POST /rest/api/3/issue/ENG-7/transitions": () => undefined,
       });
       const api = yield* tracker;
-      // Two moves reach Done, so the status alone does not say which runs.
+      yield* api.setState({ ...target, key: "ENG-7", state: "Review" });
+      expect(requests.at(-1)?.body).toEqual({ transition: { id: "51" } });
+
       const ambiguous = yield* api
         .setState({ ...target, key: "ENG-7", state: "Done" })
         .pipe(Effect.flip);
-      expect(ambiguous.detail).toContain('"Finish", "Cancel"');
+      expect(ambiguous.detail).toContain('"Finish", "Review". Choose the move in Jira.');
       yield* api.setState({ ...target, key: "ENG-7", state: "Finish" });
       expect(requests.at(-1)?.body).toEqual({ transition: { id: "31" } });
 

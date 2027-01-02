@@ -522,14 +522,15 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         const issue = yield* jira.getIssue(key);
         if (issue.fields.status.name === input.state) return;
         const transitions = issue.transitions ?? [];
-        // A move's own name picks one of several that reach the same status (Resolve, Cancel).
-        const named = transitions.find((transition) => transition.name === input.state);
         const reaching = transitions.filter((transition) => transition.to.name === input.state);
+        // A move can share its name with a status it does not lead to, so destinations win.
+        const candidates = reaching.length > 0 ? reaching : transitions;
+        const named = candidates.find((transition) => transition.name === input.state);
         if (named === undefined && reaching.length > 1) {
           return yield* JiraApi.fail(
             "setState",
             "failed",
-            `Several moves reach "${input.state}": ${reaching.map((transition) => `"${transition.name}"`).join(", ")}. Name the move to make.`,
+            `Several moves reach "${input.state}": ${reaching.map((transition) => `"${transition.name}"`).join(", ")}. Choose the move in Jira.`,
           );
         }
         const wanted = named ?? reaching[0];
