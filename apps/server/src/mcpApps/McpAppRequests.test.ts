@@ -1,5 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
+  EventId,
+  NodeId,
   ProjectId,
   ProviderSessionId,
   ProviderThreadId,
@@ -15,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
@@ -134,7 +137,14 @@ const makeLayer = (options?: { readonly mcpApps?: ProviderAdapter.ProviderAdapte
   const layerRequests = McpAppRequests.layer.pipe(
     Layer.provide(Layer.mergeAll(layerCore, layerThreads, layerModelContext)),
   );
-  return Layer.mergeAll(layerCore, layerProjection, layerThreads, layerModelContext, layerRequests);
+  return Layer.mergeAll(
+    layerDb,
+    layerCore,
+    layerProjection,
+    layerThreads,
+    layerModelContext,
+    layerRequests,
+  );
 };
 
 const seedAppThread = Effect.fn("seedAppThread")(function* (
@@ -185,6 +195,51 @@ const seedAppThread = Effect.fn("seedAppThread")(function* (
       );
     }
   }
+});
+
+/** A finished subagent of `threadId` whose provider thread can't be decoded. */
+const seedUnreadableSubagent = Effect.fn("seedUnreadableSubagent")(function* () {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const childThreadId = ThreadId.make("thread-subagent");
+  const childProviderThreadId = ProviderThreadId.make("provider-thread-subagent");
+  yield* projections.apply(
+    providerThreadUpdatedEvent(
+      "seed:provider-thread:subagent",
+      makeProviderThread(childThreadId, childProviderThreadId, now),
+    ),
+  );
+  yield* projections.apply({
+    id: EventId.make("seed:subagent"),
+    type: "subagent.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: NodeId.make("node:subagent"),
+      threadId,
+      runId: null,
+      parentNodeId: NodeId.make("node:parent"),
+      origin: "provider_native",
+      createdBy: "agent",
+      driver,
+      providerInstanceId: instanceId,
+      providerThreadId: childProviderThreadId,
+      childThreadId,
+      nativeTaskRef: null,
+      prompt: "Child work",
+      title: null,
+      model: null,
+      status: "completed",
+      result: "Done",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    },
+  });
+  yield* sql`UPDATE orchestration_v2_projection_provider_threads
+    SET payload_json = '{"pendingBackgroundTasks":[{}]}' WHERE provider_thread_id = ${childProviderThreadId}`;
+  // The thread does see it: reading all of its provider threads fails.
+  yield* Effect.flip(projections.getThreadRecords(threadId, ["providerThreads"]));
 });
 
 const storedTextFor = (targetThreadId: ThreadId, targetItemId: TurnItemId) =>
@@ -245,6 +300,25 @@ describe("McpAppRequests", () => {
           annotations: { readOnlyHint: true },
         },
       });
+    }).pipe(Effect.provide(makeLayer({ mcpApps })));
+  });
+
+  it.effect("reads only the app's provider thread, not those of the thread's subagents", () => {
+    const { mcpApps } = makeMcpApps();
+    return Effect.gen(function* () {
+      yield* seedAppThread();
+      yield* seedUnreadableSubagent();
+      const requests = yield* McpAppRequests.McpAppRequests;
+      const info = yield* requests.toolInfo({ threadId, itemId, name: "refresh" });
+      assert.isTrue(info.callable);
+      assert.deepEqual(
+        yield* requests.callTool({ threadId, itemId, name: "refresh", arguments: {} }),
+        { content: [{ type: "text", text: "ok" }] },
+      );
+      assert.deepEqual(
+        yield* requests.readResource({ threadId, itemId, uri: "ui://weather/dashboard" }),
+        { contents: [] },
+      );
     }).pipe(Effect.provide(makeLayer({ mcpApps })));
   });
 

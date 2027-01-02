@@ -671,10 +671,12 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       const initial = yield* harness.nextPublish((s) => !!s.usageLimits);
       yield* harness.initialize;
       yield* initial;
+      // Limits can publish before the first read exits. Let it finish so refresh starts a new read.
+      yield* TestClock.adjust(0);
       yield* harness.provider.onSessionStarted(emptyCatalog);
       yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
       yield* TestClock.adjust("30 seconds");
-      yield* Deferred.await(stopping);
+      expect(yield* Deferred.isDone(stopping)).toBe(true);
       yield* harness.provider.onSessionStarted(started, "/workspace");
       yield* Deferred.succeed(release, undefined);
       yield* TestClock.adjust("1 second");

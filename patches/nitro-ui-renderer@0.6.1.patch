@@ -4552,10 +4552,18 @@ index 9c19fa457adbb6ff2e27626e3dcfc452bde84bb6..eb36ea5a4e8f1a9e860a1c57d4c539ee
      pixels = integer.coerceAtLeast(0)
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f5995450e31e 100644
+index dc7cb0589e6839b4f343074cdb282bd672c90cf4..c02f5053425cf02133ca6bac8a02095e61049e13 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-@@ -26,7 +26,7 @@ class ViewState(
+@@ -9,6 +9,7 @@ import android.view.Choreographer
+ import android.view.TextureView
+ import android.view.View
+ import android.view.ViewGroup
++import android.widget.EditText
+ import android.widget.TextView
+ import androidx.annotation.Keep
+ import androidx.core.view.ViewCompat
+@@ -26,7 +27,7 @@ class ViewState(
    internal lateinit var owner: HybridViewSpec
      private set
    var parentReference: HybridViewSpec? = null
@@ -4564,7 +4572,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      private set
    val layoutNode = LayoutNode(density, measure, this)
  
-@@ -35,8 +35,10 @@ class ViewState(
+@@ -35,8 +36,10 @@ class ViewState(
    internal var borderPixels = 0
      private set
    internal val clipsContent: Boolean get() = clipsToBounds
@@ -4576,7 +4584,32 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
    private val textInsets = if (view is TextView) FloatArray(4) else null
    var layoutFrame = Frame(0.0, 0.0, 0.0, 0.0)
  
-@@ -52,7 +54,14 @@ class ViewState(
+@@ -48,11 +51,39 @@ class ViewState(
+   private var hasPostedLayoutPass = false
+   private var gestures: GestureDispatcher? = null
+ 
++  init {
++    if (view is EditText) enableTextMenuOnAttach(view)
++  }
++
++  // `setFrame` can lay a field out before it has a window. TextView then leaves long-press selection and
++  // paste off until it builds another layout, which a short text never causes. Changing the cursor's
++  // visibility makes it check again.
++  private fun enableTextMenuOnAttach(field: EditText) {
++    field.addOnAttachStateChangeListener(
++      object : View.OnAttachStateChangeListener {
++        override fun onViewAttachedToWindow(view: View) {
++          if (!field.isCursorVisible) return
++          field.isCursorVisible = false
++          field.isCursorVisible = true
++        }
++
++        override fun onViewDetachedFromWindow(view: View) {}
++      }
++    )
++  }
++
+   fun bind(owner: HybridViewSpec) {
      AndroidHost.register(this)
      this.owner = owner
      view.tag = this
@@ -4592,7 +4625,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
    }
  
    /**
-@@ -124,11 +133,22 @@ class ViewState(
+@@ -124,11 +155,22 @@ class ViewState(
        val location = IntArray(2)
        view.getLocationInWindow(location)
        val root = view.rootView
@@ -4617,7 +4650,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
        val right = maxOf(0, x + view.width - root.width + insets.right)
        val scale = density.toDouble()
        shownSafeAreaInsets = EdgeInsets(top / scale, right / scale, bottom / scale, left / scale)
-@@ -140,14 +160,22 @@ class ViewState(
+@@ -140,14 +182,22 @@ class ViewState(
      get() = backgroundColorValue
  
    override fun setBackgroundColor(color: Double?) {
@@ -4642,7 +4675,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      }
    }
  
-@@ -171,18 +199,24 @@ class ViewState(
+@@ -171,18 +221,24 @@ class ViewState(
    override var opacity: Double
      get() = view.alpha.toDouble()
      set(value) {
@@ -4671,7 +4704,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
        updateBorder()
      }
  
-@@ -191,6 +225,7 @@ class ViewState(
+@@ -191,6 +247,7 @@ class ViewState(
      get() = borderColorValue
  
    override fun setBorderColor(color: Double?) {
@@ -4679,7 +4712,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      HybridAnimator.record(this)
      if (color != null) colorToArgb(color)
      borderColorValue = color
-@@ -203,41 +238,66 @@ class ViewState(
+@@ -203,41 +260,66 @@ class ViewState(
      applyAnimatedBorder(color, width)
    }
  
@@ -4761,7 +4794,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      view.invalidateOutline()
    }
  
-@@ -390,7 +450,11 @@ class ViewState(
+@@ -390,7 +472,11 @@ class ViewState(
      val state = of(child)
      val previous = state.view.parent as? ViewGroup
      previous?.removeView(state.view)
@@ -4774,7 +4807,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      state.parentReference = owner
    }
  
-@@ -415,15 +479,19 @@ class ViewState(
+@@ -415,15 +501,19 @@ class ViewState(
      state.parentReference = null
    }
  
@@ -4798,7 +4831,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
  
    internal fun updateClipping() {
      val paintsOutside = when (view) {
-@@ -434,17 +502,79 @@ class ViewState(
+@@ -434,17 +524,79 @@ class ViewState(
      val clipToOutline = clipsToBounds && cornerRadius > 0 && !paintsOutside
      if (view.clipToOutline != clipToOutline) view.clipToOutline = clipToOutline
      // Both containers clip at their own edge in dispatchDraw.
@@ -4881,7 +4914,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
    override fun setGestureRecognizers(gestureRecognizers: Array<HybridGestureRecognizerSpec>?) {
      gestures?.detach()
      // A dispatcher consumes every touch, so with no recognizers the touch must reach the parent.
-@@ -465,15 +595,26 @@ class ViewState(
+@@ -465,15 +617,26 @@ class ViewState(
    }
  
    private fun updateSolidColor(color: Int?) {
@@ -4914,7 +4947,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
    }
  
    internal fun applyAnimatedRadius(radius: Double) {
-@@ -482,6 +623,8 @@ class ViewState(
+@@ -482,6 +645,8 @@ class ViewState(
  
    companion object {
      private val squareCorners = FloatArray(8)
@@ -4923,7 +4956,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      // Scratch space for getFrameInWindow. Views are only measured on the main thread, one at a time.
      private val windowMatrix = Matrix()
      private val windowRect = RectF()
-@@ -492,6 +635,31 @@ class ViewState(
+@@ -492,6 +657,31 @@ class ViewState(
          else -> error("View does not expose an Android native view.")
        }
  

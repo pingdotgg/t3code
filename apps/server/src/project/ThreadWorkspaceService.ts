@@ -401,15 +401,27 @@ const make = Effect.gen(function* () {
               ...(recoverToScratch ? { recoverToScratch: true } : {}),
             })
             .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
-          yield* scheduledTasks
-            .moveThreadTasks({ threadIds: [threadId], projectId })
-            .pipe(
-              Effect.mapError(
-                fail(
-                  "The thread moved, but its scheduled tasks could not be updated. Retry the move.",
-                ),
+          // Read after the commit, which a retry no longer repeats for the threads that followed.
+          // A folder change moved the thread alone, and a child can be in another project.
+          const followed =
+            directoryTarget === null
+              ? threads.getThreadIdsMovingWith(threadId).pipe(
+                  Effect.flatMap(Effect.forEach((id) => threads.getThreadShell(id))),
+                  Effect.map((shells) =>
+                    shells.flatMap((shell) => (shell?.projectId === projectId ? [shell.id] : [])),
+                  ),
+                )
+              : Effect.succeed([]);
+          yield* followed.pipe(
+            Effect.flatMap((nested) =>
+              scheduledTasks.moveThreadTasks({ threadIds: [threadId, ...nested], projectId }),
+            ),
+            Effect.mapError(
+              fail(
+                "The thread moved, but its scheduled tasks could not be updated. Retry the move.",
               ),
-            );
+            ),
+          );
         }),
       );
       return { projectId, cwd: worktreePath ?? project.workspaceRoot };
