@@ -2209,6 +2209,89 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         ),
       ),
     );
+
+    it.effect(
+      "disables unlocked storage and worktree cleanup defaults when settings.json is unreadable while keeping locked rules",
+      () =>
+        Effect.gen(function* () {
+          const unlockedPolicy: ManagedPolicyDocument = {
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              worktreeCleanup: {
+                value: {
+                  mode: "custom",
+                  rules: {
+                    worktreeKeepWhen: "tracked-changes",
+                    worktreeAfterDays: 7,
+                    worktreeSettledAfterDays: 1,
+                    worktreeOnMerge: true,
+                    worktreeOnDelete: true,
+                    worktreeUnchanged: true,
+                  },
+                },
+                locked: false,
+              },
+              "storageCleanup.worktreeKeepWhen": { value: "tracked-changes", locked: false },
+              "storageCleanup.worktreeAfterDays": { value: 7, locked: false },
+              "storageCleanup.worktreeSettledAfterDays": { value: 1, locked: false },
+              "storageCleanup.worktreeOnMerge": { value: true, locked: false },
+              "storageCleanup.worktreeOnDelete": { value: true, locked: false },
+              "storageCleanup.worktreeUnchanged": { value: true, locked: false },
+              "storageCleanup.browserArtifactsAfterDays": { value: 7, locked: false },
+              "storageCleanup.logsAfterDays": { value: 7, locked: false },
+            },
+          };
+
+          yield* Effect.gen(function* () {
+            const service = yield* ServerSettingsModule.ServerSettingsService;
+            const config = yield* ServerConfig.ServerConfig;
+            const fs = yield* FileSystem.FileSystem;
+            yield* fs.writeFileString(config.settingsPath, '{"storageCleanup": {');
+
+            const expectedCleanup: ServerSettings["storageCleanup"] = {
+              worktreeKeepWhen: "any-local-files",
+              worktreeAfterDays: null,
+              worktreeSettledAfterDays: null,
+              worktreeOnMerge: false,
+              worktreeOnDelete: false,
+              worktreeUnchanged: false,
+              browserArtifactsAfterDays: null,
+              logsAfterDays: null,
+            };
+
+            const settings = yield* service.getSettings;
+            assert.isNull(settings.worktreeCleanup);
+            assert.deepEqual(settings.storageCleanup, expectedCleanup);
+
+            const fromDisk = yield* ServerSettingsModule.readServerSettingsFromDisk.pipe(
+              Effect.provide(ManagedPolicy.layerTest(unlockedPolicy)),
+            );
+            assert.isNull(fromDisk.worktreeCleanup);
+            assert.deepEqual(fromDisk.storageCleanup, expectedCleanup);
+          }).pipe(Effect.provide(layerServerSettings(unlockedPolicy)));
+
+          const lockedPolicy: ManagedPolicyDocument = {
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              "storageCleanup.logsAfterDays": { value: 30, locked: true },
+              "storageCleanup.browserArtifactsAfterDays": { value: 7, locked: false },
+            },
+          };
+
+          yield* Effect.gen(function* () {
+            const service = yield* ServerSettingsModule.ServerSettingsService;
+            const config = yield* ServerConfig.ServerConfig;
+            const fs = yield* FileSystem.FileSystem;
+            yield* fs.writeFileString(config.settingsPath, '{"storageCleanup": {');
+
+            const settings = yield* service.getSettings;
+            assert.equal(settings.storageCleanup.logsAfterDays, 30);
+            assert.isNull(settings.storageCleanup.browserArtifactsAfterDays);
+          }).pipe(Effect.provide(layerServerSettings(lockedPolicy)));
+        }),
+    );
   },
 );
 
