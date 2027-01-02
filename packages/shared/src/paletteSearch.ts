@@ -358,10 +358,7 @@ function unwrapQuery(query: string, stripSentenceEnd = true): string {
   while (start < end && QUOTE_OR_SPACE.test(query[start]!)) start++;
   // Sentence punctuation dictated after the query, outside any closing quote.
   if (stripSentenceEnd) {
-    while (
-      end > start &&
-      (WHITESPACE.test(query[end - 1]!) || SENTENCE_END.test(query[end - 1]!))
-    )
+    while (end > start && (WHITESPACE.test(query[end - 1]!) || SENTENCE_END.test(query[end - 1]!)))
       end--;
   }
   let strippedDoubleQuote = false;
