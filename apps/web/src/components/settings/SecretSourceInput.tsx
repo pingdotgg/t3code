@@ -71,6 +71,7 @@ export function SecretSourceSelect(props: {
   readonly sources: ReadonlyArray<Pick<SecretSource, "id" | "label">>;
   readonly label: string;
   readonly disabled?: boolean;
+  readonly inline?: boolean;
   readonly onValueChange: (provider: SecretProviderId | null) => void;
 }) {
   const gt = useGT();
@@ -90,7 +91,8 @@ export function SecretSourceSelect(props: {
       <SharedTooltipTrigger
         render={
           <SelectTrigger
-            size="sm"
+            size={props.inline ? "xs" : "sm"}
+            variant={props.inline ? "ghost" : "default"}
             className="w-auto min-w-0 shrink-0"
             aria-label={gt`${{ label: props.label }} source`}
           >
@@ -107,7 +109,7 @@ export function SecretSourceSelect(props: {
             : gt`Read from ${{ source: title }}. Click to change.`
         }
       />
-      <SelectPopup align="start" alignItemWithTrigger={false}>
+      <SelectPopup align={props.inline ? "end" : "start"} alignItemWithTrigger={false}>
         <SelectItem value={STORED_VALUE}>
           <SourceLabel
             icon={TypeIcon}

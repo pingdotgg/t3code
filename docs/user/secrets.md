@@ -21,7 +21,7 @@ op read "op://Automation/provider-token/credential" >/dev/null && echo "Secret r
 
 ## When an agent asks for a secret
 
-Use the private request card and choose **Save securely** or **Decline**. T3 tools can use a value directly. For shell commands the agent can read the temporary file for about 24 hours.
+Use the private request card and choose **Save securely** or **Decline**. With 1Password connected, pick it on the card and enter `op://vault/item/field` instead of each secret. T3 tools can use a value directly. For shell commands the agent can read the temporary file for about 24 hours.
 
 ## Pasting API keys
 

@@ -14,6 +14,9 @@ import {
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
+  secretRequestInputs,
+  secretRequestInvalidReference,
+  secretRequestProblem,
   secretRequestLink,
   secretRequestPrivacyNote,
   secretRequestReasonLinks,
@@ -225,27 +228,56 @@ describe("configuredSecretSources", () => {
       threadId: ThreadId.make("thread-1"),
       label: "Deploy token",
     };
+    const draft = (
+      references: Record<string, string>,
+      values: Record<string, string> = {},
+      picked = Object.keys(references),
+    ) =>
+      ({
+        type: "save",
+        values,
+        references,
+        sources: Object.fromEntries(picked.map((key) => [key, source])),
+      }) as const;
     expect(
-      secretRequestAnswerInput(item, {
-        type: "reference",
-        source,
-        reference: ' "op://vault/item/field" ',
-      })?.answer,
+      secretRequestAnswerInput(item, draft({ "": ' "op://vault/item/field" ' }))?.answer,
     ).toEqual({
       type: "reference",
       reference: { provider: onePassword, reference: "op://vault/item/field" },
     });
+    expect(secretRequestAnswerInput(item, draft({ "": "vault/item" }))).toBeNull();
+
+    // With fields, each secret has its own source. One typed before its source was picked is never
+    // sent in the reference's place.
+    const login = {
+      ...item,
+      fields: [
+        { name: "email", label: "Email", secret: false },
+        { name: "password", label: "Password" },
+        { name: "otp", label: "Code", optional: true },
+      ],
+    };
+    const typed = { email: "a@example.com", password: "typed", otp: "123" };
     expect(
-      secretRequestAnswerInput(item, { type: "reference", source, reference: "vault/item" }),
-    ).toBeNull();
-    // A reference answers one value, never a card with fields.
-    const fields = [{ name: "password", label: "Password" }];
-    expect(
-      secretRequestAnswerInput(
-        { ...item, fields },
-        { type: "reference", source, reference: "op://vault/item/field" },
-      ),
-    ).toBeNull();
+      secretRequestAnswerInput(login, draft({ password: "op://vault/item/password" }, typed))
+        ?.answer,
+    ).toEqual({
+      type: "reference",
+      references: { password: { provider: onePassword, reference: "op://vault/item/password" } },
+      values: { email: "a@example.com", otp: "123" },
+    });
+    expect(secretRequestAnswerInput(login, draft({}, typed, ["password"]))).toBeNull();
+
+    // The message lands on the field at fault.
+    const wrong = draft({ password: "op://vault/item/password", otp: "nope" }, typed);
+    expect(secretRequestAnswerInput(login, wrong)).toBeNull();
+    expect(secretRequestInvalidReference(wrong, secretRequestInputs(login))?.key).toBe("otp");
+    const unreadable = new SecretRequestError({
+      reason: "reference_unreadable",
+      provider: "1Password",
+      field: "Password",
+    });
+    expect(secretRequestProblem(unreadable, secretRequestInputs(login)).key).toBe("password");
   });
 });
 

@@ -317,6 +317,23 @@ export const supportsSecretReferences = (
   config: Pick<ServerConfig, "featureFlags" | "secretReferences"> | null | undefined,
 ): boolean => config?.featureFlags?.secretProviders === true && config.secretReferences === true;
 
+/** Whether this request's card can be answered from a secret provider on this environment. */
+export const supportsSecretRequestReferences = (
+  config:
+    | Pick<
+        ServerConfig,
+        "featureFlags" | "secretRequestReferences" | "secretRequestFieldReferences"
+      >
+    | null
+    | undefined,
+  item: Pick<SecretRequestItem, "fields">,
+): boolean =>
+  config?.featureFlags?.secretProviders === true &&
+  (item.fields === undefined
+    ? config.secretRequestReferences === true
+    : config.secretRequestFieldReferences === true &&
+      item.fields.some((field) => field.secret !== false));
+
 /** Sources a secret setting can pick; a saved reference whose provider is gone keeps its own entry. */
 export function settingSecretSources(
   config: Pick<ServerConfig, "featureFlags" | "secretReferences" | "settings"> | null | undefined,
@@ -427,39 +444,114 @@ export const secretForUrlOrSaved = (
 export const secretRequestValue = (values: Readonly<Record<string, string>>, key: string) =>
   Object.hasOwn(values, key) ? (values[key] ?? "") : "";
 
+/** What a card holds, by `SecretRequestInput.key`. */
+export interface SecretRequestDraft {
+  readonly values: Readonly<Record<string, string>>;
+  /** Secret inputs read from a provider; every other input is typed. */
+  readonly sources?: Readonly<Record<string, SecretRequestSource>>;
+  /** Kept apart from `values`, so a typed secret never shows in a reference's place. */
+  readonly references?: Readonly<Record<string, string>>;
+}
+
+/** The sources picked on a card, without those whose provider is gone. */
+export const pickedSecretSources = (
+  picked: Readonly<Record<string, SecretProviderId | null>>,
+  sources: ReadonlyArray<SecretRequestSource>,
+): Readonly<Record<string, SecretRequestSource>> =>
+  Object.fromEntries(
+    Object.entries(picked).flatMap(([key, id]) => {
+      const source = sources.find((candidate) => candidate.id === id);
+      return source === undefined ? [] : [[key, source] as const];
+    }),
+  );
+
+/** Where an input's text is read from, or null when it is typed. */
+export const secretRequestSource = (
+  draft: SecretRequestDraft,
+  input: Pick<SecretRequestInput, "key" | "secret">,
+): SecretRequestSource | null =>
+  input.secret && draft.sources !== undefined && Object.hasOwn(draft.sources, input.key)
+    ? (draft.sources[input.key] ?? null)
+    : null;
+
 export type SecretRequestReply =
-  /** Keyed by `SecretRequestInput.key`. */
-  | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
-  /** Single-value cards only: the server reads it through `source`. */
-  | { readonly type: "reference"; readonly source: SecretRequestSource; readonly reference: string }
+  | ({ readonly type: "save" } & SecretRequestDraft)
   | { readonly type: "decline" };
 
-/** Null until every required input (and at least one) has a value, or while a reference is not `source`'s syntax. */
+/** The text an input shows and sends. */
+export const secretRequestText = (
+  draft: SecretRequestDraft,
+  input: Pick<SecretRequestInput, "key" | "secret">,
+) =>
+  secretRequestValue(
+    secretRequestSource(draft, input) === null ? draft.values : (draft.references ?? {}),
+    input.key,
+  );
+
+/** Whether every required input (and at least one) has text; a reference's syntax is not checked. */
+export function isSecretRequestFilled(
+  draft: SecretRequestDraft,
+  inputs: ReadonlyArray<SecretRequestInput>,
+): boolean {
+  const filled = (input: SecretRequestInput) => secretRequestText(draft, input).trim() !== "";
+  return inputs.some(filled) && inputs.every((input) => input.optional || filled(input));
+}
+
+/** Why a card was not saved, and the input at fault when there is one. */
+export interface SecretRequestProblem {
+  readonly message: string;
+  readonly key?: string;
+}
+
+/** The first reference that is not its source's syntax. */
+export function secretRequestInvalidReference(
+  draft: SecretRequestDraft,
+  inputs: ReadonlyArray<SecretRequestInput>,
+): SecretRequestProblem | null {
+  for (const input of inputs) {
+    const source = secretRequestSource(draft, input);
+    const text = secretRequestText(draft, input);
+    if (source && text.trim() !== "" && secretRequestReference(source, text) === undefined) {
+      return { message: source.invalidReferenceMessage, key: input.key };
+    }
+  }
+  return null;
+}
+
+/** Null until the card is filled, or while a reference is not its source's syntax. */
 export function secretRequestAnswerInput(
   item: Pick<SecretRequestItem, "id" | "threadId" | "label" | "placeholder" | "fields">,
   answer: SecretRequestReply,
 ): SecretRequestAnswerInput | null {
   const base = { threadId: item.threadId, turnItemId: item.id };
   if (answer.type === "decline") return { ...base, answer: { type: "decline" } };
-  if (answer.type === "reference") {
-    const reference =
-      item.fields === undefined
-        ? secretRequestReference(answer.source, answer.reference)
-        : undefined;
-    return reference === undefined ? null : { ...base, answer: { type: "reference", reference } };
+  const inputs = secretRequestInputs(item);
+  if (!isSecretRequestFilled(answer, inputs)) return null;
+  const typed: Array<readonly [string, string]> = [];
+  const named: Array<readonly [string, SecretReference]> = [];
+  for (const input of inputs) {
+    const text = secretRequestText(answer, input).trim();
+    if (text === "") continue;
+    const source = secretRequestSource(answer, input);
+    if (source === null) {
+      typed.push([input.key, text]);
+      continue;
+    }
+    const reference = secretRequestReference(source, text);
+    if (reference === undefined) return null;
+    named.push([input.key, reference]);
   }
-  const entries: Array<readonly [string, string]> = [];
-  for (const input of secretRequestInputs(item)) {
-    const value = secretRequestValue(answer.values, input.key).trim();
-    if (value.length > 0) entries.push([input.key, value]);
-    else if (!input.optional) return null;
-  }
-  if (entries.length === 0) return null;
+  const reference = named[0]?.[1];
   if (item.fields === undefined) {
-    return { ...base, answer: { type: "save", secret: entries[0]?.[1] ?? "" } };
+    return reference === undefined
+      ? { ...base, answer: { type: "save", secret: typed[0]?.[1] ?? "" } }
+      : { ...base, answer: { type: "reference", reference } };
   }
-
-  return { ...base, answer: { type: "save", values: Object.fromEntries(entries) } };
+  const values = Object.fromEntries(typed);
+  // Optional secrets can all be left empty, and then there is nothing to read.
+  return reference === undefined
+    ? { ...base, answer: { type: "save", values } }
+    : { ...base, answer: { type: "reference", references: Object.fromEntries(named), values } };
 }
 
 const USER_FACING_FAILURE_TAGS = new Set(["SecretRequestError", "EnvironmentAuthorizationError"]);
@@ -482,6 +574,21 @@ export function secretRequestFailureMessage(failure: unknown, resolve: M = mSour
     return errorDisplayMessage(failure, resolve) ?? failure.message;
   }
   return resolve(msg("Could not answer the request. Try again."));
+}
+
+/** `secretRequestFailureMessage` with the input whose reference could not be read. */
+export function secretRequestProblem(
+  failure: unknown,
+  inputs: ReadonlyArray<SecretRequestInput>,
+  resolve: M = mSource,
+): SecretRequestProblem {
+  const message = secretRequestFailureMessage(failure, resolve);
+  const label =
+    typeof failure === "object" && failure !== null && "field" in failure
+      ? failure.field
+      : undefined;
+  const input = inputs.find((candidate) => candidate.secret && candidate.label === label);
+  return input === undefined ? { message } : { message, key: input.key };
 }
 
 interface PastedKeyShape {

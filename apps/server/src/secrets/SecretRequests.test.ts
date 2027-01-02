@@ -75,7 +75,12 @@ const FAKE_KIND = SecretProviderKind.make("fake");
 const vault = SecretProviderId.make("vault");
 /** Reads `fake://` references from `values` while unlocked, as a password manager would. */
 const fakeVault = () => {
-  const state = { unlocked: true, values: new Map([["fake://github/token", "ghp_from_vault"]]) };
+  const state = {
+    unlocked: true,
+    values: new Map([["fake://github/token", "ghp_from_vault"]]),
+    /** The references of each read: one read is one unlock. */
+    reads: [] as Array<ReadonlyArray<string>>,
+  };
   const secretDriver = defineSecretProviderDriver({
     kind: FAKE_KIND,
     definition: defineSecretProvider({
@@ -87,9 +92,12 @@ const fakeVault = () => {
       invalidReferenceMessage: "Use fake://item.",
     }),
     read: (_config, references) =>
-      Effect.sync(() =>
-        references.map((reference) => (state.unlocked ? state.values.get(reference) : undefined)),
-      ),
+      Effect.sync(() => {
+        state.reads.push(references);
+        return references.map((reference) =>
+          state.unlocked ? state.values.get(reference) : undefined,
+        );
+      }),
   });
   return {
     state,
@@ -492,6 +500,63 @@ it.effect(
       { resolver: layer },
     );
   },
+);
+
+it.effect("a card with fields reads every reference with one unlock, beside typed values", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
+    const { state, layer } = fakeVault();
+    yield* withService(
+      ({ service, storedValues, dispatched }) =>
+        Effect.gen(function* () {
+          const reference = (path: string) => ({ provider: vault, reference: `fake://${path}` });
+          const references = { first: reference("one"), second: reference("two") };
+          const answer = (values: Record<string, string>) =>
+            service.answer({
+              threadId,
+              turnItemId,
+              answer: { type: "reference", references, values },
+            });
+
+          // An answer that can't be saved never asks for an unlock.
+          const refused = yield* answer({}).pipe(Effect.flip);
+          assert.equal(refused.reason, "fields_mismatch");
+          assert.deepEqual(state.reads, []);
+
+          // One unreadable field saves nothing, and the card stays open and names it.
+          state.values.set("fake://one", "key-one");
+          const unreadable = yield* answer({ email: "qa@example.com" }).pipe(Effect.flip);
+          assert.equal(unreadable.reason, "reference_unreadable");
+          assert.include(unreadable.message, '"Second key"');
+          assert.deepEqual(yield* storedValues, []);
+          assert.deepEqual(dispatched, []);
+
+          state.values.set("fake://two", "key-two");
+          yield* answer({ email: "qa@example.com" });
+          assert.deepEqual(state.reads, [
+            ["fake://one", "fake://two"],
+            ["fake://one", "fake://two"],
+          ]);
+          assert.notInclude(JSON.stringify(dispatched), "fake://");
+          const saved = yield* service.saveToFile({ threadId, turnItemId });
+          const files = "files" in saved ? saved.files : {};
+          assert.equal(yield* fs.readFileString(files.email ?? ""), "qa@example.com");
+          assert.equal(yield* fs.readFileString(files.first ?? ""), "key-one");
+          assert.equal(yield* fs.readFileString(files.second ?? ""), "key-two");
+        }),
+      {
+        delivery: "file",
+        directory,
+        resolver: layer,
+        fields: [
+          { name: "email", label: "Email" },
+          { name: "first", label: "First key" },
+          { name: "second", label: "Second key" },
+        ],
+      },
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect(

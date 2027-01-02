@@ -28,6 +28,13 @@ export const SecretRequestAnswerInput = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("decline") }),
     /** Read once through a configured secret provider; only servers advertising `secretRequestReferences` accept it. */
     Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
+    /** For a request with `fields`, by field name; only servers advertising `secretRequestFieldReferences` accept it. */
+    Schema.Struct({
+      type: Schema.Literal("reference"),
+      references: Schema.Record(Schema.String, SecretReference),
+      /** Fields typed in beside the references, such as an email. */
+      values: Schema.Record(Schema.String, TrimmedNonEmptyString),
+    }),
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
@@ -95,12 +102,15 @@ export class SecretRequestError extends Schema.TaggedError<SecretRequestError>()
     reason: SecretRequestFailureReason,
     /** The secret provider a `reference_unreadable` answer named. */
     provider: Schema.optionalKey(Schema.String),
+    /** The label of the field it was for, on a request with `fields`. */
+    field: Schema.optionalKey(Schema.String),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {
   override get message(): string {
     if (this.reason === "reference_unreadable" && this.provider !== undefined) {
-      return `Could not read the secret from the secret provider "${this.provider}". Unlock it and try again, or enter the value.`;
+      const secret = this.field === undefined ? "the secret" : `"${this.field}"`;
+      return `Could not read ${secret} from the secret provider "${this.provider}". Unlock it and try again, or enter the value.`;
     }
     return SECRET_REQUEST_FAILURE_MESSAGES[this.reason];
   }
