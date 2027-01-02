@@ -149,4 +149,55 @@ it.layer(NodeServices.layer)("service selection lock", (it) => {
       releaseFirst();
     }),
   );
+
+  it.effect("reports the first refusal when Windows never lets a dead owner's file go", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-selection-lock-" });
+      const selectionPath = path.join(root, "service-state.json");
+      const lock = `${selectionPath}.selection-lock`;
+      // An owner from an earlier boot is dead whatever its PID says now.
+      const deadOwner = `${process.pid}.1.dead`;
+      yield* fs.makeDirectory(lock);
+      yield* fs.writeFileString(path.join(lock, deadOwner), "");
+
+      yield* refuseLockReads(0);
+      let now = 1_700_000_000_000;
+      const start = now;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const nodeFs = process.getBuiltinModule("node:fs");
+          const unlinkSync = nodeFs.unlinkSync;
+          let count = 0;
+          const unlinks = vi.spyOn(nodeFs, "unlinkSync").mockImplementation((file) => {
+            if (!String(file).endsWith(deadOwner)) return unlinkSync(file);
+            count += 1;
+            const code = count === 1 ? "EBUSY" : "EACCES";
+            throw Object.assign(new Error(`${code}: unlink ${count} refused`), { code });
+          });
+          const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+          NodeModule.syncBuiltinESMExports();
+          return () => {
+            clock.mockRestore();
+            unlinks.mockRestore();
+            NodeModule.syncBuiltinESMExports();
+          };
+        }),
+        (restore) => Effect.sync(restore),
+      );
+      const failure = yield* Effect.promise(() =>
+        acquireServiceSelectionLock(selectionPath, {
+          waitForRetry: async () => {
+            now += 10_000;
+          },
+        }).then(
+          () => null,
+          (error: Error) => error,
+        ),
+      );
+      assert.equal(now - start, 30_000);
+      assert.equal(failure?.message, "EBUSY: unlink 1 refused");
+    }),
+  );
 });

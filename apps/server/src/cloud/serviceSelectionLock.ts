@@ -39,8 +39,9 @@ export async function acquireServiceSelectionLock(
   // Windows refuses access to a folder or file that another process is deleting.
   const deletePending = (error: unknown) =>
     windows && ["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "");
-  // The first refusal since the lock was last readable, reported if it never clears.
-  let refused: { readonly error: unknown } | null = null;
+  // The first refusal of an unbroken run, reported if Windows is still refusing at the deadline.
+  type Refusal = { readonly error: unknown } | null;
+  let refused: Refusal = null;
   NodeFS.mkdirSync(candidate, { mode: 0o700 });
   try {
     NodeFS.writeFileSync(NodePath.join(candidate, owner), "", { mode: 0o600 });
@@ -61,13 +62,13 @@ export async function acquireServiceSelectionLock(
           (windows && (code === "EPERM" || code === "EACCES"));
         if (!contended) throw error;
       }
+      let refusal: Refusal = null;
       let owners: string[] = [];
       try {
         owners = NodeFS.readdirSync(lock);
-        refused = null;
       } catch (error) {
         // A Windows rename can fail with EPERM while no lock exists; keep the deadline and delay.
-        if (deletePending(error)) refused ??= { error };
+        if (deletePending(error)) refusal = { error };
         else if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
       if (owners.length === 1) {
@@ -94,11 +95,12 @@ export async function acquireServiceSelectionLock(
           try {
             NodeFS.unlinkSync(NodePath.join(lock, previous));
           } catch (error) {
-            if (deletePending(error)) refused ??= { error };
+            if (deletePending(error)) refusal = { error };
             else if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
           }
         }
       }
+      refused = refusal && (refused ?? refusal);
       removeEmptyLock();
       if (Date.now() >= deadline) {
         if (refused !== null) throw refused.error;
