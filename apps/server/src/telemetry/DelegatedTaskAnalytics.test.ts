@@ -8,19 +8,18 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
-import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
-import { layer } from "./DelegatedTaskAnalytics.ts";
+import * as DelegatedTaskAnalytics from "./DelegatedTaskAnalytics.ts";
 
 const startedAt = DateTime.makeUnsafe(1_700_000_000_000);
 const threadId = ThreadId.make("thread-1");
-const SENTINEL = 1_000_000;
 
-// The task's index travels as its duration, the one property that names it in the record.
-const finished = (index: number, emission: number): OrchestrationV2DomainEvent => ({
-  id: EventId.make(`event-${index}-${emission}`),
+// The duration is the only recorded property that can identify the task, so it carries the index.
+const finished = (index: number): OrchestrationV2DomainEvent => ({
+  id: EventId.make(`event-${index}`),
   type: "subagent.updated",
   threadId,
   occurredAt: startedAt,
@@ -47,114 +46,67 @@ const finished = (index: number, emission: number): OrchestrationV2DomainEvent =
   },
 });
 
-describe("delegated task reporting", () => {
-  it.effect("reports a refused task on its next final update and forgets the oldest tasks", () =>
-    Effect.gen(function* () {
-      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-      const recorded = yield* Queue.unbounded<number>();
-      // The first record of task 0 is refused, as when the tier drops mid-record.
-      let refuse = true;
-      const analytics = makeTestAnalytics((_event, properties) =>
-        Effect.gen(function* () {
-          const index = Number(properties?.durationSeconds);
-          yield* Queue.offer(recorded, index);
-          if (index === 0 && refuse) {
-            refuse = false;
-            return false;
-          }
-          return true;
-        }),
-      );
-      const orchestrator = {
-        getThreadShell: () => Effect.succeed(null),
-        streamReactorEvents: () => Stream.fromQueue(events),
-      } as unknown as Orchestrator.OrchestratorV2["Service"];
-      yield* Layer.build(
-        layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(AnalyticsService.AnalyticsService, analytics),
-              Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
-              ProviderRegistry.layerEmpty,
-            ),
-          ),
+const setup = Effect.gen(function* () {
+  const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+  const attempts = yield* Queue.unbounded<number>();
+  const telemetry = { tier: "minimal" as "minimal" | "off", accepts: true };
+  const analytics = AnalyticsService.AnalyticsService.of({
+    ...makeTestAnalytics((_event, properties) =>
+      Queue.offer(attempts, Number(properties?.durationSeconds)).pipe(
+        Effect.as(telemetry.tier !== "off" && telemetry.accepts),
+      ),
+    ),
+    status: Effect.sync(() => ({
+      effectiveTier: telemetry.tier,
+      configuredTier: telemetry.tier,
+    })),
+  });
+  const orchestrator = {
+    getThreadShell: () => Effect.succeed(null),
+    streamReactorEvents: () => Stream.fromQueue(events),
+  } as unknown as Orchestrator.OrchestratorV2["Service"];
+  yield* Layer.build(
+    DelegatedTaskAnalytics.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(AnalyticsService.AnalyticsService, analytics),
+          Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
+          ProviderRegistry.layerEmpty,
         ),
-      );
-      const drain = Effect.gen(function* () {
-        const seen: Array<number> = [];
-        while (true) {
-          const index = yield* Queue.take(recorded);
-          if (index === SENTINEL) return seen;
-          seen.push(index);
-        }
-      });
+      ),
+    ),
+  );
+  /** Finish the tasks in order; the last must be new, so its attempt marks the end. */
+  const attemptsFor = Effect.fnUntraced(function* (indexes: ReadonlyArray<number>) {
+    yield* Queue.offerAll(events, indexes.map(finished));
+    const seen: Array<number> = [];
+    while (seen.at(-1) !== indexes.at(-1)) seen.push(yield* Queue.take(attempts));
+    return seen;
+  });
+  return { telemetry, attemptsFor };
+});
 
-      // Refused once, so the same final status is reported again; a kept report counts once.
-      yield* Queue.offerAll(events, [finished(0, 1), finished(0, 2), finished(0, 3)]);
-      yield* Queue.offer(events, finished(SENTINEL, 1));
-      expect(yield* drain).toEqual([0, 0]);
-
-      // 2,048 more tasks push task 0 out of memory, so its next final update reports again,
-      // while the newest task is still remembered.
-      yield* Queue.offerAll(
-        events,
-        Array.from({ length: 2048 }, (_, offset) => finished(offset + 1, 1)),
-      );
-      yield* Queue.offerAll(events, [finished(2048, 2), finished(0, 4), finished(SENTINEL, 2)]);
-      const later = yield* drain;
-      expect(later).toHaveLength(2049);
-      expect(later.at(-1)).toBe(0);
+describe("DelegatedTaskAnalytics", () => {
+  it.effect("retries a refused report on the next final update and counts a queued one once", () =>
+    Effect.gen(function* () {
+      const { telemetry, attemptsFor } = yield* setup;
+      telemetry.accepts = false;
+      expect(yield* attemptsFor([1])).toEqual([1]);
+      telemetry.accepts = true;
+      expect(yield* attemptsFor([1, 1, 2])).toEqual([1, 2]);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("does not report a task refused while telemetry was Off once it is turned on", () =>
+  it.effect("never backfills a task that finished while telemetry was Off", () =>
     Effect.gen(function* () {
-      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-      const recorded = yield* Queue.unbounded<number>();
-      let off = true;
-      const analytics = {
-        ...makeTestAnalytics((_event, properties) =>
-          Effect.gen(function* () {
-            yield* Queue.offer(recorded, Number(properties?.durationSeconds));
-            return !off;
-          }),
-        ),
-        status: Effect.sync(() => ({
-          effectiveTier: off ? ("off" as const) : ("minimal" as const),
-          configuredTier: off ? ("off" as const) : ("minimal" as const),
-        })),
-      };
-      const orchestrator = {
-        getThreadShell: () => Effect.succeed(null),
-        streamReactorEvents: () => Stream.fromQueue(events),
-      } as unknown as Orchestrator.OrchestratorV2["Service"];
-      yield* Layer.build(
-        layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(AnalyticsService.AnalyticsService, analytics),
-              Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
-              ProviderRegistry.layerEmpty,
-            ),
-          ),
-        ),
-      );
-      // Each drain needs its own sentinel: one refused while Off is remembered like any task.
-      const drain = (sentinel: number) =>
-        Effect.gen(function* () {
-          const seen: Array<number> = [];
-          while (true) {
-            const index = yield* Queue.take(recorded);
-            if (index === sentinel) return seen;
-            seen.push(index);
-          }
-        });
-
-      yield* Queue.offerAll(events, [finished(7, 1), finished(SENTINEL, 1)]);
-      expect(yield* drain(SENTINEL)).toEqual([7]);
-      off = false;
-      yield* Queue.offerAll(events, [finished(7, 2), finished(SENTINEL + 1, 1)]);
-      expect(yield* drain(SENTINEL + 1)).toEqual([]);
+      const { telemetry, attemptsFor } = yield* setup;
+      telemetry.tier = "off";
+      yield* attemptsFor([1, 2]);
+      telemetry.tier = "minimal";
+      expect(yield* attemptsFor([1, 3])).toEqual([3]);
+      // Enough newer tasks to evict task 1 from the bounded memory.
+      yield* attemptsFor(Array.from({ length: 2048 }, (_, offset) => offset + 4));
+      expect(yield* attemptsFor([1, 3000])).toEqual([3000]);
     }).pipe(Effect.scoped),
   );
 });

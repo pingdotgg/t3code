@@ -25,7 +25,6 @@ const FINAL_STATUSES: ReadonlySet<string> = new Set([
   "cancelled",
   "interrupted",
 ]);
-// A long-lived server finishes many tasks; forget the oldest like the other telemetry caches.
 const MAX_REPORTED_TASKS = 2048;
 
 const make = Effect.gen(function* () {
@@ -33,14 +32,18 @@ const make = Effect.gen(function* () {
   const analytics = yield* AnalyticsService.AnalyticsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   // A task can be re-reported with the same final status; count it once per process.
-  const reported = new Set<string>();
+  // Maps task ID to completion time, oldest report first.
+  const reported = new Map<string, number>();
+  // Repeats keep their completion time, so this still recognizes tasks evicted from `reported`.
+  let evictedThrough = -Infinity;
 
   // Runs for every subagent update; most return early, so avoid a span per event.
   const onSubagent = Effect.fnUntraced(
     function* (event: SubagentEvent) {
       const task = event.payload;
       if (task.origin !== "app_owned" || !FINAL_STATUSES.has(task.status)) return;
-      if (reported.has(task.id)) return;
+      const completedAt = DateTime.toEpochMillis(task.completedAt ?? task.updatedAt);
+      if (reported.has(task.id) || completedAt <= evictedThrough) return;
       const parent = yield* orchestrator.getThreadShell(task.threadId);
       const providers = yield* registry.getProviders;
       const parentDimensions =
@@ -76,11 +79,15 @@ const make = Effect.gen(function* () {
         ...(task.completionWake === undefined ? {} : { completionWake: task.completionWake }),
         ...(durationSeconds === undefined ? {} : { durationSeconds }),
       });
-      // A report refused while sending (the tier dropped mid-record, a full buffer) is retried on
-      // the next final update. One refused while telemetry is Off is not: raising never backfills.
+      // A refused report is retried on the next final update, except while telemetry is Off:
+      // raising the tier never backfills.
       if (!queued && sendingTelemetryTier(yield* analytics.status) !== "off") return;
-      reported.add(task.id);
-      if (reported.size > MAX_REPORTED_TASKS) reported.delete(reported.values().next().value!);
+      reported.set(task.id, completedAt);
+      if (reported.size > MAX_REPORTED_TASKS) {
+        const [oldestId, oldestCompletedAt] = reported.entries().next().value!;
+        reported.delete(oldestId);
+        evictedThrough = Math.max(evictedThrough, oldestCompletedAt);
+      }
     },
     (effect) => effect.pipe(Effect.ignoreCause),
   );
