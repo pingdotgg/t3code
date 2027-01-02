@@ -318,11 +318,11 @@ export function readLaunchThreadRowSync(
   }
 }
 
-/** At launch every environment reads these at the same time. */
 // Pruning reads every cached pull request row, so a run of small saves shares one prune, as on web.
 const PULL_REQUEST_PRUNE_BATCH_ROWS = 32;
 const PULL_REQUEST_PRUNE_BATCH_BYTES = 1024 * 1024;
 
+/** At launch every environment reads these at the same time. */
 const GROUPED_KINDS: ReadonlySet<ClientCacheKind> = new Set(["shell", "server-config"]);
 
 interface GroupedRead {
