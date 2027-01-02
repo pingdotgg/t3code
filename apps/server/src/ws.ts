@@ -1585,7 +1585,6 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       readonly acceptCompactTurnItems?: boolean;
       readonly acceptDedupedBodies?: boolean;
       readonly acceptCompactIds?: boolean;
-      readonly acceptIdSuffixes?: boolean;
       readonly acceptTextDeltas?: boolean;
       readonly acceptCompactItemBodies?: boolean;
       readonly acceptPrunedOffWindowMessages?: boolean;
@@ -1708,10 +1707,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             ...snapshot,
             compactTurnItems: input.acceptCompactTurnItems === true,
             dedupeBodies,
-            compactIds:
-              input.acceptIdSuffixes === true
-                ? "nativeIdSuffixes"
-                : input.acceptCompactIds === true,
+            compactIds: input.acceptCompactIds === true,
             compactItemBodies,
             pruneOffWindowMessages,
           })

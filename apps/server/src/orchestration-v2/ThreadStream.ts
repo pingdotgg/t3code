@@ -62,13 +62,11 @@ type ThreadSnapshotStreamItem = Extract<
   { readonly kind: "snapshot" }
 >;
 
-type CompactIds = false | NonNullable<ThreadSnapshotStreamItem["idTable"]>;
-
 export function boundedSnapshotResponseFields(input: {
   readonly bounded: BoundedProjectionResult;
   readonly compactTurnItems: boolean;
   readonly dedupeBodies: boolean;
-  readonly compactIds: CompactIds;
+  readonly compactIds: boolean;
   readonly compactItemBodies?: boolean;
 }) {
   const { bounded } = input;
@@ -87,7 +85,7 @@ export function boundedSnapshotResponseFields(input: {
       ? {}
       : { historyGapCursor: bounded.historyGapCursor }),
     ...(compactProjection === null ? {} : { turnItemsOmitLocalVisible: true as const }),
-    ...(input.compactIds ? { idTable: input.compactIds } : {}),
+    ...(input.compactIds ? { idTable: true as const } : {}),
   };
 }
 
@@ -96,7 +94,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly compactTurnItems?: boolean;
   readonly dedupeBodies?: boolean;
-  readonly compactIds?: CompactIds;
+  readonly compactIds?: boolean;
   readonly compactItemBodies?: boolean;
   readonly pruneOffWindowMessages?: boolean;
   readonly detachedPrompt?: DetachedPrompt | undefined;
@@ -114,7 +112,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
       bounded,
       compactTurnItems: input.compactTurnItems === true,
       dedupeBodies: input.dedupeBodies === true,
-      compactIds: input.compactIds ?? false,
+      compactIds: input.compactIds === true,
       compactItemBodies: input.compactItemBodies === true,
     }),
   };

@@ -146,7 +146,6 @@ const CLIENT_BOUNDED_OPT_INS = {
   compactItemBodies: "1",
   dedupeBodies: "1",
   compactIds: "1",
-  idSuffixes: "1",
   deferWork: "1",
   deferTurns: "1",
   pruneOffWindowMessages: "1",
@@ -155,7 +154,6 @@ const CLIENT_BOUNDED_OPT_INS = {
 const CLIENT_HISTORY_OPT_INS = {
   dedupeBodies: "1",
   compactIds: "1",
-  idSuffixes: "1",
   compactItemBodies: "1",
   deferWork: "1",
   deferTurns: "1",
@@ -181,7 +179,6 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptCompactTurnItems: true,
   acceptCompactItemBodies: true,
   acceptCompactIds: true,
-  acceptIdSuffixes: true,
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
   acceptPrunedOffWindowMessages: true,
@@ -1555,7 +1552,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         return yield* Effect.die("Expected folded thread to expose a deferred work anchor");
       }
       const workPageHttp = yield* httpGet(
-        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&idSuffixes=1&compactItemBodies=1`,
+        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&compactItemBodies=1`,
       );
       assert.equal(workPageHttp.status, 200);
       const decodedWorkPage = yield* decodeHistoryPage(

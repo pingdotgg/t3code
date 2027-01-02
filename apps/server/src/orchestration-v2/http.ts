@@ -58,10 +58,6 @@ const encodeBoundedThreadSnapshotJson = Schema.encodeEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
 );
 
-function threadIdTable(query: { readonly compactIds?: string; readonly idSuffixes?: string }) {
-  return query.idSuffixes === "1" ? ("nativeIdSuffixes" as const) : query.compactIds === "1";
-}
-
 function isThreadNotFound(error: unknown): boolean {
   return (
     Predicate.hasProperty(error, "cause") &&
@@ -302,6 +298,7 @@ export const layer = HttpApiBuilder.group(
           const deferWork = args.query.deferWork === "1";
           const compactTurnItems = args.query.compactTurnItems === "1";
           const dedupeBodies = args.query.dedupeBodies === "1";
+          const compactIds = args.query.compactIds === "1";
           const compactItemBodies = args.query.compactItemBodies === "1";
           const pruneOffWindowMessages = args.query.pruneOffWindowMessages === "1";
           const snapshot = yield* loadThreadSnapshotWindow(
@@ -324,7 +321,7 @@ export const layer = HttpApiBuilder.group(
               bounded,
               compactTurnItems,
               dedupeBodies,
-              compactIds: threadIdTable(args.query),
+              compactIds,
               compactItemBodies,
             }),
           };
@@ -396,8 +393,9 @@ export const layer = HttpApiBuilder.group(
                   args.query.compactItemBodies === "1" ? compactHistoryPageForWire(page) : page;
                 const deduped =
                   args.query.dedupeBodies === "1" ? dedupeHistoryPageBodies(compacted) : compacted;
-                const idTable = threadIdTable(args.query);
-                return idTable ? ({ ...deduped, idTable } as const) : deduped;
+                return args.query.compactIds === "1"
+                  ? { ...deduped, idTable: true as const }
+                  : deduped;
               }),
               traceLocalHandlerWork,
               Effect.catch(

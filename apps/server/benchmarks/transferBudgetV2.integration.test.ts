@@ -116,7 +116,6 @@ const CLIENT_BOUNDED_OPT_INS = {
   compactTurnItems: "1",
   dedupeBodies: "1",
   compactIds: "1",
-  idSuffixes: "1",
   compactItemBodies: "1",
   pruneOffWindowMessages: "1",
   deferWork: "1",
@@ -126,7 +125,6 @@ const CLIENT_BOUNDED_OPT_INS = {
 const CLIENT_HISTORY_OPT_INS = {
   dedupeBodies: "1",
   compactIds: "1",
-  idSuffixes: "1",
   compactItemBodies: "1",
   deferWork: "1",
   deferTurns: "1",
@@ -151,7 +149,6 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptDeferredTurns: true,
   acceptCompactTurnItems: true,
   acceptCompactIds: true,
-  acceptIdSuffixes: true,
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
   acceptCompactItemBodies: true,
@@ -601,7 +598,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             return yield* Effect.die("Expected the finished long turn to defer its work");
           const longTurnWorkPage = yield* readHistoryPage(
             workAnchor.item.deferredWork.cursor,
-            `view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&idSuffixes=1&compactItemBodies=1`,
+            `view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&compactItemBodies=1`,
             true,
           );
           // Mobile opens a thread over the socket alone.

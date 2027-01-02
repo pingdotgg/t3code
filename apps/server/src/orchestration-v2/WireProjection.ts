@@ -257,6 +257,14 @@ export function omitProjectionCheckpointFilesForWire(
 export function compactProjectionItemBodiesForWire(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
+  // Clients use native references on turn items. Drop the node copies after paging
+  // so the smaller records don't change the history window.
+  let nodesChanged = false;
+  const nodes = projection.nodes.map((node) => {
+    if (node.nativeItemRef === null) return node;
+    nodesChanged = true;
+    return { ...node, nativeItemRef: null };
+  });
   let subagentsChanged = false;
   const subagents = projection.subagents.map((subagent) => {
     const next = compactSubagentRecordForWire(subagent);
@@ -281,9 +289,10 @@ export function compactProjectionItemBodiesForWire(
   });
   const turnItems = projection.turnItems.map(once);
 
-  if (!subagentsChanged && !itemsChanged) return projection;
+  if (!nodesChanged && !subagentsChanged && !itemsChanged) return projection;
   return {
     ...projection,
+    ...(nodesChanged ? { nodes } : {}),
     ...(subagentsChanged ? { subagents } : {}),
     ...(itemsChanged ? { turnItems, visibleTurnItems } : {}),
   };

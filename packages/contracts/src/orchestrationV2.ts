@@ -3230,7 +3230,6 @@ export type OrchestrationV2ShellSnapshot = typeof OrchestrationV2ShellSnapshot.T
  * `withRecordIdTable` / `withCompactShellWire` codecs emit the compact wire form.
  */
 const IdTableMarker = Schema.optionalKey(Schema.Literal(true));
-const ThreadIdTableMarker = Schema.optionalKey(Schema.Literals([true, "nativeIdSuffixes"]));
 const CompactShellMarker = Schema.optionalKey(Schema.Literal(true));
 
 /** The HTTP shell snapshot. `projectIdentities` names its repository identities; see `knownProjectIdentities`. */
@@ -5099,8 +5098,6 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
-  /** The client can restore a native item ID from the last component of the record ID. */
-  acceptIdSuffixes: Schema.optionalKey(Schema.Boolean),
   /** The client applies incremental text-delta items for streaming text, reasoning, and plans. */
   acceptTextDeltas: Schema.optionalKey(Schema.Boolean),
   /** The client accepts preview-only collapsed reasoning, settled subagent, and checkpoint turn items and fetches full bodies via `getTurnItem`. */
@@ -5145,7 +5142,7 @@ export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
      * with `boundedSnapshotProjection` before using the projection.
      */
     turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
-    idTable: ThreadIdTableMarker,
+    idTable: IdTableMarker,
   }),
   () => "projection",
 );
@@ -5173,7 +5170,7 @@ export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
     detached: Schema.optionalKey(Schema.Literal(true)),
     /** True when the page lacks a human user turn and an earlier human user message (or human user turn, if the page already includes a human steer) exists before `nextCursor`. */
     hasEarlierUserMessage: Schema.optionalKey(Schema.Literal(true)),
-    idTable: ThreadIdTableMarker,
+    idTable: IdTableMarker,
   }),
   () => null,
 );
@@ -5279,7 +5276,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
       /** For linked thread views that opt in to reusing an unchanged snapshot. */
       snapshotHash: Schema.optionalKey(Schema.String),
-      idTable: ThreadIdTableMarker,
+      idTable: IdTableMarker,
     }),
     Schema.Struct({
       kind: Schema.Literal("event"),
