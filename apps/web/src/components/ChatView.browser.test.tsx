@@ -94,6 +94,7 @@ import {
   answerRpc,
   dispatchedCommands,
   finishThread,
+  startThread,
   installFakeEnvironment,
   pushThreadEvent,
   rejectPendingCommand,
@@ -2430,6 +2431,31 @@ it("a captain's turn end is announced, and its steps are not at the default leve
       [...document.querySelectorAll("[aria-live=polite]")].map((region) => region.textContent),
     ).toContain("Done"),
   );
+});
+
+it("a group folded in a captain's thread list stays folded while its threads start and finish", async () => {
+  const captain = { ...threadWithHistory("folding-captain", 1), captain: true as const };
+  const [finished, next] = ["finished", "next"].map((name) => ({
+    ...threadWithHistory(name, 1),
+    providerSubagentOf: captain.id,
+  }));
+  using _environment = installFakeEnvironment([captain, finished!, next!]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  const done = list.getByRole("button", { name: /^Done/ });
+  await expect.element(done).toHaveAttribute("aria-expanded", "true");
+  await done.click();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
+
+  startThread(next!.id);
+  await expect.element(list.getByRole("button", { name: /^Working/ })).toBeVisible();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
+
+  finishThread(next!.id);
+  await expect.element(list.getByRole("button", { name: /^Working/ })).not.toBeInTheDocument();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
 });
 
 it("a captain's thread search can still be closed once a nested thread ends and the list gets short", async () => {

@@ -264,7 +264,9 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
   const activityShown = useCaptainActivityStore((state) => state.shown.has(threadKey));
   const [stopping, setStopping] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
-  const [toggled, setToggled] = useState<ReadonlySet<CaptainThreadGroup>>(() => new Set());
+  const [openChoices, setOpenChoices] = useState<ReadonlyMap<CaptainThreadGroup, boolean>>(
+    () => new Map(),
+  );
   const [full, setFull] = useState<ReadonlySet<CaptainThreadGroup>>(() => new Set());
 
   const requests = useAtomValue(captainRequestsAtom(threadRef));
@@ -307,14 +309,8 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
     ) === true;
 
   const anyLive = (["needsYou", "working", "waiting"] as const).some(
-    (group) => groups.get(group)!.length > 0,
+    (group) => listed.get(group)!.length > 0,
   );
-  const toggle = (setter: typeof setToggled, group: CaptainThreadGroup) =>
-    setter((current) => {
-      const next = new Set(current);
-      if (!next.delete(group)) next.add(group);
-      return next;
-    });
   const stopAll = async () => {
     setStopping(true);
     const result = await stopThread({ environmentId, input: { threadId } });
@@ -443,14 +439,15 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
         // Beside live work, what is over starts folded: the captain handles failures. A search opens all it finds.
         const isOver = group === "done" || group === "stopped";
         const startsOpen = !anyLive || !(isOver || group === "failed");
-        const isOpen = folded !== "" || startsOpen !== toggled.has(group);
+        const staysOpen = openChoices.get(group) ?? startsOpen;
+        const isOpen = folded !== "" || staysOpen;
         const shown = full.has(group) || folded !== "" ? members : members.slice(0, GROUP_PREVIEW);
         return (
           <section key={group} className="px-2 pb-1">
             <button
               type="button"
               aria-expanded={isOpen}
-              onClick={() => toggle(setToggled, group)}
+              onClick={() => setOpenChoices((current) => new Map(current).set(group, !staysOpen))}
               className="group/captain-group flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-left text-2xs font-medium text-muted-foreground outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               {group === "needsYou" ? (
@@ -546,7 +543,11 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                 })}
                 {shown.length < members.length ? (
                   <li className="px-1">
-                    <Button size="xs" variant="ghost-muted" onClick={() => toggle(setFull, group)}>
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
+                      onClick={() => setFull((current) => new Set(current).add(group))}
+                    >
                       <T>
                         Show <Var>{members.length - shown.length}</Var> more
                       </T>
