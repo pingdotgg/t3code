@@ -13,18 +13,30 @@ export const CURSOR_ORIGIN_GIT_HOST = "origin.cursor.com";
 export const CURSOR_ORIGIN_WEB_BASE_URL = "https://cursor.com/codebase";
 
 const CHECKOUT_COMMAND = /^origin\s+pr\s+checkout\s+(.+)$/i;
-const CHANGE_REQUEST_PATH = /^\/codebase\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
-export const CURSOR_ORIGIN_REPOSITORY_PAGE_PATH =
-  /^\/codebase\/([^/]+\/[^/]+?)(?:\/(?:tree|blob|commits?|pulls?)(?:\/|$)|\/?$)/u;
+/**
+ * What follows the root of Origin's pages. The CLI prints `/origin`, which redirects to
+ * `/codebase`. `pulls/inbox` is the viewer's review inbox, not a repository.
+ */
+const PAGE_PATH = /^\/(?:codebase|origin)\/(?!pulls\/inbox(?:\/|$))(.+)$/u;
+const CHANGE_REQUEST_PAGE = /^([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
+const REPOSITORY_PAGE = /^([^/]+\/[^/]+?)(?:\/(?:tree|blob|commits?|pulls?)(?:\/|$)|\/?$)/u;
 
 const KIND = SourceControlProviderKind.make("cursor-origin");
 
+function matchOriginPage(url: URL, page: RegExp) {
+  if (!/^https?:$/u.test(url.protocol) || !/^(?:www\.)?cursor\.com$/u.test(url.hostname))
+    return null;
+  const path = PAGE_PATH.exec(url.pathname)?.[1];
+  return path === undefined ? null : page.exec(path);
+}
+
+/** `owner/repo` as a repository's cursor.com page spells it. */
+export const repositoryPathFromPage = (url: URL) =>
+  matchOriginPage(url, REPOSITORY_PAGE)?.[1] ?? null;
+
 /** A cursor.com page names a repository on Origin's git host, which is what projects key under. */
 export function parseChangeRequestUrl(url: URL): ParsedChangeRequestUrl | null {
-  const hostname = url.hostname.toLowerCase();
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  if (hostname !== "cursor.com" && hostname !== "www.cursor.com") return null;
-  const match = CHANGE_REQUEST_PATH.exec(url.pathname);
+  const match = matchOriginPage(url, CHANGE_REQUEST_PAGE);
   const repository = match?.[1];
   const number = Number(match?.[2]);
   return repository && Number.isSafeInteger(number) && number > 0
@@ -59,10 +71,7 @@ export const definition = defineSourceControl({
     `${CURSOR_ORIGIN_WEB_BASE_URL}/${repository}/pull/${number}`,
   parseChangeRequestUrl,
   repositoryUrlFromPage: (url) => {
-    const hostname = url.hostname.toLowerCase();
-    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-    if (hostname !== "cursor.com" && hostname !== "www.cursor.com") return null;
-    const repository = CURSOR_ORIGIN_REPOSITORY_PAGE_PATH.exec(url.pathname)?.[1];
+    const repository = repositoryPathFromPage(url);
     if (!repository || repository.split("/").some((segment) => /^\.+$/u.test(segment))) {
       return null;
     }

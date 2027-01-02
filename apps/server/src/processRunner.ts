@@ -37,6 +37,8 @@ export interface ProcessRunInput {
   readonly stdin?: string | undefined;
   /** Receives every stdout chunk, including bytes beyond the buffered output limit. */
   readonly onStdoutChunk?: ((chunk: Uint8Array) => void) | undefined;
+  /** Receives every stderr chunk, including bytes beyond the buffered output limit. */
+  readonly onStderrChunk?: ((chunk: Uint8Array) => void) | undefined;
   /** Runs after successful spawn, before cancellation can interrupt acquisition. */
   readonly onSpawn?: (() => void) | undefined;
   readonly maxOutputBytes?: number | undefined;
@@ -169,11 +171,16 @@ const collectText = Effect.fnUntraced(function* (input: {
   readonly spawnCwd?: string | undefined;
   readonly streamName: "stdout" | "stderr";
   readonly stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>;
+  readonly onChunk: ((chunk: Uint8Array) => void) | undefined;
   readonly maxOutputBytes: number;
   readonly outputMode: "error" | "truncate";
   readonly truncatedMarker: string;
 }) {
-  const stream = input.stream.pipe(
+  const { onChunk } = input;
+  const observed = onChunk
+    ? input.stream.pipe(Stream.tap((chunk) => Effect.sync(() => onChunk(chunk))))
+    : input.stream;
+  const stream = observed.pipe(
     Stream.mapError(
       (cause) =>
         new ProcessReadError({
@@ -361,7 +368,6 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
       );
 
   const stdin = input.stdin;
-  const onStdoutChunk = input.onStdoutChunk;
   const writeStdin =
     stdin === undefined
       ? Effect.void
@@ -397,9 +403,8 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
         cwd: input.cwd,
         spawnCwd: input.spawnCwd,
         streamName: "stdout",
-        stream: onStdoutChunk
-          ? child.stdout.pipe(Stream.tap((chunk) => Effect.sync(() => onStdoutChunk(chunk))))
-          : child.stdout,
+        stream: child.stdout,
+        onChunk: input.onStdoutChunk,
         maxOutputBytes,
         outputMode,
         truncatedMarker,
@@ -411,6 +416,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
         spawnCwd: input.spawnCwd,
         streamName: "stderr",
         stream: child.stderr,
+        onChunk: input.onStderrChunk,
         maxOutputBytes,
         outputMode,
         truncatedMarker,

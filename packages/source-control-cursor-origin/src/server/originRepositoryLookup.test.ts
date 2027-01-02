@@ -87,6 +87,7 @@ describe("OriginSourceControlProvider.getRepositoryCloneUrls", () => {
 
       const invalidInputs = [
         "https://cursor.com/codebase/bedair81/mic-mute-tray/issues",
+        "https://cursor.com/origin/pulls/inbox",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/pullish",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/trees/main",
         "https://cursor.com/codebase/bedair81/mic-mute-tray//pull/42",

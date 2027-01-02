@@ -1,5 +1,8 @@
+import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import {
@@ -17,6 +20,7 @@ import {
 } from "@t3tools/source-control-core/server/discovery";
 
 import * as OriginCli from "./OriginCli.ts";
+import { OriginCliError } from "./originCliError.ts";
 import {
   OriginPullRequestListSchema,
   OriginPullRequestSchema,
@@ -26,7 +30,7 @@ import {
   type OriginRepository,
 } from "./originPullRequests.ts";
 
-const isOriginCliError = Schema.is(OriginCli.OriginCliError);
+const isOriginCliError = Schema.is(OriginCliError);
 
 const discovery = {
   type: "cli",
@@ -34,15 +38,13 @@ const discovery = {
   label: "Cursor Origin",
   executable: OriginCli.ORIGIN_COMMAND,
   versionArgs: ["--version"],
-  authArgs: ["auth", "status", "--json"],
+  authArgs: OriginCli.originAuthStatusArgs("authenticated"),
   parseAuth: (input) => {
     const status = OriginCli.parseOriginAuthStatus(input.stdout);
-    const account = OriginCli.originAccount(status);
     if (status === null) return providerAuth({ status: "unknown" });
-    return status.authenticated && status.tokenValid !== false
+    return status.authenticated
       ? providerAuth({
           status: "authenticated",
-          account: account ?? undefined,
           host: "origin.cursor.com",
         })
       : providerAuth({
@@ -61,6 +63,11 @@ const discovery = {
 export const makeDiscovery = Effect.gen(function* () {
   const cli = yield* OriginCli.OriginCli;
   const { process } = yield* SourceControlHost.SourceControlHost;
+  // Thread views run discovery too, and must not wait on Origin's API every time.
+  const namespaces = yield* Cache.makeWith(cli.personalNamespace, {
+    capacity: 1,
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? OriginCli.SESSION_TTL_MS : 0),
+  });
   return {
     type: "managed-cli",
     kind: discovery.kind,
@@ -69,8 +76,14 @@ export const makeDiscovery = Effect.gen(function* () {
     probe: Effect.fn("OriginSourceControlProvider.discovery")(function* (cwd: string) {
       const item = yield* probeSourceControlProvider({ cwd, process, spec: discovery });
       if (item.status !== "available" || item.auth.status !== "authenticated") return item;
-      const namespace = yield* cli.personalNamespace(cwd).pipe(Effect.option);
-      return { ...item, auth: { ...item.auth, account: namespace } };
+      // The status only says that a login is stored. A request shows whether it still works.
+      const namespace = yield* Effect.result(Cache.get(namespaces, cwd));
+      if (Result.isFailure(namespace) && namespace.failure.reason === "unauthenticated")
+        return {
+          ...item,
+          auth: providerAuth({ status: "unauthenticated", detail: namespace.failure.detail }),
+        };
+      return { ...item, auth: { ...item.auth, account: Result.getSuccess(namespace) } };
     }),
     // `origin.cursor.com` is recognised from the remote alone, so there is nothing to refine.
     refineUnknownRemote: () => Effect.succeed(null),
@@ -175,7 +188,7 @@ export const make = Effect.gen(function* () {
         const repository = reference.repository ?? (yield* cli.resolveRepository(input));
         const number = reference.number;
         if (number === null)
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: "getChangeRequest",
             cwd: input.cwd,
             reason: "not-found",
@@ -227,7 +240,7 @@ export const make = Effect.gen(function* () {
         const repositoryName = OriginCli.parseOriginRepository(input.repository);
         if (repositoryName === null) {
           const detail = "Specify an Origin repository as owner/name or a Cursor Origin URL.";
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: "getRepositoryCloneUrls",
             cwd: input.cwd,
             reason: "failed",
@@ -242,12 +255,12 @@ export const make = Effect.gen(function* () {
         ).pipe(
           Effect.mapError((error) =>
             error.reason === "not-found"
-              ? new OriginCli.OriginCliError({
+              ? new OriginCliError({
                   ...error,
                   userFacingDetail: SourceControlProvider.repositoryNotFoundDetail(repositoryName),
                 })
               : error.httpStatus === 403
-                ? new OriginCli.OriginCliError({
+                ? new OriginCliError({
                     ...error,
                     userFacingDetail: `Your Cursor account does not have access to ${SourceControlProvider.transportSafeSourceControlErrorValue(repositoryName)} on Origin. Ask the repository owner for access and try again.`,
                   })
@@ -265,7 +278,7 @@ export const make = Effect.gen(function* () {
     createRepository: Effect.fn("OriginSourceControlProvider.createRepository")(
       function* (input) {
         if (input.visibility === "public")
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: "createRepository",
             cwd: input.cwd,
             reason: "failed",
@@ -273,7 +286,7 @@ export const make = Effect.gen(function* () {
           });
         const parts = input.repository.split("/");
         if (parts.length > 2 || parts.some((part) => part.trim().length === 0))
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: "createRepository",
             cwd: input.cwd,
             reason: "failed",
@@ -313,7 +326,7 @@ export const make = Effect.gen(function* () {
             }),
             Effect.mapError(
               (cause) =>
-                new OriginCli.OriginCliError({
+                new OriginCliError({
                   operation: "createRepository",
                   cwd: input.cwd,
                   reason: cause.reason,
@@ -347,14 +360,14 @@ export const make = Effect.gen(function* () {
         // The CLI reads a leading dash as a flag and ignores a target after `--`; no branch starts
         // with one.
         if (number === null && reference.startsWith("-"))
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: "checkoutChangeRequest",
             cwd: input.cwd,
             reason: "not-found",
             detail: "Specify a pull request number, branch, or Cursor Origin pull request URL.",
           });
         if (linked !== null && linked !== repository.toLowerCase())
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: "checkoutChangeRequest",
             cwd: input.cwd,
             reason: "not-found",

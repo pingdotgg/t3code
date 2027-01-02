@@ -24,6 +24,7 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 import * as OriginCli from "./OriginCli.ts";
+import { OriginCliError } from "./originCliError.ts";
 import {
   checksState,
   originActor,
@@ -169,7 +170,7 @@ export const make = Effect.gen(function* () {
   const cli = yield* OriginCli.OriginCli;
   const scope = yield* Effect.scope;
 
-  const fail = (operation: string) => (error: OriginCli.OriginCliError) =>
+  const fail = (operation: string) => (error: OriginCliError) =>
     new PullRequestProviderError({
       provider: SourceControlProviderKind.make("cursor-origin"),
       operation,
@@ -249,7 +250,7 @@ export const make = Effect.gen(function* () {
   /** `dependents` of the fresh pull request, started early from the last-seen version. */
   const withPull = Effect.fn("OriginPullRequestProvider.withPull")(function* <A>(
     input: ProviderRepositoryRef & { readonly number: number },
-    dependents: (pullRequest: OriginPullRequest) => Effect.Effect<A, OriginCli.OriginCliError>,
+    dependents: (pullRequest: OriginPullRequest) => Effect.Effect<A, OriginCliError>,
   ) {
     const seen = lastSeen.get(pullKey(input));
     const [pullRequest, early] = yield* Effect.all(
@@ -440,7 +441,7 @@ export const make = Effect.gen(function* () {
   const mergeabilityOf = (
     input: ProviderRepositoryRef & { readonly number: number },
     pullRequest: OriginPullRequest,
-  ): Effect.Effect<PullRequestMergeability, OriginCli.OriginCliError> => {
+  ): Effect.Effect<PullRequestMergeability, OriginCliError> => {
     if (originState(pullRequest) !== "open" || !pullRequest.head.sha)
       return Effect.succeed("unknown");
     return recover(
@@ -537,11 +538,7 @@ export const make = Effect.gen(function* () {
       .api({ cwd: input.cwd, operation, method, path, body }, Schema.Unknown)
       .pipe(Effect.asVoid, Effect.mapError(fail(operation)));
 
-  const recover = <A>(
-    read: Effect.Effect<A, OriginCli.OriginCliError>,
-    fallback: A,
-    keepNotFound = false,
-  ) =>
+  const recover = <A>(read: Effect.Effect<A, OriginCliError>, fallback: A, keepNotFound = false) =>
     read.pipe(
       Effect.catchIf(
         (error) =>
@@ -608,7 +605,7 @@ export const make = Effect.gen(function* () {
             scope,
           );
         }
-        return yield* cli.viewer(input.cwd);
+        return yield* cli.viewer;
       },
       Effect.mapError(fail("getViewer")),
     ),
@@ -619,7 +616,7 @@ export const make = Effect.gen(function* () {
         const resume = input.cursor?.resumeAfter;
         const pageToken = resume === undefined ? undefined : pageTokens.get(resume);
         if (resume !== undefined && pageToken === undefined)
-          return yield* new OriginCli.OriginCliError({
+          return yield* new OriginCliError({
             operation: EXPIRED_LIST_POSITION,
             cwd: input.cwd,
             reason: "failed",
