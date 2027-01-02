@@ -5064,7 +5064,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           yield* Effect.promise(() => gate.waitForReached("late-permission"));
           gate.release("late-permission");
         }
-        yield* TestClock.adjust("2 minutes");
+        // The lists are read once the history has been waited on for five seconds.
+        yield* TestClock.adjust(source === "lists" ? "4 seconds" : "2 minutes");
         assert.equal(harness.requests().length, 0);
         yield* Deferred.succeed(resume, undefined);
         yield* turn.respond({
@@ -5084,6 +5085,266 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           maxSelections: 2,
         });
       }),
+  );
+
+  it.effect.each([
+    { history: "answers 500 twice", reads: 3 },
+    { history: "takes 6 seconds", reads: 1 },
+    { history: "never answers while its run goes on", reads: 1 },
+    { history: "never answers after its run ended", reads: 1 },
+  ])(
+    "[#70636] ends other threads' turns after a reconnect while one thread's history $history",
+    ({ history, reads }) =>
+      Effect.gen(function* () {
+        const OTHER = "ses_other00000000000000000000";
+        const OTHER_PROMPT = "msg_other_prompt";
+        const failure = { status: 500, body: { message: "Broken" } };
+        const list = (sid: string, res: unknown) =>
+          req("message.list", { sessionID: sid, order: "desc", limit: "50" }, res);
+        const answer = (id: string, text: string) => ({
+          id,
+          time: { created: 2, streamed: 3 },
+          type: "assistant",
+          agent: "build",
+          model: defaultModel,
+          content: [{ type: "text", text }],
+          finish: "stop",
+        });
+        const whole = list(OTHER, {
+          data: [
+            idleMsg("msg_idle", "succeeded", 4),
+            answer("msg_other_last", "Last."),
+            answer("msg_other_gap", "Sent while down."),
+            userMsg(OTHER_PROMPT, "hi"),
+          ],
+          cursor: {},
+        });
+        const failing = history.startsWith("answers 500");
+        const stopped = history.startsWith("never");
+        const goesOn = history.endsWith("goes on");
+        const asked = yield* Queue.unbounded<void>();
+        let subscriptions = 0;
+        const harness = yield* openHarness(
+          [
+            ...opening,
+            ...[OTHER, SESSION].flatMap((id) =>
+              reqData("session.create", "<any>", sessionInfo({ id })),
+            ),
+            ...instructionsPut(OTHER),
+            ...promptSeq("<any>", OTHER_PROMPT, OTHER),
+            ...instructionsPut(SESSION),
+            ...promptSeq("<any>", PROMPT_ID),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq({
+              ...(goesOn ? { [OTHER]: { type: "running" } } : {}),
+              [SESSION]: { type: "running" },
+            }),
+            ...(failing ? [...list(OTHER, failure), ...list(OTHER, failure)] : whole),
+            ...list(SESSION, { data: [userMsg(PROMPT_ID, "hi")], cursor: {} }),
+            ...(goesOn ? openRequests([], [], OTHER) : []),
+            ...openRequests(),
+            textEnded(ASSISTANT, "Hello"),
+            execOk(),
+            ...(failing ? whole : []),
+            ...(stopped ? interruptSeq(OTHER, goesOn) : []),
+            ...(goesOn ? [execInt(OTHER)] : []),
+          ],
+          {
+            processExit: Effect.never,
+            beforeResponse: (path) => {
+              if (path.endsWith("/event")) subscriptions += 1;
+              if (!path.endsWith(`${OTHER}/message`)) return Effect.void;
+              return Queue.offer(asked, undefined).pipe(
+                Effect.andThen(
+                  stopped ? Effect.never : failing ? Effect.void : Effect.sleep("6 seconds"),
+                ),
+              );
+            },
+          },
+        );
+        const ensure = (id: ThreadId) =>
+          harness.ensureThread({
+            threadId: id,
+            title: TITLE,
+            modelSelection: bigPickle,
+            runtimePolicy: policy(),
+          });
+        const other = yield* ensure(ThreadId.make("thread:opencode2-adapter:other"));
+        const healthy = yield* ensure(threadId);
+        const unread = yield* other.startTurn("hi");
+        const turn = yield* healthy.startTurn("hi");
+        yield* Queue.take(asked);
+        if (failing) {
+          yield* TestClock.adjust("2 seconds");
+          yield* Queue.take(asked);
+        }
+        yield* TestClock.adjust(failing ? "3 seconds" : "5 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(asstTexts(harness), ["Hello"]);
+        if (stopped) {
+          yield* unread.interrupt();
+          assert.equal((yield* unread.awaitTerminal()).status, "interrupted");
+        } else {
+          yield* TestClock.adjust("1 second");
+          assert.equal((yield* unread.awaitTerminal()).status, "completed");
+          assert.deepEqual(asstTexts(harness), ["Hello", "Sent while down.", "Last."]);
+        }
+        assert.lengthOf(harness.terminals(), 2);
+        // The same request goes on in the background, and nothing reconnects again.
+        assert.equal(reads - (yield* Queue.size(asked)) - (failing ? 2 : 1), 0);
+        assert.equal(subscriptions, 2);
+      }),
+  );
+
+  it.effect("[#70636] shows a subagent launched while its parent's history is being read", () =>
+    Effect.gen(function* () {
+      const LATER = "ses_f1485c529ffeLLLLLLLLLLLLLL";
+      const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const queued = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          execStart(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
+          ...openRequests(),
+          ...subagentStart(SESSION, "call-sub", CHILD, "Sleep", false),
+          ev("session.inbox.enqueued", {
+            inboxID: "msg_child_prompt",
+            sessionID: CHILD,
+            item: { type: "user", payload: { text: "work" }, delivery: "steer" },
+          }),
+          execStart(CHILD),
+          textEnded("msg_child", "Child text.", CHILD),
+          execOk(CHILD),
+          ev(
+            "session.tool.success",
+            {
+              ...toolOf(SESSION, "call-sub"),
+              content: [{ type: "text", text: "Child done." }],
+              metadata: { sessionID: CHILD, status: "completed" },
+              executed: true,
+            },
+            undefined,
+            2,
+          ),
+          textEnded("msg_parent", "All done."),
+          execOk(),
+          // Announced at once, so its instructions show that the events above are waiting.
+          ev("session.created", childCreated(LATER, { parentID: SESSION, title: "Later" })),
+          ...instructionsPut(LATER),
+        ],
+        {
+          processExit: Effect.never,
+          beforeResponse: (path) =>
+            path.endsWith("/message")
+              ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+              : path.includes(LATER)
+                ? Deferred.succeed(queued, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(reading);
+      yield* TestClock.adjust("5 seconds");
+      yield* Deferred.await(queued);
+      assert.deepEqual(asstTexts(harness), []);
+      yield* Deferred.succeed(resume, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(asstTexts(harness), ["Child text.", "All done."]);
+    }),
+  );
+
+  it.effect.each([
+    { server: "owned", refusal: "a 401 after 6 seconds", status: 401, reads: 1 },
+    { server: "external", refusal: "a 503 every time", status: 503, reads: 5 },
+  ])(
+    "[#70636] fails only the turn whose history an $server server answers with $refusal",
+    ({ server, status, reads }) =>
+      Effect.gen(function* () {
+        const external = server === "external";
+        const asked = yield* Queue.unbounded<void>();
+        let subscriptions = 0;
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(),
+            ...Array.from({ length: reads }, () =>
+              req("message.list", "<any>", { status, body: { message: "Refused" } }),
+            ).flat(),
+          ],
+          {
+            external,
+            ...(external ? {} : { processExit: Effect.never }),
+            beforeResponse: (path) => {
+              if (path.endsWith("/event")) subscriptions += 1;
+              if (!path.endsWith("/message")) return Effect.void;
+              return Queue.offer(asked, undefined).pipe(
+                Effect.andThen(external ? Effect.void : Effect.sleep("6 seconds")),
+              );
+            },
+          },
+        );
+        const turn = yield* thread.startTurn("hi");
+        // The other threads stop waiting after five seconds; the read keeps its own bound.
+        for (const wait of external ? [2, 2, 2, 2] : [5, 1]) {
+          if (external || wait === 5) yield* Queue.take(asked);
+          yield* TestClock.adjust(Duration.seconds(wait));
+        }
+        assert.equal((yield* turn.awaitTerminal()).status, "failed");
+        assert.lengthOf(harness.terminals(), 1);
+        assert.equal(session.providerSession.status, "ready");
+        assert.equal(subscriptions, 2);
+      }),
+  );
+
+  it.effect("[#70636] keeps what waited for a history when the stream drops again", () =>
+    Effect.gen(function* () {
+      const LATER = "ses_f1485c529ffeLLLLLLLLLLLLLL";
+      const [reading, queued] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      let reads = 0;
+      const resubscribed = [
+        { type: "runtime_exit", status: "success" } as const,
+        out("event.subscribe"),
+        ...activeSeq({ [SESSION]: { type: "running" } }),
+        ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
+        ...openRequests(),
+      ];
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          ...resubscribed,
+          textEnded(ASSISTANT, "Held."),
+          // Announced at once, so its instructions show that the text above is waiting.
+          ev("session.created", childCreated(LATER, { parentID: SESSION, title: "Later" })),
+          ...instructionsPut(LATER),
+          ...resubscribed,
+          execOk(),
+        ],
+        {
+          processExit: Effect.never,
+          beforeResponse: (path) =>
+            path.endsWith("/message") && ++reads === 1
+              ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never))
+              : path.includes(LATER)
+                ? Deferred.succeed(queued, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(reading);
+      yield* TestClock.adjust("5 seconds");
+      yield* Deferred.await(queued);
+      yield* TestClock.adjust("2 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(asstTexts(harness), ["Held."]);
+      assert.equal(reads, 2);
+    }),
   );
 
   it.effect("honors confirmed Stop during recovery and ignores its late backfill", () =>

@@ -51,7 +51,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
-import type * as Cause from "effect/Cause";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -832,6 +832,8 @@ const RECONNECT_DELAY = Duration.seconds(2);
 /** OpenCode starts the run after a failed one at once; this only spares that case the check. */
 const NEXT_RUN_GRACE = "100 millis";
 const RECONCILE_TIMEOUT = "15 seconds";
+/** How long the other threads wait for one thread's missed history before going on without it. */
+const HISTORY_WAIT = "5 seconds";
 const RECONNECT_WAIT = "30 seconds";
 const MAX_REOPEN_DELAY = Duration.seconds(15);
 const RECOVERY_BACKOFF = Schedule.exponential(RECONNECT_DELAY).pipe(
@@ -5208,6 +5210,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     /** While reconnecting: the new stream is open, so nothing OpenCode does from here on is missed. */
     let resubscribed = false;
     let reconnected = yield* Deferred.make<void>();
+    /**
+     * Root threads whose missed history is still being read. Their sessions' events wait here, in
+     * order, so the rest of the stream can go on; history is applied first, as for every thread.
+     */
+    const unread = new Map<
+      ThreadState,
+      {
+        events: Array<OpenCode2Client.OpenCode2StreamEvent>;
+        reading: Fiber.Fiber<"read" | "exited" | "failed"> | undefined;
+      }
+    >();
+    const unreadOf = (sessionId: string) => {
+      const owner = ownerOf(sessionId);
+      return owner === undefined ? undefined : unread.get(rootOf(owner));
+    };
     /** Turns being set up fail without the stream, so none may meet a pause before a reconnect. */
     const startingTurns = new Set<ProviderAdapter.ProviderAdapterTurnInput>();
     /** Ends a pause already under way. */
@@ -5225,9 +5242,73 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRoster(state);
     });
 
+    const consume = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
+      yield* handleEvent(event);
+      if (
+        event.type === "session.execution.started" ||
+        event.type === "unreadable.execution.started" ||
+        executionEnd(event.type) ||
+        event.type === "unreadable.execution.ended" ||
+        event.type === "session.inbox.enqueued" ||
+        event.type === "session.inbox.delivered" ||
+        event.type === "session.inbox.cancelled"
+      ) {
+        const sessionId = sessionOfEvent(event);
+        const state = sessionId === undefined ? undefined : threads.get(sessionId);
+        if (state !== undefined) yield* syncRosterAncestors(state);
+      }
+    });
+    /** Hands a root the events that waited for its history. Runs under the event lock. */
+    const release = Effect.fnUntraced(function* (root: ThreadState) {
+      const entry = unread.get(root);
+      if (entry === undefined) return;
+      unread.delete(root);
+      for (const event of entry.events) yield* consume(event);
+    });
+    /** Interrupted under the event lock only, so never halfway through applying what it read. */
+    const stopReading = (root: ThreadState) =>
+      Effect.suspend(() => {
+        const entry = unread.get(root);
+        const reading = entry?.reading;
+        if (entry === undefined || reading === undefined) return Effect.void;
+        entry.reading = undefined;
+        return Fiber.interrupt(reading);
+      });
+    const readOutcome = <E, R>(recovery: Effect.Effect<void, E, R>) =>
+      recovery.pipe(
+        Effect.as("read" as const),
+        // Failures may contain URLs or response text; annotate only the tag and keep details in cause.
+        Effect.tapCause((cause) =>
+          Effect.logWarning("Could not read what an OpenCode turn missed.", cause).pipe(
+            Effect.annotateLogs({ errorTag: causeErrorTag(cause) }),
+          ),
+        ),
+        Effect.catch((error) =>
+          Effect.succeed(
+            P.isTagged(error, "OpenCode2ServerExitedError")
+              ? ("exited" as const)
+              : ("failed" as const),
+          ),
+        ),
+      );
+    const failUnread = Effect.fnUntraced(function* (root: ThreadState) {
+      unread.delete(root);
+      const failure = makeProviderFailure({
+        message: "OpenCode could not return what this turn did while T3 Code was reconnecting.",
+        class: "transport_error",
+      });
+      for (const state of sessionsOf(root)) {
+        yield* finishTurn(state, { status: "failed", failure }, "broken");
+      }
+      yield* syncRosterAncestors(root);
+      yield* emitLost(root);
+    });
+
     const failAll = Effect.fnUntraced(function* (message: string) {
       streamFailure = message;
       yield* Deferred.succeed(reconnected, undefined);
+      for (const root of unread.keys()) yield* stopReading(root);
+      unread.clear();
       for (const state of threads.values()) {
         const failure = makeProviderFailure({ message, class: "transport_error" });
         yield* finishTurn(state, { status: "failed", failure }, "broken");
@@ -5658,9 +5739,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         for (const session of sessions.toReversed()) yield* syncRoster(session);
       });
-      for (const [sessionId, state] of running) {
+      const recoverRoot = Effect.fnUntraced(function* (root: ThreadState) {
+        for (const [sessionId, state] of running) {
+          if (rootOf(state) !== root) continue;
+          yield* recoverTurn(sessionId, state);
+        }
+        yield* Effect.forEach(sessionsOf(root), recoverJobs, { discard: true });
+        if (!background.includes(root)) return;
+        yield* lock.withPermit(settleLost(root).pipe(Effect.andThen(emitLost(root))));
+      });
+      const recoverTurn = Effect.fnUntraced(function* (sessionId: string, state: ThreadState) {
         const turn = state.active;
-        if (turn === undefined) continue;
+        if (turn === undefined) return;
         turn.missedEvents = true;
         const ended = yield* backfill(sessionId, state, sessionId in active);
         yield* placeRemainingShells([state]);
@@ -5727,14 +5817,62 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             yield* emitLost(state);
           }),
         );
+      });
+      // An owned process's exit bounds each root's read; a server T3 Code did not start gets the
+      // attempts a reconnect has.
+      const { processExit } = connection;
+      for (const root of new Set([...running.map(([, state]) => rootOf(state)), ...background])) {
+        const entry = unread.get(root) ?? { events: [], reading: undefined };
+        // A retry of this reconcile finds the root still being read.
+        if (entry.reading !== undefined) continue;
+        const reading = yield* Effect.forkIn(
+          processExit === undefined
+            ? readOutcome(
+                recoverRoot(root).pipe(
+                  Effect.timeout(RECONCILE_TIMEOUT),
+                  Effect.retry({
+                    times: RECONNECT_ATTEMPTS - 1,
+                    schedule: Schedule.spaced(RECONNECT_DELAY),
+                  }),
+                ),
+              )
+            : readOutcome(whileAlive(processExit, recoverRoot(root))),
+          sessionScope,
+        );
+        entry.reading = reading;
+        unread.set(root, entry);
+        /** True when the server exited: the reconnect to the next process reads this root again. */
+        const settle = Effect.fnUntraced(function* (exit: Exit.Exit<"read" | "exited" | "failed">) {
+          if (entry.reading !== reading) return false;
+          if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return false;
+          const outcome = Exit.isSuccess(exit) ? exit.value : "failed";
+          if (outcome === "read") {
+            yield* release(root);
+            return false;
+          }
+          entry.reading = undefined;
+          if (outcome === "exited") return true;
+          yield* failUnread(root);
+          return false;
+        });
+        const read = yield* Fiber.await(reading).pipe(Effect.timeoutOption(HISTORY_WAIT));
+        if (Option.isSome(read)) {
+          if (yield* lock.withPermit(settle(read.value))) {
+            return yield* new OpenCode2ServerExitedError();
+          }
+          continue;
+        }
+        // The other threads go on; this root's events wait in `unread` until its history is applied.
+        yield* Fiber.await(reading).pipe(
+          Effect.flatMap((exit) => lock.withPermit(settle(exit))),
+          Effect.forkIn(sessionScope),
+        );
       }
-      for (const state of threads.values()) yield* recoverJobs(state);
+      for (const state of threads.values()) {
+        if (!unread.has(rootOf(state))) yield* recoverJobs(state);
+      }
       yield* lock.withPermit(
         Effect.gen(function* () {
-          for (const state of background) {
-            yield* settleLost(state);
-            yield* emitLost(state);
-          }
           // Stopped off the lock this reconcile holds; one still running waits for a Stop.
           for (const thread of new Set([...strays.values()].map(rootOf))) {
             yield* Effect.forkIn(stopStrays(thread), sessionScope);
@@ -5814,6 +5952,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
       currentScope = scope;
       resubscribed = true;
+      // What a root read before this subscription no longer meets the events that follow it.
+      yield* lock.withPermit(Effect.forEach([...unread.keys()], stopReading, { discard: true }));
       // A retry replaces the stream that was to bring a stopped run's end.
       for (const state of threads.values()) state.stoppedEndAhead = false;
       yield* Scope.close(previous, Exit.void);
@@ -5847,6 +5987,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* next.processExit === undefined
         ? reconcile(serverExited).pipe(Effect.timeout(RECONCILE_TIMEOUT))
         : whileAlive(next.processExit, reconcile(serverExited));
+      // A root this recovery had nothing to read for still holds events from an earlier stream.
+      yield* lock.withPermit(
+        Effect.forEach(
+          [...unread].filter(([, entry]) => entry.reading === undefined),
+          ([root]) => release(root),
+          { discard: true },
+        ),
+      );
       // A turn stopped during recovery is not read, so its shells keep their own rows.
       yield* placeRemainingShells([...threads.values()]);
       return stream;
@@ -5881,21 +6029,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       stream.pipe(
         Stream.runForEach((event) =>
           lock.withPermit(
-            Effect.gen(function* () {
-              yield* handleEvent(event);
-              if (
-                event.type === "session.execution.started" ||
-                event.type === "unreadable.execution.started" ||
-                executionEnd(event.type) ||
-                event.type === "unreadable.execution.ended" ||
-                event.type === "session.inbox.enqueued" ||
-                event.type === "session.inbox.delivered" ||
-                event.type === "session.inbox.cancelled"
-              ) {
-                const sessionId = sessionOfEvent(event);
-                const state = sessionId === undefined ? undefined : threads.get(sessionId);
-                if (state !== undefined) yield* syncRosterAncestors(state);
-              }
+            Effect.suspend(() => {
+              if (unread.size === 0) return consume(event);
+              const sessionId = sessionOfEvent(event);
+              const waiting = sessionId === undefined ? undefined : unreadOf(sessionId);
+              if (waiting === undefined) return consume(event);
+              waiting.events.push(event);
+              return Effect.void;
             }),
           ),
         ),
@@ -8026,14 +8166,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (reply.value.interrupted) {
             turn.interruptConfirmed = true;
           }
+          // Its events wait for a history read that may never answer, so Stop does not wait for them.
+          const waiting = streamFailure === undefined && unreadOf(sessionId) !== undefined;
+          // Stopping the root gives up its read; what waited is handled as it is after any Stop.
+          const giveUp = Effect.suspend(() =>
+            state.subagent === undefined
+              ? stopReading(state).pipe(Effect.andThen(release(state)))
+              : Effect.void,
+          );
           // Recovery may hold the terminal event behind a blocked history read.
-          if (reply.value.interrupted && streamFailure !== undefined) {
+          if (reply.value.interrupted && (streamFailure !== undefined || waiting)) {
             return yield* lock.withPermit(
               Effect.gen(function* () {
                 if (state.active !== turn) return;
                 // Only a stream already open when Stop was sent is sure to bring the run's end.
                 markUnsettled(state, resubscribed && currentScope === sentOn);
                 yield* finishTurn(state, { status: "interrupted" });
+                if (waiting) yield* giveUp;
+              }),
+            );
+          }
+          if (!reply.value.interrupted && waiting) {
+            return yield* lock.withPermit(
+              Effect.gen(function* () {
+                if (state.active !== turn) return;
+                yield* finishLostTurn(state);
+                yield* giveUp;
               }),
             );
           }
