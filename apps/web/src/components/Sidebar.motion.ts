@@ -362,14 +362,17 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     release(labelHeight: number) {
       suspend();
       const offset = Math.min(labelHeight, scroller?.scrollTop ?? 0);
-      const origin = parent.getBoundingClientRect().top + offset;
       released = {
         tops: new Map(
           Array.from(parent.children)
             .filter(
               (node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node),
             )
-            .map((node) => [node, node.getBoundingClientRect().top - origin]),
+            // offsetTop units, as in update(): theme CSS can zoom the sidebar, which scales rects.
+            .map((node) => {
+              const { m42 } = new DOMMatrixReadOnly(getComputedStyle(node).transform);
+              return [node, node.offsetTop + m42 - offset];
+            }),
         ),
         scrollTop: (scroller?.scrollTop ?? 0) - offset,
       };

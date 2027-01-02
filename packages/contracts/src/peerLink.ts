@@ -305,6 +305,44 @@ export class PeerLinkRequestError extends Schema.TaggedError<PeerLinkRequestErro
 }
 
 /**
+ * Hands a thread in a linked environment to a captain of this one, or takes it back. The thread
+ * stays and runs where it is.
+ */
+export const CaptainLinkedThreadInput = Schema.Struct({
+  captainThreadId: ThreadId,
+  /** The linked environment the thread lives in. */
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  move: Schema.Literals(["take", "give_back"]),
+});
+export type CaptainLinkedThreadInput = typeof CaptainLinkedThreadInput.Type;
+
+export const CaptainLinkedThreadResult = Schema.Struct({
+  /** False when the thread's environment did not confirm a give-back. The client then asks it. */
+  settled: Schema.Boolean,
+});
+export type CaptainLinkedThreadResult = typeof CaptainLinkedThreadResult.Type;
+
+/** Why a thread in a linked environment could not move to a captain. */
+export class CaptainLinkedThreadError extends Schema.TaggedError<CaptainLinkedThreadError>()(
+  "CaptainLinkedThreadError",
+  {
+    reason: Schema.Literals([
+      /** Linking the environment, again or with full access, fixes these three. */
+      "link_missing",
+      "link_expired",
+      "link_access",
+      /** The linked environment runs a version from before this. */
+      "incompatible",
+      "unreachable",
+      "refused",
+    ]),
+    message: Schema.String,
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {}
+
+/**
  * Moving a thread to a linked environment failed or was refused. The message
  * says why and what to do; the move itself, when one started, records it too.
  */

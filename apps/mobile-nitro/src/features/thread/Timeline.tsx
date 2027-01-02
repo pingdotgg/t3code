@@ -1,5 +1,7 @@
+import type { CaptainStatus } from "@t3tools/client-runtime/state/captain";
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -11,6 +13,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
+import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   type SubagentThreadTarget,
   subagentThreadTarget,
@@ -34,6 +37,7 @@ import {
   formatLiveThoughtPreview,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
+  runFoldAgentsLink,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
   type WorkRowCopyRequest,
@@ -49,13 +53,17 @@ import {
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import {
   assistantCitationLabel,
@@ -63,6 +71,7 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
@@ -90,11 +99,17 @@ import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import type { DraftAttachment } from "../../state/composerAttachments.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useScheduledTaskTitle } from "../../state/server.ts";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
+import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
@@ -103,7 +118,7 @@ import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
-import { VoiceMessage } from "./AttachmentStrip.tsx";
+import { PendingAttachments, VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
   goToCitedMessage,
@@ -139,7 +154,6 @@ import { ViewedImages } from "./ViewedImages.tsx";
 import {
   AttachmentFileCard,
   AttachmentImage,
-  FILE_CARD_WIDTH,
   isImageAttachment,
   isMediaAttachment,
   UserMessageMedia,
@@ -162,6 +176,8 @@ export interface TimelineActions {
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
     onCopied?: (rowId: string) => void,
   ) => void;
+  /** Takes a waiting message back into the composer. */
+  readonly editPending: (messageId: MessageId) => void;
   readonly toggleRow: (rowId: string, groupId?: string) => void;
   readonly toggleGroup: (groupId: string) => void;
   readonly openAgents: () => void;
@@ -193,8 +209,7 @@ function useCiteSelection(messageId: MessageId) {
 export interface TimelineRow {
   readonly entry: ThreadFeedEntry & {
     readonly pendingRecordings?: ReadonlyArray<DraftAttachment>;
-    readonly pendingMediaLabel?: string;
-    readonly pendingFileLabel?: string;
+    readonly pendingFiles?: ReadonlyArray<DraftAttachment>;
   };
   /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
@@ -206,6 +221,10 @@ export interface TimelineRow {
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
   /** The cached entry can be out of date while the thread checks in. */
   readonly dimmed?: boolean;
+  /** The user's message waits on this device to be sent. */
+  readonly waiting?: boolean;
+  /** It was certainly not sent yet and can be taken back. */
+  readonly editable?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -314,6 +333,8 @@ const FLEX_ONE_MIN_ZERO = { flex: 1, minWidth: 0 } as const;
 const FLEX_SHRINK = { flexShrink: 1 } as const;
 const FLEX_SHRINK_MIN_ZERO = { flexShrink: 1, minWidth: 0 } as const;
 const NO_SHRINK = { flexShrink: 0 } as const;
+// A sender's thread title leaves at least half the header to the message's first line.
+const AGENT_SENDER_LAYOUT = { flexShrink: 0, maxWidth: "50%" } as const;
 const FLEX_GROW = { flexGrow: 1 } as const;
 const ICON_SLOT = { width: 20 } as const;
 const ICON_SLOT_TOP = { width: 20, paddingTop: 3 } as const;
@@ -503,14 +524,13 @@ export function automationRowId(messageId: string): string {
   return `automation:${messageId}`;
 }
 
+/** Whether the message draws as a folded bubble: an automation's prompt or another agent's message. */
 export function isAutomationMessage(
   message: Extract<ThreadFeedEntry, { type: "message" }>["message"],
 ): boolean {
-  return (
-    message.role === "user" &&
-    !isThreadMoveMessage(message) &&
-    resolveUserMessagePresentation(message).attribution === "automation"
-  );
+  if (message.role !== "user" || isThreadMoveMessage(message)) return false;
+  const { attribution } = resolveUserMessagePresentation(message);
+  return attribution === "automation" || attribution === "agent";
 }
 
 function UserMessageBubbleContent(props: {
@@ -568,6 +588,7 @@ function UserMessageBubbleContent(props: {
                 color={theme.userBubbleForeground}
                 numberOfLines={1}
                 iosRenderer="label"
+                layout={FLEX_SHRINK}
               >
                 {assistantCitationLabel(match.citation)}
               </Text>
@@ -668,7 +689,10 @@ function DeliveryBadge(props: {
   );
 }
 
-/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
+/**
+ * Automation prompts are long, repeated runbooks, and another agent's messages are not the user's
+ * own; a folded bubble keeps both out of the way, as apps/mobile's does.
+ */
 const AutomationMessage = memo(function AutomationMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly expanded: boolean;
@@ -703,7 +727,29 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
   const attachments = message.attachments ?? [];
   const inlineAttachmentIds = inlineReferencedAttachmentIds(message);
-  const summary = (taskTitle ?? text.split(/\r?\n/, 1)[0] ?? "").normalize("NFC");
+  const fromAgent = presentation.attribution === "agent";
+  // A linked environment's agent sent it from a thread there.
+  const sender =
+    message.linkedSender ??
+    (message.senderThreadId
+      ? { environmentId: threadRef.environmentId, threadId: message.senderThreadId }
+      : null);
+  const senderShellTitle = useAtomValue(
+    fromAgent && sender ? environmentThreadShells.quietThreadShellAtom(sender) : noThread,
+    selectThreadTitle,
+  );
+  // A linked sender opens only from a client connected to its environment.
+  const senderReachable = useAtomValue(
+    environmentPresentations.presentationAtom(
+      message.linkedSender?.environmentId ?? threadRef.environmentId,
+    ),
+    (presentation) => presentation !== null,
+  );
+  const openLink = useThreadLinkPress(threadRef);
+  const firstLine = fromAgent
+    ? composerFileLinksToPlainText(text.split(/\r?\n/).find((line) => line.trim() !== "") ?? "")
+    : text.split(/\r?\n/, 1)[0];
+  const summary = (taskTitle ?? firstLine ?? "").trim().normalize("NFC");
   const hasBody =
     text.length > 0 || attachments.length > 0 || citations.length > 0 || body.quotes.length > 0;
   const rowId = automationRowId(message.id);
@@ -719,16 +765,22 @@ const AutomationMessage = memo(function AutomationMessage(props: {
           style={styles.userBubble}
         >
           <Pressable onPress={() => toggleRow(rowId)} layout={AUTOMATION_HEADER_LAYOUT}>
-            <Icon name="calendar.badge.clock" size={14} color={theme.userBubbleForegroundMuted} />
+            <Icon
+              name={fromAgent ? "bubble.left.and.bubble.right" : "calendar.badge.clock"}
+              size={14}
+              color={theme.userBubbleForegroundMuted}
+            />
             <Text
               fontSize={14}
               fontWeight="medium"
               color={theme.userBubbleForegroundMuted}
               numberOfLines={1}
               iosRenderer="label"
-              layout={NO_SHRINK}
+              layout={fromAgent ? AGENT_SENDER_LAYOUT : NO_SHRINK}
             >
-              {m(msg("Automation"))}
+              {fromAgent
+                ? senderShellTitle || message.linkedSender?.title.trim() || m(msg("Agent"))
+                : m(msg("Automation"))}
             </Text>
             {summary.length > 0 ? (
               <Text
@@ -782,6 +834,16 @@ const AutomationMessage = memo(function AutomationMessage(props: {
                 </Text>
               </Pressable>
             ) : null}
+            {fromAgent && sender && senderReachable ? (
+              <Pressable
+                onPress={() => openLink(hostedThreadLink(sender))}
+                layout={AUTOMATION_LINK_LAYOUT}
+              >
+                <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+                  {m(msg("Open thread"))}
+                </Text>
+              </Pressable>
+            ) : null}
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
@@ -796,11 +858,13 @@ const AutomationMessage = memo(function AutomationMessage(props: {
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
   readonly continuesSteer: boolean;
+  readonly waiting: boolean;
+  readonly editable: boolean;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, editPending } = useActions();
   const { message } = props.entry;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
@@ -869,7 +933,6 @@ const UserMessage = memo(function UserMessage(props: {
   const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
   const voiceOnly =
     standaloneMedia &&
-    !props.entry.pendingFileLabel &&
     !body.text.trim() &&
     body.quotes.length === 0 &&
     hasAttachments &&
@@ -889,10 +952,12 @@ const UserMessage = memo(function UserMessage(props: {
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
         ) : null}
-        {props.entry.pendingMediaLabel ? (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
-            {props.entry.pendingMediaLabel}
-          </Text>
+        {props.entry.pendingFiles?.length ? (
+          <PendingAttachments
+            environmentId={threadRef.environmentId}
+            attachments={props.entry.pendingFiles}
+            maxWidth={mediaWidth}
+          />
         ) : null}
         {media.length > 0 ? (
           <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
@@ -913,16 +978,6 @@ const UserMessage = memo(function UserMessage(props: {
             style={voiceOnly ? undefined : styles.userBubble}
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-            {props.entry.pendingFileLabel ? (
-              <Text
-                layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
-                fontSize={16}
-                color={theme.userBubbleForeground}
-                numberOfLines={1}
-              >
-                {props.entry.pendingFileLabel}
-              </Text>
-            ) : null}
             {recordings.map((recording, index) => (
               <Pressable
                 key={recording.id}
@@ -967,8 +1022,19 @@ const UserMessage = memo(function UserMessage(props: {
         <View layout={USER_META_LAYOUT}>
           <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
+            {props.waiting
+              ? m(msg({ context: "message not yet sent" })`Pending`)
+              : formatMessageTime(message.createdAt)}
           </Text>
+          {props.editable ? (
+            <Pressable
+              onPress={() => editPending(message.id)}
+              accessibilityTitle={m(msg("Edit pending message"))}
+              layout={COPY_LAYOUT_28}
+            >
+              <Icon name="square.and.pencil" size={13} color={theme.iconSubtle} />
+            </Pressable>
+          ) : null}
           {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
         </View>
       </View>
@@ -1100,19 +1166,7 @@ const RunFold = memo(function RunFold(props: {
   const m = useMessages();
   const { threadRef, toggleFold, openAgents } = useActions();
   const { entry } = props;
-  const active = !entry.expanded && entry.agents?.active;
-  const count = !entry.expanded && (active || entry.agents?.total);
-  const agentsLabel = entry.agentsOnly
-    ? entry.label
-    : !count
-      ? null
-      : active
-        ? m(
-            msg`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`,
-          )
-        : m(
-            msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
-          );
+  const agentsLink = runFoldAgentsLink(entry, m);
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
   const nowMs = useSecondClock(working);
@@ -1145,6 +1199,7 @@ const RunFold = memo(function RunFold(props: {
             layout={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}
           >
             <Text
+              {...(working ? { font: TABULAR_FONT } : {})}
               fontSize={14}
               fontWeight="medium"
               color={theme.muted}
@@ -1159,7 +1214,7 @@ const RunFold = memo(function RunFold(props: {
             )}
           </Pressable>
         )}
-        {agentsLabel ? (
+        {agentsLink ? (
           <>
             {!entry.agentsOnly ? <View layout={FLEX_GROW} /> : null}
             <Pressable
@@ -1172,15 +1227,16 @@ const RunFold = memo(function RunFold(props: {
                 gap: 4,
               }}
             >
+              {agentsLink.active ? <SubagentStatusDot tone="working" /> : null}
               <Text
                 fontSize={14}
                 fontWeight="medium"
-                color={theme.muted}
+                color={agentsLink.active ? theme.foreground : theme.muted}
                 numberOfLines={1}
                 iosRenderer="core-text"
                 layout={FLEX_SHRINK}
               >
-                {agentsLabel}
+                {agentsLink.label}
               </Text>
               <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
             </Pressable>
@@ -1552,6 +1608,72 @@ export function CommandOutputNotice({ path }: { path: string | null }) {
   );
 }
 
+// A row unmounts when its thread is closed, so a sent retry is kept here until its outcome shows.
+const sentSetupRetriesAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
+
+/** apps/mobile's Retry under a worktree setup that failed or was stopped, while it can still run. */
+function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
+  const m = useMessages();
+  const { threadRef } = useActions();
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  // Each failure or stop has its own completedAt, so it names the attempt this button retries.
+  const stoppedAtAtom = useMemo(
+    () =>
+      Atom.make((get) => {
+        const thread = get(environmentThreadDetails.quietThreadAtom(threadRef));
+        const run = thread?.projection.runs.find((candidate) => candidate.id === runId);
+        return thread &&
+          run &&
+          workspacePreparationRetryRunIds([run], thread.projection.turnItems).size
+          ? (run.completedAt?.epochMilliseconds ?? null)
+          : null;
+      }),
+    [threadRef, runId],
+  );
+  const stoppedAt = useAtomValue(stoppedAtAtom);
+  const stop = `${scopedThreadKey(threadRef)}:${runId}:${stoppedAt}`;
+  const sent = useAtomValue(sentSetupRetriesAtom, (stops) => stops.has(stop));
+  if (!canOperate || stoppedAt === null) return null;
+  const retry = async () => {
+    const stops = appAtomRegistry.get(sentSetupRetriesAtom);
+    if (stops.has(stop)) return;
+    appAtomRegistry.set(sentSetupRetriesAtom, new Set([...stops, stop]));
+    const unlock = () => {
+      unsubscribe();
+      appAtomRegistry.update(
+        sentSetupRetriesAtom,
+        (current) => new Set([...current].filter((sentStop) => sentStop !== stop)),
+      );
+    };
+    // The thread can show the outcome after the reply, so a sent retry stays locked until then.
+    const unsubscribe = appAtomRegistry.subscribe(stoppedAtAtom, unlock);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.retryWorkspacePreparation,
+      { environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId, runId } },
+      { reportFailure: false },
+    );
+    if (result._tag !== "Failure") return;
+    unlock();
+    if (isAtomCommandInterrupted(result)) return;
+    alert(
+      mNow(msg("Could not resume thread")),
+      errorDisplayMessage(squashAtomCommandFailure(result), mNow) ?? mNow(msg("Try again.")),
+    );
+  };
+  return (
+    <View layout={{ flexDirection: "row", marginLeft: 26, paddingTop: 6, paddingBottom: 4 }}>
+      <Button
+        label={m(msg("Retry"))}
+        icon="arrow.clockwise"
+        compact
+        disabled={sent}
+        onPress={() => void retry()}
+      />
+    </View>
+  );
+}
+
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const theme = useTheme();
   const m = useMessages();
@@ -1594,6 +1716,17 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
       )}
     </Pressable>
   );
+  if (
+    item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
+    item.runId !== null
+  ) {
+    return (
+      <View>
+        {errorRow}
+        <WorkspacePreparationRetry runId={item.runId} />
+      </View>
+    );
+  }
   return verificationUrl === undefined ? (
     errorRow
   ) : (
@@ -1882,6 +2015,9 @@ const WorkRow = memo(function WorkRow(props: {
       ) : (
         <WorkRowDetail row={row} fetched={null} liveReasoningText={liveReasoningText} />
       )}
+      {item.type === "run_interrupt_result" && item.runId !== null ? (
+        <WorkspacePreparationRetry runId={item.runId} />
+      ) : null}
     </View>
   );
 });
@@ -2031,7 +2167,7 @@ function Subagents({
             }}
             layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}
           >
-            <View layout={ICON_SLOT}>
+            <View layout={{ minWidth: 20 }}>
               <AgentMark item={agent} />
             </View>
             <Text
@@ -2187,7 +2323,14 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
           />
         );
       }
-      return <UserMessage entry={entry} continuesSteer={props.row.continuesSteer === true} />;
+      return (
+        <UserMessage
+          entry={entry}
+          continuesSteer={props.row.continuesSteer === true}
+          waiting={props.row.waiting === true}
+          editable={props.row.editable === true}
+        />
+      );
     case "run-fold":
       return (
         <RunFold
@@ -2297,6 +2440,45 @@ function McpAppEntry(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
       revision={entry.revision}
       app={entry.app}
     />
+  );
+}
+
+/** What a captain is doing, or that it stopped without an answer: its own work stays hidden. */
+export function CaptainStatusRow(props: {
+  readonly kind: CaptainStatus["kind"];
+  readonly needsYou: boolean;
+  readonly text: string;
+}) {
+  const theme = useTheme();
+  const { openAgents } = useActions();
+  return (
+    <Pressable
+      onPress={openAgents}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingLeft: 16,
+        paddingRight: 16,
+        paddingTop: 4,
+        paddingBottom: 12,
+      }}
+    >
+      <Icon
+        name={
+          props.kind === "unanswered"
+            ? "exclamationmark.circle"
+            : props.needsYou
+              ? "questionmark.circle"
+              : "circle.dashed"
+        }
+        size={13}
+        color={props.needsYou ? theme.warningForeground : theme.iconSubtle}
+      />
+      <Text fontSize={12} fontWeight="medium" color={theme.muted} numberOfLines={1}>
+        {props.text}
+      </Text>
+    </Pressable>
   );
 }
 

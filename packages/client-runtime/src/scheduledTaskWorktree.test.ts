@@ -14,6 +14,8 @@ it("keeps a picked base and otherwise uses the project's default branch", () => 
   expect(scheduledTaskWorktreeBaseRef("\u00a0", [ref("main", true)])).toBe("\u00a0");
   expect(scheduledTaskWorktreeBaseRef("", [ref("feature"), ref("master", true)])).toBe("master");
   expect(scheduledTaskWorktreeBaseRef(" ", [ref("origin/develop", true)])).toBe("origin/develop");
+  expect(scheduledTaskWorktreeBaseRef("", [ref("trunk")])).toBe("trunk");
+  expect(scheduledTaskWorktreeBaseRef("", [ref("trunk"), ref("feature")])).toBe("main");
 });
 
 it("matches local base branches when the search has spaces", () => {

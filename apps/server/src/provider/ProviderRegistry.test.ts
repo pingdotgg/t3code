@@ -577,6 +577,7 @@ const layerDefaultCodexAndSecrets = Layer.mergeAll(
   ServerSecretStore.layer,
   CodexInstallation.CodexInstallation.layer.pipe(
     Layer.provide(Layer.succeed(HostProcess.Environment, {})),
+    Layer.provide(ServerSettingsModule.layerTest()),
   ),
 ).pipe(
   Layer.provide(
@@ -1488,6 +1489,32 @@ it.layer(
         version: "1.0.0",
         message: "Pi is available, but T3 Code could not refresh its models and commands.",
       } satisfies ServerProvider;
+
+      it("clears default options after a completed Pi refresh but not a failed one", () => {
+        const thinking = createModelCapabilities({
+          optionDescriptors: [
+            selectDescriptor("thinking", "Thinking", [{ id: "high", label: "High" }]),
+          ],
+        });
+        const plain = createModelCapabilities({ optionDescriptors: [] });
+        const previous = {
+          ...cachedProvider,
+          models: [{ ...defaultModel, capabilities: thinking }],
+        } satisfies ServerProvider;
+        const completed = {
+          ...cachedProvider,
+          models: [{ ...defaultModel, capabilities: plain }],
+        } satisfies ServerProvider;
+
+        assert.deepStrictEqual(
+          ProviderRegistry.mergeProviderSnapshot(previous, failedProvider).models[0]?.capabilities,
+          thinking,
+        );
+        assert.deepStrictEqual(
+          ProviderRegistry.mergeProviderSnapshot(previous, completed).models,
+          completed.models,
+        );
+      });
 
       it("retains Pi inventories during incomplete probes without restoring removed custom models", () => {
         const incompleteProviders = [
@@ -2688,10 +2715,60 @@ it.layer(
           yield* h.registry.refreshWorkspaceSnapshot({
             instanceId,
             cwd: "/workspace",
-            modelsOnly: true,
+            modelLookup: "list",
           });
           assert.equal(yield* Queue.size(h.scans), 0);
           assert.isUndefined(yield* h.skillsOf("/workspace"));
+        }),
+    );
+
+    it.effect(
+      "rechecks a rejected option even when a model list would reuse the machine catalog",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeWorkspaceRescanHarness;
+          const cwd = "/workspace";
+          const instanceId = h.first.instance.instanceId;
+          yield* Ref.set(h.instances, [
+            { ...h.first.instance, needsWorkspaceModelScan: () => Effect.succeed(false) },
+          ]);
+          yield* h.registry.refreshWorkspaceSnapshot({ instanceId, cwd, modelLookup: "list" });
+          assert.equal(yield* Queue.size(h.scans), 0);
+
+          const retry = yield* h.registry
+            .refreshWorkspaceSnapshot({
+              instanceId,
+              cwd,
+              modelLookup: "recheck",
+            })
+            .pipe(Effect.forkChild);
+          const complete = yield* Effect.raceFirst(
+            h.nextScan(cwd),
+            Fiber.join(retry).pipe(Effect.andThen(Effect.die("skipped the option recheck"))),
+          );
+          yield* complete("before", [
+            { slug: "project", name: "Project", isCustom: false, capabilities: null },
+          ]);
+          assert.equal(
+            (yield* Fiber.join(retry))[0]?.workspaceSnapshots?.[0]?.models?.[0]?.slug,
+            "project",
+          );
+
+          // Once the config is gone, a list must clear the expired override.
+          yield* TestClock.adjust("6 minutes");
+          const listing = yield* h.registry
+            .refreshWorkspaceSnapshot({
+              instanceId,
+              cwd,
+              modelLookup: "list",
+            })
+            .pipe(Effect.forkChild);
+          const finish = yield* Effect.raceFirst(
+            h.nextScan(cwd),
+            Fiber.join(listing).pipe(Effect.andThen(Effect.die("returned stale folder models"))),
+          );
+          yield* finish("after");
+          assert.isUndefined((yield* Fiber.join(listing))[0]?.workspaceSnapshots?.[0]?.models);
         }),
     );
 
