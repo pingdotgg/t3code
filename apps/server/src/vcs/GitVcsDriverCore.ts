@@ -3068,9 +3068,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         /^warning: ignoring broken ref (refs\/remotes\/.+?)\r?$/gm,
       )) {
         const file = path.join(gitCommonDir, ref!);
-        if ((yield* fileSystem.readFile(file)).some((byte) => byte !== 0)) continue;
-        yield* fileSystem.remove(file);
-        yield* Effect.logWarning("Removed a blank remote-tracking ref", { ref });
+        const lock = `${file}.lock`;
+        // Another process may have replaced the ref since. Git only writes it under this lock.
+        yield* Effect.acquireUseRelease(
+          fileSystem.writeFile(lock, new Uint8Array(), { flag: "wx" }),
+          () =>
+            Effect.gen(function* () {
+              if ((yield* fileSystem.readFile(file)).some((byte) => byte !== 0)) return;
+              yield* fileSystem.remove(file);
+              yield* Effect.logWarning("Removed a blank remote-tracking ref", { ref });
+            }),
+          () => fileSystem.remove(lock).pipe(Effect.ignore),
+        ).pipe(Effect.ignore);
       }
     },
     (effect) => Effect.ignore(effect),
