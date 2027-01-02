@@ -88,6 +88,11 @@ export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
   /** When the agent last asked for this watch again while it was already on. */
   requestedAt: Schema.optional(IsoDateTime),
+  /**
+   * Ordinals of the runs that asked for this watch, or pushed or reran checks while it was on.
+   * Absent on watches from before it existed, whose runs are unknown.
+   */
+  askingRunOrdinals: Schema.optional(Schema.Array(NonNegativeInt)),
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   failedChecks: Schema.Array(TrimmedNonEmptyString),
   /** Attempt IDs in failedChecks order, when the host identifies individual attempts. */

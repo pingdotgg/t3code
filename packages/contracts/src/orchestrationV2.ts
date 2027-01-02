@@ -1822,8 +1822,8 @@ const PullRequestWakeSection = Schema.Struct({
 const MonitorPullRequestStamp = Schema.Struct({
   ...ThreadPullRequestKey.fields,
   watchStartedAt: IsoDateTime,
-  /** The watch's `requestedAt` when this wake was made; a later turn can ask for it again. */
-  watchRequestedAt: Schema.optional(IsoDateTime),
+  /** The watch's `askingRunOrdinals` when this wake was made; later runs can still join the watch. */
+  askingRunOrdinals: Schema.optional(Schema.Array(NonNegativeInt)),
   /** Null when the wake is not about one head, so a newer push does not outdate it. */
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   watchEnded: Schema.optional(Schema.Boolean),
@@ -4529,6 +4529,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("thread.pull-request-watch.checks-reopen"),
     commandId: CommandId,
     threadId: ThreadId,
+    /** The run that pushed or reran; absent means the latest one. */
+    runId: Schema.optional(RunId),
     /** A push may change the head. A CI rerun keeps it. */
     afterPush: Schema.optional(Schema.Literal(true)),
   }),

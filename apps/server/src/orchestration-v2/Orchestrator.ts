@@ -1311,9 +1311,13 @@ function syncedPullRequestWatch(
   if (command.watch === null) return undefined;
   // Only the agent sets these, so a read in flight keeps what the watch has now.
   const watch = withUntil(
-    existing?.requestedAt === undefined
-      ? command.watch
-      : { ...command.watch, requestedAt: existing.requestedAt },
+    {
+      ...command.watch,
+      ...(existing?.requestedAt !== undefined && { requestedAt: existing.requestedAt }),
+      ...(existing?.askingRunOrdinals !== undefined && {
+        askingRunOrdinals: existing.askingRunOrdinals,
+      }),
+    },
     existing?.until ?? "checks",
   );
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
@@ -1332,6 +1336,17 @@ function withUntil(
   const { until: _checks, ...rest } = watch;
   return rest;
 }
+
+/** A watch whose earlier runs are unknown stays that way: a partial list would pass for all of them. */
+const askedByRun = (
+  watch: ThreadPullRequestWatch,
+  run: Pick<OrchestrationV2Run, "ordinal"> | null,
+): ThreadPullRequestWatch =>
+  run === null ||
+  watch.askingRunOrdinals === undefined ||
+  watch.askingRunOrdinals.includes(run.ordinal)
+    ? watch
+    : { ...watch, askingRunOrdinals: [...watch.askingRunOrdinals, run.ordinal] };
 
 const withoutChecksAnswer = (
   watch: ThreadPullRequestWatch,
@@ -1753,7 +1768,7 @@ function resumedPullRequestWatchWake(
   message: OrchestrationV2ConversationMessage,
   key: ThreadPullRequestKey,
   endedStartedAt: ThreadPullRequestWatch["startedAt"],
-  startedAt: ThreadPullRequestWatch["startedAt"],
+  watch: ThreadPullRequestWatch,
 ): OrchestrationV2ConversationMessage | undefined {
   const { notification } = message;
   if (notification?.source.kind !== "monitor") return undefined;
@@ -1766,7 +1781,17 @@ function resumedPullRequestWatchWake(
     return undefined;
   }
   const resumed = (stamp: MonitorPullRequestStamp) =>
-    resumes(stamp) ? { ...stamp, watchStartedAt: startedAt } : stamp;
+    resumes(stamp)
+      ? {
+          ...stamp,
+          watchStartedAt: watch.startedAt,
+          ...(stamp.askingRunOrdinals && {
+            askingRunOrdinals: [
+              ...new Set([...stamp.askingRunOrdinals, ...(watch.askingRunOrdinals ?? [])]),
+            ],
+          }),
+        }
+      : stamp;
   return {
     ...message,
     notification: {
@@ -6046,9 +6071,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const stamps = entries.map(({ entry, key, link }, index) => ({
         ...key,
         watchStartedAt: entry.startedAt,
-        ...(link?.watch?.requestedAt === undefined
+        ...(link?.watch?.askingRunOrdinals === undefined
           ? {}
-          : { watchRequestedAt: link.watch.requestedAt }),
+          : { askingRunOrdinals: link.watch.askingRunOrdinals }),
         headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
         ...(entry.watch === null ? { watchEnded: true } : {}),
         ...(entries.length > 1 && sections?.[index] !== undefined
@@ -6217,7 +6242,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageRoles: ["user"],
       });
       for (const message of messages) {
-        const wake = resumedPullRequestWatchWake(message, key, ended.startedAt, watch.startedAt);
+        const wake = resumedPullRequestWatchWake(message, key, ended.startedAt, watch);
         if (wake === undefined) continue;
         yield* emit(
           events,
@@ -6368,20 +6393,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is a subagent; its parent thread watches pull requests.`,
       });
     }
+    let askingRun: OrchestrationV2Run | null = null;
+    if (
+      (command.type === "thread.pull-request.watch" && command.watching) ||
+      command.type === "thread.pull-request-watch.checks-reopen"
+    ) {
+      const { runs } = yield* projectionStore
+        .getThreadRecords(
+          command.threadId,
+          ["runs"],
+          command.type === "thread.pull-request-watch.checks-reopen" && command.runId !== undefined
+            ? { runIds: [command.runId] }
+            : { runStatuses: [], includeLatestExecutedRun: true },
+        )
+        .pipe(mapDispatchError(command));
+      askingRun = latestExecutedRun(runs);
+    }
     // Agent watches use the latest executed run to catch calls racing Stop; users can still watch.
     if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
       command.link?.source === "agent"
     ) {
-      const { runs } = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs"], {
-          runStatuses: [],
-          includeLatestExecutedRun: true,
-        })
-        .pipe(mapDispatchError(command));
-      const latest = latestExecutedRun(runs);
-      if (latest !== null && (yield* stopReachedRun(command, command.threadId, latest.id))) {
+      if (askingRun !== null && (yield* stopReachedRun(command, command.threadId, askingRun.id))) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -7611,7 +7645,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               return link;
             }
             changed = true;
-            return { ...link, watch: withoutChecksAnswer(link.watch, pushedAt) };
+            return {
+              ...link,
+              watch: withoutChecksAnswer(askedByRun(link.watch, askingRun), pushedAt),
+            };
           });
           return changed ? { ...thread, pullRequests } : thread;
         }
@@ -7667,8 +7704,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : !command.watching
                 ? undefined
                 : withUntil(
-                    (existing.watch && { ...existing.watch, requestedAt: startedAt }) ?? {
+                    (existing.watch && {
+                      ...askedByRun(existing.watch, askingRun),
+                      requestedAt: startedAt,
+                    }) ?? {
                       startedAt,
+                      askingRunOrdinals: askingRun === null ? [] : [askingRun.ordinal],
                       headSha: null,
                       failedChecks: [],
                       passed: false,

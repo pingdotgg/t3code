@@ -991,6 +991,7 @@ export const make = Effect.gen(function* () {
         // Stable per command, so a repeated settlement clears an answer read since only once.
         commandId: CommandId.make(`server:pr-push-checks:${threadId}:${item.id}`),
         threadId,
+        ...(item.runId === null ? {} : { runId: item.runId }),
         afterPush: true,
       });
     },

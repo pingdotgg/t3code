@@ -1905,6 +1905,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* send("last");
       yield* read("bbbbbbbbbb", "unseen");
       yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-watch-again`),
+        threadId,
+        ...key,
+        watching: true,
+      });
+      yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.checks-reopen",
         commandId: CommandId.make(`${threadId}-push-again`),
         threadId,
@@ -1913,6 +1920,15 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* TestClock.adjust("1 second");
       yield* read("cccccccccc");
       assert.equal((yield* runOf("unseen"))?.status, "cancelled");
+      // The watch names the run that pushed and the one that asked again; a wake, those so far.
+      const { thread, messages } = yield* orchestrator.getThreadProjection(threadId);
+      const pushed = (yield* runOf("work"))!.ordinal;
+      const askedAgain = (yield* runOf("last"))!.ordinal;
+      assert.deepEqual(thread.pullRequests?.[0]?.watch?.askingRunOrdinals, [pushed, askedAgain]);
+      const source = messages.find(({ id }) => id === `${threadId}-unseen`)?.notification?.source;
+      assert.deepEqual(source?.kind === "monitor" && source.pullRequest?.askingRunOrdinals, [
+        pushed,
+      ]);
       assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, "completed");
     }),
   );

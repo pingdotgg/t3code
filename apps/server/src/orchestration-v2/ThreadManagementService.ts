@@ -1824,20 +1824,10 @@ const make = Effect.gen(function* () {
           if (run.ordinal < anchorRun.ordinal && !continued.has(run.id)) dropped.add(run.id);
         }
       }
-      // A watch belongs to the thread, so the turn that ran when it was asked for tells whose it is.
-      const watchRunIds = (...askedAt: ReadonlyArray<string | undefined>) =>
-        askedAt.flatMap((at) => {
-          if (at === undefined) return [];
-          const askedMs = Date.parse(at);
-          let asking: { readonly id: RunId; readonly startedMs: number } | undefined;
-          for (const { id, startedAt } of all.runs) {
-            if (startedAt === null) continue;
-            const startedMs = DateTime.toEpochMillis(startedAt);
-            if (startedMs <= askedMs && (asking === undefined || startedMs >= asking.startedMs))
-              asking = { id, startedMs };
-          }
-          return asking === undefined ? [] : [asking.id];
-        });
+      // A watch belongs to the thread, so it records the runs that asked for it.
+      const runIdByOrdinal = new Map(all.runs.map((run) => [run.ordinal, run.id]));
+      const askingRunIds = (ordinals: ReadonlyArray<number>) =>
+        ordinals.flatMap((ordinal) => runIdByOrdinal.get(ordinal) ?? []);
       // Background wakes name no source run. After a restart reran only other runs' work, they
       // report that work until a run of this wait starts more.
       let wakesAreOthers = false;
@@ -1860,9 +1850,11 @@ const make = Effect.gen(function* () {
           if (sourceRunId !== undefined) return [sourceRunId];
           const source = message.notification?.source;
           if (source?.kind === "monitor" && source.pullRequest !== undefined) {
-            return [source.pullRequest, ...(source.otherPullRequests ?? [])].flatMap((stamp) =>
-              watchRunIds(stamp.watchStartedAt, stamp.watchRequestedAt),
-            );
+            const stamps = [source.pullRequest, ...(source.otherPullRequests ?? [])];
+            // A wake from before runs were recorded may be for any of them.
+            return stamps.some((stamp) => stamp.askingRunOrdinals === undefined)
+              ? []
+              : stamps.flatMap((stamp) => askingRunIds(stamp.askingRunOrdinals ?? []));
           }
           const answeredRunId = answeredRunByMessageId.get(message.id);
           return answeredRunId === undefined ? [] : [answeredRunId];
@@ -1968,10 +1960,9 @@ const make = Effect.gen(function* () {
         isDelegatedAppThread(all.thread) &&
         all.thread.pullRequests?.some(
           (link) =>
+            link.watch?.askingRunOrdinals !== undefined &&
             awaitsPullRequest([link]) &&
-            watchRunIds(link.watch?.startedAt, link.watch?.requestedAt).some(
-              (runId) => !dropped.has(runId),
-            ),
+            askingRunIds(link.watch.askingRunOrdinals).some((runId) => !dropped.has(runId)),
         )
       ) {
         return { resultRun: undefined, runs: records.runs };
