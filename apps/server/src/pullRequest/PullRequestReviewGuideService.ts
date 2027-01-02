@@ -13,6 +13,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   PullRequestOperationError,
   type PullRequestDetail,
@@ -42,6 +43,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { PATCH_RENDER_PREFIX_ARGS } from "../vcs/GitVcsDriverCore.ts";
 import * as PullRequestService from "./PullRequestService.ts";
+import { findPullRequestCheckout } from "./pullRequestCheckout.ts";
 import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
 import { normalizeReviewGuide, parseReviewGuideChange } from "./pullRequestReviewGuideNormalize.ts";
@@ -87,7 +89,7 @@ const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const guides = yield* PullRequestReviewGuides.PullRequestReviewGuideRepository;
   const projects = yield* ProjectService.ProjectService;
-  const repositoryIdentityResolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const textGeneration = yield* TextGeneration.TextGeneration;
@@ -101,60 +103,29 @@ const make = Effect.gen(function* () {
   // Serialize claims and guide writes so a newer claim cannot steal ownership between checking and storing.
   const ownership = yield* Semaphore.make(1);
 
-  const keyFor = Effect.fn("PullRequestReviewGuideService.keyFor")(function* (
+  const locate = Effect.fn("PullRequestReviewGuideService.locate")(function* (
     input: PullRequestRef,
   ) {
-    const project = Option.getOrUndefined(
+    const selected = Option.getOrUndefined(
       yield* projects.getShell(input.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
     );
-    if (project === undefined) {
+    const project =
+      selected === undefined
+        ? undefined
+        : ((yield* findPullRequestCheckout(
+            repositoryIdentities,
+            input,
+            selected,
+            projects.listShells().pipe(Effect.orElseSucceed(() => [])),
+          )) ?? selected);
+    const key = pullRequestSyncKey(input, project?.repositoryIdentity);
+    if (key === null || project === undefined) {
       return yield* new PullRequestOperationError({
         operation: "reviewGuide",
         detail: "Could not identify this pull request's host.",
       });
     }
-    const key = pullRequestSyncKey(input, project.repositoryIdentity ?? undefined);
-    const shells = yield* projects.listShells().pipe(Effect.orElseSucceed(() => []));
-    for (const candidate of [
-      project,
-      ...(input.host === undefined
-        ? []
-        : shells.filter((shell) => shell.id !== project.id && shell.archivedAt == null)),
-    ]) {
-      for (const workspaceRoot of [
-        candidate.workspaceRoot,
-        ...(candidate.trackedFolders ?? []).map((folder) => folder.path),
-      ]) {
-        const identity =
-          workspaceRoot === candidate.workspaceRoot && candidate.repositoryIdentity != null
-            ? candidate.repositoryIdentity
-            : yield* repositoryIdentityResolver
-                .resolve(workspaceRoot)
-                .pipe(Effect.orElseSucceed(() => null));
-        const candidateKey = pullRequestSyncKey(input, identity);
-        if (
-          candidateKey !== null &&
-          ownPullRequestRepositories(identity).some(
-            (own) =>
-              own.key.host === candidateKey.host && own.key.repository === candidateKey.repository,
-          )
-        ) {
-          return { key: candidateKey, workspaceRoot, identity, projectId: candidate.id };
-        }
-      }
-    }
-    if (key === null) {
-      return yield* new PullRequestOperationError({
-        operation: "reviewGuide",
-        detail: "Could not identify this pull request's host.",
-      });
-    }
-    return {
-      key,
-      workspaceRoot: project.workspaceRoot,
-      identity: project.repositoryIdentity,
-      projectId: project.id,
-    };
+    return { key, project };
   });
 
   const requireOwnRepository = Effect.fn("PullRequestReviewGuideService.requireOwnRepository")(
@@ -190,7 +161,11 @@ const make = Effect.gen(function* () {
   const get: PullRequestReviewGuideService["Service"]["get"] = Effect.fn(
     "PullRequestReviewGuideService.get",
   )(function* (input) {
-    const { key } = yield* keyFor(input);
+    // Clients poll this while a guide is written; a full reference needs no checkout to be keyed.
+    const key =
+      (input.host !== undefined && input.repository.includes("/")
+        ? pullRequestSyncKey(input)
+        : null) ?? (yield* locate(input)).key;
     const [guide, detail, current] = yield* Effect.all(
       [readStored(key), pullRequests.detail(input), Ref.get(runs)],
       { concurrency: "unbounded" },
@@ -493,9 +468,8 @@ const make = Effect.gen(function* () {
 
   const write = Effect.fn("PullRequestReviewGuideService.write")(function* (
     input: PullRequestRef,
-    projectId: PullRequestRef["projectId"],
+    project: OrchestrationProjectShell,
     key: ThreadPullRequestKey,
-    workspaceRoot: string,
     locator: RepositoryIdentity["locator"],
     detail: PullRequestDetail,
     headSha: string,
@@ -511,14 +485,14 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-    const projectSettings = resolveProjectSettings(settings, projectId).settings;
+    const projectSettings = resolveProjectSettings(settings, project.id).settings;
     const modelSelection = ServerSettings.resolveReviewGuideModelSelection(
       projectSettings,
       providers,
-      projectId,
+      project.id,
     );
     const { generated, change } = yield* checkoutHead(
-      workspaceRoot,
+      project.workspaceRoot,
       locator,
       detail,
       headSha,
@@ -532,9 +506,9 @@ const make = Effect.gen(function* () {
             generated: textGeneration.generateReviewGuide({
               ...reviewGuideInputFromPullRequest(detail, activity, checkout.baseCommit),
               cwd: checkout.path,
-              projectCwd: workspaceRoot,
+              projectCwd: project.workspaceRoot,
               modelSelection,
-              projectId,
+              projectId: project.id,
               instructions: projectSettings.reviewGuideInstructions,
               stack: checkout.stack,
             }),
@@ -585,8 +559,8 @@ const make = Effect.gen(function* () {
         detail: "Review guides are off. Turn them on in Settings → Source control & issues.",
       });
     }
-    const { key, workspaceRoot, identity, projectId } = yield* keyFor(input);
-    const locator = yield* requireOwnRepository(key, identity);
+    const { key, project } = yield* locate(input);
+    const locator = yield* requireOwnRepository(key, project.repositoryIdentity);
     const runKey = keyString(key);
     yield* pullRequests.invalidate({ reference: input });
     const [detail, stored] = yield* Effect.all([pullRequests.detail(input), readStored(key)], {
@@ -638,17 +612,7 @@ const make = Effect.gen(function* () {
       });
     // Servers sharing this repository's refs (linked worktrees) must not name the same base ref.
     const runId = yield* random.uuidV4();
-    yield* write(
-      input,
-      projectId,
-      key,
-      workspaceRoot,
-      locator,
-      detail,
-      currentHeadSha,
-      runId,
-      owns,
-    ).pipe(
+    yield* write(input, project, key, locator, detail, currentHeadSha, runId, owns).pipe(
       Effect.andThen(finish(null)),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)

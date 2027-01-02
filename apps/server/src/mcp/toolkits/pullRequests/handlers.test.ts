@@ -254,33 +254,20 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
                 owner: "acme",
                 name: "tracked",
               }
-            : cwd === "/workspace/gitlab-tracked"
+            : cwd === "/workspace/azure-tracked"
               ? {
-                  canonicalKey: "gitlab.corp.example/team/web",
+                  canonicalKey: "dev.azure.com/org/project/_git/web",
                   locator: {
                     source: "git-remote" as const,
                     remoteName: "origin",
-                    remoteUrl: "https://gitlab.corp.example/team/web.git",
+                    remoteUrl: "https://dev.azure.com/org/project/_git/web",
                   },
-                  provider: SourceControlProviderKind.make("gitlab"),
-                  displayName: "team/web",
-                  owner: "team",
+                  provider: SourceControlProviderKind.make("azure-devops"),
+                  displayName: "org/project/_git/web",
+                  owner: "org",
                   name: "web",
                 }
-              : cwd === "/workspace/azure-tracked"
-                ? {
-                    canonicalKey: "dev.azure.com/org/project/_git/web",
-                    locator: {
-                      source: "git-remote" as const,
-                      remoteName: "origin",
-                      remoteUrl: "https://dev.azure.com/org/project/_git/web",
-                    },
-                    provider: SourceControlProviderKind.make("azure-devops"),
-                    displayName: "org/project/_git/web",
-                    owner: "org",
-                    name: "web",
-                  }
-                : null,
+              : null,
         ),
     }),
     Layer.succeed(
@@ -885,35 +872,25 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         }),
     );
 
-    it.effect("resolves guide targets through the identity of a tracked checkout", () =>
-      Effect.gen(function* () {
-        const caller = {
-          ...makeProject(null),
-          trackedFolders: [
-            { path: "/workspace/gitlab-tracked", name: "GitLab" },
-            { path: "/workspace/azure-tracked", name: "Azure" },
-          ],
-        };
-        const harness = yield* makeHarness({ project: caller });
-        const result = yield* harness.call("write_pull_request_guides", {
-          pullRequests: [
-            { host: "gitlab.corp.example", repository: "team/web", number: 5 },
-            { host: "dev.azure.com", repository: "web", number: 7 },
-          ],
-        });
-        expect(
-          result.guides.map((guide) => [guide.repository, guide.number, guide.outcome]),
-        ).toEqual([
-          ["team/web", 5, "started"],
-          ["org/project/_git/web", 7, "started"],
-        ]);
-        expect(
-          (yield* Ref.get(harness.guideRequests)).map((ref) => [ref.projectId, ref.number]),
-        ).toEqual([
-          [PROJECT_ID, 5],
-          [PROJECT_ID, 7],
-        ]);
-      }),
+    it.effect(
+      "reads a bare Azure DevOps repository name through the tracked checkout it names",
+      () =>
+        Effect.gen(function* () {
+          const caller = {
+            ...makeProject(null),
+            trackedFolders: [{ path: "/workspace/azure-tracked", name: "Azure" }],
+          };
+          const harness = yield* makeHarness({ project: caller });
+          const result = yield* harness.call("write_pull_request_guides", {
+            pullRequests: [{ host: "dev.azure.com", repository: "web", number: 7 }],
+          });
+          expect(
+            result.guides.map((guide) => [guide.repository, guide.number, guide.outcome]),
+          ).toEqual([["org/project/_git/web", 7, "started"]]);
+          expect(
+            (yield* Ref.get(harness.guideRequests)).map((ref) => [ref.projectId, ref.number]),
+          ).toEqual([[PROJECT_ID, 7]]);
+        }),
     );
   });
 

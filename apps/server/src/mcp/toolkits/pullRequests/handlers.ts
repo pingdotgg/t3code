@@ -57,10 +57,7 @@ import {
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import { reviewPositionsInPatch } from "../../../pullRequest/pullRequestReviewPosition.ts";
-import {
-  ownPullRequestRepositories,
-  pullRequestSyncKey,
-} from "../../../pullRequest/pullRequestSyncKey.ts";
+import { findPullRequestCheckout } from "../../../pullRequest/pullRequestCheckout.ts";
 import { endedNote } from "../../../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
@@ -337,54 +334,6 @@ function listThreadPullRequests(
   };
 }
 
-function projectForPullRequest(
-  projects: ReadonlyArray<OrchestrationProjectShell>,
-  target: { readonly host: string; readonly repository: string },
-  preferred: OrchestrationProjectShell | undefined,
-  resolveRepositoryIdentity: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"]["resolve"],
-): Effect.Effect<OrchestrationProjectShell | undefined> {
-  // Match the guide service's host-level repository key, including Azure DevOps org/project/_git/repo.
-  const matches = (project: OrchestrationProjectShell, identity = project.repositoryIdentity) => {
-    const own = pullRequestSyncKey(
-      { projectId: project.id, host: target.host, repository: target.repository, number: 1 },
-      identity ?? undefined,
-    );
-    return (
-      own !== null &&
-      ownPullRequestRepositories(identity).some(
-        ({ key }) => own.host === key.host && own.repository === key.repository,
-      )
-    );
-  };
-  return Effect.gen(function* () {
-    const candidates = [
-      ...(preferred === undefined ? [] : [preferred]),
-      ...projects.filter((project) => project.id !== preferred?.id),
-    ];
-    for (const project of candidates) {
-      const projectWithIdentity =
-        project.repositoryIdentity == null
-          ? yield* resolveRepositoryIdentity(project.workspaceRoot).pipe(
-              Effect.orElseSucceed(() => null),
-              Effect.map((identity) =>
-                identity === null ? project : { ...project, repositoryIdentity: identity },
-              ),
-            )
-          : project;
-      if (matches(projectWithIdentity)) return projectWithIdentity;
-      for (const folder of projectWithIdentity.trackedFolders ?? []) {
-        const identity = yield* resolveRepositoryIdentity(folder.path).pipe(
-          Effect.orElseSucceed(() => null),
-        );
-        if (identity !== null && matches(projectWithIdentity, identity)) {
-          return { ...projectWithIdentity, repositoryIdentity: identity };
-        }
-      }
-    }
-    return undefined;
-  });
-}
-
 const isPushHooksUnapproved = Schema.is(GitManager.GitPushHooksUnapprovedError);
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
@@ -544,7 +493,7 @@ const make = Effect.gen(function* () {
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
 
   const projects = yield* ProjectService.ProjectService;
-  const repositoryIdentityResolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
   // The administrator's limit, fixed for the server's life as it is where turns start.
   const maxRuntimeMode = (yield* ServerSettings.ServerSettingsService).managedPolicy?.limits
@@ -690,26 +639,20 @@ const make = Effect.gen(function* () {
         : yield* pullRequests
             .addressedProject(callerThread.projectId)
             .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
+    const checkoutOf = (target: { readonly host: string; readonly repository: string }) =>
+      findPullRequestCheckout(repositoryIdentities, target, callerProject, Effect.succeed(known));
     // A pull request named by host and repository builds its URL through the project that holds
     // it, which need not be the caller's.
     const urlProject = (input: PullRequestTargetInput) =>
       input.url === undefined && input.host !== undefined && input.repository !== undefined
-        ? projectForPullRequest(
-            known,
-            { host: input.host, repository: input.repository },
-            callerProject,
-            repositoryIdentityResolver.resolve,
-          ).pipe(Effect.map((project) => project ?? callerProject))
+        ? checkoutOf({ host: input.host, repository: input.repository }).pipe(
+            Effect.map((project) => project ?? callerProject),
+          )
         : Effect.succeed(callerProject);
     return yield* Effect.forEach(targets, (input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input, yield* urlProject(input));
-        const project = yield* projectForPullRequest(
-          known,
-          target,
-          callerProject,
-          repositoryIdentityResolver.resolve,
-        );
+        const project = yield* checkoutOf(target);
         return { input, target, project, callerProject, failure: null };
       }).pipe(
         Effect.catch((error) =>
