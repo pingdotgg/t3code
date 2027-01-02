@@ -6,6 +6,10 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
+/** The notice of a turn that started without a checkpoint. Clients show it translated. */
+export const CHECKPOINT_NOT_SAVED_NOTICE =
+  "Could not save a checkpoint. Restoring files to before this turn may not work.";
+
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 /** Only error items are read, so callers may pass items stripped of other fields. */
 type FailureScanTurnItem =
