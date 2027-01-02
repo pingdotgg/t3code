@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
+import { isSamePairingHost } from "@t3tools/shared/remote";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
@@ -147,7 +148,11 @@ export function AddEnvironmentScreen() {
     dismissKeyboard();
     setConnecting(true);
     setError(null);
-    const pairingUrl = buildPairingUrl(host, code, linkPin.host === host ? linkPin.pin : undefined);
+    const pairingUrl = buildPairingUrl(
+      host,
+      code,
+      isSamePairingHost(linkPin.host, host) ? linkPin.pin : undefined,
+    );
     const paired =
       routeFor === undefined
         ? runAtomCommand(appAtomRegistry, connectPairingUrl, pairingUrl)

@@ -91,6 +91,29 @@ it.effect("does not keep a first-contact key the host could not prove", () =>
   ),
 );
 
+it.effect("keeps the key a pairing saved while a first contact was proving another", () => {
+  let savePaired = Effect.void;
+  return Effect.gen(function* () {
+    const secureEndpoint = yield* makeSecureEndpoint;
+    const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+    savePaired = Effect.orDie(credentials.putHostPin(environmentId, "pin-paired"));
+    const blocked = yield* secureEndpoint(endpoint, environmentId, {
+      descriptor: descriptorOffering("pin-first"),
+    }).pipe(Effect.flip);
+    assert.strictEqual(blocked.reason, "host-identity-changed");
+    assert.deepStrictEqual(yield* credentials.getHostPin(environmentId), Option.some("pin-paired"));
+  }).pipe(
+    provideMemoryCredentials,
+    Effect.provideService(ClientCapabilities.E2eeTunnel, {
+      forward: Option.some(() => Effect.as(savePaired, "http://127.0.0.1:4100/")),
+    }),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("descriptor is given")),
+    ),
+  );
+});
+
 it.effect("stops a browser before it sends anything to a host that requires encryption", () =>
   Effect.gen(function* () {
     const secureEndpoint = yield* makeSecureEndpoint;

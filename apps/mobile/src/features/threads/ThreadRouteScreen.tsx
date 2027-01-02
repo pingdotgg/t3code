@@ -867,6 +867,7 @@ function ThreadRouteContent(
     };
   })();
   const navigation = useNavigation();
+  const closeInspectorSheet = use(InspectorSheetContext);
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
@@ -1783,7 +1784,10 @@ function ThreadRouteContent(
         onReconnectEnvironment={handleReconnectEnvironment}
         connectionHostKeyProblem={routeHostKeyProblem}
         onOpenEnvironmentSettings={() => {
-          if (environmentId) navigation.navigate("SettingsEnvironmentDetail", { environmentId });
+          if (!environmentId) return;
+          const open = () => navigation.navigate("SettingsEnvironmentDetail", { environmentId });
+          if (closeInspectorSheet) closeInspectorSheet(open);
+          else open();
         }}
         canSwitchThreadProvider={composer.canSwitchThreadProvider}
         onRespondToApproval={requests.onRespondToApproval}

@@ -106,6 +106,7 @@ function headline(
   failure: ConnectionAttemptError | null,
   resolve: M,
 ): string {
+  if (located.cause === "offline") return resolve(msg("This device is offline"));
   // These are about the host's encryption key; by hop alone they would read as a tunnel outage.
   if (failure?.reason === "host-key-unverified") {
     return resolve(
@@ -119,8 +120,6 @@ function headline(
     return resolve(msg`${{ host }}'s encryption key changed`);
   }
   switch (located.cause) {
-    case "offline":
-      return resolve(msg("This device is offline"));
     case "session_pending":
       return resolve(msg("This device is still loading its T3 Connect sign-in"));
     case "sign_in_missing":

@@ -153,7 +153,12 @@ const connectTunnel = Effect.fn("E2eeTunnel.connect")(function* (input: {
       secure.off("error", failed);
       resume(Effect.void);
     });
-  });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: "10 seconds",
+      orElse: () => Effect.fail(new E2eeTunnelError({ reason: "handshake" })),
+    }),
+  );
   const key = secure.getPeerX509Certificate()?.publicKey.export({ type: "spki", format: "der" });
   if (key === undefined || spkiPin(key) !== input.pin) {
     return yield* new E2eeTunnelError({ reason: "pin-mismatch" });
@@ -171,10 +176,6 @@ export const verifyTunnel = Effect.fn("E2eeTunnel.verify")(function* (input: {
 }) {
   yield* connectTunnel({ tunnelUrl: e2eeTunnelUrl(input.httpBaseUrl), pin: input.pin }).pipe(
     Effect.scoped,
-    Effect.timeoutOrElse({
-      duration: "10 seconds",
-      orElse: () => Effect.fail(new E2eeTunnelError({ reason: "handshake" })),
-    }),
   );
 });
 

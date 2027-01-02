@@ -313,10 +313,10 @@ export class PairingGrantStore extends Context.Service<
     readonly revokeConnectDevicesExcept: (
       keepProofKeyThumbprint: string | null,
     ) => Effect.Effect<number, BootstrapCredentialInternalError>;
-    readonly listActive: () => Effect.Effect<
-      ReadonlyArray<AuthPairingLink>,
-      BootstrapCredentialInternalError
-    >;
+    /** `includeUnlisted` adds T3 Connect requests nobody is asked about, or that are approved. */
+    readonly listActive: (options?: {
+      readonly includeUnlisted?: boolean;
+    }) => Effect.Effect<ReadonlyArray<AuthPairingLink>, BootstrapCredentialInternalError>;
     readonly streamChanges: Stream.Stream<BootstrapCredentialChange>;
     readonly revoke: (id: string) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
     readonly consume: (
@@ -477,15 +477,16 @@ const make = Effect.gen(function* () {
   const listActive: PairingGrantStore["Service"]["listActive"] = Effect.fn(
     "PairingGrantStore.listActive",
   )(
-    function* () {
+    function* (options) {
       const now = yield* DateTime.now;
       const rows = yield* pairingLinks.listActive({ now });
       // An approved request only waits for its device to come back and spend it.
       return rows
         .filter(
           (row) =>
-            !(row.requiresConnectApproval === 1 && row.connectApproved === 1) &&
-            isListedConnectRequest(row),
+            options?.includeUnlisted === true ||
+            (!(row.requiresConnectApproval === 1 && row.connectApproved === 1) &&
+              isListedConnectRequest(row)),
         )
         .map((row) => toPairingLink(row, codeFor));
     },

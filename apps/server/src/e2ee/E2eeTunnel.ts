@@ -21,8 +21,8 @@ import {
   isTailscalePeerRequest,
   resolveClientIpAddress,
 } from "../auth/utils.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
-import { TlsIdentity } from "./TlsIdentity.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TlsIdentity from "./TlsIdentity.ts";
 import { markTunnelConnection, tunnelOrigin } from "./tunnelConnections.ts";
 
 // The upgrade needs no credential, so unfinished handshakes are given a deadline and capped, per
@@ -78,7 +78,7 @@ const handler = Effect.gen(function* () {
   ) {
     return HttpServerResponse.text("Bad Request", { status: 400 });
   }
-  const identity = yield* TlsIdentity;
+  const identity = yield* TlsIdentity.TlsIdentity;
   const client = resolveClientIpAddress(request) ?? "";
   if (!mayOpenTunnel(client)) {
     return HttpServerResponse.text("Service Unavailable", { status: 503 });
@@ -191,7 +191,7 @@ const FORWARDING_HEADERS = ["x-forwarded-for", "forwarded", "x-real-ip"];
  */
 export const layerEncryptedConnectionsOnly = HttpRouter.middleware(
   Effect.gen(function* () {
-    const serverSettings = yield* ServerSettingsService;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
     const inTheClear = new Set<NodeNet.Socket>();
     yield* (yield* serverSettings.subscribeChanges).pipe(
       Stream.filter((settings) => settings.requireEncryptedConnections),

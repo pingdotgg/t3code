@@ -147,6 +147,11 @@ export const makeSecureEndpoint = Effect.gen(function* () {
       ));
     // Not before the handshake: a made-up key would lock this device out of the real host.
     if (trusted.firstContact === true) {
+      // Pairing can have saved the key its link named during the handshake.
+      const saved = yield* credentials.getHostPin(environmentId);
+      if (Option.isSome(saved) && saved.value !== pin) {
+        return yield* hostIdentityChangedError(known.descriptor?.label, pin);
+      }
       yield* credentials.putHostPin(environmentId, pin);
     }
     proven.set(provenKey, httpBaseUrl);

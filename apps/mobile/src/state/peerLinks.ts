@@ -51,6 +51,7 @@ const EMPTY_CONNECTED_IDS_ATOM = Atom.make<ReadonlyArray<EnvironmentId>>([]).pip
 const EMPTY_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 
 const trustedHostPinsAtom = createTrustedHostPinsAtom(
+  connectionAtomRuntime,
   environmentSession.preparedConnectionValueAtom,
 );
 

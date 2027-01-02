@@ -39,6 +39,7 @@ export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(conn
 
 // The host key this app's own connection to a machine trusts, for the machine that links to it.
 const trustedHostPinsAtom = createTrustedHostPinsAtom(
+  connectionAtomRuntime,
   environmentSession.preparedConnectionValueAtom,
 );
 

@@ -175,6 +175,9 @@ export interface DirectDpopConnection {
   /** The credential store key. */
   readonly connectionId: string;
   readonly httpBaseUrl: string;
+  /** With `e2eeTunnelPin`, reopens the tunnel's local end when `httpBaseUrl` stopped. */
+  readonly addressHttpBaseUrl?: string;
+  readonly e2eeTunnelPin?: string;
 }
 
 export interface PreparedConnection {

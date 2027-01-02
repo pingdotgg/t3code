@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isSamePairingHost } from "@t3tools/shared/remote";
 import { useMessages, T, useGT } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { ListRow } from "../../components/ui/ListRow";
@@ -216,7 +217,7 @@ function PairingForm({
     const pairingUrl = buildPairingUrl(
       hostInput,
       codeInput,
-      linkPin?.host === hostInput ? linkPin.pin : undefined,
+      linkPin && isSamePairingHost(linkPin.host, hostInput) ? linkPin.pin : undefined,
     );
     setOwnAttempt(true);
     setSubmitError(null);

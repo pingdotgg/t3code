@@ -240,6 +240,7 @@ export function SavedBackendListRow({
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
   const trustHostIdentity = useAtomCommand(environmentCatalog.trustHostIdentity);
   const offeredHostKey = environment.connection.offeredHostKey;
+  const isolatedLabel = <bdi>{environment.label}</bdi>;
   const {
     diagnosis: currentDiagnosis,
     state: connectionState,
@@ -390,7 +391,7 @@ export function SavedBackendListRow({
             <div className="flex items-center justify-between gap-3 px-4 py-2 text-muted-foreground text-xs">
               <span>
                 <T>
-                  Trust it only if <Var>{environment.label}</Var> shows{" "}
+                  Trust it only if <Var>{isolatedLabel}</Var> shows{" "}
                   <Var>
                     <span className="font-mono text-foreground">{offeredHostKey.fingerprint}</span>
                   </Var>{" "}

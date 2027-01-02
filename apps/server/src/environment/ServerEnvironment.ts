@@ -393,7 +393,8 @@ export const make = Effect.gen(function* () {
   // A settings `environmentName` renames this environment live; empty uses the machine's name.
   // Settings are cached in memory, but a reload can wait on disk, so a stall keeps the last name.
   // `encryptedOnly` lets a browser say why it cannot connect before it sends a code or token.
-  let lastSettingsFields = { name: "", encryptedOnly: false };
+  // Until settings are read once they count as encrypted-only, as they do for the gate itself.
+  let lastSettingsFields = { name: "", encryptedOnly: true };
   const settingsFields = serverSettings.getSettings.pipe(
     Effect.map((settings) => {
       lastSettingsFields = {
@@ -404,7 +405,6 @@ export const make = Effect.gen(function* () {
     }),
     Effect.timeoutOption("1 second"),
     Effect.map(Option.getOrElse(() => lastSettingsFields)),
-    // Unreadable settings count as encrypted-only, as they do for the gate itself.
     Effect.orElseSucceed(() => ({ ...lastSettingsFields, encryptedOnly: true })),
   );
 

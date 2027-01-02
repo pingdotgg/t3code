@@ -34,6 +34,7 @@ import {
 } from "../connection/model.ts";
 import { isLanAddress } from "../connection/routes.ts";
 import {
+  currentHttpBaseUrl,
   type Endpoint,
   makeSecureEndpoint,
   type SecuredEndpoint,
@@ -105,6 +106,8 @@ export interface AuthorizedRemoteHttpEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly httpBaseUrl: string;
+  /** The host's own address, when `httpBaseUrl` is this device's end of its encrypted tunnel. */
+  readonly addressHttpBaseUrl?: string;
   readonly httpAuthorization: Extract<PreparedHttpAuthorization, { readonly _tag: "Dpop" }>;
 }
 
@@ -296,6 +299,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const httpClient = yield* HttpClient.HttpClient;
   const random = yield* SecureRandom.SecureRandom;
+  const tunnel = yield* ClientCapabilities.E2eeTunnel;
   const secureEndpoint = yield* makeSecureEndpoint;
   const tokenLock = yield* Semaphore.make(1);
   const startedAt = yield* Clock.monotonicTimeNanos;
@@ -1012,10 +1016,23 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         ) {
           return current;
         }
+        // A socket outlives its forwarder, whose port any app on the device can take after it.
+        const httpBaseUrl = yield* currentHttpBaseUrl(connection).pipe(
+          Effect.provideService(ClientCapabilities.E2eeTunnel, tunnel),
+          Effect.mapError(
+            (error) =>
+              new ConnectionTransientError({
+                reason: "remote-unavailable",
+                ...translatableDetail(
+                  msg`Could not open the encrypted tunnel: ${{ cause: error.detail }}`,
+                ),
+              }),
+          ),
+        );
         const proof = yield* signer
           .createProof({
             method: "POST",
-            url: environmentEndpointUrl(connection.httpBaseUrl, "/oauth/token"),
+            url: environmentEndpointUrl(httpBaseUrl, "/oauth/token"),
           })
           .pipe(
             Effect.mapError(
@@ -1023,7 +1040,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
             ),
           );
         const access = yield* exchangeRemoteDpopAccessToken({
-          httpBaseUrl: connection.httpBaseUrl,
+          httpBaseUrl,
           credential: current.accessToken,
           credentialType: AuthAccessTokenType,
           dpopProof: proof,
@@ -1087,7 +1104,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         connectionMethod: "direct",
       });
       const endpoint = yield* secureEndpoint(input, descriptor.environmentId, { descriptor });
-      const connection = { connectionId: input.connectionId, httpBaseUrl: endpoint.httpBaseUrl };
+      const connection = { connectionId: input.connectionId, ...securedAddress(endpoint) };
       const minted = yield* directDpopToken(connection);
       const authorized = (
         credential: DpopConnectionCredential,
@@ -1366,7 +1383,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               : endpointAt(input.directHttpBaseUrl),
             token.environmentId,
             { descriptor, reuseProven: true },
-          ).pipe(Effect.map((endpoint) => httpAuthorization(token, endpoint))),
+          ).pipe(
+            Effect.map((endpoint) => ({
+              ...httpAuthorization(token, endpoint),
+              addressHttpBaseUrl: endpoint.addressHttpBaseUrl,
+            })),
+          ),
         ),
         Effect.withSpan("environment.authorization.http"),
         withRelayClientTracing,

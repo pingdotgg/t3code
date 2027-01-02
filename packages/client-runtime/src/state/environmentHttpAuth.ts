@@ -256,6 +256,8 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   };
 
   let httpBaseUrl = input.prepared.httpBaseUrl;
+  // What the supervisor knows this origin by, when its tunnel reopened on another port.
+  let supervisedOrigin = httpBaseUrl;
   let requestInFlight = false;
   const requestUrlFor = (baseUrl: string) =>
     input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
@@ -299,6 +301,10 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
             .pipe(Effect.mapError(authFetchError));
           // A learned direct route keeps its own address; its tunnel may have moved ports.
           httpBaseUrl = current.httpBaseUrl;
+          supervisedOrigin =
+            current.addressHttpBaseUrl === hostHttpBaseUrl(input.prepared)
+              ? input.prepared.httpBaseUrl
+              : httpBaseUrl;
           authorization = current.httpAuthorization;
         }
       }
@@ -337,7 +343,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
           continue;
         }
         if (isHttpOriginTransportFailure(result.failure)) {
-          yield* reportHttpOriginTransportFailure(httpBaseUrl);
+          yield* reportHttpOriginTransportFailure(supervisedOrigin);
         }
         return yield* result.failure;
       }
@@ -363,7 +369,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
     Effect.timeoutOrElse({
       duration: input.timeoutMs,
       orElse: () =>
-        (requestInFlight ? reportHttpOriginTransportFailure(httpBaseUrl) : Effect.void).pipe(
+        (requestInFlight ? reportHttpOriginTransportFailure(supervisedOrigin) : Effect.void).pipe(
           Effect.andThen(
             Effect.fail(
               new RemoteEnvironmentAuthTimeoutError({

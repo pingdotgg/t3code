@@ -30,6 +30,7 @@ import { useAtomCommand } from "./use-atom-command";
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 
 const trustedHostPinsAtom = createTrustedHostPinsAtom(
+  connectionAtomRuntime,
   environmentSession.preparedConnectionValueAtom,
 );
 

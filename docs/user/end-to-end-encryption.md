@@ -62,6 +62,9 @@ something in between may be hiding the key.
 - **[Guest links](./remote-access.md#guest-links)**, for the same reason: a guest opens them in a browser.
 - **What a machine says about itself before you connect**: its name, ID, version, and whether it
   requires encryption. Something in between can read this and could change it. The time and size of your traffic are visible too, as with any connection.
+- **Phone alerts, when you turn on agent activity.** To notify your phone, a machine sends T3 Connect
+  each thread's title, model and status. See
+  [Mobile notifications](./remote-access.md#mobile-notifications).
 - **Machines running an older T3 Code**, which have no encryption key yet. The apps connect to them the
   way they did before. Update T3 Code on the machine, and your devices switch to end-to-end encryption
   on their own. Until a device has connected to a machine that way once, or paired with its link,

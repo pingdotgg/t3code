@@ -539,7 +539,17 @@ export function LinkEnvironmentDialog({
       through !== null
         ? throughInput === null
           ? null
-          : await link({ environmentId, input: { ...throughInput, access } })
+          : await link({
+              environmentId,
+              input: {
+                ...throughInput,
+                ...(machine?.e2eeTunnelPin !== undefined &&
+                machine.environmentId === throughInput.expectedEnvironmentId
+                  ? { e2eeTunnelPin: machine.e2eeTunnelPin }
+                  : {}),
+                access,
+              },
+            })
         : code === null
           ? null
           : await link({

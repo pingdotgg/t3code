@@ -123,7 +123,11 @@ export const readLinkPairingUrl = (
   const parsed = parsedUrl(text.trim());
   if (parsed === undefined) return null;
   const hosted = readHostedPairingRequest(parsed);
-  const address = hosted === null ? originOf(parsed.href) : hosted.host.replace(/\/$/, "");
+  // A hosted link can name its host without a scheme, which means https.
+  const address =
+    hosted === null
+      ? originOf(parsed.href)
+      : (originOf(hosted.host) ?? originOf(`https://${hosted.host}`));
   const pairingCode = hosted?.token ?? getPairingTokenFromUrl(parsed);
   if (address === undefined || pairingCode === null) return null;
   const pin = hosted === null ? getPairingPinFromUrl(parsed) : hosted.e2eeTunnelPin;

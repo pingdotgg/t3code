@@ -6,6 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
+import { textDirection } from "../../textDirection";
 import { useState } from "react";
 
 import { authEnvironment } from "~/state/auth";
@@ -83,7 +84,9 @@ export function ConnectDeviceApprovalSettings({
                   </T>
                 </p>
                 {unverifiedNote ? (
-                  <p className="text-xs text-muted-foreground">{unverifiedNote}</p>
+                  <p className="text-xs text-muted-foreground" dir={textDirection(unverifiedNote)}>
+                    {unverifiedNote}
+                  </p>
                 ) : null}
               </div>
               <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">

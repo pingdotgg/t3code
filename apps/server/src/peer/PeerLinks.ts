@@ -787,13 +787,14 @@ const make = Effect.gen(function* () {
         .withTransaction(
           Effect.gen(function* () {
             const previous = yield* readRow(peer.environmentId);
-            // Another link can land during the sign-in, and plain http must not replace it unchecked.
-            const landed = sendsInClear(primary)
-              ? Option.filter(
-                  previous,
-                  ({ secret_name }) => Option.isNone(row) || secret_name !== row.value.secret_name,
-                )
-              : Option.none();
+            // Another link can land during the sign-in. Neither plain http nor another encryption
+            // key may replace it unchecked.
+            const landed = Option.filter(
+              previous,
+              ({ secret_name, e2ee_pin }) =>
+                (Option.isNone(row) || secret_name !== row.value.secret_name) &&
+                (sendsInClear(primary) || (e2ee_pin !== null && e2ee_pin !== pin)),
+            );
             if (Option.isNone(landed)) {
               yield* sql`
                 INSERT INTO peer_environment_links (
@@ -826,7 +827,9 @@ const make = Effect.gen(function* () {
         yield* revokeAtPeer(peer.environmentId, landed.value.urls_json, pin, issued.access_token);
         return yield* new PeerLinkError({
           reason: "pairing_rejected",
-          message: `${peer.label} was linked again while this link was being made, so plain http (${primary}) did not replace it.`,
+          message: sendsInClear(primary)
+            ? `${peer.label} was linked again while this link was being made, so plain http (${primary}) did not replace it.`
+            : `${peer.label} was linked again with another encryption key while this link was being made, so this one did not replace it.`,
         });
       }
       return previous;

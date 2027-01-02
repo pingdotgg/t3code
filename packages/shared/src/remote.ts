@@ -202,6 +202,10 @@ export const readHostedPairingRequest = (url: URL): HostedPairingRequest | null 
   };
 };
 
+/** Whether a pairing form's address is still the one its link filled in, and so the link's key. */
+export const isSamePairingHost = (left: string, right: string): boolean =>
+  left.trim().replace(/\/+$/, "") === right.trim().replace(/\/+$/, "");
+
 /** Wraps a pairing URL in the `t3code://pair` link that desktop opens and mobile scans. */
 export const buildPairingAppLink = (pairingUrl: string): string =>
   `t3code://pair?${new URLSearchParams([[PAIRING_APP_LINK_PARAM, pairingUrl]])}`;

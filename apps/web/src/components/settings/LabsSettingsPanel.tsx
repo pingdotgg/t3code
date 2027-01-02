@@ -13,7 +13,10 @@ import {
 import { hiddenSettingInUse, hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
 import { T, useGT, useMessages } from "gt-react";
 
+import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { ensureLocalApi } from "~/localApi";
+import { useEnvironmentsWithScope } from "~/state/session";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
 import {
@@ -313,6 +316,12 @@ function GuestLinksRow() {
   // Every environment the switch writes to counts, not only the one whose value is shown.
   const written = scope ? scope.targets.map((target) => target.settings) : [settings];
   const primaryPolicy = usePrimaryManagedPolicy();
+  const environments = scope?.connectedEnvironments ?? [];
+  const accessWritable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
+  // The other way out of the conflict writes an access setting, which a policy can also lock.
+  const canTurnOffEncryption = (
+    scope ? environments.map(({ serverConfig }) => serverConfig?.managedPolicy) : [primaryPolicy]
+  ).every((policy) => !policy || !isManagedSettingPath(policy, "requireEncryptedConnections"));
   // Guests arrive through T3 Connect, so a policy that turns Connect off turns this off too.
   const connectDenial = firstManagedDenial(
     scope
@@ -347,6 +356,10 @@ function GuestLinksRow() {
           />
           <GuestLinksEncryptionDialog
             turningOn={encryptionConflict ? "guest-links" : null}
+            canTurnOffOther={
+              canTurnOffEncryption &&
+              environments.every(({ environmentId }) => accessWritable.has(environmentId))
+            }
             onClose={() => setEncryptionConflict(false)}
             onChoose={(choice) => {
               setEncryptionConflict(false);

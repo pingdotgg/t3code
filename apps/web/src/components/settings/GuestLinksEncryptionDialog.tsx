@@ -18,10 +18,13 @@ import { Button } from "../ui/button";
 /** Asks which switch gives way; see `guestLinksEncryptionConflict`. */
 export function GuestLinksEncryptionDialog({
   turningOn,
+  canTurnOffOther = true,
   onClose,
   onChoose,
 }: {
   readonly turningOn: GuestLinksEncryptionSwitch | null;
+  /** False when this session or a policy keeps the other switch from changing. */
+  readonly canTurnOffOther?: boolean;
   readonly onClose: () => void;
   /** Turns the switch on, and leaves the other one on or turns it off. */
   readonly onChoose: (choice: "keep-both" | "turn-off-other") => void;
@@ -59,13 +62,15 @@ export function GuestLinksEncryptionDialog({
             <AlertDialogClose render={<Button variant="ghost" />}>
               <T>Cancel</T>
             </AlertDialogClose>
-            <Button variant="outline" onClick={() => onChoose("turn-off-other")}>
-              {turningOn === "require-encryption" ? (
-                <T>Turn off guest links</T>
-              ) : (
-                <T>Turn off Require encryption</T>
-              )}
-            </Button>
+            {canTurnOffOther ? (
+              <Button variant="outline" onClick={() => onChoose("turn-off-other")}>
+                {turningOn === "require-encryption" ? (
+                  <T>Turn off guest links</T>
+                ) : (
+                  <T>Turn off Require encryption</T>
+                )}
+              </Button>
+            ) : null}
             <Button onClick={() => onChoose("keep-both")}>
               <T>Keep both on</T>
             </Button>

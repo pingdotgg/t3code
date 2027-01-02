@@ -100,10 +100,11 @@ const connectRaw = Effect.fn(function* (httpBaseUrl: string, head: ReadonlyArray
     (open) => Effect.sync(() => open.destroy()),
   );
   const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
-  const answered = new Promise<void>((resolve) => socket.once("data", () => resolve()));
+  const answered = new Promise<Buffer>((resolve) => socket.once("data", resolve));
   socket.write([...head, `Host: ${hostname}`, "", ""].join("\r\n"));
-  yield* Effect.promise(() => answered);
-  return { socket, closed: Effect.promise(() => closed) };
+  const answer = yield* Effect.promise(() => answered);
+  const status = Number(answer.toString("latin1").split(" ")[1]);
+  return { socket, status, closed: Effect.promise(() => closed) };
 });
 
 it.effect("carries requests through TLS that the host terminates", () =>
@@ -224,9 +225,14 @@ it.effect("with guest links on, lets only the guest page cross a relay unencrypt
     expect(yield* relayed("POST", "/echo")).toBe(403);
     expect(yield* relayed("GET", "/api/assets/secret")).toBe(403);
     // Open paths match exactly, and dot segments never count as one of them.
-    expect(yield* relayed("GET", "/api/guest/../echo")).toBe(403);
-    expect(yield* relayed("GET", "/api/hooks/%2e%2e/echo")).toBe(403);
-    expect(yield* relayed("GET", "/assets/../echo")).toBe(403);
+    for (const path of ["/api/guest/../echo", "/api/hooks/%2e%2e/echo", "/assets/../echo"]) {
+      // Raw, because a URL would resolve the dots before sending.
+      const { status } = yield* connectRaw(host.httpBaseUrl, [
+        `GET ${path} HTTP/1.1`,
+        "cf-ray: 8f1a2b3c4d5e6f70-AMS",
+      ]);
+      expect(status, path).toBe(403);
+    }
     expect(yield* relayed("GET", "/api/e2e/tunnelfoo")).toBe(403);
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );

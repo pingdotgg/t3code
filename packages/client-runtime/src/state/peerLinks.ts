@@ -17,6 +17,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -51,27 +52,41 @@ const threadViewKey = ({ environmentId, input }: LinkedThreadViewTarget) =>
   });
 
 /**
- * The host key each environment's connection from this client trusts, by environment, for the
- * environments in `key` (ids joined by newlines). Linking one of them hands its key along.
+ * The host key this client trusts for each environment, connected or not, for the environments in
+ * `key` (ids joined by newlines). Linking one of them hands its key along.
  */
-export const createTrustedHostPinsAtom = (
+export const createTrustedHostPinsAtom = <R, E>(
+  runtime: Atom.AtomRuntime<ConnectionCredentialStore.ConnectionCredentialStore | R, E>,
   preparedConnection: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<Option.Option<PreparedConnection>>,
 ) =>
-  Atom.family((key: string) =>
-    Atom.make(
-      (get) =>
-        new Map(
-          (key === "" ? [] : (key.split("\n") as EnvironmentId[])).flatMap((environmentId) => {
-            const pin = Option.getOrUndefined(
-              get(preparedConnection(environmentId)),
-            )?.e2eeTunnelPin;
-            return pin === undefined ? [] : [[environmentId, pin] as const];
-          }),
-        ),
-    ).pipe(Atom.withLabel(`peer-links:trusted-pins:${key}`)),
-  );
+  Atom.family((key: string) => {
+    const environmentIds = key === "" ? [] : (key.split("\n") as EnvironmentId[]);
+    const stored = runtime.atom((get) => {
+      // A connect can save a key.
+      for (const environmentId of environmentIds) get(preparedConnection(environmentId));
+      return Effect.gen(function* () {
+        const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+        return yield* Effect.forEach(environmentIds, (environmentId) =>
+          Effect.map(
+            credentials.getHostPin(environmentId),
+            Option.map((pin) => [environmentId, pin] as const),
+          ),
+        );
+      });
+    });
+    return Atom.make((get) => {
+      const pins = new Map(
+        AsyncResult.getOrElse(get(stored), () => []).flatMap((entry) => Option.toArray(entry)),
+      );
+      for (const environmentId of environmentIds) {
+        const live = Option.getOrUndefined(get(preparedConnection(environmentId)))?.e2eeTunnelPin;
+        if (live !== undefined) pins.set(environmentId, live);
+      }
+      return pins;
+    }).pipe(Atom.withLabel(`peer-links:trusted-pins:${key}`));
+  });
 
 export function createPeerLinkEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,

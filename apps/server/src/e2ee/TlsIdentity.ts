@@ -65,6 +65,7 @@ const loadPrivateKey = Effect.fn("TlsIdentity.loadPrivateKey")(function* (
   return yield* Effect.orDie(KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa65, pkcs8));
 });
 
+// Untraced: a few steps of the spans that call it.
 const spkiOf = Effect.fnUntraced(function* (privateKey: HostKey) {
   const signature = yield* Signature.Signature;
   return yield* KeyFormat.encode(KeyFormat.spki, yield* signature.publicKeyOf(privateKey));

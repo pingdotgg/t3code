@@ -946,8 +946,11 @@ export const layer = Layer.effectContext(
             connectionId,
           ),
         })),
+      // Another window can have saved a key since this one last read.
       getHostPin: (environmentId) =>
-        catalog.read.pipe(Effect.map((document) => hostPinFromCatalog(document, environmentId))),
+        catalog.readStored.pipe(
+          Effect.map((document) => hostPinFromCatalog(document, environmentId)),
+        ),
       putHostPin: (environmentId, pin) =>
         catalog.update((document) => setHostPinInCatalog(document, environmentId, pin)),
     });

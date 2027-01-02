@@ -1973,7 +1973,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
         session.client.ipAddress !== undefined &&
         !isLocalLoopbackHost(session.client.ipAddress)),
   );
-  const links = (yield* stores.pairingLinks.listActive()).filter(
+  const links = (yield* stores.pairingLinks.listActive({ includeUnlisted: true })).filter(
     (link) =>
       disallowed.has(link.subject) ||
       // Approval codes let an agent elsewhere sign in, as plain codes do.
