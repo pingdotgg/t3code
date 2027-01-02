@@ -277,7 +277,8 @@ export function normalizeGitRemoteUrl(value: string): string {
   // repository: no password, query or fragment, and a user only over SSH, where it is a login name.
   const remote = normalizeRemoteForParsing(value);
   const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
-  if (url === null) return stripGitSuffix(remote);
+  // Git opens a local path as written, so whitespace at its edges is part of the name.
+  if (url === null) return stripGitSuffix(value.replace(/\/+$/, "").toLowerCase());
   const [, scheme = "", userinfo = "", rest = ""] = url;
   const colonIndex = userinfo.indexOf(":");
   const user = colonIndex === -1 ? userinfo : userinfo.slice(0, colonIndex);
