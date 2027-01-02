@@ -44,7 +44,11 @@ import { readThreadShells, useProjects, waitForProject } from "~/state/entities"
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { environmentPresentations } from "~/state/presentation";
-import { allReachableShellsLiveAtom, environmentShell } from "~/state/shell";
+import {
+  allReachableShellsLiveAtom,
+  environmentShell,
+  useEnvironmentShellStatus,
+} from "~/state/shell";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -114,12 +118,21 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   const locationKey = useLocation({ select: (location) => location.state.__TSR_key ?? "" });
   const gt = useGT();
   const navigate = useNavigate();
-  const ready = useAtomValue(allReachableShellsLiveAtom);
+  const allShellsReady = useAtomValue(allReachableShellsLiveAtom);
   const projects = useProjects();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const handleNewThread = useNewThreadHandler();
-  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
+  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
+  const primaryShellStatus = useEnvironmentShellStatus(primaryEnvironmentId);
+  // Without a repository the primary environment wins whenever it offers a scratch root, so no
+  // other machine can change where the link opens.
+  const opensOnPrimary =
+    link.kind === "new" &&
+    link.repository === null &&
+    primaryShellStatus === "live" &&
+    scratchWorkspaceRootFor(primaryEnvironmentId) !== null;
+  const ready = allShellsReady || opensOnPrimary;
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
   });
