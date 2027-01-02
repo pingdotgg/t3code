@@ -333,6 +333,116 @@ it.effect(
     }),
 );
 
+it.effect("lists only what concerns the viewer from a found public clone they only read", () =>
+  Effect.gen(function* () {
+    const identityOf = (repository: string) =>
+      project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!;
+    const identities: Record<string, ReturnType<typeof identityOf>> = {
+      "/app/vendor/engine": identityOf("upstream/engine"),
+      "/app/api": identityOf("acme/api"),
+      "/docs": identityOf("upstream/docs"),
+    };
+    const searches: Array<string> = [];
+    let accessReads = 0;
+    let accessFails = false;
+    let listed = yield* Deferred.make<void>();
+    let gate: Effect.Effect<void> = Effect.void;
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "p1", title: "app", workspaceRoot: "/app", repository: "acme/app" }),
+          trackedFolders: [
+            { name: "engine", path: "/app/vendor/engine", discovered: true },
+            { name: "api", path: "/app/api", discovered: true },
+            // Added by hand, so listed whole whatever the viewer may do there.
+            { name: "docs", path: "/docs" },
+          ],
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          isPublicReadOnly: ({ repository }) =>
+            Effect.suspend(() => {
+              accessReads += 1;
+              return accessFails
+                ? Effect.fail(requestFailed)
+                : Effect.as(gate, repository.startsWith("upstream/"));
+            }),
+          listChangeRequestsAcross: ({ involvement, repositories, mineOnly }) =>
+            Effect.sync(() => {
+              const mine = mineOnly === undefined ? "" : `, mine only in ${mineOnly.join(",")}`;
+              searches.push(`${involvement} ${repositories.toSorted().join(",")}${mine}`);
+              return { items: [], truncated: false };
+            }).pipe(Effect.tap(() => Deferred.succeed(listed, undefined))),
+          searchRepositoryAuthors: ({ repository }) =>
+            Effect.succeed({
+              items: [{ login: `${repository}-author`, name: null, avatarUrl: null }],
+              truncated: false,
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
+    });
+    const searchesOf = (input: Parameters<typeof service.list>[0]) =>
+      Effect.suspend(() => {
+        searches.length = 0;
+        return service.list(input).pipe(Effect.map(() => searches.toSorted()));
+      });
+
+    // An author filter already limits the list to one person, so no access is asked about.
+    assert.deepStrictEqual(yield* searchesOf({ state: "open", filters: { author: "octocat" } }), [
+      "all acme/api,acme/app,upstream/docs,upstream/engine",
+    ]);
+    assert.strictEqual(accessReads, 0);
+    const narrowed =
+      "all acme/api,acme/app,upstream/docs,upstream/engine, mine only in upstream/engine";
+    assert.deepStrictEqual(yield* searchesOf({ state: "open" }), [narrowed]);
+    // Only found repositories are asked about.
+    assert.strictEqual(accessReads, 2);
+    assert.deepStrictEqual(yield* searchesOf({ state: "open", involvement: "reviewing" }), [
+      "reviewing acme/api,acme/app,upstream/docs,upstream/engine",
+    ]);
+    const authorsOf = (input: { readonly everyAuthor?: boolean }) =>
+      service
+        .filterOptions({ kind: "authors", ...input })
+        .pipe(Effect.map(({ authors }) => authors.map(({ login }) => login).toSorted()));
+    // Nobody the viewer does not work with is offered as an author to filter by.
+    assert.deepStrictEqual(yield* authorsOf({}), [
+      "acme/api-author",
+      "acme/app-author",
+      "upstream/docs-author",
+    ]);
+    // The filters read the answers the listing already got.
+    assert.strictEqual(accessReads, 2);
+    // A comment written in the clone can still mention its people.
+    assert.deepStrictEqual(yield* authorsOf({ everyAuthor: true }), [
+      "acme/api-author",
+      "acme/app-author",
+      "upstream/docs-author",
+      "upstream/engine-author",
+    ]);
+    // An agent working in the clone still reads all of it.
+    assert.deepStrictEqual(
+      yield* searchesOf({ state: "open", projectId: "p1" as ProjectId, everyAuthor: true }),
+      ["all acme/api,acme/app,upstream/docs,upstream/engine"],
+    );
+    // The list does not wait for the access answers, which only then replace what it began with.
+    yield* service.invalidate({});
+    listed = yield* Deferred.make<void>();
+    gate = Deferred.await(listed);
+    assert.deepStrictEqual(yield* searchesOf({ state: "open" }), [
+      "all acme/api,acme/app,upstream/docs,upstream/engine",
+      narrowed,
+    ]);
+    // Unknown access hides nothing.
+    accessFails = true;
+    yield* service.invalidate({});
+    assert.deepStrictEqual(yield* searchesOf({ state: "open" }), [
+      "all acme/api,acme/app,upstream/docs,upstream/engine",
+    ]);
+  }),
+);
+
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>
   Effect.gen(function* () {
     const service = yield* makeService({

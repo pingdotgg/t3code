@@ -53,6 +53,7 @@ export function usePullRequestCompletions(input: {
               ? {
                   kind: "authors",
                   projectId: ProjectId.make(input.projectId),
+                  everyAuthor: true,
                   ...(sent ? { query: sent } : {}),
                 }
               : {

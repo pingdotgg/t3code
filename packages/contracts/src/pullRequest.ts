@@ -431,6 +431,12 @@ export const PullRequestListInput = Schema.Struct({
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
   cursors: Schema.optional(PullRequestListCursors),
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /**
+   * Reads found clones of other people's repositories whole. Without it or an author filter, an
+   * `all` list has only what the viewer opened or is asked to review in those the host reports as
+   * public and read-only.
+   */
+  everyAuthor: Schema.optional(Schema.Boolean),
 });
 export type PullRequestListInput = typeof PullRequestListInput.Type;
 
@@ -659,6 +665,8 @@ export const PullRequestFilterOptionsInput = Schema.Struct({
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(100))),
   /** For `references`, the sigil typed, so a host can search only what it links. */
   sigil: Schema.optional(PullRequestReferenceSigil),
+  /** Reads found clones of other people's repositories too, which a list's filters leave out. */
+  everyAuthor: Schema.optional(Schema.Boolean),
 });
 export type PullRequestFilterOptionsInput = typeof PullRequestFilterOptionsInput.Type;
 

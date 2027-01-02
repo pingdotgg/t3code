@@ -1309,9 +1309,9 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
         const page = yield* harness.call("pull_request_list", {});
         yield* harness.call("pull_request_list", { cursor: page.nextCursor! });
-        expect(listed.map((input) => input.cursors)).toEqual([
-          undefined,
-          { "t3tools/t3code": "page-2" },
+        expect(listed.map(({ cursors, everyAuthor }) => ({ cursors, everyAuthor }))).toEqual([
+          { cursors: undefined, everyAuthor: true },
+          { cursors: { "t3tools/t3code": "page-2" }, everyAuthor: true },
         ]);
         const invalid = yield* harness
           .call("pull_request_read", { cursor: "not-a-cursor" })

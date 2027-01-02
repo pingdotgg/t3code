@@ -157,3 +157,85 @@ it.effect("keeps branch deletion on the credential that passed source repository
     );
   }),
 );
+
+it.effect(
+  "asks what the viewer may do as the viewer, also beside a repository the app misses",
+  () =>
+    Effect.gen(function* () {
+      const senders: Array<string | undefined> = [];
+      const services = Layer.mergeAll(
+        Layer.succeed(GitHubCredentials.GitHubCredentials, {
+          get: (host) =>
+            Effect.succeed({
+              host,
+              token: Redacted.make("gh-token"),
+              source: "gh" as const,
+              fingerprint: `${host}:gh-token`,
+            }),
+          saved: () => Effect.succeedNone,
+          fingerprint: (host, token) => Effect.succeed(`${host}:${token}`),
+          invalidate: () => Effect.void,
+        }),
+        Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
+          enabled: true,
+          token: () => Effect.succeedSome("app-token"),
+          invalidate: () => Effect.void,
+        }),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              const sender = request.headers["authorization"];
+              senders.push(sender);
+              const body =
+                sender === "Bearer app-token"
+                  ? {
+                      data: {
+                        _0_repository: { isPrivate: false, viewerPermission: "WRITE" },
+                        _1_repository: null,
+                      },
+                      errors: [
+                        { type: "NOT_FOUND", path: ["_1_repository"], message: "Not found" },
+                      ],
+                    }
+                  : {
+                      data: {
+                        _0_repository: { isPrivate: false, viewerPermission: "READ" },
+                        _1_repository: { isPrivate: true, viewerPermission: "READ" },
+                      },
+                    };
+              return HttpClientResponse.fromWeb(
+                request,
+                new Response(JSON.stringify(body), {
+                  headers: { "content-type": "application/json" },
+                }),
+              );
+            }),
+          ),
+        ),
+      );
+      const provider = yield* GitHubPullRequestProvider.make.pipe(
+        Effect.provide(
+          GitHubPullRequestApi.layer.pipe(
+            Layer.provideMerge(GitHubAppAccess.layer),
+            Layer.provideMerge(
+              GitHubRest.layer.pipe(
+                Layer.provideMerge(services),
+                Layer.provideMerge(GitHubQuota.layer),
+                Layer.provideMerge(SourceControlRateLimit.layer),
+              ),
+            ),
+            Layer.provide(TestSourceControlHost.layer()),
+            Layer.provide(NodeServices.layer),
+          ),
+        ),
+      );
+      const access = yield* Effect.forEach(
+        ["acme/web", "acme/private"],
+        (repository) => provider.isPublicReadOnly!({ cwd: "/a", host: "github.com", repository }),
+        { concurrency: "unbounded" },
+      );
+      assert.deepStrictEqual(access, [false, false]);
+      assert.deepStrictEqual(senders, ["Bearer app-token"]);
+    }),
+);

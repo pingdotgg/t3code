@@ -1460,6 +1460,7 @@ const make = Effect.gen(function* () {
             limit: input.limit ?? 30,
             cutToLimit: true,
             brief: true,
+            everyAuthor: true,
             ...(input.query === undefined ? {} : { query: input.query }),
             ...(input.cursor === undefined
               ? {}

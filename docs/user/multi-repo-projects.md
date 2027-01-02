@@ -12,6 +12,8 @@ The project folder itself does not need to be a Git repository.
 
 T3 Code automatically discovers every Git repository inside the project folder—one level down, plus one level deeper inside non-repo folders (such as `src/` or `packages/`). Cloned or deleted repos update automatically; worktrees of other repos are ignored. View covered repos in **Settings → Projects → Repositories**.
 
+For a discovered public GitHub repository you can only read, such as a cloned dependency, the **All** list in **Pull requests** has only the ones you opened or are asked to review. Filter by author to see someone else's.
+
 - **Add external folders**: Use **Add folder** in **Settings → Projects → Repositories** (web/desktop), import entries from a `.code-workspace` file (web/desktop/mobile), or run `t3 project add <path> --track <folder>`. Added folders are per machine (up to 128 folders per project); removing one never deletes files.
 - **Ignore a repository**: Add relative paths to `t3.json` in the project folder (applies on every machine):
 

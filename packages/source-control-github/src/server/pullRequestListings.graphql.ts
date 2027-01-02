@@ -381,13 +381,14 @@ export const PullRequestSearch = GraphQL.query("PullRequestSearch", {
   document: {
     variables: [
       { name: "q", body: "String!" },
+      { name: "type", body: "SearchType!" },
       { name: "first", body: "Int!" },
       { name: "after", body: "String" },
       { name: "stats", body: "Boolean!" },
       { name: "brief", body: "Boolean!" }
     ],
     selections: [
-      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...", "PullRequestRow", "...PullRequestRowChecks}}"] }
+      { name: "search", body: ["(query:$", "q", " type:$", "type", " first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...", "PullRequestRow", "...PullRequestRowChecks}}"] }
     ],
     fragments: [
       { name: "PullRequestRow", body: ["on PullRequest{...", "PullRequestRowFields", "...", "PullRequestRowPages", " additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")}"] },
@@ -399,6 +400,7 @@ export const PullRequestSearch = GraphQL.query("PullRequestSearch", {
   },
   variables: {
     q: Schema.String,
+    type: Shared.SearchType,
     first: Shared.Int,
     after: Schema.optional(Schema.NullOr(Schema.String)),
     stats: Schema.Boolean,
@@ -443,13 +445,14 @@ export const PullRequestSearchLegacy = GraphQL.query("PullRequestSearchLegacy", 
   document: {
     variables: [
       { name: "q", body: "String!" },
+      { name: "type", body: "SearchType!" },
       { name: "first", body: "Int!" },
       { name: "after", body: "String" },
       { name: "stats", body: "Boolean!" },
       { name: "brief", body: "Boolean!" }
     ],
     selections: [
-      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...", "PullRequestRowLegacy", "...PullRequestRowChecks}}"] }
+      { name: "search", body: ["(query:$", "q", " type:$", "type", " first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...", "PullRequestRowLegacy", "...PullRequestRowChecks}}"] }
     ],
     fragments: [
       { name: "PullRequestRowLegacy", body: ["on PullRequest{...", "PullRequestRowFields", "...", "PullRequestRowPagesBase", " latestReviews(first:20){nodes{state author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state}}additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")}"] },
@@ -460,6 +463,7 @@ export const PullRequestSearchLegacy = GraphQL.query("PullRequestSearchLegacy", 
   },
   variables: {
     q: Schema.String,
+    type: Shared.SearchType,
     first: Shared.Int,
     after: Schema.optional(Schema.NullOr(Schema.String)),
     stats: Schema.Boolean,
@@ -633,13 +637,14 @@ export const PullRequestSearchWithStacks = GraphQL.query("PullRequestSearchWithS
   document: {
     variables: [
       { name: "q", body: "String!" },
+      { name: "type", body: "SearchType!" },
       { name: "first", body: "Int!" },
       { name: "after", body: "String" },
       { name: "stats", body: "Boolean!" },
       { name: "brief", body: "Boolean!" }
     ],
     selections: [
-      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...", "PullRequestRow", "...PullRequestRowDotCom}}"] }
+      { name: "search", body: ["(query:$", "q", " type:$", "type", " first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...", "PullRequestRow", "...PullRequestRowDotCom}}"] }
     ],
     fragments: [
       { name: "PullRequestRow", body: ["on PullRequest{...", "PullRequestRowFields", "...", "PullRequestRowPages", " additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")}"] },
@@ -651,6 +656,7 @@ export const PullRequestSearchWithStacks = GraphQL.query("PullRequestSearchWithS
   },
   variables: {
     q: Schema.String,
+    type: Shared.SearchType,
     first: Shared.Int,
     after: Schema.optional(Schema.NullOr(Schema.String)),
     stats: Schema.Boolean,
@@ -720,13 +726,14 @@ export const PullRequestSearchMoved = GraphQL.query("PullRequestSearchMoved", {
   document: {
     variables: [
       { name: "q", body: "String!" },
+      { name: "type", body: "SearchType!" },
       { name: "first", body: "Int!" },
       { name: "after", body: "String" },
       { name: "brief", body: "Boolean!" }
     ],
     selections: [
-      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...", "PullRequestRowFields", "...PullRequestRowDotCom}}"] },
-      { alias: "moved", name: "search", body: ["(query:$", "q", " type:ISSUE first:49 after:$", "after", "){nodes{__typename...on PullRequest{id updatedAt...", "PullRequestRowPages", "}}}"] }
+      { name: "search", body: ["(query:$", "q", " type:$", "type", " first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...", "PullRequestRowFields", "...PullRequestRowDotCom}}"] },
+      { alias: "moved", name: "search", body: ["(query:$", "q", " type:$", "type", " first:49 after:$", "after", "){nodes{__typename...on PullRequest{id updatedAt...", "PullRequestRowPages", "}}}"] }
     ],
     fragments: [
       { name: "PullRequestRowFields", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable@skip(if:$", "brief", ")reviewDecision createdAt updatedAt mergedAt repository{nameWithOwner}}"] },
@@ -737,6 +744,7 @@ export const PullRequestSearchMoved = GraphQL.query("PullRequestSearchMoved", {
   },
   variables: {
     q: Schema.String,
+    type: Shared.SearchType,
     first: Shared.Int,
     after: Schema.optional(Schema.NullOr(Schema.String)),
     brief: Schema.Boolean

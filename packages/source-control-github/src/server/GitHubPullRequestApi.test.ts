@@ -1860,6 +1860,60 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("reads the viewer's access to several repositories in one request", () =>
+    Effect.gen(function* () {
+      const repositories: Record<
+        string,
+        { isPrivate: boolean; viewerPermission: string | null } | null
+      > = {
+        engine: { isPrivate: false, viewerPermission: "READ" },
+        handbook: { isPrivate: true, viewerPermission: "READ" },
+        triaged: { isPrivate: false, viewerPermission: "TRIAGE" },
+        app: { isPrivate: false, viewerPermission: "WRITE" },
+        // What GitHub answers a GitHub App installation, whose access it does not say.
+        installed: { isPrivate: false, viewerPermission: null },
+        // A repository GitHub does not find, which it also reports as an error.
+        missing: null,
+        // A repository GitHub answers nothing for, without an error.
+        unanswered: null,
+      };
+      mockedExecute.mockImplementation((call) =>
+        Effect.succeed(
+          output(
+            encodeJson({
+              data: Object.fromEntries(
+                Object.entries(call.kind === "graphql" ? (call.variables ?? {}) : {})
+                  .filter(([name]) => name.endsWith("_name"))
+                  .map(([name, repository]) => [
+                    name.replace(/name$/, "repository"),
+                    repositories[String(repository)],
+                  ]),
+              ),
+              errors: [
+                {
+                  type: "NOT_FOUND",
+                  path: ["_5_repository"],
+                  message: "Could not resolve to a Repository with the name 'acme/missing'.",
+                },
+              ],
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const access = yield* Effect.forEach(
+        Object.keys(repositories),
+        (name) =>
+          cli.isPublicReadOnly({ cwd: "/w", host: "github.com", repository: `acme/${name}` }),
+        { concurrency: "unbounded" },
+      );
+
+      assert.deepStrictEqual(access, [true, false, false, false, false, false, false]);
+      assert.strictEqual(mockedExecute.mock.calls.length, 1);
+    }),
+  );
+
   it.effect("carries the further narrowings into the search as qualifiers", () =>
     Effect.gen(function* () {
       mockedExecute.mockImplementation((call) =>
@@ -1893,6 +1947,23 @@ layer("GitHubPullRequestApi.layer", (it) => {
         'is:pr is:open label:"needs design" label:"quote" -label:"wip" author:"octocat" ' +
           "draft:false review:changes_requested status:failure sort:updated-desc repo:acme/web",
       );
+      mockedExecute.mockClear();
+      yield* cli.searchPullRequests({
+        cwd: "/w",
+        host: "github.com",
+        repositories: ["acme/web", "upstream/engine"],
+        mineOnly: ["upstream/engine"],
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+      });
+      expect(searchOfCall(0)).toBe(
+        "is:pr is:open sort:updated-desc (repo:acme/web OR " +
+          "((repo:upstream/engine) AND (author:bilal OR review-requested:bilal)))",
+      );
+      // The plain search answers a group with no rows at all.
+      expect(variablesOf("PullRequestSearch")[0]?.["type"]).toBe("ISSUE_ADVANCED");
     }),
   );
 

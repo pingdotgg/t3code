@@ -510,6 +510,7 @@ export const make = Effect.gen(function* () {
           host: input.host,
           state: input.state,
           involvement: input.involvement,
+          mineOnly: input.mineOnly,
           viewer: input.viewer,
           limit: input.limit,
           query: input.query,
@@ -543,6 +544,7 @@ export const make = Effect.gen(function* () {
           repositories: input.repositories,
           state: input.state,
           involvement: input.involvement,
+          mineOnly: input.mineOnly,
           viewer: input.viewer,
           limit: input.limit,
           query: input.query,
@@ -573,6 +575,9 @@ export const make = Effect.gen(function* () {
             ),
           ),
         ),
+
+    isPublicReadOnly: (input) =>
+      cli.isPublicReadOnly(input).pipe(Effect.mapError(fail("isPublicReadOnly"))),
 
     forgetListedChangeRequests: cli.forgetPullRequestLists,
 
@@ -961,6 +966,7 @@ export const make = Effect.gen(function* () {
       provider.listChangeRequestsAcross,
       (input) => input.repositories[0],
     ),
+    isPublicReadOnly: inRepository(provider.isPublicReadOnly),
     listChangeRequestStats: owned(
       provider.listChangeRequestStats,
       (input) => input.changeRequests[0]?.repository,

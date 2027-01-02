@@ -150,6 +150,7 @@ export function useComposerPullRequestSearch(input: {
             projectId: input.projectId!,
             state: "all",
             limit: 200,
+            everyAuthor: true,
             ...(!numeric && query ? { query } : {}),
           },
         })

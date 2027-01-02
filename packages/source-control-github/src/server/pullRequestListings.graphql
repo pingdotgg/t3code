@@ -143,12 +143,13 @@ fragment PullRequestRowDotCom on PullRequest {
 # EXCESSIVE_PAGINATION.
 query PullRequestSearch(
   $q: String!
+  $type: SearchType!
   $first: Int!
   $after: String
   $stats: Boolean!
   $brief: Boolean!
 ) {
-  search(query: $q, type: ISSUE, first: $first, after: $after) {
+  search(query: $q, type: $type, first: $first, after: $after) {
     pageInfo {
       hasNextPage
       endCursor
@@ -162,12 +163,13 @@ query PullRequestSearch(
 
 query PullRequestSearchLegacy(
   $q: String!
+  $type: SearchType!
   $first: Int!
   $after: String
   $stats: Boolean!
   $brief: Boolean!
 ) {
-  search(query: $q, type: ISSUE, first: $first, after: $after) {
+  search(query: $q, type: $type, first: $first, after: $after) {
     pageInfo {
       hasNextPage
       endCursor
@@ -239,12 +241,13 @@ query PullRequestListLegacy(
 
 query PullRequestSearchWithStacks(
   $q: String!
+  $type: SearchType!
   $first: Int!
   $after: String
   $stats: Boolean!
   $brief: Boolean!
 ) {
-  search(query: $q, type: ISSUE, first: $first, after: $after) {
+  search(query: $q, type: $type, first: $first, after: $after) {
     pageInfo {
       hasNextPage
       endCursor
@@ -259,8 +262,14 @@ query PullRequestSearchWithStacks(
 # A list for one point, not three. GitHub charges a hundredth for each page that a row may have, and
 # only a row that moved has new pages. Such a row is at the top, where `moved` brings them, for as
 # many rows as fit into the point.
-query PullRequestSearchMoved($q: String!, $first: Int!, $after: String, $brief: Boolean!) {
-  search(query: $q, type: ISSUE, first: $first, after: $after) {
+query PullRequestSearchMoved(
+  $q: String!
+  $type: SearchType!
+  $first: Int!
+  $after: String
+  $brief: Boolean!
+) {
+  search(query: $q, type: $type, first: $first, after: $after) {
     pageInfo {
       hasNextPage
       endCursor
@@ -270,7 +279,7 @@ query PullRequestSearchMoved($q: String!, $first: Int!, $after: String, $brief: 
       ...PullRequestRowDotCom
     }
   }
-  moved: search(query: $q, type: ISSUE, first: 49, after: $after) {
+  moved: search(query: $q, type: $type, first: 49, after: $after) {
     nodes {
       ... on PullRequest {
         id

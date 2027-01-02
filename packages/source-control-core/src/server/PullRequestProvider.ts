@@ -457,6 +457,11 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly state: PullRequestListState;
       readonly involvement: PullRequestInvolvement;
+      /**
+       * With `all`, only what the viewer opened or is asked to review. Sent only for a repository
+       * `isPublicReadOnly` said yes to.
+       */
+      readonly mineOnly?: boolean | undefined;
       readonly viewer: string;
       readonly limit: number;
       /** Hosts may ignore unsupported search; the caller filters returned rows. */
@@ -470,6 +475,14 @@ export interface PullRequestProviderApi {
   ) => Effect.Effect<ProviderChangeRequestPage, PullRequestProviderError>;
 
   /**
+   * Whether the repository is public and the viewer has no role in it beyond reading, as in a clone
+   * of somebody else's. Absent means the host does not say. Concurrent reads may share a request.
+   */
+  readonly isPublicReadOnly?: (
+    input: ProviderRepositoryRef,
+  ) => Effect.Effect<boolean, PullRequestProviderError>;
+
+  /**
    * Newest `limit` rows total across repositories, under one cursor boundary. Every repository
    * named reads as the same viewer, which grouping by `credentialScope` ensures.
    */
@@ -479,6 +492,8 @@ export interface PullRequestProviderApi {
     readonly repositories: ReadonlyArray<string>;
     readonly state: PullRequestListState;
     readonly involvement: PullRequestInvolvement;
+    /** Those of `repositories` to read as `listChangeRequests` does with `mineOnly`. */
+    readonly mineOnly?: ReadonlyArray<string> | undefined;
     readonly viewer: string;
     readonly limit: number;
     readonly query?: string | undefined;
