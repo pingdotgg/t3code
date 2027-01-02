@@ -155,6 +155,16 @@ it("pairs over link-local addresses only when no other external address exists",
   );
 });
 
+it("does not pair over an IPv6 address that an IPv4 listener cannot serve", () => {
+  const interfaces = {
+    eth0: [{ ...ipv4("2001:db8::5"), family: "IPv6" as const, scopeid: 0 }],
+  };
+
+  expect(resolveHeadlessConnectionString("0.0.0.0", 3773, { interfaces, platform: "linux" })).toBe(
+    "http://127.0.0.1:3773",
+  );
+});
+
 it("names the bound loopback address instead of localhost", () => {
   const options = { interfaces: {}, platform: "linux" as const };
   expect(resolveHeadlessConnectionString(undefined, 3773, options)).toBe("http://127.0.0.1:3773");
