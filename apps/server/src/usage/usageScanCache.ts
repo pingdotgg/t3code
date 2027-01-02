@@ -59,6 +59,7 @@ export interface CachedFile {
   /** Indexed snapshots can count rows without reading the transcript's saved records. */
   readonly indexed?: {
     readonly count: number;
+    readonly fileId: string | undefined;
     readonly read: () => CachedFile;
     readonly retain: () => void;
     readonly saved: SavedRollup | undefined;
