@@ -1519,6 +1519,7 @@ function ThreadRouteContent(
       connectionError: retryConnectionError,
       connectionState: routeConnectionState,
       connectionAwaitingApproval: routeEnvironmentRuntime?.connectionAwaitingApproval === true,
+      connectionExpectedOffline: routeEnvironmentRuntime?.connectionExpectedOffline === true,
     },
     m,
   );

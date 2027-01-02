@@ -75,11 +75,15 @@ export function connectionRetryLabel(
     readonly connectionError: string | null;
     readonly connectionState: EnvironmentConnectionPhase;
     readonly connectionAwaitingApproval?: boolean;
+    readonly connectionExpectedOffline?: boolean;
   },
   resolve: M = mSource,
 ): string | null {
   if (input.connectionState === "reconnecting" && input.connectionAwaitingApproval) {
     return resolve(msg("Awaiting device approval"));
+  }
+  if (input.connectionState === "reconnecting" && input.connectionExpectedOffline) {
+    return resolve(msg({ context: "connection status" })`Offline`);
   }
   if (input.connectionState !== "connecting" && input.connectionState !== "reconnecting") {
     return null;

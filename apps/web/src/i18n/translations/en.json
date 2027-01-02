@@ -3787,6 +3787,7 @@
   "a01dd5f8cb988636": ["Saved on: ", ["environments"]],
   "7dd7ebedf9658ef7": "Connected on this device",
   "1825aab22014131b": ["Connected through ", ["route"]],
+  "09cbe0d6e18dec7e": ["Offline · checks again in ", ["minutes"], " min"],
   "936b3b33d7e0c544": ["Can't connect · trying again in ", ["seconds"], " s"],
   "9f8126f4ba0d14c7": "Not used",
   "aaef714545c093db": "Initializing repository",

@@ -33,6 +33,7 @@ import {
   NO_REFUSED_ROUTES,
   type PreparedConnection,
   type SupervisorConnectionState,
+  TUNNEL_DOWN_LONG_AFTER_FAILURES,
 } from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { ConnectionPersistenceError } from "../platform/persistence.ts";
@@ -56,6 +57,9 @@ import {
 const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
+// For a machine that is probably off. Discovery reconnects it as soon as a check, such as on
+// refocus, finds its tunnel online. It checks no other route, so a host with one keeps the lower cap.
+const TUNNEL_DOWN_RETRY_MAX_DELAY_MS = 1_800_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
@@ -270,8 +274,12 @@ export interface EnvironmentSupervisorOptions {
   readonly rememberConnectedRoute?: (routeId: string) => Effect.Effect<void>;
 }
 
-function retryDelayMs(failureCount: number, random: number): number {
-  const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
+function retryDelayMs(
+  failureCount: number,
+  random: number,
+  maxDelayMs: number = RETRY_MAX_DELAY_MS,
+): number {
+  const ceiling = Math.min(maxDelayMs, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
 }
 
@@ -2182,6 +2190,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         backoffFailures > 1 &&
         error.httpStatus === undefined &&
         (error.reason === "network" || error.reason === "transport" || error.reason === "timeout");
+      const maxDelayMs =
+        error.failureCause === "tunnel_down" &&
+        backoffFailures > TUNNEL_DOWN_LONG_AFTER_FAILURES &&
+        connectionRoutes(yield* Ref.get(currentEntry)).every(
+          (route) => route.target._tag === "RelayConnectionTarget",
+        )
+          ? TUNNEL_DOWN_RETRY_MAX_DELAY_MS
+          : RETRY_MAX_DELAY_MS;
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
         : firstLoss
@@ -2191,7 +2207,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                 APPROVAL_PENDING_RETRY_DELAY_MS,
                 retryDelayMs(backoffFailures - 1, yield* Random.next),
               )
-            : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
+            : retryDelayMs(
+                retryAfterWake ? 0 : backoffFailures - 1,
+                yield* Random.next,
+                maxDelayMs,
+              );
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,

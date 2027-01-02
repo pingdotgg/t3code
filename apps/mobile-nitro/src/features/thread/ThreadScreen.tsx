@@ -535,6 +535,7 @@ function useThreadStatus(threadRef: ScopedThreadRef, hasDetail: boolean) {
       connectionError: retryError,
       connectionState: phase,
       connectionAwaitingApproval: connection?.awaitingApproval === true,
+      connectionExpectedOffline: connection?.expectedOffline === true,
     },
     m,
   );

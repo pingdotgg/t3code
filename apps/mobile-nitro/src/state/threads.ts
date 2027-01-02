@@ -138,6 +138,7 @@ export const appReturningAtom = createAppReturningAtom(appOpenedAtAtom);
 
 export const shownConnectionPhaseAtom = createShownConnectionPhaseAtom({
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  rowConnectionPhaseAtom: environmentPresentations.rowConnectionPhaseAtom,
   appReturningAtom,
 });
 

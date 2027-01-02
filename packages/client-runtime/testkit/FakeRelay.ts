@@ -92,6 +92,7 @@ export interface LinkedRelayEnvironment {
     | null
     | { readonly kind: "tunnel_not_enabled"; readonly traceId?: string }
     | { readonly kind: "unavailable"; readonly status?: number }
+    | { readonly kind: "tunnel_down" }
     | { readonly kind: "network_error" }
     | { readonly kind: "silent" }
     | { readonly kind: "delay"; readonly delay: Duration.Input }
@@ -312,6 +313,18 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
                 traceId: fault.traceId ?? "trace-tunnel-not-enabled",
               },
               { status: 403 },
+            );
+          } else if (fault.kind === "tunnel_down") {
+            return Response.json(
+              {
+                _tag: "RelayEnvironmentEndpointUnavailableError",
+                code: "environment_endpoint_unavailable",
+                reason: "endpoint_request_failed",
+                endpointFailure: "tunnel_down",
+                endpointStatus: 530,
+                traceId: "trace-tunnel-down",
+              },
+              { status: 502 },
             );
           } else if (fault.kind === "unavailable") {
             return Response.json(

@@ -114,6 +114,7 @@ export function EnvironmentListRow(props: {
                 phase,
                 error: environment.connectionError,
                 awaitingApproval: presentation?.connection.awaitingApproval,
+                expectedOffline: presentation?.connection.expectedOffline,
               },
             },
             access.route,
@@ -170,7 +171,13 @@ export function EnvironmentListRow(props: {
             tile={
               <MachineTile
                 kind={resolveEnvironmentMachineKind(serverConfig)}
-                phase={off ? null : phase}
+                phase={
+                  off
+                    ? null
+                    : presentation?.connection.expectedOffline === true
+                      ? "available"
+                      : phase
+                }
               />
             }
             label={label}

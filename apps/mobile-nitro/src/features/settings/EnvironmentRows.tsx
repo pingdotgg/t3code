@@ -5,6 +5,7 @@ import {
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  connectionDotPhase,
   type EnvironmentConnectionPhase,
   type EnvironmentPresentation,
   hasSavedBearerRoute,
@@ -186,9 +187,10 @@ function ConnectedCloudRow({ presentation }: { readonly presentation: Environmen
   const connection = presentation.connection;
   const live = status.enabled || status.unsupported;
   const awaitingApproval = status.enabled && connection.awaitingApproval === true;
+  const expectedOffline = status.enabled && connection.expectedOffline === true;
   const statusText = !live
     ? m(msg({ context: "environment is switched off" })`Off`)
-    : status.diagnosis !== null
+    : status.diagnosis !== null && !expectedOffline
       ? status.diagnosis.headline
       : environmentStatusText(
           {
@@ -201,12 +203,16 @@ function ConnectedCloudRow({ presentation }: { readonly presentation: Environmen
     <CloudRowShell
       label={presentation.entry.target.label}
       machine={resolveEnvironmentMachineKind(presentation.serverConfig)}
-      phase={live ? connection.phase : "available"}
+      phase={live ? connectionDotPhase(connection) : "available"}
       statusText={statusText}
       failed={
-        live && connection.error !== null && connection.phase !== "unsupported" && !awaitingApproval
+        live &&
+        connection.error !== null &&
+        connection.phase !== "unsupported" &&
+        !awaitingApproval &&
+        !expectedOffline
       }
-      traceId={status.enabled ? connection.traceId : null}
+      traceId={status.enabled && !expectedOffline ? connection.traceId : null}
       value={status.enabled}
       disabled={status.unsupported && !status.canRetry}
       onValueChange={(enabled) => setEnvironmentEnabled(environmentId, enabled)}

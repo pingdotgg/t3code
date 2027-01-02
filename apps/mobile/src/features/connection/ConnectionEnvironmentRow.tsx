@@ -81,6 +81,7 @@ export function ConnectionEnvironmentRow(props: {
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
   const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
   const enabled = props.environment.isEnabled && !unsupported;
+  const expectedOffline = enabled && presentation?.connection.expectedOffline === true;
   const statusLabel = connectionStatusLabel(props.environment, m);
   const statusTraceId = enabled ? props.environment.connectionErrorTraceId : null;
   const hasConnectionFailure = enabled && props.environment.connectionError !== null;
@@ -89,6 +90,7 @@ export function ConnectionEnvironmentRow(props: {
     : null;
   const isRetrying =
     enabled &&
+    !expectedOffline &&
     (props.environment.connectionState === "connecting" ||
       props.environment.connectionState === "reconnecting");
   const handleSave = async () => {
@@ -126,7 +128,11 @@ export function ConnectionEnvironmentRow(props: {
         >
           <View className="flex-row items-center gap-1.5">
             <ConnectionStatusDot
-              state={enabled || unsupported ? props.environment.connectionState : "available"}
+              state={
+                (enabled || unsupported) && !expectedOffline
+                  ? props.environment.connectionState
+                  : "available"
+              }
               pulse={isRetrying}
               size={8}
             />
@@ -147,7 +153,11 @@ export function ConnectionEnvironmentRow(props: {
               {props.environment.displayUrl}
             </Text>
           ) : null}
-          {diagnosis ? (
+          {expectedOffline ? (
+            <Text className="text-xs text-foreground-muted">
+              {gt({ context: "connection status" })`Offline`}
+            </Text>
+          ) : diagnosis ? (
             <>
               <Text className="text-xs text-danger-foreground">{diagnosis.headline}</Text>
               {diagnosis.retryAttempt !== null ? (

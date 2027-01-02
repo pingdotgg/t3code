@@ -226,6 +226,7 @@ function ConnectedCloudEnvironmentRow(props: {
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
   const enabled = props.environment.isEnabled && !unsupported;
   const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
+  const expectedOffline = enabled && presentation?.connection.expectedOffline === true;
   const [lastDescriptor, setLastDescriptor] = useState(props.descriptor);
   if (props.descriptor !== undefined && props.descriptor !== lastDescriptor) {
     setLastDescriptor(props.descriptor);
@@ -235,12 +236,20 @@ function ConnectedCloudEnvironmentRow(props: {
       opensDetails={props.onOpen !== undefined}
       onOpen={props.onOpen}
       onRemove={props.onRemove}
-      connectionError={enabled || unsupported ? props.environment.connectionError : null}
+      connectionError={
+        (enabled || unsupported) && !expectedOffline ? props.environment.connectionError : null
+      }
       {...((enabled || unsupported) && props.environment.i18nConnectionError !== undefined
         ? { i18nConnectionError: props.environment.i18nConnectionError }
         : {})}
-      connectionErrorTraceId={enabled ? props.environment.connectionErrorTraceId : null}
-      connectionState={enabled || unsupported ? props.environment.connectionState : "available"}
+      connectionErrorTraceId={
+        enabled && !expectedOffline ? props.environment.connectionErrorTraceId : null
+      }
+      connectionState={
+        (enabled || unsupported) && !expectedOffline
+          ? props.environment.connectionState
+          : "available"
+      }
       awaitingApproval={enabled && presentation?.connection.awaitingApproval === true}
       errorExpanded={props.errorExpanded}
       label={props.environment.environmentLabel}
@@ -255,9 +264,11 @@ function ConnectedCloudEnvironmentRow(props: {
       onToggleError={props.onToggleError}
       disabled={unsupported && !canRetry}
       {...(enabled || unsupported
-        ? diagnosis
-          ? { statusText: diagnosis.headline }
-          : {}
+        ? expectedOffline
+          ? { statusText: gt({ context: "connection status" })`Offline` }
+          : diagnosis
+            ? { statusText: diagnosis.headline }
+            : {}
         : { statusText: gt({ context: "environment is switched off" })`Off` })}
       value={enabled}
     />

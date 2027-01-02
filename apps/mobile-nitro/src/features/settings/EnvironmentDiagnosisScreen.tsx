@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
 import { msg } from "gt-i18n";
-import { useRoute } from "nitro-ui-navigation";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
+import { useLayoutEffect } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
@@ -23,6 +24,11 @@ export function EnvironmentDiagnosisScreen() {
   const { environmentId } = useRoute().params as SettingsRoutes["EnvironmentDiagnosis"];
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const m = useMessages();
+  const navigation = useNavigation();
+  const title = presentation?.connection.expectedOffline
+    ? m(msg("Connection details"))
+    : m(msg("What went wrong"));
+  useLayoutEffect(() => navigation.setOptions({ title }), [navigation, title]);
   return presentation === null ? (
     <SettingsPage>
       <Note>{m(msg("This environment is no longer saved on this device."))}</Note>

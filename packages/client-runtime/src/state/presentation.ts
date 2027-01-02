@@ -82,7 +82,8 @@ function sameConnection(
     left.phase === right.phase &&
     left.error === right.error &&
     left.traceId === right.traceId &&
-    left.signInMissing === right.signInMissing
+    left.signInMissing === right.signInMissing &&
+    left.expectedOffline === right.expectedOffline
   );
 }
 
@@ -139,7 +140,10 @@ export function createEnvironmentPresentationAtoms<E>(input: {
           ? { phase: "unsupported", error: entry.unsupportedReason, traceId: null }
           : state === AVAILABLE_CONNECTION_STATE && entry.enabled
             ? { phase: "connecting", error: null, traceId: null }
-            : presentConnectionState(state);
+            : presentConnectionState(
+                state,
+                get(input.serverConfigValueAtom(environmentId))?.environment.alwaysOn,
+              );
       const next = {
         entry,
         connection:
@@ -167,6 +171,14 @@ export function createEnvironmentPresentationAtoms<E>(input: {
 
   const connectionPhaseAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(presentationAtom(environmentId))?.connection.phase),
+  );
+
+  /** The phase thread rows show: a machine that is most likely switched off reads offline. */
+  const rowConnectionPhaseAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): EnvironmentConnectionPhase | undefined => {
+      const connection = get(presentationAtom(environmentId))?.connection;
+      return connection?.expectedOffline === true ? "offline" : connection?.phase;
+    }),
   );
 
   const connectionAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -250,6 +262,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     presentationAtom,
     connectionAtom,
     connectionPhaseAtom,
+    rowConnectionPhaseAtom,
     presentationsAtom,
     serverConfigsAtom,
     providersByEnvironmentAtom,
@@ -270,8 +283,8 @@ export interface EnvironmentConnectionSummary {
   readonly i18nConnectionError?: MarkedText;
   readonly connectionErrorTraceId: string | null;
   /**
-   * A machine that is often offline (`alwaysOn: false`) does not answer. That is its normal
-   * state, so a workspace does not wait for it or report it.
+   * A machine that is often offline (`alwaysOn: false`), or has been gone for long, does not
+   * answer. That is its normal state, so a workspace does not wait for it or report it.
    */
   readonly isExpectedOffline?: boolean;
   readonly awaitingApproval?: true;
@@ -301,10 +314,11 @@ export function projectEnvironmentConnectionSummary(
 
 function isExpectedOffline(environment: EnvironmentPresentation): boolean {
   return (
-    environment.serverConfig?.environment.alwaysOn === false &&
-    (environment.connection.phase === "connecting" ||
-      (environment.connection.phase === "reconnecting" &&
-        environment.connection.awaitingApproval !== true))
+    environment.connection.expectedOffline === true ||
+    (environment.serverConfig?.environment.alwaysOn === false &&
+      (environment.connection.phase === "connecting" ||
+        (environment.connection.phase === "reconnecting" &&
+          environment.connection.awaitingApproval !== true)))
   );
 }
 

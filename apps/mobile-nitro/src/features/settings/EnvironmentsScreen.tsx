@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type EnvironmentPresentation, hostFreezeNotice } from "@t3tools/client-runtime/connection";
+import {
+  connectionDotPhase,
+  type EnvironmentPresentation,
+  hostFreezeNotice,
+} from "@t3tools/client-runtime/connection";
 import {
   availableCloudEnvironmentPresentation,
   type CloudEnvironmentDiscoveryState,
@@ -281,7 +285,7 @@ function EnvironmentRow(props: {
           leading={
             <MachineTile
               kind={resolveEnvironmentMachineKind(serverConfig)}
-              dot={off ? null : phaseColor(theme, connection.phase)}
+              dot={off ? null : phaseColor(theme, connectionDotPhase(connection))}
               dimmed={off}
             />
           }

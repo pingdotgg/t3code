@@ -10,6 +10,8 @@ export interface EnvironmentRuntimeState {
   readonly connectionErrorTraceId: string | null;
   /** Reconnecting only because the host has not approved this device yet. */
   readonly connectionAwaitingApproval?: true;
+  /** Reconnecting to a machine that is most likely switched off. */
+  readonly connectionExpectedOffline?: true;
   readonly serverConfig: ServerConfig | null;
 }
 

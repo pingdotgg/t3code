@@ -122,6 +122,7 @@ export function savedBackendStatus(
       if (connection.awaitingApproval) {
         return { text: error ?? resolve(msg("Waiting for approval")), tone: "muted" };
       }
+      if (connection.expectedOffline) return { text: resolve(msg("Offline")), tone: "muted" };
       return {
         text: error ? resolve(msg`Reconnecting: ${{ error }}`) : resolve(msg("Reconnecting")),
         tone: "error",
@@ -368,6 +369,7 @@ export function SavedBackendListRow({
           {diagnosis ? (
             <ConnectionDiagnosisSummary
               diagnosis={diagnosis}
+              expectedOffline={environment.connection.expectedOffline === true}
               retryAt={connectionState.phase === "backoff" ? connectionState.retryAt : null}
               attempt={connectionState.attempt}
               expanded={diagnosisOpen}

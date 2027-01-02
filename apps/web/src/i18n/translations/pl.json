@@ -4828,6 +4828,7 @@
   "a01dd5f8cb988636": ["Zapisano w: ", ["environments"]],
   "7dd7ebedf9658ef7": "Połączono na tym urządzeniu",
   "1825aab22014131b": ["Połączono przez ", ["route"]],
+  "09cbe0d6e18dec7e": ["Offline · ponowne sprawdzenie za ", ["minutes"], " min"],
   "936b3b33d7e0c544": ["Brak połączenia · ponowna próba za ", ["seconds"], " s"],
   "9f8126f4ba0d14c7": "Nieużywana",
   "aaef714545c093db": "Inicjalizowanie repozytorium",

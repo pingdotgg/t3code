@@ -4239,6 +4239,7 @@
   "a01dd5f8cb988636": ["Salvo em: ", ["environments"]],
   "7dd7ebedf9658ef7": "Conectado neste dispositivo",
   "1825aab22014131b": ["Conectado por ", ["route"]],
+  "09cbe0d6e18dec7e": ["Offline · nova verificação em ", ["minutes"], " min"],
   "936b3b33d7e0c544": ["Sem conexão · nova tentativa em ", ["seconds"], " s"],
   "9f8126f4ba0d14c7": "Não usada",
   "aaef714545c093db": "Inicializando o repositório",

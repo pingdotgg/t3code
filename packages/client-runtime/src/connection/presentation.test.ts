@@ -14,6 +14,8 @@ import {
   type SupervisorConnectionState,
 } from "./model.ts";
 import {
+  connectionDotPhase,
+  connectionListStatus,
   connectionStatusText,
   connectionStatusTitle,
   environmentMcpUrl,
@@ -57,6 +59,37 @@ function supervisorState(overrides: Partial<SupervisorConnectionState>): Supervi
 }
 
 describe("connection presentation", () => {
+  it("shows a machine as offline, not failing, only when it is likely switched off", () => {
+    const presented = (
+      failureCause: "tunnel_down" | "origin_unreachable",
+      attempt: number,
+      alwaysOn?: boolean,
+    ) => {
+      const connection = presentConnectionState(
+        supervisorState({
+          phase: "backoff",
+          attempt,
+          lastFailure: new ConnectionTransientError({
+            reason: "endpoint-unavailable",
+            detail: "The environment endpoint is unavailable.",
+            hop: "tunnel",
+            failureCause,
+          }),
+        }),
+        alwaysOn,
+      );
+      return [connectionListStatus(connection, true), connectionDotPhase(connection)];
+    };
+    const offline = ["Offline", "available"];
+    const failing = ["Can't connect · trying again", "reconnecting"];
+    expect(presented("tunnel_down", 1, false)).toEqual(offline);
+    expect(presented("tunnel_down", 15, true)).toEqual(offline);
+    expect(presented("tunnel_down", 14, true)).toEqual(failing);
+    expect(presented("tunnel_down", 1)).toEqual(failing);
+    // The machine is on, so something on it needs attention.
+    expect(presented("origin_unreachable", 15, false)).toEqual(failing);
+  });
+
   it("copies the T3 Connect MCP address first, then the route this device is connected over", () => {
     const route = (connectionId: string, httpBaseUrl: string): ConnectionRoute => {
       const target = new BearerConnectionTarget({ ...TARGET, connectionId });

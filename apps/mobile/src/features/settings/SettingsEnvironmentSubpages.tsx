@@ -98,7 +98,11 @@ export function SettingsEnvironmentDiagnosisRouteScreen({ route }: EnvironmentPr
     environmentPresentations.presentationAtom(route.params.environmentId),
   );
   return (
-    <Page title={gt`What went wrong`}>
+    <Page
+      title={
+        presentation?.connection.expectedOffline ? gt`Connection details` : gt`What went wrong`
+      }
+    >
       {presentation === null ? (
         <Text className="px-2 text-base text-foreground-muted">
           <T>This environment is no longer saved on this device.</T>

@@ -238,6 +238,7 @@ export function NewTaskDraftScreen(props: {
     selectedProject?.environmentId ?? null,
   );
   const environmentConnected = connectionState === "connected";
+  const expectedOffline = environmentRuntime?.connectionExpectedOffline === true;
   const showsOffline =
     useAtomValue(
       selectedProject === null
@@ -860,6 +861,7 @@ export function NewTaskDraftScreen(props: {
     <DraftEnvironmentControl
       connected={environmentConnected}
       showsOffline={showsOffline}
+      expectedOffline={expectedOffline}
       label={selectedEnvironmentLabel}
       machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
       disabled={isComposerInteractionLocked}
@@ -1026,7 +1028,13 @@ export function NewTaskDraftScreen(props: {
           showChevron={!machineLocked}
           onPress={() => openContextPicker("NewTaskEnvironment")}
           suffix={
-            showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null
+            showsOffline ? (
+              <ConnectionStatusDot
+                state={expectedOffline ? "available" : "error"}
+                pulse={false}
+                size={6}
+              />
+            ) : null
           }
         />
       </View>
