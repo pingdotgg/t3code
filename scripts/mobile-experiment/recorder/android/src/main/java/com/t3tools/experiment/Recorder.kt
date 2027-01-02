@@ -29,13 +29,18 @@ class Recorder : ContentProvider() {
   override fun onCreate(): Boolean {
     val context = requireNotNull(context)
     val root = File(context.getExternalFilesDir(null), FOLDER)
-    val text = runCatching { File(root, "request.json").readText() }.getOrNull() ?: return true
+    // JS can only read and write inside the app's own storage.
+    val internal = File(context.filesDir, FOLDER)
+    val text = runCatching { File(root, "request.json").readText() }.getOrNull()
+    if (text == null) {
+      // The experiment is over. JS would still find its last request here.
+      internal.deleteRecursively()
+      return true
+    }
     val request = JSONObject(text)
     val run = request.getString("run")
     if (request.getInt("bundle") > 0) bundle = "index-${request.getInt("bundle")}.android.bundle"
 
-    // JS can only read and write inside the app's own storage.
-    val internal = File(context.filesDir, FOLDER)
     val own = File(internal, run).apply { mkdirs() }
     File(internal, "request.json").writeText(text)
     writer.execute { open(File(root, run), own) }
