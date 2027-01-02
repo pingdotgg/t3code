@@ -82,7 +82,13 @@ export function antigravityToolOutlivesPrompt(toolCall: AcpToolCallState): boole
 export function antigravityCommandOutlivesPrompt(toolCall: AcpToolCallState): boolean {
   if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) return false;
   const input = toolCall.data.rawInput;
-  return toolCall.kind === "execute" && !(Predicate.isObject(input) && input.IsDaemon === true);
+  // agy sends its `call_mcp_tool` proxy as an execute call, but the MCP call ends with the prompt.
+  const mcpProxy =
+    Predicate.isObject(input) &&
+    typeof input.ServerName === "string" &&
+    typeof input.ToolName === "string";
+  if (mcpProxy || (Predicate.isObject(input) && input.IsDaemon === true)) return false;
+  return toolCall.kind === "execute";
 }
 
 /** Native questions share the permission method, but their choices are not approvals. */

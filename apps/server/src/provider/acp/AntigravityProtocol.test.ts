@@ -843,6 +843,18 @@ describe("Antigravity tool results", () => {
       },
       outlives: false,
     },
+    {
+      name: "a call_mcp_tool proxy call",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_mcp_proxy",
+        status: "in_progress",
+        kind: "execute",
+        title: "MCP Tool orchestrator_capabilities",
+        rawInput: { ServerName: "t3-code", ToolName: "orchestrator_capabilities", Arguments: {} },
+      },
+      outlives: false,
+    },
   ] satisfies ReadonlyArray<{
     name: string;
     update: EffectAcpSchema.SessionNotification["update"];
