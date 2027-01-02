@@ -330,6 +330,7 @@ const make = Effect.gen(function* () {
 
   const requestOutbox = yield* makeThreadRequestOutbox({
     shells,
+    isRegistered: (environmentId) => SubscriptionRef.getUnsafe(registry.entries).has(environmentId),
     runInLane: serial,
     awaitSession: (environmentId) =>
       registry.run(

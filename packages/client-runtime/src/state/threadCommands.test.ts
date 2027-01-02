@@ -32,6 +32,7 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -188,6 +189,9 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   const history = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<EnvironmentShellState["commandHistory"]>(undefined),
   );
+  const registered = yield* SubscriptionRef.make<
+    ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+  >(new Map([[ENVIRONMENT_ID, {} as ConnectionCatalogEntry]]));
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   // The environment's shell as the tests set it through the atoms above.
@@ -213,6 +217,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
       Layer.provideMerge(
         Layer.mergeAll(
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+            entries: registered,
             run: (_environmentId, effect) =>
               Effect.provideService(
                 effect,
@@ -271,6 +276,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     reconnect,
     store,
     requestStore,
+    registered,
     requests,
     cancelled,
     reconciled,
@@ -918,6 +924,35 @@ describe("responses while the environment is offline", () => {
       const again = yield* Queue.take(h.requests);
       expect(again.command.commandId).toBe(first.command.commandId);
     }),
+  );
+
+  it.effect.each(["first", "queued"] as const)(
+    "does not store a %s response whose environment was removed while it was being sent",
+    (kind) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: kind === "first" });
+        const run = h.commands.respondToUserInput.run(h.registry, answer);
+        const sending = yield* kind === "first"
+          ? Effect.forkChild(run)
+          : Effect.andThen(run, h.reconnect());
+        const sent = yield* Queue.take(h.requests);
+        // The order of EnvironmentRegistry.remove: unregister, then clear.
+        yield* SubscriptionRef.set(h.registered, new Map());
+        yield* h.requestStore.clearEnvironment(ENVIRONMENT_ID);
+        yield* Deferred.fail(
+          sent.reply,
+          new EnvironmentRpcUnavailableError({
+            environmentId: ENVIRONMENT_ID,
+            message: "No session",
+          }),
+        );
+        if (kind === "first") {
+          expect((yield* Fiber.await(sending!))._tag).toBe("Failure");
+        } else {
+          yield* waitFor(h.registry, h.queuedRequestsAtom, (items) => items.length === 0);
+        }
+        expect(yield* h.requestStore.update((stored) => stored)).toEqual([]);
+      }),
   );
 
   it.effect("never sends a cancelled approval decision", () =>

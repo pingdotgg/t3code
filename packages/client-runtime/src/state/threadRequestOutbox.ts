@@ -58,6 +58,11 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
   SessionError,
 >(input: {
   readonly shells: EnvironmentShells["Service"];
+  /**
+   * Checked while storage is written. Removing an environment unregisters it before its data is
+   * cleared, so a response is either refused here or cleared after.
+   */
+  readonly isRegistered: (environmentId: EnvironmentId) => boolean;
   /** Runs the stored-entry recheck and send inside the thread's command lane so cancel cannot race. */
   readonly runInLane: <A, E, R>(
     thread: ScopedThreadRef,
@@ -100,6 +105,7 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
   const release = (entry: PendingThreadRequestResponse) =>
     update((stored) => {
       const others = without(entry.commandId)(stored);
+      if (!input.isRegistered(entry.environmentId)) return others;
       // Dropped, the request could be answered again, and that answer stands.
       return others.some(isFor(entry, entry.requestId)) ? others : [...others, entry];
     }).pipe(
@@ -194,9 +200,11 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
         (cause) =>
           Effect.gen(function* () {
             if (action === null) return yield* Effect.failCause(cause);
+            let removed = false;
             const stored = yield* Effect.exit(
-              update((current) =>
-                current.some((entry) => isTarget(entry) && isOpen(entry))
+              update((current) => {
+                removed = !input.isRegistered(thread.environmentId);
+                return removed || current.some((entry) => isTarget(entry) && isOpen(entry))
                   ? current
                   : [
                       ...current.filter((entry) => !isTarget(entry)),
@@ -208,10 +216,10 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
                         action,
                         attempted: false,
                       },
-                    ],
-              ),
+                    ];
+              }),
             );
-            if (Exit.isFailure(stored)) return yield* Effect.failCause(cause);
+            if (removed || Exit.isFailure(stored)) return yield* Effect.failCause(cause);
             return QUEUED_OFFLINE;
           }),
       ),
