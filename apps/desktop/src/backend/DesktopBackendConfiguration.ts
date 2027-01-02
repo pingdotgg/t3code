@@ -572,7 +572,9 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     return {
       executablePath: process.execPath,
       // Packaged builds have a separate cache; --require prevents cache settings leaking to provider subprocesses.
+      // Work around Electron 44's V8 MemoryPool page-release scheduling bug, which keeps freed heap pages in RSS.
       args: [
+        "--no-memory-pool",
         ...(environment.isPackaged ? ["--require", environment.compileCachePath] : []),
         environment.backendEntryPath,
         "--bootstrap-fd",

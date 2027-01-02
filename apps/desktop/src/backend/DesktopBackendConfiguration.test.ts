@@ -239,7 +239,8 @@ describe("DesktopBackendConfiguration", () => {
         const second = yield* configuration.resolvePrimary;
 
         assert.equal(first.executablePath, process.execPath);
-        assert.deepEqual(first.args.slice(0, 3), [
+        assert.deepEqual(first.args.slice(0, 4), [
+          "--no-memory-pool",
           "--require",
           environment.compileCachePath,
           environment.backendEntryPath,
@@ -536,6 +537,7 @@ describe("DesktopBackendConfiguration", () => {
           );
           assert.include(config.args, nodePath);
           assert.include(config.args, `${mountedAppRoot}/apps/server/dist/bin.mjs`);
+          assert.notInclude(config.args, "--no-memory-pool");
           assert.isUndefined(config.wslRuntimeId);
           assert.isTrue(Option.isNone(config.preflightFailure));
         }),

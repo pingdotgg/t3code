@@ -72,9 +72,12 @@ it.each([
         "-e",
         `
       const childProcess = require("node:child_process");
+      const assert = require("node:assert/strict");
       const spawn = childProcess.spawnSync;
       childProcess.spawnSync = (executable, args, options) => {
-        require("node:assert/strict").equal(executable, ${JSON.stringify(NodePath.join(root, layout.executable))});
+        assert.equal(executable, ${JSON.stringify(NodePath.join(root, layout.executable))});
+        assert.deepEqual(args.slice(0, -1), ["--no-memory-pool"]);
+        assert.ok(args.at(-1).endsWith("prepare-server-compile-cache-runner.cjs"));
         return spawn(process.execPath, args, options);
       };
       Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });
@@ -109,6 +112,62 @@ it.each([
       NodeFS.statSync(NodePath.join(resources, "server-compile-cache", manifest.entries[0].file))
         .size,
     ).toBeGreaterThan(0);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("accepts the prepared cache only when the consumer uses the hook's V8 flags", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const helper = new URL("./server-compile-cache.ts", import.meta.url).href;
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-flags-")),
+  );
+  const env = {
+    ...process.env,
+    NODE_DEBUG_NATIVE: "COMPILE_CACHE",
+    NODE_COMPILE_CACHE: undefined,
+    NODE_DISABLE_COMPILE_CACHE: undefined,
+  };
+  const run = (flags: ReadonlyArray<string>, code: string) => {
+    const result = spawnSync(process.execPath, [...flags, "--input-type=module", "-e", code], {
+      env,
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stderr;
+  };
+  try {
+    const producer = NodePath.join(root, "producer", "resources");
+    const consumer = NodePath.join(root, "relocated", "resources");
+    const relative = "app.asar/apps/server/dist/binCli-fixture.mjs";
+    NodeFS.mkdirSync(NodePath.dirname(NodePath.join(producer, relative)), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(producer, relative),
+      "export const answer = 42; export const loadServer = () => import('./server.mjs');",
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(producer, "app.asar/apps/server/dist/server.mjs"),
+      "export const answer = 43;",
+    );
+    // The packaging hook generates the cache with --no-memory-pool, like the desktop backend.
+    run(
+      ["--no-memory-pool"],
+      `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
+    );
+    NodeFS.cpSync(producer, consumer, { recursive: true });
+    const consume = (flags: ReadonlyArray<string>, home: string) =>
+      run(
+        flags,
+        `import {enablePreparedServerCache} from ${JSON.stringify(helper)}; import {pathToFileURL} from 'node:url'; if(!enablePreparedServerCache(${JSON.stringify(NodePath.join(consumer, relative))},${JSON.stringify(NodePath.join(root, home))})) throw Error('cache disabled'); const m = await import(pathToFileURL(${JSON.stringify(NodePath.join(consumer, relative))}).href); if(m.answer!==42 || (await m.loadServer()).answer!==43) throw Error('source fallback failed');`,
+      );
+    expect(consume(["--no-memory-pool"], "matching-flags")).toMatch(
+      /binCli-fixture\.mjs was accepted/,
+    );
+    // v8.cachedDataVersionTag() changes with --no-memory-pool, so a consumer without it ignores the cache.
+    const mismatched = consume([], "default-flags");
+    expect(mismatched).not.toMatch(/was accepted/);
+    expect(mismatched).toContain("was not initialized");
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
