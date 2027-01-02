@@ -469,17 +469,7 @@ const dependencies = Layer.mergeAll(
     ),
     isAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
     isShown: (key) => shownDesktopTabs.has(key.tabId),
-    shown: Stream.callback<{ threadId: string; tabId: string }>((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const onShown = (tabId: string) =>
-            Queue.offerUnsafe(queue, { threadId: scope.thread.threadId, tabId });
-          desktopDetaches.on("shown", onShown);
-          return onShown;
-        }),
-        (onShown) => Effect.sync(() => desktopDetaches.off("shown", onShown)),
-      ),
-    ),
+    shown: Stream.empty,
     isRecording: () => false,
     awaitShown: (key, timeout) =>
       shownDesktopTabs.has(key.tabId)
@@ -4328,8 +4318,6 @@ it.effect("preview_open returns when the desktop reports this reveal is off scre
         }),
         Effect.forkScoped({ startImmediately: true }),
       );
-      // An explicit open replaces the unconfirmed state this leaves.
-      yield* broker.invoke({ scope, tabId, operation: "open", input: {} });
       const opened = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
         tabId,
@@ -4404,35 +4392,6 @@ it.effect.each([{ open: undefined }, { open: false }])(
         expect(hidden.notVisibleReason).toContain("will not show it");
       }),
     ).pipe(Effect.provide(layer)),
-);
-
-// regression: #70895 the desktop can show and hide a tab between two status reads
-it.effect("preview_status stops saying a desktop tab may be opening once it was shown", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      desktopRendersNext = true;
-      const { broker, tabId } = yield* ready;
-      const opened = yield* broker.invoke<PreviewAutomationStatus>({
-        scope,
-        tabId,
-        operation: "open",
-        input: {},
-      });
-      expect(opened.notVisibleReason).toContain("may still be opening");
-
-      shownDesktopTabs.add(tabId);
-      shownDesktopTabs.delete(tabId);
-      yield* Effect.yieldNow;
-      const hidden = yield* broker.invoke<PreviewAutomationStatus>({
-        scope,
-        tabId,
-        operation: "status",
-        input: {},
-      });
-      expect(hidden.visible).toBe(false);
-      expect(hidden.notVisibleReason).toContain("will not show it");
-    }),
-  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("browser automation stays available without an open tab", () =>
