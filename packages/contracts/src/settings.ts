@@ -965,7 +965,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("default" as const)),
       Schema.annotateKey({
         title: "Compact idle threads",
-        description: "For idle threads over 200,000 tokens.",
+        description: "For idle threads over 200,000 tokens (100,000 in a 200K window).",
         providerSettingsForm: {
           control: "select",
           options: INSTANCE_IDLE_COMPACTION_MODES,

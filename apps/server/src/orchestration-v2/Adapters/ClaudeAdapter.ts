@@ -7534,20 +7534,28 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   let modelCatalog = yield* loadModelCatalog;
   // Results report the window Claude Code compacts against; outside the catalog it is the only source.
   const reportedContextWindows = new Map<string, number>();
+  // The same reports by native thread. They outrank the catalog, because settings such as
+  // CLAUDE_CODE_DISABLE_1M_CONTEXT shrink the window, and projects can load different settings.
+  const threadContextWindows = new Map<string, Map<string, number>>();
   // A resumed session's result totals include its earlier turns; this anchor outlives idle release.
   const modelLedgers = new Map<string, ClaudeModelLedger>();
   // Idle release closes the runtime, but the resumed Claude session retains the same context.
   const adoptedCompactions = new Map<string, { inputTokens?: number }>();
   const claudeContextWindow = (
     modelSelection: ModelSelection,
+    nativeThreadId?: string,
     catalog = modelCatalog,
-  ): number | null =>
-    resolveClaudeCatalogContextWindowTokens(catalog, modelSelection) ??
-    claudeReportedContextWindow(
-      reportedContextWindows,
-      compileClaudeModelSelection(modelSelection, catalog).apiModelId,
-    ) ??
-    null;
+  ): number | null => {
+    const { apiModelId } = compileClaudeModelSelection(modelSelection, catalog);
+    return (
+      (nativeThreadId === undefined
+        ? undefined
+        : threadContextWindows.get(nativeThreadId)?.get(apiModelId)) ??
+      resolveClaudeCatalogContextWindowTokens(catalog, modelSelection) ??
+      claudeReportedContextWindow(reportedContextWindows, apiModelId) ??
+      null
+    );
+  };
   const continuationRequests = adapterOptions.continuationRequests ?? {
     offer: () => Effect.void,
   };
@@ -8708,6 +8716,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           moveMapKey(settledTurnByNativeThread, fromId, toId);
           moveMapKey(scheduledWakeupsByNativeThread, fromId, toId);
           moveMapKey(modelLedgers, fromId, toId);
+          moveMapKey(threadContextWindows, fromId, toId);
           moveMapKey(sessionCronsByNativeThread, fromId, toId);
           if (possibleEarlyWakeNativeThreads.delete(fromId)) {
             possibleEarlyWakeNativeThreads.add(toId);
@@ -8915,6 +8924,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (requestStarted && context.streamUsage !== null) context.streamUsage.requestedAt = now;
           const modelWindow = claudeContextWindow(
             context.input.modelSelection,
+            context.nativeThreadId,
             context.modelCatalog,
           );
           const tokenUsage =
@@ -11915,7 +11925,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const { usedTokens, maxTokens, inputTokens, cachedInputTokens, outputTokens } =
             claudeProviderTurnTokenUsage(
               usage,
-              claudeContextWindow(selection),
+              claudeContextWindow(selection, live?.nativeThreadId),
               DateTime.formatIso(now),
               autoCompactWindow,
             );
@@ -18419,13 +18429,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         modelLedgers.delete(context.nativeThreadId);
                       else modelLedgers.set(context.nativeThreadId, context.modelLedger);
                     }
+                    const { apiModelId } = context.selection;
+                    const threadWindows =
+                      threadContextWindows.get(context.nativeThreadId) ?? new Map<string, number>();
                     for (const [model, window] of claudeReportedContextWindows(
                       message.modelUsage,
                     )) {
-                      if (reportedContextWindows.get(model) === window) continue;
                       reportedContextWindows.set(model, window);
+                      // Claude reports a model's 200K and 1M variants under one id, so keep the
+                      // turn's own report under the variant it selected.
+                      const isSelected =
+                        claudeReportedContextWindow(new Map([[model, window]]), apiModelId) !==
+                        undefined;
+                      const key = isSelected ? apiModelId : model;
+                      if (threadWindows.get(key) === window) continue;
+                      threadWindows.set(key, window);
                       resultsReportingNewContextWindow.add(message);
                     }
+                    threadContextWindows.set(context.nativeThreadId, threadWindows);
                   }
                   const isInit = message.type === "system" && message.subtype === "init";
                   const reportedCwd = turnInput.runtimePolicy.cwd;

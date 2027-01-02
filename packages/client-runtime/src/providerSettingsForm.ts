@@ -126,7 +126,10 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Extra arguments for codex app-server.", msg("Extra arguments for codex app-server.")],
   ["Extra arguments for claude.", msg("Extra arguments for claude.")],
   ["From 100,000 to 1,000,000 tokens.", msg("From 100,000 to 1,000,000 tokens.")],
-  ["For idle threads over 200,000 tokens.", msg("For idle threads over 200,000 tokens.")],
+  [
+    "For idle threads over 200,000 tokens (100,000 in a 200K window).",
+    msg("For idle threads over 200,000 tokens (100,000 in a 200K window)."),
+  ],
   ["API key and Agent Platform charge per use.", msg("API key and Agent Platform charge per use.")],
   ["Gemini or Vertex AI express key.", msg("Gemini or Vertex AI express key.")],
   ["The project's ID, not its name.", msg("The project's ID, not its name.")],

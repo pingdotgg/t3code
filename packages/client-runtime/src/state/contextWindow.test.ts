@@ -23,6 +23,8 @@ const returnedAt = "2026-10-30T23:03:21.000Z";
 function sendInput(
   overrides: {
     readonly usedTokens?: number;
+    readonly maxTokens?: number;
+    readonly autoCompactThreshold?: number;
     readonly promptCacheTtlMs?: number;
     readonly now?: string;
     readonly settings?: Partial<ServerSettings>;
@@ -99,6 +101,10 @@ function sendInput(
         runAttemptId: "attempt-1",
         tokenUsage: {
           usedTokens: overrides.usedTokens ?? 293_611,
+          ...(overrides.maxTokens === undefined ? {} : { maxTokens: overrides.maxTokens }),
+          ...(overrides.autoCompactThreshold === undefined
+            ? {}
+            : { autoCompactThreshold: overrides.autoCompactThreshold }),
           updatedAt: lastTurnAt,
           ...(overrides.promptCacheTtlMs === undefined
             ? {}
@@ -184,6 +190,14 @@ describe("compactBeforeSendTokens", () => {
     { name: "a stale Claude thread over 200K", expected: true },
     { name: "within the fallback TTL", now: "2026-10-30T15:23:02.000Z", expected: false },
     { name: "under 200K", usedTokens: 150_000, expected: false },
+    { name: "160K of a 200K window", usedTokens: 160_000, maxTokens: 200_000, expected: true },
+    {
+      name: "160K under a lowered auto-compact point",
+      usedTokens: 160_000,
+      maxTokens: 203_000,
+      autoCompactThreshold: 170_000,
+      expected: false,
+    },
     { name: "with idle compaction off", settings: { idleCompaction: "off" }, expected: false },
     { name: "on a Codex thread", source: codex, selected: codex, expected: false },
     {
@@ -195,7 +209,7 @@ describe("compactBeforeSendTokens", () => {
     { name: "after the turn that filled it was rewound", rewound: true, expected: false },
   ] as const)("$name", ({ name: _name, expected, ...overrides }) => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
-      expected ? 293_611 : null,
+      expected ? ("usedTokens" in overrides ? overrides.usedTokens : 293_611) : null,
     );
   });
 });

@@ -8854,6 +8854,60 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("measures a thread against the window Claude reports for it, not the catalog's", () =>
+    Effect.gen(function* () {
+      const model = "claude-opus-5-5";
+      const h = yield* makeClaudeHarness({
+        modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, model },
+      });
+      const usage = {
+        input_tokens: 100,
+        output_tokens: 1,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+      };
+      const windows = () =>
+        h.harness
+          .eventsOf("provider_turn.updated")
+          .flatMap((e) => (e.providerTurn.tokenUsage ? [e.providerTurn.tokenUsage.maxTokens] : []));
+      yield* h.startTurn("First.");
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "message_start", message: { id: "msg_one", usage } }),
+        F.result({
+          result: "One.",
+          modelUsage: {
+            [model]: {
+              inputTokens: 1,
+              outputTokens: 1,
+              cacheReadInputTokens: 0,
+              cacheCreationInputTokens: 0,
+              webSearchRequests: 0,
+              costUSD: 0,
+              contextWindow: 200_000,
+              maxOutputTokens: 32_000,
+            },
+          },
+        }),
+      ]);
+      yield* h.awaitTerminal(1);
+      assert.deepEqual(windows(), [1_000_000, 200_000]);
+
+      yield* h.startTurn("Second.");
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "message_start", message: { id: "msg_two", usage } }),
+        F.result({ result: "Two." }),
+      ]);
+      yield* h.awaitTerminal(2);
+      assert.deepEqual(windows(), [1_000_000, 200_000, 200_000]);
+
+      // Another project's settings can leave the same model at 1M.
+      assert.equal(
+        h.harness.session.getModelContextWindow?.({ ...CLAUDE_TEST_MODEL_SELECTION, model }, null),
+        1_000_000,
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("measures a subagent's context against its own model's auto-compact window", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
