@@ -2,6 +2,10 @@ import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("./appInit", () => ({ startAppServices: () => ({ load: async () => {} }) }));
 vi.mock("./AppRoot", () => ({ AppRoot: () => null }));
+vi.mock("./cloud/publicConfig", () => ({
+  resolveCloudPublicConfig: () => ({}),
+  hasCloudPublicConfig: () => false,
+}));
 const whenLocaleReady = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("./i18n/runtime", () => ({ whenLocaleReady }));
 vi.mock("react-dom/client", () => ({ default: { createRoot: () => ({ render: () => {} }) } }));
