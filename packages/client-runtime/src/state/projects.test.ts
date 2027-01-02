@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  adaptBrowseQueryForEnvironment,
   hasUnrepresentableProjectPathWhitespace,
   inferProjectTitleFromPath,
   resolveFolderPickerInitialPath,
@@ -70,5 +71,29 @@ describe("resolveFolderPickerInitialPath", () => {
         platform: "Linux",
       }),
     ).toBe("/workspace/demo ");
+  });
+});
+
+describe("adaptBrowseQueryForEnvironment", () => {
+  it.each([
+    { from: "Linux", to: "Darwin", query: "/srv/app", expected: "/srv/app" },
+    { from: "Linux", to: "Darwin", query: "/default/", untouched: true, expected: "/target/" },
+    { from: "Linux", to: "Win32", query: "/srv/app", expected: "C:\\target\\" },
+    { from: "Win32", to: "Linux", query: "C:\\dev\\", expected: "/target/" },
+    { from: "Win32", to: "Linux", query: "//srv/share/", expected: "/target/" },
+    { from: "Win32", to: "Linux", query: "~/app\\sub", expected: "~/app/sub" },
+    { from: "Linux", to: "Linux", query: "./app", expected: "/target/" },
+    { from: "Linux", to: "Linux", query: "./app", targetCwd: "/work", expected: "./app" },
+  ])("$from to $to: $query becomes $expected", ({ from, to, query, expected, ...rest }) => {
+    expect(
+      adaptBrowseQueryForEnvironment({
+        query,
+        sourcePlatform: from,
+        targetPlatform: to,
+        sourceInitialQuery: rest.untouched ? query : undefined,
+        targetInitialQuery: to === "Win32" ? "C:\\target\\" : "/target/",
+        targetCwd: rest.targetCwd ?? null,
+      }),
+    ).toBe(expected);
   });
 });

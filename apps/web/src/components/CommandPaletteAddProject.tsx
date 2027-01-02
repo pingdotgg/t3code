@@ -6,6 +6,8 @@ import {
   sourceControlClients,
   sourceControlProviderName,
 } from "@t3tools/client-runtime/source-control-clients";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { FolderGit2Icon, LinkIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -13,6 +15,7 @@ import { T, useGT } from "gt-react";
 
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { ITEM_ICON_CLASS } from "./CommandPalette.logic";
+import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Button } from "./ui/button";
 import { Kbd, KbdGroup } from "./ui/kbd";
 import { PickerRowContent } from "./ui/picker-row-content";
@@ -186,6 +189,46 @@ export function RemoteRepositorySummary(props: {
           }
         />
       </div>
+    </div>
+  );
+}
+
+export function BrowseEnvironmentSwitcher(props: {
+  readonly options: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly machine: EnvironmentMachineKind;
+  }>;
+  readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly disabled?: boolean;
+  readonly onSelect: (environmentId: EnvironmentId) => void;
+}) {
+  const gt = useGT();
+  return (
+    <div
+      role="group"
+      aria-label={gt`Environments`}
+      className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 px-3 py-1.5"
+    >
+      {props.options.map((option) => {
+        const selected = option.environmentId === props.selectedEnvironmentId;
+        return (
+          <Button
+            key={option.environmentId}
+            size="xs"
+            variant={selected ? "secondary" : "ghost-muted"}
+            aria-pressed={selected}
+            disabled={props.disabled}
+            onMouseDown={(event) => {
+              event.preventDefault();
+            }}
+            onClick={() => props.onSelect(option.environmentId)}
+          >
+            <EnvironmentMachineIcon kind={option.machine} aria-hidden />
+            <bdi>{option.label}</bdi>
+          </Button>
+        );
+      })}
     </div>
   );
 }

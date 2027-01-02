@@ -98,6 +98,32 @@ export function isUnsupportedWindowsProjectPath(value: string, platform: string)
   return isWindowsAbsolutePath(value) && !isWindowsPlatform(platform);
 }
 
+/** The path to browse after switching machines: the same one where it can exist there, else the target's default. */
+export function adaptBrowseQueryForEnvironment(input: {
+  readonly query: string;
+  readonly sourcePlatform: string;
+  readonly targetPlatform: string;
+  /** Set only while the query is still the source's own default. */
+  readonly sourceInitialQuery?: string | undefined;
+  readonly targetInitialQuery: string;
+  readonly targetCwd: string | null;
+}): string {
+  const { query, targetPlatform, targetInitialQuery } = input;
+  const leavesWindows =
+    isWindowsPlatform(input.sourcePlatform) && !isWindowsPlatform(targetPlatform);
+  const existsOnTarget = (path: string) => {
+    if (!isFilesystemBrowseQuery(path, targetPlatform)) return false;
+    if (isExplicitRelativePath(path)) return input.targetCwd !== null;
+    // `//server/share` is a network path on Windows and a local one elsewhere.
+    if (/^\/\/(?!\/)/.test(path)) return !leavesWindows;
+    return !path.startsWith("/") || !isWindowsPlatform(targetPlatform);
+  };
+  if (query === input.sourceInitialQuery || !existsOnTarget(query)) {
+    return existsOnTarget(targetInitialQuery) ? targetInitialQuery : "~/";
+  }
+  return leavesWindows ? query.replaceAll("\\", "/") : query;
+}
+
 /** Unlike a project root, the folder a native picker opens in keeps whitespace at the end of its name. */
 export function resolveFolderPickerInitialPath(input: {
   readonly browseDirectoryPath: string;
