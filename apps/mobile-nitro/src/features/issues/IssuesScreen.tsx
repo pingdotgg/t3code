@@ -80,7 +80,11 @@ type Rows = {
   skeleton: { readonly index: number };
   notice: { readonly message: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
-  more: { readonly loading: boolean; readonly failure: string | null };
+  more: {
+    readonly loading: boolean;
+    readonly failed: boolean;
+    readonly failure: string | null;
+  };
 };
 
 const STATES: ReadonlyArray<{ value: IssueListState; label: string | Msg }> = [
@@ -165,6 +169,7 @@ function MoreRow(props: Rows["more"]) {
   return (
     <ForgeListMoreRow
       loading={props.loading}
+      failed={props.failed}
       error={props.failure}
       onLoadMore={() => loadMore(false)}
       onRetry={() => loadMore(true)}
@@ -180,7 +185,7 @@ const renderers: ListRenderers<Rows> = {
   message: ({ item }) => (
     <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
   ),
-  more: ({ item }) => <MoreRow loading={item.data.loading} failure={item.data.failure} />,
+  more: ({ item }) => <MoreRow {...item.data} />,
 };
 
 /** What the list shows for the pages it holds: rows, notices, and the empty state. */
@@ -272,6 +277,7 @@ function issueListModel(input: {
       (list.awaitingFirstAnswer && list.answers.length === 0) ||
       (input.returning && scopedCapable.length > 0 && scopedReachable.length === 0),
     moreFailure,
+    moreFailed: [...held.values()].some((page) => page.moreFailed),
     continuable: [...held.values()].some((page) => Object.keys(page.nextCursors).length > 0),
   };
 }
@@ -359,7 +365,7 @@ export function IssuesScreen() {
   const loadMore = (retry: boolean) => {
     if (pagesState.loadingMore || continuable.length === 0) return;
     // A failed page waits for Try again rather than re-firing on every Load more.
-    if (!retry && [...held.values()].some((page) => page.moreFailure)) return;
+    if (!retry && continuable.some(([, page]) => page.moreFailed)) return;
     const requestListKey = listKey;
     const requestGeneration = pagesState.generation;
     setPagesState((current) =>
@@ -642,8 +648,12 @@ export function IssuesScreen() {
             {
               type: "more" as const,
               // Each page mounts a new footer, so one still in view asks for the next.
-              key: `more:${model.entries.length}:${model.moreFailure === null ? "" : "error"}`,
-              data: { loading: pagesState.loadingMore, failure: model.moreFailure },
+              key: `more:${model.entries.length}:${model.moreFailed ? "error" : ""}`,
+              data: {
+                loading: pagesState.loadingMore,
+                failed: model.moreFailed,
+                failure: model.moreFailure,
+              },
             },
           ]
         : []),
