@@ -408,6 +408,8 @@ export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, lin
     return;
   }
   // Only a thread on a machine this app is not connected to asks which machines the link's holds.
+  // Links made outside this app are not pushed, so a machine the names lack asks again.
+  peerLinkEnvironment.refreshNamesLacking(appAtomRegistry, via.environmentId, [ref.environmentId]);
   void executeAtomQuery(
     appAtomRegistry,
     peerLinkEnvironment.names({ environmentId: via.environmentId, input: {} }),
