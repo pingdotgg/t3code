@@ -242,6 +242,48 @@ it("offers a way back when the environment filter hides every thread", async () 
   expect(useUiStateStore.getState().sidebarExcludedEnvironmentIds).toEqual([]);
 });
 
+// regression: #71785 screen readers could not tell what the Projects box was set to
+describe("sidebar Projects box", () => {
+  function setup(stack: DisposableStack, scopedProjects: readonly Project[]) {
+    const ui = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(ui, true));
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: scopedProjects.map(({ workspaceRoot }) => `local:${workspaceRoot}`),
+      sidebarExcludedEnvironmentIds: [],
+    });
+    vi.mocked(useProjects).mockReturnValue([project("web"), project("api"), project("docs")]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([]);
+    stack.defer(() => vi.mocked(useProjects).mockRestore());
+    stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+    return render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+  }
+
+  it("says it is set to all projects when nothing is filtered", async () => {
+    using stack = new DisposableStack();
+    await using screen = await setup(stack, []);
+    await expect
+      .element(screen.getByRole("combobox", { name: /Projects/ }))
+      .toHaveAccessibleName(/All projects/);
+  });
+
+  it.each([
+    { count: 1, scoped: [project("api")] },
+    { count: 2, scoped: [project("api"), project("docs")] },
+  ])("opens on a selected project with $count selected", async ({ scoped }) => {
+    using stack = new DisposableStack();
+    await using screen = await setup(stack, scoped);
+    await screen.getByRole("combobox", { name: /Projects/ }).click();
+    const search = page.getByPlaceholder("Search projects...");
+    await expect.element(search).toHaveAttribute("aria-activedescendant");
+    const active = document.getElementById(search.element().getAttribute("aria-activedescendant")!);
+    expect(active?.getAttribute("aria-selected")).toBe("true");
+  });
+});
+
 // regression: #33251 opening a thread outside the project filter reset it to All projects
 it("keeps unrelated projects filtered out when a thread outside the filter opens", async () => {
   using stack = new DisposableStack();
