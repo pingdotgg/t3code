@@ -53,6 +53,7 @@ import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
+import { selectCaptainConversation } from "./captain.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   isAuthorizationFailure,
@@ -1206,6 +1207,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       catchUp = [];
     }),
   );
+  const synchronizations = yield* Queue.sliding<void>(1);
   // Keep this per-batch streaming path untraced for the same reason as applyEventsLocked.
   const receiveItems = Effect.fnUntraced(function* (
     received: ReadonlyArray<readonly [input: unknown, item: OrchestrationV2ThreadStreamItem]>,
@@ -1265,6 +1267,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Ref.set(awaitingCompletion, true);
         }
         yield* remember(items);
+        if (completes) yield* Queue.offer(synchronizations, undefined);
       }),
     );
   });
@@ -1666,6 +1669,34 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           : Effect.void,
     );
   });
+
+  // A captain's own work is hidden, so a window of nothing else would open as an empty chat.
+  const loadHiddenCaptainConversation = Effect.fn(
+    "EnvironmentThreadState.loadHiddenCaptainConversation",
+  )(function* () {
+    let previousCursor: string | null = null;
+    while (true) {
+      const { data, history, status } = yield* SubscriptionRef.get(state);
+      if (status === "deleted" || Option.isNone(data)) return;
+      const { thread, visibleTurnItems } = data.value;
+      if (
+        thread.captain == null ||
+        !history.hasMoreHistory ||
+        history.historyCursor === previousCursor ||
+        selectCaptainConversation(visibleTurnItems, thread.captain).length > 0
+      )
+        return;
+      previousCursor = history.historyCursor;
+      const result = yield* loadEarlier(undefined);
+      if (result._tag !== "loaded") return;
+    }
+  });
+  if (canLoadHistory) {
+    yield* Stream.fromQueue(synchronizations).pipe(
+      Stream.runForEach(loadHiddenCaptainConversation),
+      Effect.forkScoped,
+    );
+  }
 
   // A cached item can stay running after the server finished it, and no event will ever
   // name it again: it can sit outside every bounded window, and a repeated Stop records

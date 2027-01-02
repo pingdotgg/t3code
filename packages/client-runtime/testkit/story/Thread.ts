@@ -455,6 +455,17 @@ function makeWorkItem(
   };
 }
 
+function makeNotificationItem(id: string, ordinal: number): OrchestrationV2TurnItem {
+  return {
+    ...baseTurnItem(id, null, ordinal, THREAD_ID),
+    type: "notification",
+    title: null,
+    source: { kind: "background_task" },
+    summary: id,
+    outcome: "completed",
+  };
+}
+
 function makeTurnMessage(
   id: string,
   messageId: string,
@@ -500,6 +511,7 @@ export const Thread = {
   },
 
   workItem: makeWorkItem,
+  notificationItem: makeNotificationItem,
   turnMessage: makeTurnMessage,
 
   deferredRun(

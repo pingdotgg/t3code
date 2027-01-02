@@ -1,6 +1,7 @@
 import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 
+import { v2MessageRow } from "../src/state/orchestrationV2TestFixtures.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Shell, Thread } = Story;
@@ -184,6 +185,49 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
         Thread.expectHost(box, { boundedRequests: 0 }),
         Thread.unmount(box, THREAD_ID),
         Thread.awaitSubClosed(box),
+      );
+    },
+  );
+
+  it.effect(
+    "[#71889] opens a captain at its conversation when several pages hold only hidden work",
+    () => {
+      const box = Thread.box("env-captain-hidden-work", { serverConfig: paginatedServerConfig });
+      const question = v2MessageRow("question", 1).item;
+      const newest = Thread.notificationItem("newest", 4);
+      const newer = Thread.notificationItem("newer", 3);
+      const older = Thread.notificationItem("older", 2);
+      const captain = Thread.projection({ turnItems: [newest] });
+
+      return Story.make({ name: "captain-hidden-work", hosts: [box] })(
+        Thread.open(box, {
+          initialItems: () => [
+            Thread.snapshot(
+              7,
+              {
+                ...captain,
+                thread: { ...captain.thread, captain: { promotedAt: "2026-06-19T00:00:00.000Z" } },
+              },
+              { historyCursor: "page-1", hasMoreHistory: true },
+            ),
+            Thread.synced(),
+          ],
+          history: (url) => {
+            const cursor = url.searchParams.get("cursor");
+            return cursor === "page-1"
+              ? Thread.historyPage(7, [newer], { nextCursor: "page-2", hasMoreHistory: true })
+              : cursor === "page-2"
+                ? Thread.historyPage(7, [older], { nextCursor: "page-3", hasMoreHistory: true })
+                : Thread.historyPage(7, [question], { nextCursor: "page-4", hasMoreHistory: true });
+          },
+        }),
+        Thread.openLive(box, THREAD_ID),
+        Thread.await(box, THREAD_ID, {
+          visibleItems: [question.id, older.id, newer.id, newest.id],
+          history: { historyCursor: "page-4", loading: false },
+        }),
+        Story.settle(),
+        Thread.expectHost(box, { historyCursors: ["page-1", "page-2", "page-3"] }),
       );
     },
   );
