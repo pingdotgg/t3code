@@ -28,6 +28,7 @@ export interface TranscriptFile {
   readonly path: string;
   readonly size: number;
   readonly mtimeMs: number;
+  readonly fileId: string;
 }
 
 /** Resume only if the same file's bytes before resumeOffset match the guard hash; rewritten files would corrupt totals. */
@@ -59,6 +60,10 @@ const WALK_CONCURRENCY = 16;
 // Measured about 3x faster than the promise API's stat across 20,000 transcripts.
 const statFile = NodeUtil.promisify(NodeFS.stat);
 const CARRIAGE_RETURN = 0x0d;
+
+function transcriptFileId(stats: NodeFS.BigIntStats) {
+  return `${stats.dev}:${stats.ino}`;
+}
 
 function selectUsageFields(fields: SelectedFields) {
   return (path: ReadonlyArray<string | number | null>): boolean => {
@@ -180,10 +185,17 @@ export async function listTranscriptFiles(
     for (const [index, path] of queue) {
       if (signal?.aborted) return;
       try {
-        const stats = await statFile(path);
+        const stats = await statFile(path, { bigint: true });
+        // Keep large file IDs exact without losing the fractional milliseconds in saved scans.
+        const mtimeMs = Number(stats.mtimeMs) + Number(stats.mtimeNs % 1_000_000n) / 1_000_000;
         // Opening a FIFO or device for reading can block forever; stat still follows symlinks.
-        if (stats.isFile() && stats.mtimeMs >= sinceMs) {
-          found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
+        if (stats.isFile() && mtimeMs >= sinceMs) {
+          found[index] = {
+            path,
+            size: Number(stats.size),
+            mtimeMs,
+            fileId: transcriptFileId(stats),
+          };
         }
       } catch (error) {
         if (!isMissing(error)) failedPaths += 1;
@@ -563,7 +575,7 @@ export async function readTranscriptRecords<State>(
     const { decodeState, encodeState, mightCarryUsage, selectPath } = formatHelpersFor(format);
     let state = codec === undefined ? (undefined as State) : codec.initial();
     const stats = await handle.stat({ bigint: true });
-    const fileId = `${stats.dev}:${stats.ino}`;
+    const fileId = transcriptFileId(stats);
     let resumed = false;
     let start = 0;
     const savedState =

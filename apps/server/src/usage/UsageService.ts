@@ -91,6 +91,7 @@ import {
   readDirectoryVolumeId,
   readPhysicalSourceId,
   readTranscriptRecords,
+  type TranscriptFile,
   type TranscriptParseResult,
 } from "./usageTranscriptReader.ts";
 import {
@@ -116,6 +117,7 @@ import {
   readIndex,
   snapshotReader,
   type ScanIndex,
+  LEGACY_SCAN_INDEX_FILE_NAME,
   SCAN_INDEX_FILE_NAME,
 } from "./usageScanIndex.ts";
 
@@ -1165,6 +1167,7 @@ export const make = Effect.gen(function* () {
       provider: entry.provider,
       size: entry.size,
       mtimeMs: entry.mtimeMs,
+      fileId: (entry.indexed ?? entry.position).fileId,
       malformedRecords: entry.malformedRecords,
       recordCount: entry.indexed?.count ?? entry.records.length,
       models: meta.models,
@@ -1564,6 +1567,9 @@ export const make = Effect.gen(function* () {
   // removed once idle for an hour, so a write in progress from another server survives.
   let supersededFilesRemoved = false;
   const removeSupersededCacheFiles = Effect.gen(function* () {
+    yield* fileSystem
+      .remove(path.join(config.stateDir, LEGACY_SCAN_INDEX_FILE_NAME))
+      .pipe(Effect.ignore);
     for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
       const legacyPath = path.join(config.stateDir, fileName);
       if (unmergedLegacyPaths.has(legacyPath)) continue;
@@ -1777,9 +1783,7 @@ export const make = Effect.gen(function* () {
    * reads thousands of files, so scanTranscriptDir records the counts instead.
    */
   const readFileRecords = Effect.fnUntraced(function* (
-    filePath: string,
-    size: number,
-    mtimeMs: number,
+    { path: filePath, size, mtimeMs, fileId }: TranscriptFile,
     provider: UsageProviderKind,
     format: TranscriptUsageFormat<unknown>,
     scan: {
@@ -1795,8 +1799,13 @@ export const make = Effect.gen(function* () {
     readonly update?: { readonly entry: CachedFile; readonly replaces: CachedFile | undefined };
   }> {
     const previous = fileCache.get(filePath);
-    // Provider is part of the identity. Never reuse a parse from another provider.
-    if (previous?.provider === provider && previous.size === size && previous.mtimeMs === mtimeMs) {
+    // A rename can preserve size and mtime. Indexed hits must not decode the saved records.
+    if (
+      previous?.provider === provider &&
+      previous.size === size &&
+      previous.mtimeMs === mtimeMs &&
+      (previous.indexed ?? previous.position).fileId === fileId
+    ) {
       return {
         records: recordsForScan(previous),
         malformedRecords: previous.malformedRecords,
@@ -2002,7 +2011,7 @@ export const make = Effect.gen(function* () {
     const read = yield* Effect.forEach(
       files,
       (file) =>
-        readFileRecords(file.path, file.size, file.mtimeMs, provider, format, scan).pipe(
+        readFileRecords(file, provider, format, scan).pipe(
           Effect.map((result) => ({ path: file.path, ...result })),
         ),
       { concurrency: TRANSCRIPT_READ_CONCURRENCY },
