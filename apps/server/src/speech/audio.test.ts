@@ -17,18 +17,20 @@ const seconds = (n: number) => Math.floor((n * 16000) / frame);
 
 it("retains pre-roll, onset and offline/streaming tails without duplicating edges", () => {
   for (const nativeStreaming of [false, true]) {
-    const audio = make({ nativeStreaming });
-    const pcm = frames(100);
+    const audio = make({ nativeStreaming, maxAudioMs: 4000 });
+    // The second offline chunk ends at frame 125, just after the short final word.
+    const pcm = frames(143);
     const chunks: Float32Array[] = [];
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < pcm.length / frame; i++) {
       audio.append(pcm.subarray(i * frame, (i + 1) * frame));
-      audio.score(i, [i >= 20 && i < 24 ? 0.9 : 0]);
+      audio.score(i, [(i >= 20 && i < 24) || i === 124 ? 0.9 : 0]);
       chunks.push(...audio.take());
     }
     chunks.push(...audio.take(true));
     const retained = chunks.flatMap((chunk) => [...chunk]);
     expect(retained).toEqual([
       ...pcm.subarray(6 * frame, (24 + (nativeStreaming ? 52 : 15)) * frame),
+      ...pcm.subarray(109 * frame),
     ]);
   }
 });

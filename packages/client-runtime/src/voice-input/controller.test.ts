@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   resetVoiceInputGlobalsForTests,
@@ -82,9 +82,13 @@ function createHarness(
   };
 }
 
-describe("environment voice input", () => {
-  beforeEach(() => resetVoiceInputGlobalsForTests());
+beforeEach(() => {
+  resetVoiceInputGlobalsForTests();
+  vi.useFakeTimers().setTimerTickMode("nextTimerAsync");
+});
+afterEach(() => void vi.useRealTimers());
 
+describe("environment voice input", () => {
   it("attaches the stopped recording without sending audio to transcription or cleanup", async () => {
     const attach = vi.fn(async () => undefined);
     const getTranscriber = vi.fn(() => null);
@@ -196,7 +200,7 @@ describe("environment voice input", () => {
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
-  it("flushes capture before finishing a stream and commits once without a file", async () => {
+  it("flushes words still arriving after stop before finishing a stream, and commits once without a file", async () => {
     const events: string[] = [];
     const harness = createHarness({
       getTranscriber: () => ({
@@ -212,12 +216,36 @@ describe("environment voice input", () => {
       events.push("flush");
     });
     await harness.controller.start();
-    await harness.controller.stop();
-    expect(events).toEqual(["flush", "finish"]);
+    const stopping = harness.controller.stop();
+    // The slowest microphones deliver speech about this long after it is spoken.
+    await vi.advanceTimersByTimeAsync(400);
+    events.push("last word");
+    await stopping;
+    expect(events).toEqual(["last word", "flush", "finish"]);
     expect(harness.commits).toEqual([
       { text: "hello new text", selection: { start: 14, end: 14 } },
     ]);
   });
+
+  it.each([
+    ["cancelled", (controller: VoiceInputController) => controller.cancel()],
+    ["backgrounded", (controller: VoiceInputController) => controller.appMovedToBackground()],
+  ])(
+    "turns the microphone off without waiting when %s on entering transcription",
+    async (_, interrupt) => {
+      const harness = createHarness({
+        onStateChange: ({ phase }) => {
+          if (phase === "transcribing") void interrupt(harness.controller);
+        },
+      });
+      await harness.controller.start();
+      vi.setTimerTickMode("manual");
+      const stopping = harness.controller.stop();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(harness.recorder.stop).toHaveBeenCalledTimes(1);
+      await stopping;
+    },
+  );
 
   it("sends the recorded audio when its stream drops, and keeps it while the connection is gone", async () => {
     const finishing = deferred<string>();
@@ -245,6 +273,7 @@ describe("environment voice input", () => {
     });
     await harness.controller.start();
     harness.controller.connectionChanged();
+    await expect(finishing.promise).rejects.toThrow("cancelled");
     expect(harness.controller.currentState.phase).toBe("recording");
     const stopping = harness.controller.stop();
     await uploading.promise;
@@ -431,8 +460,6 @@ describe("resolveTranscriptCommit", () => {
 });
 
 describe("VoiceInputController", () => {
-  beforeEach(() => resetVoiceInputGlobalsForTests());
-
   it("checks support and permission before recording", async () => {
     const unsupported = createHarness({ getTranscriber: () => null });
     await unsupported.controller.start();
@@ -685,7 +712,11 @@ describe("VoiceInputController", () => {
     await harness.controller.start();
     expect(harness.controller.currentState.phase).toBe("recording");
 
-    await harness.controller.appMovedToBackground();
+    vi.setTimerTickMode("manual");
+    const saving = harness.controller.appMovedToBackground();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.recorder.stop).toHaveBeenCalledOnce();
+    await saving;
 
     expect(transcribe).toHaveBeenCalledOnce();
     expect(harness.commits).toEqual([
