@@ -143,6 +143,10 @@ const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
 const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
 const DEFAULT_OPEN_ROWS = 30;
+// OpenCode debounces resizes for 100 ms, so an earlier restore would leave it nothing to redraw.
+const REDRAW_NUDGE_RESTORE_DELAY = Duration.millis(200);
+const REDRAW_NUDGE_COOLDOWN_MS = 1_000;
+const FULL_SCREEN_CLEAR_SEQUENCE = /\u001b(?:\[2J|c)/u;
 // The tmux/screen/Zellij keys name the multiplexer pane that launched the server,
 // so inheriting them points multiplexer-aware tools at that unrelated pane.
 const TERMINAL_ENV_BLOCKLIST = new Set([
@@ -386,6 +390,7 @@ interface TerminalSessionState {
   runtimeUnsetEnv: ReadonlyArray<string>;
   stopOnSettle: boolean;
   startupError: string | null;
+  redrawNudgedAt: number | null;
 }
 
 interface TerminalGrid {
@@ -1277,11 +1282,25 @@ export class BoundedTerminalHistory {
   private cachedValue: string | null = "";
   private generation = 0;
   private appendedLength = 0;
+  private trimmed = false;
 
   constructor(maxLines: number, initial: string, maxBytes = DEFAULT_HISTORY_BYTE_LIMIT) {
     this.maxLines = maxLines;
     this.maxBytes = maxBytes;
     this.append(initial);
+  }
+
+  /** Whether the last `maxBytes` are cut and hold no full clear to rebuild the screen from. */
+  lacksFullScreen(maxBytes: number): boolean {
+    if (!this.trimmed && this.byteLength <= maxBytes) return false;
+    let bytes = 0;
+    for (let index = this.chunks.length - 1; index >= this.start; index -= 1) {
+      const chunk = this.chunks[index]!;
+      bytes += chunk.byteLength;
+      if (bytes > maxBytes) break;
+      if (FULL_SCREEN_CLEAR_SEQUENCE.test(chunk.data)) return false;
+    }
+    return true;
   }
 
   append(text: string): void {
@@ -1359,6 +1378,7 @@ export class BoundedTerminalHistory {
     this.byteLength -= first.byteLength;
     this.lineBreaks -= first.lineBreaks;
     this.chunks[this.start++] = undefined;
+    this.trimmed = true;
   }
 
   private trimChunk(offset: number, byteLength: number, lineBreaks: number): void {
@@ -1373,6 +1393,7 @@ export class BoundedTerminalHistory {
     first.lineBreaks -= lineBreaks;
     this.byteLength -= byteLength;
     this.lineBreaks -= lineBreaks;
+    this.trimmed = true;
   }
 
   private trim(): void {
@@ -1434,6 +1455,7 @@ export class BoundedTerminalHistory {
   clear(): void {
     this.generation += 1;
     this.appendedLength = 0;
+    this.trimmed = false;
     this.chunks = [];
     this.start = 0;
     this.byteLength = 0;
@@ -2972,6 +2994,37 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     });
   });
 
+  // TUIs rewrite only the cells that change, so a screen rebuilt from output cut after the last
+  // full clear stays partly blank until a size change makes them redraw. The session keeps its
+  // size throughout, so viewers never learn of the temporary one.
+  const nudgeRedraw = Effect.fnUntraced(function* (session: TerminalSessionState) {
+    const process = session.process;
+    const now = clock.currentTimeMillisUnsafe();
+    if (
+      !process ||
+      session.status !== "running" ||
+      !session.hasRunningSubprocess ||
+      (session.redrawNudgedAt !== null && now - session.redrawNudgedAt < REDRAW_NUDGE_COOLDOWN_MS)
+    ) {
+      return;
+    }
+    session.redrawNudgedAt = now;
+    const resizeTo = (cols: number) =>
+      session.process === process
+        ? resizePtyProcess(session, process, cols, session.rows)
+        : Effect.void;
+    yield* Effect.gen(function* () {
+      if (!session.history.lacksFullScreen(DEFAULT_MAX_TERMINAL_BUFFER_BYTES)) return;
+      yield* resizeTo(session.cols > 1 ? session.cols - 1 : session.cols + 1);
+      yield* Effect.sleep(REDRAW_NUDGE_RESTORE_DELAY);
+      // The lock keeps a viewer's resize from landing between reading the size and applying it.
+      yield* withThreadLock(
+        session.threadId,
+        Effect.suspend(() => resizeTo(session.cols)),
+      );
+    }).pipe(Effect.ignore, Effect.forkIn(workerScope));
+  });
+
   const applySharedGrid = Effect.fnUntraced(function* (threadId: string, terminalId: string) {
     const session = yield* getSession(threadId, terminalId);
     if (Option.isNone(session)) return;
@@ -4337,6 +4390,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
         stopOnSettle: input.stopOnSettle ?? false,
         startupError: null,
+        redrawNudgedAt: null,
       };
 
       const createdSession = session;
@@ -5189,6 +5243,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       viewerId === undefined ? undefined : terminalViewers.get(sessionKey)?.get(viewerId);
     if (viewer) {
       viewer.grid = { cols: input.cols, rows: input.rows };
+      const session = Option.getOrNull(yield* getSession(input.threadId, input.terminalId));
+      const shared = sharedViewerGrid(sessionKey);
+      // Viewers report their size for every new surface and attachment, so a report that changes
+      // nothing can come from a screen that was just rebuilt from cut output.
+      if (session && session.cols === shared?.cols && session.rows === shared.rows) {
+        return yield* nudgeRedraw(session);
+      }
       return yield* applySharedGrid(input.threadId, input.terminalId);
     }
     // A caller that is not attached cannot override the viewers that are.
