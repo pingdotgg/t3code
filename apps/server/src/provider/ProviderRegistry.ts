@@ -147,6 +147,7 @@ export class ProviderRegistry extends Context.Service<
     /**
      * For an opened model picker: refetch a model manifest older than a few
      * minutes. When it changed, recheck latest CLI versions and probe providers.
+     * Codex instances last checked over five minutes ago are refreshed in the background.
      */
     readonly refreshModelCatalog: Effect.Effect<void>;
 
@@ -225,6 +226,7 @@ const retainSelectDefaults = (
 };
 
 const MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER = 16;
+const CODEX_MODELS_TTL_MS = 5 * 60 * 1000;
 
 function dropProviderWorkspaceSnapshot(provider: ServerProvider, cwd: string): ServerProvider {
   return provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd)
@@ -1721,16 +1723,41 @@ export const layer = Layer.effect(
       yield* Ref.update(cacheGenerationRef, (generation) => generation + 1);
     });
 
+    const runningCodexChecks = new Set<ProviderInstance>();
+    // Codex can list a model before the manifest does, and a healthy CLI is never rechecked.
+    const refreshStaleCodexModels = Effect.gen(function* () {
+      const staleBefore = DateTime.toEpochMillis(yield* DateTime.now) - CODEX_MODELS_TTL_MS;
+      yield* Effect.forEach(
+        yield* instanceRegistry.listInstances,
+        Effect.fnUntraced(function* (instance) {
+          if (instance.driverKind !== ProviderDriverKind.make("codex")) return;
+          if (runningCodexChecks.has(instance)) return;
+          runningCodexChecks.add(instance);
+          yield* Effect.gen(function* () {
+            const { enabled, installed, auth, checkedAt } = yield* instance.snapshot.getSnapshot;
+            if (!enabled || !installed || auth.status === "unauthenticated") return;
+            if (Date.parse(checkedAt) > staleBefore) return;
+            yield* refreshInstance(instance.instanceId);
+          }).pipe(
+            Effect.catchCause(recoverRefreshFailure),
+            Effect.ensuring(Effect.sync(() => runningCodexChecks.delete(instance))),
+          );
+        }),
+        { concurrency: "unbounded", discard: true },
+      );
+    });
+
     const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
       const { updatedAt } = yield* manifestService.refreshOnDemand;
       // The first pass can be one that started before the fetch, so allow one more.
       for (let pass = 0; pass < 2; pass++) {
-        if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) return;
+        if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) break;
         // A new model usually ships with the CLI release that supports it.
         yield* latestVersions.invalidateAll;
         yield* Ref.update(cacheGenerationRef, (generation) => generation + 1);
         yield* refreshAll();
       }
+      yield* Effect.forkIn(refreshStaleCodexModels, serviceScope);
     });
 
     const refreshOneUsage = Effect.fn("refreshOneUsage")(function* (
