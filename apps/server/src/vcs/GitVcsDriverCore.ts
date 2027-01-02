@@ -11095,6 +11095,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     { capacity: REPOSITORY_PATHS_CACHE_CAPACITY, timeToLive: () => Duration.zero },
   );
 
+  const exactBranchExists = Effect.fnUntraced(function* (cwd: string, name: string) {
+    // Keep misses cheap. On a case-insensitive filesystem, show-ref --verify can also
+    // succeed for a different spelling of a loose ref, so confirm the name Git lists.
+    if (!(yield* branchExists(cwd, name))) return false;
+    const ref = `refs/heads/${name}`;
+    const listed = yield* runGitStdoutWithOptions(
+      "GitVcsDriver.listRefs.queriedBranch",
+      cwd,
+      ["for-each-ref", "--count=1", "--format=%(refname)", "--", ref],
+      { timeoutMs: 5_000 },
+    );
+    return trimAsciiWhitespace(listed) === ref;
+  });
+
   const listRefs: GitVcsDriver.GitVcsDriver["Service"]["listRefs"] = Effect.fn("listRefs")(
     function* (input) {
       const repositoryPaths = yield* resolveCheckoutRepositoryPaths(
@@ -11159,7 +11173,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         queriedName !== undefined &&
         queriedName !== currentBranch &&
         !views.localNames.has(queriedName) &&
-        (yield* branchExists(input.cwd, queriedName).pipe(Effect.orElseSucceed(() => false)))
+        (yield* exactBranchExists(input.cwd, queriedName).pipe(Effect.orElseSucceed(() => false)))
           ? [
               {
                 name: queriedName,

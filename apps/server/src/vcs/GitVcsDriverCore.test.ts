@@ -2436,11 +2436,30 @@ it.effect("matches an ASCII query against accented and differently cased branche
     yield* git(cwd, ["branch", "Feature/Cafe-menu"]);
     yield* git(cwd, ["branch", "Feature/café"]);
     yield* git(cwd, ["branch", "other"]);
-    const driver = yield* GitVcsDriver.GitVcsDriver;
+    // Simulate a case-insensitive loose ref lookup even on Linux. Let Git list the real names.
+    const query = "FEATURE/CAFE-MENU";
+    const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const spawner = ChildProcessSpawner.make((command) =>
+      ChildProcess.isStandardCommand(command) &&
+      command.args.includes("show-ref") &&
+      command.args.includes("--verify") &&
+      command.args.includes(`refs/heads/${query}`)
+        ? Effect.succeed(makeSuccessfulHandle(""))
+        : delegate.spawn(command),
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
     const list = yield* driver.listRefs({ cwd, refresh: true, query: "FEATURE/CAFE" });
     assert.sameMembers(
       list.refs.map((ref) => ref.name),
       ["Feature/Cafe-menu", "Feature/café"],
+    );
+
+    const fullName = yield* driver.listRefs({ cwd, refresh: true, query });
+    assert.deepEqual(
+      fullName.refs.map((ref) => ref.name),
+      ["Feature/Cafe-menu"],
     );
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
