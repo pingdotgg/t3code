@@ -339,7 +339,10 @@ const make = Effect.gen(function* () {
   // answer cannot hold up other outbound requests.
   const clock = yield* Clock.clockWith(Effect.succeed);
   const scope = yield* Effect.scope;
-  /** When each peer last went a full `listBriefly` probe without answering, in clock millis. */
+  /**
+   * When each peer last went a full `listBriefly` probe without answering, in clock millis.
+   * Anything that shows the peer answers, or replaces or removes its link, drops the entry.
+   */
   const silentSince = new Map<EnvironmentId, number>();
   const memoryMillis = Duration.toMillis(SILENT_PEER_MEMORY);
   const peerNameResolver =
@@ -394,7 +397,9 @@ const make = Effect.gen(function* () {
     retryDelay?: Duration.Duration,
   ) {
     const found = yield* probe(url, retryDelay).pipe(Effect.option);
-    return Option.filter(found, (peer) => peer.environmentId === environmentId);
+    const answered = Option.filter(found, (peer) => peer.environmentId === environmentId);
+    if (Option.isSome(answered)) silentSince.delete(environmentId);
+    return answered;
   });
 
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
@@ -780,6 +785,7 @@ const make = Effect.gen(function* () {
         );
       }
     }
+    silentSince.delete(linked.environmentId);
     return { link: linked, alreadyLinked: false };
   });
 
@@ -816,10 +822,7 @@ const make = Effect.gen(function* () {
       return listProbe(link).pipe(
         Effect.tap((answered) =>
           Effect.sync(() => {
-            if (Option.isSome(answered)) {
-              silentSince.delete(link.environmentId);
-              return;
-            }
+            if (Option.isSome(answered)) return;
             const now = clock.currentTimeMillisUnsafe();
             if (now - started < Duration.toMillis(LIST_PROBE_TIMEOUT)) return;
             // Dropped here, where a probe has just timed out, so unlinked peers do not pile up.
@@ -930,6 +933,7 @@ const make = Effect.gen(function* () {
 
   const unlink: PeerLinks["Service"]["unlink"] = Effect.fn("PeerLinks.unlink")(
     function* (environmentId) {
+      silentSince.delete(environmentId);
       const deleted = yield* sql<{ secret_name: string; urls_json: string }>`
         DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}
         RETURNING secret_name, urls_json

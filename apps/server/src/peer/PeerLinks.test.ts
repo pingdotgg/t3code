@@ -419,6 +419,20 @@ it.effect(
         yield* TestClock.adjust(Duration.millis(400));
         yield* Deferred.succeed(slowAgain, undefined);
         expect(yield* statuses(next)).toEqual(["reachable"]);
+
+        // Silent again, then seen to answer by a client's listing: the tool's next one waits in full.
+        const silent = yield* a.links.listBriefly.pipe(Effect.forkScoped);
+        yield* Queue.take(held);
+        yield* TestClock.adjust(Duration.seconds(3));
+        expect(yield* statuses(silent)).toEqual(["unreachable"]);
+        const seen = yield* a.links.list.pipe(Effect.forkScoped);
+        yield* Deferred.succeed(yield* Queue.take(held), undefined);
+        expect(yield* statuses(seen)).toEqual(["reachable"]);
+        const after = yield* a.links.listBriefly.pipe(Effect.forkScoped);
+        const slowStill = yield* Queue.take(held);
+        yield* TestClock.adjust(Duration.millis(400));
+        yield* Deferred.succeed(slowStill, undefined);
+        expect(yield* statuses(after)).toEqual(["reachable"]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
