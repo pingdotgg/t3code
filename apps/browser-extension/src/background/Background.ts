@@ -15,6 +15,7 @@ import { PopupRequestError, PopupRpcs } from "../shared/PopupRpc.ts";
 import * as Automation from "./Automation.ts";
 import * as Connections from "./Connections.ts";
 import * as Dpop from "./Dpop.ts";
+import * as LiveView from "./LiveView.ts";
 import type * as PageEngine from "./PageEngine.ts";
 import * as PageEngineCdp from "./PageEngineCdp.ts";
 import * as PageEngineDom from "./PageEngineDom.ts";
@@ -631,6 +632,7 @@ const layerPageEngine: Layer.Layer<PageEngine.PageEngine, never, WebExtension.We
  */
 export const layer = Layer.mergeAll(layerPopup, layerWakeAlarm).pipe(
   Layer.provide(Connections.layer),
+  Layer.provide(LiveView.layer),
   Layer.provide(Automation.layer),
   Layer.provide(layerPageEngine),
   Layer.provide(Dpop.layer),

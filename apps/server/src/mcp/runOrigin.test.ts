@@ -1,14 +1,18 @@
 import { expect, it } from "@effect/vitest";
-import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import { evaluateSurfacePolicy } from "../surface/SurfacePolicy.ts";
+import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { liveThreadShell, threadsLayer } from "./McpToolAccess.testkit.ts";
 import { hasPersonBehind } from "./runOrigin.ts";
+import { resolveCallerContext } from "./toolkits/computer/handlers.ts";
 
 /** A user-role message in a run, or an agent's answer to a question the run asked. */
 type Said = { readonly at: number; readonly rewrittenAt?: number } & (
@@ -317,3 +321,104 @@ it.effect.each([
     expect(reads).toBeLessThanOrEqual(most);
   }).pipe(Effect.provide(layerThreads(threads as never, () => (reads += 1))));
 });
+
+const outsideClient = { createdBy: "agent" as const, creationSource: "mcp" as const };
+
+// A full-access thread, where only a person's turn may use an app unasked.
+it.effect.each([
+  { turn: "the user's", threads: { child: chat }, decision: "allow" },
+  {
+    turn: "one the user's agent delegated",
+    threads: {
+      parent: chat,
+      child: { runs: [{ start: 3, said: [{ at: 2, ...agent("parent") }] }] },
+    },
+    decision: "allow",
+  },
+  {
+    turn: "one a scheduled run launched",
+    threads: {
+      parent: nightly,
+      child: { runs: [{ start: 3, said: [{ at: 2, ...agent("parent") }] }] },
+    },
+    decision: "deny",
+  },
+  {
+    turn: "the user's, steered by a workflow step",
+    threads: {
+      parent: { ...chat, shell: workflow },
+      child: { runs: [{ start: 2, said: [{ at: 2 }, { at: 3, ...agent("parent") }] }] },
+    },
+    decision: "deny",
+  },
+  {
+    turn: "one an outside client launched",
+    threads: { child: { runs: [{ start: 1, said: [{ at: 1, ...outsideClient }] }] } },
+    decision: "ask",
+  },
+  {
+    turn: "one delegated from a thread an outside client steered",
+    threads: {
+      parent: { runs: [{ start: 1, said: [{ at: 1 }, { at: 2, ...outsideClient }] }] },
+      child: { runs: [{ start: 4, said: [{ at: 3, ...agent("parent") }] }] },
+    },
+    decision: "ask",
+  },
+  {
+    turn: "one an outside client and a scheduled run both steered",
+    threads: {
+      parent: nightly,
+      child: {
+        runs: [
+          {
+            start: 1,
+            said: [
+              { at: 1, ...outsideClient },
+              { at: 2, ...agent("parent") },
+            ],
+          },
+        ],
+      },
+    },
+    decision: "deny",
+  },
+])("Computer Use in $turn turn: $decision", ({ threads, decision }) =>
+  Effect.gen(function* () {
+    const caller = yield* resolveCallerContext();
+    expect(
+      evaluateSurfacePolicy({
+        ...caller,
+        surface: "computer",
+        target: "com.apple.Notes",
+        tier: "act",
+        grants: [],
+      }).decision,
+    ).toBe(decision);
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, {
+      environmentId: EnvironmentId.make("environment-1"),
+      requestNamespace: "provider-session-1",
+      thread: {
+        threadId: ThreadId.make("child"),
+        providerSessionId: "provider-session-1",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+      client: undefined,
+      capabilities: new Set(["preview"] as const),
+      issuedAt: 1,
+    }),
+    Effect.provide(
+      layerThreads(
+        Object.fromEntries(
+          Object.entries(threads).map(([id, thread]) => [
+            id,
+            {
+              ...thread,
+              shell: { activeRunId: runId(id, 1), ...("shell" in thread ? thread.shell : {}) },
+            },
+          ]),
+        ) as never,
+      ),
+    ),
+  ),
+);

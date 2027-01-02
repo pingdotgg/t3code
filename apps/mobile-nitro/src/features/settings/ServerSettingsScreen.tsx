@@ -592,6 +592,22 @@ export function ServerSettingsScreen() {
             </GroupedSection>
             <ExternalBrowsersSection page={settingsPage} />
             {projectSelected ? null : (
+              <GroupedSection separated title={m(msg("Computer use"))}>
+                {switchRow(
+                  "enableCua",
+                  "cursorarrow.click",
+                  m(msg("Enable Computer Use")),
+                  m(msg("Agents can use native apps")),
+                )}
+                {switchRow(
+                  "allowRemoteComputerControl",
+                  "link",
+                  m(msg("Allow linked environments")),
+                  m(msg("Their agents ask before using apps")),
+                )}
+              </GroupedSection>
+            )}
+            {projectSelected ? null : (
               <GroupedSection
                 separated
                 title={m(msg("Usage limits"))}

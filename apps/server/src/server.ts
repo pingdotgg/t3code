@@ -264,6 +264,11 @@ import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
+import * as CuaDriver from "./cua/CuaDriver.ts";
+import * as ComputerControlService from "./computer/ComputerControlService.ts";
+import * as SurfaceMediaHub from "./surface/SurfaceMediaHub.ts";
+import * as SurfacePolicy from "./surface/SurfacePolicy.ts";
+import * as SurfaceProofRecorder from "./surface/SurfaceProofRecorder.ts";
 import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceMonitorBinary from "./resourceTelemetry/ResourceMonitorBinary.ts";
@@ -367,6 +372,25 @@ const layerHostPowerMonitor = HostPowerMonitor.layer.pipe(
 // A fresh receiver layer would open a second reader on the desktop telemetry fd.
 const layerDesktopAppUpdate = DesktopAppUpdate.layer.pipe(
   Layer.provide(layerDesktopTelemetryReceiver),
+);
+
+// The environment's one Cua Driver host. It shares the receiver because the
+// desktop backend asks its Electron parent for the driver over that fd.
+const layerCuaDriver = CuaDriver.layer.pipe(
+  Layer.provide(layerServerSettings),
+  Layer.provide(layerDesktopTelemetryReceiver),
+);
+
+const layerSurfaceCore = Layer.mergeAll(
+  SurfacePolicy.layer,
+  SurfaceMediaHub.layer,
+  SurfaceProofRecorder.layer.pipe(Layer.provide(SurfaceMediaHub.layer)),
+);
+
+const layerComputerControl = ComputerControlService.layer.pipe(
+  Layer.provide(layerCuaDriver),
+  Layer.provide(layerSurfaceCore),
+  Layer.provide(layerServerSettings),
 );
 
 const layerBackground = BackgroundPolicy.layer.pipe(
@@ -624,7 +648,10 @@ const layerPreview = Layer.empty.pipe(
   Layer.provideMerge(PreviewManager.layer),
   Layer.provideMerge(layerPortScanner),
   Layer.provideMerge(
-    ExternalBrowserGateway.layer.pipe(Layer.provideMerge(PreviewAutomationBroker.layer)),
+    ExternalBrowserGateway.layer.pipe(
+      Layer.provideMerge(PreviewAutomationBroker.layer),
+      Layer.provide(SurfaceMediaHub.layer),
+    ),
   ),
   Layer.provideMerge(ExternalBrowserInstaller.layer),
 );
@@ -824,6 +851,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerIdleCompactionWorker,
   ExternalBrowserGateway.layerCleanup,
   ExternalBrowserInstaller.layerSync,
+  ComputerControlService.layerThreadReactor,
+  SurfaceProofRecorder.layerThreadReactor,
   StorageCleanup.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -950,6 +979,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ),
       CodexInstallation.CodexInstallation.layer.pipe(Layer.provide(layerServerSettings)),
       VendorCliInstallation.layer,
+      layerCuaDriver,
+      layerSurfaceCore,
+      layerComputerControl,
     ),
   ),
 );
@@ -1076,7 +1108,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
-    DeviceHubProxy.layer,
+    Layer.mergeAll(DeviceHubProxy.layer, SurfaceMediaHub.surfaceMediaRoutesLayer),
     ServerBrowserStream.routeLayer,
     ExternalBrowserGateway.routeLayer.pipe(Layer.provide(LocalBrowserApp.layer)),
     ExternalBrowserInstaller.routeLayer,

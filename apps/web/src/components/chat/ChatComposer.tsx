@@ -56,16 +56,16 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import type {
   ComposerContextId,
+  ComposerContextRecord,
+  MachineMentionRecord,
   ResponseContextRecord,
   ThreadContextRecord,
-  EnvironmentContextRecord,
-  ComposerContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { EnvironmentRequestInvalidError } from "@t3tools/contracts/environmentHttp";
 import {
-  type PreviewAnnotationPayload,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
+  type PreviewAnnotationPayload,
 } from "@t3tools/contracts/ipc";
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
@@ -74,6 +74,7 @@ import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import type {
   EnvironmentConnectionPresentation,
@@ -275,6 +276,7 @@ import {
   terminalContextReference,
   terminalContextRecord,
   threadContextReference,
+  appContextRecord,
   environmentContextReference,
 } from "~/lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
@@ -347,7 +349,6 @@ import { Spinner } from "../ui/spinner";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { hasProviderSetup } from "./ProviderStatusBanner";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
-import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread } from "../../types";
 import {
   type ComposerPromptHistory,
@@ -523,7 +524,7 @@ export interface ChatComposerHandle {
     previewAnnotations: PreviewAnnotationPayload[];
     reviewComments: ReviewCommentContext[];
     threadContexts: ThreadContextRecord[];
-    environmentContexts: EnvironmentContextRecord[];
+    environmentContexts: MachineMentionRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -2995,9 +2996,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
-    if (item.type === "environment") {
+    if (item.type === "app" || item.type === "environment") {
       if (trigger.kind !== "path") return;
-      const record = environmentContextRecord(item.environmentId, item.label);
+      const record =
+        item.type === "app"
+          ? appContextRecord(item.application, item.environmentId)
+          : environmentContextRecord(item.environmentId, item.label);
       const replacement = `${formatInlineContextReference(environmentContextReference(record))} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,

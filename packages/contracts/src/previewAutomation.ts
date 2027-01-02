@@ -48,6 +48,7 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "hover",
   "select",
   "drag",
+  "recordingCheckpoint",
 ] as const;
 /** `handoff` is only for a browser of the user's own, where there is a person to hand the tab to. */
 export const PreviewAutomationOperation = Schema.Literals([
@@ -710,6 +711,50 @@ export const PreviewAutomationActBatchResult = Schema.Struct({
 });
 export type PreviewAutomationActBatchResult = typeof PreviewAutomationActBatchResult.Type;
 
+export const PreviewAutomationRecordingCheckpointStatus = Schema.Literals(["passed", "failed"]);
+export type PreviewAutomationRecordingCheckpointStatus =
+  typeof PreviewAutomationRecordingCheckpointStatus.Type;
+
+export const PreviewAutomationRecordingCheckpoint = Schema.Struct({
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  status: PreviewAutomationRecordingCheckpointStatus,
+  offsetMs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  detail: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(280))),
+});
+export type PreviewAutomationRecordingCheckpoint = typeof PreviewAutomationRecordingCheckpoint.Type;
+
+export const PreviewAutomationRecordingStartInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))),
+});
+export type PreviewAutomationRecordingStartInput = typeof PreviewAutomationRecordingStartInput.Type;
+
+export const PreviewAutomationRecordingCheckpointInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  status: Schema.optional(PreviewAutomationRecordingCheckpointStatus),
+  detail: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(280))),
+});
+export type PreviewAutomationRecordingCheckpointInput =
+  typeof PreviewAutomationRecordingCheckpointInput.Type;
+
+export const PreviewAutomationRecordingCheckpointResult = Schema.Struct({
+  tabId: PreviewTabId,
+  title: Schema.String,
+  status: PreviewAutomationRecordingCheckpointStatus,
+  offsetMs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  checkpointCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+});
+export type PreviewAutomationRecordingCheckpointResult =
+  typeof PreviewAutomationRecordingCheckpointResult.Type;
+
+export const PreviewAutomationRecordingStopInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))),
+  showInChat: Schema.optional(Schema.Boolean),
+});
+export type PreviewAutomationRecordingStopInput = typeof PreviewAutomationRecordingStopInput.Type;
+
 export const PreviewAutomationSnapshotPixels = Schema.Struct({
   url: PreviewAutomationSnapshot.fields.url,
   loadError: PreviewAutomationSnapshot.fields.loadError,
@@ -733,6 +778,11 @@ export const PreviewAutomationRecordingArtifact = Schema.Struct({
   mimeType: Schema.String,
   sizeBytes: Schema.Int,
   createdAt: Schema.String,
+  title: Schema.optional(Schema.String),
+  durationMs: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  width: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  height: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  checkpoints: Schema.optional(Schema.Array(PreviewAutomationRecordingCheckpoint)),
 });
 export type PreviewAutomationRecordingArtifact = typeof PreviewAutomationRecordingArtifact.Type;
 

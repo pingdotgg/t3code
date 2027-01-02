@@ -1,4 +1,5 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { mentionsNativeApp } from "@t3tools/shared/nativeAppMentions";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   MessageId,
@@ -23,6 +24,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerConfig from "../config.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as EventSink from "./EventSink.ts";
 import {
   markMovesTold,
@@ -130,6 +132,7 @@ export const layer: Layer.Layer<
     const readCaptainInstructions = yield* makeReadCaptainInstructions;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    const appMentionMachines = yield* PeerLinks.AppMentionMachines;
 
     /** The turn is over for a steer: it completed, or Stop interrupted it. */
     const steerMissedTurn = Effect.fn("ProviderTurnControlService.steerMissedTurn")(function* (
@@ -463,6 +466,9 @@ export const layer: Layer.Layer<
             projectComposerContextForProvider({
               text: message.text,
               records: message.context?.records ?? [],
+              machines: mentionsNativeApp(message.context?.records ?? [])
+                ? yield* appMentionMachines
+                : undefined,
             }),
           );
           const { captain } = yield* projections.getThread(input.threadId);

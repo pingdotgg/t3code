@@ -120,7 +120,7 @@ export class PreviewActions extends Context.Service<
   }
 >()("t3/preview/PreviewActions") {}
 
-const websiteIcon = (pageUrl: string | null | undefined) =>
+export const websiteIcon = (pageUrl: string | null | undefined) =>
   pageUrl && /^https?:\/\//i.test(pageUrl) && pageUrl.length <= 4096
     ? { toolIcon: { _tag: "website" as const, pageUrl } }
     : {};

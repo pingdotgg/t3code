@@ -90,6 +90,21 @@ after another credential fails.
   address and blanks the tab when it is private, after the request was sent. Service and shared
   worker requests escape both checks. A browser without both checks (Safari) serves only
   environments allowed on the local network.
+- Watching an agent's tab there is preview access: `preview:operate` on top of the stream's read
+  scope. The browser captures only while someone watches or an agent records a tab a thread holds,
+  and never while the user has it.
+
+## Computer Use
+
+- Permission follows whoever is behind the turn, not the thread. Full access runs an app unasked
+  only with a person behind it. Scheduled, workflow, linked or unreadable origins need a standing
+  grant. A turn an outside client started is asked about in the thread, even in full access.
+- An outside client's own calls ask by elicitation
+  ([`makeClientApprovals`](../../apps/server/src/computer/ComputerControlService.ts)), and that
+  answer is weaker than one in T3 Code's signed-in UI. Decide hard denies, plan mode and the remote
+  switch first and never ask about them. Keep its approvals in memory, per session, app and tier.
+  After a stop or takeover only an explicit `request_resume` asks. Never ask after an action has
+  run, since a sessionless client answers by calling again.
 
 ## The environment is the filesystem boundary
 

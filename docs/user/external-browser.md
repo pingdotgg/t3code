@@ -8,7 +8,7 @@ Turn on **Settings → Labs → Your own browsers** for each environment whose a
 
 ## Add a browser
 
-In **Settings → Browser → Your browsers**, choose **Add browser** and pick the browser. T3 Code then walks you through installing the extension and pairing it. For a browser on another machine, choose **It's on another computer**: you get a command to run there and a link to the `.zip`.
+In **Settings → Control → Browser → Your browsers**, choose **Add browser** and pick the browser. T3 Code then walks you through installing the extension and pairing it. For a browser on another machine, choose **It's on another computer**: you get a command to run there and a link to the `.zip`.
 
 How you load the extension depends on the browser:
 
@@ -43,6 +43,10 @@ Every agent tab shows a small **T3 Code agent** badge in the bottom corner of th
 ## When the agent needs you
 
 An agent that reaches a sign-in, a CAPTCHA, a two-factor prompt or a payment can hand the tab to you. The badge changes to **The agent needs you** with what it asks for, the thread shows **Waiting for you**, and the agent does nothing in that tab, and reads nothing of it, until you choose **Hand back** on the badge. **Take back** is still there if you would rather keep the tab.
+
+## Watch from T3 Code
+
+While a thread uses your browser, its Browser panel in T3 Code shows the agent's tab as it is now. It is for watching only: nothing you click or type there reaches the tab. Your browser captures the tab only while that panel is open and visible, or while an agent records it, and sends nothing while the agent has handed the tab to you. The picture stops while another tab of that window is in front. In Chrome and other Chromium browsers, watching keeps the browser's "started debugging" bar on the tab.
 
 ## Hand one of your tabs to an agent
 
@@ -85,6 +89,7 @@ Safari has neither protection, so it serves an environment only while the switch
 - A paired browser that is closed shows as **Paired · not running**. Agents asked to use it tell you to open it rather than start it themselves.
 - Safari support is in beta. Safari puts the extension to sleep when it is idle, and it reconnects about once a minute, so an agent's first step in Safari can wait up to a minute.
 - Agent tabs last until the browser quits. After a restart the agent opens a new one, and sites you allowed for a thread are asked about again; **Always allow** answers are kept.
+- An agent can record a proof video of its tab, as in the built-in browser. In Firefox and Safari the video has about two frames a second, and Safari records nothing while another tab is in front.
 - In Safari a snapshot has a picture only while the agent's tab is in front of its window. Otherwise the agent still gets the page's text and structure.
 - In Firefox and Safari, an agent tab shows no `alert`, `confirm` or `prompt` dialog: the page gets the agent's answer, or a dismissal, at once, and the agent sees what was asked. While the agent has handed you the tab, dialogs appear as usual.
 - In Chromium browsers, a page size or color scheme the agent sets keeps the "started debugging" bar on the tab until the agent resets it. Your window keeps its size.
@@ -94,4 +99,4 @@ Safari has neither protection, so it serves an environment only while the switch
 ## Disconnect
 
 - **A thread**: choose **Use built-in preview** in the thread's Browser panel to return the thread to the built-in browser. The mobile app offers it on any thread that uses one of your browsers.
-- **A browser**: choose **Manage** next to it in **Settings → Browser**, then **Disconnect** next to an environment. On the mobile app, choose **Disconnect** in **Settings → Threads → Your browsers**. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. A browser you disconnect does not pair again on its own, even when it opens T3 Code: pair it again from **Settings → Browser** or its popup. **Remove** in the extension's popup is remembered the same way for T3 Code on this computer. It only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.
+- **A browser**: choose **Manage** next to it in **Settings → Control → Browser**, then **Disconnect** next to an environment. On the mobile app, choose **Disconnect** in **Settings → Threads → Your browsers**. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. A browser you disconnect does not pair again on its own, even when it opens T3 Code: pair it again from **Settings → Control → Browser** or its popup. **Remove** in the extension's popup is remembered the same way for T3 Code on this computer. It only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.

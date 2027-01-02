@@ -1,3 +1,4 @@
+import { SurfaceRoutingStrip } from "./SurfaceSettingsChrome";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
@@ -1701,6 +1702,7 @@ export function BrowserSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      <SurfaceRoutingStrip active="browser" />
       <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
         <AgentBrowserAccessSetting />
       </SettingsSection>
@@ -1744,6 +1746,7 @@ export function BrowserSettingsPanel() {
 export function DevicesSettingsPanel() {
   return (
     <SettingsPageContainer>
+      <SurfaceRoutingStrip active="device" />
       <DeviceIntegrationSettings />
     </SettingsPageContainer>
   );

@@ -185,6 +185,8 @@ export interface McpInvocationScope {
   readonly client: McpClientCaller | undefined;
   /** False while a managed policy turns links off here. */
   readonly linkedEnvironments?: boolean;
+  /** True while this environment has an unexpired link to another. `/mcp` reads it for threads. */
+  readonly hasLinkedEnvironments?: boolean;
   /** The Agent feedback mode here; `/mcp` reads it per request. Unset is off. */
   readonly agentFeedback?: AgentFeedbackMode;
   /** The broadest runtime mode an administrator lets a thread run in here. Unset is full access. */
@@ -193,6 +195,8 @@ export interface McpInvocationScope {
   readonly workflows?: boolean;
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
   readonly threadGroups?: boolean;
+  /** True while Computer Use is on here; `/mcp` reads it per request. Unset is off. */
+  readonly computerUse?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -254,6 +258,28 @@ export const hiddenFromOutsideClients = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || scope.thread !== undefined;
+};
+
+/**
+ * Offered while Computer Use is on here. A thread also gets them for a linked machine's computer,
+ * and a linked environment always, so its agent hears what is switched off here.
+ */
+export const computerToolsEnabled = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  if (scope === undefined) return false;
+  return (
+    scope.computerUse === true ||
+    scope.client?.linked === true ||
+    (scope.thread !== undefined && scope.hasLinkedEnvironments === true)
+  );
+};
+
+/** Computer Use tools that work only on this machine, so not for linked environments. */
+export const localComputerToolsEnabled = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.computerUse === true && scope.client?.linked !== true;
 };
 
 /** `hiddenFromOutsideClients`, and hidden from a thread whose provider cannot hold for background work. */

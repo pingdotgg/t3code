@@ -9,10 +9,13 @@ import {
   EXTERNAL_BROWSER_WS_ROUTE,
   type ExternalBrowserWsClientMessage,
   ExternalBrowserWsServerMessage,
+  encodeExternalBrowserFrame,
+  externalBrowserStreamId,
 } from "@t3tools/contracts/externalBrowser";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import { SERVER_BROWSER_AUTOMATION_CLIENT_ID } from "@t3tools/contracts/previewAutomation";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SURFACE_MEDIA_RECORD_TYPE } from "@t3tools/contracts/surface";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -23,6 +26,7 @@ import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -37,6 +41,7 @@ import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SurfaceMediaHub from "../surface/SurfaceMediaHub.ts";
 import * as ExternalBrowserGateway from "./ExternalBrowserGateway.ts";
 import * as ExternalBrowserInstaller from "./ExternalBrowserInstaller.ts";
 import * as LocalBrowserApp from "./LocalBrowserApp.ts";
@@ -73,11 +78,13 @@ const startGateway = Effect.fn(function* (scope: Scope.Scope) {
   const context = yield* Layer.buildWithScope(
     ExternalBrowserGateway.layer.pipe(
       Layer.provideMerge(PreviewAutomationBroker.layer),
+      Layer.provideMerge(SurfaceMediaHub.layer),
       Layer.provide(ExternalBrowserInstaller.layer),
     ),
     scope,
   );
   return {
+    mediaHub: Context.get(context, SurfaceMediaHub.SurfaceMediaHub),
     gateway: Context.get(context, ExternalBrowserGateway.ExternalBrowserGateway),
     broker: Context.get(context, PreviewAutomationBroker.PreviewAutomationBroker),
   };
@@ -92,7 +99,7 @@ const openSocket = Effect.fn(function* (
   gateway: ExternalBrowserGateway.ExternalBrowserGateway["Service"],
   sessionId: string,
 ) {
-  const inbound = yield* Queue.unbounded<string>();
+  const inbound = yield* Queue.unbounded<string | Uint8Array>();
   const sent = yield* Queue.unbounded<ExternalBrowserWsServerMessage>();
   const closed = yield* Queue.unbounded<number>();
   const socket = Socket.make({
@@ -131,7 +138,8 @@ const openSocket = Effect.fn(function* (
       os: "mac",
       supportedOperations: ["status", "open", "navigate"],
     });
-  return { send, settle, hello, next: Queue.take(sent), sent, closed, served };
+  const sendBytes = (bytes: Uint8Array) => Queue.offer(inbound, bytes).pipe(Effect.asVoid);
+  return { send, sendBytes, settle, hello, next: Queue.take(sent), sent, closed, served };
 });
 
 const connectExtension = Effect.fn(function* (
@@ -180,6 +188,63 @@ it.effect("a paired browser that says hello serves the agent's preview requests"
       url: "https://example.com/",
     });
     expect(yield* Fiber.join(opened)).toEqual({ tabId, url: "https://example.com/" });
+  }).pipe(Effect.provide(layerDependencies)),
+);
+
+it.effect("a tab is streamed only while someone watches it, and only its pictures pass", () =>
+  Effect.gen(function* () {
+    const { gateway, mediaHub } = yield* startGateway(yield* Effect.scope);
+    const extension = yield* connectExtension(gateway);
+    const unclaimed = PreviewTabId.make("ext:tab-2");
+    const tab = { handedOver: false, url: null, title: null, active: true, visible: true };
+    yield* extension.send({
+      type: "state",
+      tabs: [
+        { ...tab, tabId, threadId },
+        { ...tab, tabId: unclaimed, threadId: null, handedOver: true },
+      ],
+      pendingApprovals: [],
+    });
+    yield* extension.settle;
+    const picture = (of: PreviewTabId) =>
+      encodeExternalBrowserFrame({ tabId: of, width: 4, height: 2, jpeg: Uint8Array.of(9, 9) });
+
+    // Nobody watches: the browser is asked for nothing, and what it sends anyway is dropped.
+    yield* extension.sendBytes(picture(tabId));
+    yield* extension.settle;
+
+    const records = yield* Queue.unbounded<number>();
+    const watch = (of: PreviewTabId) =>
+      mediaHub.subscribe(externalBrowserStreamId(extension.clientId, of)).pipe(
+        Stream.runForEach((record) => Queue.offer(records, record[4] ?? 0)),
+        Effect.forkScoped,
+      );
+    // A tab of the user's own that no thread has taken is not shown to anyone.
+    const stranger = yield* watch(unclaimed);
+    yield* extension.sendBytes(picture(unclaimed));
+    yield* extension.settle;
+    expect(yield* Queue.size(records)).toBe(0);
+
+    const viewer = yield* watch(tabId);
+    expect(yield* extension.next).toEqual({ type: "stream", tabId, enabled: true });
+    yield* extension.sendBytes(picture(tabId));
+    expect(yield* extension.next).toEqual({ type: "frameAck", tabId });
+    // The picture and the "live" status travel on separate queues, in either order.
+    const seen = [
+      yield* Queue.take(records),
+      yield* Queue.take(records),
+      yield* Queue.take(records),
+    ];
+    expect(seen.toSorted()).toEqual([
+      SURFACE_MEDIA_RECORD_TYPE.config,
+      SURFACE_MEDIA_RECORD_TYPE.image,
+      SURFACE_MEDIA_RECORD_TYPE.status,
+    ]);
+
+    yield* Fiber.interrupt(viewer);
+    expect(yield* extension.next).toEqual({ type: "stream", tabId, enabled: false });
+    yield* Fiber.interrupt(stranger);
+    yield* extension.settle;
   }).pipe(Effect.provide(layerDependencies)),
 );
 

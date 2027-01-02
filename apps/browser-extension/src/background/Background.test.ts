@@ -1291,13 +1291,21 @@ it.effect("a capture of what a window shows is dropped unless the tab was in fro
     // The start of a 1x1 PNG, which is as much of one as is read here.
     const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ";
     const get = api.tabs.get;
-    const capture = (meanwhile: () => void) =>
-      Effect.gen(function* () {
-        const engine = yield* PageEngine.PageEngine;
-        const page = { tabId: tab.id, origin: "https://example.com" };
-        const size = { ok: true, url: "", title: "", width: 1, height: 1 } as const;
-        return yield* engine.screenshot(page, { ...size, devicePixelRatio: 1 });
-      }).pipe(
+    const screenshot = Effect.gen(function* () {
+      const engine = yield* PageEngine.PageEngine;
+      const page = { tabId: tab.id, origin: "https://example.com" };
+      const size = { ok: true, url: "", title: "", width: 1, height: 1 } as const;
+      return yield* engine.screenshot(page, { ...size, devicePixelRatio: 1 });
+    });
+    const liveFrame = Effect.gen(function* () {
+      const engine = yield* PageEngine.PageEngine;
+      return yield* (yield* engine.watch(tab.id)).next;
+    }).pipe(Effect.scoped);
+    const capture = <A, E>(
+      take: Effect.Effect<A, E, PageEngine.PageEngine>,
+      meanwhile: () => void,
+    ) =>
+      take.pipe(
         Effect.provide(
           PageEngineDom.layer.pipe(
             Layer.provide(
@@ -1318,24 +1326,28 @@ it.effect("a capture of what a window shows is dropped unless the tab was in fro
         Effect.option,
       );
 
-    assert.isTrue(Option.isSome(yield* capture(() => {})));
     // The user looks at another tab and comes back.
-    const glanced = yield* capture(() => {
+    const glance = () => {
       api.tabs.onActivated.fire({ tabId: 7, windowId: 1 });
       api.tabs.onActivated.fire({ tabId: tab.id, windowId: 1 });
-    });
-    assert.isTrue(Option.isNone(glanced));
+    };
+    // In a window of its own, the tab is in front there while the old window shows another.
+    const move = () => {
+      api.tabs.get = (id) => get(id).then((known) => ({ ...known, windowId: 2 }));
+    };
+    assert.isTrue(Option.isSome(yield* capture(screenshot, () => {})));
     // The tab itself goes to another site and comes back.
-    const wandered = yield* capture(() => {
+    const wander = () => {
       const known = { id: tab.id, windowId: 1, url: "", title: "", active: true } as const;
       api.tabs.onUpdated.fire(tab.id, { status: "loading" }, { ...known, status: "loading" });
-    });
-    assert.isTrue(Option.isNone(wandered));
-    // In a window of its own, the tab is in front there while the old window shows another.
-    const moved = yield* capture(() => {
-      api.tabs.get = (id) => get(id).then((known) => ({ ...known, windowId: 2 }));
-    });
-    assert.isTrue(Option.isNone(moved));
+    };
+    assert.isTrue(Option.isNone(yield* capture(screenshot, wander)));
+    for (const meanwhile of [glance, move]) {
+      assert.isTrue(Option.isNone(yield* capture(screenshot, meanwhile)));
+      api.tabs.get = get;
+      assert.deepStrictEqual(yield* capture(liveFrame, meanwhile), Option.some("hidden" as const));
+      api.tabs.get = get;
+    }
   }),
 );
 

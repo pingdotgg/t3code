@@ -1127,8 +1127,22 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
   pcm: Schema.Uint8Array,
 });
 
-export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
+export const SystemSettingsPaneSchema = Schema.Literals([
+  "full-disk-access",
+  "accessibility",
+  "screen-recording",
+]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
+
+/** "restart-required": System Settings allows it, but macOS keeps the running app's old answer. */
+export const MacPermissionStateSchema = Schema.Literals(["granted", "denied", "restart-required"]);
+export type MacPermissionState = typeof MacPermissionStateSchema.Type;
+
+export const DesktopMacPermissionStatesSchema = Schema.Struct({
+  screenRecording: MacPermissionStateSchema,
+  accessibility: MacPermissionStateSchema,
+});
+export type DesktopMacPermissionStates = typeof DesktopMacPermissionStatesSchema.Type;
 
 export const DesktopThreadNotificationTarget = Schema.Struct({
   id: Schema.String.check(Schema.isUUID(4)),
@@ -1262,6 +1276,12 @@ export interface DesktopBridge {
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;
   getSnapShotState: () => Promise<DesktopSnapShotState>;
   setupSnapShot: (action: DesktopSnapShotSetupAction) => Promise<void>;
+  /** Replaces a running Cua Driver host so newly granted macOS permissions apply. */
+  restartCuaDriver: () => Promise<void>;
+  /** The Accessibility and Screen Recording grants Computer Use needs. */
+  getMacPermissionStates: () => Promise<DesktopMacPermissionStates>;
+  /** Relaunches T3 Code so macOS applies permissions granted while it ran. */
+  relaunchForMacPermissions: () => Promise<void>;
   previewSnapShotConfig: (
     request: DesktopCaptureConfigRequest,
   ) => Promise<DesktopCaptureConfigPreview | null>;

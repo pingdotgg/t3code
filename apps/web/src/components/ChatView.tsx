@@ -385,6 +385,8 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import { ComputerThreadBanner } from "./computer/ComputerThreadBanner";
+import { useComputerMiniPlayerSync } from "./computer/useComputerMiniPlayerSync";
 import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
@@ -2432,7 +2434,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef &&
     activePreviewMiniPlayer &&
     previewMiniPlayerVisible &&
-    (activePreviewMiniPlayer.source.kind === "device" || canOperatePreview)
+    (activePreviewMiniPlayer.source.kind !== "browser" || canOperatePreview)
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
@@ -2559,6 +2561,11 @@ export default function ChatView(props: ChatViewProps) {
       )
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
+  useComputerMiniPlayerSync({
+    threadRef: embedded ? null : activeThreadRef,
+    runId: activeRunningTurnId,
+    sheetLayout: shouldUsePlanSidebarSheet,
+  });
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
@@ -4751,6 +4758,15 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
+                            {activeThreadRef !== null ? (
+                              <ComputerThreadBanner
+                                environmentId={environmentId}
+                                threadId={threadId}
+                                onOpenComputerPanel={() => {
+                                  useRightPanelStore.getState().open(activeThreadRef, "computer");
+                                }}
+                              />
+                            ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
                                 embedded={embedded}
@@ -5234,6 +5250,13 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
+          {...(activeThreadRef !== null
+            ? {
+                onAddComputer: () => {
+                  useRightPanelStore.getState().open(activeThreadRef, "computer");
+                },
+              }
+            : {})}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}

@@ -440,6 +440,24 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <ExternalBrowsersSection />
+                {projectSelected ? null : (
+                  <SettingsSection title={gt`Computer use`}>
+                    <SettingSwitch
+                      icon="square.grid.2x2"
+                      label={gt`Enable Computer Use`}
+                      description={gt`Agents can use native apps`}
+                      page={settingsPage}
+                      setting="enableCua"
+                    />
+                    <SettingSwitch
+                      icon="link"
+                      label={gt`Allow linked environments`}
+                      description={gt`Their agents ask before using apps`}
+                      page={settingsPage}
+                      setting="allowRemoteComputerControl"
+                    />
+                  </SettingsSection>
+                )}
                 <AutoSettleSettingsRows page={settingsPage} />
                 <SettingsSection separated title={gt`Text generation`}>
                   <ModelSettingRow
