@@ -223,8 +223,10 @@ export interface TimelineRow {
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
   /** The cached entry can be out of date while the thread checks in. */
   readonly dimmed?: boolean;
-  /** The user's message has not left this device and can still be taken back. */
+  /** The user's message waits on this device to be sent. */
   readonly waiting?: boolean;
+  /** It was certainly not sent yet and can be taken back. */
+  readonly editable?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -859,6 +861,7 @@ const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
   readonly continuesSteer: boolean;
   readonly waiting: boolean;
+  readonly editable: boolean;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
@@ -1034,7 +1037,7 @@ const UserMessage = memo(function UserMessage(props: {
               ? m(msg({ context: "message not yet sent" })`Pending`)
               : formatMessageTime(message.createdAt)}
           </Text>
-          {props.waiting ? (
+          {props.editable ? (
             <Pressable
               onPress={() => editPending(message.id)}
               accessibilityTitle={m(msg("Edit pending message"))}
@@ -2336,6 +2339,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
           entry={entry}
           continuesSteer={props.row.continuesSteer === true}
           waiting={props.row.waiting === true}
+          editable={props.row.editable === true}
         />
       );
     case "run-fold":

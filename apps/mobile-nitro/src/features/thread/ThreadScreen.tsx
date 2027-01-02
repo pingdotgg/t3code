@@ -355,6 +355,7 @@ const sameEntryRow = (
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
   left.data.dimmed === right.data.dimmed &&
   left.data.waiting === right.data.waiting &&
+  left.data.editable === right.data.editable &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
 
 const sameHistoryRow = (
@@ -983,7 +984,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const showBackgroundWork = useCallback(() => setAccessory("background"), []);
   // So does a refused message that came back to the composer.
   const notice = useComposerNotice(threadRef);
-  const [seenNotice, setSeenNotice] = useState(notice);
+  const [seenNotice, setSeenNotice] = useState<typeof notice>(null);
   if (notice !== seenNotice) {
     setSeenNotice(notice);
     if (notice?.blockedByBackgroundWork) setAccessory("background");
@@ -1973,7 +1974,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     const listed = new Set<string>(userMessages.map(({ id }) => id));
     return pendingReplies
       .filter(({ reply }) => !listed.has(reply.messageId))
-      .map(({ reply, waiting }) => ({ entry: pendingMessageEntry(reply), waiting }));
+      .map(({ reply, ...state }) => ({ entry: pendingMessageEntry(reply), ...state }));
   }, [pendingReplies, userMessages]);
   // The outbox retires its stand-in once the thread list counts the message, which lands before
   // this thread's own detail does; keep showing it until the detail lists a message too.
@@ -2188,7 +2189,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         });
       }
     }
-    for (const { entry, waiting } of replyEntries) {
+    for (const { entry, waiting, editable } of replyEntries) {
       listed.push({
         type: "user-message",
         key: entry.id,
@@ -2198,6 +2199,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           showAssistantMeta: false,
           compactionActive: false,
           waiting,
+          editable,
         },
       });
     }

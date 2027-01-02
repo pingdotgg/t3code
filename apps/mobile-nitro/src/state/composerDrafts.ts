@@ -308,14 +308,17 @@ function scheduleSave() {
   }, SAVE_DELAY_MS);
 }
 
-/** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
-export function flushComposerDrafts(): Promise<void> {
+/**
+ * Writes a pending save now, before the OS can suspend the app ahead of its timer; resolves whether
+ * the drafts are on disk.
+ */
+export function flushComposerDrafts(): Promise<boolean> {
   if (timer !== undefined || retryNeeded) {
     clearTimeout(timer);
     timer = undefined;
     save();
   }
-  return writes;
+  return writes.then(() => !retryNeeded);
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {

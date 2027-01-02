@@ -379,6 +379,14 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     input: { cwd, relativePath: path },
   });
   const previewsHtml = props.kind === "html" && rendered;
+  const htmlResource = previewsHtml
+    ? workspaceAssetResource({
+        threadId: props.isDraft ? null : threadRef.threadId,
+        workspaceRoot: cwd,
+        path,
+      })
+    : null;
+  const htmlUrl = useAssetUrl(threadRef.environmentId, htmlResource);
   // The HTML preview loads the file itself; its source is read only when shown.
   const fileResult: Atom.Type<typeof fileAtom> = useAtomValue(
     previewsHtml ? IDLE_FILE_ATOM : fileAtom,
@@ -554,16 +562,9 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         />
       );
     }
-    if (previewsHtml) {
+    if (htmlResource !== null) {
       return (
-        <AssetPreview
-          environmentId={threadRef.environmentId}
-          resource={workspaceAssetResource({
-            threadId: props.isDraft ? null : threadRef.threadId,
-            workspaceRoot: cwd,
-            path,
-          })}
-        >
+        <AssetPreview environmentId={threadRef.environmentId} resource={htmlResource}>
           {(url) => <HtmlFilePreview url={url} />}
         </AssetPreview>
       );

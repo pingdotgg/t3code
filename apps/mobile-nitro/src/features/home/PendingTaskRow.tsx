@@ -137,7 +137,10 @@ export async function openPendingTask(task: PendingTask, environmentLabel: strin
         title: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
         style: "destructive",
       },
-      { title: mNow(msg({ context: "verb, edits a pending task" })`Edit`) },
+      // After a send that may have arrived, an edited copy could start a second thread.
+      ...(task.attempted
+        ? []
+        : [{ title: mNow(msg({ context: "verb, edits a pending task" })`Edit`) }]),
     ],
   );
   if (index === 1) await confirmDelete(task);
@@ -210,7 +213,7 @@ export function PendingTaskRow(props: {
     : m(msg({ context: "verb, thread action" })`Delete`);
   const menu: MenuEntry[] = [
     ...(failed ? [{ id: "retry", title: m(msg("Retry")), systemImage: "arrow.clockwise" }] : []),
-    ...(isDraft
+    ...(isDraft || task.attempted
       ? []
       : [
           {

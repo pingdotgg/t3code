@@ -969,6 +969,7 @@ function ChatsContent() {
             section,
             pendingOrder,
             now: layoutTime,
+            queuedThreadKeys,
           }),
         }),
       ]),
@@ -980,6 +981,7 @@ function ChatsContent() {
     activeReorderEnvironmentIds,
     pendingOrder,
     layoutTime,
+    queuedThreadKeys,
   ]);
   const {
     threadListWorkingShelfExpanded: workingShelfExpanded,

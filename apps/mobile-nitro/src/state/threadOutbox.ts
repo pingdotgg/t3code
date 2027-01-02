@@ -5,7 +5,11 @@ import { threadHasCaughtUpTo, visibleThreadRefs } from "@t3tools/client-runtime/
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
-import { provideAtomRuntime, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandOutcomeUnknown,
+  provideAtomRuntime,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import { isBackgroundWorkRefusal } from "@t3tools/client-runtime/state/thread-execution";
 import {
   nextQueuedMessages,
@@ -52,8 +56,11 @@ import {
 } from "./composerAttachments.ts";
 import {
   flushComposerDrafts,
+  readComposerDraft,
+  restoreComposerDraft,
   returnToComposer,
   setFreshSessionPending,
+  setNewChatTarget,
   setSentOverSuggestion,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
@@ -64,6 +71,7 @@ import { environmentSession, serverEnvironment, sessionHasScope } from "./server
 import { workspaceConnections } from "./threadList.ts";
 import { armLiveActivityForThread, setComposerNotice } from "./threadRun.ts";
 import {
+  composerSettingsAtom,
   environmentThreadShells,
   releaseSavedModelPick,
   setComposerModelSelection,
@@ -111,6 +119,10 @@ const QueuedNewChat = Schema.Struct({
   createdAt: Schema.String,
   /** Why the server refused it; it then waits for Retry or Delete. */
   failure: Schema.optional(Schema.String),
+  /** A send of it may have arrived; only a resend under the same command ID is safe. */
+  attempted: Schema.optional(Schema.Boolean),
+  /** Taken back into the new-chat draft of this thread ID, so it is never sent. */
+  returnedTo: Schema.optional(ThreadId),
 });
 export type QueuedNewChat = typeof QueuedNewChat.Type;
 
@@ -133,6 +145,10 @@ const QueuedReply = Schema.Struct({
   /** Sends `/compact` ahead of the message, which queues behind it. */
   compactFirst: Schema.optional(Schema.Boolean),
   createdAt: Schema.String,
+  /** A send of it may have arrived; only a resend under the same command ID is safe. */
+  attempted: Schema.optional(Schema.Boolean),
+  /** Taken back into its thread's draft, so it is never sent. */
+  returned: Schema.optional(Schema.Boolean),
 });
 export type QueuedReply = typeof QueuedReply.Type;
 
@@ -151,6 +167,11 @@ const encodeFile = Schema.encodeSync(Schema.fromJsonString(OutboxFile));
 let unreadable: {
   readonly chats: ReadonlyArray<unknown>;
   readonly replies: ReadonlyArray<unknown>;
+} = { chats: [], replies: [] };
+/** Entries a draft took back. The file keeps them, marked, until that draft is on disk too. */
+let returned: {
+  readonly chats: ReadonlyArray<QueuedNewChat>;
+  readonly replies: ReadonlyArray<QueuedReply>;
 } = { chats: [], replies: [] };
 const belongsTo = (environmentId: EnvironmentId) => (entry: unknown) =>
   typeof entry === "object" &&
@@ -350,8 +371,14 @@ async function writeOutbox({ chats = readOutbox(), replies = readReplies() }): P
   await t3Platform().writeDocumentFile(
     OUTBOX_FILE,
     encodeFile({
-      chats: [...chats.map((chat) => encodeChat(chat)), ...unreadable.chats],
-      replies: [...replies.map((reply) => encodeReply(reply)), ...unreadable.replies],
+      chats: [
+        ...[...returned.chats, ...chats].map((chat) => encodeChat(chat)),
+        ...unreadable.chats,
+      ],
+      replies: [
+        ...[...returned.replies, ...replies].map((reply) => encodeReply(reply)),
+        ...unreadable.replies,
+      ],
     }),
   );
   if (pendingDiskCleanup) {
@@ -369,7 +396,7 @@ function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string
     const chats = current.flatMap((chat) => {
       if (!matches(chat)) return [chat];
       attempts.delete(chat.messageId);
-      if (failure !== undefined) return [{ ...chat, failure }];
+      if (failure !== undefined) return [{ ...chat, failure, attempted: false }];
       (pendingDiskCleanup ??= []).push(...chat.attachments);
       return [];
     });
@@ -378,15 +405,14 @@ function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string
   });
 }
 
-/** Drops settled messages. `discard` is false when a draft took their files back. */
-function settleReplies(matches: (reply: QueuedReply) => boolean, discard = true) {
+function settleReplies(matches: (reply: QueuedReply) => boolean) {
   return runSerialized(async () => {
     const current = readReplies();
     const settled = current.filter(matches);
     if (settled.length === 0) return;
     for (const reply of settled) {
       attempts.delete(reply.messageId);
-      if (discard) (pendingDiskCleanup ??= []).push(...reply.attachments);
+      (pendingDiskCleanup ??= []).push(...reply.attachments);
     }
     const replies = current.filter((reply) => !matches(reply));
     publishReplies(replies);
@@ -395,6 +421,52 @@ function settleReplies(matches: (reply: QueuedReply) => boolean, discard = true)
 }
 
 const inFlight = new Set<MessageId>();
+
+/** Records that a send's answer was lost, so the user can no longer take the entry back. */
+function markAttempted(messageId: MessageId) {
+  return runSerialized(async () => {
+    const mark = <Entry extends QueuedNewChat | QueuedReply>(entry: Entry): Entry =>
+      entry.messageId === messageId ? { ...entry, attempted: true } : entry;
+    const chats = readOutbox();
+    if (chats.some((chat) => chat.messageId === messageId)) publishOutbox(chats.map(mark));
+    else publishReplies(readReplies().map(mark));
+    await writeOutbox({}).catch(() => undefined);
+  });
+}
+
+/**
+ * Takes an entry out of the outbox for a draft. Marking it in the file comes first and is final: a
+ * marked entry is never sent, and the next start gives it to the draft if that was not saved.
+ */
+async function takeBack(
+  marked: Partial<typeof returned>,
+  left: Parameters<typeof writeOutbox>[0],
+): Promise<void> {
+  const before = returned;
+  returned = {
+    chats: [...before.chats, ...(marked.chats ?? [])],
+    replies: [...before.replies, ...(marked.replies ?? [])],
+  };
+  try {
+    await writeOutbox(left);
+  } catch (error) {
+    returned = before;
+    throw error;
+  }
+}
+
+/** Lets go of the entries whose drafts are on disk. */
+async function releaseReturned(): Promise<void> {
+  const { chats, replies } = returned;
+  if (!(await flushComposerDrafts())) return;
+  await runSerialized(async () => {
+    returned = {
+      chats: returned.chats.filter((chat) => !chats.includes(chat)),
+      replies: returned.replies.filter((reply) => !replies.includes(reply)),
+    };
+    await writeOutbox({}).catch(() => undefined);
+  });
+}
 
 /**
  * A delivered chat's first message, shown on its thread until the server's projection lists it,
@@ -565,6 +637,7 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat, uploaded.references);
       return;
     }
+    if (isAtomCommandOutcomeUnknown(result)) await markAttempted(chat.messageId);
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
   } catch (error) {
     if (!signal.aborted) throw error;
@@ -644,8 +717,10 @@ const deliveredRepliesAtom = Atom.make<ReadonlyArray<DeliveredReply>>([]).pipe(
 
 export interface PendingReply {
   readonly reply: PendingThreadMessage;
-  /** Waits for its environment or the message ahead of it; the user can still take it back. */
+  /** Waits for its environment or the message ahead of it. */
   readonly waiting: boolean;
+  /** Certainly not sent yet, so the user can take it back. */
+  readonly editable: boolean;
 }
 
 /** A thread's own messages that its feed does not list yet, oldest first. */
@@ -657,17 +732,23 @@ export const threadPendingRepliesAtom = Atom.family((key: string) => {
     // A delivered message stays queued until the outbox file is written without it.
     const deliveredIds = new Set(delivered.map((reply) => reply.messageId));
     return [
-      ...delivered.map((reply) => ({ reply, waiting: false })),
+      ...delivered.map((reply) => ({ reply, waiting: false, editable: false })),
       ...get(queuedRepliesAtom)
         .filter((reply) => matches(reply) && !deliveredIds.has(reply.messageId))
-        .map((reply) => ({ reply, waiting: sending[reply.messageId] !== true })),
+        .map((reply) => {
+          const waiting = sending[reply.messageId] !== true;
+          return { reply, waiting, editable: waiting && reply.attempted !== true };
+        }),
     ];
   }).pipe(
     Atom.withEquality<ReadonlyArray<PendingReply>>(
       (a, b) =>
         a.length === b.length &&
         a.every(
-          ({ reply, waiting }, index) => b[index]!.reply === reply && b[index]!.waiting === waiting,
+          ({ reply, waiting, editable }, index) =>
+            b[index]!.reply === reply &&
+            b[index]!.waiting === waiting &&
+            b[index]!.editable === editable,
         ),
     ),
   );
@@ -699,10 +780,9 @@ export function retireDeliveredReplies(
   if (left.length !== delivered.length) appAtomRegistry.set(deliveredRepliesAtom, left);
 }
 
-/** Moves a message that is not being sent back into its thread's draft, ahead of what is there. */
-async function returnReplyToDraft(reply: QueuedReply) {
-  const key = `${reply.environmentId}:${reply.threadId}`;
-  await waitForComposerDraftsLoaded();
+/** Puts a message ahead of what its thread's draft holds. */
+function replyToDraft(reply: QueuedReply) {
+  const key = chatThreadKey(reply);
   Atom.batch(() => {
     restoreDraftAttachments(key, reply.environmentId, reply.attachments);
     returnToComposer(key, reply.text, reply.context?.records ?? []);
@@ -710,15 +790,99 @@ async function returnReplyToDraft(reply: QueuedReply) {
     if (reply.freshContext) setFreshSessionPending(key, true);
     setSentOverSuggestion(key, null);
   });
-  // The draft is on disk before the outbox lets go, so a kill in between loses nothing.
-  await flushComposerDrafts();
-  await settleReplies((current) => current.messageId === reply.messageId, false);
 }
 
-/** Takes a waiting message back into the composer; false when it is already being sent. */
+/** Moves a message that is not being sent back into its thread's draft. */
+async function returnReplyToDraft(reply: QueuedReply) {
+  const signal = removalSignal(reply.environmentId);
+  await waitForComposerDraftsLoaded();
+  await runSerialized(async () => {
+    const replies = readReplies().filter((entry) => entry.messageId !== reply.messageId);
+    await takeBack({ replies: [{ ...reply, returned: true }] }, { replies });
+    attempts.delete(reply.messageId);
+    Atom.batch(() => {
+      publishReplies(replies);
+      // A machine removed meanwhile takes its drafts with it.
+      if (!signal.aborted) replyToDraft(reply);
+    });
+  });
+  await releaseReturned();
+}
+
+/** Opens a queued chat as the new-chat draft of `threadId`. */
+function chatToDraft(chat: QueuedNewChat, threadId: ThreadId) {
+  const { environmentId, projectId, workspaceMode, startFromOrigin } = chat;
+  const draft = {
+    threadId,
+    environmentId,
+    projectId,
+    workspaceMode,
+    baseBranch: workspaceMode === "worktree" ? chat.branch : null,
+    startFromOrigin,
+    repositories: chat.repositories ?? null,
+    ...(chat.pullRequestReference ? { pullRequestReference: chat.pullRequestReference } : {}),
+    ...(chat.captain ? { captain: true } : {}),
+    ...(chat.group ? { group: chat.group } : {}),
+  };
+  const key = chatThreadKey(draft);
+  const settings = { modelSelection: chat.modelSelection, runtimeMode: chat.runtimeMode };
+  Atom.batch(() => {
+    appAtomRegistry.set(composerSettingsAtom(draft), settings);
+    setNewChatTarget(draft, { ...settings, attachments: chat.attachments });
+    restoreComposerDraft(key, chat.text, chat.context?.records ?? []);
+    restoreDraftAttachments(key, environmentId, chat.attachments);
+  });
+  return draft;
+}
+
+/**
+ * Takes a chat that was not sent back into the new-chat draft of `threadId`: a new ID, because a
+ * refused launch may have left something under the old one. Otherwise resolves what became of it.
+ */
+export async function returnChatToDraft(chat: QueuedNewChat, threadId: ThreadId) {
+  const signal = removalSignal(chat.environmentId);
+  await waitForComposerDraftsLoaded();
+  const outcome = await runSerialized(async () => {
+    const delivery = queuedChatDelivery(chat);
+    if (delivery !== "unsent") return delivery;
+    const chats = readOutbox().filter((entry) => entry.messageId !== chat.messageId);
+    await takeBack({ chats: [{ ...chat, returnedTo: threadId }] }, { chats });
+    // The thread can show up while the file is written.
+    const written = queuedChatDelivery(chat);
+    attempts.delete(chat.messageId);
+    publishOutbox(chats);
+    if (written === "unsent" && !signal.aborted) return chatToDraft(chat, threadId);
+    (pendingDiskCleanup ??= []).push(...chat.attachments);
+    return signal.aborted ? "gone" : written;
+  });
+  await releaseReturned();
+  return outcome;
+}
+
+/** Gives drafts what the app did not finish giving them before it was closed. */
+async function resumeReturned(): Promise<void> {
+  await waitForComposerDraftsLoaded();
+  for (const chat of returned.chats) {
+    if (chat.returnedTo === undefined) continue;
+    const key = chatThreadKey({ ...chat, threadId: chat.returnedTo });
+    if (readComposerDraft(key).newChat === undefined) chatToDraft(chat, chat.returnedTo);
+  }
+  for (const reply of returned.replies) {
+    const draft = readComposerDraft(chatThreadKey(reply));
+    const files = new Set(draft.files?.attachments.map(({ id }) => id));
+    const saved =
+      reply.text === ""
+        ? reply.attachments.every(({ id }) => files.has(id))
+        : draft.text.includes(reply.text);
+    if (!saved) replyToDraft(reply);
+  }
+  void releaseReturned();
+}
+
+/** Takes a waiting message back into the composer; false when it may already be sent. */
 export async function editQueuedReply(messageId: MessageId): Promise<boolean> {
   const reply = readReplies().find((entry) => entry.messageId === messageId);
-  if (reply === undefined || inFlight.has(messageId)) return false;
+  if (reply === undefined || reply.attempted || inFlight.has(messageId)) return false;
   const release = holdQueuedChat(messageId);
   if (release === null) return false;
   try {
@@ -734,8 +898,14 @@ async function deliverReply(reply: QueuedReply) {
   const { environmentId, threadId, messageId, commandId, runtimeMode, interactionMode } = reply;
   const signal = removalSignal(environmentId);
   const handBack = async (text: string, blockedByBackgroundWork = false) => {
+    try {
+      await returnReplyToDraft(reply);
+    } catch {
+      // The outbox could not be saved. Sending it again later ends here again, and loses nothing.
+      scheduleRetry(reply);
+      return;
+    }
     setComposerNotice(reply, { text, blockedByBackgroundWork });
-    await returnReplyToDraft(reply);
   };
   const modelSelection = reply.modelSelection ? { modelSelection: reply.modelSelection } : {};
   const startTurn = (
@@ -814,6 +984,7 @@ async function deliverReply(reply: QueuedReply) {
         shouldRetryThreadOutboxDelivery(error) ||
         !readOperable(environmentId)
       ) {
+        if (isAtomCommandOutcomeUnknown(result)) await markAttempted(messageId);
         scheduleRetry(reply);
         return;
       }
@@ -929,8 +1100,14 @@ export function startThreadOutbox(): Promise<boolean> {
             return false;
           });
         };
-        const savedChats = unsent(chats, readOutbox());
-        const savedReplies = unsent(replies, readReplies());
+        const ownedChats = unsent(chats, readOutbox());
+        const ownedReplies = unsent(replies, readReplies());
+        const savedChats = ownedChats.filter((chat) => chat.returnedTo === undefined);
+        const savedReplies = ownedReplies.filter((reply) => reply.returned !== true);
+        returned = {
+          chats: ownedChats.filter((chat) => chat.returnedTo !== undefined),
+          replies: ownedReplies.filter((reply) => reply.returned === true),
+        };
         const restored = {
           chats: [...readOutbox(), ...savedChats],
           replies: [...savedReplies, ...readReplies()],
@@ -938,6 +1115,7 @@ export function startThreadOutbox(): Promise<boolean> {
         if (pendingDiskCleanup) await writeOutbox(restored).catch(() => undefined);
         if (savedChats.length > 0) publishOutbox(restored.chats);
         if (savedReplies.length > 0) publishReplies(restored.replies);
+        if (returned.chats.length > 0 || returned.replies.length > 0) await resumeReturned();
       }
       appAtomRegistry.subscribe(
         unsentAtom,
@@ -1079,11 +1257,8 @@ export function queuedChatDelivery(chat: QueuedChatRef): "unsent" | "sending" | 
   return readOutbox().some(matches) ? "unsent" : "gone";
 }
 
-/**
- * Drops a chat's row and its cached files unless it is being sent; resolves what it was.
- * `keepFiles` leaves the files to a draft that took the chat back.
- */
-export async function removeQueuedChat(ref: QueuedChatRef, keepFiles = false) {
+/** Drops a chat's row and its cached files unless it is being sent; resolves what it was. */
+export async function removeQueuedChat(ref: QueuedChatRef) {
   const { messageId } = ref;
   const { delivery, chat } = await runSerialized(async () => {
     const delivery = queuedChatDelivery(ref);
@@ -1098,9 +1273,7 @@ export async function removeQueuedChat(ref: QueuedChatRef, keepFiles = false) {
     publishOutbox(next);
     return { delivery: delivery === "sent" ? delivery : written, chat };
   });
-  if (chat !== undefined && !(keepFiles && delivery === "unsent")) {
-    discardAttachmentFiles(chat.attachments);
-  }
+  if (chat !== undefined) discardAttachmentFiles(chat.attachments);
   return delivery;
 }
 
@@ -1111,12 +1284,19 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
   // An outbox that could not be read is never written, so its file is not overwritten unread.
   if (!(await startThreadOutbox())) return;
   const owned = belongsTo(environmentId);
-  const hadUnreadable = [...unreadable.chats, ...unreadable.replies].some(owned);
-  unreadable = {
-    chats: unreadable.chats.filter((entry) => !owned(entry)),
-    replies: unreadable.replies.filter((entry) => !owned(entry)),
-  };
-  if (hadUnreadable) await runSerialized(() => writeOutbox({})).catch(() => undefined);
+  await runSerialized(async () => {
+    const hidden = [unreadable.chats, unreadable.replies, returned.chats, returned.replies];
+    if (!hidden.flat().some(owned)) return;
+    unreadable = {
+      chats: unreadable.chats.filter((entry) => !owned(entry)),
+      replies: unreadable.replies.filter((entry) => !owned(entry)),
+    };
+    returned = {
+      chats: returned.chats.filter((entry) => !owned(entry)),
+      replies: returned.replies.filter((entry) => !owned(entry)),
+    };
+    await writeOutbox({}).catch(() => undefined);
+  });
   await settleChats((chat) => chat.environmentId === environmentId);
   await settleReplies((reply) => reply.environmentId === environmentId);
 });

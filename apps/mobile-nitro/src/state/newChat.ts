@@ -34,7 +34,6 @@ import { armLiveActivityForLocalWork } from "../features/notifications/pushRegis
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import {
-  clearDraftAttachments,
   type DraftAttachment,
   draftAttachmentsAtom,
   moveDraftAttachments,
@@ -48,7 +47,6 @@ import {
   flushComposerDrafts,
   forgetNewChatTarget,
   moveComposerDraft,
-  restoreComposerDraft,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
@@ -66,9 +64,8 @@ import {
   enqueueNewChat,
   holdQueuedChat,
   pendingTasksAtom as queuedTasksAtom,
-  queuedChatDelivery,
   type QueuedNewChat,
-  removeQueuedChat,
+  returnChatToDraft,
   startThreadOutbox,
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
@@ -610,45 +607,15 @@ export async function startNewChat(input: {
   return { failure: null, queued: outcome.queued };
 }
 
-/**
- * Takes a chat the outbox has not sent back into a new-chat draft and opens it there; resolves what
- * became of the chat. The draft is on disk before the outbox lets go, so a kill loses nothing.
- */
+/** Opens a chat the outbox has not sent as the new-chat draft; resolves what became of the chat. */
 export async function editQueuedChat(chat: QueuedNewChat) {
-  const release = holdQueuedChat(chat.messageId);
+  const release = chat.attempted ? null : holdQueuedChat(chat.messageId);
   if (release === null) return "sending";
   try {
-    const delivery = queuedChatDelivery(chat);
-    if (delivery !== "unsent") return delivery;
-    // A new id, because a refused launch may have left something under the old one.
-    const draft = {
-      ...freshDraft(),
-      environmentId: chat.environmentId,
-      projectId: chat.projectId,
-      workspaceMode: chat.workspaceMode,
-      baseBranch: chat.workspaceMode === "worktree" ? chat.branch : null,
-      startFromOrigin: chat.startFromOrigin,
-      repositories: chat.repositories ?? null,
-      ...(chat.pullRequestReference ? { pullRequestReference: chat.pullRequestReference } : {}),
-      ...(chat.group ? { group: chat.group } : {}),
-    };
-    const key = `${draft.environmentId}:${draft.threadId}`;
-    const settings = { modelSelection: chat.modelSelection, runtimeMode: chat.runtimeMode };
-    Atom.batch(() => {
-      appAtomRegistry.set(composerSettingsAtom(draft), settings);
-      setNewChatTarget(draft, { ...settings, attachments: chat.attachments });
-      restoreComposerDraft(key, chat.text, chat.context?.records ?? []);
-      restoreDraftAttachments(key, draft.environmentId, chat.attachments);
-    });
-    await flushComposerDrafts();
-    const removed = await removeQueuedChat(chat, true);
-    if (removed === "unsent") appAtomRegistry.set(newChatDraftAtom, draft);
-    else {
-      clearComposerDraft(key);
-      forgetNewChatTarget(key);
-      clearDraftAttachments(key, draft.environmentId);
-    }
-    return removed;
+    const outcome = await returnChatToDraft(chat, ThreadId.make(randomUUID()));
+    if (typeof outcome === "string") return outcome;
+    appAtomRegistry.set(newChatDraftAtom, outcome);
+    return "unsent";
   } finally {
     release();
   }
