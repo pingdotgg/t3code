@@ -71,11 +71,28 @@ describe("appendTerminalOutput", () => {
     );
   });
 
-  it("strips complete multiline Sixel images in one write", () => {
-    expect(normalizeTerminalOutput("A\n\u001bP0;0;0q#0;2;0;0;0\n#0!5~-\u001b\\B\n").text).toBe(
-      "A\nB\n",
+  it("strips complete multiline Sixel images in one write or split before the first newline", () => {
+    const sixel = "A\n\u001bP0;0;0q#0;2;0;0;0\n#0!5~-\u001b\\B\n";
+    expect(normalizeTerminalOutput(sixel).text).toBe("A\nB\n");
+    const firstSixelNewline = sixel.indexOf("\n", 2);
+    for (let cut = 1; cut <= firstSixelNewline; cut += 1) {
+      const buffer = new TerminalOutputBuffer();
+      buffer.append(sixel.slice(0, cut));
+      buffer.append(sixel.slice(cut));
+      expect(feed([sixel.slice(0, cut), sixel.slice(cut)]).text).toBe("A\nB\n");
+      expect(buffer.read().text).toBe("A\nB\n");
+    }
+    const splitAfterQ = ["A\n\u001bP0;0;0q", "#0;2;0;0;0\n#0!5~-\n\u001b\\B\n"];
+    expect(feed(splitAfterQ).text).toBe("A\nB\n");
+    expect(feed(["A\n\u001bP0;0;0q#0;2;0", ";0;0\n#0!5~-\n\u001b\\B\n"]).text).toBe("A\nB\n");
+    expect(feed(["A\n\u001bP0;0;0q#0;2;0", " invalid", "\n#0!5~-\u001b\\B\n"]).text).toBe(
+      "A\n\n#0!5~-B\n",
     );
+    expect(feed(["A\n\u001bP0;0;0q", "x".repeat(200_000)]).pending).toBe("\u001bPq");
     expect(normalizeTerminalOutput("A\n\u001bP0;0;0q\nnormal log line\u001b\\B\n").text).toBe(
+      "A\n\nnormal log lineB\n",
+    );
+    expect(feed(["A\n\u001bP0;0;0q", "\nnormal log line\u001b\\B\n"]).text).toBe(
       "A\n\nnormal log lineB\n",
     );
   });

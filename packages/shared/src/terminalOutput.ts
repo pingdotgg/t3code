@@ -25,13 +25,16 @@ const ESC = "\u001b";
 const PLAIN_SGR = penSgr({});
 const SGR = new RegExp(`${ESC}\\[[\\d;:]*m`, "gu");
 
+const SIXEL_DATA = '[-\\d;#$!"?-~\\r\\n]';
+const SIXEL_PREFIX = new RegExp(`^[\\d;]*q${SIXEL_DATA}*$`, "u");
+
 // A new line or escape ends a control string (OSC, DCS, SOS, PM, APC) that never terminates, and
 // any character outside its grammar ends an escape, so broken output cannot hide what follows.
 // At the end of a chunk, a control string keeps only its opener and an overlong escape is dropped.
 const CONTROLS = new RegExp(
   [
     // A complete Sixel image may span lines.
-    `${ESC}P[\\d;]*q[-\\d;#$!"?-~\\r\\n]*${ESC}\\\\`,
+    `${ESC}P[\\d;]*q${SIXEL_DATA}*${ESC}\\\\`,
     `${ESC}[\\]PX^_][^\\u0007${ESC}\\n]*(?:\\u0007|${ESC}\\\\|(?=\\n|${ESC}[^\\\\]))`,
     `(${ESC}[\\]PX^_])([^\\u0007${ESC}\\n]*)(${ESC}?)$`,
     `${ESC}\\[[ -?]*(?:[@-~]|(?=[^ -~]))`,
@@ -45,7 +48,7 @@ const KEPT_CONTROL = new RegExp(`^${ESC}\\[(?:[\\d;:]*m|\\d*[CDGK])$`, "u");
 const CURSOR_MOVE = new RegExp(`\\r(?!\\n)|\\x08|${ESC}\\[\\d*[CDGK]`, "u");
 const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b\\t]|[^\\r\\b\\t${ESC}]+`, "gu");
 const UNFINISHED_ESCAPE = new RegExp(
-  `(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?|P ${ESC}?))?$`,
+  `(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?|P[ q]${ESC}?))?$`,
   "u",
 );
 /** How far past a line's end a cursor escape can move. */
@@ -62,9 +65,11 @@ function simplifyControl(
   escape = "",
 ): string {
   if (unfinishedString !== undefined) {
-    // Keep a non-digit marker so a split non-Sixel DCS cannot become ESC Pq on the next write.
-    const nonSixel = unfinishedString === `${ESC}P` && /[^\d;]/u.test(unfinishedBody);
-    return unfinishedString + (nonSixel ? " " : "") + escape;
+    if (unfinishedString === `${ESC}P` && /[^\d;]/u.test(unfinishedBody)) {
+      // Keep a marker so a split DCS stays classified as Sixel or non-Sixel on the next write.
+      return `${ESC}P${SIXEL_PREFIX.test(unfinishedBody) ? "q" : " "}${escape}`;
+    }
+    return unfinishedString + escape;
   }
   if (KEPT_CONTROL.test(sequence)) return sequence;
   return sequence === `${ESC}[J` || sequence === `${ESC}[0J` ? `${ESC}[K` : "";
