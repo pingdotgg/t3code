@@ -17,6 +17,7 @@ import { parseRateTable, priceUsageWithCacheSavings } from "../../usage/usagePri
 import {
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
+  loadAntigravityUsageCache,
   makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
@@ -763,10 +764,13 @@ describe("readAntigravityUsage", () => {
       );
 
       const encoded = JSON.parse(encodeAntigravityUsageCache(cache));
-      assert.strictEqual(encoded.version, 4);
+      assert.strictEqual(encoded.version, 5);
       assert.deepStrictEqual(encoded.databases[file].c[0].at(-1), [7, "a"]);
       const reloaded = load(encoded);
       assert.deepStrictEqual(reloaded.databases, cache.databases);
+      // Folded version 4 caches remain readable on upgrade without losing deleted databases.
+      const reloadedV4 = load({ ...encoded, version: 4 });
+      assert.deepStrictEqual(reloadedV4.databases, cache.databases);
 
       // A folded row reports its earlier time, but its later raw time still keeps the deleted
       // database, whose model names price the live one.
@@ -795,5 +799,374 @@ describe("readAntigravityUsage", () => {
       assert.strictEqual(yield* liveModel(4000), "gemini-3-pro");
       assert.strictEqual(yield* liveModel(6000), "antigravity-model-9002");
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "counts transcript-only Antigravity subagent calls and rewound turns without double-counting surviving DB rows",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dataRoot = yield* fs.realPath(yield* tempDir);
+        const conversationsDir = path.join(dataRoot, "conversations");
+        const brainDir = path.join(dataRoot, "brain");
+        yield* fs.makeDirectory(conversationsDir, { recursive: true });
+
+        const writeBrainLog = (sessionId: string, fileName: string, lines: readonly string[]) =>
+          Effect.gen(function* () {
+            const logsDir = path.join(brainDir, sessionId, ".system_generated", "logs");
+            yield* fs.makeDirectory(logsDir, { recursive: true });
+            yield* fs.writeFileString(path.join(logsDir, fileName), lines.join("\n") + "\n");
+          });
+
+        // 1. Transcript-only subagent: no .db, no transcript.jsonl, only transcript_full.jsonl.
+        yield* writeBrainLog("subagent-only", "transcript_full.jsonl", [
+          JSON.stringify({
+            step_index: 0,
+            source: "USER",
+            type: "USER_INPUT",
+            status: "DONE",
+            created_at: "2026-11-04T10:00:00Z",
+            content: "inspect files",
+          }),
+          JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-04T10:00:05Z",
+            input_tokens: 1200,
+            cache_read_tokens: 5000,
+            output_tokens: 300,
+          }),
+          JSON.stringify({
+            step_index: 2,
+            source: "SYSTEM",
+            type: "CHECKPOINT",
+            status: "DONE",
+            created_at: "2026-11-04T10:00:10Z",
+            model: "gemini-4-neon-high",
+            input_tokens: 400,
+            cache_read_tokens: 0,
+            output_tokens: 80,
+          }),
+          // Partial trailing line mid-write must be ignored cleanly.
+          '{"step_index":3,"type":"PLANNER_RESPONSE","input_tokens":999',
+        ]);
+
+        // 2. Non-file primary transcript.jsonl (directory) must fall back to transcript_full.jsonl.
+        yield* fs.makeDirectory(
+          path.join(brainDir, "fallback-nonfile", ".system_generated", "logs", "transcript.jsonl"),
+          { recursive: true },
+        );
+        yield* writeBrainLog("fallback-nonfile", "transcript_full.jsonl", [
+          JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-04T10:01:00Z",
+            model: "Gemini 4 Neon (High)",
+            input_tokens: 250,
+            cache_read_tokens: 100,
+            output_tokens: 50,
+          }),
+        ]);
+
+        // 3. Session with surviving .db row (preserving reasoning & cacheCreation) plus earlier rewound turn
+        //    carrying the exact same (input, cache_read, output) signature.
+        const survivingStamp = protoNumber(
+          1,
+          Math.floor(Date.parse("2026-11-04T10:05:00Z") / 1000),
+        );
+        const survivingUsage = [
+          ...protoNumber(2, 100),
+          ...protoNumber(3, 40),
+          ...protoNumber(4, 5),
+          ...protoNumber(5, 200),
+          ...protoNumber(9, 15),
+          ...protoText(11, "resp-surviving"),
+        ];
+        yield* seedDatabase(path.join(conversationsDir, "rewound-session.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, survivingUsage),
+                  ...protoText(19, "Gemini 4 Neon"),
+                  ...protoBytes(9, protoBytes(4, survivingStamp)),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        yield* writeBrainLog("rewound-session", "transcript.jsonl", [
+          JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-04T10:02:00Z",
+            model: "gemini-4-neon",
+            input_tokens: 100,
+            cache_read_tokens: 200,
+            output_tokens: 40,
+          }),
+          JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-04T10:05:00Z",
+            model: "gemini-4-neon",
+            input_tokens: 100,
+            cache_read_tokens: 200,
+            output_tokens: 40,
+          }),
+          // Distinct response_id with identical token counts must not be absorbed by resp-surviving.
+          JSON.stringify({
+            step_index: 2,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "0001-01-01T00:00:00Z",
+            model: "gemini-4-neon",
+            response_id: "resp-unflushed",
+            input_tokens: 100,
+            cache_read_tokens: 200,
+            output_tokens: 40,
+          }),
+        ]);
+
+        // 4. Forked child whose .db shares resp-surviving with rewound-session.db: its transcript must not double-count it.
+        yield* seedDatabase(path.join(conversationsDir, "forked-child.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, survivingUsage),
+                  ...protoText(19, "Gemini 4 Neon"),
+                  ...protoBytes(9, protoBytes(4, survivingStamp)),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        yield* writeBrainLog("forked-child", "transcript.jsonl", [
+          JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-04T10:05:00Z",
+            model: "gemini-4-neon",
+            input_tokens: 100,
+            cache_read_tokens: 200,
+            output_tokens: 40,
+          }),
+        ]);
+
+        // 5. Backup copy of the same data root must deduplicate both .db and transcript-only calls.
+        const backupRoot = yield* fs.realPath(yield* tempDir);
+        const backupConversationsDir = path.join(backupRoot, "conversations");
+        const backupSubagentLogs = path.join(
+          backupRoot,
+          "brain",
+          "subagent-only",
+          ".system_generated",
+          "logs",
+        );
+        yield* fs.makeDirectory(backupConversationsDir, { recursive: true });
+        yield* fs.makeDirectory(backupSubagentLogs, { recursive: true });
+        yield* fs.copyFile(
+          path.join(conversationsDir, "rewound-session.db"),
+          path.join(backupConversationsDir, "rewound-session.db"),
+        );
+        yield* fs.copyFile(
+          path.join(
+            brainDir,
+            "subagent-only",
+            ".system_generated",
+            "logs",
+            "transcript_full.jsonl",
+          ),
+          path.join(backupSubagentLogs, "transcript_full.jsonl"),
+        );
+
+        const result = yield* readAntigravityUsage([conversationsDir, backupConversationsDir], 0);
+        assert.deepStrictEqual(result.errors, []);
+        const read = records(result);
+        // Expected: 1 surviving DB row + 2 unmatched rewound/unflushed calls + 2 subagent-only calls + 1 fallback-nonfile call = 6.
+        assert.strictEqual(read.length, 6);
+
+        const surviving = read.find(
+          (record) => record.dedupeKey === "antigravity:11:resp-surviving",
+        );
+        assert.deepStrictEqual(surviving?.totals, {
+          uncachedInputTokens: 100,
+          cachedInputTokens: 200,
+          cacheCreationTokens: 5,
+          outputTokens: 40,
+          reasoningTokens: 15,
+        });
+
+        const rewound = read.find(
+          (record) =>
+            record.sessionId === "rewound-session" &&
+            record.timestampMs === Date.parse("2026-11-04T10:02:00Z"),
+        );
+        assert.isDefined(rewound);
+        assert.strictEqual(rewound?.totals.uncachedInputTokens, 100);
+
+        // Go's zero time ("0001-01-01T00:00:00Z") must fall back to the file mtime (> 0).
+        const unflushed = read.find(
+          (record) => record.dedupeKey === "antigravity:11:resp-unflushed",
+        );
+        assert.isDefined(unflushed);
+        assert.isAbove(unflushed?.timestampMs ?? 0, 0);
+
+        const subagent = read.filter((record) => record.sessionId === "subagent-only");
+        assert.strictEqual(subagent.length, 2);
+        assert.strictEqual(subagent[0]?.model, "antigravity-unknown");
+        assert.strictEqual(subagent[0]?.totals.cachedInputTokens, 5000);
+        assert.strictEqual(subagent[1]?.model, "gemini-4-neon-high");
+        assert.strictEqual(subagent[1]?.rateModel, "gemini-4-neon");
+
+        const fallback = read.find((record) => record.sessionId === "fallback-nonfile");
+        assert.strictEqual(fallback?.model, "gemini-4-neon-high");
+        assert.strictEqual(fallback?.totals.uncachedInputTokens, 250);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "serves symlinked brain transcripts from warm cache, retains deleted ones, handles oversized lines, and reads data roots without conversations/",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dataRoot = yield* fs.realPath(yield* tempDir);
+        const externalBrain = yield* fs.realPath(yield* tempDir);
+        const conversationsDir = path.join(dataRoot, "conversations");
+        yield* fs.makeDirectory(conversationsDir, { recursive: true });
+        yield* fs.symlink(externalBrain, path.join(dataRoot, "brain"));
+
+        const childLogs = path.join(externalBrain, "child-sym", ".system_generated", "logs");
+        yield* fs.makeDirectory(childLogs, { recursive: true });
+        const transcriptFile = path.join(childLogs, "transcript_full.jsonl");
+        // Put >1 MiB of unselected content before the token fields with a CRLF line ending.
+        const oversizedLine = JSON.stringify({
+          step_index: 1,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          content: "x".repeat(1_100_000),
+          created_at: "2026-11-05T12:00:00Z",
+          model: "gemini-4-neon-high",
+          response_id: "resp-subagent-1",
+          input_tokens: 700,
+          cache_read_tokens: 1500,
+          output_tokens: 120,
+        });
+        yield* fs.writeFileString(transcriptFile, `${oversizedLine}\r\n`);
+
+        const firstCache = makeAntigravityUsageCache();
+        const cold = yield* readAntigravityUsage(conversationsDir, 0, firstCache);
+        assert.deepStrictEqual(cold.errors, []);
+        assert.strictEqual(records(cold).length, 1);
+        assert.strictEqual(records(cold)[0]?.dedupeKey, "antigravity:11:resp-subagent-1");
+        assert.strictEqual(records(cold)[0]?.totals.uncachedInputTokens, 700);
+
+        // Warm restart from persisted JSON must find transcripts cached under the canonical symlink target.
+        const reloaded = makeAntigravityUsageCache();
+        loadAntigravityUsageCache(reloaded, JSON.parse(encodeAntigravityUsageCache(firstCache)));
+        const { result: fromMemory, resolutions: warmResolutions } = yield* countResolutions(
+          readAntigravityUsageFromCache([conversationsDir], 0, reloaded),
+        );
+        assert.strictEqual(warmResolutions, 1);
+        assert.strictEqual(records(fromMemory).length, 1);
+        assert.strictEqual(records(fromMemory)[0]?.totals.cachedInputTokens, 1500);
+
+        // Exact follow-up reuses the provisional resolution with zero re-resolutions.
+        const { result: followup, resolutions: followupResolutions } = yield* countResolutions(
+          readAntigravityUsage(conversationsDir, 0, reloaded),
+        );
+        assert.strictEqual(followupResolutions, 0);
+        assert.deepStrictEqual(records(followup), records(cold));
+
+        // When primary transcript.jsonl appears, the cached transcript_full.jsonl fallback is evicted.
+        const primaryTranscriptFile = path.join(childLogs, "transcript.jsonl");
+        yield* fs.writeFileString(
+          primaryTranscriptFile,
+          `${JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-05T12:00:00Z",
+            model: "gemini-4-neon-high",
+            input_tokens: 700,
+            cache_read_tokens: 1500,
+            output_tokens: 120,
+          })}\n`,
+        );
+        const afterSwap = yield* readAntigravityUsage(conversationsDir, 0, reloaded);
+        assert.deepStrictEqual(afterSwap.errors, []);
+        assert.strictEqual(records(afterSwap).length, 1);
+        assert.isFalse(reloaded.databases.has(transcriptFile));
+        assert.isTrue(reloaded.databases.has(primaryTranscriptFile));
+
+        // Deleting the active transcript keeps its usage within retention.
+        yield* fs.remove(primaryTranscriptFile);
+        yield* fs.remove(transcriptFile);
+        const afterDelete = yield* readAntigravityUsage(conversationsDir, 0, reloaded);
+        assert.deepStrictEqual(afterDelete.errors, []);
+        assert.deepStrictEqual(records(afterDelete), records(afterSwap));
+
+        // A data root without a conversations/ directory still counts brain transcripts once in cold & warm reads.
+        const brainOnlyRoot = yield* fs.realPath(yield* tempDir);
+        const brainOnlyLogs = path.join(
+          brainOnlyRoot,
+          "brain",
+          "only-brain",
+          ".system_generated",
+          "logs",
+        );
+        yield* fs.makeDirectory(brainOnlyLogs, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(brainOnlyLogs, "transcript.jsonl"),
+          `${JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-05T13:00:00Z",
+            model: "gemini-4-neon",
+            input_tokens: 333,
+            cache_read_tokens: 0,
+            output_tokens: 44,
+          })}\n`,
+        );
+        const brainOnlyCache = makeAntigravityUsageCache();
+        const brainOnlyCold = yield* readAntigravityUsage(brainOnlyRoot, 0, brainOnlyCache);
+        assert.strictEqual(records(brainOnlyCold).length, 1);
+        assert.strictEqual(records(brainOnlyCold)[0]?.totals.uncachedInputTokens, 333);
+
+        const brainOnlyReloaded = makeAntigravityUsageCache();
+        loadAntigravityUsageCache(
+          brainOnlyReloaded,
+          JSON.parse(encodeAntigravityUsageCache(brainOnlyCache)),
+        );
+        const brainOnlyWarm = yield* readAntigravityUsageFromCache(
+          [brainOnlyRoot],
+          0,
+          brainOnlyReloaded,
+        );
+        assert.strictEqual(records(brainOnlyWarm).length, 1);
+        assert.strictEqual(records(brainOnlyWarm)[0]?.totals.uncachedInputTokens, 333);
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
