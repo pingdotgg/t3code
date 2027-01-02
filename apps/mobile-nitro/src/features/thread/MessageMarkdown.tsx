@@ -1300,7 +1300,7 @@ function MessageImage(props: {
 
   return (
     <EnvironmentMessageImage
-      environmentId={threadRef.environmentId}
+      threadRef={threadRef}
       sourceUrl={image.url}
       resource={resolved.resource}
       srcFragment={resolved.srcFragment}
@@ -1343,7 +1343,7 @@ function useImageLayoutNotification() {
 }
 
 function EnvironmentMessageImage(props: {
-  readonly environmentId: EnvironmentId;
+  readonly threadRef: ScopedThreadRef;
   readonly sourceUrl: string;
   readonly resource: Extract<
     AssetResource,
@@ -1362,14 +1362,22 @@ function EnvironmentMessageImage(props: {
   const theme = useTheme();
   const thumbnail = useRef<NativeView | null>(null);
   const m = useMessages();
-  const state = useImageAssetUrlState(props.environmentId, props.resource);
-  const cacheKey = `${props.environmentId}:${props.resource._tag}:${props.resource.path}`;
+  const { environmentId } = props.threadRef;
+  const workspaceMutationId = useAtomValue(
+    environmentThreadDetails.workspaceMutationIdAtom(props.threadRef),
+  );
+  const state = useImageAssetUrlState(
+    environmentId,
+    props.resource,
+    props.resource._tag === "media-file" ? workspaceMutationId : undefined,
+  );
+  const cacheKey = `${environmentId}:${props.resource._tag}:${props.resource.path}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }
 
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
-  const bitmap = useAssetImageLoader(props.environmentId, props.resource, props.svg ? null : state);
+  const bitmap = useAssetImageLoader(environmentId, props.resource, props.svg ? null : state);
   const loader = props.svg && url !== null ? svgImageLoaderFor(url) : bitmap;
   const serverDimensions = state._tag === "Success" ? state.imageDimensions : undefined;
   const [measured, setMeasured] = useState<{
@@ -1435,7 +1443,7 @@ function EnvironmentMessageImage(props: {
         onPress={() =>
           openImageInPreview(
             props.navigation,
-            props.environmentId,
+            environmentId,
             props.gallery,
             props.sourceUrl,
             {
