@@ -73,6 +73,34 @@ export function latestExecutedRun(
 }
 
 /**
+ * The run a manual Resume continues: the latest one, unless it only recorded that the user
+ * stopped background work. The agent never answers that notice, so the run before it still stands.
+ */
+export function latestRunToResume(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  turnItems: ReadonlyArray<
+    Pick<OrchestrationV2TurnItem, "type" | "runId"> & { readonly outcome?: unknown }
+  >,
+): OrchestrationV2Run | null {
+  const latest = latestExecutedRun(runs);
+  if (latest?.status !== "completed" || latest.workStartedAt === undefined) return latest;
+  const items = turnItems.filter((item) => item.runId === latest.id);
+  return items.length > 0 &&
+    items.every(
+      (item) =>
+        item.type === "checkpoint" ||
+        item.type === "run_interrupt_request" ||
+        item.type === "run_interrupt_result" ||
+        (item.type === "notification" && item.outcome === "cancelled"),
+    )
+    ? latestRunToResume(
+        runs.filter((run) => run.id !== latest.id),
+        turnItems,
+      )
+    : latest;
+}
+
+/**
  * Work started now would run in the project checkout, not the worktree the thread asked for. A
  * failed or interrupted setup leaves the request standing until a worktree exists or later work
  * has run past it.

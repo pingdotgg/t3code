@@ -751,6 +751,8 @@ export interface ProjectionRecordFilter {
   readonly latestRunLimit?: number;
   /** Keeps the run `latestExecutedRun` picks even when `runStatuses` excludes it. Ignores `includeLatestRun`. */
   readonly includeLatestExecutedRun?: true;
+  /** `includeLatestExecutedRun` keeps this many runs, newest first as `runRanAfter` orders them. */
+  readonly latestExecutedRunLimit?: number;
   /** `includeLatestExecutedRun` passes over the idle compactions the shell hides. */
   readonly latestExecutedRunSkipsIdleCompactions?: true;
   /** Only the highest-ordinal run that started. */
@@ -6176,7 +6178,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             -- latestExecutedRun: the run that ended last (runRanAfter).
             ORDER BY completed_at IS NULL DESC, completed_at DESC, ordinal DESC,
               run_id DESC
-            LIMIT 1
+            LIMIT ${filter?.latestExecutedRunLimit ?? 1}
           )`;
         const forkSource = filter?.forkSource;
         const sourceRunId = threadRow.fork_source_run_id ?? null;

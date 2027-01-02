@@ -2,6 +2,7 @@ import {
   latestExecutedRun,
   latestRootProviderFailure,
   latestRootProviderFailureItem,
+  latestRunToResume,
   latestUnheldRun,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
@@ -466,12 +467,15 @@ export function deriveResumableRunId(
   >,
   runtime: Pick<ThreadStructureRuntime, "lastErrorClass"> | null,
 ): RunId | null {
-  const run = latestExecutedRun(projection.runs);
+  const run = latestRunToResume(projection.runs, projection.turnItems);
   const failure = latestRootProviderFailure(run, projection.turnItems);
+  // The runtime describes the latest run, which can be a stop notice after this one.
+  const limited =
+    runtime?.lastErrorClass === "usage_limit" || run?.id !== latestExecutedRun(projection.runs)?.id;
   const resumable =
     run?.status === "interrupted" ||
     (run?.status === "failed" &&
-      ((runtime?.lastErrorClass === "usage_limit" && failure?.class === "usage_limit") ||
+      ((limited && failure?.class === "usage_limit") ||
         // The provider never saw the message; once the folder is restored or moved, resend it.
         failure?.code === WORKSPACE_MISSING_ERROR_CODE));
   if (!resumable) return null;
