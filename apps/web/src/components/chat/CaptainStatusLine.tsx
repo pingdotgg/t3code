@@ -1,6 +1,6 @@
 import { captainStatusText, type CaptainStatus } from "@t3tools/client-runtime/state/captain";
 import { T, useMessages } from "gt-react";
-import { CircleDashedIcon, CircleHelpIcon } from "lucide-react";
+import { CircleAlertIcon, CircleDashedIcon, CircleHelpIcon } from "lucide-react";
 
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { InlineButton } from "../ui/button";
@@ -15,7 +15,7 @@ export function CaptainStatusLine(props: {
   return (
     <div
       data-captain-status={status.kind}
-      className="mx-auto flex h-10 w-full max-w-(--chat-content-max-width) items-start px-1 pt-1 text-xs text-muted-foreground"
+      className="mx-auto flex min-h-10 w-full max-w-(--chat-content-max-width) items-start px-1 pt-1 text-xs text-muted-foreground"
     >
       {status.kind === "working" ? (
         <span className="relative flex h-4 items-center gap-2">
@@ -32,8 +32,11 @@ export function CaptainStatusLine(props: {
           {status.label ?? <span className="sr-only">{captainStatusText(status, m)}</span>}
         </span>
       ) : status.kind === "unanswered" ? (
-        <span className="flex items-center gap-1.5">
-          {captainStatusText(status, m)}
+        <span className="flex flex-wrap items-center gap-x-1.5">
+          <span className="flex items-center gap-1.5">
+            <CircleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+            {captainStatusText(status, m)}
+          </span>
           <InlineButton onClick={props.onShowActivity}>
             <T>Show its activity</T>
           </InlineButton>
