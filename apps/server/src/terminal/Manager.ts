@@ -2921,13 +2921,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const filterQueryReplies = (sessionKey: string, viewerId: string | undefined, data: string) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
-    if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return "";
+    if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) {
+      return { data: "", answeredQueries: false };
+    }
     let accepted = "";
+    let answeredQueries = false;
     for (const reply of data.split(/(?=\x1b(?!\\))/)) {
       if (!reply) continue;
       const owner = replyOwnerKey(reply);
       if (viewer?.[owner]) {
         accepted += reply;
+        if (owner === "answersQueries") answeredQueries = true;
         continue;
       }
       let claimed = false;
@@ -2941,8 +2945,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       for (const other of viewers?.values() ?? []) other[owner] = false;
       if (viewer) viewer[owner] = true;
       accepted += reply;
+      if (owner === "answersQueries") answeredQueries = true;
     }
-    return accepted;
+    return { data: accepted, answeredQueries };
   };
 
   // The smallest attached viewer bounds each axis, so every viewer can draw the whole grid.
@@ -4991,14 +4996,19 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    const data = input.reply ? filterQueryReplies(sessionKey, viewerId, input.data) : input.data;
-    if (input.reply && !data) return;
-    // Older mobile clients send unmarked replies, so any write retires delivered queries.
+    const filtered = input.reply ? filterQueryReplies(sessionKey, viewerId, input.data) : undefined;
+    const data = filtered ? filtered.data : input.data;
+    if (filtered && !data) return;
+    // Older mobile clients send unmarked replies, so unmarked writes retire delivered queries.
+    // Marked writes only retire them when an answersQueries-lane reply is accepted (CSI t size
+    // reports are never recorded in omittedQueries).
+    const shouldRetireOmittedQueries = filtered ? filtered.answeredQueries : true;
     const delivered =
       viewerId === undefined
         ? undefined
         : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
     if (
+      shouldRetireOmittedQueries &&
       delivered !== undefined &&
       session.omittedQueries.length > 0 &&
       (delivered.generation === null || delivered.generation === session.sessionGeneration)

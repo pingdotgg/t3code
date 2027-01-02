@@ -3188,6 +3188,93 @@ it.layer(
   );
 
   it.effect.each([
+    {
+      name: "separate cursor and grid writes from non-query owner",
+      queryOwner: "web",
+      sizeOwner: null,
+      writes: ["\x1b[1;1R", "\x1b[8;25;81t"],
+      expectedWrites: ["\x1b[1;1R", "\x1b[8;25;81t"],
+      resent: true,
+    },
+    {
+      name: "standalone mode-2048 resize report from non-query owner",
+      queryOwner: "web",
+      sizeOwner: null,
+      writes: ["\x1b[48;25;81;400;648t"],
+      expectedWrites: ["\x1b[1;1R", "\x1b[48;25;81;400;648t"],
+      resent: true,
+    },
+    {
+      name: "mixed batch where cursor is dropped and grid is accepted",
+      queryOwner: "web",
+      sizeOwner: null,
+      writes: ["\x1b[1;1R\x1b[8;25;81t"],
+      expectedWrites: ["\x1b[1;1R", "\x1b[8;25;81t"],
+      resent: true,
+    },
+    {
+      name: "mixed batch where cursor is accepted and grid is dropped",
+      queryOwner: "mobile",
+      sizeOwner: "tablet",
+      writes: ["\x1b[1;1R\x1b[8;25;81t"],
+      expectedWrites: ["\x1b[1;1R", "\x1b[8;25;81t", "\x1b[1;1R"],
+      resent: false,
+    },
+  ] as const)(
+    "retires missed queries only when a marked reply answers them: $name",
+    ({ queryOwner, sizeOwner, writes, expectedWrites, resent }) =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit: 1024 });
+        const input = openInput();
+        yield* manager.open(input);
+        const process = ptyAdapter.processes[0]!;
+        const query = "\u001b]11;?\u001b\\";
+        const cursor = "\x1b[1;1R";
+        const grid = "\x1b[8;25;81t";
+        const isOutput = (text: string) => (event: TerminalAttachStreamEvent) =>
+          event.type === "output" && event.data.includes(text);
+        const pullUntil = Effect.fnUntraced(function* <E>(
+          pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
+          done: (event: TerminalAttachStreamEvent) => boolean,
+        ) {
+          const events: TerminalAttachStreamEvent[] = [];
+          while (!events.some(done)) events.push(...(yield* pull));
+          return events;
+        });
+        const reply = (viewerId: string, data: string) =>
+          manager.write(
+            { threadId: input.threadId, terminalId: input.terminalId, data, reply: true },
+            viewerId,
+          );
+
+        const web = yield* Stream.toPull(manager.attachOutputStream(input, "web"));
+        yield* pullUntil(web, (event) => event.type === "snapshot");
+        const mobile = yield* Stream.toPull(manager.attachOutputStream(input, "mobile"));
+        yield* pullUntil(mobile, (event) => event.type === "snapshot");
+        if (sizeOwner !== null) {
+          const tablet = yield* Stream.toPull(manager.attachOutputStream(input, sizeOwner));
+          yield* pullUntil(tablet, (event) => event.type === "snapshot");
+        }
+
+        yield* reply(queryOwner, cursor);
+        if (sizeOwner !== null) yield* reply(sizeOwner, grid);
+
+        process.emitData(query);
+        yield* pullUntil(mobile, isOutput(query));
+
+        for (const data of writes) yield* reply("mobile", data);
+        expect(process.writes).toEqual(expectedWrites);
+
+        // Overflow web before it pulls the query so recovery depends on omittedQueries.
+        yield* publishPastOutputBudget(manager, process);
+        const recovered = yield* pullUntil(web, (event) => event.type === "snapshot");
+        process.emitData("done");
+        recovered.push(...(yield* pullUntil(web, isOutput("done"))));
+        expect(recovered.some(isOutput(query))).toBe(resent);
+      }),
+  );
+
+  it.effect.each([
     { writer: "no viewer", resent: false },
     { writer: "a refused caller", resent: true },
     { writer: "an unattached viewer", resent: true },
