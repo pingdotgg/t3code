@@ -624,16 +624,18 @@ export const make = Effect.gen(function* () {
             AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
           ORDER BY (completed_at IS NULL) DESC, completed_at DESC, ordinal DESC, run_id DESC
           LIMIT 1
-        `.pipe(Effect.mapError(readFailed));
+        `;
         if (previous?.status !== "failed") return false;
-        const { runs, turnItems } = yield* projections
-          .getThreadRecords(run.threadId, ["runs", "turnItems"], {
+        const { runs, turnItems } = yield* projections.getThreadRecords(
+          run.threadId,
+          ["runs", "turnItems"],
+          {
             runIds: [previous.run_id],
             turnItemRunId: previous.run_id,
             turnItemTypes: ["error"],
             turnItemStatuses: ["failed"],
-          })
-          .pipe(Effect.mapError(readFailed));
+          },
+        );
         const failure = latestRootProviderFailure(runs[0] ?? null, turnItems);
         return (
           failure?.class === "usage_limit" &&
@@ -713,7 +715,7 @@ export const make = Effect.gen(function* () {
           queuedMessages.some(
             (message) => message.id === run.userMessageId && message.scheduledTaskId !== undefined,
           ) &&
-          (yield* scheduledResendLimited(run))
+          (yield* scheduledResendLimited(run).pipe(Effect.mapError(readFailed)))
         ) {
           retryableMessageIds.add(run.userMessageId);
           continue;
