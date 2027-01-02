@@ -301,10 +301,26 @@ export const MountHtmlRender = Mount.makeStream(
           postShortcuts();
         });
         const followHeight = htmlRenderHeightFollower();
+        // Focus given to a frame before its page arrives stays with the blank document the page
+        // replaces, so the dialog holds it until the first height. A fast page sends that while
+        // focus is still where it was before the dialog opened.
+        const opener = view.document.activeElement;
+        let awaitingHeight = fullscreen;
         const onMessage = (event: MessageEvent) => {
           if (event.source !== frame.contentWindow) return;
           const size = readHtmlRenderContentSize(event.data);
           if (size !== undefined) {
+            if (awaitingHeight) {
+              awaitingHeight = false;
+              const active = view.document.activeElement;
+              if (
+                active === node.closest('[role="dialog"]') ||
+                active === opener ||
+                active === view.document.body
+              ) {
+                frame.focus({ preventScroll: true });
+              }
+            }
             // Older published pages only send a height.
             const key = heightKey(size.width ?? node.getBoundingClientRect().width);
             // A paused height can land after the frame is gone, and must not be saved for its next mount.
@@ -341,7 +357,11 @@ export const MountHtmlRender = Mount.makeStream(
           const key = readHtmlRenderKeyDown(event.data);
           // Escape does not grant transient user activation.
           if (key?.key === "Escape") {
-            if (fullscreen) Queue.offerUnsafe(queue, HtmlRenderEvent.PressedUnhandledEscape());
+            // A modified Escape is another shortcut, which leaves the full-screen page open.
+            const plain = !key.metaKey && !key.ctrlKey && !key.altKey && !key.shiftKey;
+            if (fullscreen && plain) {
+              Queue.offerUnsafe(queue, HtmlRenderEvent.PressedUnhandledEscape());
+            }
             return;
           }
           if (view.navigator.userActivation?.isActive === false) return;
@@ -392,7 +412,23 @@ export const MountHtmlRender = Mount.makeStream(
           () => Effect.sync(() => view.removeEventListener("message", onMessage)),
         );
         node.replaceChildren(frame);
-        if (fullscreen) frame.focus();
+        if (fullscreen) {
+          // Safari types at the text cursor, not at the focus, so a cursor left in the message box
+          // would take the keys pressed here. It goes back on close, unless something else was
+          // selected since.
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              const selection = view.document.getSelection();
+              const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+              selection?.removeAllRanges();
+              return { selection, range };
+            }),
+            ({ selection, range }) =>
+              Effect.sync(() => {
+                if (range && selection?.rangeCount === 0) selection.addRange(range);
+              }),
+          );
+        }
         // apps/web: the app's shortcuts are the primary's; the thread's own environment's chords
         // are blocked too, so a page on a linked machine forwards neither machine's.
         const servers = yield* Effect.serviceOption(EnvironmentServers.EnvironmentServers);

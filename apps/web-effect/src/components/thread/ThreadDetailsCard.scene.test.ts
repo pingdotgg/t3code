@@ -306,6 +306,43 @@ it.effect(
     }),
 );
 
+it.effect(
+  "Space in a clicked Related threads list scrolls it instead of typing, as apps/web (#69793)",
+  () =>
+    Effect.gen(function* () {
+      const relations = deriveThreadRelations(
+        Projection.projection("thread-1", { subagents: [remoteTask] }),
+      );
+      const s = yield* HtmlScene.make(ThreadDetailsCard, props);
+      s.shared(I18n, { locale: "en" })
+        .shared(StoredLastInvokedScripts, {})
+        .shared(ThreadDetailsPullRequestsExpanded, false)
+        .shared(ThreadDetailsIssuesExpanded, false)
+        .shared(FailedCommits, null)
+        .keepPending("vcs")
+        .keepPending("access")
+        .keepPending("config")
+        .keepPending("remoteOpen")
+        .keepPending("remoteEditors")
+        .keepPending("facts")
+        .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+        .loaded("relations", relations)
+        .loaded("subagents", { available: false, tab: null, key: null, activeKey: null })
+        .keepPending("tracksFolders")
+        .keepPending("linkedOpens")
+        .expectMount(FitDetailsDensity({ density: "full" }))
+        .click(HtmlLocator.role("button", { name: /^Previous agents/ }))
+        // Type-to-focus leaves a key to the focused element that names it.
+        .expect(
+          Locator.and(
+            HtmlLocator.label("Related threads"),
+            Locator.attr("aria-keyshortcuts", "Space Shift+Space"),
+          ),
+        )
+        .toExist();
+    }),
+);
+
 it("shows follow-ups queued to one linked-environment thread in that thread's one row (#58724)", () => {
   const task = (id: string, status: "completed" | "running" | "pending", from: number) => ({
     ...remoteTask,
@@ -416,6 +453,7 @@ it.effect("breaks the Changes row down by kind of file, lock files as generated 
       })
       .resolve(LoadBranchChanges, ThreadDetailsCardMessage.LoadedBranchChanges({ changes: null }))
       .givenChild(Tooltip.Self, "changes", { open: true, opened: true })
+      .expectMount(Tooltip.PassWheelThrough({}))
       .expect(Locator.inside(breakdown, Locator.text("Generated", { exact: false })))
       .toExist()
       .expect(Locator.inside(breakdown, Locator.text("Tests", { exact: false })))

@@ -316,7 +316,7 @@ it("a side chat's Open in main view closes its tab and keeps the side chat", () 
   // empty, closes as after any last tab.
   assert.deepInclude(pendingOf(s), {
     name: "t3/panel/FinishTabClose",
-    args: { discardSideChats: [], closePanel: true },
+    args: { environmentId: props.environmentId, discardSideChats: [], closePanel: true },
   });
 });
 

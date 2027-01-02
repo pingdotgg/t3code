@@ -2094,6 +2094,8 @@ export const StashDrawer = (
         .children(options.m(msg({ context: "noun, saved prompts set aside for later" })`Stash`)),
       h.ul
         .attr("aria-label", options.m(msg("Stashed prompts")))
+        // A click focuses the list only while it scrolls, and Space then scrolls it, not the draft.
+        .attr("aria-keyshortcuts", "Space Shift+Space")
         .class("flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1")
         .children(
           options.entries.length === 0

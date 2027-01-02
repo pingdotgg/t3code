@@ -680,6 +680,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   /** The edge was let go far past the minimum width, which closes the sidebar as in apps/web. */
   DraggedSidebarPastCollapse: {},
   ReleasedSidebarCollapse: {},
+  /** The drag past the collapse point was interrupted, as by the window losing focus. */
+  CancelledSidebarCollapse: {},
   DoubleClickedResizeRail: {},
   MeasuredSidebarTitle: { width: Schema.Number },
   PressedResizeKey: { key: Schema.String },

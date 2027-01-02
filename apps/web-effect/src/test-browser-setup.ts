@@ -9,6 +9,8 @@ declare module "vite-plus/test/browser" {
     resetPointer: () => Promise<void>;
     /** Defined in vite.config.ts. Moves Playwright's mouse to a point in `steps` moves. */
     movePointer: (x: number, y: number, steps: number) => Promise<void>;
+    /** Defined in vite.config.ts. Turns the wheel where the mouse is. */
+    wheelPointer: (deltaY: number) => Promise<void>;
     /** Defined in vite.config.ts. Presses and releases the primary button where the mouse is. */
     pressPointer: () => Promise<void>;
     /** Defined in vite.config.ts. Presses the primary button where the mouse is, and holds it. */

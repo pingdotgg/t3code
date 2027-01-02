@@ -714,14 +714,17 @@ type ResizeDrag =
   | { readonly _tag: "Resized"; readonly width: number }
   | { readonly _tag: "Released"; readonly width: number }
   | { readonly _tag: "PassedCollapse" }
-  | { readonly _tag: "Collapsed" };
+  | { readonly _tag: "Collapsed" }
+  | { readonly _tag: "CancelledCollapse" }
+  | { readonly _tag: "DoubleClicked" };
 
 /**
  * Drags the sidebar's edge: reports each width while the pointer is held, and the last on release.
  * Past the collapse threshold it reports that once, and on release that it was let go there. The
- * main column keeps its own minimum width.
+ * main column keeps its own minimum width. As apps/web, an interrupted drag keeps its width but
+ * never collapses, and a double-click whose second press dragged resets nothing.
  */
-const TrackSidebarResize = Mount.makeStream(
+export const TrackSidebarResize = Mount.makeStream(
   "TrackSidebarResize",
   { args: { minWidth: Schema.Number } },
   (node: HTMLElement, { minWidth: initialMinWidth }, changes) =>
@@ -736,15 +739,20 @@ const TrackSidebarResize = Mount.makeStream(
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             let dragging = false;
+            let moved = false;
+            let startX = 0;
             let last: ResizeDrag | null = null;
             const onDown = (event: PointerEvent) => {
               if (event.button !== 0) return;
               dragging = true;
+              moved = false;
+              startX = event.clientX;
               last = null;
               event.preventDefault();
             };
             const onMove = (event: PointerEvent) => {
               if (!dragging) return;
+              if (Math.abs(event.clientX - startX) > 2) moved = true;
               const raw = event.clientX - (node.parentElement?.getBoundingClientRect().left ?? 0);
               if (raw < minWidth * (1 - COLLAPSE_DRAG_RATIO)) {
                 if (last?._tag !== "PassedCollapse") {
@@ -759,25 +767,36 @@ const TrackSidebarResize = Mount.makeStream(
               };
               Queue.offerUnsafe(queue, last);
             };
-            const onUp = () => {
+            const end = (interrupted: boolean) => {
               if (!dragging) return;
               dragging = false;
-              if (last !== null) {
-                Queue.offerUnsafe(
-                  queue,
-                  last._tag === "Resized"
-                    ? { _tag: "Released", width: last.width }
-                    : { _tag: "Collapsed" },
-                );
-              }
+              if (last === null) return;
+              Queue.offerUnsafe(
+                queue,
+                last._tag === "Resized"
+                  ? { _tag: "Released", width: last.width }
+                  : { _tag: interrupted ? "CancelledCollapse" : "Collapsed" },
+              );
+            };
+            const onUp = () => end(false);
+            const onInterrupt = () => end(true);
+            // A drag begun on the second press of a double-click still ends in a dblclick.
+            const onDoubleClick = () => {
+              if (!moved) Queue.offerUnsafe(queue, { _tag: "DoubleClicked" });
             };
             node.addEventListener("pointerdown", onDown);
+            node.addEventListener("dblclick", onDoubleClick);
             window.addEventListener("pointermove", onMove);
             window.addEventListener("pointerup", onUp);
+            window.addEventListener("pointercancel", onInterrupt);
+            window.addEventListener("blur", onInterrupt);
             return () => {
               node.removeEventListener("pointerdown", onDown);
+              node.removeEventListener("dblclick", onDoubleClick);
               window.removeEventListener("pointermove", onMove);
               window.removeEventListener("pointerup", onUp);
+              window.removeEventListener("pointercancel", onInterrupt);
+              window.removeEventListener("blur", onInterrupt);
             };
           }),
           (cleanup) => Effect.sync(cleanup),
@@ -1388,6 +1407,9 @@ export const SidebarNoDeps = SidebarDef.make({
       $.combine(endedCollapsePreview)
         .evolve({ resizingWidth: null, collapsePreview: false })
         .emit(SidebarEvents.RequestedCollapseSidebar()),
+    // apps/web cancels an interrupted drag past the collapse point: the sidebar stays as it was.
+    CancelledSidebarCollapse: ($) =>
+      $.combine(endedCollapsePreview).evolve({ resizingWidth: null, collapsePreview: false }),
     // apps/web forgets the saved width, so the sidebar opens at its default again.
     DoubleClickedResizeRail: ($) =>
       $.evolve({ resizingWidth: null }).run(StoredSidebarWidth.set(SIDEBAR_DEFAULT_WIDTH)),
@@ -2975,7 +2997,6 @@ export const SidebarNoDeps = SidebarDef.make({
                   : undefined,
               { preventDefault: true },
             )
-            .on("dblclick", SidebarMessage.DoubleClickedResizeRail())
             .onMount(
               TrackSidebarResize({
                 minWidth: minWidthOf(model.titleWidth, model.settings.interfaceFontSize),
@@ -2983,11 +3004,15 @@ export const SidebarNoDeps = SidebarDef.make({
                 Mount.map((drag) =>
                   drag._tag === "Collapsed"
                     ? SidebarMessage.ReleasedSidebarCollapse()
-                    : drag._tag === "PassedCollapse"
-                      ? SidebarMessage.DraggedSidebarPastCollapse()
-                      : drag._tag === "Released"
-                        ? SidebarMessage.ReleasedSidebarResize({ width: drag.width })
-                        : SidebarMessage.ResizedSidebar({ width: drag.width }),
+                    : drag._tag === "CancelledCollapse"
+                      ? SidebarMessage.CancelledSidebarCollapse()
+                      : drag._tag === "DoubleClicked"
+                        ? SidebarMessage.DoubleClickedResizeRail()
+                        : drag._tag === "PassedCollapse"
+                          ? SidebarMessage.DraggedSidebarPastCollapse()
+                          : drag._tag === "Released"
+                            ? SidebarMessage.ReleasedSidebarResize({ width: drag.width })
+                            : SidebarMessage.ResizedSidebar({ width: drag.width }),
                 ),
               ),
             ),

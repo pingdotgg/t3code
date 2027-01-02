@@ -488,6 +488,8 @@ export const ThreadViewProps = Schema.Struct({
   request: Schema.optional(Schema.NullOr(ThreadRequest)),
   /** False while App keeps this view bound but shows another thread. */
   onScreen: Schema.optional(Schema.Boolean),
+  /** True while Settings or Usage is open over this thread. */
+  overlaid: Schema.optional(Schema.Boolean),
   /** This environment's threads open in their own windows, for the right panel's side chats. */
   poppedOutThreads: Schema.optional(Schema.Array(ThreadId)),
   /** The view is the thread's pop-out window, whose panel shows no other conversation. */
@@ -5376,6 +5378,7 @@ const ThreadViewBase = Html.component({
                           key: h.props.threadId,
                           props: {
                             ...(hidden ? { onScreen: false } : {}),
+                            ...(h.props.overlaid === true ? { overlaid: true } : {}),
                             parentTakesFileDrops: true,
                             // apps/web's canAttachPreviewFile; a subagent shows no composer.
                             previewFiles: previewFilesOf(

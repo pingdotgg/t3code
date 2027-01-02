@@ -83,6 +83,26 @@ it.effect("closing Settings steps back to the page it opened over, adding no Bac
 });
 
 it.effect(
+  "keys pressed as Settings opens over a thread stay out of its draft, as apps/web (#69879)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const prompt = Locator.attr("data-composer-prompt", "true");
+      const inertPrompt = Locator.inside(Locator.attr("inert"), prompt);
+      yield* play.expect(prompt).toExist();
+      yield* play.expect(inertPrompt).toBeAbsent();
+      // Safari types at the text cursor, not at the focus, so the prompt itself goes inert.
+      yield* router.push(AppRoute.SettingsSection({ params: { section: "general" } }));
+      yield* play.expect(inertPrompt).toExist();
+      yield* play.click(button("Close settings"));
+      play.root.send(AppMessage.RequestedCloseAppModal());
+      yield* play.expect(button("Close settings")).toBeAbsent();
+      yield* play.expect(inertPrompt).toBeAbsent();
+    }).pipe(Effect.provide(app({ url: "/local/thread-1" }))),
+);
+
+it.effect(
   "closing Settings on the document's first entry leaves it a Forward stop that stays closed",
   () => {
     const history = Router.memoryHistory("/local/thread-1");

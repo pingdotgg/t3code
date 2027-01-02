@@ -1489,16 +1489,28 @@ export function createPromptEditor(
         if (decision === "inline" && paste.context !== null && paste.context.records.length > 0) {
           return pasteContext(paste.context);
         }
+        if (decision === "attach") {
+          event.preventDefault();
+          // The folded file is a chip too. The commit moves the text, so it goes to the caret then.
+          afterComposition(() => {
+            const now = serializeEditorDoc(view.state.doc);
+            emit({
+              _tag: "PastedLongText",
+              text,
+              selection: {
+                start: flatToMarkdown(now, pmToFlat(now, view.state.selection.from)),
+                end: flatToMarkdown(now, pmToFlat(now, view.state.selection.to)),
+              },
+            });
+          });
+          return true;
+        }
         if (decision !== "inline") {
           event.preventDefault();
-          emit(
-            decision === "attach"
-              ? { _tag: "PastedLongText", text, selection }
-              : {
-                  _tag: "PastedTooLarge",
-                  reason: decision === "too-large-for-message" ? "message" : "attachment",
-                },
-          );
+          emit({
+            _tag: "PastedTooLarge",
+            reason: decision === "too-large-for-message" ? "message" : "attachment",
+          });
           return true;
         }
         if (!insertClipboardText(view, text)) return false;

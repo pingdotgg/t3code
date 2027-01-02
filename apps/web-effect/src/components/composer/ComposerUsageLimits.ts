@@ -340,6 +340,11 @@ const UsageLimitsBody = (h: H, m: M, banner: UsageLimitsBanner, display: UsageDi
     view: (scrollArea) =>
       ScrollArea.Area(h, scrollArea)
         .class("h-auto max-h-[min(24rem,40dvh)]")
+        // A click focuses a list that fits too, and Space there still belongs to the composer.
+        .attr(
+          "aria-keyshortcuts",
+          scrollArea.overflowYStart || scrollArea.overflowYEnd ? "Space Shift+Space" : undefined,
+        )
         .children(
           ScrollArea.Viewport(h, scrollArea)
             .class(ScrollArea.FADE)

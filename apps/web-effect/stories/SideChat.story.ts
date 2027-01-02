@@ -11,12 +11,17 @@ import { assert } from "@effect/vitest";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
 import { AppRoute, threadRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
+import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { HtmlRenderEvent, MountHtmlRender } from "../src/components/thread/frames.ts";
+import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
+import type { PromptEditorEvent } from "../src/components/composer/promptEditor/PromptEditor.ts";
+import { nextEditReport } from "../testkit/ComposerHost.ts";
 import * as ComposerApi from "../src/services/ComposerApi.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
@@ -30,6 +35,14 @@ import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/Pla
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
 const { thread: _thread, ...finishedTurn } = Turns.projection;
 const sideChatTab = HtmlLocator.role("tab", { name: /Side chat/ });
+
+const edited = (value: string): PromptEditorEvent => ({
+  _tag: "Edited",
+  seq: nextEditReport(),
+  value,
+  cursor: value.length,
+  textChanged: true,
+});
 
 /** thread-1 after a finished turn, and thread-2 with nothing sent yet. */
 const sideChatApp = Layer.mergeAll(
@@ -190,6 +203,30 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: /^Side chat fork/ })).toExist();
       assert.notInclude(router.location().url, "thread-1");
     }).pipe(Effect.provide(openSideChatApp)),
+);
+
+it.effect(
+  "closing a side chat that never ran keeps it reopenable while it holds a draft, as apps/web (#70038)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const sidePrompt = Locator.inside(
+        Locator.attr("data-side-chat-pane"),
+        Locator.attr("data-composer-prompt", "true"),
+      );
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.expect(sidePrompt).toExist();
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited("Check the clamp bounds"));
+      // The composer saves its draft once typing pauses.
+      yield* TestClock.adjust("300 millis");
+      yield* play.click(HtmlLocator.role("button", { name: /^Close( side chat)?$/ }));
+      yield* play.expect(sideChatTab).toBeAbsent();
+      // The server cannot see the draft, so the side chat stays, and Reopen Closed Tab offers it.
+      assert.isDefined(server.shell.thread(SIDE));
+      const { local = {} } = yield* storedLocally;
+      assert.include(local["t3code:closed-views:v2"] ?? "", `"threadId":"${SIDE}"`);
+    }).pipe(Effect.provide(openSideChat({ runs: [], messages: [], visibleTurnItems: [] }))),
 );
 
 it.effect("an unlisted side chat whose load failed says so instead of a blank pane", () =>
