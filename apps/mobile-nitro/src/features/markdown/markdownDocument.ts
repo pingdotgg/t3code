@@ -21,11 +21,14 @@ import {
 } from "@t3tools/shared/markdownLinks";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import {
+  markdownWithInertLinkLabels,
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
+
+import { messageLinkTarget } from "../thread/messageLinks.ts";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
 const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
@@ -844,11 +847,12 @@ interface LineImageToken {
 
 /**
  * Finds all non-code bare markdown & HTML `<img>` tokens on a single paragraph line,
- * skipping inline code spans and linked images (`[![alt](img)](href)`).
+ * skipping inline code spans. Linked images stay inline even at the end of a paragraph.
  */
 function findLineImages(
   line: string,
   definitions: ReadonlyMap<string, string>,
+  includeLinked = false,
 ): ReadonlyArray<LineImageToken> {
   const tokens: LineImageToken[] = [];
   let pos = 0;
@@ -872,6 +876,7 @@ function findLineImages(
       if (inner !== null && line[inner.end] === "]" && line[inner.end + 1] === "(") {
         const closeHref = line.indexOf(")", inner.end + 2);
         if (closeHref > inner.end + 1) {
+          if (includeLinked) tokens.push(inner);
           pos = closeHref + 1;
           continue;
         }
@@ -1127,7 +1132,10 @@ export function markdownPartsWithTemplates(markdown: string): ReadonlyArray<Mark
  * Extracts inline markdown image destinations that remained inside a markdown text part
  * (e.g. inside bullet lists, blockquotes, tables, or mid-sentence prose), outside code blocks.
  */
-export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<string> {
+export function extractInlineMarkdownImageUrls(
+  markdown: string,
+  options?: { readonly includeLinked?: boolean },
+): ReadonlyArray<string> {
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) return [];
   const scan = mediaScanSource(markdown);
   const definitions = markdown.includes("]:")
@@ -1137,7 +1145,7 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
   const seen = new Set<string>();
   visitMarkdownLines(scan, (line, _start, code) => {
     if (code) return;
-    for (const token of findLineImages(line, definitions)) {
+    for (const token of findLineImages(line, definitions, options?.includeLinked)) {
       if (!seen.has(token.image.url)) {
         seen.add(token.image.url);
         urls.push(token.image.url);
@@ -1557,20 +1565,27 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 
 const HTML_IMAGE = /<img\b/i;
 
+const withInertLinkLabels = (markdown: string) =>
+  markdownWithInertLinkLabels(markdown, (href) => messageLinkTarget(href).kind !== "none");
+const wholeWithInertLinkLabels = cached(withInertLinkLabels);
+
 /** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
 export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
 
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
-  const markdown = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
+  const markdown = wholeWithInertLinkLabels(
+    markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text)),
+  );
   return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-  const prepared = (block: string) => {
-    const scripted = htmlScriptNumbers(block);
+  const prepared = (source: string) => {
+    const scripted = htmlScriptNumbers(source);
+    const block = withInertLinkLabels(scripted.markdown);
     const linked = multilineFileLinks(
-      nativeAutolinks ? wrapNativeAutolinks(scripted.markdown) : scripted.markdown,
+      nativeAutolinks ? wrapNativeAutolinks(block) : block,
       fileLink,
     );
     return {
