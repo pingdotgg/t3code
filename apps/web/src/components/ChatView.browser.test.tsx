@@ -932,6 +932,15 @@ it("/side sends the draft's attachments and context, and keeps them when it does
       "/side what is this?",
     ]),
   );
+
+  // Typing continues at the end of the restored draft, not before the newer draft.
+  await userEvent.keyboard("!");
+  await vi.waitFor(() =>
+    expect((editor.element() as HTMLElement).innerText.split("\n").filter(Boolean)).toEqual([
+      "next draft",
+      "/side what is this?!",
+    ]),
+  );
 });
 
 it("/fork from the command menu leaves a draft with an image alone, as sending /fork does", async () => {
