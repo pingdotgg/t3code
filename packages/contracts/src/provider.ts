@@ -167,10 +167,11 @@ export class ProviderUploadFeedbackError extends Schema.TaggedError<ProviderUplo
   "ProviderUploadFeedbackError",
   {
     threadId: ThreadId,
+    detail: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
-    return `Failed to upload feedback for thread ${this.threadId}.`;
+    return this.detail ?? `Failed to upload feedback for thread ${this.threadId}.`;
   }
 }

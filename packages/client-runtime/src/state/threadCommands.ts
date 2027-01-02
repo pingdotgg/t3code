@@ -408,13 +408,11 @@ export function createThreadEnvironmentAtoms<R, E>(
           `history:${JSON.stringify([environmentId, input.threadId])}`,
       },
     }),
-    uploadFeedback: inThreadOrder(
-      createEnvironmentRpcCommand(runtime, {
-        label: "environment-data:commands:thread:upload-feedback",
-        tag: WS_METHODS.providerUploadFeedback,
-      }),
-      (input) => input.threadId,
-    ),
+    // Outside the thread's queue: an upload can be slow, and Send and Stop must not wait for it.
+    uploadFeedback: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:upload-feedback",
+      tag: WS_METHODS.providerUploadFeedback,
+    }),
     // Outside the thread's queue: finishing can wait on the agent, and messages must not.
     /** On the captain's machine, for a thread on another one. */
     moveLinkedToCaptain: createEnvironmentRpcCommand(runtime, {

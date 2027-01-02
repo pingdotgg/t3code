@@ -4357,6 +4357,9 @@ const layerWsRpc = (
                       ? cause
                       : new ProviderUploadFeedbackError({
                           threadId: input.threadId,
+                          ...(cause._tag === "ProviderAdapterProtocolError"
+                            ? { detail: cause.detail }
+                            : {}),
                           cause,
                         }),
                   ),

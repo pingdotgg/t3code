@@ -2699,6 +2699,28 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("stops waiting for a feedback upload Codex never answers", () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-feedback-timeout",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "feedback/upload"
+              ? Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never))
+              : fallback(),
+        },
+      });
+      const upload = yield* harness.session.uploadFeedback!({
+        providerThread: thread.currentProviderThread(),
+      }).pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(asked);
+      yield* TestClock.adjust("60 seconds");
+      assert.isDefined(upload.pollUnsafe(), "the upload must not wait forever");
+      assert.include((yield* Fiber.join(upload)).message, "within 60 seconds");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("signs a Codex MCP server in only while it isn't connected in the thread", () =>
     Effect.gen(function* () {
       let statusCalls = 0;

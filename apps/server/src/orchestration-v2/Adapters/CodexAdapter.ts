@@ -430,6 +430,7 @@ const decodeCodexBackgroundTerminalsListResponse = Schema.decodeUnknownEffect(
 );
 // Initialize normally answers in under a second; leave room for a slow first launch.
 const CODEX_INITIALIZE_TIMEOUT = "30 seconds";
+const CODEX_FEEDBACK_UPLOAD_TIMEOUT = "60 seconds";
 const CodexThreadSampleResponse = Schema.Struct({ text: Schema.NullOr(Schema.String) });
 const decodeCodexThreadSampleResponse = Schema.decodeUnknownEffect(CodexThreadSampleResponse);
 const CODEX_CLIENT_CAPABILITIES = {
@@ -11803,6 +11804,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   payload: cause,
                 }),
             ),
+            Effect.timeoutOrElse({
+              duration: CODEX_FEEDBACK_UPLOAD_TIMEOUT,
+              orElse: () =>
+                Effect.fail(
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CODEX_PROVIDER,
+                    detail: `Codex did not confirm the upload within ${CODEX_FEEDBACK_UPLOAD_TIMEOUT}. It may still have been sent.`,
+                  }),
+                ),
+            }),
           ),
           mcpApps,
           mcpSignIn: {

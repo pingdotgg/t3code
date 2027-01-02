@@ -14,6 +14,7 @@ import {
   type OrchestrationV2ThreadFamily,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -105,6 +106,7 @@ const SNAPSHOT: OrchestrationV2ShellSnapshot = {
 let randomCalls = 0;
 
 const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (options?: {
+  readonly uploadFeedback?: Effect.Effect<{ readonly feedbackId: string }>;
   readonly threadChanges?: Stream.Stream<EnvironmentThreadState>;
   readonly loadEarlier?: () => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
   readonly reconcilePendingWork?: (threadId: ThreadId) => Effect.Effect<void>;
@@ -133,6 +135,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
             Effect.onInterrupt(() => Effect.sync(() => cancelled.push(command))),
           );
         }),
+      [WS_METHODS.providerUploadFeedback]: () => options?.uploadFeedback ?? Effect.die("unused"),
       [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { threadId: ThreadId }) =>
         options?.family?.(input) ?? Effect.die("unused"),
     },
@@ -415,6 +418,42 @@ describe("history loading", () => {
 });
 
 describe("interrupt turn", () => {
+  it.effect("reaches the server while the thread's feedback is still uploading", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const uploaded = yield* Deferred.make<{ readonly feedbackId: string }>();
+      const h = yield* makeHarness({
+        uploadFeedback: Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(uploaded)),
+        ),
+      });
+      const upload = yield* Effect.forkChild(
+        h.commands.uploadFeedback.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID },
+        }),
+      );
+      yield* Deferred.await(started);
+      const interrupt = (threadId: ThreadId) =>
+        h.commands.interruptTurn.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId, runId: RunId.make("run") },
+        });
+      // Stop on another thread is sent second, so it arrives first only if this one is held.
+      const stop = yield* Effect.forkChild(interrupt(THREAD_ID), { startImmediately: true });
+      const other = yield* Effect.forkChild(interrupt(ThreadId.make("other")), {
+        startImmediately: true,
+      });
+      const first = yield* Queue.take(h.requests);
+      expect(first.command).toMatchObject({ type: "run.interrupt", threadId: THREAD_ID });
+      yield* Deferred.succeed(first.reply, { sequence: 1 });
+      yield* Deferred.succeed((yield* Queue.take(h.requests)).reply, { sequence: 2 });
+      yield* Fiber.joinAll([stop, other]);
+      yield* Deferred.succeed(uploaded, { feedbackId: "feedback" });
+      expect(yield* Fiber.join(upload)).toEqual({ feedbackId: "feedback" });
+    }),
+  );
+
   // A stale cached item has nothing left to interrupt, so the server can reject Stop.
   it.effect("reconciles pending work when the server rejects the interrupt", () =>
     Effect.gen(function* () {
