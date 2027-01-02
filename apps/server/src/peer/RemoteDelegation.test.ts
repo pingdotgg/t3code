@@ -3132,6 +3132,50 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect(
+  "a completed remote task cancelled while the box is unreachable is stopped after restart",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const before = yield* makeLaptop(database, offers, linking);
+            yield* linkTo(before.links, b, "full-access");
+            yield* seedParent(before);
+            const task = yield* delegateToBox(before);
+            yield* Ref.set(thread.reply, "Finished before cancellation.");
+            yield* Ref.set(thread.status, "completed");
+            yield* Deferred.succeed(thread.finished, undefined);
+            expect(yield* taskResult(before, task.taskId)).toMatchObject({ status: "completed" });
+            yield* Ref.set(b.descriptor, descriptorOf("environment-elsewhere", "Elsewhere"));
+            const cancel = yield* before.call("task_cancel", { taskId: task.taskId });
+            expect(cancel.structuredContent).toEqual({ taskId: task.taskId, status: "completed" });
+            expect(
+              (yield* before.projections.getThreadRecords(parentThreadId, ["subagents"], {
+                subagentIds: [task.taskId],
+              })).subagents[0]?.remoteChild?.stoppedThere,
+            ).toBe(false);
+            return task;
+          }),
+        );
+        expect(yield* Ref.get(thread.interrupted)).toBe(0);
+
+        yield* Ref.set(b.descriptor, box);
+        const after = yield* makeLaptop(database, offers, linking);
+        yield* after.remote.start();
+        yield* Deferred.await(thread.interruptedOnce);
+        expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop"]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("delegations stay in the peer project root unless worktree isolation is asked for", () =>
   Effect.scoped(
     Effect.gen(function* () {

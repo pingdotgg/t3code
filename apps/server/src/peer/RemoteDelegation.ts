@@ -1571,19 +1571,22 @@ const make = Effect.gen(function* () {
       }`;
       if (task.result !== null) {
         // Best effort: the result stands whether or not the stop gets there.
-        yield* stopThere(there, remote, key, reason).pipe(
-          Effect.andThen(
-            complete(
-              task.threadId,
-              task.id,
-              terminalStatus(task.status),
-              task.result,
-              "stopped",
-              remote.stopCount,
+        const stoppedThere = yield* stopThere(there, remote, key, reason).pipe(
+          Effect.as("stopped" as const),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("remote-delegation.cancel-stop-failed", cause).pipe(
+              Effect.as(undefined),
             ),
           ),
-          Effect.ignoreCause({ log: true }),
         );
+        yield* complete(
+          task.threadId,
+          task.id,
+          terminalStatus(task.status),
+          task.result,
+          stoppedThere,
+          remote.stopCount,
+        ).pipe(Effect.ignoreCause({ log: true }));
         return {
           taskId: task.id,
           status:
