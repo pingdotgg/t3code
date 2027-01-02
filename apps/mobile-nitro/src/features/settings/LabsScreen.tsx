@@ -1,6 +1,9 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import type {
+  EnvironmentConnectionPhase,
+  EnvironmentServerConfig,
+} from "@t3tools/client-runtime/connection";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -20,12 +23,13 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
-import { saveEnvironmentSetting } from "./settingsWrites.ts";
+import { saveEnvironmentSetting, useWithPendingSettings } from "./settingsWrites.ts";
 
 interface LabsEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  readonly config: EnvironmentServerConfig;
+  readonly connection: { readonly phase: EnvironmentConnectionPhase };
+  readonly serverConfig: EnvironmentServerConfig;
 }
 
 type MachineBetaSetting =
@@ -43,10 +47,11 @@ function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
     environments.push({
       environmentId,
       label: presentation.entry.target.label,
-      config: presentation.serverConfig,
+      connection: presentation.connection,
+      serverConfig: presentation.serverConfig,
     });
   }
-  return environments;
+  return useWithPendingSettings(environments);
 }
 
 /** apps/mobile's Labs page: per-machine betas, each machine's own setting deciding. */
@@ -56,10 +61,10 @@ export function LabsScreen() {
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
-    (entry) => entry.config.environment.capabilities.threadGroups,
+    (entry) => entry.serverConfig.environment.capabilities.threadGroups,
   );
   const oldToolCalls = environments.filter(
-    (entry) => entry.config.environment.capabilities.deleteOldToolCalls === true,
+    (entry) => entry.serverConfig.environment.capabilities.deleteOldToolCalls === true,
   );
   return (
     <SettingsPage>
@@ -192,7 +197,7 @@ function MachineBetaRow(props: {
   const { environment, setting } = props;
   const m = useMessages();
   const writable = useEnvironmentScope(environment.environmentId, AuthSettingsWriteScope);
-  const policy = environment.config.managedPolicy;
+  const policy = environment.serverConfig.managedPolicy;
   const managed = isManagedSettingPath(policy, setting);
   return (
     <ToggleRow
@@ -202,14 +207,9 @@ function MachineBetaRow(props: {
             description: m(msg`Managed by ${{ organization: policy?.organization }}.`),
           }
         : {})}
-      value={environment.config.settings[setting] === true}
+      value={environment.serverConfig.settings[setting] === true}
       disabled={managed || !writable}
-      onChange={(value) =>
-        saveEnvironmentSetting(
-          { ...environment, settings: environment.config.settings },
-          { [setting]: value },
-        )
-      }
+      onChange={(value) => saveEnvironmentSetting(environment, { [setting]: value })}
     />
   );
 }
