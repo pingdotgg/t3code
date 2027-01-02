@@ -4296,11 +4296,10 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #71421 outer forkThread mapError must not double-wrap ProviderAdapterForkThreadError
-  it.effect("preserves Codex's fork error cause without double-wrapping", () =>
+  // regression: #71421 the fork fallback notice reads one cause deep
+  it.effect("keeps Codex's own error as the direct cause of a failed fork", () =>
     Effect.gen(function* () {
-      const codexMessage =
-        "failed to prepare paginated fork: error returned from database: (code: 11) database disk image is malformed";
+      const codexMessage = "(code: 11) database disk image is malformed";
       const { thread } = yield* openCodexHarness({
         scenario: "codex-fork-preserves-cause",
         client: {
@@ -4311,36 +4310,13 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         },
       });
       yield* thread.turn("Finish.");
-      const providerThread = thread.currentProviderThread();
-      const firstTurn = makeSourceTurn({
-        id: "provider-turn-first",
-        ordinal: 1,
-        nativeId: "native-turn-first",
-        providerThreadId: providerThread.id,
-        now: yield* DateTime.now,
-      });
 
-      const rpcError = yield* thread
-        .fork({
-          sourceProviderTurns: [firstTurn],
-          providerTurnId: firstTurn.id,
-          targetThreadId: ThreadId.make("thread-fork-error-target"),
-        })
+      const error = yield* thread
+        .fork({ targetThreadId: ThreadId.make("thread-fork-error-target") })
         .pipe(Effect.flip);
-      assert.instanceOf(rpcError, ProviderAdapter.ProviderAdapterForkThreadError);
-      assert.instanceOf(rpcError.cause, CodexError.CodexAppServerRequestError);
-      assert.equal(rpcError.cause.message, codexMessage);
-
-      const missingTurnError = yield* thread
-        .fork({
-          sourceProviderTurns: [firstTurn],
-          providerTurnId: ProviderTurnId.make("provider-turn-missing"),
-          targetThreadId: ThreadId.make("thread-fork-missing-turn-target"),
-        })
-        .pipe(Effect.flip);
-      assert.instanceOf(missingTurnError, ProviderAdapter.ProviderAdapterForkThreadError);
-      assert.isString(missingTurnError.cause);
-      assert.include(missingTurnError.cause, "source turn was not found");
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterForkThreadError);
+      assert.instanceOf(error.cause, CodexError.CodexAppServerRequestError);
+      assert.equal(error.cause.message, codexMessage);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

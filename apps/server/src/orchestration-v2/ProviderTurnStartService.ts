@@ -3422,20 +3422,19 @@ export const layer: Layer.Layer<
             if (input.willRetry === true) return yield* forked.failure;
             if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
             // Retries are spent (e.g. the source's native session is gone): start fresh with portable history.
-            const forkFailure = makeProviderFailure({
-              cause: forked.failure,
-              message: startFailureMessage(forked.failure),
-              class: "provider_error",
-            });
             yield* Effect.logWarning("Starting a native fork in a fresh native session", {
               driver: session.driver,
               providerThreadId: providerThread.id,
               sourceProviderThreadId: sourceProviderThread.id,
               runId,
               errorTag: forked.failure._tag,
-              message: forkFailure.message,
+              cause: forked.failure,
             });
-            nativeForkFailure = forkFailure.message;
+            nativeForkFailure = makeProviderFailure({
+              cause: forked.failure,
+              message: startFailureMessage(forked.failure),
+              class: "provider_error",
+            }).message;
           }
           const nativeForkFailed = nativeForkFailure !== undefined;
           const history = yield* ContextHandoffService.readForkHistoryItems(
