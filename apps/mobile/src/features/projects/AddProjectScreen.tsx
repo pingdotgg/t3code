@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -30,6 +31,7 @@ import {
   defaultHostCloneUrl,
   normalizePastedCloneUrl,
   parseAddProjectRemoteSource,
+  PICKED_NEW_PROJECT_PARENT,
   resolveAddProjectEnvironment,
   resolveAddProjectPath,
   sortAddProjectProviderSources,
@@ -1289,6 +1291,12 @@ export function AddProjectNewScreen(props: {
     () => stringParam(props.environmentId) as EnvironmentId | null,
   );
   const environment = resolveAddProjectEnvironment(environmentOptions, selectedEnvironmentId);
+  const mayPickParent = useAtomValue(
+    projectEnvironment.createNew.permissionAtom(
+      environment?.environmentId ?? null,
+      PICKED_NEW_PROJECT_PARENT,
+    ),
+  );
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
   const checkPublishedAppAccess = useAtomCommand(sourceControlEnvironment.checkAppAccess, {
     reportFailure: false,
@@ -1466,7 +1474,7 @@ export function AddProjectNewScreen(props: {
                   : gt`Goes in ${{ path: projectsRoot }}`}
             </Text>
           ) : null}
-          {environment.canPickNewProjectParent ? (
+          {environment.canPickNewProjectParent && mayPickParent ? (
             <ListSection>
               <ListRow
                 title={gt`Project location`}

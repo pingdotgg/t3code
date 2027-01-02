@@ -26,6 +26,7 @@ import {
   getAddProjectInitialQuery,
   githubIncompleteOwnerRepositoryMessage,
   normalizePastedCloneUrl,
+  PICKED_NEW_PROJECT_PARENT,
   projectPathWhitespaceMessage,
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
@@ -2637,6 +2638,9 @@ function OpenCommandPaletteDialog(props: {
     newProjectPublishKind,
   );
   const newProjectName = query.trim();
+  const mayPickNewProjectParent = useAtomValue(
+    projectEnvironment.createNew.permissionAtom(browseEnvironmentId, PICKED_NEW_PROJECT_PARENT),
+  );
   const canSubmitNewProject =
     newProjectFlow !== null &&
     newProjectName.length > 0 &&
@@ -3050,6 +3054,7 @@ function OpenCommandPaletteDialog(props: {
     : null;
   const newProjectFolderGroup: CommandPaletteView["groups"][number] | null =
     newProjectFlow === null ||
+    !mayPickNewProjectParent ||
     !browseEnvironment?.serverConfig?.environment.capabilities.newProjectParentDirectory
       ? null
       : {

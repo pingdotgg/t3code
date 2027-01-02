@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
@@ -599,12 +600,15 @@ it.effect("starts named projects in the chosen projects folder only while it exi
         assert.equal(created.workspaceRoot, path.join(baseDir, "code", "pinball-stats"));
 
         // A folder picked for one project replaces the setting for that project.
-        const parentDirectory = path.join(baseDir, "picked");
-        const pick = folders.createNamedProject({
-          name: "Pinball Stats",
-          useProjectsFolder: true,
-          parentDirectory,
-        });
+        const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-picked-" });
+        const parentDirectory = path.join(outside, "picked");
+        const pickIn = (folder: string) =>
+          folders.createNamedProject({
+            name: "Pinball Stats",
+            useProjectsFolder: true,
+            parentDirectory: folder,
+          });
+        const pick = pickIn(parentDirectory);
         const gone = yield* Effect.flip(pick);
         assert.include(
           gone.message,
@@ -612,6 +616,18 @@ it.effect("starts named projects in the chosen projects folder only while it exi
         );
         yield* fileSystem.makeDirectory(parentDirectory);
         assert.equal((yield* pick).workspaceRoot, path.join(parentDirectory, "pinball-stats"));
+
+        // T3's own folders stay its own, also through a link. Its projects folder is meant for this.
+        const link = path.join(outside, "link");
+        yield* fileSystem.symlink(baseDir, link);
+        for (const reserved of [baseDir, path.join(link, "code")]) {
+          const refused = yield* Effect.flip(pickIn(reserved));
+          assert.include(refused.message, `T3 Code keeps its own files in ${reserved}.`);
+        }
+        yield* fileSystem.makeDirectory(path.join(folders.namedProjectsRoot, "games"), {
+          recursive: true,
+        });
+        yield* pickIn(path.join(folders.namedProjectsRoot, "games"));
 
         // Older clients preview T3's own folder, so theirs still goes there.
         const legacy = yield* folders.createNamedProject({ name: "Pinball Stats" });
@@ -694,6 +710,61 @@ it.effect(
         },
       );
     }),
+);
+
+it.effect("leaves a folder alone that took the new project's place before cleanup", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-picked-" });
+    const link = path.join(outside, "link");
+    const other = path.join(outside, "other", "pinball-stats");
+    yield* fileSystem.makeDirectory(path.join(outside, "picked"));
+    yield* fileSystem.makeDirectory(other, { recursive: true });
+    yield* fileSystem.symlink(path.join(outside, "picked"), link);
+    yield* withScratch(
+      () =>
+        withGitEnv(
+          TEST_IDENTITY,
+          Effect.gen(function* () {
+            const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+            yield* Effect.flip(
+              folders.createNamedProject({ name: "Pinball Stats", parentDirectory: link }),
+            );
+            assert.isTrue(yield* fileSystem.exists(other));
+          }),
+        ),
+      {
+        projects: (real) => ({
+          ...real,
+          create: (input) =>
+            Effect.gen(function* () {
+              yield* fileSystem.remove(link).pipe(Effect.orDie);
+              yield* fileSystem.symlink(path.dirname(other), link).pipe(Effect.orDie);
+              return yield* new ProjectService.ProjectOperationError({
+                operation: "dispatch-project-command",
+                projectId: input.projectId,
+                cause: "failed",
+              });
+            }),
+        }),
+      },
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reads a bare Windows drive as its root, as the folder browser shows it", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const resolve = (folder: string) =>
+      ManagedProjectFolders.resolveNamedProjectsRoot(folder, "C:\\t3\\projects", path, "C:\\home");
+    assert.deepEqual(["C:", "c:\\", "C:\\code", "C:/code/"].map(resolve), [
+      "C:\\",
+      "c:\\",
+      "C:\\code",
+      "C:\\code",
+    ]);
+  }).pipe(Effect.provide(NodePath.layerWin32)),
 );
 
 it.effect("preserves an owned named project folder when interrupted after commit", () =>

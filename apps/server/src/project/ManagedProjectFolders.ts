@@ -7,6 +7,7 @@ import {
   foldLatinDiacritics,
   isAbsolutePath,
   isExplicitRelativePath,
+  isSameOrInsideProjectPath,
   isWindowsAbsolutePath,
   newProjectFolderName,
   normalizeProjectPathForComparison,
@@ -34,6 +35,7 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailableError>()(
@@ -123,7 +125,7 @@ export class NamedProjectsRootError extends Schema.TaggedError<NamedProjectsRoot
   "NamedProjectsRootError",
   {
     folder: Schema.String,
-    reason: Schema.Literals(["invalid", "missing", "unwritable"]),
+    reason: Schema.Literals(["invalid", "missing", "unwritable", "reserved"]),
     /** Picked for this project, so the setting is not what needs fixing. */
     picked: Schema.Boolean,
     cause: Schema.optional(Schema.Defect()),
@@ -134,6 +136,7 @@ export class NamedProjectsRootError extends Schema.TaggedError<NamedProjectsRoot
       invalid: `"${this.folder}" is not a full folder path on this machine.`,
       missing: `The folder ${this.folder} does not exist.`,
       unwritable: `Could not write to ${this.folder}.`,
+      reserved: `T3 Code keeps its own files in ${this.folder}.`,
     }[this.reason];
     return `${problem} ${this.picked ? "Choose another project location." : "Check Projects folder in Settings → Threads."}`;
   }
@@ -159,7 +162,8 @@ export function resolveNamedProjectsRoot(
   if (isExplicitRelativePath(folder)) return null;
   if (path.sep === "/" && isWindowsAbsolutePath(folder)) return null;
   const root = isAbsolutePath(folder)
-    ? path.resolve(folder)
+    ? // Windows reads a bare `C:` as the current folder on that drive.
+      path.resolve(folder.replace(/^[a-z]:$/i, "$&\\"))
     : path.resolve(path.join(home, folder === "~" ? "" : folder.replace(/^~\//, "")));
   return normalizeProjectPathForComparison(root) === normalizeProjectPathForComparison(defaultRoot)
     ? defaultRoot
@@ -605,6 +609,22 @@ const make = Effect.gen(function* () {
       if (info?.type !== "Directory") {
         return yield* new NamedProjectsRootError({ folder: root, reason: "missing", picked });
       }
+      if (picked) {
+        // Effect's realPath keeps the letter case it is given, which macOS and Windows ignore.
+        const realPath = yield* WorkspaceFileSystem.Realpath;
+        const [dataFolder, target] = yield* Effect.tryPromise({
+          try: () => Promise.all([realPath(config.baseDir), realPath(root)]),
+          catch: (cause) =>
+            new NamedProjectsRootError({ folder: root, reason: "unwritable", picked, cause }),
+        });
+        // Elsewhere in the data folder, a project could take over a folder T3 Code uses itself.
+        if (
+          isSameOrInsideProjectPath(dataFolder, target) &&
+          !isSameOrInsideProjectPath(path.join(dataFolder, "projects"), target)
+        ) {
+          return yield* new NamedProjectsRootError({ folder: root, reason: "reserved", picked });
+        }
+      }
     } else {
       yield* fileSystem
         .makeDirectory(root, { recursive: true })
@@ -689,9 +709,19 @@ const make = Effect.gen(function* () {
       input.useProjectsFolder === true,
       input.parentDirectory,
     );
-    const removeFolder = fileSystem
-      .remove(workspaceRoot, { recursive: true })
-      .pipe(Effect.ignoreCause);
+    // A retargeted link or a swap can put another folder at this path before cleanup.
+    const identity = fileSystem
+      .lstat(workspaceRoot)
+      .pipe(Effect.map(({ dev, ino }) => `${dev}:${Option.getOrNull(ino)}`));
+    const claimed = yield* identity.pipe(
+      Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
+    );
+    const removeFolder = identity.pipe(
+      Effect.flatMap((current) =>
+        current === claimed ? fileSystem.remove(workspaceRoot, { recursive: true }) : Effect.void,
+      ),
+      Effect.ignoreCause,
+    );
     const prepared = yield* Effect.all([
       scaffoldRepository(workspaceRoot, input.name).pipe(
         Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),

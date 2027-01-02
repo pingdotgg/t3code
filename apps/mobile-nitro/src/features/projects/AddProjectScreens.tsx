@@ -23,6 +23,7 @@ import {
   isMissingCloneParentBrowseFailure,
   normalizePastedCloneUrl,
   parseAddProjectRemoteSource,
+  PICKED_NEW_PROJECT_PARENT,
   resolveAddProjectEnvironment,
   resolveAddProjectPath,
   sortAddProjectProviderSources,
@@ -987,6 +988,12 @@ export function AddProjectNewScreen() {
     sortAddProjectEnvironmentsByLabel(environments),
     chosen,
   );
+  const mayPickParent = useAtomValue(
+    projectEnvironment.createNew.permissionAtom(
+      environment?.environmentId ?? null,
+      PICKED_NEW_PROJECT_PARENT,
+    ),
+  );
   const discovery = useAtomValue(
     environment === null
       ? NO_RESULT
@@ -1118,7 +1125,7 @@ export function AddProjectNewScreen() {
               </Text>
             )}
           </View>
-          {environment.canPickNewProjectParent ? (
+          {environment.canPickNewProjectParent && mayPickParent ? (
             <GroupedSection key="folder">
               <GroupedRow
                 icon="folder"
