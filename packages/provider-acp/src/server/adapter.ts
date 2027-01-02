@@ -5132,7 +5132,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           messageId?: string | null,
         ) {
           if (text.length === 0 && mode === "append") return;
-          const nativeItemId = `${subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id}:message:${messageId ?? "result"}`;
+          const taskId = subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id;
+          // Without a message ID, a new tool separates replies. Updates to that tool do not.
+          const nativeItemId =
+            messageId == null
+              ? `${taskId}:text:${subagent.toolState.tools.size}`
+              : `${taskId}:message:${messageId}`;
           const previous = subagent.assistantMessages.get(nativeItemId);
           const messageText = mode === "replace" ? text : `${previous ?? ""}${text}`;
           subagent.assistantMessages.set(nativeItemId, messageText);

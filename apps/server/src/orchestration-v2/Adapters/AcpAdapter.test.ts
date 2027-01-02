@@ -2204,6 +2204,39 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps unnamed child messages on their own side of a tool call", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        flavor: { extractSubagentUpdate: makeBgSubagentExtractor(() => "spawn", "child") },
+        runtime: {
+          onPrompt: Effect.fn("child.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              u.tc("tool-call-generic-1", "Delegate", "other", "in_progress"),
+            );
+            yield* ctrl.emitSessionUpdate(u.msg("Checking."), "child");
+            yield* ctrl.emitSessionUpdate(
+              u.tc("read", "Read a.txt", "read", "in_progress"),
+              "child",
+            );
+            yield* ctrl.emitSessionUpdate(u.msg("Found "), "child");
+            yield* ctrl.emitSessionUpdate(u.done("read"), "child");
+            yield* ctrl.emitSessionUpdate(u.msg("it."), "child");
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("check");
+      const child = acp.eventsOf("subagent.updated").at(-1)?.subagent.childThreadId;
+      const rows = new Map<number, string>();
+      for (const item of acp.items()) {
+        if (item.threadId !== child) continue;
+        if (item.type === "assistant_message") rows.set(item.ordinal, item.text);
+        if (item.type === "dynamic_tool") rows.set(item.ordinal, item.type);
+      }
+      assert.deepEqual([...rows.values()], ["Checking.", "dynamic_tool", "Found it."]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps Devin parent paragraphs intact while projecting native child work", () =>
     Effect.gen(function* () {
       const childMeta = { "cognition.ai/subagent_context": { parentAgentId: "child-a" } };
