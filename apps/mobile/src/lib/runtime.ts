@@ -9,8 +9,10 @@ import * as ManagedRelayLayer from "../features/cloud/managedRelayLayer";
 import { resolveCloudPublicConfig } from "../features/cloud/publicConfig";
 import * as Tracing from "../features/observability/tracing";
 import * as NativeWebSocket from "../native/nativeWebSocket";
+import * as ZstdDecoder from "../native/zstdDecoder";
 import * as Persistence from "../persistence/layer";
 import { disposeOnFoundationReplace, type FoundationHotModule } from "./foundation-fast-refresh";
+import { liveFetch } from "./liveFetch";
 import { isProtectedDataAvailableSync, whenProtectedDataAvailable } from "./protectedData";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
@@ -19,19 +21,21 @@ function configuredRelayUrl(): string {
   return resolveCloudPublicConfig().relay.url ?? "http://relay.invalid";
 }
 
-const layerHttpClient = layerRemoteHttpClient(fetch);
+const layerHttpClient = layerRemoteHttpClient(liveFetch);
 
 type RuntimeLayerSource =
   | ReturnType<typeof ManagedRelayLayer.layer>
   | typeof NativeWebSocket.layer
+  | typeof ZstdDecoder.layer
   | typeof Dpop.layer
   | typeof layerHttpClient
   | typeof Persistence.layer
   | typeof Tracing.layer;
 
-const layerRuntime = Layer.merge(
+const layerRuntime = Layer.mergeAll(
   ManagedRelayLayer.layer(configuredRelayUrl()),
   NativeWebSocket.layer,
+  ZstdDecoder.layer,
 ).pipe(
   Layer.provideMerge(Dpop.layer),
   Layer.provideMerge(layerHttpClient),

@@ -17,6 +17,7 @@ import {
   secretRequestLink,
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
+  secretRequestReasonLinks,
   secretRequestReference,
   configuredSecretSources,
   type SecretRequestItem,
@@ -66,6 +67,7 @@ import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
 import {
   Card,
+  CopyLinkMenu,
   RequestError,
   RequestField,
   RequestNote,
@@ -150,7 +152,7 @@ const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 const answerOptions = { reportFailure: false, reportDefect: false } as const;
 
-type FillSecret = (value: string, consume: () => void) => boolean;
+type FillSecret = (value: string, consume: () => boolean) => boolean;
 const pendingRequests = new Map<string, Set<FillSecret>>();
 
 /** apps/mobile's paste fill: the newest pending one-value request in the thread takes the key. */
@@ -158,14 +160,14 @@ export function fillPendingSecretRequest(
   environmentId: EnvironmentId,
   threadId: string,
   value: string,
-  /** Takes the key out of the draft; called only once the user confirms. */
-  consume: () => void,
+  /** Takes the key out of the draft once the user confirms; false leaves the request unanswered. */
+  consume: () => boolean,
 ) {
   const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
   return requests ? [...requests].reverse().some((fill) => fill(value, consume)) : false;
 }
 
-function SecretRequestCard(props: {
+export function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }) {
@@ -231,6 +233,7 @@ function PendingSecretRequest(props: {
   const privacyLabel = secretRequestPrivacyLabel(item, m);
   const privacyNote = secretRequestPrivacyNote(item, m);
   const link = secretRequestLink(item);
+  const { url } = item;
   const alertTitle = withTextDirectionMark(item.label);
 
   const send = async (reply: SecretRequestReply) => {
@@ -262,7 +265,7 @@ function PendingSecretRequest(props: {
     }
   };
   // With no inline field to fill, a pasted key is confirmed in an alert, then answers the request.
-  const fill = useEffectEvent((value: string, consume: () => void) => {
+  const fill = useEffectEvent((value: string, consume: () => boolean) => {
     const [input] = inputs;
     if (inFlight.current || source !== null || multiple || input === undefined) return false;
     void guarded(async () => {
@@ -271,8 +274,7 @@ function PendingSecretRequest(props: {
         message: privacyNote,
         confirmTitle: mNow(msg("Save securely")),
       });
-      if (!confirmed) return;
-      consume();
+      if (!confirmed || !consume()) return;
       await send({ type: "save", values: { [input.key]: value } });
     });
     return true;
@@ -326,7 +328,15 @@ function PendingSecretRequest(props: {
 
   return (
     <Card>
-      <RequestTitle title={item.label} detail={item.reason} singleLine />
+      <RequestTitle
+        title={item.label}
+        detail={item.reason}
+        // A reason without a link gets no menu.
+        detailLinks={
+          item.reason.includes("://") ? () => secretRequestReasonLinks(item.reason) : undefined
+        }
+        singleLine
+      />
       {link !== null ? (
         <View layout={{ gap: 6 }}>
           <Button
@@ -336,10 +346,12 @@ function PendingSecretRequest(props: {
             onPress={() => openUrl(link.href)}
           />
           {/* A link found in the reason is already shown there. */}
-          {item.url !== undefined ? (
-            <Text fontSize={12} color={theme.muted}>
-              {item.url}
-            </Text>
+          {url !== undefined ? (
+            <CopyLinkMenu links={() => [url]}>
+              <Text fontSize={12} color={theme.muted}>
+                {url}
+              </Text>
+            </CopyLinkMenu>
           ) : null}
         </View>
       ) : null}

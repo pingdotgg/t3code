@@ -25,18 +25,21 @@ import { summarizeToolGroup } from "./presentation.ts";
 import { threadMessageJumpStep } from "../threadMessageJump.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
+import { mSource } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildThreadFeed,
   createWorkRowCopyCoordinator,
   formatItemCopyText,
+  formatLiveThoughtPreview,
   resolveWorkRowCopyText,
   workEntryRowLabel,
   threadFeedCompactionLabels,
   createThreadFeedCache,
   feedReplyIsInProgress,
   deriveThreadFeedPresentation,
+  runFoldAgentsLink,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
   type ThreadFeedCache,
@@ -591,6 +594,11 @@ it("keeps a long answer visible when a delegated task wakes the run after it", (
     },
     new Set(),
   ).map((entry) => entry.id);
+  expect(ids.filter((id) => id.startsWith("run-fold:"))).toEqual([
+    "run-fold:run-1",
+    "run-fold:wake",
+  ]);
+  expect(ids[ids.indexOf("run-fold:wake") - 1]).toContain("review-done");
   expect(ids.some((id) => id.includes("summary"))).toBe(true);
   expect(ids.some((id) => id.includes("status"))).toBe(true);
   expect(ids.some((id) => id.includes("read-logs"))).toBe(false);
@@ -1640,6 +1648,18 @@ describe("buildThreadFeed", () => {
     expect(hideAll(new Set([hiddenToolsFoldRunId!])).map((entry) => entry.id)).toContain(
       "message-progress",
     );
+
+    // A steer before any output splits nothing, and the time before it still counts.
+    const earlySteer = buildThreadFeed(
+      [userMessage(), steer, after, assistantMessage("2026-06-20T00:00:09.000Z")].map(
+        (item, position) => projected(item, position),
+      ),
+    );
+    expect(
+      deriveThreadFeedPresentation(earlySteer, null, new Set()).flatMap((entry) =>
+        entry.type === "run-fold" ? [entry.label] : [],
+      ),
+    ).toEqual(["Worked for 8s"]);
   });
 
   it("folds subagents while keeping created-thread and fork cards visible", () => {
@@ -1993,46 +2013,64 @@ describe("buildThreadFeed", () => {
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
   });
 
-  it("counts follow-ups queued to one linked-environment thread as one active agent", () => {
+  it.each([
+    ["linked", "running", "pending", "1 active agent"],
+    ["local", "completed", "completed", "1 agent"],
+  ] as const)("counts one %s agent for %s and %s follow-ups", (location, first, second, label) => {
     const followUp = (
       id: string,
       ordinal: number,
-      status: "running" | "pending",
+      status: "running" | "pending" | "completed",
     ): OrchestrationV2TurnItem => ({
       ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
       status,
-      completedAt: null,
+      completedAt:
+        status === "completed" ? DateTime.makeUnsafe(`2026-06-20T00:00:0${ordinal}.000Z`) : null,
       type: "subagent",
       subagentId: NodeId.make(id),
       origin: "app_owned",
       driver: ProviderDriverKind.make("antigravity"),
       providerInstanceId: ProviderInstanceId.make("antigravity"),
-      childThreadId: null,
-      remoteChild: {
-        environmentId: EnvironmentId.make("linked"),
-        threadId: ThreadId.make("remote-thread"),
-        label: "Linked",
-      },
+      childThreadId: location === "local" ? ThreadId.make("local-thread") : null,
+      remoteChild:
+        location === "local"
+          ? undefined
+          : {
+              environmentId: EnvironmentId.make("linked"),
+              threadId: ThreadId.make("remote-thread"),
+              label: "Linked",
+            },
       prompt: id,
       result: null,
     });
     const startedAt = "2026-06-20T00:00:01.000Z";
-    const presented = deriveThreadFeedPresentation(
-      buildThreadFeed([
-        projected(userMessage(), 0),
-        projected(followUp("follow-up-1", 2, "running"), 1),
-        projected(followUp("follow-up-2", 3, "pending"), 2),
-      ]),
-      { runId, status: "running" as const, startedAt, completedAt: null },
-      new Set(),
-      new Set(),
-      startedAt,
-      false,
-      undefined,
-      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
-    );
-    expect(presented.find((entry) => entry.type === "run-fold")).toMatchObject({
-      agents: { active: 1 },
+    const completedAt = second === "completed" ? "2026-06-20T00:00:06.000Z" : null;
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(followUp("initial", 2, "completed"), 1),
+      projected(followUp("follow-up-1", 3, first), 2),
+      projected(followUp("follow-up-2", 4, second), 3),
+      ...(completedAt ? [projected({ ...assistantMessage(completedAt), ordinal: 5 }, 4)] : []),
+    ]);
+    const present = (expanded: boolean) =>
+      deriveThreadFeedPresentation(
+        feed,
+        { runId, status: completedAt ? "completed" : "running", startedAt, completedAt },
+        new Set(expanded ? [runId] : []),
+        new Set(),
+        completedAt ? null : startedAt,
+        false,
+        undefined,
+        { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+      );
+    const fold = present(false).find((entry) => entry.type === "run-fold");
+    if (!fold) throw new Error("Expected a collapsed work row");
+    expect(runFoldAgentsLink(fold, mSource)).toEqual({ label, active: completedAt === null });
+    const expanded = present(true);
+    expect(expanded.some((entry) => entry.type === "thinking")).toBe(false);
+    const group = expanded.find((entry) => entry.type === "activity-group" && entry.agentToggle);
+    expect(group).toMatchObject({
+      agentToggle: { count: 1, summary: completedAt ? "Ran 1 subagent" : "Kicked off 1 subagent" },
     });
   });
 
@@ -3284,7 +3322,8 @@ it.each([false, true])(
 
 it("caps live thought previews while preserving reasoning detail", () => {
   const at = "2026-06-20T00:00:02.000Z";
-  const text = "Considering the pending approval\n".repeat(100);
+  const text = "Considering the pending approval\n".repeat(500);
+  expect(formatLiveThoughtPreview(" ".repeat(10_000) + text)).toBe(formatLiveThoughtPreview(text));
   const thought: OrchestrationV2TurnItem = {
     ...base("long-thought", at, 1),
     type: "reasoning",

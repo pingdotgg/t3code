@@ -1,3 +1,4 @@
+import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -12,6 +13,7 @@ import {
   pullRequestSurface,
   pullRequestSurfaceId,
   withPullRequestUrlHost,
+  reservedPanelTerminalIds,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
@@ -199,7 +201,7 @@ describe("rightPanelStore", () => {
     ).toEqual([expect.objectContaining({ target: ios })]);
   });
 
-  it.each(["one"])("keeps device tabs dismissed across reload after closing %s", (mode) => {
+  it("keeps device tabs dismissed across reload after closing one", () => {
     const store = useRightPanelStore.getState();
     const target = {
       hostId: "nucbox",
@@ -209,10 +211,8 @@ describe("rightPanelStore", () => {
     } as const;
     store.open(refA, "files");
     store.openDevice(refA, target);
-    if (mode === "one") store.closeSurface(refA, "device:nucbox:emulator-5580");
-    if (mode === "all") store.closeAllSurfaces(refA);
-    if (mode === "others") store.closeOtherSurfaces(refA, "files");
-    if (mode === "right") store.closeSurfacesToRight(refA, "files");
+    store.closeSurface(refA, "device:nucbox:emulator-5580");
+
     const persisted = JSON.parse(
       JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey }),
     );
@@ -960,6 +960,17 @@ describe("rightPanelStore", () => {
       terminalIds: ["term-2"],
       activeTerminalId: "term-2",
     });
+  });
+
+  it("opens a new terminal after closing the original pane of a split tab", () => {
+    const store = useRightPanelStore.getState();
+    store.openTerminal(refA, "term-1");
+    store.splitTerminal(refA, "terminal:term-1", "term-2");
+    store.closeTerminal(refA, "terminal:term-1", "term-1");
+    const surfaces = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces;
+    store.openTerminal(refA, nextTerminalId(surfaces().flatMap(reservedPanelTerminalIds)));
+    expect(surfaces()).toMatchObject([{ terminalIds: ["term-2"] }, { terminalIds: ["term-3"] }]);
   });
 
   it("closing the final terminal pane removes its surface and closes the panel", () => {

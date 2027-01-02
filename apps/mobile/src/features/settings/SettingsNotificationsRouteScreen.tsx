@@ -2,9 +2,24 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { AuthRelayConfigureScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
+import {
+  environmentWriteFailure,
+  writeToEnvironments,
+} from "@t3tools/client-runtime/environment-matrix";
+import {
+  PHONE_ALERT_HOLD_DESCRIPTION,
+  PHONE_ALERT_HOLD_TITLE,
+  phoneAlertHoldTargets,
+} from "@t3tools/client-runtime/phone-alert-hold";
+import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
+import {
+  AuthRelayConfigureScope,
+  AuthRelayWriteScope,
+  AuthSettingsWriteScope,
+} from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { readEnvironmentScope } from "../../state/session";
+import { useEnvironments } from "../../state/environments";
+import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -184,6 +199,36 @@ function useNotificationsReady(): boolean {
     subscribeAgentAwarenessRegistrationStatus,
     agentAwarenessNotificationsReady,
     () => false,
+  );
+}
+
+function PhoneAlertHoldRow() {
+  const m = useMessages();
+  const { environments } = useEnvironments();
+  const writable = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const [saving, setSaving] = useState<boolean | null>(null);
+  const targets = phoneAlertHoldTargets(environments, (id) => writable.has(id));
+  if (targets.length === 0) return null;
+  const state = scopedSwitch(targets, m);
+  const save = async (on: boolean) => {
+    setSaving(on);
+    const outcome = await writeToEnvironments(state.writes(on), ({ environmentId }) =>
+      updateSettings({ environmentId, input: { patch: { holdPhoneAlertsAtComputer: on } } }),
+    );
+    setSaving(null);
+    const failure = environmentWriteFailure(outcome, m);
+    if (failure !== null) Dialog.alert(failure.title, failure.message);
+  };
+  return (
+    <SettingsSwitchRow
+      icon="desktopcomputer"
+      label={m(PHONE_ALERT_HOLD_TITLE)}
+      subtitle={[m(PHONE_ALERT_HOLD_DESCRIPTION), state.note].filter(Boolean).join("\n")}
+      disabled={state.disabled || saving !== null}
+      value={saving ?? (state.mixed ? null : state.value)}
+      onValueChange={(on) => void save(on)}
+    />
   );
 }
 
@@ -604,6 +649,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             value={notificationsOnlyWhenNeeded}
             onValueChange={(value) => void handleOnlyWhenNeededChange(value)}
           />
+          <PhoneAlertHoldRow />
           <SettingsSwitchRow
             disabled={
               !agentAwarenessPlatform.supported ||

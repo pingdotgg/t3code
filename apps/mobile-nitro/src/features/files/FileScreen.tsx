@@ -1,15 +1,18 @@
-import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
+import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import { useAtomValue } from "@effect/atom-react";
-import type { AssetResource } from "@t3tools/contracts/assets";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import { resolveMarkdownLinkPath } from "@t3tools/shared/fileLinks";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import {
   fileBasename,
   isAbsolutePath,
   isWindowsAbsolutePath,
   resolveWorkspaceFilePath,
+  workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
 import {
   buildReviewCommentTarget,
@@ -36,9 +39,10 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useAssetUrl, useAssetUrlState } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
+import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { addReviewComment } from "../../state/reviewComments.ts";
@@ -46,7 +50,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useFloatingBottom } from "../../ui/bottomInsets.ts";
+import { useFloatingBottom, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -63,7 +67,7 @@ import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
 import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
-import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
+import { ThreadFilesBrowser, ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import {
   buildSourceCommentLines,
@@ -103,21 +107,43 @@ function isAssetView(view: FileView): view is AssetViewKind {
   return view !== "text" && view !== "markdown" && view !== "svg" && view !== "html";
 }
 
-/** What the server may sign for `path`: video and audio, or files outside the workspace, as media. */
-function workspaceAssetResource(
+/**
+ * Whether `path` is a folder, which a link does not say. The viewer's own read tells, so opening a
+ * file asks nothing more; media and HTML previews are read only once the host refuses their URL.
+ */
+function useIsFolder(
   threadRef: ScopedThreadRef,
-  cwd: string,
+  isDraft: boolean,
+  cwd: string | null,
   path: string,
-): AssetResource {
-  const kind = filePreviewKind({ name: path });
-  return {
-    _tag:
-      kind === "video" || kind === "audio" || isAbsolutePath(path)
-        ? "media-file"
-        : "workspace-file",
-    threadId: threadRef.threadId,
-    path: resolveWorkspaceFilePath(path, cwd),
-  };
+  rendersHtml: boolean,
+): boolean {
+  const view = fileView(path);
+  const resource =
+    cwd !== null && (isAssetView(view) || (view === "html" && rendersHtml))
+      ? workspaceAssetResource({
+          threadId: isDraft ? null : threadRef.threadId,
+          workspaceRoot: cwd,
+          path,
+        })
+      : null;
+  const asset = useAssetUrlState(threadRef.environmentId, resource);
+  const read = useOptionalAtomValue(
+    cwd !== null && (resource === null || asset._tag === "Failure")
+      ? projectEnvironment.readFile({
+          environmentId: threadRef.environmentId,
+          input: { cwd, relativePath: path },
+        })
+      : null,
+  );
+  const [folder, setFolder] = useState<string | null>(null);
+  const error = read?._tag === "Failure" ? Cause.squash(read.cause) : null;
+  // A dropped connection fails the read too, so only the host's answer closes an open folder.
+  let next = folder === path ? folder : null;
+  if (asset._tag === "Success" || read?._tag === "Success") next = null;
+  else if (isProjectReadFileError(error)) next = error.failure === "path_not_file" ? path : null;
+  if (next !== folder) setFolder(next);
+  return next !== null;
 }
 
 /**
@@ -131,12 +157,20 @@ export function ThreadFileScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const { cwd, projectName } = useThreadWorkspace(threadRef);
+  const { cwd, projectName, isDraft } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(params.environmentId);
   const theme = useTheme();
   const m = useMessages();
   const canUseInspector = useCanUseSplitInspector();
   const split = useOptionalSplitView();
+  const targetPath = cwd === null ? null : resolveMarkdownLinkPath(params.path, cwd);
+  const isFolder = useIsFolder(
+    threadRef,
+    isDraft,
+    access.canReadFiles ? cwd : null,
+    params.path,
+    params.line === undefined,
+  );
   const title = fileBasename(params.path);
   const entryPath = projectEntryPath(params.path);
   const parent = entryPath.includes("/") ? entryPath.slice(0, entryPath.lastIndexOf("/")) : "";
@@ -204,9 +238,27 @@ export function ThreadFileScreen() {
       </View>
     );
   }
+  if (targetPath !== null && (isFolder || workspaceRelativeFilePath(targetPath, cwd) === ".")) {
+    return (
+      <ThreadFilesBrowser
+        {...threadRef}
+        initialDirectory=""
+        linkedDirectory={targetPath}
+        onOpenFile={(entry) => {
+          const file = resolveMarkdownLinkPath(entry, targetPath);
+          const relative = workspaceRelativeFilePath(file, cwd);
+          navigation.push("ThreadFile", {
+            ...threadRef,
+            path: relative === null ? file : projectPanelPath(relative),
+          });
+        }}
+      />
+    );
+  }
   const view = fileView(params.path);
   const fileProps = {
     threadRef,
+    isDraft,
     cwd,
     path: params.path,
     title,
@@ -232,6 +284,7 @@ export function ThreadFileScreen() {
 
 interface FileProps {
   readonly threadRef: ScopedThreadRef;
+  readonly isDraft: boolean;
   readonly cwd: string;
   readonly path: string;
   readonly title: string;
@@ -241,11 +294,16 @@ interface FileProps {
 
 /** A binary, media, archive, or document file shown through its signed URL. */
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
+  const [player, setPlayer] = useState<NativeVideoPlayerView | null>(null);
   const theme = useTheme();
   const m = useMessages();
   const url = useAssetUrl(
     props.threadRef.environmentId,
-    workspaceAssetResource(props.threadRef, props.cwd, props.path),
+    workspaceAssetResource({
+      threadId: props.isDraft ? null : props.threadRef.threadId,
+      workspaceRoot: props.cwd,
+      path: props.path,
+    }),
   );
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -272,6 +330,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
               url,
               m,
               props.view === "image" || props.view === "video" ? { name: props.title } : undefined,
+              player,
             ),
           ],
         }}
@@ -281,7 +340,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
       ) : props.view === "pdf" ? (
         <PdfFilePreview url={url} />
       ) : props.view === "video" ? (
-        <VideoFilePreview url={url} media={{ name: props.title }} />
+        <VideoFilePreview playerRef={setPlayer} url={url} media={{ name: props.title }} />
       ) : props.view === "audio" ? (
         <AudioFilePreview url={url} />
       ) : props.view === "epub" ? (
@@ -299,6 +358,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const insets = useSafeArea("left", "right");
+  const markdownBottomPadding = useListBottomPadding(32);
   const sourceBarBottom = useFloatingBottom(12);
   const actionBarBottom = useFloatingBottom(16);
   const { threadRef, cwd, path } = props;
@@ -315,7 +375,13 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const previewsHtml = props.kind === "html" && rendered;
   const htmlUrl = useAssetUrl(
     threadRef.environmentId,
-    previewsHtml ? workspaceAssetResource(threadRef, cwd, path) : null,
+    previewsHtml
+      ? workspaceAssetResource({
+          threadId: props.isDraft ? null : threadRef.threadId,
+          workspaceRoot: cwd,
+          path,
+        })
+      : null,
   );
   // The HTML preview loads the file itself; its source is read only when shown.
   const fileResult: Atom.Type<typeof fileAtom> = useAtomValue(
@@ -506,12 +572,17 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
           <ScrollViewContent
             layout={{
               paddingTop: 12,
-              paddingBottom: 32,
+              paddingBottom: markdownBottomPadding,
               paddingLeft: insets.left + 16,
               paddingRight: insets.right + 16,
             }}
           >
-            <MessageMarkdown threadRef={threadRef} text={file.contents} directory={fileDirectory} />
+            <MessageMarkdown
+              threadRef={threadRef}
+              isDraft={props.isDraft}
+              text={file.contents}
+              directory={fileDirectory}
+            />
           </ScrollViewContent>
         </ScrollView>
       );
