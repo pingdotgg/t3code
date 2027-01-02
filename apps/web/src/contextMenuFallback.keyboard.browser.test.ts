@@ -1,4 +1,5 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import {
   dismissContextMenu,
   isContextMenuOpen,
@@ -78,4 +79,51 @@ it("activates the focused action with Space or Enter", async () => {
     .dispatchEvent(new MouseEvent("mouseenter"));
   press("Enter");
   await expect(third).resolves.toBe("rename");
+});
+
+async function setViewportAndWait(width: number, height: number) {
+  if (window.innerWidth === width && window.innerHeight === height) return;
+  const resized = new Promise<void>((resolve) =>
+    window.addEventListener("resize", () => resolve(), { once: true }),
+  );
+  await page.viewport(width, height);
+  await resized;
+}
+
+it("dismisses an open menu on window resize and removes its resize listener", async () => {
+  const initialViewport = { width: window.innerWidth, height: window.innerHeight };
+  await setViewportAndWait(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => setViewportAndWait(initialViewport.width, initialViewport.height),
+  };
+  using fixture = setup();
+  const addListener = vi.spyOn(window, "addEventListener");
+  const removeListener = vi.spyOn(window, "removeEventListener");
+  try {
+    const result = showContextMenuFallback([...items, { id: "close-all", label: "Close all" }], {
+      x: 1100,
+      y: 100,
+    });
+    const menu = document.querySelector<HTMLElement>("[data-context-menu='true']");
+    await expect
+      .poll(() => menu?.getBoundingClientRect().right ?? Infinity)
+      .toBeLessThanOrEqual(1280);
+    expect(menu?.getBoundingClientRect().left).toBeGreaterThan(600);
+    press("End");
+    expect(label()).toBe("Close all");
+
+    await page.viewport(600, 800);
+    await expect.poll(() => isContextMenuOpen()).toBe(false);
+    expect(document.querySelector("[data-context-menu='true']")).toBeNull();
+    expect(document.activeElement).toBe(fixture.origin);
+    press("Enter");
+    await expect(result).resolves.toBeNull();
+
+    const addedResize = addListener.mock.calls.find(([type]) => type === "resize")?.[1];
+    expect(addedResize).toBeTypeOf("function");
+    expect(removeListener).toHaveBeenCalledWith("resize", addedResize);
+  } finally {
+    addListener.mockRestore();
+    removeListener.mockRestore();
+  }
 });

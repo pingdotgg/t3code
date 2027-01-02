@@ -353,6 +353,7 @@ export function showContextMenuFallback<T extends string>(
       ownerDocument.removeEventListener("contextmenu", onContextMenu, true);
       ownerDocument.removeEventListener("focusin", onFocusIn);
       view.removeEventListener("blur", onWindowBlur);
+      view.removeEventListener("resize", onWindowResize);
       stopWatchingInputWindow();
       menuButton?.setAttribute("aria-expanded", "false");
       const shouldRestoreFocus =
@@ -436,6 +437,7 @@ export function showContextMenuFallback<T extends string>(
       if (!isNodeWithinMenuStack(event.target, menuStack)) cleanup(null, false);
     };
     const onWindowBlur = () => cleanup(null, false);
+    const onWindowResize = () => cleanup(null);
 
     const onPointerDown = (event: PointerEvent) => {
       if (!canDismissFromPointer || isNodeWithinMenuStack(event.target, menuStack)) {
@@ -846,6 +848,7 @@ export function showContextMenuFallback<T extends string>(
     (firstAction ?? menuStack[0])?.focus({ preventScroll: true });
     ownerDocument.addEventListener("focusin", onFocusIn);
     view.addEventListener("blur", onWindowBlur);
+    view.addEventListener("resize", onWindowResize);
 
     requestAnimationFrame(() => {
       canDismissFromPointer = true;
