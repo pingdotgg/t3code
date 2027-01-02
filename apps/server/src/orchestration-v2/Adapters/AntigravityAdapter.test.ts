@@ -1998,6 +1998,45 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #52905 a subagent's wake hit the quota that had already failed its parent
+  it.effect("fails the wake of a subagent whose parent already failed on quota", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-failed-parent-quota-");
+      yield* profile.seedSubagent("child-1");
+      const quotaError = profile.appendStep(
+        17,
+        3,
+        "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 4m42s.",
+      );
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          detachedChild: true,
+          skipInitialUsage: true,
+          beforeFirstPromptEnds: profile
+            .appendStep(14, 3, "research")
+            .pipe(Effect.andThen(quotaError)),
+        },
+      );
+      const parent = (yield* agy.thread.turn("research")).terminal;
+      assert.equal(parent.failure?.class, "usage_limit");
+
+      yield* TestClock.adjust("2 seconds");
+      yield* profile.writeJson(SESSION_ID, "messages", "report.json", { sender: "child-1" });
+      yield* profile.appendStep(101, 3, "Subagent finished.");
+      yield* quotaError;
+      yield* agy.send(u.msg("Individual quota reached. Resets in 4m42s."));
+      assert.lengthOf(agy.offers, 1);
+      const wake = yield* agy.thread.startTurn("Background task completed.", agy.continuation);
+      yield* TestClock.adjust("2 minutes");
+      const terminal = yield* wake.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      assert.equal(terminal.failure?.class, "usage_limit");
+      assert.equal(terminal.failure?.resetAt, "1970-01-01T00:04:44.000Z");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps a turn open for a steer that lands while its expired hold is checked", () =>
     Effect.gen(function* () {
       const holdCheckStarted = yield* Deferred.make<void>();
@@ -2006,6 +2045,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       const agy = yield* openRunningCommand(
         { WaitMsBeforeAsync: 10000 },
         {
+          skipInitialUsage: true,
           watchPromptOutcome: () =>
             Effect.succeed(() =>
               Effect.gen(function* () {

@@ -493,11 +493,6 @@ type AcpPromptOutcomeCheck = (
   },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
-interface AcpContinuationBaseline {
-  readonly outcomeCheck: AcpPromptOutcomeCheck | undefined;
-  readonly usageStart: object | undefined;
-}
-
 export interface AcpApprovalPresentation {
   readonly requestKind?: ProviderRequestKind;
   readonly prompt?: string;
@@ -4198,8 +4193,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
         let openAgentRequests = new Set<string>();
-        // Where a continuation's usage and outcome start, for sessions whose last turn left work running.
-        const continuationBaselines = new Map<string, Effect.Effect<AcpContinuationBaseline>>();
+        // Where a continuation's usage starts, for sessions whose last turn left work running.
+        const continuationUsageStarts = new Map<string, object>();
+        // What a continuation's outcome is checked with, by session.
+        const continuationOutcomeChecks = new Map<string, AcpPromptOutcomeCheck>();
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
@@ -11442,37 +11439,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
         });
 
-        const startContinuationOutcomeCheck = (sessionId: string) =>
-          flavor.watchPromptOutcome === undefined
-            ? Effect.undefined
-            : flavor.watchPromptOutcome(sessionId).pipe(
-                Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
-                Effect.catchCause(() => Effect.undefined),
-              );
-
-        /**
-         * Runs before `turn.terminal`, which lets a continuation start. The read itself is forked:
-         * the continuation waits for it, the ending turn does not.
-         */
-        const markContinuationBaseline = Effect.fnUntraced(function* (
+        /** Runs after the turn has ended and released the thread, so the turn does not wait for it. */
+        const markContinuationUsageStart = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
-          options: { readonly canContinue: boolean; readonly hasPendingBackgroundTasks: boolean },
+          canContinue: boolean,
         ) {
           const sessionId = context.nativeThreadId;
-          continuationBaselines.delete(sessionId);
+          continuationUsageStarts.delete(sessionId);
           if (
-            !options.canContinue ||
-            !postSettleContinuationEnabled ||
-            flavor.watchPromptOutcome === undefined
+            !canContinue ||
+            flavor.watchPromptOutcome === undefined ||
+            // Buffered wake output predates this turn's end, so a later start would miss its usage.
+            (yield* Ref.get(wakeBuffer)).some((wake) => wake.sessionId === sessionId)
           ) {
-            return;
-          }
-          // Buffered wake output predates this turn's end, so a later start would miss it.
-          if ((yield* Ref.get(wakeBuffer)).some((wake) => wake.sessionId === sessionId)) {
-            continuationBaselines.set(
-              sessionId,
-              Effect.succeed({ outcomeCheck: context.turnOutcomeCheck, usageStart: undefined }),
-            );
             return;
           }
           const isOpen = (tool: AcpToolCallState) => {
@@ -11480,23 +11459,43 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return status === "pending" || status === "running";
           };
           const workOutlivesTurn =
-            options.hasPendingBackgroundTasks ||
             context.tools.values().some(isOpen) ||
             context.subagents.values().some(acpSubagentHasPendingBackgroundWork) ||
             (idleOutlivingSubagents.get(sessionId)?.size ?? 0) > 0 ||
             (yield* hasRunningDetachedOutlivingCommands(sessionId));
           if (!workOutlivesTurn) return;
-          const read = yield* startContinuationOutcomeCheck(sessionId).pipe(
-            Effect.map((outcomeCheck) => ({
-              outcomeCheck,
-              usageStart:
-                context.finalizedStatus === "completed"
-                  ? (context.nativeUsage?.end ?? outcomeCheck)
-                  : undefined,
-            })),
-            Effect.forkIn(sessionScope, { startImmediately: true }),
-          );
-          continuationBaselines.set(sessionId, Fiber.join(read));
+          const start =
+            context.nativeUsage?.end ??
+            (yield* flavor.watchPromptOutcome(sessionId).pipe(
+              Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+              Effect.catchCause(() => Effect.undefined),
+            ));
+          if (start !== undefined) continuationUsageStarts.set(sessionId, start);
+        });
+
+        /**
+         * Runs before `turn.terminal`, which lets a continuation start. A later step outranks this
+         * turn's own, so its check still serves; only a failure would be reported again.
+         */
+        const markContinuationOutcomeStart = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          canContinue: boolean,
+        ) {
+          const sessionId = context.nativeThreadId;
+          continuationOutcomeChecks.delete(sessionId);
+          if (!canContinue || !postSettleContinuationEnabled) return;
+          const needsFreshStart =
+            context.finalizedStatus === "failed" &&
+            // Buffered wake output predates this turn's end, so a later start would miss it.
+            !(yield* Ref.get(wakeBuffer)).some((wake) => wake.sessionId === sessionId);
+          const check =
+            needsFreshStart && flavor.watchPromptOutcome !== undefined
+              ? yield* flavor.watchPromptOutcome(sessionId).pipe(
+                  Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                  Effect.catchCause(() => Effect.undefined),
+                )
+              : context.turnOutcomeCheck;
+          if (check !== undefined) continuationOutcomeChecks.set(sessionId, check);
         });
 
         const finalizeTurn = Effect.fnUntraced(function* (
@@ -11776,14 +11775,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               (followsAgentWorkState &&
                 rootSessionId !== null &&
                 hasWorkingDescendant(rootSessionId)));
-          yield* markContinuationBaseline(context, {
-            canContinue:
-              !directStopQuarantine &&
+          yield* markContinuationOutcomeStart(
+            context,
+            !directStopQuarantine &&
               (settledStatus === "completed" ||
                 options?.keepsBackgroundWork === true ||
                 childTurnsContinue),
-            hasPendingBackgroundTasks: pendingBackgroundTasks.length > 0,
-          });
+          );
           yield* emitProviderEvent(
             settledStatus === "failed"
               ? {
@@ -11863,6 +11861,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           }
           yield* Deferred.succeed(context.completed, undefined).pipe(Effect.ignore);
+          if (flavor.readTurnUsage !== undefined) {
+            yield* markContinuationUsageStart(
+              context,
+              settledStatus === "completed" && !directStopQuarantine,
+            );
+          }
         });
 
         const hasRunningCommands = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
@@ -11885,6 +11889,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const settledTurnFailure = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           if (
             context.interrupted ||
+            // A reply the agent closed itself did not end in an error, so it needs no read.
+            (flavor.replyEndsWithUsageUpdate === true && !context.replyOpen) ||
             context.turnOutcomeCheck === undefined ||
             (context.promptSettledStatus ?? "completed") !== "completed"
           ) {
@@ -13334,7 +13340,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (!isContinuationTurn && !isAppOwnedWakeTurn && !preserveBufferedContinuation) {
                   yield* Ref.set(wakeBuffer, []);
                   yield* Ref.set(wakeReports, noWakeReports);
-                  continuationBaselines.delete(requestedSessionId);
                 }
                 if (preserveBufferedContinuation) return wasRequested;
                 yield* Ref.update(continuationGeneration, (value) => value + 1);
@@ -13344,22 +13349,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return wasRequested;
               }),
             );
-            // Read before the turn is installed, so no steer can arrive while it is pending.
-            let continuationBaseline: AcpContinuationBaseline | undefined;
-            if (isContinuationTurn && postSettleContinuationEnabled) {
-              const marked = continuationBaselines.get(requestedSessionId);
-              const missedOutput = (yield* Ref.get(wakeBuffer)).some(
-                (wake) => wake.sessionId === requestedSessionId,
-              );
-              if (marked !== undefined) {
-                continuationBaseline = yield* marked;
-              } else if (!missedOutput) {
-                continuationBaseline = {
-                  outcomeCheck: yield* startContinuationOutcomeCheck(requestedSessionId),
-                  usageStart: undefined,
-                };
-              }
-            }
             // A session opened for this turn advertises its commands shortly after it opens.
             const bareCommand = isContinuationTurn ? undefined : turnInput.bareCommand;
             const bareCommandName = /^\/(\S+)/u.exec(bareCommand?.text.trimStart() ?? "")?.[1];
@@ -13530,7 +13519,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               promptUsage: undefined,
               promptUsageCount: 0,
               outputOutsidePrompt: isContinuationTurn,
-              usageStart: continuationBaseline?.usageStart,
+              usageStart: isContinuationTurn
+                ? continuationUsageStarts.get(requestedSessionId)
+                : undefined,
               nativeUsage: undefined,
               backgroundFinalizeGeneration: 0,
               unsettledReplyVerifyGeneration: 0,
@@ -13541,7 +13532,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               lastBackgroundProgressTokens: undefined,
               inactivityWatchdog: undefined,
               inactivityOutcomeCheck: undefined,
-              turnOutcomeCheck: continuationBaseline?.outcomeCheck,
+              turnOutcomeCheck: isContinuationTurn
+                ? continuationOutcomeChecks.get(requestedSessionId)
+                : undefined,
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
               completedPreSteerStep: null,
@@ -13737,7 +13730,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* scheduleDeferredFinalize(context);
                   }
                 } else {
-                  yield* finalizeSettledTurn(context);
+                  yield* finalizeTurn(context, "completed");
                 }
                 return;
               }
