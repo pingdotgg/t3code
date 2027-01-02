@@ -187,8 +187,13 @@
       "entry": ["alchemy.run.ts!", "src/adminWorker.ts!", "src/publicWorker.ts!"],
     },
     "infra/relay": {
-      // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
-      "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],
+      // Alchemy loads each Worker from its default export.
+      "entry": [
+        "alchemy.run.ts!",
+        "src/persistence/schema.ts!",
+        "src/worker.ts!",
+        "src/preflight.ts!",
+      ],
       "vitest": { "entry": ["{src,stories}/**/*.{test,story}.ts"] },
     },
     "packages/*": {

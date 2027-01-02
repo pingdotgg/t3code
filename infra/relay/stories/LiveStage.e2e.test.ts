@@ -233,7 +233,7 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
 const send = Effect.fn("LiveStage.send")(function* (
   url: string,
   options?: {
-    readonly method?: "GET" | "POST" | "DELETE";
+    readonly method?: "GET" | "POST" | "DELETE" | "OPTIONS";
     readonly headers?: Record<string, string>;
     readonly body?: string;
     readonly contentType?: string;
@@ -290,6 +290,25 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
 
   const openapi = yield* sendJson(`${baseUrl}/openapi.json`);
   expect(openapi.status).toBe(200);
+
+  // A route that misses the edge Worker still gets valid CORS headers from the
+  // regional API, but the API also adds its server trace to the response.
+  const preflight = (path: string, method: string) =>
+    send(`${baseUrl}${path}`, {
+      method: "OPTIONS",
+      headers: { origin: "https://app.example.com", "access-control-request-method": method },
+    });
+  for (const response of [
+    yield* preflight("/v1/client/dpop-token", "POST"),
+    yield* preflight("/v1/environments", "GET"),
+    yield* preflight(`/v1/environments/${LIVE_ENVIRONMENT_ID}/connect`, "POST"),
+  ]) {
+    expect(response.status).toBe(204);
+    expect(response.headers["access-control-allow-origin"]).toBe("*");
+    expect(response.headers.traceparent).toBeUndefined();
+  }
+  const hook = yield* preflight("/v1/hooks/test/test/test", "POST");
+  expect(hook.headers["access-control-allow-origin"]).toBeUndefined();
 
   // 2. Real Clerk auth rejects invalid bearer tokens and accepts a real session JWT.
   const unauth = yield* sendJson(`${baseUrl}/v1/environments`);

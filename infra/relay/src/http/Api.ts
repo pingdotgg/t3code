@@ -89,6 +89,7 @@ import * as EnvironmentPublishSignatures from "../environments/EnvironmentPublis
 import * as MobileRegistrations from "../agentActivity/MobileRegistrations.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 import { withSpanAttributes } from "../observability.ts";
+import { relayCors } from "../preflight.ts";
 import { isRelayHookPath, redactRelayHookUrl } from "../hooks/HookForwarder.ts";
 import * as RelayDb from "../db.ts";
 
@@ -140,12 +141,7 @@ const appendRelayTraceContextResponseHeader = Effect.gen(function* () {
   );
 }).pipe(Effect.ignore);
 
-const relayCorsMiddleware = HttpMiddleware.cors({
-  allowedMethods: ["GET", "POST", "DELETE", "OPTIONS"],
-  allowedHeaders: ["authorization", "b3", "traceparent", "content-type", "dpop"],
-  exposedHeaders: ["traceparent", "www-authenticate"],
-  maxAge: 86_400,
-});
+const relayCorsMiddleware = HttpMiddleware.cors(relayCors);
 
 export const layerCors = HttpRouter.middleware(
   Effect.fnUntraced(function* <E, R>(
