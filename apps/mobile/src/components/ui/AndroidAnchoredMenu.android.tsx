@@ -59,6 +59,7 @@ type TriggerAccessibilityProps = {
   readonly accessibilityLabel?: AccessibilityProps["accessibilityLabel"];
   readonly accessibilityHint?: AccessibilityProps["accessibilityHint"];
   readonly accessibilityState?: AccessibilityProps["accessibilityState"];
+  readonly accessibilityValue?: AccessibilityProps["accessibilityValue"];
   readonly importantForAccessibility?: AccessibilityProps["importantForAccessibility"];
   readonly hitSlop?: PressableProps["hitSlop"];
   readonly disabled?: boolean;
@@ -111,6 +112,7 @@ function extractTriggerAccessibility(
     accessibilityLabel?: AccessibilityProps["accessibilityLabel"];
     accessibilityHint?: AccessibilityProps["accessibilityHint"];
     accessibilityState?: AccessibilityProps["accessibilityState"];
+    accessibilityValue?: AccessibilityProps["accessibilityValue"];
     hitSlop?: PressableProps["hitSlop"];
   } = {},
 ): TriggerAccessibilityProps {
@@ -123,8 +125,14 @@ function extractTriggerAccessibility(
   }
   if (!isValidElement(node)) return acc;
   const element = node as ReactElement<TriggerAccessibilityProps>;
-  const { accessibilityLabel, accessibilityHint, accessibilityState, hitSlop, disabled } =
-    element.props;
+  const {
+    accessibilityLabel,
+    accessibilityHint,
+    accessibilityState,
+    accessibilityValue,
+    hitSlop,
+    disabled,
+  } = element.props;
   if (acc.accessibilityLabel === undefined && accessibilityLabel !== undefined) {
     acc.accessibilityLabel = accessibilityLabel;
   }
@@ -135,6 +143,9 @@ function extractTriggerAccessibility(
     const nextState = accessibilityState ?? (disabled !== undefined ? { disabled } : undefined);
     if (nextState !== undefined) acc.accessibilityState = nextState;
   }
+  if (acc.accessibilityValue === undefined && accessibilityValue !== undefined) {
+    acc.accessibilityValue = accessibilityValue;
+  }
   if (acc.hitSlop === undefined && hitSlop !== undefined) {
     acc.hitSlop = hitSlop;
   }
@@ -142,6 +153,7 @@ function extractTriggerAccessibility(
     acc.accessibilityLabel !== undefined &&
     acc.accessibilityHint !== undefined &&
     acc.accessibilityState !== undefined &&
+    acc.accessibilityValue !== undefined &&
     acc.hitSlop !== undefined
   ) {
     return acc;
@@ -299,6 +311,7 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
           accessibilityLabel={triggerLabel}
           accessibilityHint={triggerHint}
           accessibilityState={triggerState}
+          accessibilityValue={triggerAccessibility.accessibilityValue}
           hitSlop={triggerHitSlop}
           className={props.className}
           collapsable={false}
