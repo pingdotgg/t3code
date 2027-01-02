@@ -674,7 +674,9 @@ export function parseGitRemoteHost(remoteUrl: string): GitRemoteHost | null {
   } else {
     try {
       const url = new URL(trimmed);
-      host = (url.protocol === "ssh:" ? url.hostname : url.host).toLowerCase();
+      const isSshProtocol =
+        url.protocol === "ssh:" || url.protocol === "git+ssh:" || url.protocol === "ssh+git:";
+      host = (isSshProtocol ? url.hostname : url.host).toLowerCase();
     } catch {
       return null;
     }
