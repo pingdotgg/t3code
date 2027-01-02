@@ -22,7 +22,8 @@ about who can obtain a session, what each session type can reach, and whether
 revocation and ceilings hold, not what a full-scope session can do once issued.
 Desktop and mobile clients reach a remote environment through an encrypted
 tunnel that the environment itself terminates with a key the client pins, so a
-relay or tunnel in between carries only ciphertext. Browsers do not.
+relay or tunnel in between carries only ciphertext. Browsers do not, and an
+environment too old to have a key is still reached without the tunnel.
 
 ## Principals
 
@@ -74,7 +75,8 @@ relay or tunnel in between carries only ciphertext. Browsers do not.
    `filesystem:read` intentionally covers the whole OS account.
 10. **Tunnel trust.** A client that holds a host key pin sending any byte
     before the host proves that key, or falling back to plaintext; a desktop or
-    mobile client sending anything in plaintext over a relay; a pinned key
+    mobile client sending anything but the descriptor read outside the tunnel
+    to an environment it has pinned or that offers a key; a pinned key
     replaced without a pairing link, a matching approval code, or the user
     choosing "Trust new identity"; a relay steering the approval codes a device
     and its environment show into a match.
@@ -107,7 +109,9 @@ relay or tunnel in between carries only ciphertext. Browsers do not.
 - A device's first contact without a pairing link or an approval code trusts
   the key the environment advertises, and a hop could substitute its own then.
   Pairing links carry the pin and approval codes cover it; a later change
-  blocks the connection until the user acts.
+  blocks the connection until the user acts. A hop can also hide the key of an
+  environment the device has never pinned, which then looks too old to have
+  one and is reached without the tunnel. A later release ends that.
 - "Trust new identity" is the user's decision. The client shows the offered
   key's fingerprint and the environment shows its own; trusting without
   comparing them is the user's choice, like accepting a changed SSH host key.

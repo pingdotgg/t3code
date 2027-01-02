@@ -47,27 +47,35 @@ export const makeSecureEndpoint = Effect.gen(function* () {
   // Hosts without a key that a connect allowed in the clear, so requests don't re-read them.
   const allowedPlain = new Set<string>();
 
+  const storedPin = (environmentId: EnvironmentId) =>
+    Effect.map(
+      credentials.get(e2eeHostPinKey(environmentId)),
+      Option.flatMap((stored) =>
+        stored._tag === "E2eeHostPin" ? Option.some(stored.pin) : Option.none(),
+      ),
+    );
+
   /**
    * A pin from a pairing link wins: it came from the host, not through the relay. Otherwise
    * the pin this device already trusts, else the one the host advertises, kept from then on,
-   * so a key that later changes fails the tunnel instead of being trusted.
+   * so a key that later changes fails the tunnel instead of being trusted. None for a host that
+   * offers no key and was never seen with one: an older version, or a relay hiding the key.
    */
   const hostPin = Effect.fn("clientRuntime.connection.e2eeTunnel.hostPin")(function* (
     environmentId: EnvironmentId,
     httpBaseUrl: string,
     known: SecureEndpointHints,
   ) {
-    const key = e2eeHostPinKey(environmentId);
     // Kept only once pairing succeeds (see `rememberLinkPin`), so a failed link changes nothing.
     if (known.linkPin !== undefined) return { pin: known.linkPin };
-    const stored = yield* credentials.get(key);
-    if (Option.isSome(stored) && stored.value._tag === "E2eeHostPin") {
+    const stored = yield* storedPin(environmentId);
+    if (Option.isSome(stored)) {
       const offered = known.descriptor?.e2eeTunnelPin;
       // Not trusted on its own: a reinstalled host and a relay in the middle look the same here.
-      if (offered !== undefined && offered !== stored.value.pin) {
+      if (offered !== undefined && offered !== stored.value) {
         return yield* hostIdentityChangedError(known.descriptor?.label, offered);
       }
-      return { pin: stored.value.pin };
+      return { pin: stored.value };
     }
     const descriptor =
       known.descriptor ??
@@ -75,7 +83,16 @@ export const makeSecureEndpoint = Effect.gen(function* () {
         Effect.mapError(mapRemoteEnvironmentError),
         Effect.provideService(HttpClient.HttpClient, httpClient),
       ));
-    if (descriptor.e2eeTunnelPin === undefined) return undefined;
+    if (descriptor.e2eeTunnelPin === undefined) {
+      // Only a host that has a key can require encryption, so this one's was removed on the way.
+      if (
+        descriptor.requiresEncryptedConnections === true &&
+        !isPrivateTransportAddress(httpBaseUrl)
+      ) {
+        return yield* hostKeyMissingError(descriptor.label);
+      }
+      return undefined;
+    }
     return { pin: descriptor.e2eeTunnelPin, firstContact: true };
   });
 
@@ -97,17 +114,15 @@ export const makeSecureEndpoint = Effect.gen(function* () {
       return plain;
     }
     const plainKey = `${environmentId}\u0000${endpoint.httpBaseUrl}`;
-    if (known.reuseProven === true && allowedPlain.has(plainKey)) return plain;
+    if (known.reuseProven === true && allowedPlain.has(plainKey)) {
+      // The host can have updated since, and proven its key on another of its addresses.
+      if (Option.isNone(yield* storedPin(environmentId))) return plain;
+    }
     allowedPlain.delete(plainKey);
     const trusted = yield* hostPin(environmentId, endpoint.httpBaseUrl, known);
     if (trusted === undefined) {
-      // Over a relay or a network that isn't Tailscale, a missing key may be one the relay
-      // stripped from the descriptor, so a host without one is refused rather than trusted.
-      if (isPrivateTransportAddress(endpoint.httpBaseUrl)) {
-        allowedPlain.add(plainKey);
-        return plain;
-      }
-      return yield* hostWithoutEncryptionError(known.descriptor?.label);
+      allowedPlain.add(plainKey);
+      return plain;
     }
     const { pin } = trusted;
     const provenKey = `${endpoint.httpBaseUrl}\u0000${pin}`;
@@ -129,12 +144,14 @@ export const makeSecureEndpoint = Effect.gen(function* () {
         Effect.mapError((error) =>
           error.reason === "key-mismatch"
             ? hostKeyUnverifiedError(known.descriptor?.label)
-            : new ConnectionTransientError({
-                reason: "remote-unavailable",
-                ...translatableDetail(
-                  msg`Could not open the encrypted tunnel: ${{ cause: error.detail }}`,
-                ),
-              }),
+            : known.descriptor !== undefined && known.descriptor.e2eeTunnelPin === undefined
+              ? hostKeyMissingError(known.descriptor.label)
+              : new ConnectionTransientError({
+                  reason: "remote-unavailable",
+                  ...translatableDetail(
+                    msg`Could not open the encrypted tunnel: ${{ cause: error.detail }}`,
+                  ),
+                }),
         ),
       ));
     // Not before the handshake: a made-up key would lock this device out of the real host.
@@ -209,14 +226,15 @@ const hostKeyUnverifiedError = (hostLabel: string | undefined) =>
     ...translatableDetail(
       msg`Could not verify ${{ host: hostLabel ?? "the environment" }}'s encryption key. Something between this device and ${{ host: hostLabel ?? "the environment" }} answered with a different key, so T3 Code did not connect.`,
     ),
-    hop: "tunnel",
+    hop: "server",
   });
 
-const hostWithoutEncryptionError = (hostLabel: string | undefined) =>
+/** A host this device knows has a key, which offers none and doesn't open its tunnel either. */
+const hostKeyMissingError = (hostLabel: string) =>
   new ConnectionBlockedError({
-    reason: "unencrypted",
+    reason: "host-key-missing",
     ...translatableDetail(
-      msg`${{ host: hostLabel ?? "The environment" }} runs a version of T3 Code without end-to-end encryption. Update T3 Code on ${{ host: hostLabel ?? "The environment" }} to connect from here.`,
+      msg`${{ host: hostLabel }} did not offer its encryption key, so T3 Code did not connect. If ${{ host: hostLabel }} went back to an older version of T3 Code, update it. Otherwise something in between may be hiding the key.`,
     ),
     hop: "server",
   });

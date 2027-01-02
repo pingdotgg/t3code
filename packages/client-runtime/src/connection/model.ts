@@ -77,6 +77,7 @@ export const ConnectionBlockedReason = Schema.Literals([
   "permission",
   "unsupported",
   "unencrypted",
+  "host-key-missing",
   "host-identity-changed",
   "host-key-unverified",
 ]);

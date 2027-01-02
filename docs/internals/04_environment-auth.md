@@ -45,8 +45,11 @@ connection, which the host terminates and hands to its own HTTP listener.
   Keep the pin when an environment is removed, or a hop could get a new key trusted on re-adding.
 - A changed key blocks until the user compares fingerprints and trusts it. A reinstall and a hop in the
   middle look the same. A host that advertises the known key but answers with another gets no trust action.
-- Refuse a host without a pin except over loopback and the tailnet. A relay can strip it from the
-  descriptor, so an older host and an attack look the same.
+- Roll out in two steps, because clients update before hosts. For now a host that offers no key and was
+  never pinned is reached without the tunnel. Each connect looks for a key again. A relay can strip one
+  it has never seen used, so a later release must refuse hosts without a key.
+- Never downgrade a pinned host. Tunnel even when the descriptor has no key, and block if that fails.
+  One that requires encryption but offers no key was stripped. Refuse it too.
 - The host sees `http://127.0.0.1:<port>`, which DPoP proofs sign. The connection has no addresses.
   Read [`tunnelOrigin`](../../apps/server/src/e2ee/tunnelConnections.ts) for the client's, or a relayed
   client looks local.

@@ -512,6 +512,45 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("reaches a peer without a key directly until it offers one, and never again after", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { b, box, hostPin, plain, links, client, isPublic } = yield* serveTunnelledPeer;
+      const offer = (e2eeTunnelPin?: string) =>
+        Ref.update(b.descriptor, ({ e2eeTunnelPin: _, ...rest }) => ({
+          ...rest,
+          ...(e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin }),
+        }));
+      const sentInPlain = () => plain.filter((url) => !isPublic(url)).length;
+      const probe = client.call({
+        environmentId: box.environmentId,
+        tool: "probe",
+        arguments: {},
+        limits: { runtimeMode: "full-access", interactionMode: "default" },
+        success: Result,
+      });
+
+      yield* offer();
+      yield* linkTo(links, b);
+      yield* probe;
+      const before = sentInPlain();
+      expect(before).toBeGreaterThan(0);
+
+      // The peer updates. The same link moves into its tunnel.
+      yield* offer(hostPin);
+      expect(yield* probe).toEqual({ modes: "tunnelled" });
+      expect(sentInPlain()).toBe(before);
+
+      yield* offer();
+      const bearersBefore = (yield* Ref.get(b.bearers)).length;
+      const refused = yield* Effect.flip(probe);
+      expect(refused.message).toContain("did not offer its encryption key");
+      expect(sentInPlain()).toBe(before);
+      expect((yield* Ref.get(b.bearers)).length).toBe(bearersBefore);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("links with the host key the user's client trusts over the one the peer advertises", () =>
   Effect.scoped(
     Effect.gen(function* () {

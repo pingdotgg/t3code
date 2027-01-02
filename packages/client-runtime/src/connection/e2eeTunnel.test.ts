@@ -117,27 +117,33 @@ it.effect("stops a browser before it sends anything to a host that requires encr
   ),
 );
 
-// A relay that strips the key from the descriptor must not get the app to connect in plaintext.
-it.effect("refuses a host that advertises no key over a relay, but not over Tailscale", () =>
+const noKey = { environmentId, label: "Studio" } as ExecutionEnvironmentDescriptor;
+
+// Hosts update later than clients do, so one that never offered a key still connects as before.
+it.effect("reaches a host without a key directly until any of its addresses proves one", () =>
   Effect.gen(function* () {
     const secureEndpoint = yield* makeSecureEndpoint;
-    const stripped = { environmentId, label: "Studio" } as ExecutionEnvironmentDescriptor;
-    const blocked = yield* secureEndpoint(endpoint, environmentId, { descriptor: stripped }).pipe(
-      Effect.flip,
-    );
-    assert.strictEqual(blocked._tag === "ConnectionBlockedError" && blocked.reason, "unencrypted");
-    const tailnet = {
-      httpBaseUrl: "http://100.101.102.103:3773/",
-      wsBaseUrl: "ws://100.101.102.103:3773/",
-    };
-    assert.deepStrictEqual(
-      yield* secureEndpoint(tailnet, environmentId, { descriptor: stripped }),
-      { ...tailnet, addressHttpBaseUrl: tailnet.httpBaseUrl },
-    );
+    const lan = { httpBaseUrl: "http://192.168.1.5:3773/", wsBaseUrl: "ws://192.168.1.5:3773/" };
+    for (const address of [endpoint, lan]) {
+      const direct = { ...address, addressHttpBaseUrl: address.httpBaseUrl };
+      assert.deepStrictEqual(
+        yield* secureEndpoint(address, environmentId, { descriptor: noKey }),
+        direct,
+      );
+      assert.deepStrictEqual(
+        yield* secureEndpoint(address, environmentId, { reuseProven: true }),
+        direct,
+      );
+    }
+    // The host updates, and only its LAN address is connected again.
+    yield* secureEndpoint(lan, environmentId, { descriptor: descriptorOffering("pin-1") });
+    const relayed = yield* secureEndpoint(endpoint, environmentId, { reuseProven: true });
+    assert.strictEqual(relayed.pin, "pin-1");
+    assert.strictEqual(relayed.httpBaseUrl, "http://127.0.0.1:4100/");
   }).pipe(
     provideMemoryCredentials,
     Effect.provideService(ClientCapabilities.E2eeTunnel, {
-      forward: Option.some(() => Effect.die("no key to tunnel to")),
+      forward: Option.some(() => Effect.succeed("http://127.0.0.1:4100/")),
     }),
     Effect.provideService(
       HttpClient.HttpClient,
@@ -145,6 +151,52 @@ it.effect("refuses a host that advertises no key over a relay, but not over Tail
     ),
   ),
 );
+
+// A relay can strip the key from the descriptor. Only the saved pin then shows that it did.
+it.effect("never reaches a host in plaintext once it is known to have a key", () => {
+  let opens = true;
+  return Effect.gen(function* () {
+    const secureEndpoint = yield* makeSecureEndpoint;
+    const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+    const requiresEncryption = { ...noKey, requiresEncryptedConnections: true } as const;
+    const refused = yield* secureEndpoint(endpoint, environmentId, {
+      descriptor: requiresEncryption,
+    }).pipe(Effect.flip);
+    assert.strictEqual(refused.reason, "host-key-missing");
+
+    yield* credentials.put(e2eeHostPinKey(environmentId), new E2eeHostPin({ pin: "pin-1" }));
+    const secured = yield* secureEndpoint(endpoint, environmentId, { descriptor: noKey });
+    assert.strictEqual(secured.pin, "pin-1");
+
+    opens = false;
+    for (const hints of [{}, { linkPin: "pin-link" }]) {
+      const blocked = yield* secureEndpoint(endpoint, environmentId, {
+        descriptor: noKey,
+        ...hints,
+      }).pipe(Effect.flip);
+      assert.strictEqual(blocked._tag, "ConnectionBlockedError");
+      assert.strictEqual(blocked.reason, "host-key-missing");
+    }
+  }).pipe(
+    provideMemoryCredentials,
+    Effect.provideService(ClientCapabilities.E2eeTunnel, {
+      forward: Option.some(() =>
+        opens
+          ? Effect.succeed("http://127.0.0.1:4100/")
+          : Effect.fail(
+              new ClientCapabilities.E2eeTunnelForwardError({
+                reason: "unreachable",
+                detail: "404",
+              }),
+            ),
+      ),
+    }),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("descriptor is given")),
+    ),
+  );
+});
 
 // Pairing keeps a link's key only after it succeeds, so a link that fails changes nothing.
 it.effect("tunnels with a pairing link's key without trusting it yet", () =>

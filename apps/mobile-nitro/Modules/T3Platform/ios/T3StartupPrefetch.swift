@@ -315,7 +315,10 @@ public final class T3StartupPrefetch: @unchecked Sendable {
       let protocolVersion = json["orchestrationProtocolVersion"] as? Int,
       protocolVersion == 2,
       Self.mayConnectInPlain(
-        host: wsBaseUrl.host, hasHostKey: target.hasHostKey || json["e2eeTunnelPin"] != nil)
+        host: wsBaseUrl.host,
+        // Only a host that has a key can require encryption.
+        hasHostKey: target.hasHostKey || json["e2eeTunnelPin"] != nil
+          || json["requiresEncryptedConnections"] != nil)
     else { return }
 
     guard let wsUrl = Self.directWebSocketUrl(wsBaseUrl: wsBaseUrl),
@@ -335,18 +338,16 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     }
   }
 
-  /// client-runtime's `secureEndpoint` rule: a host with a key is reached through its encrypted
-  /// tunnel, and one without only on this device or over Tailscale. The token must not go out here
-  /// where JavaScript would have refused to send it.
+  /// client-runtime's `secureEndpoint` rule: a host with a key is reached only through its encrypted
+  /// tunnel, except on this device. The token must not go out here where JavaScript would have
+  /// refused to send it.
   static func mayConnectInPlain(host: String?, hasHostKey: Bool) -> Bool {
     guard let host = host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
     else { return false }
     let ipv4 = host.split(separator: ".", omittingEmptySubsequences: false).map { UInt8($0) }
     let octets = ipv4.count == 4 ? ipv4.compactMap { $0 } : []
     if host == "localhost" || host == "::1" || (octets.count == 4 && octets[0] == 127) { return true }
-    guard !hasHostKey else { return false }
-    return host.hasSuffix(".ts.net")
-      || (octets.count == 4 && octets[0] == 100 && (64...127).contains(octets[1]))
+    return !hasHostKey
   }
 
   private static func directWebSocketUrl(wsBaseUrl: URL) -> URL? {

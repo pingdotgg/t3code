@@ -37,7 +37,7 @@ export interface EnvironmentConnectionPresentation {
    * `error` names the new key's fingerprint; trusting `pin` is the user's call.
    */
   readonly offeredHostKey?: { readonly pin: string; readonly fingerprint: string };
-  /** Set while blocked because the host's tunnel answered with a key other than the pinned one. */
+  /** Set while blocked because the host's tunnel answered with another key, or offers none. */
   readonly hostKeyUnverified?: true;
 }
 
@@ -110,7 +110,9 @@ export function presentConnectionState(
         ...(offeredPin === undefined
           ? {}
           : { offeredHostKey: { pin: offeredPin, fingerprint: e2eeKeyFingerprint(offeredPin) } }),
-        ...(failure?.reason === "host-key-unverified" ? { hostKeyUnverified: true as const } : {}),
+        ...(failure?.reason === "host-key-unverified" || failure?.reason === "host-key-missing"
+          ? { hostKeyUnverified: true as const }
+          : {}),
       };
     }
   }

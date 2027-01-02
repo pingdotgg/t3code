@@ -5,7 +5,10 @@ import {
   MCP_PEER_LINK_SOFTWARE_ID,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
+import type {
+  ExecutionEnvironmentCapabilities,
+  ExecutionEnvironmentDescriptor,
+} from "@t3tools/contracts/environment";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import {
@@ -393,20 +396,7 @@ const make = Effect.gen(function* () {
    */
   const dialFor = (origin: string, pin: string | null) => {
     const hostname = new URL(origin).hostname;
-    if (isOwnLoopback(hostname)) return Effect.succeed(origin);
-    if (pin === null) {
-      // A missing key may be one a relay stripped from the descriptor, so a code or token goes
-      // without one only where no relay sits: loopback (an SSH forward, say), the tailnet, and
-      // the plain-http LAN address `peerOrigin` lets a user choose.
-      return isLocalLoopbackHost(hostname) || isTailnetHost(hostname) || sendsInClear(origin)
-        ? Effect.succeed(origin)
-        : Effect.fail(
-            new PeerLinkError({
-              reason: "incompatible",
-              message: `${origin} runs a version of T3 Code without end-to-end encryption. Update T3 Code there, or link it over Tailscale or its LAN address.`,
-            }),
-          );
-    }
+    if (pin === null || isOwnLoopback(hostname)) return Effect.succeed(origin);
     return tunnels.dial({ httpBaseUrl: origin, pin }).pipe(
       Effect.mapError((cause) =>
         cause._tag === "E2eeTunnelError" && cause.reason === "pin-mismatch"
@@ -427,14 +417,27 @@ const make = Effect.gen(function* () {
   /**
    * The pin to dial with: the stored one, which must still be the one expected, or on first use
    * the expected one. That is the key the user's client trusts when linking passes one, else the
-   * one the peer advertises. See `dialFor` for a peer with neither.
+   * one the peer advertises. Null for a peer with neither, which runs an older version and is
+   * reached without the tunnel until it offers a key.
    */
   const pinFor = (
     stored: string | null,
-    peer: { readonly label: string; readonly e2eeTunnelPin?: string },
+    peer: Pick<
+      ExecutionEnvironmentDescriptor,
+      "label" | "e2eeTunnelPin" | "requiresEncryptedConnections"
+    >,
     provided?: string,
   ) => {
     const expected = provided ?? peer.e2eeTunnelPin;
+    // Only a peer that has a key can require encryption.
+    if (expected === undefined && (stored !== null || peer.requiresEncryptedConnections === true)) {
+      return Effect.fail(
+        new PeerLinkError({
+          reason: "incompatible",
+          message: `${peer.label} did not offer its encryption key. Nothing was sent. If it went back to an older version of T3 Code, update it. Otherwise something in between may be hiding the key.`,
+        }),
+      );
+    }
     return stored === null || stored === expected
       ? Effect.succeed(expected ?? null)
       : Effect.fail(

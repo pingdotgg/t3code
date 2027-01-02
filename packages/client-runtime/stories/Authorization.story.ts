@@ -20,6 +20,7 @@ import { fakeClerkToken } from "../testkit/FakePlatform.ts";
 import * as ClientCapabilities from "../src/platform/capabilities.ts";
 import { createAuthEnvironmentAtoms } from "../src/state/auth.ts";
 import {
+  type ClientStoryState,
   makeAtomRuntime,
   reconnectHost,
   recordRpcStream,
@@ -1390,6 +1391,34 @@ describe("Spec: Encrypted tunnel", () => {
         }),
       ),
   );
+
+  it.effect("moves a host into its tunnel when it updates, and keeps it there", () => {
+    const offerKey = (e2eeTunnelPin: string | undefined) => (state: ClientStoryState) => {
+      const host = state.host(box);
+      const { e2eeTunnelPin: _, ...descriptor } = host.descriptor;
+      host.descriptor = {
+        ...descriptor,
+        ...(e2eeTunnelPin === undefined ? {} : { e2eeTunnelPin }),
+      };
+    };
+    const expectSocketAt = (origin: string) => (state: ClientStoryState) => {
+      const url = new URL(state.host(box).sockets.at(-1)!.url);
+      expect(url.host).toBe(new URL(origin).host);
+    };
+    const restart = (name: string, e2eeTunnelPin: string | undefined) => [
+      Story.do(name, offerKey(e2eeTunnelPin)),
+      Story.do("the host restarts", (state) => reconnectHost(state, box)),
+    ];
+    return tunnelled("tunnel-host-updates")(
+      Story.do("the host runs a version without a key", offerKey(undefined)),
+      ...connect,
+      Story.do("connected as before tunnels", expectSocketAt(relayUrl)),
+      ...restart("the host updates", pin),
+      Story.do("connected through the tunnel", expectSocketAt(forwarders.get(relayUrl)!)),
+      ...restart("a relay hides the key", undefined),
+      Story.do("still in the tunnel", expectSocketAt(forwarders.get(relayUrl)!)),
+    );
+  });
 
   it.effect("mints again when a cached T3 Connect address now answers with another key", () => {
     const answersAnotherKey = new Set<string>();

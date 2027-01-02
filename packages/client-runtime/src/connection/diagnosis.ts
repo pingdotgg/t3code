@@ -112,6 +112,9 @@ function headline(
       msg`Something between this device and ${{ host }} answered with another encryption key`,
     );
   }
+  if (failure?.reason === "host-key-missing") {
+    return resolve(msg`${{ host }} did not offer its encryption key`);
+  }
   if (failure?.reason === "host-identity-changed") {
     return resolve(msg`${{ host }}'s encryption key changed`);
   }
@@ -210,6 +213,12 @@ function steps(
       resolve(
         msg`If ${{ host }} was reset, pair this device again with a link from ${{ host }} itself.`,
       ),
+    ];
+  }
+  if (failure?.reason === "host-key-missing") {
+    return [
+      resolve(msg`If ${{ host }} went back to an older version of T3 Code, update it there.`),
+      resolve(msg("Otherwise try another network. Something in between may be hiding the key.")),
     ];
   }
   if (failure?.reason === "host-identity-changed") {

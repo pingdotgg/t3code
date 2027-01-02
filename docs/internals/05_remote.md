@@ -24,8 +24,8 @@ across competing initializers.
   [encrypted tunnel](04_environment-auth.md#encrypted-tunnel-and-host-keys), from sign-in on. Pin the
   key the user's client trusts, or the pairing link's, before one the descriptor advertises. Never
   fall back to plaintext on another key. The stored URL stays the identity; requests and the OAuth
-  `resource` use the forwarder's `127.0.0.1` origin. Reach a target without a key directly only over
-  loopback, the tailnet or a plain-HTTP LAN address the user chose.
+  `resource` use the forwarder's `127.0.0.1` origin. Reach a target without a key directly until it
+  offers one. Pin that, and never go back.
 
 ## Route traps
 

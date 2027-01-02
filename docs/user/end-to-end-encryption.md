@@ -8,7 +8,8 @@ Tailscale, or your own proxy, passes the data along but cannot read or change it
 The encryption is post-quantum: traffic someone records today should stay unreadable even to a future
 quantum computer.
 
-It works without any setup, on every connection the desktop and mobile apps make to another machine.
+It works without any setup once both sides have a T3 Code version with it. The apps use it for every
+machine that has an encryption key. [Older machines](#what-isnt-end-to-end-encrypted) don't have one.
 [Linked environments](./remote-access.md#link-another-environment) use it too when one machine works on another.
 Connections to the same machine, such as the desktop app's own environment, don't need it.
 
@@ -45,6 +46,12 @@ The machine advertised the key your device knows, but the encrypted connection a
 different one. Nothing was sent. Something between your device and the machine is interfering, so
 there is no option to trust it. Try another network, or check the proxy or relay in between.
 
+### "Did not offer its encryption key"
+
+Your device has used this machine's encryption key before, but now the machine offers none, so your
+device doesn't connect. If you went back to an older T3 Code on the machine, update it. Otherwise
+something in between may be hiding the key.
+
 ## What isn't end-to-end encrypted
 
 - **The web app in a browser**, including app.t3.codes and the page a machine serves itself. A
@@ -55,9 +62,10 @@ there is no option to trust it. Try another network, or check the proxy or relay
 - **[Guest links](./remote-access.md#guest-links)**, for the same reason: a guest opens them in a browser.
 - **What a machine says about itself before you connect**: its name, ID, version, and whether it
   requires encryption. Something in between can read this and could change it. The time and size of your traffic are visible too, as with any connection.
-- **Machines running an older T3 Code, over Tailscale.** The apps refuse to reach an older
-  machine any other way, because they can't tell it apart from a relay hiding the machine's key.
-  Update T3 Code on the machine.
+- **Machines running an older T3 Code**, which have no encryption key yet. The apps connect to them the
+  way they did before. Update T3 Code on the machine, and your devices switch to end-to-end encryption
+  on their own. Until a device has connected to a machine that way once, or paired with its link,
+  something in between could hide the key and keep the connection unencrypted.
 
 ## Require encryption
 

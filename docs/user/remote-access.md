@@ -8,7 +8,7 @@ On the host, [install and sign in to an agent](./install.md#providers) and keep 
 2. Sign in to the same account on the other device. Check **Settings → Environments** for the host. If it fails, open [Details](./t3-connect-troubleshooting.md).
 3. Keep the desktop app open or install the [background service](./background-service.md) for unattended use. On Windows and Linux with a system tray, **Settings → Labs → Keep running in tray** lets you close the last window.
 
-The desktop and mobile apps [encrypt everything end to end](./end-to-end-encryption.md), so T3 Connect can't read it. Browsers and guest links are not covered.
+The desktop and mobile apps [encrypt everything end to end](./end-to-end-encryption.md), so T3 Connect can't read it. Browsers, guest links and machines on an older T3 Code are not covered.
 
 ### Add a machine without signing in on it
 
@@ -34,7 +34,7 @@ No account required. Only use plain HTTP on a trusted network. **Keep pairing li
 
 ### Reach one machine several ways
 
-Desktop and mobile prefer direct LAN or Tailscale routes when reachable. The desktop and mobile apps encrypt these routes too. **A browser on a plain HTTP address is not encrypted.** On untrusted networks, turn off desktop **Network access** or [bind the background service to loopback](./background-service.md#local-network-access).
+Desktop and mobile prefer direct LAN or Tailscale routes when reachable. The desktop and mobile apps encrypt these routes too, unless the machine runs an older T3 Code. **A browser on a plain HTTP address is not encrypted.** On untrusted networks, turn off desktop **Network access** or [bind the background service to loopback](./background-service.md#local-network-access).
 
 On a trusted network, allow T3 Code through Windows Firewall if prompted. In **Settings → Environments**, use **Add route** or reorder routes. A route discovered through Connect still depends on that login. Choose **Pair directly** while connected for independent authentication. Signing out or switching accounts removes Connect routes from this device.
 
