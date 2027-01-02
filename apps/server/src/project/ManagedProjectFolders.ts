@@ -188,6 +188,8 @@ export class ManagedProjectFolders extends Context.Service<
     /** Removes failed/cancelled creations' folders only while no project owns them. */
     readonly createNamedProject: (input: {
       readonly name: string;
+      /** Create in the chosen projects folder. Older clients expect `namedProjectsRoot`. */
+      readonly useProjectsFolder?: boolean;
       readonly scripts?: readonly ProjectScript[];
     }) => Effect.Effect<
       {
@@ -560,10 +562,15 @@ const make = Effect.gen(function* () {
 
   const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
     name: string,
+    useProjectsFolder: boolean,
   ) {
-    const { addProjectBaseDirectory: setting } = yield* serverSettings.getSettings.pipe(
-      Effect.mapError((cause) => new NamedProjectFolderError({ folder: namedProjectsRoot, cause })),
-    );
+    const setting = useProjectsFolder
+      ? (yield* serverSettings.getSettings.pipe(
+          Effect.mapError(
+            (cause) => new NamedProjectFolderError({ folder: namedProjectsRoot, cause }),
+          ),
+        )).addProjectBaseDirectory
+      : "";
     const root = resolveNamedProjectsRoot(
       setting,
       namedProjectsRoot,
@@ -669,7 +676,7 @@ const make = Effect.gen(function* () {
   const createNamedProject: ManagedProjectFolders["Service"]["createNamedProject"] = Effect.fn(
     "ManagedProjectFolders.createNamedProject",
   )(function* (input) {
-    const workspaceRoot = yield* claimNamedFolder(input.name);
+    const workspaceRoot = yield* claimNamedFolder(input.name, input.useProjectsFolder === true);
     const removeFolder = fileSystem
       .remove(workspaceRoot, { recursive: true })
       .pipe(Effect.ignoreCause);

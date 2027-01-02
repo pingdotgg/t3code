@@ -586,7 +586,7 @@ it.effect("starts named projects in the chosen projects folder only while it exi
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const create = folders
-          .createNamedProject({ name: "Pinball Stats" })
+          .createNamedProject({ name: "Pinball Stats", useProjectsFolder: true })
           .pipe(Effect.provideService(HostProcess.HomeDirectory, baseDir));
 
         yield* settings.updateSettings({ addProjectBaseDirectory: "~/code/" });
@@ -597,6 +597,10 @@ it.effect("starts named projects in the chosen projects folder only while it exi
         yield* fileSystem.makeDirectory(path.join(baseDir, "code"));
         const created = yield* create;
         assert.equal(created.workspaceRoot, path.join(baseDir, "code", "pinball-stats"));
+
+        // Older clients preview T3's own folder, so theirs still goes there.
+        const legacy = yield* folders.createNamedProject({ name: "Pinball Stats" });
+        assert.equal(legacy.workspaceRoot, path.join(folders.namedProjectsRoot, "pinball-stats"));
       }),
     ),
   ),
