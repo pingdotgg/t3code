@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentMcpServers from "./AgentMcpServers.ts";
-import { parseClaudeJson, parseCodexToml } from "./AgentMcpServers.ts";
+import { parseClaudeJson, parseCodexToml, parseOpenCodeJson } from "./AgentMcpServers.ts";
 
 it("brings references along and leaves written secrets for the user", () => {
   const [server] = parseClaudeJson(
@@ -94,6 +94,52 @@ enabled = false
       },
     ],
   );
+});
+
+it("reads OpenCode's {env:NAME} as a reference and leaves written secrets for the user", () => {
+  const [local, remote] = parseOpenCodeJson(
+    JSON.stringify({
+      mcp: {
+        servers: {
+          local: {
+            type: "local",
+            command: ["notes-mcp", "--stdio"],
+            environment: { TEAM: "{env:TEAM_ID}", KEY: "sk-live-123" },
+            cwd: "/srv",
+            disabled: true,
+          },
+          remote: {
+            type: "remote",
+            url: "https://tracker.example/mcp",
+            headers: { Authorization: "Bearer {env:TOKEN}", "X-Key": "sk-live-456" },
+          },
+        },
+      },
+    }),
+  );
+  assert.deepStrictEqual(local, {
+    name: "local",
+    transport: {
+      type: "stdio",
+      command: "notes-mcp",
+      args: ["--stdio"],
+      env: [
+        { name: "TEAM", value: "${TEAM_ID}", sensitive: false },
+        { name: "KEY", value: "", sensitive: true },
+      ],
+    },
+    valuesToEnter: ["KEY"],
+    dropped: ["cwd"],
+    disabled: true,
+  });
+  assert.deepStrictEqual(remote?.transport, {
+    type: "http",
+    url: "https://tracker.example/mcp",
+    headers: [
+      { name: "Authorization", value: "Bearer ${TOKEN}", sensitive: false },
+      { name: "X-Key", value: "", sensitive: true },
+    ],
+  });
 });
 
 it.effect("lists a server several agents share once, with each file", () =>
@@ -420,5 +466,31 @@ it.effect("expands ~/ in an instance CLAUDE_CONFIG_DIR as Claude's launch does",
       },
     );
     assert.deepStrictEqual(names, ["custom-home"]);
+  }),
+);
+
+it.effect("lists the MCP servers OpenCode and the Antigravity CLI load", () =>
+  Effect.gen(function* () {
+    const local = { type: "local", command: ["echo", "hello"], environment: { FOO: "bar" } };
+    const remote = { type: "remote", url: "https://mcp.example.com/mcp" };
+    const antigravity = yield* serverNamesWith(() => ({}), {
+      ".gemini/config/mcp_config.json": JSON.stringify({
+        mcpServers: { "agy-docs": { command: "echo", args: ["hello"] } },
+      }),
+    });
+    const openCode1 = yield* serverNamesWith(() => ({}), {
+      ".config/opencode/opencode.json": JSON.stringify({ mcp: { local, remote } }),
+    });
+    const openCode2 = yield* serverNamesWith(() => ({}), {
+      ".config/opencode/opencode.jsonc": `{ // mine\n "mcp": ${JSON.stringify({ servers: { local, remote } })} }`,
+    });
+    assert.deepStrictEqual(
+      { antigravity, openCode1, openCode2 },
+      {
+        antigravity: ["agy-docs"],
+        openCode1: ["local", "remote"],
+        openCode2: ["local", "remote"],
+      },
+    );
   }),
 );

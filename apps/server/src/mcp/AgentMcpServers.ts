@@ -167,6 +167,27 @@ export function parseClaudeJson(text: string): ReadonlyArray<FoundMcpServer> {
   ];
 }
 
+/**
+ * OpenCode's `opencode.json`: servers sit under `mcp.servers`, or directly under `mcp` as
+ * OpenCode 1 wrote them. OpenCode 2 reads both, even in one file.
+ */
+export function parseOpenCodeJson(text: string): ReadonlyArray<FoundMcpServer> {
+  // OpenCode fills in `{env:NAME}` anywhere in the text; T3 writes the same reference `${NAME}`.
+  const file: unknown = parseJsonc(text.replace(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, "${$1}"));
+  if (!isRecord(file) || !isRecord(file.mcp)) return [];
+  const servers = [file.mcp, file.mcp.servers].flatMap((group) =>
+    isRecord(group) ? Object.entries(group) : [],
+  );
+  return servers.flatMap(([name, entry]) => {
+    if (!isRecord(entry)) return [];
+    if (entry.type === "remote") return jsonEntry(name, entry) ?? [];
+    if (entry.type !== "local") return [];
+    const { command: commandLine, environment, ...rest } = entry;
+    const [command, ...args] = Array.isArray(commandLine) ? commandLine : [];
+    return jsonEntry(name, { ...rest, command, args, env: environment }) ?? [];
+  });
+}
+
 const CODEX_ENTRY_KEYS = new Set([
   "command",
   "args",
@@ -255,7 +276,7 @@ const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
 const enabledInstances = (
   providerInstances: ProviderInstanceConfigMap,
-  driver: "claudeAgent" | "codex" | "githubCopilot",
+  driver: "claudeAgent" | "codex" | "githubCopilot" | "opencode",
 ) =>
   Object.values(providerInstances).filter(
     (instance) => instance.driver === driver && resolveProviderInstanceEnabled(instance),
@@ -272,7 +293,7 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
     return value === undefined || value.length === 0 ? path.join(home, fallback) : value;
   };
   // An instance's own environment can move its home, as it does when T3 starts the agent.
-  const variable = (instance: ProviderInstanceConfig, name: string) => {
+  const variable = (instance: Pick<ProviderInstanceConfig, "environment">, name: string) => {
     const value = instance.environment?.findLast((entry) => entry.name === name)?.value;
     return (
       (typeof value === "string" ? expandHomeVariable(name, value, home) : env[name])?.trim() ?? ""
@@ -313,6 +334,14 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       (instance) => variable(instance, "COPILOT_HOME") || copilotHome,
     ),
   ].map((folder) => path.join(folder, "mcp-config.json"));
+  const openCodeFiles = [{}, ...enabledInstances(providerInstances, "opencode")].flatMap(
+    (instance) => {
+      const folder =
+        variable(instance, "OPENCODE_CONFIG_DIR") ||
+        path.join(variable(instance, "XDG_CONFIG_HOME") || path.join(home, ".config"), "opencode");
+      return ["opencode.json", "opencode.jsonc"].map((file) => path.join(folder, file));
+    },
+  );
   const unique = (files: Array<string>) => [...new Set(files)];
   return [
     ...unique(claudeFiles).map((file) => ({
@@ -340,18 +369,25 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       path: file,
       parse: parseMcpServersJson,
     })),
+    ...unique(openCodeFiles).map((file) => ({
+      agent: "OpenCode",
+      driver: ProviderDriverKind.make("opencode"),
+      path: file,
+      parse: parseOpenCodeJson,
+    })),
     {
       agent: "Kiro",
       driver: ProviderDriverKind.make("kiro"),
       path: path.join(home, ".kiro", "settings", "mcp.json"),
       parse: parseMcpServersJson,
     },
-    {
+    // The Antigravity CLI writes `config`; older Antigravity versions kept theirs in `antigravity`.
+    ...["config", "antigravity"].map((folder) => ({
       agent: "Antigravity",
       driver: ProviderDriverKind.make("antigravity"),
-      path: path.join(home, ".gemini", "antigravity", "mcp_config.json"),
+      path: path.join(home, ".gemini", folder, "mcp_config.json"),
       parse: parseMcpServersJson,
-    },
+    })),
     {
       agent: "fx",
       driver: ProviderDriverKind.make("fx"),
