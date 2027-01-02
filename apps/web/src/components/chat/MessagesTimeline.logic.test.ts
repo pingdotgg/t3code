@@ -2111,6 +2111,8 @@ describe("v2 run and attempt history", () => {
     [false, "completed", 9, "You stopped after 5s"],
     // A restart cancels the command without a stop event.
     [false, "cancelled", 7, "Worked for 7s"],
+    // A failed provider retry's row starts at the first retry; the turn ran until the last one.
+    [false, "failed", 8, "Worked for 8s"],
   ] as const)(
     "folds a stopped turn once a newer turn has run after it (stop requested first: %s, last work %s)",
     (requestedFirst, lastWorkStatus, lastWorkEnd, expectedLabel) => {
@@ -2130,7 +2132,7 @@ describe("v2 run and attempt history", () => {
             : {
                 projectedItem: {
                   item: {
-                    type: "command_execution",
+                    type: lastWorkStatus === "failed" ? "error" : "command_execution",
                     status: lastWorkStatus,
                     completedAt: DateTime.makeUnsafe(time(endedSecond)),
                   },
@@ -2195,7 +2197,9 @@ describe("v2 run and attempt history", () => {
           ...(requestedFirst ? [interrupt("run_interrupt_request", 1)] : []),
           work("stopped-work-1", "turn-1", 2),
           work("stopped-work-2", "turn-1", 4, lastWorkEnd),
-          ...(lastWorkStatus === "cancelled" ? [] : [interrupt("run_interrupt_result", 5)]),
+          ...(lastWorkStatus === "cancelled" || lastWorkStatus === "failed"
+            ? []
+            : [interrupt("run_interrupt_result", 5)]),
           message("prompt-2", "user", null, 10),
           work("next-work", "turn-2", 12),
           message("next-reply", "assistant", "turn-2", 14),
@@ -2220,166 +2224,6 @@ describe("v2 run and attempt history", () => {
       });
     },
   );
-
-  it("keeps a failed turn's retry time in Worked for after a newer turn runs without moving the error row", () => {
-    const fixture = makeStreamingTimelineFixture();
-    const source = fixture.visibleTurnItems[0]!;
-    const startedAt = "2026-06-20T12:00:00.000Z";
-    const retryStartedAt = "2026-06-20T12:00:05.000Z";
-    const failedAt = "2026-06-20T12:02:05.000Z";
-    const nextStartedAt = "2026-06-20T12:05:00.000Z";
-    const nextCompletedAt = "2026-06-20T12:05:02.000Z";
-    const nextRunId = RunId.make("next-run");
-    const common = {
-      threadId: fixture.threadId,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      title: null,
-    };
-    const items: OrchestrationV2ProjectedTurnItem["item"][] = [
-      {
-        ...common,
-        id: TurnItemId.make("prompt-1"),
-        runId: null,
-        ordinal: 0,
-        status: "completed",
-        startedAt: DateTime.makeUnsafe(startedAt),
-        completedAt: DateTime.makeUnsafe(startedAt),
-        updatedAt: DateTime.makeUnsafe(startedAt),
-        type: "user_message",
-        messageId: MessageId.make("prompt-1"),
-        createdBy: "user",
-        creationSource: "web",
-        inputIntent: "turn_start",
-        text: "Run pwd and answer",
-        attachments: [],
-      },
-      {
-        ...common,
-        id: TurnItemId.make("command-1"),
-        runId: fixture.runId,
-        ordinal: 1,
-        status: "completed",
-        startedAt: DateTime.makeUnsafe(startedAt),
-        completedAt: DateTime.makeUnsafe(retryStartedAt),
-        updatedAt: DateTime.makeUnsafe(retryStartedAt),
-        type: "command_execution",
-        input: "pwd",
-        output: "/repo",
-        exitCode: 0,
-      },
-      {
-        ...common,
-        id: TurnItemId.make("retry-failure"),
-        runId: fixture.runId,
-        ordinal: 2,
-        status: "failed",
-        startedAt: DateTime.makeUnsafe(retryStartedAt),
-        completedAt: DateTime.makeUnsafe(failedAt),
-        updatedAt: DateTime.makeUnsafe(failedAt),
-        type: "error",
-        failure: {
-          class: "provider_error",
-          message: "Service unavailable",
-          code: null,
-          retryable: false,
-        },
-        retry: {
-          attempt: 3,
-          maxAttempts: null,
-          retryDelayMs: null,
-        },
-      },
-    ];
-    const nextItems: OrchestrationV2ProjectedTurnItem["item"][] = [
-      {
-        ...common,
-        id: TurnItemId.make("prompt-2"),
-        runId: nextRunId,
-        ordinal: 3,
-        status: "completed",
-        startedAt: DateTime.makeUnsafe(nextStartedAt),
-        completedAt: DateTime.makeUnsafe(nextStartedAt),
-        updatedAt: DateTime.makeUnsafe(nextStartedAt),
-        type: "user_message",
-        messageId: MessageId.make("prompt-2"),
-        createdBy: "user",
-        creationSource: "web",
-        inputIntent: "turn_start",
-        text: "Continue",
-        attachments: [],
-      },
-      {
-        ...common,
-        id: TurnItemId.make("reply-2"),
-        runId: nextRunId,
-        ordinal: 4,
-        status: "completed",
-        startedAt: DateTime.makeUnsafe(nextCompletedAt),
-        completedAt: DateTime.makeUnsafe(nextCompletedAt),
-        updatedAt: DateTime.makeUnsafe(nextCompletedAt),
-        type: "assistant_message",
-        messageId: MessageId.make("reply-2"),
-        streaming: false,
-        text: "Done",
-      },
-    ];
-    const toEntries = (list: OrchestrationV2ProjectedTurnItem["item"][]) =>
-      deriveTimelineEntriesFromVisibleTurnItems({
-        visibleTurnItems: list.map((item, position) => ({
-          ...source,
-          item,
-          position,
-          sourceItemId: item.id,
-        })),
-        optimisticMessages: [],
-      });
-    const scenarios = [
-      {
-        timelineEntries: toEntries(items),
-        latestRun: {
-          runId: fixture.runId,
-          status: "failed" as const,
-          startedAt,
-          completedAt: failedAt,
-        },
-      },
-      {
-        timelineEntries: toEntries([...items, ...nextItems]),
-        latestRun: {
-          runId: nextRunId,
-          status: "running" as const,
-          startedAt: nextStartedAt,
-          completedAt: null,
-        },
-      },
-      {
-        timelineEntries: toEntries([...items, ...nextItems]),
-        latestRun: {
-          runId: nextRunId,
-          status: "completed" as const,
-          startedAt: nextStartedAt,
-          completedAt: nextCompletedAt,
-        },
-      },
-    ];
-    for (const scenario of scenarios) {
-      const rows = deriveMessagesTimelineRows({
-        ...scenario,
-        isWorking: false,
-        turnDiffSummaries: [],
-        supportsConversationRollback: false,
-      });
-      expect(rows.find((row) => row.id === `turn-fold:${fixture.runId}`)).toMatchObject({
-        label: "Worked for 2m 5s",
-      });
-      const errorRow = rows.find((row) => row.id === "retry-failure");
-      expect(errorRow?.createdAt).toBe(retryStartedAt);
-    }
-  });
 });
 
 it.each([
