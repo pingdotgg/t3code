@@ -5263,9 +5263,19 @@ const make = Effect.gen(function* () {
           status: "no_active_run",
         } satisfies OrchestratorMcpThreadInterruptResult;
       }
+      // A retry replays the first interrupt, so it reports the run that one
+      // interrupted, from its own events, even if another has started since.
+      const replayed =
+        result.type === "interrupt_requested" && result.dispatch.replayed === true
+          ? result.dispatch.storedEvents.find(
+              ({ event }) =>
+                event.type === "turn-item.updated" &&
+                event.payload.type === "run_interrupt_request",
+            )?.event.runId
+          : undefined;
       return {
         threadId: input.threadId,
-        runId: result.run.id,
+        runId: replayed ?? result.run.id,
         status: result.type === "already_terminal" ? result.run.status : "interrupt_requested",
       } satisfies OrchestratorMcpThreadInterruptResult;
     }),

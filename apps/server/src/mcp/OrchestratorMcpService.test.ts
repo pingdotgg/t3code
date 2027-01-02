@@ -5816,6 +5816,8 @@ describe("OrchestratorMcpService thread stop", () => {
   const liveAdapter = (
     cwd: string,
     capabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilities,
+    // Ends a turn it is asked to interrupt, as a real provider does.
+    endsInterruptedTurns = false,
   ): ProviderAdapter.ProviderAdapter["Service"] => ({
     instanceId,
     driver,
@@ -5825,6 +5827,21 @@ describe("OrchestratorMcpService thread stop", () => {
       Effect.gen(function* () {
         const now = yield* DateTime.now;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+        const started = new Map<string, ProviderAdapter.ProviderAdapterTurnInput>();
+        const providerTurn = (
+          turn: ProviderAdapter.ProviderAdapterTurnInput,
+          status: "running" | "interrupted",
+        ) => ({
+          id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+          providerThreadId: turn.providerThread.id,
+          nodeId: turn.rootNodeId,
+          runAttemptId: turn.attemptId,
+          nativeTurnRef: null,
+          ordinal: turn.providerTurnOrdinal,
+          status,
+          startedAt: now,
+          completedAt: status === "running" ? null : now,
+        });
         return {
           instanceId,
           driver,
@@ -5861,24 +5878,36 @@ describe("OrchestratorMcpService thread stop", () => {
               updatedAt: now,
             }),
           resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-          startTurn: (turn) =>
-            Queue.offer(events, {
+          startTurn: (turn) => {
+            started.set(`provider-turn:${turn.attemptId}`, turn);
+            return Queue.offer(events, {
               type: "provider_turn.updated",
               driver,
-              providerTurn: {
-                id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-                providerThreadId: turn.providerThread.id,
-                nodeId: turn.rootNodeId,
-                runAttemptId: turn.attemptId,
-                nativeTurnRef: null,
-                ordinal: turn.providerTurnOrdinal,
-                status: "running",
-                startedAt: now,
-                completedAt: null,
-              },
-            }).pipe(Effect.asVoid),
+              providerTurn: providerTurn(turn, "running"),
+            }).pipe(Effect.asVoid);
+          },
           steerTurn: () => Effect.die("unused"),
-          interruptTurn: () => Effect.void,
+          interruptTurn: ({ providerTurnId }) => {
+            const turn = started.get(providerTurnId);
+            if (!endsInterruptedTurns || turn === undefined) return Effect.void;
+            return Queue.offerAll(events, [
+              {
+                type: "provider_turn.updated",
+                driver,
+                providerTurn: providerTurn(turn, "interrupted"),
+              },
+              {
+                type: "turn.terminal",
+                driver,
+                providerThreadId: turn.providerThread.id,
+                providerTurnId,
+                runOrdinal: turn.runOrdinal,
+                status: "interrupted",
+                failure: null,
+                threadDisposition: "reusable",
+              },
+            ]).pipe(Effect.asVoid);
+          },
           respondToRuntimeRequest: () => Effect.die("unused"),
           readThreadSnapshot: () => Effect.die("unused"),
           rollbackThread: () => Effect.die("unused"),
@@ -6004,6 +6033,87 @@ describe("OrchestratorMcpService thread stop", () => {
           const expected = ["Stopped by an agent: Make room", stopper];
           assert.deepEqual(yield* interrupts(threadId), [expected]);
           assert.deepEqual(yield* interrupts(childThreadId), [expected]);
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect(
+    "t3_thread_interrupt retried after the next run started reports the one it interrupted",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("mcp-thread-interrupt-retry");
+        const layerTest = layerIsolatedMcpEnvironment({
+          name: "mcp-thread-interrupt-retry",
+          adapters: [liveAdapter(cwd, CodexProviderCapabilities, true)],
+        });
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const send = (text: string, type: "start_immediately" | "queue_after_active") =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`send:${text}`),
+              threadId,
+              messageId: MessageId.make(`message:${text}`),
+              text,
+              attachments: [],
+              dispatchMode: { type },
+              createdBy: "user",
+              creationSource: "web",
+            });
+          const untilRunning = () =>
+            orchestrator.streamDomainEvents.pipe(
+              Stream.filter(
+                (event) =>
+                  event.type === "provider-turn.updated" && event.payload.status === "running",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped,
+            );
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create"),
+            threadId,
+            projectId: ProjectId.make("project:mcp-interrupt-retry"),
+            title: "Interrupt retry",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const firstRunning = yield* untilRunning();
+          yield* send("work", "start_immediately");
+          yield* worker.drain();
+          yield* Fiber.join(firstRunning);
+          yield* send("later", "queue_after_active");
+          const [interrupted, queued] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+          const interrupt = service.interruptThread(client, { threadId, clientRequestId: "k" });
+          const expected = {
+            threadId,
+            runId: interrupted!.id,
+            status: "interrupt_requested",
+          } as const;
+          assert.deepEqual(yield* interrupt, expected);
+
+          // The turn ends and the queued message starts before the agent, which lost the reply, asks again.
+          const nextRunning = yield* untilRunning();
+          yield* worker.drain();
+          yield* Fiber.join(nextRunning);
+
+          assert.deepEqual(yield* interrupt, expected);
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(after.runs.find((run) => run.id === queued!.id)?.status, "running");
+          assert.deepEqual(
+            after.turnItems.flatMap((item) =>
+              item.type === "run_interrupt_request" ? [item.runId] : [],
+            ),
+            [interrupted!.id],
+          );
         }).pipe(Effect.provide(layerTest));
       }),
   );
