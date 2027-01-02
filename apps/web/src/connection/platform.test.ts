@@ -229,6 +229,20 @@ describe("desktop SSH pairing", () => {
     }),
   );
 
+  it.effect.each([
+    { message: "SSH authentication timed out for user@host.", blocked: true },
+    { message: "SSH authentication cancelled for user@host.", blocked: true },
+    { message: "ssh: connect to host example.com port 22: Connection timed out", blocked: false },
+  ])("waits for the user only when the password prompt ended: $message", ({ message, blocked }) =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      vi.spyOn(bridge, "ensureSshEnvironment").mockRejectedValue(new Error(message));
+      const error = yield* provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
+
+      expect(error._tag).toBe(blocked ? "ConnectionBlockedError" : "ConnectionTransientError");
+    }),
+  );
+
   const failPairing = (serverVersion: string, message: string) => {
     const bridge = makeBridge([]);
     const fetchDescriptor = bridge.fetchSshEnvironmentDescriptor;

@@ -202,7 +202,8 @@ export function currentClientMetadata() {
 
 function sshPreparationError(cause: unknown) {
   const message = ipcErrorMessage(cause);
-  if (message.toLowerCase().includes("cancel")) {
+  // An unanswered password prompt ends like a cancelled one: a retry would only open it again.
+  if (/cancel|ssh authentication timed out/i.test(message)) {
     return new ConnectionBlockedError({
       reason: "authentication",
       detail: message,
