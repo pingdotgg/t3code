@@ -10326,12 +10326,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.dispatchMode.type === "queue_after_active"
         ? ("auto" as const)
         : command.deliveryIntent;
+    // A worker can report in while the captain's provider is still starting. Ask for a
+    // deferred steer then, keeping auto delivery's Stop and ordering checks below.
+    let startingCaptainRunId: RunId | undefined;
+    if (
+      projection.thread.captain != null &&
+      deliveryIntent === "auto" &&
+      (command.senderThreadId !== undefined || command.linkedSender !== undefined)
+    ) {
+      const active = projection.runs.findLast(isActiveRun);
+      if (
+        active !== undefined &&
+        active.status !== "waiting" &&
+        !projection.providerTurns.some(
+          (turn) => turn.runAttemptId === active.activeAttemptId && turn.status !== "pending",
+        )
+      ) {
+        const turns =
+          providerTurnCapabilities(projection, active) ??
+          (yield* providerAdapters.get(active.providerInstanceId).pipe(
+            Effect.flatMap((adapter) => adapter.getCapabilities()),
+            mapDispatchError(command),
+          )).turns;
+        if (turns.supportsActiveSteering) startingCaptainRunId = active.id;
+      }
+    }
+    const dispatchIntent = startingCaptainRunId === undefined ? deliveryIntent : "steer";
     // A goal command keeps the run it was sent at; the goal handling below queues it.
     let dispatchMode =
       goalCommand === null
         ? resolveMessageDispatch(projection, {
             ...command,
-            ...(deliveryIntent === undefined ? {} : { deliveryIntent }),
+            ...(dispatchIntent === undefined ? {} : { deliveryIntent: dispatchIntent }),
           })
         : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
     if (dispatchMode.type === "steer_active" && askingProviderThreadId !== undefined) {
@@ -10405,7 +10431,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (run) => run.status === "queued" && run.queueHeld !== true,
       );
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const queuedRuns = pendingRuns.filter((run) => run.explicitQueue !== true);
+      // Reports waiting for the same startup are delivered together in queue order.
+      const queuedRuns = pendingRuns.filter(
+        (run) =>
+          run.explicitQueue !== true &&
+          (startingCaptainRunId === undefined || run.steerWhenReadyRunId !== startingCaptainRunId),
+      );
       if (
         pendingRuns.some(
           (run) =>
