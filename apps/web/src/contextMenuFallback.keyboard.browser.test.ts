@@ -90,34 +90,52 @@ async function setViewportAndWait(width: number, height: number) {
   await resized;
 }
 
-it("dismisses an open menu on window resize and removes its resize listener", async () => {
+it("re-clamps an open menu and closes submenus on window resize, then removes its resize listener", async () => {
   const initialViewport = { width: window.innerWidth, height: window.innerHeight };
   await setViewportAndWait(1280, 800);
   await using _viewport = {
     [Symbol.asyncDispose]: () => setViewportAndWait(initialViewport.width, initialViewport.height),
   };
-  using fixture = setup();
+  using _fixture = setup();
   const addListener = vi.spyOn(window, "addEventListener");
   const removeListener = vi.spyOn(window, "removeEventListener");
   try {
     const result = showContextMenuFallback([...items, { id: "close-all", label: "Close all" }], {
       x: 1100,
-      y: 100,
+      y: 700,
     });
     const menu = document.querySelector<HTMLElement>("[data-context-menu='true']");
     await expect
       .poll(() => menu?.getBoundingClientRect().right ?? Infinity)
       .toBeLessThanOrEqual(1280);
     expect(menu?.getBoundingClientRect().left).toBeGreaterThan(600);
+    expect(menu?.getBoundingClientRect().top).toBeGreaterThan(260);
+
+    // Open the Copy submenu before resizing so we verify submenus close cleanly.
+    press("End");
+    press("ArrowUp");
+    expect(label()).toBe("Copy");
+    const submenuTrigger = document.activeElement as HTMLButtonElement;
+    press("ArrowRight");
+    expect(label()).toBe("Path");
+    expect(document.querySelector("[data-level='1']")).not.toBeNull();
+    expect(submenuTrigger.getAttribute("aria-expanded")).toBe("true");
+
+    await setViewportAndWait(600, 260);
+    expect(isContextMenuOpen()).toBe(true);
+    expect(document.querySelector("[data-level='1']")).toBeNull();
+    expect(submenuTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(menu?.contains(document.activeElement)).toBe(true);
+    const rect = menu!.getBoundingClientRect();
+    expect(rect.left).toBeGreaterThanOrEqual(4);
+    expect(rect.right).toBeLessThanOrEqual(600);
+    expect(rect.top).toBeGreaterThanOrEqual(4);
+    expect(rect.bottom).toBeLessThanOrEqual(260);
+
     press("End");
     expect(label()).toBe("Close all");
-
-    await page.viewport(600, 800);
-    await expect.poll(() => isContextMenuOpen()).toBe(false);
-    expect(document.querySelector("[data-context-menu='true']")).toBeNull();
-    expect(document.activeElement).toBe(fixture.origin);
     press("Enter");
-    await expect(result).resolves.toBeNull();
+    await expect(result).resolves.toBe("close-all");
 
     const addedResize = addListener.mock.calls.find(([type]) => type === "resize")?.[1];
     expect(addedResize).toBeTypeOf("function");
@@ -125,5 +143,43 @@ it("dismisses an open menu on window resize and removes its resize listener", as
   } finally {
     addListener.mockRestore();
     removeListener.mockRestore();
+  }
+});
+
+it("keeps an open menu open on height-only growth after opening from a focused text field", async () => {
+  const initialViewport = { width: window.innerWidth, height: window.innerHeight };
+  await setViewportAndWait(390, 450);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => setViewportAndWait(initialViewport.width, initialViewport.height),
+  };
+  const input = document.createElement("input");
+  input.type = "text";
+  document.body.append(input);
+  try {
+    input.focus();
+    const result = showContextMenuFallback(items, { x: 120, y: 200 });
+    const menu = document.querySelector<HTMLElement>("[data-context-menu='true']");
+    expect(menu).not.toBeNull();
+    expect(menu!.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(input);
+
+    // Simulates Android Chrome collapsing the on-screen keyboard after the menu blurs the input.
+    await setViewportAndWait(390, 800);
+    expect(isContextMenuOpen()).toBe(true);
+    expect(document.querySelector("[data-context-menu='true']")).toBe(menu);
+    expect(menu!.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(input);
+    const rect = menu!.getBoundingClientRect();
+    expect(rect.left).toBeGreaterThanOrEqual(4);
+    expect(rect.right).toBeLessThanOrEqual(390);
+    expect(rect.top).toBeGreaterThanOrEqual(4);
+    expect(rect.bottom).toBeLessThanOrEqual(800);
+
+    dismissContextMenu();
+    expect(document.activeElement).toBe(input);
+    await expect(result).resolves.toBeNull();
+  } finally {
+    dismissContextMenu();
+    input.remove();
   }
 });

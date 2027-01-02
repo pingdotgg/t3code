@@ -437,7 +437,11 @@ export function showContextMenuFallback<T extends string>(
       if (!isNodeWithinMenuStack(event.target, menuStack)) cleanup(null, false);
     };
     const onWindowBlur = () => cleanup(null, false);
-    const onWindowResize = () => cleanup(null);
+    const onWindowResize = () => {
+      closeMenusFromLevel(1);
+      const rootMenu = menuStack[0];
+      if (rootMenu) clampMenuPosition(rootMenu, rootLeft, rootTop, view);
+    };
 
     const onPointerDown = (event: PointerEvent) => {
       if (!canDismissFromPointer || isNodeWithinMenuStack(event.target, menuStack)) {
@@ -832,7 +836,9 @@ export function showContextMenuFallback<T extends string>(
     ownerDocument.addEventListener("keydown", onKeyDown, true);
     ownerDocument.addEventListener("pointerdown", onPointerDown, true);
     ownerDocument.addEventListener("contextmenu", onContextMenu, true);
-    openMenu(items, position?.x ?? 0, position?.y ?? 0, 0);
+    const rootLeft = position?.x ?? 0;
+    const rootTop = position?.y ?? 0;
+    openMenu(items, rootLeft, rootTop, 0);
     menuButton?.setAttribute("aria-expanded", "true");
     activeContextMenuDismiss = dismiss;
     // A keyboard-opened menu starts on its first action, a pointer-opened one on the menu itself.
