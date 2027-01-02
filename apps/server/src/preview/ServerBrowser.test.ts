@@ -469,6 +469,7 @@ const dependencies = Layer.mergeAll(
     ),
     isAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
     isShown: (key) => shownDesktopTabs.has(key.tabId),
+    shown: Stream.empty,
     isRecording: () => false,
     awaitShown: (key, timeout) =>
       shownDesktopTabs.has(key.tabId)
@@ -4354,6 +4355,43 @@ it.effect("preview_open reports a tab it shows as visible once the client attach
       expect(opened.visible).toBe(true);
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+// regression: #70895 an open that had just asked for a reveal said that reopening would not show the tab
+it.effect.each([{ open: undefined }, { open: false }])(
+  "preview_open says a tab may still be opening only when it did not wait: $open",
+  ({ open }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker } = yield* ready;
+        const opened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, ...(open === undefined ? {} : { open }) },
+        });
+        const tabId = PreviewTabId.make(opened.tabId!);
+        const readStatus = broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        const status = yield* readStatus;
+        // The first reply sends the agent to preview_status, so both must agree.
+        for (const { visible, notVisibleReason } of [opened, status]) {
+          expect(visible).toBe(false);
+          expect(notVisibleReason?.includes("may still be opening")).toBe(open === undefined);
+          expect(notVisibleReason?.includes("will not show it")).toBe(open !== undefined);
+        }
+
+        // Once the user has seen the tab, hiding it does not mean it is still opening.
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        yield* viewer.setPaused(true);
+        const hidden = yield* readStatus;
+        expect(hidden.visible).toBe(false);
+        expect(hidden.notVisibleReason).toContain("will not show it");
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.effect("browser automation stays available without an open tab", () =>
