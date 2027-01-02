@@ -2781,6 +2781,7 @@
   "89b5e8f3887812da": "Solicitud de invitado",
   "62e626804919b294": "Se necesita una respuesta",
   "c6196d99000642b4": "Abrir hilo",
+  "f3de0e2fedbaace6": "No se pudo cargar este hilo",
   "70bdebaa3d291d3b": "Hilo no disponible",
   "a351ebbdcf1a3f7a": "Este hilo está en un entorno al que esta app no está conectada.",
   "826cb862b4a11fb3": "{label}:",
@@ -2938,6 +2939,8 @@
   "d62631cab06d2b80": "Actualización {version} descargada. Haz clic para reiniciar e instalar.",
   "78a04e0e625c0990": "Falló la actualización",
   "b02ae45a6109c93b": "Actualizado",
+  "76b0f7d56c96017f": "Actualización lista para descargar",
+  "709049cf595bbde0": "Actualización lista para instalar",
   "fe54882cb796a239": "Open the downloaded installer for {version}?\n\nDrag AgentVela into Applications to complete the update.",
   "8653cc36de5ea7ff": "Open the downloaded installer?\n\nDrag AgentVela into Applications to complete the update.",
   "25ada5ef4d30a3d3": "¿Instalar la actualización {version} y reiniciar AgentVela?\n\nSe interrumpirán las tareas en curso. Asegúrate de estar listo antes de continuar.",
@@ -3616,6 +3619,7 @@
     },
     " caracteres."
   ],
+  "3c8a9de1773bb67a": "¿Descartar tu comentario?",
   "c86597c99c507722": "No se pudo abrir la respuesta citada",
   "2d52b83b33b6d842": "Haz clic en la cita para volver a intentarlo.",
   "a1b2db80983184df": "El texto citado ha cambiado",
@@ -12256,6 +12260,7 @@
     }
   ],
   "97585565390197f6": "Descartar",
+  "abac141768d80661": "Seguir editando",
   "c0fce4a3555c5c17": "Conectar",
   "0d1eba54ff075d77": "Usarlo",
   "035dc7d3b0f3e526": "Títulos de hilos y otros textos generados",
@@ -13200,7 +13205,6 @@
   "d5562f5bd8871db6": "Ver la versión en GitHub",
   "ffde04b5f49a6c11": "{count, plural, one {{count} cambio más en GitHub} other {{count} cambios más en GitHub}}",
   "a397f9175b6a6ef4": "{count, plural, one {{count} versión anterior en GitHub} other {{count} versiones anteriores en GitHub}}",
-  "05c953d942199bee": "Actualización lista para descargar",
   "bf9b64067962d8fa": "Novedades",
   "f2558154d4c241ee": [
     "Cambios en ",
@@ -13219,6 +13223,19 @@
   "c1a9fe8e24876f1d": "{count, plural, one {Se interrumpirá {count} hilo en ejecución.} other {Se interrumpirán {count} hilos en ejecución.}}",
   "ecdf5f108ecc71d0": "{count, plural, one {{count} puede reanudarse después del reinicio.} other {{count} pueden reanudarse después del reinicio.}}",
   "0576c87870fb6389": "Actualizar",
+  "9f9d24e009585477": [
+    "Servidores a",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    }
+  ],
   "3d9a2f6b9c114039": "Proveedores",
   "f4baf8deafbb227d": "Omitido",
   "f938bb483eb3d189": "se reinicia el último",
@@ -13585,6 +13602,7 @@
   "33028dfc1229eaa6": "Aún no hay ejecuciones.",
   "5459bf696a187c26": "No se pudieron cargar las ejecuciones de flujos de trabajo",
   "d57c35d43b0f163a": "Esta ejecución no está aquí",
+  "c440c93e3a105306": "Este entorno no tiene ninguna ejecución con ese enlace.",
   "b9aae2f7cdb1a379": "Aún no hay ejecuciones de flujos de trabajo",
   "45a94c724845ec1d": "Otras",
   "8f15f66e545af7c0": "Qué ejecuciones",
@@ -13607,15 +13625,8 @@
     "Sigue en ejecución la última versión que sí cargó."
   ],
   "ed8ce6ebc73dc12d": "Abrir el archivo",
-  "145e1f7503ba3b2c": [
-    "Este entorno no tiene ninguna ejecución con ese enlace.",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Volver a las ejecuciones"
-    }
-  ],
+  "4af0894e3bf41cce": "Cargando la ejecución…",
+  "2fa5bdd8666702e2": "Volver a la lista de ejecuciones",
   "783e616cb0476c17": [
     "Un flujo de trabajo une agentes, código, programaciones y preguntas para ti en una sola ejecución que sobrevive a los reinicios. Escribe uno en",
     " ",

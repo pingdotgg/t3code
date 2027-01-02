@@ -2782,6 +2782,7 @@
   "89b5e8f3887812da": "Gastanfrage",
   "62e626804919b294": "Eingabe nötig",
   "c6196d99000642b4": "Thread öffnen",
+  "f3de0e2fedbaace6": "Dieser Thread konnte nicht geladen werden",
   "70bdebaa3d291d3b": "Thread nicht verfügbar",
   "a351ebbdcf1a3f7a": "Dieser Thread liegt in einer Umgebung, mit der diese App nicht verbunden ist.",
   "826cb862b4a11fb3": "{label}:",
@@ -2939,6 +2940,8 @@
   "d62631cab06d2b80": "Update {version} heruntergeladen. Klicke zum Neustarten und Installieren.",
   "78a04e0e625c0990": "Update fehlgeschlagen",
   "b02ae45a6109c93b": "Auf dem neuesten Stand",
+  "76b0f7d56c96017f": "Update bereit zum Herunterladen",
+  "709049cf595bbde0": "Update bereit zum Installieren",
   "fe54882cb796a239": "Open the downloaded installer for {version}?\n\nDrag AgentVela into Applications to complete the update.",
   "8653cc36de5ea7ff": "Open the downloaded installer?\n\nDrag AgentVela into Applications to complete the update.",
   "25ada5ef4d30a3d3": "Update {version} installieren und AgentVela neu starten?\n\nLaufende Aufgaben werden unterbrochen. Stelle sicher, dass du bereit bist, bevor du fortfährst.",
@@ -3617,6 +3620,7 @@
     },
     " Zeichen enthalten."
   ],
+  "3c8a9de1773bb67a": "Kommentar verwerfen?",
   "c86597c99c507722": "Die zitierte Antwort konnte nicht geöffnet werden",
   "2d52b83b33b6d842": "Klicke auf das Zitat, um es erneut zu versuchen.",
   "a1b2db80983184df": "Der zitierte Text hat sich geändert",
@@ -12262,6 +12266,7 @@
     }
   ],
   "97585565390197f6": "Verwerfen",
+  "abac141768d80661": "Weiter bearbeiten",
   "c0fce4a3555c5c17": "Verbinden",
   "0d1eba54ff075d77": "Verwenden",
   "035dc7d3b0f3e526": "Thread-Titel und andere generierte Texte",
@@ -13206,7 +13211,6 @@
   "d5562f5bd8871db6": "Release auf GitHub ansehen",
   "ffde04b5f49a6c11": "{count, plural, one {{count} weitere Änderung auf GitHub} other {{count} weitere Änderungen auf GitHub}}",
   "a397f9175b6a6ef4": "{count, plural, one {{count} älteres Release auf GitHub} other {{count} ältere Releases auf GitHub}}",
-  "05c953d942199bee": "Update bereit zum Herunterladen",
   "bf9b64067962d8fa": "Was ist neu",
   "f2558154d4c241ee": [
     "Änderungen in ",
@@ -13225,6 +13229,19 @@
   "c1a9fe8e24876f1d": "{count, plural, one {{count} laufender Thread wird unterbrochen.} other {{count} laufende Threads werden unterbrochen.}}",
   "ecdf5f108ecc71d0": "{count, plural, one {{count} kann nach dem Neustart fortgesetzt werden.} other {{count} können nach dem Neustart fortgesetzt werden.}}",
   "0576c87870fb6389": "Aktualisieren",
+  "9f9d24e009585477": [
+    "Server auf",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    }
+  ],
   "3d9a2f6b9c114039": "Anbieter",
   "f4baf8deafbb227d": "Übersprungen",
   "f938bb483eb3d189": "startet zuletzt neu",
@@ -13591,6 +13608,7 @@
   "33028dfc1229eaa6": "Noch keine Ausführungen.",
   "5459bf696a187c26": "Workflow-Ausführungen konnten nicht geladen werden",
   "d57c35d43b0f163a": "Diesen Lauf gibt es hier nicht",
+  "c440c93e3a105306": "Diese Umgebung hat keinen Lauf mit diesem Link.",
   "b9aae2f7cdb1a379": "Noch keine Workflow-Ausführungen",
   "45a94c724845ec1d": "Sonstige",
   "8f15f66e545af7c0": "Welche Ausführungen",
@@ -13613,15 +13631,8 @@
     "Die letzte funktionierende Version läuft weiter."
   ],
   "ed8ce6ebc73dc12d": "Datei öffnen",
-  "145e1f7503ba3b2c": [
-    "Diese Umgebung hat keinen Lauf mit diesem Link.",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Zurück zu den Läufen"
-    }
-  ],
+  "4af0894e3bf41cce": "Lauf wird geladen…",
+  "2fa5bdd8666702e2": "Zurück zur Liste der Ausführungen",
   "783e616cb0476c17": [
     "Ein Workflow verbindet Agenten, Code, Zeitpläne und Fragen an dich zu einer Ausführung, die Neustarts übersteht. Schreib einen unter",
     " ",

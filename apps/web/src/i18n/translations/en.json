@@ -2781,6 +2781,7 @@
   "89b5e8f3887812da": "Guest request",
   "62e626804919b294": "Input needed",
   "c6196d99000642b4": "Open thread",
+  "f3de0e2fedbaace6": "Could not load this thread",
   "70bdebaa3d291d3b": "Thread unavailable",
   "a351ebbdcf1a3f7a": "This thread is on an environment this app is not connected to.",
   "826cb862b4a11fb3": "{label}:",
@@ -2938,6 +2939,8 @@
   "d62631cab06d2b80": "Update {version} downloaded. Click to restart and install.",
   "78a04e0e625c0990": "Update failed",
   "b02ae45a6109c93b": "Up to date",
+  "76b0f7d56c96017f": "Update ready to download",
+  "709049cf595bbde0": "Update ready to install",
   "fe54882cb796a239": "Open the downloaded installer for {version}?\n\nDrag AgentVela into Applications to complete the update.",
   "8653cc36de5ea7ff": "Open the downloaded installer?\n\nDrag AgentVela into Applications to complete the update.",
   "25ada5ef4d30a3d3": "Install update {version} and restart AgentVela?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
@@ -3616,6 +3619,7 @@
     },
     " characters."
   ],
+  "3c8a9de1773bb67a": "Discard your comment?",
   "c86597c99c507722": "Could not open the cited response",
   "2d52b83b33b6d842": "Click the citation to try again.",
   "a1b2db80983184df": "The quoted text has changed",
@@ -12271,6 +12275,7 @@
     }
   ],
   "97585565390197f6": "Discard",
+  "abac141768d80661": "Keep editing",
   "c0fce4a3555c5c17": "Connect",
   "0d1eba54ff075d77": "Use it",
   "035dc7d3b0f3e526": "Thread titles and other generated text",
@@ -13217,7 +13222,6 @@
   "d5562f5bd8871db6": "View release on GitHub",
   "ffde04b5f49a6c11": "{count, plural, one {{count} more change on GitHub} other {{count} more changes on GitHub}}",
   "a397f9175b6a6ef4": "{count, plural, one {{count} older release on GitHub} other {{count} older releases on GitHub}}",
-  "05c953d942199bee": "Update ready to download",
   "bf9b64067962d8fa": "What's changed",
   "f2558154d4c241ee": [
     "Changes in ",
@@ -13236,6 +13240,19 @@
   "c1a9fe8e24876f1d": "{count, plural, one {{count} running thread will be interrupted.} other {{count} running threads will be interrupted.}}",
   "ecdf5f108ecc71d0": "{count, plural, one {{count} can resume after the restart.} other {{count} can resume after the restart.}}",
   "0576c87870fb6389": "Update",
+  "9f9d24e009585477": [
+    "Servers to",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    }
+  ],
   "3d9a2f6b9c114039": "Providers",
   "f4baf8deafbb227d": "Skipped",
   "f938bb483eb3d189": "restarts last",
@@ -13602,6 +13619,7 @@
   "33028dfc1229eaa6": "No runs yet.",
   "5459bf696a187c26": "Could not load workflow runs",
   "d57c35d43b0f163a": "This run is not here",
+  "c440c93e3a105306": "This environment has no run with that link.",
   "b9aae2f7cdb1a379": "No workflow runs yet",
   "45a94c724845ec1d": "Other",
   "8f15f66e545af7c0": "Which runs",
@@ -13624,15 +13642,8 @@
     "The last version that did keeps running."
   ],
   "ed8ce6ebc73dc12d": "Open the file",
-  "145e1f7503ba3b2c": [
-    "This environment has no run with that link.",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Back to the runs"
-    }
-  ],
+  "4af0894e3bf41cce": "Loading the run…",
+  "2fa5bdd8666702e2": "Back to the list of runs",
   "783e616cb0476c17": [
     "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under",
     " ",

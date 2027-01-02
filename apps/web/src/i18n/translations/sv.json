@@ -2781,6 +2781,7 @@
   "89b5e8f3887812da": "Gästbegäran",
   "62e626804919b294": "Input behövs",
   "c6196d99000642b4": "Öppna tråd",
+  "f3de0e2fedbaace6": "Det gick inte att läsa in den här tråden",
   "70bdebaa3d291d3b": "Tråden är inte tillgänglig",
   "a351ebbdcf1a3f7a": "Den här tråden finns i en miljö som den här appen inte är ansluten till.",
   "826cb862b4a11fb3": "{label}:",
@@ -2938,6 +2939,8 @@
   "d62631cab06d2b80": "Uppdateringen {version} har laddats ned. Klicka för att starta om och installera.",
   "78a04e0e625c0990": "Uppdateringen misslyckades",
   "b02ae45a6109c93b": "Uppdaterad",
+  "76b0f7d56c96017f": "Uppdatering redo att laddas ned",
+  "709049cf595bbde0": "Uppdatering redo att installeras",
   "fe54882cb796a239": "Open the downloaded installer for {version}?\n\nDrag AgentVela into Applications to complete the update.",
   "8653cc36de5ea7ff": "Open the downloaded installer?\n\nDrag AgentVela into Applications to complete the update.",
   "25ada5ef4d30a3d3": "Installera uppdateringen {version} och starta om AgentVela?\n\nPågående uppgifter avbryts. Se till att du är redo innan du fortsätter.",
@@ -3616,6 +3619,7 @@
     },
     " tecken."
   ],
+  "3c8a9de1773bb67a": "Kasta din kommentar?",
   "c86597c99c507722": "Kunde inte öppna det citerade svaret",
   "2d52b83b33b6d842": "Klicka på citatet för att försöka igen.",
   "a1b2db80983184df": "Den citerade texten har ändrats",
@@ -12269,6 +12273,7 @@
     }
   ],
   "97585565390197f6": "Kasta",
+  "abac141768d80661": "Fortsätt redigera",
   "c0fce4a3555c5c17": "Anslut",
   "0d1eba54ff075d77": "Använd den",
   "035dc7d3b0f3e526": "Trådtitlar och annan genererad text",
@@ -13213,7 +13218,6 @@
   "d5562f5bd8871db6": "Visa versionen på GitHub",
   "ffde04b5f49a6c11": "{count, plural, one {{count} ändring till på GitHub} other {{count} ändringar till på GitHub}}",
   "a397f9175b6a6ef4": "{count, plural, one {{count} äldre version på GitHub} other {{count} äldre versioner på GitHub}}",
-  "05c953d942199bee": "Uppdatering redo att laddas ned",
   "bf9b64067962d8fa": "Vad har ändrats",
   "f2558154d4c241ee": [
     "Ändringar i ",
@@ -13232,6 +13236,19 @@
   "c1a9fe8e24876f1d": "{count, plural, one {{count} pågående tråd avbryts.} other {{count} pågående trådar avbryts.}}",
   "ecdf5f108ecc71d0": "{count, plural, one {{count} kan återupptas efter omstarten.} other {{count} kan återupptas efter omstarten.}}",
   "0576c87870fb6389": "Uppdatera",
+  "9f9d24e009585477": [
+    "Servrar till",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    }
+  ],
   "3d9a2f6b9c114039": "Leverantörer",
   "f4baf8deafbb227d": "Överhoppad",
   "f938bb483eb3d189": "startar om sist",
@@ -13598,6 +13615,7 @@
   "33028dfc1229eaa6": "Inga körningar än.",
   "5459bf696a187c26": "Kunde inte läsa in arbetsflödeskörningarna",
   "d57c35d43b0f163a": "Den här körningen finns inte här",
+  "c440c93e3a105306": "Den här miljön har ingen körning med den länken.",
   "b9aae2f7cdb1a379": "Inga arbetsflödeskörningar än",
   "45a94c724845ec1d": "Övrigt",
   "8f15f66e545af7c0": "Vilka körningar",
@@ -13620,15 +13638,8 @@
     "Den senaste versionen som gick att läsa in körs vidare."
   ],
   "ed8ce6ebc73dc12d": "Öppna filen",
-  "145e1f7503ba3b2c": [
-    "Den här miljön har ingen körning med den länken.",
-    " ",
-    {
-      "t": "button",
-      "i": 1,
-      "c": "Tillbaka till körningarna"
-    }
-  ],
+  "4af0894e3bf41cce": "Läser in körningen…",
+  "2fa5bdd8666702e2": "Tillbaka till listan över körningar",
   "783e616cb0476c17": [
     "Ett arbetsflöde knyter ihop agenter, kod, scheman och frågor till dig i en enda körning som överlever omstarter. Skriv ett under",
     " ",
