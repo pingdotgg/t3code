@@ -2643,6 +2643,83 @@ describe("MessagesTimeline thread find", () => {
     });
   });
 
+  it.each([
+    { when: "the query has no match", match: false, scrolledAway: false },
+    { when: "the match is on screen", match: true, scrolledAway: false },
+    { when: "the reader scrolled away from the match", match: true, scrolledAway: true },
+  ])(
+    "keeps the reader's row still when earlier turns load while $when",
+    async ({ match, scrolledAway }) => {
+      setup();
+      const base = baseProps();
+      const replies = (name: string, count: number) =>
+        Array.from({ length: count }, (_, index) =>
+          message(
+            `${name === "recent" && index === 2 ? "Needle here" : `Reply ${index}`}\n\n${"line\n\n".repeat(4 + (index % 3) * 6)}`,
+            { role: "assistant" },
+            `${name}-${index}`,
+          ),
+        );
+      const recent = replies("recent", 16);
+      const all = [...replies("earlier", 12), ...recent];
+      const routeThreadKey = `environment-local:thread-find-history-${Math.random().toString(36).slice(2)}`;
+      const timeline = (entries: Entry[], find: boolean) => (
+        <div className="h-96 w-[640px]">
+          <MessagesTimeline
+            {...base}
+            routeThreadKey={routeThreadKey}
+            displayThreadKey={routeThreadKey}
+            timelineEntries={entries}
+            liveFollowEnabled={false}
+            historyControls={{
+              hasMoreHistory: true,
+              loading: entries === recent,
+              error: null,
+              onLoadEarlier: () => {},
+            }}
+            findOpen={find}
+            findExpanded={find}
+            findQuery={find ? "Needle" : ""}
+            activeFindMatch={
+              find && match ? { entryId: "entry-recent-2", runId: null, occurrence: 0 } : null
+            }
+          />
+        </div>
+      );
+      await using screen = await renderElement(timeline(recent, false));
+      const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+      await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+      await act(() => base.listRef.current!.scrollToIndex({ index: 6, animated: false }));
+      await screen.rerender(timeline(recent, true));
+      const bounds = viewport.getBoundingClientRect();
+      const rowTop = (rowId: string) =>
+        screen.container.querySelector(`[data-timeline-row-id="${rowId}"]`)?.getBoundingClientRect()
+          .top ?? Number.NaN;
+      if (match) {
+        await vi.waitFor(() => {
+          expect(rowTop("entry-recent-2")).toBeGreaterThanOrEqual(bounds.top);
+          expect(rowTop("entry-recent-2")).toBeLessThan(bounds.bottom);
+        });
+      }
+      if (scrolledAway) {
+        const atMatch = viewport.scrollTop;
+        await userEvent.wheel(viewport, { delta: { y: 900 } });
+        await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThanOrEqual(atMatch + 899));
+      }
+
+      const read = [
+        ...screen.container.querySelectorAll<HTMLElement>("[data-timeline-row-id]"),
+      ].find((row) => row.getBoundingClientRect().bottom > bounds.top + 1)!.dataset.timelineRowId!;
+      const before = rowTop(read);
+      const scrolledTo = viewport.scrollTop;
+      await screen.rerender(timeline(all, true));
+      await vi.waitFor(() => {
+        expect(viewport.scrollTop).toBeGreaterThan(scrolledTo + 500);
+        expect(Math.abs(rowTop(read) - before)).toBeLessThanOrEqual(2);
+      });
+    },
+  );
+
   function FindFollowTimeline({
     entries,
     routeThreadKey,

@@ -2058,7 +2058,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 // A restore owns the scroll position until it lands. Anchoring would
                 // move it for the previous thread's header as the list swaps threads.
                 maintainVisibleContentPosition={
-                  findActive || citationPositioning || restoringThreadPosition
+                  citationPositioning || restoringThreadPosition
                     ? false
                     : maintainVisibleContentPosition
                 }
