@@ -99,6 +99,7 @@ import {
   formatNextScheduledTaskRun,
   formatRunAtDate,
   formatRunAtTime,
+  formatTime,
   parseIntervalMinutes,
   scheduleDraftForTask,
   scheduleFromDraft,
@@ -330,7 +331,7 @@ function EnvironmentTaskTemplates(props: { readonly target: SettingsTarget }) {
               {m(template.description)}
             </Text>
             <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
-              {m(template.badge)}
+              {m(template.badge(formatTime))}
             </Text>
           </View>
           <Button
