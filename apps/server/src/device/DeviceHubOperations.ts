@@ -91,7 +91,7 @@ const ServeEmuHealth = Schema.Struct({
 });
 
 // Hub diagnostics can carry a whole stderr dump.
-const boundDiagnostics = (text: string) =>
+export const boundDiagnostics = (text: string) =>
   text.length > 2_000 ? `${text.slice(0, 1_999).replace(/[\uD800-\uDBFF]$/u, "")}…` : text;
 
 // The hub's `error` is a util.inspect of Node's exec error; the stack and the

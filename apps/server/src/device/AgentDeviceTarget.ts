@@ -1,5 +1,6 @@
 import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
 import { DeviceOperationError } from "@t3tools/contracts/device";
+import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -12,6 +13,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import type { AgentDaemonEndpoint } from "./DeviceHost.ts";
+import { boundDiagnostics } from "./DeviceHubOperations.ts";
 
 const encodeEndpoint = Schema.encodeEffect(
   Schema.fromJsonString(
@@ -81,7 +83,34 @@ const AgentCloseResult = Schema.Union([
       data: Schema.Struct({ code: Schema.Literal("SESSION_NOT_FOUND") }),
     }),
   }),
+  Schema.Struct({
+    error: Schema.Struct({
+      message: Schema.String,
+      code: Schema.optionalKey(Schema.Unknown),
+      data: Schema.optionalKey(Schema.Unknown),
+    }),
+  }),
 ]);
+
+const CLOSE_TIMEOUT_SECONDS = 15;
+
+export class AgentDeviceCloseError extends Schema.TaggedError<AgentDeviceCloseError>()(
+  "AgentDeviceCloseError",
+  {
+    session: Schema.String,
+    reason: Schema.Literals(["refused", "timeout"]),
+    diagnostics: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return this.reason === "timeout"
+      ? `Device close timed out: agent-device did not answer within ${CLOSE_TIMEOUT_SECONDS} seconds and may still be closing its session. Call device_close again.`
+      : `Device close failed: agent-device could not close its session.\n\n${this.diagnostics ?? ""}`.trimEnd();
+  }
+}
+
+export const isAgentDeviceCloseError = Schema.is(AgentDeviceCloseError);
 
 /** Ends an agent-device session on a running daemon; an already-released session succeeds. */
 export const releaseAgentDeviceSession =
@@ -95,14 +124,32 @@ export const releaseAgentDeviceSession =
         params: { command: "close", session, positionals: [], flags: {} },
       }),
       Effect.flatMap((request) => http.pipe(HttpClient.withScope).execute(request)),
-      // agent-device reports an already-released session as HTTP 404.
-      Effect.filterOrElse((response) => response.status === 404, HttpClientResponse.filterStatusOk),
+      // agent-device answers a refusal with HTTP 500 and an already-released session with 404.
       Effect.flatMap(HttpClientResponse.schemaBodyJson(AgentCloseResult)),
       Effect.scoped,
-      Effect.timeout(Duration.seconds(15)),
-      Effect.asVoid,
-      Effect.mapError(
-        (cause) =>
-          new DeviceOperationError({ operation: "close", reason: "request_failed", cause }),
+      Effect.timeout(Duration.seconds(CLOSE_TIMEOUT_SECONDS)),
+      Effect.flatMap((body) =>
+        "error" in body && "message" in body.error
+          ? new AgentDeviceCloseError({
+              session,
+              reason: "refused",
+              diagnostics: boundDiagnostics(body.error.message),
+              // Schema.Defect sends an Error's name and message only, so code and data stay here.
+              cause: Object.assign(new Error(body.error.message), {
+                code: body.error.code,
+                data: body.error.data,
+              }),
+            })
+          : Effect.void,
       ),
+      Effect.mapError((error) => {
+        const cause = Cause.isTimeoutError(error)
+          ? new AgentDeviceCloseError({ session, reason: "timeout", cause: error })
+          : error;
+        return new DeviceOperationError({
+          operation: "close",
+          reason: isAgentDeviceCloseError(cause) ? "command_failed" : "request_failed",
+          cause,
+        });
+      }),
     );
