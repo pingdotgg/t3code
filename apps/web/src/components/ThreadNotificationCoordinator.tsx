@@ -58,6 +58,10 @@ import {
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
+import {
+  openNotifiedGuide,
+  presentGuideFallback,
+} from "./pullRequest/guide/PullRequestGuideRunCoordinator";
 import { toastManager } from "./ui/toast";
 import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
@@ -363,7 +367,11 @@ export function startThreadNotifications(
     },
   });
   const stopNativeEvents = nativeNotifications?.onEvent((event) => {
-    if (event.type === "failed") return fallback(event.notification);
+    if (event.type === "failed") {
+      if ("reference" in event.notification) presentGuideFallback(router, event.notification);
+      else fallback(event.notification);
+      return;
+    }
     if (event.type === "restore") {
       const hydrated = isClientSettingsHydrated();
       const disabled = hydrated && !hasDesktopNotifications(getClientSettings().notificationMode);
@@ -383,6 +391,10 @@ export function startThreadNotifications(
       }
       closeHiddenPending();
       setNotificationBadge(badged.size);
+      return;
+    }
+    if ("reference" in event.target) {
+      void openNotifiedGuide(router, event.target);
       return;
     }
     const { id, environmentId, threadId } = event.target;

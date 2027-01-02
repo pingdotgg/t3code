@@ -8,11 +8,9 @@ import {
 import { toAsciiDecimal } from "@t3tools/client-runtime/ascii-digits";
 import type { ModelSettingKey } from "@t3tools/client-runtime/settings-models";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
-import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
-import { settingSwitchTargets } from "@t3tools/client-runtime/setting-switch";
+import { autoSettleDays } from "@t3tools/client-runtime/setting-switch";
 import {
   clampAutoSettleDays,
-  planAutoSettleSettingsSync,
   planEnvironmentPatches,
   uniformMobileSetting,
 } from "@t3tools/client-runtime/state/scoped-server-settings";
@@ -33,12 +31,11 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
   codexMcpToolApprovalKey,
-  DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
 } from "@t3tools/contracts/settings";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -53,15 +50,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard, prompt } from "../../ui/uikit.ts";
 import { MERGE_METHOD_LABELS } from "../pull-requests/pullRequestPresentation.ts";
-import {
-  ChoiceMenuRow,
-  Note,
-  ScopedToggleRow,
-  SETTINGS_SECTION_GAP,
-  SettingsPage,
-  ToggleRow,
-  ValueRow,
-} from "./controls.tsx";
+import { ChoiceMenuRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ValueRow } from "./controls.tsx";
 import { type SettingsTarget, SettingsFilterBar } from "./EnvironmentPicker.tsx";
 import { ModelSettingRow } from "./ModelSettingRow.tsx";
 import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
@@ -70,7 +59,7 @@ import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { saveEnvironmentSetting, saveSettings } from "./settingsWrites.ts";
 import { SettingSwitch } from "./SettingSwitch.tsx";
 import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
-import { useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
+import { type ScopedSettings, useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
 import { SourceControlProviderList } from "./SourceControlProviderList.tsx";
 import { IssueTrackerList } from "./IssueTrackerList.tsx";
 import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts.ts";
@@ -204,8 +193,6 @@ const SUBMODULE_CHOICES: ReadonlyArray<Choice<WorktreeSubmodules | null>> = [
   },
 ];
 
-const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
-
 /** "last" reuses the method last picked on the device. */
 const MERGE_METHOD_CHOICES: ReadonlyArray<{
   readonly id: PullRequestMergeMethod | "last";
@@ -221,6 +208,9 @@ type BooleanSettingKey = {
   [K in keyof ServerSettings]-?: ServerSettings[K] extends boolean ? K : never;
 }[keyof ServerSettings];
 
+const dayCount = (count: number) =>
+  msg`${plural({ count }, { one: part`${{ count }} day`, other: part`${{ count }} days` })}`;
+
 function AutoSettleDaysField(props: {
   readonly value: number;
   readonly disabled: boolean;
@@ -230,15 +220,7 @@ function AutoSettleDaysField(props: {
   const m = useMessages();
   const canDecrease = !props.disabled && props.value > MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
   const canIncrease = !props.disabled && props.value < MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
-  const label = m(
-    msg`${plural(
-      { count: props.value },
-      {
-        one: part`${{ count: props.value }} day`,
-        other: part`${{ count: props.value }} days`,
-      },
-    )}`,
-  );
+  const label = m(dayCount(props.value));
   const enterDays = async () => {
     if (props.disabled) return;
     const raw = await prompt({
@@ -418,13 +400,6 @@ export function ServerSettingsScreen() {
       return !disabled && open.some((target) => target.sources[key] === "project");
     });
 
-  const autoSettle = availability(["sidebarAutoSettleOnMerge", "sidebarAutoSettleAfterDays"]);
-  const autoSettleRef = autoSettle.targets[0];
-  const autoSettleSync =
-    autoSettleRef === undefined
-      ? null
-      : planAutoSettleSettingsSync(autoSettleRef, autoSettle.targets);
-
   /** One setting with a few choices: its value, and a menu that explains each of them. */
   const choiceRow = <K extends keyof ServerSettings>(
     key: K,
@@ -466,17 +441,6 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description: string) => (
-    <ToggleRow
-      title={title}
-      description={description}
-      note={availability([key]).note}
-      value={uniform(key)}
-      disabled={disabledFor(key)}
-      onChange={(value) => void write({ [key]: value } as ServerSettingsPatch)}
-    />
-  );
-
   const switchRow = (
     setting: BooleanSettingKey,
     icon: string,
@@ -511,15 +475,10 @@ export function ServerSettingsScreen() {
   };
 
   const inactive = availability(["sidebarAutoSettleAfterDays"]);
-  const inactiveDays = inactive.targets.flatMap(
-    ({ settings }) => settings.sidebarAutoSettleAfterDays ?? [],
-  );
-  /** The first count in use, so turning it on for the rest keeps what is already set. */
-  const afterDays = inactiveDays[0] ?? AUTO_SETTLE_DEFAULT_DAYS;
-  const settlesInactive = inactiveDays.length === inactive.targets.length;
+  const { days, inUse, onEverywhere } = autoSettleDays(inactive.targets);
   // An older environment would settle these threads anyway.
   const offersKeepPullRequests =
-    inactiveDays.length > 0 &&
+    inUse.length > 0 &&
     targets.every(
       ({ environment }) =>
         environment.serverConfig.environment.capabilities.threadAutoSettlementScope === true,
@@ -630,7 +589,7 @@ export function ServerSettingsScreen() {
                 m(msg("Let agents use the browser")),
               )}
             </GroupedSection>
-            {!projectSelected && autoSettleRef !== undefined ? (
+            {projectSelected ? null : (
               <GroupedSection
                 separated
                 title={m(msg("Usage limits"))}
@@ -653,97 +612,33 @@ export function ServerSettingsScreen() {
                   m(msg("Until their limits reset")),
                 )}
               </GroupedSection>
-            ) : null}
-            {autoSettleRef !== undefined ? (
-              <GroupedSection separated title={m(msg("Auto-settle"))}>
-                {switchRow(
-                  "sidebarAutoSettleOnMerge",
-                  "arrow.triangle.merge",
-                  m(msg("Merged threads")),
-                  m(msg("When the pull request merges")),
-                )}
-                <ScopedToggleRow
-                  icon="clock"
-                  title={m(msg("Inactive threads"))}
-                  description={m(msg("After days without activity"))}
-                  state={scopedSwitch(
-                    settingSwitchTargets(
-                      targets,
-                      ["sidebarAutoSettleAfterDays"],
-                      (settings) => settings.sidebarAutoSettleAfterDays !== null,
-                      access,
-                      m,
-                    ),
-                    m,
-                  )}
-                  saving={false}
-                  onChange={(on) =>
-                    void write({ sidebarAutoSettleAfterDays: on ? afterDays : null })
-                  }
-                />
-                {settlesInactive ? (
-                  <View
-                    layout={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 12,
-                      minHeight: 52,
-                      paddingLeft: 54,
-                      paddingRight: 18,
-                      paddingTop: 8,
-                      paddingBottom: 8,
-                    }}
-                  >
-                    <View layout={{ flex: 1, gap: 2 }}>
-                      <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
-                        {m(msg("Inactive days"))}
-                      </Text>
-                      {inactive.note === undefined ? null : (
-                        <Text
-                          fontSize={14}
-                          color={theme.muted}
-                          numberOfLines={1}
-                          ellipsizeMode="tail"
-                        >
-                          {inactive.note}
-                        </Text>
-                      )}
-                    </View>
-                    <AutoSettleDaysField
-                      value={afterDays}
-                      disabled={inactive.disabled}
-                      onValueChange={(value) => void write({ sidebarAutoSettleAfterDays: value })}
-                    />
-                  </View>
-                ) : null}
-                {offersKeepPullRequests
-                  ? switchRow(
-                      "sidebarAutoSettleKeepPullRequests",
-                      "arrow.triangle.pull",
-                      m(msg("Keep threads with a PR")),
-                      m(msg("Until it merges or closes")),
-                    )
-                  : null}
-              </GroupedSection>
-            ) : null}
-            {autoSettleSync !== null && autoSettleSync.mismatches.length > 0 ? (
-              <GroupedSection title={m(msg("Across environments"))}>
-                <View layout={{ gap: 10, padding: 18 }}>
-                  <Text fontSize={16} color={theme.foreground}>
-                    {m(msg("Auto-settle defaults differ"))}
-                  </Text>
-                  <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-                    {autoSettleSync.mismatches.map((mismatch) => mismatch.label).join(", ")}
-                  </Text>
-                  <Button
-                    label={m(msg("Apply auto-settle defaults"))}
-                    tone="secondary"
-                    disabled={autoSettle.disabled}
-                    onPress={() => void write(autoSettleSync.patch)}
-                  />
-                </View>
-              </GroupedSection>
-            ) : null}
+            )}
+            <GroupedSection separated title={m(msg("Auto-settle"))}>
+              {switchRow(
+                "sidebarAutoSettleOnMerge",
+                "arrow.triangle.merge",
+                m(msg("Merged threads")),
+                m(msg("When the pull request merges")),
+              )}
+              <SettingSwitch
+                page={settingsPage}
+                setting="sidebarAutoSettleAfterDays"
+                isOn={(settings) => settings.sidebarAutoSettleAfterDays !== null}
+                patch={(on) => ({ sidebarAutoSettleAfterDays: on ? days : null })}
+                icon="clock"
+                title={m(msg("Inactive threads"))}
+                description={m(msg("After days without activity"))}
+              />
+              {onEverywhere ? <InactiveDaysRow page={settingsPage} /> : null}
+              {offersKeepPullRequests
+                ? switchRow(
+                    "sidebarAutoSettleKeepPullRequests",
+                    "arrow.triangle.pull",
+                    m(msg("Keep threads with a PR")),
+                    m(msg("Until it merges or closes")),
+                  )
+                : null}
+            </GroupedSection>
             <GroupedSection separated title={m(msg("Text generation"))}>
               {modelRow("textGenerationModelSelection", "brain", m(msg("Model")))}
               {textRow("threadTitleInstructions", "textformat")}
@@ -926,10 +821,8 @@ export function ServerSettingsScreen() {
 
         {page === "maintenance" ? (
           <MaintenanceSections
-            projectSelected={projectSelected}
-            toggle={toggle}
+            page={settingsPage}
             onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
-            targets={selectedTargets}
           />
         ) : null}
       </SettingsPage>
@@ -939,38 +832,86 @@ export function ServerSettingsScreen() {
 
 const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { footer });
 
+/** The count of inactive days, or a menu of the counts in use while they differ. */
+function InactiveDaysRow({ page }: { readonly page: ScopedSettings }) {
+  const m = useMessages();
+  const theme = useTheme();
+  const { targets, disabled, note } = page.availability(["sidebarAutoSettleAfterDays"]);
+  const { days, inUse } = autoSettleDays(targets);
+  const write = (value: number) => void page.write({ sidebarAutoSettleAfterDays: value });
+  const title = m(msg("Inactive days"));
+  if (inUse.length > 1) {
+    return (
+      <ChoiceMenuRow
+        indented
+        label={title}
+        options={inUse.map(({ count, setOn }) => ({
+          id: String(count),
+          title: dayCount(count),
+          description: setOn,
+        }))}
+        selected={null}
+        unselected={m(msg({ context: "values differ across targets" })`Mixed`)}
+        disabled={disabled}
+        {...(note === undefined ? {} : { line: note })}
+        onSelect={(id) => write(Number(id))}
+      />
+    );
+  }
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 52,
+        paddingLeft: 54,
+        paddingRight: 18,
+        // As tall as the menu row it takes turns with, so picking a count moves nothing.
+        paddingTop: 10,
+        paddingBottom: 10,
+      }}
+    >
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
+          {title}
+        </Text>
+        {note === undefined ? null : (
+          <Text fontSize={14} color={theme.muted} numberOfLines={1} ellipsizeMode="tail">
+            {note}
+          </Text>
+        )}
+      </View>
+      <AutoSettleDaysField value={days} disabled={disabled} onValueChange={write} />
+    </View>
+  );
+}
+
 function MaintenanceSections(props: {
-  readonly projectSelected: boolean;
-  readonly targets: ReadonlyArray<SettingsTarget>;
-  readonly toggle: (
-    key:
-      | "enableProviderUpdateChecks"
-      | "continueThreadsAfterServerUpdate"
-      | "keepAwakeWhileAgentsWork",
-    title: string,
-    description: string,
-  ) => ReactNode;
+  readonly page: ScopedSettings;
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
+  const { page } = props;
+  const { projectSelected, selectedTargets } = page;
   const m = useMessages();
   const symbolOf = useEnvironmentSymbol();
-  const feedback = props.projectSelected
+  const feedback = projectSelected
     ? []
-    : props.targets.filter(
+    : selectedTargets.filter(
         (entry) => entry.serverConfig.environment.capabilities.agentFeedback === true,
       );
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
-      {props.projectSelected ? null : (
+      {projectSelected ? null : (
         <DatabaseStorageNotice
-          targets={props.targets.filter(
+          targets={selectedTargets.filter(
             (target) => target.serverConfig.environment.capabilities.databaseStorage === true,
           )}
         />
       )}
-      {props.projectSelected ? null : (
+      {projectSelected ? null : (
         <GroupedSection title={m(msg("Manage environments"))}>
-          {props.targets.map((target) => (
+          {selectedTargets.map((target) => (
             <GroupedRow
               key={target.environmentId}
               icon={symbolOf(target.environmentId)}
@@ -982,36 +923,34 @@ function MaintenanceSections(props: {
           ))}
         </GroupedSection>
       )}
-      <GroupedSection title={m(msg("Updates"))}>
-        {props.toggle(
-          "enableProviderUpdateChecks",
-          m(msg("Check provider updates")),
-          m(
-            msg(
-              "Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.",
-            ),
-          ),
-        )}
-        {props.toggle(
-          "continueThreadsAfterServerUpdate",
-          m(msg("Continue after restart")),
-          m(msg("Resume interrupted threads after an update or restart.")),
-        )}
-        {props.toggle(
-          "keepAwakeWhileAgentsWork",
-          m(msg("Keep awake while agents work")),
-          m(
-            msg(
-              "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
-            ),
-          ),
-        )}
+      <GroupedSection separated title={m(msg("Updates"))}>
+        <SettingSwitch
+          page={page}
+          setting="enableProviderUpdateChecks"
+          icon="arrow.clockwise"
+          title={m(msg("Check provider updates"))}
+          description={m(msg("Also updates model lists"))}
+        />
+        <SettingSwitch
+          page={page}
+          setting="continueThreadsAfterServerUpdate"
+          icon="arrow.uturn.forward"
+          title={m(msg("Continue after restart"))}
+          description={m(msg("Resume interrupted threads"))}
+        />
+        <SettingSwitch
+          page={page}
+          setting="keepAwakeWhileAgentsWork"
+          icon="bolt.circle"
+          title={m(msg("Keep awake"))}
+          description={m(msg("While agents work"))}
+        />
       </GroupedSection>
       {feedback.map((entry) => (
         <AgentFeedbackSection
           key={`feedback:${entry.environmentId}`}
           environment={entry}
-          single={props.targets.length === 1}
+          single={selectedTargets.length === 1}
         />
       ))}
       {feedback.length === 0 ? null : (

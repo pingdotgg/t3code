@@ -3,11 +3,14 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import type { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
+
+import * as clientSettings from "~/hooks/useSettings";
 
 import { guideRunKey, useGuideRunStore } from "./guideRunStore";
 import { startGuideRunNotifications } from "./PullRequestGuideRunCoordinator";
@@ -150,4 +153,56 @@ it("lets a status read slower than the poll interval finish", async () => {
   await vi.advanceTimersByTimeAsync(0);
   expect(useGuideRunStore.getState().watches[key]).toBe(undefined);
   stop();
+});
+
+it("shows a finished guide through the desktop app on Windows, where a late click still works", () => {
+  using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+  vi.useFakeTimers();
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const shown: string[] = [];
+  vi.stubGlobal("document", { visibilityState: "hidden", hasFocus: () => false });
+  vi.stubGlobal(
+    "Notification",
+    class extends EventTarget {
+      static permission = "granted";
+      constructor(title: string) {
+        super();
+        shown.push(`web: ${title}`);
+      }
+      close() {}
+    },
+  );
+  vi.stubGlobal("window", {
+    focus: () => undefined,
+    desktopBridge: {
+      getClientPlatform: () => "win32",
+      revealWindow: () => Promise.resolve(),
+      threadNotifications: {
+        show: ({ title }: { title: string }) => {
+          shown.push(`desktop app: ${title}`);
+          return Promise.resolve(true);
+        },
+        close: () => Promise.resolve(),
+        setReady: () => Promise.resolve(),
+        onEvent: () => () => undefined,
+      },
+    },
+  });
+  const settings = vi
+    .spyOn(clientSettings, "getClientSettings")
+    .mockReturnValue({ ...DEFAULT_CLIENT_SETTINGS, notificationMode: "notifications" });
+  using _settings = { [Symbol.dispose]: () => settings.mockRestore() };
+  const { registry, stop, watch } = setup();
+  const atom = guideAtom(`${environmentId}:1`);
+  registry.set(atom, AsyncResult.success(running));
+  watch(1);
+  registry.set(
+    atom,
+    AsyncResult.success({
+      guide: { generatedAt: "2026-12-01T00:00:00.000Z" },
+      run: null,
+    } as unknown as PullRequestReviewGuideResult),
+  );
+  stop();
+  expect(shown).toEqual(["desktop app: Review guide ready"]);
 });

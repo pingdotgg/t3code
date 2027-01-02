@@ -643,18 +643,6 @@ export function planEnvironmentPatches(
   };
 }
 
-export type AutoSettleSettings = Pick<
-  ServerSettings,
-  "sidebarAutoSettleAfterDays" | "sidebarAutoSettleOnMerge"
->;
-
-interface AutoSettleSyncTarget {
-  readonly environmentId: EnvironmentId;
-  readonly projectId?: ProjectId | null;
-  readonly label: string;
-  readonly settings: AutoSettleSettings | null;
-}
-
 export function clampAutoSettleDays(value: number): number {
   if (!Number.isFinite(value)) return MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
   return Math.min(
@@ -679,27 +667,4 @@ export function toggleSettingsEnvironment(
   if (next.has(toggledId)) next.delete(toggledId);
   else next.add(toggledId);
   return ids.every((id) => next.has(id)) ? null : next;
-}
-
-export function planAutoSettleSettingsSync(
-  reference: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId?: ProjectId | null;
-    readonly settings: AutoSettleSettings;
-  },
-  targets: readonly AutoSettleSyncTarget[],
-) {
-  const patch: AutoSettleSettings = {
-    sidebarAutoSettleAfterDays: reference.settings.sidebarAutoSettleAfterDays,
-    sidebarAutoSettleOnMerge: reference.settings.sidebarAutoSettleOnMerge,
-  };
-  const mismatches = targets.filter(
-    (target) =>
-      (target.environmentId !== reference.environmentId ||
-        target.projectId !== reference.projectId) &&
-      target.settings !== null &&
-      (target.settings.sidebarAutoSettleAfterDays !== patch.sidebarAutoSettleAfterDays ||
-        target.settings.sidebarAutoSettleOnMerge !== patch.sidebarAutoSettleOnMerge),
-  );
-  return { patch, mismatches };
 }
