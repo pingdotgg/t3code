@@ -60,6 +60,7 @@ function labelForKind(kind: ServerProviderUsageWindow["kind"]): string {
 /** primary/secondary are positions; without windowDurationMins, paid plans use 5-hour/weekly windows and Free/Go use monthly. */
 function codexRateLimitsToWindows(
   snapshot: CodexRateLimitSnapshot,
+  checkedAt?: string,
 ): ReadonlyArray<ServerProviderUsageWindow> {
   // Keep model-specific limits out of main allowance rows; older CLIs omit limit IDs.
   if (snapshot.limitId && snapshot.limitId !== "codex") return [];
@@ -74,7 +75,12 @@ function codexRateLimitsToWindows(
     const windowDurationMins =
       typeof window.windowDurationMins === "number" ? window.windowDurationMins : fallbackMins;
     const kind = kindForDuration(windowDurationMins);
-    const resetsAt = isoFromEpochSeconds(window.resetsAt);
+    // OpenAI reports an idle window as resetting a full window from now (allow a minute of skew).
+    const isIdle =
+      checkedAt !== undefined &&
+      window.usedPercent === 0 &&
+      (window.resetsAt ?? 0) * 1000 - Date.parse(checkedAt) > (windowDurationMins - 1) * 60_000;
+    const resetsAt = isIdle ? undefined : isoFromEpochSeconds(window.resetsAt);
     windows.push({
       id,
       kind,
@@ -124,7 +130,10 @@ export function codexRateLimitsToLimits(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+  const windows = codexRateLimitsToWindows(
+    input.rateLimitsByLimitId?.codex ?? input.snapshot,
+    input.checkedAt,
+  );
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
