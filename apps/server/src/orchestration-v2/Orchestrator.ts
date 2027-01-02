@@ -20454,7 +20454,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return nodes.some((node) => node.runId === resultRun.id);
   });
 
-  const heldByOwedWakeProviderThreads = new Set<string>();
+  const owedWakeHolds = new Map<
+    ThreadId,
+    {
+      readonly providerThreadId: ProviderThreadId;
+      readonly providerSessionId: ProviderSessionId;
+    }
+  >();
   const childOwesBackgroundWake = Effect.fn("Orchestrator.childOwesBackgroundWake")(function* (
     child: Pick<DelegatedChildControls, "thread"> & {
       readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
@@ -20486,10 +20492,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(Effect.orElseSucceed(() => Option.none())),
     );
     if (live?.owesBackgroundWake === undefined) return false;
-    // Record the hold before reading: the wake can retire while this reads. Only the roster event
-    // that follows clears it, since a wait can check before settlement sees that event.
-    heldByOwedWakeProviderThreads.add(owner.id);
-    return yield* live.owesBackgroundWake(owner);
+    // Record the hold before reading, since the wake can retire during the read. A wait can also
+    // read before settlement sees that event, so an earlier hold stays until the event clears it.
+    const earlier = owedWakeHolds.get(child.thread.id);
+    const hold = { providerThreadId: owner.id, providerSessionId: owner.providerSessionId };
+    owedWakeHolds.set(child.thread.id, hold);
+    const owes = yield* live.owesBackgroundWake(owner);
+    if (!owes && earlier === undefined && owedWakeHolds.get(child.thread.id) === hold) {
+      owedWakeHolds.delete(child.thread.id);
+    }
+    return owes;
   });
 
   const childAwaitsFollowUp = (
@@ -24180,8 +24192,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (event.payload.status === "resolved" &&
             (event.payload.decision === "cancel" || event.payload.decision === "decline")))
       );
+    const hold = owedWakeHolds.get(event.threadId);
+    // A session that ended takes its owed wake with it, and an empty roster gets no update.
+    if (event.type === "provider-session.updated") {
+      return (
+        (event.payload.status === "stopped" || event.payload.status === "error") &&
+        hold?.providerSessionId === event.payload.id &&
+        owedWakeHolds.delete(event.threadId)
+      );
+    }
     if (event.type !== "provider-thread.updated") return false;
-    const releasedOwedWakeHold = heldByOwedWakeProviderThreads.delete(event.payload.id);
+    const releasedOwedWakeHold =
+      hold?.providerThreadId === event.payload.id && owedWakeHolds.delete(event.threadId);
     const holding = new Set(
       (event.payload.pendingBackgroundTasks ?? [])
         .filter((task) => backgroundWorkHoldsCompletion([task]))
@@ -24206,6 +24228,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       eventSink.stream({
         afterSequence: terminalEventsAfterSequence,
         eventType: "runtime-request.updated",
+      }),
+    ),
+    Stream.merge(
+      eventSink.stream({
+        afterSequence: terminalEventsAfterSequence,
+        eventType: "provider-session.updated",
       }),
     ),
     Stream.tap(releaseHeldWakesOnUpdate),

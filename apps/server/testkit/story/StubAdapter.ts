@@ -47,6 +47,7 @@ export interface StoryProviderConfig {
   readonly commands?: ReadonlyArray<string>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
+  readonly owesBackgroundWake?: ProviderAdapter.ProviderAdapterSessionRuntime["owesBackgroundWake"];
   readonly backgroundTaskProbeAfterStop?: ProviderAdapter.ProviderAdapterSessionRuntime["backgroundTaskProbeAfterStop"];
   readonly processExit?: Effect.Effect<void>;
   readonly idleTimeoutMs?: number;
@@ -208,6 +209,9 @@ export const make = (input: {
         ...(input.config.hasRunningDetachedCommand === undefined
           ? {}
           : { hasRunningDetachedCommand: input.config.hasRunningDetachedCommand }),
+        ...(input.config.owesBackgroundWake === undefined
+          ? {}
+          : { owesBackgroundWake: input.config.owesBackgroundWake }),
         ...(input.config.processExit === undefined
           ? {}
           : { processExit: input.config.processExit }),

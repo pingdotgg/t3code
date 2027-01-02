@@ -1011,6 +1011,7 @@ export const ProviderEvents = {
   backgroundTasks: (
     threadId: ThreadId,
     tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+    options: { readonly sessionScoped?: true } = {},
   ) =>
     builder(
       threadId,
@@ -1031,6 +1032,7 @@ export const ProviderEvents = {
               driver: turn.driver,
               providerThread: { ...providerThread, pendingBackgroundTasks: tasks, updatedAt: now },
               pendingBackgroundWork: tasks.length > 0,
+              ...options,
             },
           ],
           ingested: (event) =>
