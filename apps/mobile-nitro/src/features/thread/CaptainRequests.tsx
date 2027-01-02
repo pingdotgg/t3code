@@ -18,7 +18,7 @@ import { dismissUserInput, respondingRequestsAtom } from "../../state/threadRequ
 import { captainRequestsAtom, shownCaptainRequestAtom } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { AccessibilityTitle, Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { SecretRequestCard } from "./AgentRequestCards.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
@@ -124,7 +124,10 @@ export function CaptainRequests(props: {
           onPress={() => props.onOpenThread({ environmentId, threadId }, title)}
           layout={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}
         >
-          <Icon name="questionmark.circle.fill" size={15} color={theme.warningForeground} />
+          <View>
+            <Icon name="questionmark.circle.fill" size={15} color={theme.warningForeground} />
+            <AccessibilityTitle title={m(msg({ context: "agent status" })`Needs you`)} />
+          </View>
           <Text
             fontSize={13}
             fontWeight="bold"

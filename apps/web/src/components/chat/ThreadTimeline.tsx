@@ -1,11 +1,15 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   type CaptainCounts,
+  captainCountsBesideRequests,
   captainStatus,
+  isCaptainsOwn,
   selectCaptainConversation,
 } from "@t3tools/client-runtime/state/captain";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadCaptain } from "@t3tools/contracts/orchestrationV2";
-import { useMessages } from "gt-react";
+import * as Atom from "effect/reactivity/Atom";
+import { useGT, useMessages } from "gt-react";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
@@ -14,6 +18,7 @@ import {
   useThreadNodes,
   useTimelineVisibleTurnItems,
 } from "../../state/entities";
+import { shownCaptainRequestAtom } from "../../state/threads";
 import {
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -25,6 +30,8 @@ import { FileLinkOpenerContext } from "../files/fileLinkOpener";
 import { openFileLinkFromChat } from "../files/FilePreviewDialog";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { CaptainTimelineContext } from "./TimelineRowParts";
+
+const NO_CAPTAIN_REQUEST_ATOM = Atom.make({ index: 0, request: undefined, folded: false });
 
 /**
  * The timeline with the streamed text. ChatView reads the thread through its quiet
@@ -60,9 +67,21 @@ export function ThreadTimeline({
   captainCounts: CaptainCounts;
   onShowCaptainActivity: () => void;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const allTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
   const visibleTurnItems = selectCaptainConversation(allTurnItems, captain);
+  const { request } = useAtomValue(
+    captain === null || threadDetailRef === null
+      ? NO_CAPTAIN_REQUEST_ATOM
+      : shownCaptainRequestAtom(threadDetailRef),
+  );
+  const requestTitle =
+    request === undefined || threadDetailRef === null
+      ? null
+      : isCaptainsOwn(request, threadDetailRef)
+        ? gt`Captain`
+        : request.thread.title;
   const status =
     captain === null || detailLoading
       ? null
@@ -72,7 +91,7 @@ export function ThreadTimeline({
             shown: visibleTurnItems,
             sending: entriesInput.optimisticMessages.length > 0 && captainWorking,
             working: captainWorking,
-            counts: captainCounts,
+            counts: captainCountsBesideRequests(captainCounts, request !== undefined),
           },
           m,
         );
@@ -107,6 +126,15 @@ export function ThreadTimeline({
   return (
     <FileLinkOpenerContext value={openFileLinkFromChat}>
       <CaptainTimelineContext value={captain !== null}>
+        {captain === null ? null : (
+          // The card above the composer shows this; here a screen reader hears each one come in.
+          <span role="status" className="sr-only">
+            {requestTitle === null ? null : (
+              // Another thread with the same title is heard too.
+              <span key={request?.thread.id}>{gt`${{ title: requestTitle }} needs you`}</span>
+            )}
+          </span>
+        )}
         <MessagesTimeline
           {...timelineProps}
           {...(status !== null

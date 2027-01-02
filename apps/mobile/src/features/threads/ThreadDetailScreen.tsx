@@ -3,6 +3,7 @@ import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
   captainCounts,
+  captainCountsBesideRequests,
   type CaptainCounts,
   captainMenuState,
   canRemoveFromCaptain,
@@ -206,6 +207,7 @@ import {
 } from "../../state/thread-composer-error";
 import {
   captainRequestThreadsAtom,
+  shownCaptainRequestAtom,
   environmentThreadDetails,
   environmentThreadShells,
   runningCaptainAtom,
@@ -514,6 +516,7 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
 const NO_RUNNING_CAPTAIN_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
+const NO_CAPTAIN_REQUEST_ATOM = Atom.make({ index: 0, request: undefined, folded: false });
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 const NOT_CATCHING_UP_ATOM = Atom.make(false).pipe(
   Atom.withLabel("mobile-thread-catching-up:empty"),
@@ -798,6 +801,13 @@ function ThreadDetailBody(
       ? captainRequestThreadsAtom(props.selectedThreadDetailRef)
       : NO_REQUEST_THREADS_ATOM,
   );
+  // The card waits while the captain's own question has the composer's place.
+  const captainRequestShown =
+    useAtomValue(
+      isCaptain && props.selectedThreadDetailRef !== null && props.activePendingUserInput === null
+        ? shownCaptainRequestAtom(props.selectedThreadDetailRef)
+        : NO_CAPTAIN_REQUEST_ATOM,
+    ).request !== undefined;
   const editingRunId = props.queuedRunEdit?.runId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
   useEffect(() => {
@@ -2083,7 +2093,10 @@ function ThreadDetailBody(
                       {...feedProps}
                       pendingCreationMessage={props.pendingCreationMessage ?? null}
                       captainWorking={props.activeThreadBusy || props.activeWorkStartedAt !== null}
-                      captainCounts={captainCounts(props.selectedThread, captainRequestThreads)}
+                      captainCounts={captainCountsBesideRequests(
+                        captainCounts(props.selectedThread, captainRequestThreads),
+                        captainRequestShown,
+                      )}
                     />
                   )}
                 </McpServerIconsProvider>
