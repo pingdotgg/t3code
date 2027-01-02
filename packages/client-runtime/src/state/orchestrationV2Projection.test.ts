@@ -613,6 +613,29 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     const next = applyOrchestrationV2ProjectionEvent(projection, event);
     expect(next?.visibleTurnItems).toEqual([inheritedRow]);
     expect(next?.visibleTurnItems[0]).toBe(inheritedRow);
+
+    // Item ids are only unique within a thread.
+    const sameIdRow = {
+      ...inheritedRow,
+      sourceItemId: local.id,
+      item: { ...inherited, id: local.id },
+    };
+    const updated = commandItem(local.id, "updated");
+    const updateLocal = (
+      runs: OrchestrationV2ThreadProjection["runs"],
+      visibleTurnItems: OrchestrationV2ThreadProjection["visibleTurnItems"],
+    ) =>
+      applyOrchestrationV2ProjectionEvent({ ...projection, runs, visibleTurnItems }, {
+        id: "event-local-update",
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: updated,
+      } as OrchestrationV2DomainEvent)?.visibleTurnItems;
+    expect(updateLocal([run], [sameIdRow])).toEqual([sameIdRow, { ...localRow, item: updated }]);
+    expect(updateLocal([{ ...run, status: "rolled_back" }], [sameIdRow, localRow])).toEqual([
+      sameIdRow,
+    ]);
   });
 });
 

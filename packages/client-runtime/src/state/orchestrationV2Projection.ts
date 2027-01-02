@@ -177,9 +177,11 @@ function latestBodies(projection: OrchestrationV2ThreadProjection): DedupedBodyS
 
 function removeVisibleItem(
   rows: OrchestrationV2ThreadProjection["visibleTurnItems"],
-  sourceItemId: OrchestrationV2TurnItem["id"],
+  item: Pick<OrchestrationV2TurnItem, "id" | "threadId">,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
-  const index = rows.findIndex((row) => row.sourceItemId === sourceItemId);
+  const index = rows.findIndex(
+    (row) => row.sourceItemId === item.id && row.sourceThreadId === item.threadId,
+  );
   if (index === -1) return rows;
   return renumberVisibleItems([...rows.slice(0, index), ...rows.slice(index + 1)]);
 }
@@ -298,7 +300,11 @@ function shouldDropMissingPartialTurnItem(
   ) {
     return false;
   }
-  if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
+  if (
+    projection.visibleTurnItems.some(
+      (row) => row.sourceItemId === item.id && row.sourceThreadId === item.threadId,
+    )
+  ) {
     return false;
   }
   if (item.runId === null) {
@@ -340,15 +346,15 @@ function upsertVisibleTurnItem(
   latestLocalTurnOrdinal: number | null | undefined,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
-  // Streamed updates land on the newest rows. Item ids are unique, so the
-  // search can start there.
+  // Streamed updates land on the newest rows, so the search starts there. A fork's
+  // inherited rows can repeat a local item id; only the thread tells them apart.
   let index = rows.length - 1;
   // The same scan checks whether a new item can append without the ordering
   // pass: it is later than every local row and no position needs renumbering.
   let canAppend = true;
   while (index >= 0) {
     const row = rows[index]!;
-    if (row.sourceItemId === item.id) break;
+    if (row.sourceItemId === item.id && row.sourceThreadId === item.threadId) break;
     if (
       row.position !== index ||
       (row.visibility === "local" && row.item.ordinal >= item.ordinal)
@@ -365,11 +371,7 @@ function upsertVisibleTurnItem(
     item,
   };
   const previous = index === -1 ? undefined : rows[index]!;
-  if (
-    previous !== undefined &&
-    previous.visibility === next.visibility &&
-    previous.sourceThreadId === next.sourceThreadId
-  ) {
+  if (previous !== undefined && previous.visibility === next.visibility) {
     if (previous.item === item) return rows;
     if (previous.item.ordinal === item.ordinal) {
       return replaceProjectionArrayItem(rows, index, { ...next, position: previous.position });
@@ -384,8 +386,8 @@ function upsertVisibleTurnItem(
   }
   if (index === -1 && canAppend) return [...rows, { ...next, position: rows.length }];
   // The item goes before the first later local row, as if its old row were
-  // removed first. Inserts, reorders, and inherited-to-local changes need
-  // this ordering pass; replacements above preserve every other row.
+  // removed first. Inserts and reorders need this ordering pass; replacements
+  // above preserve every other row.
   let insertion = rows.length;
   for (let candidate = 0; candidate < rows.length; candidate += 1) {
     const row = rows[candidate]!;
@@ -603,7 +605,7 @@ export function applyOrchestrationV2ProjectionEvent(
         ...next,
         visibleTurnItems: shouldShowLocalTurnItem(next, payload)
           ? upsertVisibleTurnItem(visible, payload, partialTimeline, latestLocalTurnOrdinal)
-          : removeVisibleItem(visible.visibleTurnItems, payload.id),
+          : removeVisibleItem(visible.visibleTurnItems, payload),
       };
     }
     case "checkpoint-scope.created":
@@ -717,7 +719,7 @@ function applyTurnItemTextDelta(
     ...next,
     visibleTurnItems: shouldShowLocalTurnItem(next, nextItem)
       ? upsertVisibleTurnItem(next, nextItem, partialTimeline, latestLocalTurnOrdinal)
-      : removeVisibleItem(next.visibleTurnItems, nextItem.id),
+      : removeVisibleItem(next.visibleTurnItems, nextItem),
   };
 }
 
