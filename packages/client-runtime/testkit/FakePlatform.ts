@@ -406,8 +406,9 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             }),
           getHostPin: (environmentId) =>
             Effect.sync(() => Option.fromUndefinedOr(hostPins.get(environmentId))),
-          putHostPin: (environmentId, pin) =>
+          putHostPin: (environmentId, pin, options) =>
             Effect.sync(() => {
+              if (options?.onlyIfUnset === true && hostPins.has(environmentId)) return;
               hostPins.set(environmentId, pin);
             }),
         }),

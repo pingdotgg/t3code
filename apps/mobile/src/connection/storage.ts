@@ -191,8 +191,8 @@ export const layer = Layer.effectContext(
         })),
       getHostPin: (environmentId) =>
         catalog.read.pipe(Effect.map((document) => hostPinFromCatalog(document, environmentId))),
-      putHostPin: (environmentId, pin) =>
-        catalog.update((document) => setHostPinInCatalog(document, environmentId, pin)),
+      putHostPin: (environmentId, pin, options) =>
+        catalog.update((document) => setHostPinInCatalog(document, environmentId, pin, options)),
     });
     const remoteTokenStore = TokenStore.make({
       get: (environmentId) =>

@@ -22,9 +22,11 @@ export class ConnectionCredentialStore extends Context.Service<
     readonly getHostPin: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<Option.Option<string>, ConnectionAttemptError>;
+    /** `onlyIfUnset` keeps a key already saved, checked and written in one step. */
     readonly putHostPin: (
       environmentId: EnvironmentId,
       pin: string,
+      options?: { readonly onlyIfUnset?: boolean },
     ) => Effect.Effect<void, ConnectionAttemptError>;
   }
 >()("@t3tools/client-runtime/connection/credentialStore/ConnectionCredentialStore") {}

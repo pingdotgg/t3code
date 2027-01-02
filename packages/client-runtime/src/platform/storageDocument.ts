@@ -365,13 +365,17 @@ export const setHostPinInCatalog = (
   document: ConnectionCatalogDocument,
   environmentId: EnvironmentId,
   pin: string,
-): ConnectionCatalogDocument => ({
-  ...document,
-  hostPins: replaceCatalogValue(document.hostPins ?? [], (value) => value.environmentId, {
-    environmentId,
-    pin,
-  }),
-});
+  options?: { readonly onlyIfUnset?: boolean },
+): ConnectionCatalogDocument =>
+  options?.onlyIfUnset === true && Option.isSome(hostPinFromCatalog(document, environmentId))
+    ? document
+    : {
+        ...document,
+        hostPins: replaceCatalogValue(document.hostPins ?? [], (value) => value.environmentId, {
+          environmentId,
+          pin,
+        }),
+      };
 
 export function setHeaderAddressInCatalog(
   document: ConnectionCatalogDocument,

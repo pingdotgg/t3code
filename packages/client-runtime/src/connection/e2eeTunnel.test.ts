@@ -18,7 +18,10 @@ const provideMemoryCredentials = Effect.provideServiceEffect(
       put: () => Effect.void,
       remove: () => Effect.void,
       getHostPin: (id) => Effect.sync(() => Option.fromUndefinedOr(pins.get(id))),
-      putHostPin: (id, pin) => Effect.sync(() => void pins.set(id, pin)),
+      putHostPin: (id, pin, options) =>
+        Effect.sync(() => {
+          if (options?.onlyIfUnset !== true || !pins.has(id)) pins.set(id, pin);
+        }),
     });
   }),
 );

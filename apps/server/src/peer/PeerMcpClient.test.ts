@@ -440,18 +440,18 @@ const serveTunnelledPeer = Effect.gen(function* () {
     ),
   ).layer;
   const plain: Array<string> = [];
-  /** Runs while the peer holds back its answer to the next descriptor read. */
-  const meanwhile = { nextProbe: Effect.void };
+  /** Runs while the peer holds back its answer to the next request for `path`. */
+  const meanwhile = { path: "", run: Effect.void };
   const recordPlain = HttpRouter.middleware(
     (httpEffect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const socket = NodeHttpServerRequest.toIncomingMessage(request).socket;
         if (tunnelOrigin(socket) === undefined) plain.push(request.url);
-        if (request.url.includes("/.well-known/t3/environment")) {
-          const during = meanwhile.nextProbe;
-          meanwhile.nextProbe = Effect.void;
-          yield* during;
+        if (request.url.startsWith(meanwhile.path)) {
+          const { run } = meanwhile;
+          meanwhile.run = Effect.void;
+          yield* run;
         }
         return yield* httpEffect;
       }),
@@ -555,7 +555,8 @@ it.effect("reaches a peer without a key directly until it offers one, and never 
       expect(before).toBeGreaterThan(0);
 
       // A call that is not shown the key sends nothing once another call pinned it meanwhile.
-      meanwhile.nextProbe = offer(hostPin).pipe(
+      meanwhile.path = "/.well-known/t3/environment";
+      meanwhile.run = offer(hostPin).pipe(
         Effect.andThen(links.resolve(box.environmentId)),
         Effect.andThen(offer()),
         Effect.orDie,
@@ -574,6 +575,27 @@ it.effect("reaches a peer without a key directly until it offers one, and never 
       expect(refused.message).toContain("did not offer its encryption key");
       expect(sentInPlain()).toBe(before);
       expect((yield* Ref.get(b.bearers)).length).toBe(bearersBefore);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a link that signed in without the key never replaces one that pinned it meanwhile", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { b, box, hostPin, links, meanwhile } = yield* serveTunnelledPeer;
+      const offered = yield* Ref.get(b.descriptor);
+      const { e2eeTunnelPin: _, ...keyless } = offered;
+      yield* Ref.set(b.descriptor, keyless);
+      meanwhile.path = "/oauth/mcp/token";
+      meanwhile.run = Ref.set(b.descriptor, { ...keyless, e2eeTunnelPin: hostPin }).pipe(
+        Effect.andThen(linkTo(links, b)),
+        Effect.orDie,
+      );
+      const overtaken = yield* Effect.flip(linkTo(links, b));
+      expect(overtaken.message).toContain("with another encryption key");
+      // The pinned link still opens the tunnel that only its key can.
+      const resolved = yield* links.resolve(box.environmentId);
+      expect(resolved.dialUrl).not.toBe(resolved.url);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
