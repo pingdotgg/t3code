@@ -1349,6 +1349,7 @@ describe("DesktopBrowserHost", () => {
       yield* command(host, 15, "Page.reload");
       yield* settle;
       expect(debuggee.methods).toEqual([]);
+      expect(debuggee.reloads()).toBe(0);
       expect(refusals).toEqual([10, 11, 12, 13, 14, 15]);
 
       // The page stays readable meanwhile, and input resumes once the annotation ends.
