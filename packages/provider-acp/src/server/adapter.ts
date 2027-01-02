@@ -857,7 +857,8 @@ export interface AcpAdapterFlavor {
   readonly deferFinalizeForBackgroundWork?: AcpNegotiatedFlag;
   /**
    * Every model reply ends with `usage_update`, also the ones the agent starts with no prompt
-   * open. A turn that ends on the deferred finalize waits for it instead of the short debounce.
+   * open. It closes the assistant message, and a turn that ends on the deferred finalize waits
+   * for it instead of the short debounce.
    */
   readonly replyEndsWithUsageUpdate?: boolean;
   /**
@@ -8522,6 +8523,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             } else if (context.nativeThreadId === notification.sessionId) {
               if (update.sessionUpdate === "usage_update") {
                 context.replyOpen = false;
+                // A tool or subagent can hold the turn open for hours, and `turn` streaming mode
+                // delivers a reply only once it closes.
+                yield* closeTextStream(context, "assistant");
                 yield* reconcileOutlivingSubagents(context);
                 yield* rearmDeferredFinalize(context);
                 yield* scheduleUnsettledReplyVerification(context);
