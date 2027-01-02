@@ -36,6 +36,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
+import * as ResetCreditCoordinator from "../provider/resetCreditCoordinator.ts";
 import * as Settings from "../serverSettings.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
@@ -197,6 +198,7 @@ export const make = Effect.gen(function* () {
   const readSource = Effect.fn("UsageLimitSources.readSource")(function* (
     id: UsageLimitSourceId,
     config: UsageLimitSourceConfig,
+    accountId?: string,
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const url = URL.parse(config.url);
@@ -253,7 +255,7 @@ export const make = Effect.gen(function* () {
       return { ...base, accounts: [], error: missingManagementKey(config) };
     }
     const accounts = yield* api
-      .readAccounts({ url: config.url, managementKey })
+      .readAccounts({ url: config.url, managementKey }, accountId)
       .pipe(Effect.result);
     if (accounts._tag === "Failure") {
       yield* Effect.logDebug("usage limit source read failed", { id, cause: accounts.failure });
@@ -332,11 +334,48 @@ export const make = Effect.gen(function* () {
       input.accountId,
       input.creditId,
     );
-    // A redemption changes the reading, so a refused re-read must not bring back the one before it.
-    const snapshot = yield* readSource(input.sourceId, config);
-    const previous = yield* Ref.get(stateRef);
-    yield* publish(previous.map((source) => (source.id === input.sourceId ? snapshot : source)));
-    return result;
+    const redeemedAccount = (source: UsageLimitSourceSnapshot | undefined) => ({
+      usageLimits: source?.accounts.find(({ id }) => id === input.accountId)?.usageLimits,
+    });
+    const before = redeemedAccount(
+      (yield* Ref.get(stateRef)).find((source) => source.id === input.sourceId),
+    );
+    const reread = yield* Ref.make<UsageLimitSourceSnapshot | undefined>(undefined);
+    const confirmed = yield* ResetCreditCoordinator.refreshAfterRedemption({
+      outcome: result.outcome,
+      before,
+      getSnapshot: Effect.succeed(before),
+      refresh: Effect.gen(function* () {
+        const last = yield* Ref.get(reread);
+        let snapshot: UsageLimitSourceSnapshot;
+        if (last?.accounts.some(({ id }) => id === input.accountId)) {
+          // Only the redeemed account is stale; the hub's other accounts were just read.
+          const partial = yield* readSource(input.sourceId, config, input.accountId);
+          snapshot = {
+            ...partial,
+            accounts: last.accounts.map(
+              (account) => partial.accounts.find(({ id }) => id === account.id) ?? account,
+            ),
+          };
+        } else {
+          snapshot = yield* readSource(input.sourceId, config);
+        }
+        yield* Ref.set(reread, snapshot);
+        // A redemption changes the reading, so a refused re-read must not bring back the one before it.
+        const previous = yield* Ref.get(stateRef);
+        yield* publish(
+          previous.map((source) => (source.id === input.sourceId ? snapshot : source)),
+        );
+        return redeemedAccount(snapshot);
+      }),
+    });
+    if (confirmed) return result;
+    return {
+      ...result,
+      warning:
+        result.warning ??
+        "The reset was applied, but the hub could not confirm the new limits. Refresh to check.",
+    };
   }, refreshLock.withPermits(1));
 
   const emptyWatchedSettings = {

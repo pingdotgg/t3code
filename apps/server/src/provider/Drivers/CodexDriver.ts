@@ -488,24 +488,28 @@ export const CodexDriver: ProviderDriver<
                 cause,
               }),
           ),
-          Effect.tap((outcome) =>
-            ResetCreditCoordinator.refreshAfterRedemption({
-              outcome,
-              getSnapshot: snapshot.getSnapshot,
-              refresh: snapshot.refresh,
-            }).pipe(
-              Effect.filterOrFail(
-                (confirmed) => confirmed,
-                () =>
-                  new ProviderDriverError({
-                    driver: DRIVER_KIND,
-                    instanceId,
-                    detail:
-                      "The reset was applied, but Codex could not confirm the new limits. Refresh to check.",
-                  }),
+          (redeem) =>
+            Effect.flatMap(snapshot.getSnapshot, (before) =>
+              Effect.tap(redeem, (outcome) =>
+                ResetCreditCoordinator.refreshAfterRedemption({
+                  outcome,
+                  before,
+                  getSnapshot: snapshot.getSnapshot,
+                  refresh: snapshot.refresh,
+                }).pipe(
+                  Effect.filterOrFail(
+                    (confirmed) => confirmed,
+                    () =>
+                      new ProviderDriverError({
+                        driver: DRIVER_KIND,
+                        instanceId,
+                        detail:
+                          "The reset was applied, but Codex could not confirm the new limits. Refresh to check.",
+                      }),
+                  ),
+                ),
               ),
             ),
-          ),
         );
 
     // `codex login` and `codex logout` rewrite auth.json outside T3.
