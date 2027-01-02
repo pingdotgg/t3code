@@ -3963,7 +3963,18 @@ describe("storage cleanup reports and local file policies", () => {
   it.live("aggregates expired artifacts and rotated logs while retaining current logs", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, fs, config, enableFiles, disable } = yield* cleanupFixture();
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const resolved: string[] = [];
+        const { service, config, enableFiles, disable } = yield* cleanupFixture().pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            realPath: (target) => {
+              resolved.push(path.basename(target));
+              return fs.realPath(target);
+            },
+          }),
+        );
         disable();
         enableFiles();
         yield* fs.makeDirectory(config.browserArtifactsDir, { recursive: true });
@@ -3981,6 +3992,8 @@ describe("storage cleanup reports and local file policies", () => {
         for (const file of [screenshot, video, currentLog, rotatedLog]) {
           yield* fs.utimes(file, 1, 1);
         }
+        yield* fs.writeFileString(`${config.browserArtifactsDir}/fresh.png`, "fresh");
+        yield* fs.writeFileString(`${currentLog}.3`, "fresh");
         const artifactBytes =
           (yield* allocatedBytes(fs, screenshot)) + (yield* allocatedBytes(fs, video));
         const logBytes = yield* allocatedBytes(fs, rotatedLog);
@@ -4002,7 +4015,12 @@ describe("storage cleanup reports and local file policies", () => {
           },
         ]);
         expect(report.bytesFreed).toBe(artifactBytes + logBytes);
-        expect(yield* fs.readDirectory(config.browserArtifactsDir)).toEqual([]);
+        expect(yield* fs.readDirectory(config.browserArtifactsDir)).toEqual(["fresh.png"]);
+        expect(yield* fs.readFileString(`${currentLog}.3`)).toBe("fresh");
+        expect(
+          resolved.filter((name) => /\.(?:png|webm|log\.\d)$/.test(name)).toSorted(),
+          "cleanup resolves only expired files",
+        ).toEqual(["one.png", "server.log.1", "server.log.2", "two.webm"]);
         expect(yield* fs.readFileString(currentLog)).toBe("current");
         expect(yield* fs.exists(rotatedLog)).toBe(false);
         expect(yield* fs.exists(`${currentLog}.2`)).toBe(false);
