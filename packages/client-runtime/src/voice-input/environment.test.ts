@@ -8,14 +8,18 @@ import { encodeSpeechPcmRequest, speechPcm16ToFloat32 } from "@t3tools/shared/sp
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   type PreparedConnection,
 } from "../connection/model.ts";
+import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { errorI18nMessage } from "../errors/translatable.ts";
 import * as RpcHttp from "../rpc/http.ts";
+import { createDisconnectedVoiceLabelAtom } from "./destination.ts";
 import {
   downloadSpeechSynthesisModel,
   finishOpenRouterSignIn,
@@ -321,4 +325,44 @@ describe("speechModelDownloadErrorDetail", () => {
       expect(error.message).toBe("The model download server answered with HTTP 503.");
     }),
   );
+});
+
+it("stays disconnected through the retries that wait for an updating server", () => {
+  const scheduled: Array<() => void> = [];
+  const registry = AtomRegistry.make({
+    scheduleTask: (task) => {
+      scheduled.push(task);
+      return () => {};
+    },
+  });
+  const phase = Atom.make<EnvironmentPresentation["connection"]["phase"]>("connecting");
+  const environmentId = EnvironmentId.make("host");
+  const target = new PrimaryConnectionTarget({
+    environmentId,
+    label: "host",
+    httpBaseUrl: "http://host.test",
+    wsBaseUrl: "ws://host.test",
+  });
+  const presentation = Atom.make(
+    (get) =>
+      ({
+        entry: { target },
+        connection: { phase: get(phase), error: null, traceId: null },
+      }) as EnvironmentPresentation,
+  );
+  const label = createDisconnectedVoiceLabelAtom(() => presentation)(environmentId);
+  let unmount = registry.mount(label);
+  const labels = [registry.get(label)];
+  for (const next of ["connected", "reconnecting", "connecting", "connected"] as const) {
+    registry.set(phase, next);
+    if (next === "connecting") {
+      // Opening another thread mid-retry unmounts the composer for a moment.
+      unmount();
+      scheduled.splice(0).forEach((task) => task());
+      unmount = registry.mount(label);
+    }
+    labels.push(registry.get(label));
+  }
+  // Only the first attempt is not yet "disconnected".
+  expect(labels).toEqual([null, null, "host", "host", null]);
 });
