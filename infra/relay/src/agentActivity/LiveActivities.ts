@@ -24,7 +24,10 @@ import {
   relayLiveActivities,
   relayMobileDevices,
 } from "../persistence/schema.ts";
-import { MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
+import {
+  MAX_AGENT_ACTIVITY_ROW_TTL_MS,
+  withoutCompletionPreviews,
+} from "./agentActivityPayloads.ts";
 
 export class LiveActivityRegistrationPersistenceError extends Schema.TaggedError<LiveActivityRegistrationPersistenceError>()(
   "LiveActivityRegistrationPersistenceError",
@@ -471,7 +474,9 @@ const make = Effect.gen(function* () {
         const aggregateJson =
           input.aggregate === null
             ? null
-            : yield* encodeRelayAgentActivityAggregateStateJson(input.aggregate).pipe(
+            : yield* encodeRelayAgentActivityAggregateStateJson(
+                withoutCompletionPreviews(input.aggregate),
+              ).pipe(
                 Effect.flatMap(decodeJsonString),
                 Effect.map(Function.cast<unknown, RelayAgentActivityAggregateState>),
               );

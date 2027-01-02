@@ -113,13 +113,23 @@ export function terminalTransitionRows(
   });
 }
 
+export function alertForActivity(row: RelayAgentActivityAggregateRow): AgentActivityAlert {
+  return {
+    title: row.threadTitle,
+    body:
+      row.phase === "completed" && row.completionPreview
+        ? row.completionPreview
+        : `${row.status}: ${row.projectTitle}`,
+  };
+}
+
 export function alertForActivityRows(
   rows: ReadonlyArray<RelayAgentActivityAggregateRow>,
 ): AgentActivityAlert | null {
   const first = rows[0];
   if (!first) return null;
   if (rows.length === 1) {
-    return { title: first.threadTitle, body: `${first.status}: ${first.projectTitle}` };
+    return alertForActivity(first);
   }
   return {
     title: `${rows.length} agents ${isAttentionPhase(first.phase) ? "need attention" : "finished"}`,

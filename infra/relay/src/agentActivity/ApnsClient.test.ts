@@ -52,6 +52,26 @@ describe("ApnsClient", () => {
     ],
   };
 
+  it.effect("keeps preview text out of a silent Live Activity update", () =>
+    Effect.gen(function* () {
+      const apns = yield* ApnsClient.ApnsClient;
+      const row = {
+        ...state.activities[0]!,
+        phase: "completed" as const,
+        status: "Done",
+        completionPreview: "Alert only",
+      };
+      const request = apns.makeLiveActivityRequest({
+        event: "update",
+        token: "token",
+        state: { ...state, activities: [row] },
+        nowEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
+        nowIso: DateTime.formatIso(now),
+      });
+      expect(JSON.stringify(request.payload)).not.toContain("Alert only");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("builds a high-priority alerting update payload when an alert is attached", () =>
     Effect.gen(function* () {
       const apns = yield* ApnsClient.ApnsClient;

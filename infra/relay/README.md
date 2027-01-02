@@ -5,6 +5,14 @@ Regular API and WebSocket traffic goes through the tunnel to the host. Check the
 [authorization boundaries](../../docs/internals/04_environment-auth.md) before changing
 credentials. Change the [database schema](src/persistence/schema.ts) and migrations together.
 
+## Completion alert text
+
+A host may include `completionPreview` in a signed `completed` activity after the user opts in.
+Supply one line of lock-screen-safe text (up to 120 UTF-16 code units). The relay stores it with
+the activity and processes it in delivery queues. Keep secrets and private content out at the source.
+Omit it for the default status and project label. The relay uses the preview only for a single
+completion alert, including alerts attached to Live Activities. It leaves project titles intact.
+
 ## Working Locally
 
 After `vp i` at the repository root, run `vp test run` in `infra/relay` or focus on one story:
