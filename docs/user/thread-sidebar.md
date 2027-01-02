@@ -41,7 +41,7 @@ On web and desktop, drag from **Settle**, **Un-settle** or **Wake** across sever
 
 Open PRs matching the branch link automatically. Right-click a PR link on web or desktop to link or unlink it. By default, seven idle days or a merged or closed PR can settle a thread. Other open linked PRs prevent PR-based settlement. Active work and pending input block automatic settlement.
 
-Change the rules in **Settings → Threads** or choose the thread title → **Auto-settle behavior → Never**. See [PR watching](./source-control.md#linked-pull-requests-and-watching).
+Change the rules in **Settings → Threads** or choose the thread title → **Auto-settle behavior → Never**. An agent can switch a thread to **Never** and back too, for example to keep it open for follow-up work after its PR merges. See [PR watching](./source-control.md#linked-pull-requests-and-watching).
 
 ## Resume after a usage limit
 
