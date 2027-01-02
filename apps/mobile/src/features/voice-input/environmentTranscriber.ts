@@ -3,6 +3,7 @@ import { msg } from "gt-react-native";
 
 import {
   VoiceTranscriptionError,
+  keepUnlessRefused,
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
@@ -31,7 +32,7 @@ export function createEnvironmentTranscriber(input: {
       const ready = input.prepare(signal).then((resolved) => {
         check(signal);
         locale = resolved;
-      });
+      }, keepUnlessRefused);
       void ready.catch(() => {});
       return {
         get locale() {
