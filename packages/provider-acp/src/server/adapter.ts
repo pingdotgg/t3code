@@ -14043,6 +14043,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* finalizeTurn(openTurn, "interrupted");
             }
             const requests = [...(yield* Ref.get(pendingRuntimeRequests)).values()];
+            // Closed first: releasing a waiting handler must not send the agent an answer
+            // nobody gave. Only a Stop answers an open request with `cancelled`.
+            const transportHadOutstandingResponses = yield* closeNativeTransport;
             yield* Effect.forEach(
               requests,
               (request) =>
@@ -14060,7 +14063,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               (request) => Deferred.fail(request.nativeResponseAcknowledgement, closingError),
               { discard: true },
             );
-            const transportHadOutstandingResponses = yield* closeNativeTransport;
             const sessionCapabilities =
               started.initializeResult.agentCapabilities?.sessionCapabilities;
             if (sessionCapabilities?.close != null) {

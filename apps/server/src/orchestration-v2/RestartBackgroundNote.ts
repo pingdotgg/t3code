@@ -183,7 +183,10 @@ export function restartCancelledBackgroundWorkNote(
 ): string {
   const omitted = work.length - MAX_NOTE_ENTRIES;
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
+    cause === "provider_exit"
+      ? "Note: the agent runtime process exited, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:"
+      : // An agent hosted outside T3 keeps its work through a restart, and a second copy duplicates it.
+        "Note: the T3 server restarted and stopped tracking this background work before it finished. It may have been cancelled or may still be running, and it will not report back here on its own. Check whether it is still running or already finished before you start any of it again, then resume or restart only what you still need and wait for its result:",
     ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");

@@ -1274,7 +1274,8 @@ export const make = Effect.gen(function* () {
           }
         }
       }
-      // No provider process survives the server; open native subagents can never report completion.
+      // T3 lost its link to open native subagents, so none can report completion here. One hosted
+      // outside T3 may still be running, which is why the restart note never says it was cancelled.
       for (const subagent of projection.subagents ?? []) {
         events.push(
           ...(yield* endOrphanedNativeSubagent({
