@@ -307,6 +307,21 @@ export function mcpElicitationOffersSessionApproval(payload: McpElicitationRespo
   );
 }
 
+// Computer Use offers its session choice only in `_meta.persist`, which the Claude SDK drops, so its
+// wording is all that tells app access from a one-off confirmation. A reworded prompt asks every time.
+const COMPUTER_USE_APP_ACCESS_MESSAGE = /^Allow Computer Use to use "[^"\n]+"\?$/;
+
+export function isComputerUseAppAccessRequest(
+  payload: McpElicitationResponseInput & { readonly message: string },
+): boolean {
+  const form = mcpElicitationFormFields(payload);
+  return (
+    form !== undefined &&
+    Object.keys(form.properties ?? {}).length === 0 &&
+    COMPUTER_USE_APP_ACCESS_MESSAGE.test(payload.message)
+  );
+}
+
 export function toMcpElicitationResponse(
   payload: McpElicitationResponseInput,
   decision: ProviderApprovalDecision,

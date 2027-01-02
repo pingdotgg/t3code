@@ -7307,6 +7307,55 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
           assert.deepEqual(yield* Fiber.join(otherMsg), { action: "decline" });
 
+          // Computer Use app access is an empty form that still offers and reuses a session grant
+          const calculatorAccess = {
+            ...approvalOnly,
+            serverName: "computer-use",
+            message: 'Allow Computer Use to use "Calculator"?',
+          } satisfies ElicitationRequest;
+          const schemaGrant = yield* h.claude
+            .requestElicitation({
+              ...calculatorAccess,
+              requestedSchema: sessionOffer.requestedSchema,
+            })
+            .pipe(Effect.forkScoped);
+          const reqSchemaGrant = yield* nextReq();
+          yield* h.runtime.respondToRuntimeRequest({
+            requestId: reqSchemaGrant.id,
+            decision: "acceptForSession",
+          });
+          assert.deepEqual(yield* Fiber.join(schemaGrant), granted);
+
+          // The schema form's grant does not answer the empty form with the same text
+          const appAccess = yield* h.claude
+            .requestElicitation(calculatorAccess)
+            .pipe(Effect.forkScoped);
+          const reqApp = yield* nextReq();
+          assert.isUndefined(appAccess.pollUnsafe());
+          const appCard = yield* h.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "approval_request" && e.turnItem.requestId === reqApp.id,
+          );
+          assert.deepInclude(appCard.turnItem, {
+            options: [
+              { decision: "cancel", label: "Cancel" },
+              { decision: "decline", label: "Decline" },
+              { decision: "acceptForSession", label: "Always allow this session" },
+              { decision: "accept", label: "Approve" },
+            ],
+          });
+          yield* h.runtime.respondToRuntimeRequest({
+            requestId: reqApp.id,
+            decision: "acceptForSession",
+          });
+          assert.deepEqual(yield* Fiber.join(appAccess), { action: "accept", content: {} });
+          const countBeforeAppReuse = h.harness.requests().length;
+          assert.deepEqual(yield* h.claude.requestElicitation(calculatorAccess), {
+            action: "accept",
+            content: {},
+          });
+          assert.equal(h.harness.requests().length, countBeforeAppReuse);
+
           // URL and value forms cancel immediately without a card
           const countBeforeUnsupported = h.harness.requests().length;
           for (const unsupported of [
