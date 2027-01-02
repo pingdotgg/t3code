@@ -314,6 +314,7 @@ function ReviewerById(props: {
         <TextInput
           defaultValue=""
           placeholder={m(msg("Reviewer login or ID"))}
+          verbatim
           onTextChanged={(change) => setId(change.text)}
           layout={{ height: 48 }}
         />
