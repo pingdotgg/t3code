@@ -15,7 +15,7 @@ import {
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
-import { replaceHiddenModel } from "@t3tools/shared/listedModels";
+import { firstListedModel, replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
@@ -34,6 +34,7 @@ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
@@ -76,6 +77,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const activated = (yield* ServerActivation) ?? Effect.void;
   const linked = yield* WorkflowAgentLinks.make;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
@@ -236,11 +238,9 @@ const make = Effect.gen(function* () {
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
           ? (resolveNewThreadModelSelection({
-              defaultSelection: replaceHiddenModel(
-                models,
-                projectId,
-                defaults.defaultModelSelection,
-              ),
+              defaultSelection:
+                replaceHiddenModel(models, projectId, defaults.defaultModelSelection) ??
+                firstListedModel(models, projectId, null),
               fallbackSelection: replaceHiddenModel(
                 models,
                 projectId,
@@ -279,9 +279,7 @@ const make = Effect.gen(function* () {
           workflowRun: { environmentId: here, ...input.origin },
         })
         .pipe(Effect.mapError(failed("Could not start the thread")));
-      const run = launched.projection.runs.find(
-        (candidate) => candidate.userMessageId === messageId,
-      );
+      const run = ThreadLaunch.initialRun(launched, messageId);
       if (run === undefined) {
         return yield* new WorkflowAgentError({
           reason: `Thread ${launched.threadId} started without a turn for its first message.`,
@@ -302,6 +300,14 @@ const make = Effect.gen(function* () {
           reason: `Thread ${turn.threadId} no longer exists.`,
         });
       }
+      // A restart can cut the launch's workspace setup. Does nothing while that setup still runs.
+      // Startup recovery decides first, or a setup that crashes the server is never counted.
+      yield* activated;
+      yield* launches.prepareRun({
+        commandId: CommandId.make(turn.threadId),
+        threadId,
+        runId: turn.turnId as RunId,
+      });
       // The newest turn already seen to end without the result, so quiet is not restarted by it.
       let quietSince = -1;
       while (true) {

@@ -1,4 +1,4 @@
-import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
+import { DEFAULT_THEMES, preloadHighlighter, VirtualizedFile } from "@pierre/diffs";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -432,6 +432,59 @@ describe("source file focus", () => {
     await vi.waitFor(() => expect(content.matches(":focus")).toBe(true));
     await userEvent.keyboard("xy");
     await vi.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xy"));
+
+    // A hidden main window gets no frames, and typing in the pop-out must still show.
+    const held: FrameRequestCallback[] = [];
+    const frames = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => held.push(callback));
+    using _frames = {
+      [Symbol.dispose]: () => {
+        frames.mockRestore();
+        for (const callback of held) callback(0);
+      },
+    };
+    // A frame requested before the window was hidden can still draw the first key.
+    await userEvent.keyboard("z");
+    await vi.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xyz"));
+    await userEvent.keyboard("w");
+    await vi.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xyzw"));
+  });
+
+  it("types without setting up the file viewer again on every key", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    state.file = { relativePath: "server.ts", contents: "", byteLength: 0, truncated: false };
+    using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await using screen = await render(filePreview("server.ts"));
+    const editor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content).toBeTruthy();
+      return content!;
+    });
+    await userEvent.click(editor);
+    await vi.waitFor(() => expect(deepActiveElement()).toBe(editor));
+    // The first key turns the loaded file into an edited one.
+    await userEvent.keyboard("a");
+    await vi.waitFor(() => expect(editor.textContent).toContain("a"));
+
+    using setOptions = vi.spyOn(VirtualizedFile.prototype, "setOptions");
+    await userEvent.keyboard("b");
+    await vi.waitFor(() => expect(editor.textContent).toContain("ab"));
+    expect(setOptions, "typing set up the file viewer again").not.toHaveBeenCalled();
+
+    await screen.getByRole("button", { name: "Copy contents" }).click();
+    expect(copy).toHaveBeenCalledExactlyOnceWith("ab");
+    // Closing the file flushes its save session.
+    await screen.rerender(<div />);
+    await vi.waitFor(() =>
+      expect(state.writeFile).toHaveBeenLastCalledWith({
+        environmentId,
+        input: { cwd: "/workspace", relativePath: "server.ts", contents: "ab", ifRevisions: [] },
+      }),
+    );
   });
 
   it("does not undo a reload from disk back over the reloaded file", async () => {
@@ -947,26 +1000,43 @@ describe("workspace document previews", () => {
   });
 });
 
-describe("workspace image previews", () => {
-  it("keeps an unchanged image loaded across commands and reloads it on refresh", async () => {
+const SILENT_WAV =
+  "data:audio/wav;base64,UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA#preview";
+
+describe("unchanged workspace previews", () => {
+  it.each([
+    { path: "diagram.png", selector: "img[src^='/favicon-16x16.png']", url: "/favicon-16x16.png" },
+    {
+      path: "page.html",
+      selector: "iframe:not([aria-hidden='true'])",
+      url: "data:text/html,same",
+    },
+    { path: "demo.mp4", selector: "video", url: SILENT_WAV },
+    { path: "clip.wav", selector: "audio", url: SILENT_WAV },
+  ])("keeps $path loaded across commands and reloads it on refresh", async (file) => {
     using _settings = setup();
     localStorage.setItem("t3code.fileExplorerOpen", "true");
     state.assetUrl = {
       _tag: "Success",
-      url: "/favicon-16x16.png",
+      url: file.url,
       expiresAt: Number.MAX_SAFE_INTEGER,
       fileRevision: "revision-1",
     };
-    const image = () => screen.container.querySelector("img[src^='/favicon-16x16.png']");
-    await using screen = await render(filePreview("diagram.png", "mutation-1"));
-    await vi.waitFor(() => expect(image()).not.toBeNull(), { timeout: 5_000 });
-    const loaded = image();
+    const preview = () => screen.container.querySelector(file.selector);
+    await using screen = await render(filePreview(file.path, "mutation-1"));
+    await vi.waitFor(() => expect(preview()).not.toBeNull(), { timeout: 5_000 });
+    const loaded = preview();
+    const loadedSrc = loaded?.getAttribute("src");
 
-    await screen.rerender(filePreview("diagram.png", "mutation-2"));
-    expect(image(), "an unchanged image was remounted").toBe(loaded);
+    await screen.rerender(filePreview(file.path, "mutation-2"));
+    expect(preview(), "an unchanged preview was remounted").toBe(loaded);
+    expect(preview()?.getAttribute("src")).toBe(loadedSrc);
 
     await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
-    await vi.waitFor(() => expect(image()).not.toBe(loaded));
+    await vi.waitFor(() => {
+      expect(preview()).not.toBeNull();
+      expect(preview()?.getAttribute("src")).not.toBe(loadedSrc);
+    });
   });
 });
 
@@ -1735,8 +1805,9 @@ describe("source file highlight quoting", () => {
 it("saves every file selected in the explorer and carries on past one that fails", async () => {
   using _settings = setup();
   localStorage.setItem("t3code.fileExplorerOpen", "true");
-  state.file = { relativePath: "a.txt", contents: "a\n", byteLength: 2, truncated: false };
-  await using screen = await render(filePreview("a.txt", null, null));
+  const relativePath = "report:12-15";
+  state.file = { relativePath, contents: "a\n", byteLength: 2, truncated: false };
+  await using screen = await render(filePreview(relativePath));
   const realFetch = globalThis.fetch;
   using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
@@ -1750,12 +1821,16 @@ it("saves every file selected in the explorer and carries on past one that fails
     saved.push(this.download);
   });
 
-  await expect.element(screen.getByRole("button", { name: "Save file" })).toBeVisible();
+  // A single file uses the preview path, even when its name looks like a line range.
+  await userEvent.click(screen.getByRole("button", { name: "Save file" }));
+  await vi.waitFor(() => expect(saved).toHaveLength(1));
+  expect(_fetch).toHaveBeenCalledWith(expect.stringMatching(/\/workspace\/report:12-15$/));
+  expect(saved).toEqual([relativePath]);
   await userEvent.click(screen.getByRole("button", { name: "Select three files" }));
   const save = screen.getByRole("button", { name: "Save 3 files" });
   await userEvent.dblClick(save);
   await vi.waitFor(() => expect(saved).toContain("c.txt"));
   await expect.element(save).not.toHaveAttribute("aria-disabled");
   // The second click lands while the first batch is still saving.
-  expect(saved).toEqual(["b.txt", "c.txt"]);
+  expect(saved).toEqual([relativePath, "b.txt", "c.txt"]);
 });

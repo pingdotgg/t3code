@@ -134,8 +134,12 @@ export class SidebarPointerSensor {
   };
   private keydown = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;
-    // A cancelled drag claims the key so page-level Escape handlers leave it alone.
-    if (this.phase === "dragging") event.preventDefault();
+    // A cancelled drag claims the key. An open sheet's dismissal ignores preventDefault, so the key
+    // must not reach it either.
+    if (this.phase === "dragging") {
+      event.preventDefault();
+      event.stopPropagation();
+    }
     this.cancel();
   };
   private visibilityChange = () => {
