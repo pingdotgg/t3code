@@ -5629,7 +5629,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // status runs against the parent. Require the metadata before reuse.
     const cachedRepositoryValid =
       cachedPaths === undefined ||
-      (yield* fileSystem.exists(path.join(cachedPaths.gitDir, "HEAD")));
+      (yield* fileSystem
+        .exists(path.join(cachedPaths.gitDir, "HEAD"))
+        .pipe(Effect.orElseSucceed(() => false)));
     const reuseCachedPaths =
       gitEntry !== null &&
       cachedRepositoryValid &&
