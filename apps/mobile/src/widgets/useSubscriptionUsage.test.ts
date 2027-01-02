@@ -1,12 +1,26 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const fixture = vi.hoisted(() => ({
   appState: "active",
   appStateListeners: new Set<() => void>(),
+  widgetInstalled: true,
+  widgetListeners: new Set<() => void>(),
   refreshed: [] as string[],
+}));
+
+vi.mock("./subscriptionUsageWidgetPresence", () => ({
+  subscriptionUsageWidgetPresence: {
+    getSnapshot: () => fixture.widgetInstalled,
+    subscribe: (listener: () => void) => {
+      fixture.widgetListeners.add(listener);
+      return () => fixture.widgetListeners.delete(listener);
+    },
+    refresh: () => Promise.resolve(fixture.widgetInstalled),
+  },
 }));
 
 vi.mock("react-native", () => ({
@@ -30,6 +44,11 @@ vi.mock("../state/atom-registry", async () => {
 vi.mock("../connection/catalog", async () => {
   const { Atom } = await import("effect/reactivity");
   return { environmentCatalog: { catalogValueAtom: Atom.make({ isReady: false }) } };
+});
+
+vi.mock("../state/launch-fresh", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { launchFreshAtom: Atom.make(false).pipe(Atom.keepAlive) };
 });
 
 vi.mock("../state/presentation", async () => {
@@ -69,6 +88,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../state/atom-registry";
+import { launchFreshAtom } from "../state/launch-fresh";
 import { environmentPresentations } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { installSubscriptionUsageRefresh } from "./useSubscriptionUsage";
@@ -93,8 +113,9 @@ const syncing = EnvironmentId.make("env-syncing");
 const failed = EnvironmentId.make("env-failed");
 
 describe("installSubscriptionUsageRefresh", () => {
-  it("refreshes connected environments once the catalog is ready and the app is active", () => {
+  it("refreshes connected environments once the catalog is ready and the app is active", async () => {
     fixture.appState = "background";
+    fixture.widgetInstalled = true;
     fixture.refreshed = [];
     registry.set(catalogAtom, { isReady: false });
     registry.set(
@@ -117,6 +138,10 @@ describe("installSubscriptionUsageRefresh", () => {
 
     fixture.appState = "active";
     for (const listener of fixture.appStateListeners) listener();
+    await Promise.resolve();
+    // Each refresh asks the host for a session first, which a launch's live rows must not wait for.
+    expect(fixture.refreshed).toEqual([]);
+    registry.set(launchFreshAtom as Atom.Writable<boolean>, true);
     expect(fixture.refreshed).toEqual([connected, failed]);
 
     // The refresh waits for the thread list, so it never competes with it on a cold start.
@@ -125,5 +150,30 @@ describe("installSubscriptionUsageRefresh", () => {
 
     dispose();
     expect(fixture.appStateListeners.size).toBe(0);
+    expect(fixture.widgetListeners.size).toBe(0);
+  });
+
+  it("skips quota refreshes when no SubscriptionUsage widget is installed", async () => {
+    fixture.appState = "active";
+    fixture.widgetInstalled = false;
+    fixture.refreshed = [];
+    registry.set(catalogAtom, { isReady: true });
+    registry.set(presentationsAtom, new Map([[connected, { connection: { phase: "connected" } }]]));
+    registry.set(shellAtom(connected), { status: "live", error: Option.none() });
+
+    const dispose = installSubscriptionUsageRefresh();
+    await Promise.resolve();
+    expect(fixture.refreshed).toEqual([]);
+
+    fixture.appState = "background";
+    for (const listener of fixture.appStateListeners) listener();
+    fixture.appState = "active";
+    for (const listener of fixture.appStateListeners) listener();
+    await Promise.resolve();
+    expect(fixture.refreshed).toEqual([]);
+
+    dispose();
+    expect(fixture.appStateListeners.size).toBe(0);
+    expect(fixture.widgetListeners.size).toBe(0);
   });
 });

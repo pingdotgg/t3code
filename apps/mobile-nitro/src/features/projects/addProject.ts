@@ -7,22 +7,22 @@ import {
 } from "@t3tools/client-runtime/operations/projects";
 import { appSignInTargetForRemote } from "@t3tools/client-runtime/source-control-clients";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import {
   type AtomCommandResult,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
-import { setComposerDraftText } from "../../state/composerDrafts.ts";
-import { newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -30,6 +30,7 @@ import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
+import { queueComposerDraft } from "../thread/Composer.tsx";
 
 /** Add project's screens sit in the Chats and Settings stacks, so they navigate by name. */
 export type AnyStack = StackNavigationProp<Record<string, object | undefined>>;
@@ -56,34 +57,54 @@ function platformFromOs(os: string | null | undefined): string {
   return "";
 }
 
-export const addProjectEnvironmentsAtom = Atom.make((get) =>
-  get(workspaceConnections.environmentsAtom)
-    .filter((environment) => environment.isEnabled)
-    .map((environment): AddProjectEnvironment => {
-      const config = get(serverEnvironment.configValueAtom(environment.environmentId));
-      return {
-        environmentId: environment.environmentId,
-        label: environment.environmentLabel,
-        platform: platformFromOs(config?.environment.platform.os),
-        baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
-        newProjectsRoot: config?.newProjectsRoot ?? null,
-        connectionState: environment.connectionState,
-        status: canCreateProjectInEnvironment(environment.connectionState)
-          ? null
-          : connectionStatusText(
-              {
-                phase: environment.connectionState,
-                error: environment.connectionError,
-                traceId: environment.connectionErrorTraceId,
-              },
-              m,
-            ),
-        ghqCloneLayout: config?.settings.ghqCloneLayout === true,
-        offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
-      };
-    })
-    .toSorted((left, right) => left.label.localeCompare(right.label)),
-).pipe(Atom.withLabel("nitro:add-project-environments"));
+export const addProjectEnvironmentsAtom = Atom.make((get) => {
+  const enabled = get(workspaceConnections.environmentsAtom).filter(
+    (environment) => environment.isEnabled,
+  );
+  const pinnedIds = new Set(
+    enabled
+      .filter((environment) => environment.isPinned)
+      .map((environment) => environment.environmentId),
+  );
+  return orderPinnedEnvironmentsFirst(
+    enabled
+      .map((environment): AddProjectEnvironment => {
+        const config = get(serverEnvironment.configValueAtom(environment.environmentId));
+        return {
+          environmentId: environment.environmentId,
+          label: environment.environmentLabel,
+          platform: platformFromOs(config?.environment.platform.os),
+          baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
+          newProjectsRoot: config?.newProjectDestination ?? config?.newProjectsRoot ?? null,
+          connectionState: environment.connectionState,
+          status: canCreateProjectInEnvironment(environment.connectionState)
+            ? null
+            : connectionStatusText(
+                {
+                  phase: environment.connectionState,
+                  error: environment.connectionError,
+                  traceId: environment.connectionErrorTraceId,
+                },
+                m,
+              ),
+          ghqCloneLayout: config?.settings.ghqCloneLayout === true,
+          offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
+        };
+      })
+      .toSorted((left, right) => left.label.localeCompare(right.label)),
+    (item) => pinnedIds.has(item.environmentId),
+  );
+}).pipe(Atom.withLabel("nitro:add-project-environments"));
+
+export function sortAddProjectEnvironmentsByLabel(
+  environments: ReadonlyArray<AddProjectEnvironment>,
+): ReadonlyArray<AddProjectEnvironment> {
+  return environments.toSorted(
+    (left, right) =>
+      left.label.localeCompare(right.label) ||
+      String(left.environmentId).localeCompare(String(right.environmentId)),
+  );
+}
 
 export function failureMessage(result: AtomCommandResult<unknown, unknown>): string | null {
   if (result._tag === "Success") return null;
@@ -109,15 +130,19 @@ export function openNewChatOnProject(
     readonly prompt?: string;
   },
 ): void {
+  // Every caller waited for the server, and the user may have opened another screen since.
+  if (!navigation.isFocused()) return;
   const applyPrompt = () => {
     if (!ref.prompt) return;
     const draft = appAtomRegistry.get(newChatDraftAtom);
     if (draft !== null) {
-      setComposerDraftText(`${ref.environmentId}:${draft.threadId}`, ref.prompt);
+      queueComposerDraft({ ...ref, threadId: draft.threadId }, ref.prompt);
     }
   };
   const routes = navigation.getState().routes;
   if (routes.some((route) => route.name === "NewChat")) {
+    // The open draft can hold unsent text, so the prompt gets its own, as on apps/mobile.
+    if (ref.prompt) beginNewChat();
     selectNewChatProject(ref.environmentId, ref.projectId);
     applyPrompt();
     navigation.popTo("NewChat");
@@ -140,6 +165,7 @@ export async function openExistingProject(
   environmentId: EnvironmentId,
   path: string,
   cloneRemoteUrl?: string,
+  prompt?: string,
 ): Promise<boolean> {
   const existing = findExistingAddProject({
     projects: appAtomRegistry.get(environmentProjects.projectsAtom),
@@ -176,6 +202,7 @@ export async function openExistingProject(
   openNewChatOnProject(navigation, {
     environmentId: existing.environmentId,
     projectId: existing.id,
+    ...(prompt ? { prompt } : {}),
   });
   return true;
 }

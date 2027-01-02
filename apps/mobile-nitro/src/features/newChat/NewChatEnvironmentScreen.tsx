@@ -1,5 +1,9 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
-import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { findSameRepositoryFolderProject } from "@t3tools/client-runtime/state/project-grouping";
+import { readRefExists } from "@t3tools/client-runtime/state/vcs";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -8,6 +12,8 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -15,8 +21,8 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
-import { ConnectionDiagnosisDetails, reconnectEnvironment } from "../settings/EnvironmentRows.tsx";
+import { ConnectionDiagnosisDetails } from "../settings/ConnectionDiagnosisDetails.tsx";
+import { reconnectEnvironment, setEnvironmentPinned } from "../settings/environmentActions.ts";
 import {
   connectionDiagnosis,
   connectionState,
@@ -28,6 +34,7 @@ import { useNewChatContext } from "./newChatContext.ts";
 function EnvironmentRow(props: {
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  readonly pinned: boolean;
   readonly selected: boolean;
   readonly onPress: () => void;
 }) {
@@ -66,15 +73,19 @@ function EnvironmentRow(props: {
         >
           <Icon
             name={
-              ENVIRONMENT_MACHINE_SYMBOLS[
-                resolveEnvironmentMachineKind(presentation?.serverConfig ?? null)
-              ]
+              MACHINE_SYMBOLS[resolveEnvironmentMachineKind(presentation?.serverConfig ?? null)]
             }
             size={20}
             color={theme.iconMuted}
           />
           <View layout={{ flex: 1, gap: 4 }}>
-            <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+            <Text
+              fontSize={16}
+              fontWeight="medium"
+              color={theme.foreground}
+              numberOfLines={1}
+              iosRenderer="label"
+            >
               {props.title}
             </Text>
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -93,7 +104,23 @@ function EnvironmentRow(props: {
           {props.selected ? <Icon name="checkmark" size={16} color={theme.foreground} /> : null}
         </Pressable>
         <Pressable
+          onPress={() => setEnvironmentPinned(props.environmentId, !props.pinned)}
+          accessibilityTitle={
+            props.pinned
+              ? m(msg`Unpin ${{ title: props.title }}`)
+              : m(msg`Pin ${{ title: props.title }}`)
+          }
+          layout={{ width: 40, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+        >
+          <Icon name="pin" size={14} color={props.pinned ? theme.foreground : theme.iconMuted} />
+        </Pressable>
+        <Pressable
           onPress={() => setExpanded(!expanded)}
+          accessibilityTitle={
+            expanded
+              ? m(msg`Collapse details for ${{ environment: props.title }}`)
+              : m(msg`Expand details for ${{ environment: props.title }}`)
+          }
           layout={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name={expanded ? "chevron.up" : "chevron.down"} size={13} color={theme.iconMuted} />
@@ -129,37 +156,85 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
-  const { targets, allProjects, environmentId, project } = useNewChatContext(props.draft);
+  const { targets, allProjects, environmentId, project, workspaceMode } = useNewChatContext(
+    props.draft,
+  );
   const select = (chosen: EnvironmentId) => {
     if (chosen !== environmentId) {
-      // The same project on the other machine, matched by title as apps/mobile falls back to.
-      const match = allProjects.find(
-        (entry) => entry.environmentId === chosen && entry.title === project?.title,
-      );
+      // An open project at the same folder of the repository on the other machine, else the same title.
+      const onChosen = allProjects.filter((entry) => entry.environmentId === chosen);
+      const match =
+        (project ? findSameRepositoryFolderProject(project, onChosen) : undefined) ??
+        onChosen.find((entry) => entry.title === project?.title);
+      // A base picked for a new worktree goes along; one the destination lacks falls back below.
+      const base =
+        match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"
+          ? props.draft.baseBranch
+          : null;
       updateNewChat({
         environmentId: chosen,
         projectId: match?.id ?? null,
-        baseBranch: null,
+        baseBranch: base,
         repositories: null,
       });
+      if (match !== undefined && base !== null) {
+        void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
+          environmentId: chosen,
+          cwd: match.workspaceRoot,
+          name: base,
+        }).then((exists) => {
+          const draft = appAtomRegistry.get(newChatDraftAtom);
+          if (
+            exists === false &&
+            draft?.environmentId === chosen &&
+            draft.projectId === match.id &&
+            draft.baseBranch === base
+          )
+            updateNewChat({ baseBranch: null });
+        });
+      }
     }
     navigation.goBack();
   };
+  const pinnedTargets = targets.filter((target) => target.pinned);
+  const otherTargets = targets.filter((target) => !target.pinned);
+  const renderRows = (items: typeof targets) =>
+    items.map((target) => (
+      <EnvironmentRow
+        key={target.environmentId}
+        environmentId={target.environmentId}
+        title={target.label}
+        pinned={target.pinned}
+        selected={target.environmentId === environmentId}
+        onPress={() => select(target.environmentId)}
+      />
+    ));
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Environment")) }} />
       <ScrollPage paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
-        <GroupedSection key="environments">
-          {targets.map((target) => (
-            <EnvironmentRow
-              key={target.environmentId}
-              environmentId={target.environmentId}
-              title={target.label}
-              selected={target.environmentId === environmentId}
-              onPress={() => select(target.environmentId)}
-            />
-          ))}
-        </GroupedSection>
+        {pinnedTargets.length > 0 ? (
+          <View layout={{ gap: 20 }}>
+            <GroupedSection
+              key="pinned"
+              title={m(msg({ context: "section heading for pinned environments" })`Pinned`)}
+            >
+              {renderRows(pinnedTargets)}
+            </GroupedSection>
+            {otherTargets.length > 0 ? (
+              <GroupedSection
+                key="other"
+                title={m(
+                  msg({ context: "section heading for unpinned environments" })`Other environments`,
+                )}
+              >
+                {renderRows(otherTargets)}
+              </GroupedSection>
+            ) : null}
+          </View>
+        ) : (
+          <GroupedSection key="environments">{renderRows(targets)}</GroupedSection>
+        )}
       </ScrollPage>
     </View>
   );

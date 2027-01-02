@@ -8,7 +8,7 @@ import {
   wantedOlderSettledPages,
   type OlderSettledScope,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useState } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -80,11 +80,14 @@ export function useOlderSettledShelf(input: {
   };
 }
 
-/** Reads the next pages while the shelf lists fewer rows than it shows. */
+/**
+ * Reads the next pages while the shelf lists fewer rows than it shows. Returns whether a failed page
+ * leaves it short, so only Retry can show more; other environments' loaded rows still reveal.
+ */
 export function useOlderSettledShelfGrowth(
   shelf: ReturnType<typeof useOlderSettledShelf>,
   listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>,
-) {
+): boolean {
   const wanted = wantedOlderSettledPages({
     requested: shelf.pages,
     environments: shelf.environments,
@@ -96,6 +99,7 @@ export function useOlderSettledShelfGrowth(
   useEffect(() => {
     if (wanted !== pages) grow(wanted);
   }, [wanted, pages, grow]);
+  return shelf.failed && listedSettledThreads.length < shelf.visibleCount;
 }
 
 /**
@@ -108,7 +112,7 @@ export function readUnloadedThreadCount(
 ): number {
   return unloadedOlderSettledCount({
     olderSettled: (environmentId) =>
-      appAtomRegistry.get(olderSettledThreads.olderSettledAtom(environmentId)),
+      appAtomRegistry.get(olderSettledThreads.withAllDelegatedAtom(environmentId)),
     scopes: [...new Set(members.map((member) => member.environmentId))].map((environmentId) => ({
       environmentId,
       projectIds: members.flatMap((member) =>

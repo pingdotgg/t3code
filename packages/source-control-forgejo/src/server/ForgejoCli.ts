@@ -10,11 +10,15 @@ import * as Result from "effect/Result";
 import * as Clock from "effect/Clock";
 import * as FileSystem from "effect/FileSystem";
 import * as Semaphore from "effect/Semaphore";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - fj storage paths use explicit Windows and POSIX layouts, independently of this process's platform.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- fj storage paths use explicit Windows and POSIX layouts, independently of this process's platform.
 import * as NodePath from "node:path";
-import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
-import { VcsProcessExitError } from "@t3tools/contracts";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import { decodeGitRemotePathSeparators } from "@t3tools/shared/git";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -27,6 +31,7 @@ const API_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const UNTRUSTED_CERTIFICATE_CODES = new Set([
   "DEPTH_ZERO_SELF_SIGNED_CERT",
   "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT",
   "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
   "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
 ]);
@@ -250,7 +255,7 @@ export const gtAccountArgs = (repository: Pick<ForgejoRepository, "login" | "bas
 export function parseForgejoRemote(value: string) {
   if (/^(?:https?|ssh):\/\//i.test(value)) {
     try {
-      const url = new URL(value);
+      const url = new URL(decodeGitRemotePathSeparators(value));
       return {
         host: url.host.toLowerCase(),
         hostname: url.hostname.toLowerCase(),
@@ -351,7 +356,9 @@ export const make = Effect.gen(function* () {
                   ? "Install Forgejo CLI (`fj` 0.6 or later) or Gitea CLI (`gt` 2.0 or later) and retry."
                   : cause._tag === "VcsProcessExitError" && cause.failureKind === "authentication"
                     ? "Authenticate this server with `fj auth login`, `fj auth add-token`, or `gt auth login`."
-                    : "Forgejo CLI command failed.",
+                    : cause._tag === "VcsProcessTimeoutError"
+                      ? `Forgejo CLI command timed out after ${cause.timeoutMs}ms.`
+                      : "Forgejo CLI command failed.",
             }),
         ),
       );
@@ -365,24 +372,26 @@ export const make = Effect.gen(function* () {
     })) {
       const exists = yield* fileSystem.exists(path).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new ForgejoCliError({
               command: "fj",
               cwd,
               reason: "authentication",
               detail: "Could not read fj authentication storage.",
+              cause,
             }),
         ),
       );
       if (!exists) continue;
       const raw = yield* fileSystem.readFileString(path).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new ForgejoCliError({
               command: "fj",
               cwd,
               reason: "authentication",
               detail: "Could not read fj authentication storage.",
+              cause,
             }),
         ),
       );

@@ -2,13 +2,19 @@ import * as Mime from "effect/http/Mime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { HttpServerResponse } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
-const FORWARDED_REQUEST_HEADERS = ["range", "if-range"] as const;
+const FORWARDED_REQUEST_HEADERS = [
+  "range",
+  "if-range",
+  "if-none-match",
+  "if-modified-since",
+] as const;
+const FORWARDED_304_RESPONSE_HEADERS = ["etag", "last-modified"] as const;
 const FORWARDED_RESPONSE_HEADERS = [
   "content-type",
   "content-length",
@@ -58,6 +64,7 @@ export const sourceControlMediaResponse = Effect.fn(
     readonly url: string;
     readonly cwd: string;
     readonly repository?: string;
+    readonly host?: string;
     readonly expiresAt: number;
   },
   requestHeaders: Record<string, string | undefined>,
@@ -67,11 +74,11 @@ export const sourceControlMediaResponse = Effect.fn(
     "cache-control": NO_STORE,
     "x-content-type-options": "nosniff",
   };
-  const media = sourceControlDefinitions.mediaUrl(asset.url);
+  const media = sourceControlDefinitions.mediaUrl(asset.url, asset.host);
+  if (media === null) return HttpServerResponse.empty({ status: 404, headers });
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
-  const fetchMedia = drivers.find(({ driver }) => driver.kind === media?.definition.kind)?.instance
-    .fetchMedia;
-  if (media === null || fetchMedia === undefined) {
+  const fetchMedia = (yield* drivers.get(media.definition.kind))?.fetchMedia;
+  if (fetchMedia === undefined) {
     return HttpServerResponse.empty({ status: 404, headers });
   }
   const forwarded: Record<string, string> = {};
@@ -83,7 +90,7 @@ export const sourceControlMediaResponse = Effect.fn(
   let repository = asset.repository;
   if (repository === undefined) {
     const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-    const identity = yield* identities.resolve(asset.cwd);
+    const identity = yield* identities.resolve(asset.cwd).pipe(Effect.orElseSucceed(() => null));
     if (identity?.provider === media.definition.kind && identity.owner && identity.name) {
       repository = `${identity.owner}/${identity.name}`;
     }
@@ -92,15 +99,41 @@ export const sourceControlMediaResponse = Effect.fn(
     url: asset.url,
     headers: forwarded,
     ...(repository === undefined ? {} : { repository }),
+    ...(asset.host === undefined ? {} : { host: asset.host }),
   });
-  if (response === null) return HttpServerResponse.empty({ status: 502, headers });
+  // Where the server holds no credential for it, the client loads the URL as it would unproxied.
+  if (response === null) return HttpServerResponse.redirect(asset.url, { status: 302, headers });
   // It carries none of the upstream entity headers: a `content-length` with no body behind it
   // holds the connection open until the browser gives up on it.
   if (response.status >= 400) {
+    if (response.status === 416 && response.headers["content-range"] !== undefined) {
+      headers["content-range"] = response.headers["content-range"];
+    }
     return HttpServerResponse.empty({
       status: response.status >= 500 ? 502 : response.status,
       headers,
     });
+  }
+  const cacheControlFor = (receivedAt: number) => {
+    const maxAge = Math.floor(
+      Math.min(
+        (asset.expiresAt - receivedAt) / 1000,
+        upstreamFreshSeconds(
+          response.headers,
+          media.immutable === true,
+          Math.ceil((receivedAt - requestedAt) / 1000),
+        ),
+      ),
+    );
+    return maxAge > 0 ? `private, max-age=${maxAge}` : NO_STORE;
+  };
+  if (response.status === 304) {
+    for (const name of FORWARDED_304_RESPONSE_HEADERS) {
+      const value = response.headers[name];
+      if (value !== undefined) headers[name] = value;
+    }
+    headers["cache-control"] = cacheControlFor(yield* Clock.currentTimeMillis);
+    return HttpServerResponse.empty({ status: 304, headers });
   }
   const upstreamType =
     response.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
@@ -116,18 +149,7 @@ export const sourceControlMediaResponse = Effect.fn(
   }
   headers["content-type"] = contentType;
   // Measured after the upstream answered: a slow upstream uses up both lifetimes.
-  const receivedAt = yield* Clock.currentTimeMillis;
-  const maxAge = Math.floor(
-    Math.min(
-      (asset.expiresAt - receivedAt) / 1000,
-      upstreamFreshSeconds(
-        response.headers,
-        media.immutable === true,
-        Math.ceil((receivedAt - requestedAt) / 1000),
-      ),
-    ),
-  );
-  if (maxAge > 0) headers["cache-control"] = `private, max-age=${maxAge}`;
+  headers["cache-control"] = cacheControlFor(yield* Clock.currentTimeMillis);
   if (contentType === SVG_CONTENT_TYPE) {
     headers["content-security-policy"] = SVG_CONTENT_SECURITY_POLICY;
   }

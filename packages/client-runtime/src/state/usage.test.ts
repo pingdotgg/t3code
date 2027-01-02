@@ -1,13 +1,15 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   UsageDay,
   USAGE_CONTRACT_VERSION,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
@@ -69,6 +71,7 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
         requested.push(target);
         return get(target.environmentId).query;
       },
+      holdUsageSummary: (_registry, _target, run) => run(() => {}),
       usageModelFilterAtom: (environmentId: EnvironmentId) =>
         Atom.make<UsageModelFilter | undefined>(modelFilters[environmentId]),
       refreshUsageRates: {
@@ -96,7 +99,7 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
 }
 
 describe("manual usage refresh", () => {
-  it.each(["success"])("waits for the rescan after a pricing %s", async (result) => {
+  it("waits for the rescan after a pricing success", async () => {
     const {
       environments: [environment],
       refresh,
@@ -106,12 +109,7 @@ describe("manual usage refresh", () => {
     const refreshing = refresh().then(() => {
       finished = true;
     });
-    expect(finished).toBe(false);
-    entry.rates.resolve(
-      result === "success"
-        ? AsyncResult.success(pricing)
-        : AsyncResult.fail(new Error("Pricing offline")),
-    );
+    entry.rates.resolve(AsyncResult.success(pricing));
     await entry.scanStarted.promise;
     expect(finished).toBe(false);
     entry.scan.resolve(summary);
@@ -138,17 +136,21 @@ describe("manual usage refresh", () => {
 });
 
 describe("limits refresh cooldown", () => {
-  it("shares an in-flight check and skips duplicate automatic refreshes", async () => {
+  it("runs a manual refresh after an automatic one and shares it with later refreshes", async () => {
     const id = EnvironmentId.make("limits-in-flight");
     const oldCheck = Promise.withResolvers<string>();
     const first = refreshUsageLimits(id, () => oldCheck.promise, true);
     const newCheck = vi.fn(async () => "new limits");
     const manual = refreshUsageLimits(id, newCheck);
+    const otherManual = vi.fn(async () => "other limits");
+    const joined = refreshUsageLimits(id, otherManual);
     expect(await refreshUsageLimits(id, newCheck, true)).toBeUndefined();
     expect(newCheck).not.toHaveBeenCalled();
     oldCheck.resolve("old limits");
     expect(await first).toBe("old limits");
-    expect(await manual).toBe("old limits");
-    expect(newCheck).not.toHaveBeenCalled();
+    expect(await manual).toBe("new limits");
+    expect(await joined).toBe("new limits");
+    expect(newCheck).toHaveBeenCalledTimes(1);
+    expect(otherManual).not.toHaveBeenCalled();
   });
 });

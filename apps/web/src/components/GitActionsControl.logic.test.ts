@@ -1,9 +1,10 @@
-import { type VcsStatusResult } from "@t3tools/contracts";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { assert, describe, it } from "vite-plus/test";
 import {
   buildMenuItems,
   requiresDefaultBranchConfirmation,
+  resolveChangesTotals,
   resolveLiveThreadBranchUpdate,
   resolveQuickAction,
   getMenuActionDisabledReason,
@@ -169,6 +170,29 @@ describe("when: ref has no upstream configured", () => {
       disabled: false,
     });
   });
+
+  it("avoids push and PR actions when tracking a local branch with no remote", () => {
+    const localTracking = status({ hasPrimaryRemote: false, hasUpstream: true, aheadCount: 1 });
+    assert.deepEqual(
+      buildMenuItems(localTracking, false, false).map((item) => item.id),
+      ["commit"],
+    );
+    assert.deepEqual(
+      resolveQuickAction({ ...localTracking, hasWorkingTreeChanges: true }, false, false, false),
+      { kind: "run_action", action: "commit", label: "Commit", disabled: false },
+    );
+    const publish = { kind: "open_publish", label: "Publish repository", disabled: false };
+    assert.deepEqual(resolveQuickAction(localTracking, false, false, false), publish);
+    assert.deepEqual(
+      resolveQuickAction(
+        { ...localTracking, aheadCount: 0, aheadOfDefaultCount: 1 },
+        false,
+        false,
+        false,
+      ),
+      publish,
+    );
+  });
 });
 
 describe("requiresDefaultBranchConfirmation", () => {
@@ -203,5 +227,24 @@ describe("resolveAutoFeatureBranchName", () => {
       "fix toast copy",
     );
     assert.equal(ref, "feature/fix-toast-copy-3");
+  });
+});
+
+describe("resolveChangesTotals", () => {
+  it("omits the file breakdown when workingTree.files are omitted and no branch preview is cached", () => {
+    assert.deepEqual(
+      resolveChangesTotals(
+        status({
+          workingTree: {
+            files: [],
+            filesOmitted: true,
+            fileCount: 3,
+            insertions: 7,
+            deletions: 2,
+          },
+        }),
+      ),
+      { insertions: 7, deletions: 2, baseRef: null, breakdown: null },
+    );
   });
 });

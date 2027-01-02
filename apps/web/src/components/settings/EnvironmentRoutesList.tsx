@@ -18,26 +18,38 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   canRemoveRoute,
+  ConnectionOnboarding,
   type ConnectionRoute,
   connectionRouteAddress,
   connectionRouteId,
   connectionRouteLabelText,
   connectionRoutes,
   isLearned,
+  isPairedOverConnect,
+  isRelayLearnedRoute,
   pendingRouteOrder,
+  signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { sameRowOrder } from "@t3tools/client-runtime/grouped-row-drag";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { environmentCatalog } from "~/connection/catalog";
+import { pairRouteDirectly } from "~/connection/onboarding";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function EnvironmentRoutesList({
   environment,
@@ -53,6 +65,9 @@ export function EnvironmentRoutesList({
   // Dropped during render so a stale order never outlives the save it was for.
   if (pending !== null && shownPending === null) setPending(null);
   const order: Array<string> = shownPending === null ? savedIds : [...shownPending];
+  // Discovery can move a different route under a stationary pointer.
+  const [dragOrder, setDragOrder] = useState<ReadonlyArray<string> | null>(null);
+  if (dragOrder !== null && !sameRowOrder(dragOrder, order)) setDragOrder(null);
   const byId = new Map(saved.map((route) => [connectionRouteId(route.target), route]));
   const routes = order.flatMap((id) => byId.get(id) ?? []);
 
@@ -65,10 +80,34 @@ export function EnvironmentRoutesList({
       : null;
   const reorder = useAtomCommand(environmentCatalog.reorderRoutes, "Reorder routes");
   const removeRoute = useAtomCommand(environmentCatalog.removeRoute, "Remove route");
+  const pairDirectly = useAtomCommand(pairRouteDirectly, "Pair directly");
+  const [pairingRouteId, setPairingRouteId] = useState<string | null>(null);
+  // A code is minted over the live session, on a host that can bind it to this device.
+  const canMintDirectPairing =
+    signsInThroughConnect(
+      routes.find((route) => connectionRouteId(route.target) === activeRouteId),
+    ) &&
+    prepared._tag === "Some" &&
+    ConnectionOnboarding.supportsDirectPairing(prepared.value.descriptor);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
+
+  const pairRouteAndReport = async (routeId: string) => {
+    setPairingRouteId(routeId);
+    const result = await pairDirectly({ environmentId: environment.environmentId, routeId });
+    setPairingRouteId(null);
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const failure = squashAtomCommandFailure(result);
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: gt`Could not pair directly`,
+        description: errorDisplayMessage(failure, messages) ?? undefined,
+      }),
+    );
+  };
 
   const confirmRemove = async (route: ConnectionRoute) => {
     const address = connectionRouteAddress(route);
@@ -87,12 +126,12 @@ ${{ address }}`,
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
+    setDragOrder(null);
     if (event.over === null || event.active.id === event.over.id) return;
-    const next = arrayMove(
-      order,
-      order.indexOf(String(event.active.id)),
-      order.indexOf(String(event.over.id)),
-    );
+    const from = order.indexOf(String(event.active.id));
+    const to = order.indexOf(String(event.over.id));
+    if (from === -1 || to === -1) return;
+    const next = arrayMove(order, from, to);
     setPending(next);
     void reorder({ environmentId: environment.environmentId, routeIds: next }).then((result) => {
       if (result._tag === "Failure") setPending(null);
@@ -105,6 +144,9 @@ ${{ address }}`,
         sensors={sensors}
         collisionDetection={closestCenter}
         modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+        onDragStart={() => setDragOrder(order)}
+        onDragCancel={() => setDragOrder(null)}
+        cancelDrop={() => dragOrder === null}
         onDragEnd={handleDragEnd}
       >
         <SortableContext items={order} strategy={verticalListSortingStrategy}>
@@ -118,6 +160,12 @@ ${{ address }}`,
                 refused={environment.refusedRouteIds.includes(connectionRouteId(route.target))}
                 removable={canRemoveRoute(routes, route)}
                 onRemove={() => void confirmRemove(route)}
+                pairingRouteId={pairingRouteId}
+                onPairDirectly={
+                  canMintDirectPairing && isRelayLearnedRoute(route)
+                    ? () => void pairRouteAndReport(connectionRouteId(route.target))
+                    : null
+                }
               />
             ))}
           </ol>
@@ -140,6 +188,8 @@ function SortableRouteRow({
   refused,
   removable,
   onRemove,
+  pairingRouteId,
+  onPairDirectly,
 }: {
   readonly route: ConnectionRoute;
   readonly position: number;
@@ -147,6 +197,8 @@ function SortableRouteRow({
   readonly refused: boolean;
   readonly removable: boolean;
   readonly onRemove: () => void;
+  readonly pairingRouteId: string | null;
+  readonly onPairDirectly: (() => void) | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -190,6 +242,17 @@ function SortableRouteRow({
           <p className="truncate text-2xs text-muted-foreground">
             {address}
             {isLearned(route) ? ` · ${gt`found automatically`}` : ""}
+            {isPairedOverConnect(route) ? (
+              <>
+                {" · "}
+                <SharedTooltipTrigger
+                  render={<span />}
+                  label={<T>Removed when you sign out of T3 Connect or switch accounts.</T>}
+                >
+                  {gt`paired directly`}
+                </SharedTooltipTrigger>
+              </>
+            ) : null}
           </p>
         ) : null}
         {refused && address !== null ? (
@@ -198,6 +261,28 @@ function SortableRouteRow({
           </p>
         ) : null}
       </div>
+      {onPairDirectly !== null ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost-muted"
+              disabled={pairingRouteId !== null}
+              aria-busy={pairingRouteId === id}
+              onClick={onPairDirectly}
+            />
+          }
+          label={
+            <T>
+              Pair this address so it keeps working without T3 Connect. The host lists this device
+              under Sharing & access.
+            </T>
+          }
+        >
+          {pairingRouteId === id ? <T>Pairing…</T> : <T>Pair directly</T>}
+        </SharedTooltipTrigger>
+      ) : null}
       <button
         type="button"
         ref={setActivatorNodeRef}

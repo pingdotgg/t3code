@@ -1,12 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A real socket server verifies the HTTP wire format.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A real socket server verifies the HTTP wire format.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The socket fixture owns its temporary directory.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The socket fixture owns its temporary directory.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Keep the native socket path within the temporary directory.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Keep the native socket path within the temporary directory.
 import * as NodePath from "node:path";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -16,11 +16,15 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-import { ChildProcessSpawner } from "effect/process";
-import { VcsProcessTimeoutError } from "@t3tools/contracts";
-import { HttpClient, HttpClientResponse, HttpClientRequest } from "effect/http";
-import { GraphQLClient } from "effect/graphql";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as GraphQLClient from "effect/graphql/GraphQLClient";
 
+import * as GitHubAppAccess from "./GitHubAppAccess.ts";
+import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
@@ -77,7 +81,7 @@ function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Resp
     }),
   );
   const layer = GitHubRest.layer.pipe(
-    Layer.provide(Layer.mergeAll(credentials, http, appSignedOut)),
+    Layer.provideMerge(Layer.mergeAll(credentials, http, appSignedOut)),
     Layer.provideMerge(GitHubQuota.layer),
     Layer.provideMerge(SourceControlRateLimit.layer),
   );
@@ -114,6 +118,89 @@ describe("environmentToken", () => {
 });
 
 describe("GitHubRest", () => {
+  it.effect(
+    "uses the REST reserve for explicit Enterprise branch updates in background context",
+    () => {
+      const reset = Math.floor(NOW / 1000) + 600;
+      const updates: Array<Readonly<Record<string, unknown>>> = [];
+      const { layer, requests } = harness((request) => {
+        if (request.url.endsWith("/meta")) return json({ installed_version: "3.9.0" });
+        if (request.url.endsWith("/api/graphql")) {
+          const sent =
+            request.body._tag === "Uint8Array"
+              ? (JSON.parse(new TextDecoder().decode(request.body.body)) as {
+                  operationName: string;
+                  variables: Readonly<Record<string, unknown>>;
+                })
+              : { operationName: "", variables: {} };
+          if (sent.operationName === "UpdatePullRequestBranchLegacy") updates.push(sent.variables);
+          return json({
+            data:
+              sent.operationName === "PullRequestActionStateLegacy"
+                ? {
+                    repository: {
+                      autoMergeAllowed: true,
+                      mergeCommitAllowed: true,
+                      squashMergeAllowed: true,
+                      rebaseMergeAllowed: true,
+                      pullRequest: {
+                        id: "PR_7",
+                        headRefOid: "abc123",
+                        baseRefName: "main",
+                        baseRef: { target: { __typename: "Commit", oid: "live789" } },
+                      },
+                    },
+                  }
+                : { updatePullRequestBranch: null },
+          });
+        }
+        return json(
+          { behind_by: 2 },
+          {
+            headers: {
+              "x-ratelimit-resource": "core",
+              "x-ratelimit-limit": "5000",
+              "x-ratelimit-remaining": "499",
+              "x-ratelimit-reset": String(reset),
+            },
+          },
+        );
+      });
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const rest = yield* GitHubRest.GitHubRest;
+        const read = { host: "ghe.reserve.test", operation: "sweep", path: "repos/acme/web/pulls" };
+        yield* rest.rest(read);
+        expect((yield* Effect.flip(rest.rest(read)))._tag).toBe(
+          "SourceControlRateLimitPausedError",
+        );
+        const api = yield* GitHubPullRequestApi.make.pipe(Effect.provide(GitHubAppAccess.layer));
+        yield* api
+          .runPullRequestAction({
+            cwd: "/w",
+            repository: "acme/web",
+            host: read.host,
+            number: 7,
+            action: "update-branch",
+          })
+          .pipe(Effect.provideService(SourceControlRateLimit.Interactive, false));
+        expect(updates).toEqual([{ pullRequestId: "PR_7", expectedHeadOid: "abc123" }]);
+        expect(requests.map(({ url }) => new URL(url).pathname)).toEqual([
+          "/api/v3/repos/acme/web/pulls",
+          "/api/v3/meta",
+          "/api/graphql",
+          "/api/v3/repos/acme/web/compare/live789...abc123",
+          "/api/graphql",
+        ]);
+        expect((yield* Effect.flip(rest.rest(read)))._tag).toBe(
+          "SourceControlRateLimitPausedError",
+        );
+      }).pipe(
+        Effect.provide(Layer.mergeAll(layer, TestSourceControlHost.layer(), NodeServices.layer)),
+      );
+    },
+  );
+
   it.live("routes REST and GraphQL through gh's plain HTTP Unix socket", () =>
     Effect.gen(function* () {
       const directory = yield* Effect.acquireRelease(
@@ -225,6 +312,9 @@ describe("GitHubRest", () => {
         process: {
           run: (input) => {
             expect(input.command).toBe("gh");
+            if (input.args[0] === "config" && input.args[2] === "user") {
+              return Effect.succeed(TestSourceControlHost.processOutput("bilal\n"));
+            }
             if (input.args[0] === "config") {
               expect(input.args).toEqual(["config", "get", "http_unix_socket"]);
               return Effect.succeed(TestSourceControlHost.processOutput(`${socketPath}\n`));
@@ -469,9 +559,30 @@ describe("GitHubRest", () => {
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const api = yield* GitHubRest.GitHubRest;
+      const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+      const quota = yield* GitHubQuota.GitHubQuota;
       const read = { host: "github.com", operation: "sweep", path: "repos/acme/web/pulls" };
+      const admitsRead = policy.admitsRead("github.com", "acme/web");
+      expect(yield* admitsRead).toBe(true);
       yield* Effect.flip(api.rest(read));
       expect((yield* Effect.flip(api.rest(read)))._tag).toBe("SourceControlRateLimitPausedError");
+      expect(yield* admitsRead).toBe(false);
+      for (const resource of ["core", "graphql"]) {
+        const reserve = {
+          "x-ratelimit-resource": resource,
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "499",
+          "x-ratelimit-reset": String(reset),
+        };
+        const [before, , after] = yield* Effect.all([
+          admitsRead,
+          quota.observe("github.com", reserve),
+          admitsRead,
+        ]).pipe(
+          Effect.provideService(SourceControlRateLimit.CredentialScope, `${resource} account`),
+        );
+        expect({ resource, before, after }).toEqual({ resource, before: true, after: false });
+      }
       const merged = yield* api
         .rest({
           host: "github.com",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { threadRouteIsHydrating } from "./thread-route-hydration";
+import { reopenedThreadOutcome, threadRouteIsHydrating } from "./thread-route-hydration";
 
 const settled = {
   isLoadingConnections: false,
@@ -60,5 +60,74 @@ describe("threadRouteIsHydrating", () => {
       }),
     ).toBe(false);
     expect(threadRouteIsHydrating({ ...settled, detailStatus: "deleted" })).toBe(false);
+  });
+});
+
+describe("reopenedThreadOutcome", () => {
+  const open = { archivedAt: null, deletedAt: null };
+  const archived = { ...open, archivedAt: "2026-01-01" };
+  const synced = {
+    alone: true,
+    removed: false,
+    isLoadingConnections: false,
+    environmentRegistered: true,
+    connectionState: "connected" as const,
+    detailStatus: "live" as const,
+    detailHasError: false,
+    thread: open,
+  };
+
+  it("closes a reopened chat only when its detail says it was archived or deleted", () => {
+    expect(reopenedThreadOutcome({ ...synced, thread: archived })).toBe("close");
+    expect(reopenedThreadOutcome({ ...synced, thread: { ...open, deletedAt: "2026-01-01" } })).toBe(
+      "close",
+    );
+    expect(reopenedThreadOutcome({ ...synced, detailStatus: "deleted", thread: null })).toBe(
+      "close",
+    );
+    expect(reopenedThreadOutcome(synced)).toBe("keep");
+    for (const detailStatus of ["empty", "cached", "synchronizing", "live"] as const) {
+      expect(reopenedThreadOutcome({ ...synced, detailStatus, thread: null })).toBe("keep");
+    }
+    // A chat still being created: its first read can miss.
+    expect(reopenedThreadOutcome({ ...synced, detailStatus: "deleted" })).toBe("keep");
+    // A route above it, a sheet, or a subagent in its inspector: closing would remove those.
+    expect(reopenedThreadOutcome({ ...synced, alone: false, thread: archived })).toBe("keep");
+  });
+
+  it("closes a reopened chat whose removal the shell applied, whatever its cached detail says", () => {
+    // A thread deleted while the app was closed keeps its cached detail and never reads as deleted.
+    expect(reopenedThreadOutcome({ ...synced, removed: true })).toBe("close");
+    expect(
+      reopenedThreadOutcome({
+        ...synced,
+        removed: true,
+        detailStatus: "cached",
+        detailHasError: true,
+      }),
+    ).toBe("close");
+    expect(reopenedThreadOutcome({ ...synced, removed: true, alone: false })).toBe("keep");
+  });
+
+  it("trusts cached archived detail only when no synced read is coming", () => {
+    // Another client can unarchive the chat while this app is closed.
+    const cached = { ...synced, detailStatus: "cached" as const, thread: archived };
+    expect(reopenedThreadOutcome(cached)).toBe("wait");
+    expect(reopenedThreadOutcome({ ...cached, detailStatus: "synchronizing" })).toBe("wait");
+    expect(reopenedThreadOutcome({ ...cached, connectionState: "connecting" })).toBe("wait");
+    expect(
+      reopenedThreadOutcome({
+        ...cached,
+        isLoadingConnections: true,
+        environmentRegistered: false,
+        connectionState: "available",
+      }),
+    ).toBe("wait");
+    // No endless loading screen: offline, a failed attempt or a failed read closes it.
+    for (const connectionState of ["offline", "reconnecting", "error", "available"] as const) {
+      expect(reopenedThreadOutcome({ ...cached, connectionState })).toBe("close");
+    }
+    expect(reopenedThreadOutcome({ ...cached, detailHasError: true })).toBe("close");
+    expect(reopenedThreadOutcome({ ...cached, environmentRegistered: false })).toBe("close");
   });
 });

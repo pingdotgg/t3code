@@ -1,5 +1,6 @@
+import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Equal from "effect/Equal";
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
@@ -21,6 +22,8 @@ export interface PreparingComposerImage {
   readonly file: File;
   /** Looks like an image the draft already has: it holds its slot but shows no tile. */
   readonly hidden: boolean;
+  /** Places its tile where the finished image will join the draft. */
+  readonly addition?: AttachmentAddition;
 }
 
 const NO_PREPARING_IMAGES: ReadonlyArray<PreparingComposerImage> = [];
@@ -34,7 +37,7 @@ const usePreparingComposerImageStore = create<{
   readonly byTargetKey: Readonly<Record<string, ReadonlyArray<PreparingComposerImage>>>;
 }>(() => ({ byTargetKey: {} }));
 
-const movedImageThreads = new WeakMap<PreparingComposerImage, ScopedThreadRef>();
+const movedImageThreads = new WeakMap<PreparingComposerImage, ComposerThreadTarget>();
 
 export function movedPreparingImageThread(image: PreparingComposerImage) {
   return movedImageThreads.get(image);
@@ -43,19 +46,46 @@ export function movedPreparingImageThread(image: PreparingComposerImage) {
 /** Carries the live tiles to the thread, where they can still be removed or awaited. */
 export function movePreparingComposerImagesToThread(
   sourceKey: string,
-  thread: ScopedThreadRef,
+  thread: ComposerThreadTarget,
 ): void {
   const images = getPreparingComposerImages(sourceKey);
   if (images.length === 0) return;
-  const threadKey = scopedThreadKey(thread);
+  const threadKey = composerTargetKey(thread);
   for (const image of images) movedImageThreads.set(image, thread);
   invalidatePendingSubmit(sourceKey);
+  heldSends.get(threadKey)?.({ status: "cancelled" });
   usePreparingComposerImageStore.setState(({ byTargetKey }) => {
     const next = { ...byTargetKey };
     delete next[sourceKey];
     next[threadKey] = [...(next[threadKey] ?? NO_PREPARING_IMAGES), ...images];
     return { byTargetKey: next };
   });
+}
+
+/** Returns `ids` still preparing in the thread to `targetKey`, so they finish there again. */
+export function returnPreparingComposerImagesFromThread(
+  thread: ScopedThreadRef,
+  targetKey: string,
+  ids: ReadonlySet<string>,
+): ReadonlyArray<string> {
+  const threadKey = scopedThreadKey(thread);
+  const returning = getPreparingComposerImages(threadKey).filter(
+    (image) => ids.has(image.id) && movedImageThreads.has(image),
+  );
+  if (returning.length === 0) return [];
+  for (const image of returning) movedImageThreads.delete(image);
+  invalidatePendingSubmit(threadKey);
+  usePreparingComposerImageStore.setState(({ byTargetKey }) => {
+    const next = { ...byTargetKey };
+    const remaining = (next[threadKey] ?? NO_PREPARING_IMAGES).filter(
+      (image) => !returning.includes(image),
+    );
+    if (remaining.length > 0) next[threadKey] = remaining;
+    else delete next[threadKey];
+    next[targetKey] = [...(next[targetKey] ?? NO_PREPARING_IMAGES), ...returning];
+    return { byTargetKey: next };
+  });
+  return returning.map(({ id }) => id);
 }
 
 export function usePreparingComposerImages(targetKey: string) {
@@ -109,6 +139,7 @@ export function removePreparingComposerImages(
     current.filter((image) => imageIds.has(image.id)).map((image) => image.id),
   );
   if (removed.size === 0) return removed;
+  for (const image of current) if (removed.has(image.id)) movedImageThreads.delete(image);
   if (options?.cancelSubmission) invalidatePendingSubmit(targetKey);
   usePreparingComposerImageStore.setState((state) => {
     const remaining = (state.byTargetKey[targetKey] ?? NO_PREPARING_IMAGES).filter(
@@ -138,8 +169,12 @@ const useHeldSendStore = create<{ readonly targetKeys: Readonly<Record<string, t
 }));
 let preparedImagesJoiningDraft = false;
 
-function invalidatePendingSubmit(targetKey: string) {
-  cancelGenerations.set(targetKey, (cancelGenerations.get(targetKey) ?? 0) + 1);
+export function composerAttachmentCancelGeneration(targetKey: string) {
+  return cancelGenerations.get(targetKey) ?? 0;
+}
+
+export function invalidatePendingSubmit(targetKey: string) {
+  cancelGenerations.set(targetKey, composerAttachmentCancelGeneration(targetKey) + 1);
   heldSends.get(targetKey)?.({ status: "cancelled" });
 }
 

@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
   IsoDateTime,
@@ -15,6 +16,8 @@ export const PROVIDER_SEND_TURN_MAX_ATTACHMENTS = 100;
 export const PROVIDER_SEND_TURN_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES = 80 * 1024 * 1024;
 export const PROVIDER_SEND_TURN_MAX_FILE_BYTES = 50 * 1024 * 1024;
+/** Direct uploads on this machine, the LAN or Tailscale may exceed the usual cap. */
+export const PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 export const PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES = [
   "image/gif",
   "image/jpeg",
@@ -158,18 +161,51 @@ export type ChatImageAttachment = typeof ChatImageAttachment.Type;
 export const PastedTextAttachmentSource = Schema.TaggedStruct("pasted-text", {});
 export type PastedTextAttachmentSource = typeof PastedTextAttachmentSource.Type;
 
-export const ChatFileAttachment = Schema.Struct({
+const chatFileAttachmentFields = (maxBytes: number) => ({
   type: Schema.Literal("file"),
   id: ChatAttachmentId,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
   mimeType: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
   sizeBytes: NonNegativeInt.check(
     Schema.isGreaterThanOrEqualTo(1),
-    Schema.isLessThanOrEqualTo(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+    Schema.isLessThanOrEqualTo(maxBytes),
   ),
   /** Keep path-only so agents inspect selectively without consuming the context folding preserves. */
   source: Schema.optional(PastedTextAttachmentSource),
 });
+
+/** Files an agent tool may name stay within the usual cap. */
+export const AgentChatFileAttachment = Schema.Struct(
+  chatFileAttachmentFields(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
+);
+
+const directFileAttachmentFields = chatFileAttachmentFields(
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+);
+// Older clients and servers refuse a `sizeBytes` past the usual cap and fail the whole thread, so
+// a larger file is written with `sizeBytes` held at that cap and its real size in `fullSizeBytes`.
+export const ChatFileAttachment = Schema.Struct({
+  ...directFileAttachmentFields,
+  fullSizeBytes: Schema.optionalKey(directFileAttachmentFields.sizeBytes),
+}).pipe(
+  Schema.decodeTo(
+    Schema.Struct(directFileAttachmentFields),
+    SchemaTransformation.transform({
+      decode: ({ fullSizeBytes, ...file }) => ({
+        ...file,
+        sizeBytes: fullSizeBytes ?? file.sizeBytes,
+      }),
+      encode: (file) =>
+        file.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES
+          ? {
+              ...file,
+              sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+              fullSizeBytes: file.sizeBytes,
+            }
+          : file,
+    }),
+  ),
+);
 export type ChatFileAttachment = typeof ChatFileAttachment.Type;
 
 /** Accepts unknown attachment types for older readers; malformed known types must fail their own schema. */
@@ -206,17 +242,13 @@ export const ChatAttachment = Schema.Union([
 export type ChatAttachment = typeof ChatAttachment.Type;
 
 export function getProviderAttachmentLimitError(
-  attachments: ReadonlyArray<Pick<ChatAttachment, "type" | "mimeType" | "sizeBytes">>,
+  attachments: ReadonlyArray<Pick<ChatAttachment, "type" | "sizeBytes">>,
 ): string | undefined {
   if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
     return `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message or question response.`;
   }
   const imageBytes = attachments.reduce(
-    (total, attachment) =>
-      total +
-      (attachment.type === "image" || isProviderSendTurnSupportedImageMimeType(attachment.mimeType)
-        ? attachment.sizeBytes
-        : 0),
+    (total, attachment) => total + (attachment.type === "image" ? attachment.sizeBytes : 0),
     0,
   );
   if (imageBytes > PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES) {
@@ -230,7 +262,9 @@ export type UploadChatAttachment = typeof UploadChatAttachment.Type;
 export const PersistChatAttachmentsInput = Schema.Struct({
   threadId: ThreadId,
   messageId: MessageId,
-  attachments: Schema.Array(UploadChatAttachment),
+  attachments: Schema.Array(UploadChatAttachment).check(
+    Schema.makeFilter((attachments) => getProviderAttachmentLimitError(attachments) ?? true),
+  ),
 });
 export type PersistChatAttachmentsInput = typeof PersistChatAttachmentsInput.Type;
 

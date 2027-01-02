@@ -54,6 +54,53 @@ enum T3AppGroupStore {
     "t3.widget.\(kind).expiries"
   }
 
+  static func hasInstalledWidget(kind: String) async -> Bool {
+    #if canImport(WidgetKit)
+    return await withCheckedContinuation { continuation in
+      WidgetCenter.shared.getCurrentConfigurations { result in
+        switch result {
+        case .success(let widgets):
+          continuation.resume(returning: widgets.contains { $0.kind == kind })
+        case .failure:
+          continuation.resume(returning: true)
+        }
+      }
+    }
+    #else
+    return true
+    #endif
+  }
+
+  /// One key per widget, written by the widget extension's toggle and counter intents, so a write
+  /// never rewrites another widget's taps. See `readHomeWidgetEdits` in the spec.
+  static let homeWidgetEditsPrefix = "t3.widget.HomeWidget.edits."
+
+  static func readHomeWidgetEdits() -> String {
+    guard let defaults = UserDefaults(suiteName: suiteName) else { return "{}" }
+    var edits: [String: Any] = [:]
+    for (name, value) in defaults.dictionaryRepresentation()
+    where name.hasPrefix(homeWidgetEditsPrefix) {
+      guard let raw = value as? String,
+        let edit = try? JSONSerialization.jsonObject(with: Data(raw.utf8))
+      else { continue }
+      edits[String(name.dropFirst(homeWidgetEditsPrefix.count))] = edit
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: edits) else { return "{}" }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  static func removeHomeWidgetEdits(_ keys: [String], revs: [Double]) {
+    guard let defaults = UserDefaults(suiteName: suiteName) else { return }
+    for (key, rev) in zip(keys, revs) {
+      let name = homeWidgetEditsPrefix + key
+      guard let raw = defaults.string(forKey: name),
+        let edit = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+        (edit["rev"] as? NSNumber)?.doubleValue == rev
+      else { continue }
+      defaults.removeObject(forKey: name)
+    }
+  }
+
   static func setWidgetSnapshot(kind: String, json: String, expiryTimestampsMs: [Double]) {
     let shouldPublish: Bool = lock.withLock {
       if lastPublishedJsonByKind[kind] == json { return false }

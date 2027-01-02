@@ -7,11 +7,22 @@ import { ProviderDriverKind } from "./providerInstance.ts";
 export const ProviderOptionDescriptorType = Schema.Literals(["select", "boolean"]);
 export type ProviderOptionDescriptorType = typeof ProviderOptionDescriptorType.Type;
 
+export const ProviderOptionSelectionValue = Schema.Union([TrimmedNonEmptyString, Schema.Boolean]);
+export type ProviderOptionSelectionValue = typeof ProviderOptionSelectionValue.Type;
+
+export const ProviderOptionSelection = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  value: ProviderOptionSelectionValue,
+});
+export type ProviderOptionSelection = typeof ProviderOptionSelection.Type;
+
 export const ProviderOptionChoice = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   description: Schema.optional(TrimmedNonEmptyString),
   isDefault: Schema.optional(Schema.Boolean),
+  /** Values of the model's other options that cannot run with this choice. One side names the pair. */
+  conflictsWith: Schema.optional(Schema.Array(ProviderOptionSelection)),
 });
 export type ProviderOptionChoice = typeof ProviderOptionChoice.Type;
 
@@ -48,15 +59,6 @@ export const ProviderOptionDescriptor = Schema.Union([
   BooleanProviderOptionDescriptor,
 ]);
 export type ProviderOptionDescriptor = typeof ProviderOptionDescriptor.Type;
-
-export const ProviderOptionSelectionValue = Schema.Union([TrimmedNonEmptyString, Schema.Boolean]);
-export type ProviderOptionSelectionValue = typeof ProviderOptionSelectionValue.Type;
-
-export const ProviderOptionSelection = Schema.Struct({
-  id: TrimmedNonEmptyString,
-  value: ProviderOptionSelectionValue,
-});
-export type ProviderOptionSelection = typeof ProviderOptionSelection.Type;
 
 const LegacyProviderOptionSelectionsObject = Schema.Record(Schema.String, Schema.Unknown);
 
@@ -128,6 +130,7 @@ export type CustomModelSetting = typeof CustomModelSetting.Type;
 
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
 const CLAUDE_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
+const COPILOT_DRIVER_KIND = ProviderDriverKind.make("githubCopilot");
 const CURSOR_DRIVER_KIND = ProviderDriverKind.make("cursor");
 const GROK_DRIVER_KIND = ProviderDriverKind.make("grok");
 const FX_DRIVER_KIND = ProviderDriverKind.make("fx");
@@ -137,16 +140,17 @@ const PI_DRIVER_KIND = ProviderDriverKind.make("pi");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const OPENCODE_DRIVER_KIND = ProviderDriverKind.make("opencode");
 
-export const DEFAULT_MODEL = "gpt-6-astra";
+export const DEFAULT_MODEL = "gpt-6.3-astra";
 
 /** First model present in model/list wins; otherwise use Codex's isDefault. */
 export const PREFERRED_DEFAULT_CODEX_MODELS: ReadonlyArray<string> = [
   DEFAULT_MODEL,
+  "gpt-6-astra",
   "gpt-5.6-sol",
   "gpt-5.6-terra",
 ];
 export const DEFAULT_TEXT_GENERATION_MODEL = "gpt-6-luna";
-/** Keep the official Antigravity session's current model. Never send this ID to ACP. */
+/** The model an Antigravity instance advertises as its default. Never send this ID to ACP. */
 export const ANTIGRAVITY_DEFAULT_MODEL = "antigravity-default";
 export const DEFAULT_TEXT_GENERATION_REASONING_EFFORT = "low";
 
@@ -155,8 +159,9 @@ export const MUSE_DEFAULT_MODEL = "default";
 
 export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
   [CODEX_DRIVER_KIND]: DEFAULT_MODEL,
-  [CLAUDE_DRIVER_KIND]: "claude-opus-5-5",
+  [CLAUDE_DRIVER_KIND]: "claude-opus-5-6",
   [CURSOR_DRIVER_KIND]: "auto",
+  [COPILOT_DRIVER_KIND]: "auto",
   [FX_DRIVER_KIND]: "default",
   // Keeps the Kiro session's current model; real models come from its `model` config option.
   [KIRO_DRIVER_KIND]: "default",
@@ -174,7 +179,7 @@ export const DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER: Partial<
   [CODEX_DRIVER_KIND]: DEFAULT_TEXT_GENERATION_MODEL,
   [ProviderDriverKind.make("antigravity")]: ANTIGRAVITY_DEFAULT_MODEL,
   [CLAUDE_DRIVER_KIND]: "claude-haiku-5-5",
-  [CURSOR_DRIVER_KIND]: "composer-2",
+  [CURSOR_DRIVER_KIND]: "composer-2.5",
   [OPENCODE_DRIVER_KIND]: "opencode/big-pickle",
 };
 
@@ -191,7 +196,7 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<
   },
   [CLAUDE_DRIVER_KIND]: {},
   [CURSOR_DRIVER_KIND]: {
-    composer: "composer-2",
+    composer: "composer-2.5",
     "composer-1.5": "composer-1.5",
     "composer-1": "composer-1.5",
     "opus-4.6-thinking": "claude-opus-4-6",
@@ -209,6 +214,7 @@ export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>>
   [CODEX_DRIVER_KIND]: "Codex",
   [CLAUDE_DRIVER_KIND]: "Claude",
   [CURSOR_DRIVER_KIND]: "Grok Build",
+  [COPILOT_DRIVER_KIND]: "GitHub Copilot",
   [GROK_DRIVER_KIND]: "Grok Build (legacy ACP)",
   [FX_DRIVER_KIND]: "fx",
   [KIRO_DRIVER_KIND]: "Kiro",

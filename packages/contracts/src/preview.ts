@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./browserProfile.ts";
 
@@ -170,6 +170,8 @@ export const PreviewStreamHostSetup = Schema.Struct({
 });
 export type PreviewStreamHostSetup = typeof PreviewStreamHostSetup.Type;
 export const PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE = 4503;
+/** The server's browser cannot start (not installed, still installing, unsupported). Preceded by an `unavailable` message with its reason. */
+export const PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE = 4500;
 
 export const PreviewSessionSnapshot = Schema.Struct({
   threadId: TrimmedNonEmptyString,
@@ -188,6 +190,8 @@ export const PreviewSessionSnapshot = Schema.Struct({
   automationOwner: Schema.optional(Schema.String),
   reveal: Schema.optional(Schema.Boolean),
   revealRequest: Schema.optional(Schema.Struct({ id: Schema.String, force: Schema.Boolean })),
+  /** The tab whose page opened this one as a popup; clients return to it when the popup closes. */
+  openerTabId: Schema.optional(PreviewTabId),
   updatedAt: Schema.String,
 });
 export type PreviewSessionSnapshot = typeof PreviewSessionSnapshot.Type;
@@ -212,6 +216,14 @@ export const PreviewReportStatusInput = Schema.Struct({
   canGoForward: Schema.Boolean,
 });
 export type PreviewReportStatusInput = typeof PreviewReportStatusInput.Type;
+
+/** A reply to one reveal, independent of the page's navigation and visibility reports. */
+export const PreviewReportOffscreenInput = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+  offscreenRevealId: TrimmedNonEmptyString,
+});
+export type PreviewReportOffscreenInput = typeof PreviewReportOffscreenInput.Type;
 
 export const PreviewResizeInput = Schema.Struct({
   threadId: ThreadId,
@@ -247,6 +259,8 @@ export const PreviewReportProfilesInput = Schema.Struct({
   defaultProfileId: BrowserProfileId,
   /** Optional so older clients keep reporting; omitting it keeps the last reported rate. */
   recordingFrameRate: Schema.optional(BrowserRecordingFrameRate),
+  /** The size new agent tabs open at; omitting it keeps the last reported one. */
+  defaultViewport: Schema.optional(PreviewViewportSetting),
 });
 export type PreviewReportProfilesInput = typeof PreviewReportProfilesInput.Type;
 
@@ -309,6 +323,9 @@ const PreviewFailedEvent = Schema.Struct({
   code: Schema.Int,
   description: Schema.String,
   download: Schema.optional(PreviewFileDownload),
+  // Optional so clients still accept failures from servers that predate them.
+  canGoBack: Schema.optional(Schema.Boolean),
+  canGoForward: Schema.optional(Schema.Boolean),
 });
 
 const PreviewClosedEvent = Schema.Struct({

@@ -3,6 +3,19 @@ import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import type { PreviewFailure } from "./previewFailure";
 
 export const OFFICE_PREVIEW_MAX_BYTES = 50 * 1024 * 1024;
+
+export function officePreviewDownloadLimit(kind: OfficePreviewKind): number {
+  return kind === "ipynb" || kind === "rtf" ? 8 * 1024 * 1024 : OFFICE_PREVIEW_MAX_BYTES;
+}
+
+export interface OfficeFileSource {
+  readonly src: string;
+  readonly name: string;
+  readonly sizeBytes?: number;
+  readonly allowLargeFile: boolean;
+  readonly onLoadAnyway: () => void;
+  readonly onLoad?: () => void;
+}
 export const OFFICE_PREVIEW_MAX_ROWS = 250_000;
 export const OFFICE_PREVIEW_MAX_COLUMNS = 1024;
 
@@ -24,7 +37,15 @@ export type OfficeWorkerRequest =
 export type NotebookCell = {
   readonly kind: "markdown" | "code" | "raw";
   readonly source: string;
-  readonly outputs: { readonly kind: "text" | "image" | "html"; readonly text: string }[];
+  readonly language?: string | undefined;
+  /** Data URLs of the pictures pasted into a Markdown cell, by attachment name. */
+  readonly images?: ReadonlyMap<string, string> | undefined;
+  readonly outputs: {
+    readonly kind: "text" | "image" | "html";
+    readonly text: string;
+    /** The output's text, shown when its image cannot be drawn. */
+    readonly fallback?: string;
+  }[];
 };
 
 export type EpubLocation = { readonly index: number; readonly anchor?: string };
@@ -84,6 +105,8 @@ export type OfficeWorkerResult =
         /** Zero-based sheet positions of the rows and columns shown, when some are hidden. */
         rowIndexes: number[] | undefined;
         columnIndexes: number[] | undefined;
+        /** Visible row and column offsets of signed numeric values. */
+        signedNumberColumns: Partial<Record<number, number[]>>;
       }[];
     }
   | {

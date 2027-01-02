@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import {
@@ -5,29 +6,32 @@ import {
   ChevronsLeftRightEllipsisIcon,
   EllipsisIcon,
   PencilIcon,
+  PinIcon,
+  PinOffIcon,
   RouteIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { AuthRelayWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthRelayWriteScope,
-  type EnvironmentId,
   connectReachabilityHelpUrl,
   formatConnectReachable,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   connectionRoutes,
   hasSavedBearerRoute,
   connectionErrorText,
   connectionStatusText,
+  connectionStatusTitle,
   environmentMcpUrl,
   localEnvironmentMcpUrl,
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
@@ -42,7 +46,12 @@ import {
   useConnectionDiagnosis,
 } from "./ConnectionDiagnosisDetails";
 import { usePreparedConnection } from "~/state/session";
-import { EnvironmentRow, environmentTransportLabel } from "./EnvironmentRow";
+import { useSetEnvironmentPinned } from "~/hooks/useEnvironmentPin";
+import {
+  EnvironmentRow,
+  EnvironmentTransportLabel,
+  environmentTransportLabel,
+} from "./EnvironmentRow";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -57,9 +66,12 @@ import {
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
+import { accessSettingTarget, tunnelOffQuestion } from "@t3tools/client-runtime/access-settings";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { useAccessSettingsEnvironment } from "./AccessSettingsSection";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
-import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
-import { t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
+import { useCloudLinkStatePoll, usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
+import { t3ConnectMcpUrl } from "@t3tools/client-runtime/t3-connect-state";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
 import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
@@ -92,7 +104,7 @@ type SavedBackendListRowProps = {
 
 export function savedBackendStatus(
   environment: EnvironmentPresentation,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly text: string;
   readonly tone: "muted" | "error";
@@ -131,6 +143,7 @@ export function savedBackendStatus(
 }
 
 function useCopyMcpUrl() {
+  const messages = useMessages();
   const gt = useGT();
   return useCopyToClipboard<{ url: string }>({
     target: {
@@ -150,7 +163,7 @@ function useCopyMcpUrl() {
         stackedThreadToast({
           type: "error",
           title: gt`Could not copy MCP URL`,
-          description: error.message,
+          description: thrownErrorMessage(error, messages),
         }),
       );
     },
@@ -170,7 +183,7 @@ export function SavedBackendListRow({
   const [routesOpen, setRoutesOpen] = useState(initialRoutesOpen);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
-  const [renameOpen, setRenameOpen] = useState(false);
+  const pin = useEnvironmentPinAction(environment);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
   const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
@@ -189,7 +202,7 @@ export function SavedBackendListRow({
         stackedThreadToast({
           type: "error",
           title: gt`Could not copy trace ID`,
-          description: error.message,
+          description: thrownErrorMessage(error, messages),
         }),
       );
     },
@@ -242,11 +255,13 @@ export function SavedBackendListRow({
       (lastDescriptor === undefined ? null : { environment: lastDescriptor }),
   );
   const routeCount = connectionRoutes(environment.entry).length;
+  const lastKnownVersion =
+    serverVersion === null ? null : gt`Last known host version ${{ version: serverVersion }}`;
   const subtitleText = [
     environmentTransportLabel(environment, connectedTarget, messages),
     // The headline below names the failure in full.
     diagnosis ? null : resumingServerUpdate ? gt`Restarting` : status.text,
-    enabled && versionMismatch ? serverVersion : null,
+    enabled && versionMismatch ? (isConnected ? serverVersion : lastKnownVersion) : null,
   ]
     .filter((value): value is string => value !== null)
     .join(" · ");
@@ -266,7 +281,7 @@ export function SavedBackendListRow({
         : gt`Switched off`
   }${
     versionMismatch
-      ? `\n${gt`Update available: ${{ serverVersion: versionMismatch.serverVersion }} → ${{ clientVersion: versionMismatch.clientVersion }}`}`
+      ? `\n${isConnected ? gt`Update available: ${{ serverVersion: versionMismatch.serverVersion }} → ${{ clientVersion: versionMismatch.clientVersion }}` : lastKnownVersion}`
       : ""
   }`;
 
@@ -373,6 +388,7 @@ export function SavedBackendListRow({
               hostLabel={environment.label}
               diagnosis={diagnosis}
               onRetry={() => void retryNow(environmentId)}
+              reloadsToRetry={environment.connection.signInMissing === true}
               onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
             />
           ) : null}
@@ -407,6 +423,7 @@ export function SavedBackendListRow({
           })`${{ label: environment.label }} server`}
           fromVersion={lastDescriptor?.serverVersion}
           targetVersion={APP_VERSION}
+          switchedOn={environment.entry.enabled}
           label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update`}
         />
       ) : null}
@@ -424,6 +441,35 @@ export function SavedBackendListRow({
           appearance="icon"
         />
       ) : null}
+      <span className="group/pin inline-flex">
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost-muted"
+              size="icon-xs"
+              disabled={isRemoving}
+              aria-pressed={environment.pinned}
+              aria-label={
+                environment.pinned
+                  ? gt`Unpin ${{ label: environment.label }}`
+                  : gt`Pin ${{ label: environment.label }}`
+              }
+              onClick={pin.toggle}
+            />
+          }
+          label={pin.label}
+        >
+          {environment.pinned ? (
+            <>
+              <PinIcon className="size-3.5 fill-current text-foreground group-hover/pin:hidden" />
+              <PinOffIcon className="hidden size-3.5 group-hover/pin:block" />
+            </>
+          ) : (
+            <PinIcon className="size-3.5 text-muted-foreground/55 group-hover/env-row:text-muted-foreground group-hover/pin:text-foreground" />
+          )}
+        </SharedTooltipTrigger>
+      </span>
       <SharedTooltipTrigger
         render={
           <Switch
@@ -440,6 +486,64 @@ export function SavedBackendListRow({
         }
         label={blocked ? gt`Client not supported` : enabled ? gt`Switch off` : gt`Switch on`}
       />
+      <EnvironmentActionsMenu
+        environment={environment}
+        disabled={isRemoving}
+        ariaLabel={gt`More actions for ${{ label: environment.label }}`}
+      >
+        <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
+          <RouteIcon />
+          {routesOpen ? gt`Hide routes` : gt`Routes`}
+        </MenuItem>
+        {mcpUrl ? (
+          <MenuItem onClick={() => copyMcpUrl(mcpUrl, { url: mcpUrl })}>
+            <T>Copy MCP URL</T>
+          </MenuItem>
+        ) : null}
+        {errorTraceId ? (
+          <MenuItem onClick={() => copyTraceId(errorTraceId)}>
+            <T>Copy trace ID</T>
+          </MenuItem>
+        ) : null}
+        <MenuSeparator />
+        <MenuItem variant="destructive" onClick={() => onRemove(environment)}>
+          {isRemoving ? gt`Removing…` : gt`Remove from this device…`}
+        </MenuItem>
+      </EnvironmentActionsMenu>
+    </EnvironmentRow>
+  );
+}
+
+function useEnvironmentPinAction({ environmentId, pinned }: EnvironmentPresentation) {
+  const gt = useGT();
+  const setPinned = useSetEnvironmentPinned();
+  return {
+    toggle: () => setPinned(environmentId, !pinned),
+    label: pinned
+      ? gt({ context: "verb, unpin an environment" })`Unpin`
+      : gt({ context: "verb, pin an environment" })`Pin`,
+  };
+}
+
+export function EnvironmentActionsMenu({
+  environment,
+  disabled = false,
+  ariaLabel,
+  children,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly disabled?: boolean;
+  readonly ariaLabel?: string;
+  readonly children?: ReactNode;
+}) {
+  const gt = useGT();
+  const pin = useEnvironmentPinAction(environment);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const { environmentId } = environment;
+  const serverConfig =
+    environment.connection.phase === "connected" ? environment.serverConfig : null;
+  return (
+    <>
       <Menu>
         <MenuTrigger
           render={
@@ -447,50 +551,67 @@ export function SavedBackendListRow({
               type="button"
               variant="ghost-muted"
               size="icon-xs"
-              disabled={isRemoving}
-              aria-label={gt`More actions for ${{ label: environment.label }}`}
+              disabled={disabled}
+              aria-label={ariaLabel ?? gt`More actions for this machine`}
             />
           }
         >
           <EllipsisIcon className="size-3.5" />
         </MenuTrigger>
         <MenuPopup align="end">
+          <MenuItem onClick={pin.toggle}>
+            {environment.pinned ? <PinOffIcon /> : <PinIcon />}
+            {pin.label}
+          </MenuItem>
           <EnvironmentIconMenu
             environmentId={environmentId}
             serverConfig={environment.serverConfig}
           />
-          {environment.relayManaged ? null : (
-            <MenuItem onClick={() => setRenameOpen(true)}>
-              <PencilIcon />
-              <T>Rename…</T>
-            </MenuItem>
-          )}
-          <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
-            <RouteIcon />
-            {routesOpen ? gt`Hide routes` : gt`Routes`}
+          <MenuItem onClick={() => setRenameOpen(true)}>
+            <PencilIcon />
+            <T>Rename…</T>
           </MenuItem>
-          {mcpUrl ? (
-            <MenuItem onClick={() => copyMcpUrl(mcpUrl, { url: mcpUrl })}>
-              <T>Copy MCP URL</T>
-            </MenuItem>
-          ) : null}
-          {errorTraceId ? (
-            <MenuItem onClick={() => copyTraceId(errorTraceId)}>
-              <T>Copy trace ID</T>
-            </MenuItem>
-          ) : null}
-          <MenuSeparator />
-          <MenuItem variant="destructive" onClick={() => onRemove(environment)}>
-            {isRemoving ? gt`Removing…` : gt`Remove from this device…`}
-          </MenuItem>
+          {children}
         </MenuPopup>
       </Menu>
       <RenameEnvironmentDialog
         open={renameOpen}
         onOpenChange={setRenameOpen}
-        environmentId={environmentId}
-        label={environment.label}
+        target={{ environmentId, label: environment.label, serverConfig }}
       />
+    </>
+  );
+}
+
+export function LocalEnvironmentRow({
+  environment,
+}: {
+  readonly environment: EnvironmentPresentation;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  return (
+    <EnvironmentRow
+      kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+      label={environment.label}
+      subtitle={
+        <>
+          <EnvironmentTransportLabel environment={environment} />
+          {" · "}
+          {connectionStatusTitle(environment.connection, m)}
+          {environment.serverConfig
+            ? ` · ${
+                environment.connection.phase === "connected"
+                  ? environment.serverConfig.environment.serverVersion
+                  : gt`Last known host version ${{ version: environment.serverConfig.environment.serverVersion }}`
+              }`
+            : ""}
+        </>
+      }
+    >
+      {environment.entry.target._tag === "PrimaryConnectionTarget" ? (
+        <EnvironmentActionsMenu environment={environment} />
+      ) : null}
     </EnvironmentRow>
   );
 }
@@ -658,6 +779,11 @@ function ConfiguredCloudLinkRow({
     messages,
   );
   const turnOn = useT3ConnectTurnOn(environmentId);
+  const accessSettings = useAccessSettingsEnvironment(environmentId);
+  const tunnelOffBlocked =
+    accessSettings?.connection.throughTunnel === true
+      ? (accessSettingTarget("tunnel", accessSettings)?.blocked.off ?? null)
+      : null;
   // Turning on needs relay configuration permission; turning off works from anywhere.
   const showSwitch = turnOn.kind !== "on-host" || managedTunnelActive;
   const [isUpdating, setIsUpdating] = useState(false);
@@ -691,20 +817,18 @@ function ConfiguredCloudLinkRow({
       <T>Sign in</T>
     </Button>
   );
-  const refreshLinkState = useEffectEvent(cloudLinkState.refresh);
   // The onboarding dialog keeps this atom mounted from app start, so its revalidate-on-mount never
   // fires for this row. Refresh on open, but leave a read that is still running to answer.
   const refreshOnOpen = useEffectEvent(() => {
     if (!cloudLinkState.isPending) cloudLinkState.refresh();
   });
-  // The server rechecks reachability when the tunnel's 30 s readiness poll changes.
-  // Poll while mounted, so a failed read does not stop later ones.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the cloud link state on open and every 30 s while mounted
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the cloud link state once when this row opens
   useEffect(() => {
     refreshOnOpen();
-    const interval = window.setInterval(() => refreshLinkState(), 30_000);
-    return () => window.clearInterval(interval);
   }, []);
+  // The server rechecks reachability when the tunnel's 30 s readiness poll changes.
+  // Poll while mounted and visible, so a failed read does not stop later ones.
+  useCloudLinkStatePoll(cloudLinkState.refresh, 30_000);
   const reachability = managedTunnelActive ? cloudLinkState.data?.reachability : undefined;
   const reachabilityStatus =
     reachability?.status === "reachable" ? (
@@ -727,8 +851,21 @@ function ConfiguredCloudLinkRow({
 
   const updateManagedTunnel = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
+    const question =
+      enabled || accessSettings === undefined
+        ? null
+        : tunnelOffQuestion([accessSettings], messages);
+    if (question !== null) {
+      const confirmed = await requestConfirmDialog(`${question.title}\n${question.message}`, {
+        variant: "destructive",
+      });
+      if (confirmed !== true) return;
+    }
     setIsUpdating(true);
-    const ok = await reconcileCloudState({ managedTunnel: enabled, publish: publishAgentActivity });
+    const ok = await reconcileCloudState(
+      { managedTunnel: enabled, publish: publishAgentActivity },
+      !enabled && accessSettings?.connection.throughTunnel === true,
+    );
     if (ok) {
       toastManager.add({
         type: "success",
@@ -812,8 +949,19 @@ function ConfiguredCloudLinkRow({
             ) : (
               <CloudLinkSwitch
                 checked={managedTunnelActive}
-                disabled={switchDisabled || tunnelNeedsConfigure}
-                disabledReason={disabledReason ?? (tunnelNeedsConfigure ? configureReason : null)}
+                disabled={
+                  switchDisabled ||
+                  tunnelNeedsConfigure ||
+                  (managedTunnelActive && tunnelOffBlocked !== null)
+                }
+                disabledReason={
+                  disabledReason ??
+                  (tunnelNeedsConfigure
+                    ? configureReason
+                    : managedTunnelActive && tunnelOffBlocked !== null
+                      ? messages(tunnelOffBlocked)
+                      : null)
+                }
                 onCheckedChange={(enabled) => void updateManagedTunnel(enabled)}
               />
             )

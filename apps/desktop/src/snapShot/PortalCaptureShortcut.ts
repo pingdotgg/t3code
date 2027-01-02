@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Stable shortcut IDs and unique portal request tokens.
-// @effect-diagnostics globalTimers:off -- Bounded D-Bus calls and user-consent requests at the native boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Stable shortcut IDs and unique portal request tokens.
+// oxlint-disable effecttsgo/global-timers -- Bounded D-Bus calls and user-consent requests at the native boundary.
 import * as NodeCrypto from "node:crypto";
 import {
   DBusError,
@@ -12,7 +12,7 @@ import {
   type MessageLike,
 } from "dbus-next";
 import * as Schema from "effect/Schema";
-import type { SnapShotKeyChord } from "@t3tools/contracts";
+import type { SnapShotKeyChord } from "@t3tools/contracts/settings";
 import { HYPRLAND_CAPTURE_ACTION, portalShortcutTrigger } from "./linuxCaptureSession.ts";
 export { portalShortcutTrigger } from "./linuxCaptureSession.ts";
 
@@ -93,7 +93,8 @@ export class PortalCaptureShortcut {
     managedByHyprland = false,
   ) {
     this.appId = appId;
-    this.trigger = portalShortcutTrigger(shortcut);
+    // Hyprland owns the keys, so a saved chord the portal can't express must not block the action.
+    this.trigger = managedByHyprland ? "" : portalShortcutTrigger(shortcut);
     this.onCapture = onCapture;
     this.onStateChanged = onStateChanged;
     this.bus = bus;
@@ -101,6 +102,7 @@ export class PortalCaptureShortcut {
     if (managedByHyprland)
       this.state = {
         shortcutRegistered: false,
+        shortcutActionRegistered: false,
         shortcutPending: true,
         shortcutMessage: "Connecting to Hyprland shortcuts…",
       };
@@ -179,6 +181,7 @@ export class PortalCaptureShortcut {
     if (this.closed) return;
     this.state = {
       shortcutCanRetry: !this.managedByHyprland && (!this.hasSession || this.version >= 2),
+      ...(this.managedByHyprland ? { shortcutActionRegistered: false } : {}),
       ...state,
     };
     this.onStateChanged();
@@ -384,14 +387,12 @@ export class PortalCaptureShortcut {
         signature: "sa{sv}",
         body: [this.appId, {}],
       }).catch((error: unknown) => {
-        if (
-          !(
-            error instanceof DBusError &&
-            ["UnknownMethod", "UnknownInterface"].some(
-              (name) => error.type === `${DBUS}.Error.${name}`,
-            )
+        if (!(
+          error instanceof DBusError &&
+          ["UnknownMethod", "UnknownInterface"].some(
+            (name) => error.type === `${DBUS}.Error.${name}`,
           )
-        )
+        ))
           throw error;
       });
     }

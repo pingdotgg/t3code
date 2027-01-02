@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
-import { ProviderInstanceId, type ProviderOptionSelection } from "@t3tools/contracts";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
 
 import type { ModelOption } from "../../lib/modelOptions";
@@ -11,7 +12,11 @@ import {
   rememberModelOptions,
   withRememberedModelOptions,
 } from "../../state/use-model-option-memory";
-import { canCommitPendingModel, pendingModelAfterPress } from "./thread-settings-sheet-state";
+import {
+  canCommitPendingModel,
+  favoriteCatalogModels,
+  pendingModelAfterPress,
+} from "./thread-settings-sheet-state";
 
 function modelOption(
   model: string,
@@ -19,6 +24,7 @@ function modelOption(
 ): ModelOption {
   return {
     key: `codex:${model}`,
+    slug: model,
     label: model,
     subtitle: "",
     providerKey: "codex",
@@ -69,16 +75,25 @@ afterEach(() => {
 });
 
 describe("thread settings sheet state", () => {
-  it("previews remembered options before Save when switching models", () => {
+  it("excludes a retired selection from the visible favorites", () => {
+    const retired = { ...modelOption("old"), isRetired: true };
+    expect(
+      favoriteCatalogModels(
+        [{ providerKey: "codex", providerLabel: "Codex", models: [retired, modelOption("new")] }],
+        new Set([retired.key]),
+      ),
+    ).toEqual([]);
+  });
+
+  it("restores remembered options when switching models", () => {
     const remembered = [
       { id: "effort", value: "high" },
       { id: "serviceTier", value: "priority" },
     ];
-    rememberModelOptions("codex", "gpt-other", remembered);
     const pressed = modelOption("gpt-other");
+    rememberModelOptions({ ...pressed.selection, options: remembered });
 
     const pending = pendingModelAfterPress({
-      current: modelOption("gpt-next"),
       pressed,
       pressedIsApplied: false,
       restoreSelection: withRememberedModelOptions,
@@ -95,7 +110,7 @@ describe("thread settings sheet state", () => {
     expect(pending?.selection).toEqual(withRememberedModelOptions(pressed.selection));
   });
 
-  it("cannot save a staged model after sign-out removes it from the catalog", () => {
+  it("cannot select a model after sign-out removes it from the catalog", () => {
     const pending = modelOption("gemini-native");
     const group = { providerKey: "codex", providerLabel: "Codex", models: [pending] };
 

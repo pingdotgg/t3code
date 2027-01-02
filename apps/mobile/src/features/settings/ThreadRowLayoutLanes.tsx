@@ -2,6 +2,7 @@ import {
   SIDEBAR_ROW_ITEMS,
   findSidebarRowToken,
   moveSidebarRowToken,
+  sidebarRowDropIndex,
   type SidebarRowLayout,
   type SidebarRowLine,
   type SidebarRowToken,
@@ -16,7 +17,7 @@ import Reanimated, { useAnimatedStyle, useSharedValue } from "react-native-reani
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
-import { threadRowItemNode, type ThreadRowItemContent } from "../threads/thread-list-v2-items";
+import { threadRowItemNode, type ThreadRowItemContent } from "../threads/thread-list-items";
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 // How far past the first or last line a drop still lands on it.
@@ -111,14 +112,12 @@ export function ThreadRowLayoutLanes(props: {
     if (!nearest || nearest.distance > DROP_SLOP) return null;
     const line = nearest.line;
     if (line === "hidden" && found.token.id === "title") return null;
-    const others = shown(line).filter((token) => token.key !== key);
-    const index = others.filter((token) => {
-      const rect = measured.chips.get(token.key);
-      if (!rect) return false;
-      return (
-        rect.y + rect.height <= point.y || (point.y >= rect.y && rect.x + rect.width / 2 < point.x)
-      );
-    }).length;
+    const chips = shown(line).map((token) => ({
+      key: token.key,
+      rect: measured.chips.get(token.key),
+    }));
+    const index = sidebarRowDropIndex(chips, key, point);
+    const others = chips.filter((chip) => chip.key !== key);
     return { line, index, beforeKey: others[index]?.key ?? null };
   };
 
@@ -412,6 +411,7 @@ function LayoutChip(props: {
   readonly token: SidebarRowToken;
   readonly content: ThreadRowItemContent;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { token, content } = props;
   if (token.id === "spacer") {
@@ -439,7 +439,7 @@ function LayoutChip(props: {
             {content.title}
           </Text>
         ) : (
-          threadRowItemNode(token, content, { alignToTitleLine: false })
+          threadRowItemNode(token, content, m)
         )}
         {token.form ? (
           <SymbolView name="chevron.down" size={10} tintColorClassName="accent-foreground-muted" />

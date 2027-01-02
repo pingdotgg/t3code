@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -12,13 +12,14 @@ import {
   goBackInActiveStack,
   openNewChatWithDraft,
   openTabDetail,
+  openThreadArrangement,
   toggleActiveInspector,
   toggleActiveSidebar,
 } from "../../navigation/rootNavigation.ts";
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
+import { copyText, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
 import {
   commandPaletteOpenAtom,
   handleCommandPaletteKey,
@@ -31,6 +32,7 @@ import {
   getHardwareKeyboardCommandRegistrationVersion,
   getRegisteredHardwareKeyboardCommands,
   subscribeToHardwareKeyboardCommandRegistrations,
+  threadJumpHints,
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands.ts";
 
@@ -82,7 +84,12 @@ export function HardwareKeyboardCommandProvider() {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
     commands.add("newTask");
-    if (activeRoute.name !== "Chats" && activeRoute.name !== "Thread") {
+    commands.add("arrangeThreads");
+    if (
+      activeRoute.name !== "Chats" &&
+      activeRoute.name !== "OverflowChats" &&
+      activeRoute.name !== "Thread"
+    ) {
       for (const cmd of commands) {
         if (cmd.startsWith("thread.jump.")) commands.delete(cmd);
       }
@@ -91,6 +98,7 @@ export function HardwareKeyboardCommandProvider() {
     if (canToggleActiveSidebar()) commands.add("toggleSidebar");
     if (canToggleActiveInspector()) commands.add("toggleInspector");
     if (activeThreadRef !== null) {
+      commands.add("agents");
       commands.add("files");
       commands.add("terminal");
       commands.add("review");
@@ -102,6 +110,10 @@ export function HardwareKeyboardCommandProvider() {
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
+      if (command === "threadJumpHold" || command === "threadJumpRelease") {
+        threadJumpHints.setModifierHeld(command === "threadJumpHold");
+        return;
+      }
       if (handleCommandPaletteKey(command)) return;
       if (command === "commandPalette") {
         openCommandPalette();
@@ -112,19 +124,24 @@ export function HardwareKeyboardCommandProvider() {
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
         copyText(copyTarget.value);
-        showToast({
+        const dismiss = showToast({
           message: copyTarget.successTitle,
           actionTitle: "",
           onAction: () => {},
           onDismiss: () => {},
         });
-        setTimeout(() => hideToast(), 2_500);
+        setTimeout(dismiss, 2_500);
         return;
       }
 
       if (command === "newTask") {
         beginNewChat();
         openNewChatWithDraft();
+        return;
+      }
+
+      if (command === "arrangeThreads") {
+        openThreadArrangement();
         return;
       }
 
@@ -144,7 +161,9 @@ export function HardwareKeyboardCommandProvider() {
       }
 
       if (activeThreadRef === null) return;
-      if (command === "files" && activeRoute.name !== "ThreadFiles") {
+      if (command === "agents" && activeRoute.name !== "ThreadAgents") {
+        openTabDetail("Chats", "ThreadAgents", activeThreadRef);
+      } else if (command === "files" && activeRoute.name !== "ThreadFiles") {
         openTabDetail("Chats", "ThreadFiles", activeThreadRef);
       } else if (command === "terminal" && activeRoute.name !== "ThreadTerminal") {
         openTabDetail("Chats", "ThreadTerminal", activeThreadRef);

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds and executes real dev bundles on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- builds and executes real dev bundles on disk.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -25,15 +25,21 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
 
   try {
     await NodeFSP.mkdir(NodePath.join(root, "src/lib"), { recursive: true });
+    await NodeFSP.mkdir(NodePath.join(root, "src/connection"), { recursive: true });
     await NodeFSP.writeFile(NodePath.join(root, "package.json"), '{"type":"module"}');
     for (const file of [
       "index.html",
       "src/bootstrap.ts",
+      "src/guestPage.ts",
       "src/lib/bootError.ts",
       "src/lib/chunkReloadGuard.ts",
     ]) {
       await NodeFSP.copyFile(new URL(`../${file}`, import.meta.url), NodePath.join(root, file));
     }
+    await NodeFSP.writeFile(
+      NodePath.join(root, "src/connection/startHostedConnection.ts"),
+      "export function startHostedConnection() {}",
+    );
     await NodeFSP.writeFile(
       NodePath.join(root, "src/shared.tsx"),
       "export function Shared() { return <div>ready</div>; }",

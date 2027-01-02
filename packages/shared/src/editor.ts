@@ -1,13 +1,20 @@
-import type { EDITORS } from "@t3tools/contracts";
+import type { EDITORS } from "@t3tools/contracts/editor";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "./HostProcess.ts";
-import { isCommandAvailable, resolveCommandPath, resolveCommandPaths } from "./shell.ts";
+import {
+  isCommandAvailable,
+  missingFromInstallScan,
+  readInstallDirectory,
+  resolveCommandPath,
+  resolveCommandPaths,
+} from "./shell.ts";
 
 type Editor = (typeof EDITORS)[number];
 
@@ -29,6 +36,7 @@ const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
   idea: ["IntelliJ IDEA", "IntelliJ IDEA CE", "IntelliJ IDEA Ultimate"],
   pycharm: ["PyCharm", "PyCharm CE"],
   rider: ["Rider", "JetBrains Rider"],
+  zed: ["Zed", "Zed Preview", "Zed Nightly", "Zed Dev"],
 };
 
 // Prefix-only matches could select Insiders when resolving stable VS Code.
@@ -49,11 +57,21 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
         forceKillAfter: "1 second",
       }),
     );
-    const [stdout, exitCode] = yield* Effect.all(
-      [handle.stdout.pipe(Stream.decodeText(), Stream.runHead), handle.exitCode],
+    // Drain stdout so the probe sees a prefix split across writes, but keep only that prefix.
+    const [prefix, exitCode] = yield* Effect.all(
+      [
+        handle.stdout.pipe(
+          Stream.decodeText(),
+          Stream.runFold(
+            () => "",
+            (head, text) => (head + text).slice(0, "Zed".length),
+          ),
+        ),
+        handle.exitCode,
+      ],
       { concurrency: "unbounded" },
     );
-    return exitCode === 0 && (!isZed || Option.getOrElse(stdout, () => "").startsWith("Zed"));
+    return exitCode === 0 && (!isZed || prefix === "Zed");
   },
   Effect.scoped,
   // A slow first start after an update must not hide a working Cursor.
@@ -63,7 +81,7 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
 );
 
 // The IDE launcher's `bin` sits beside or in `resources/app`; only Kiro's router needs `ide`.
-const isKiroIdeLauncher = Effect.fn("editor.isKiroIdeLauncher")(function* (command: string) {
+const isIdeLauncher = Effect.fn("editor.isIdeLauncher")(function* (command: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const real = yield* fs.realPath(command).pipe(Effect.orElseSucceed(() => command));
@@ -73,6 +91,23 @@ const isKiroIdeLauncher = Effect.fn("editor.isKiroIdeLauncher")(function* (comma
     .exists(path.join(install, "resources", "app"))
     .pipe(Effect.orElseSucceed(() => false));
 });
+
+// IDE installers put bin (idea.bat beside idea64.exe) on PATH. Launched detached, each piped
+// line of the .bat opens its own console window, so start the executable instead.
+const resolveJetBrainsWindowsLauncher = Effect.fn("editor.resolveJetBrainsWindowsLauncher")(
+  function* (command: string, env: NodeJS.ProcessEnv) {
+    const resolved = yield* resolveCommandPath(command, { env });
+    if (resolved === null) return null;
+    if (!/\.(bat|cmd)$/i.test(resolved)) return command;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    for (const name of [`${command}64.exe`, `${command}.exe`]) {
+      const executable = path.join(path.dirname(resolved), name);
+      if (yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false))) return executable;
+    }
+    return command;
+  },
+);
 
 export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(function* (
   editor: Editor,
@@ -85,6 +120,10 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   const preferBundle = platform === "darwin" && editor.id === "zed";
   const preferZeditor = platform === "linux" && editor.id === "zed";
   const probeCursor = editor.id === "cursor" && platform !== "win32";
+  // Under WSL the Windows launcher downloads Cursor Server before it answers `--version`, and a
+  // killed probe leaves the archive behind. A launcher in the IDE's install layout is not run.
+  const isWsl =
+    platform === "linux" && (env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined);
   if (platform === "win32" && editor.id === "zed") {
     const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
     let firstCommand: string | undefined;
@@ -106,8 +145,13 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         const [match] = yield* resolveCommandPaths(command, { env, until: () => true });
         if (match === undefined) continue;
         const resolved = (yield* Path.Path).resolve(match);
-        const ide = yield* isKiroIdeLauncher(resolved);
+        const ide = yield* isIdeLauncher(resolved);
         return Option.some({ command: resolved, baseArgs: ide ? [] : baseArgs });
+      }
+      if (platform === "win32" && editor.launchStyle === "line-column") {
+        const launcher = yield* resolveJetBrainsWindowsLauncher(command, env);
+        if (launcher !== null) return Option.some({ command: launcher, baseArgs });
+        continue;
       }
       if (yield* isCommandAvailable(command, { env })) return Option.some({ command, baseArgs });
     }
@@ -145,6 +189,16 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         );
       }
     }
+    if (editor.id === "zed") {
+      // Channel before folder: a user-folder Preview must not shadow a system-wide stable Zed.
+      const channel = (cli: string) => {
+        const bundle = path.basename(path.dirname(path.dirname(path.dirname(cli))));
+        return names.findIndex(
+          (name) => bundle === `${name}.app` || isVersionedBundle(bundle, name),
+        );
+      };
+      candidates.sort((a, b) => channel(a) - channel(b));
+    }
     if (home && jetbrains) {
       toolbox = {
         dir: path.join(home, "Library/Application Support/JetBrains/Toolbox/scripts"),
@@ -162,15 +216,29 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     if (jetbrains) {
       if (env.LOCALAPPDATA) {
         toolbox = { dir: path.join(env.LOCALAPPDATA, "JetBrains/Toolbox/scripts"), suffix: ".cmd" };
-        candidates.push(path.join(toolbox.dir, `${command}.cmd`));
+        const script = `${command}.cmd`;
+        if (!(yield* missingFromInstallScan(toolbox.dir, script))) {
+          candidates.push(path.join(toolbox.dir, script));
+        }
       }
       for (const directory of roots.flatMap((root) => [root, path.join(root, "JetBrains")])) {
-        const entries = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
+        const entries = yield* readInstallDirectory(directory);
         for (const entry of entries) {
           if (names.some((name) => entry === name || entry.startsWith(`${name} `))) {
             candidates.push(path.join(directory, entry, "bin", `${command}64.exe`));
             candidates.push(path.join(directory, entry, "bin", `${command}.exe`));
           }
+        }
+      }
+    } else if (editor.id === "zed") {
+      // Channel before folder: a user-folder Preview must not shadow a system-wide stable Zed.
+      for (const name of names) {
+        for (const root of roots) {
+          if (yield* missingFromInstallScan(root, name)) continue;
+          const install = path.join(root, name);
+          // Each candidate costs several stats, so skip channels that are not installed.
+          if (!(yield* fs.exists(install).pipe(Effect.orElseSucceed(() => false)))) continue;
+          candidates.push(path.join(install, "bin", "zed.exe"), path.join(install, "zed.exe"));
         }
       }
     } else {
@@ -181,18 +249,13 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
             ? "Microsoft VS Code Insiders"
             : editor.label;
       for (const root of roots) {
+        if (yield* missingFromInstallScan(root, name)) continue;
         candidates.push(
           path.join(root, name, "resources/app/bin", `${command}.cmd`),
           path.join(root, name, "resources/app/bin/code.cmd"),
           path.join(root, name, "bin", `${command}.cmd`),
           path.join(root, name, "bin/code.cmd"),
         );
-        if (editor.id === "zed") {
-          candidates.push(
-            path.join(root, name, "bin", "zed.exe"),
-            path.join(root, name, "zed.exe"),
-          );
-        }
       }
     }
   } else if (platform === "linux") {
@@ -224,7 +287,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     // Toolbox names a launch script `idea1`, `idea2`, ... while `idea` is taken, and keeps that
     // name after the other install is removed. Try these only after every canonical candidate.
     const { dir, suffix } = toolbox;
-    const entries = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
+    const entries = yield* readInstallDirectory(dir);
     candidates.push(
       ...entries
         .filter(
@@ -237,6 +300,8 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         .map((entry) => path.join(dir, entry)),
     );
   }
+  // Older Linux distributions and some setups expose only the `bin/idea.sh`-style shell launcher.
+  if (platform === "linux" && jetbrains) candidates.push(`${command}.sh`);
   const probeZed = editor.id === "zed" && platform !== "win32";
   const rejected = new Set<string>();
   for (const candidate of candidates) {
@@ -248,14 +313,18 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     for (const resolved of matches) {
       if (resolved === null || rejected.has(resolved)) continue;
       const probed = probeCursor || (probeZed && path.basename(candidate) === "zed");
-      if (probed && !(yield* isEditorCommand(resolved, probeZed))) {
+      const accepted =
+        !probed ||
+        (probeCursor && isWsl && (yield* isIdeLauncher(resolved))) ||
+        (yield* isEditorCommand(resolved, probeZed));
+      if (!accepted) {
         rejected.add(resolved);
         continue;
       }
       return Option.some({
         command: resolved === matches[0] ? candidate : resolved,
         baseArgs:
-          editor.id === "kiro" && (platform !== "linux" || (yield* isKiroIdeLauncher(resolved)))
+          editor.id === "kiro" && (platform !== "linux" || (yield* isIdeLauncher(resolved)))
             ? []
             : baseArgs,
       });

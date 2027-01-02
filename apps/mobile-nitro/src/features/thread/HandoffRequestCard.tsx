@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
+  handoffOptionUnanswered,
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
@@ -17,15 +18,11 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessWriteScope,
-  type AuthMcpClientAccess,
-  type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Result from "effect/Result";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -58,14 +55,15 @@ function ChoiceRow(props: {
   readonly description?: string;
   readonly selected: boolean;
   readonly disabled: boolean;
+  /** Drawn as disabled while it can still be pressed. */
+  readonly dimmed?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -76,10 +74,16 @@ function ChoiceRow(props: {
         paddingTop: 10,
         paddingBottom: 10,
       }}
-      style={{ opacity: props.disabled ? 0.5 : 1 }}
+      style={{ opacity: props.disabled || props.dimmed ? 0.5 : 1 }}
     >
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={15}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {props.label}
         </Text>
         {props.description ? (
@@ -88,7 +92,7 @@ function ChoiceRow(props: {
           </Text>
         ) : null}
       </View>
-      {props.selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+      {props.selected ? <Icon name="checkmark" size={16} color={theme.primaryText} /> : null}
     </Pressable>
   );
 }
@@ -158,7 +162,9 @@ function PendingHandoffRequest(props: {
     target?.environmentId === item.environmentId ? item.projectId : undefined;
   const needsProject =
     suggestedProject === undefined &&
-    (toLink !== undefined || chosen?.projectSelectionRequired === true);
+    (toLink !== undefined
+      ? targetsData?.scratch !== true
+      : chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
@@ -297,10 +303,17 @@ function PendingHandoffRequest(props: {
                 selected={chosen?.environmentId === option.environmentId}
                 disabled={
                   busy !== null ||
-                  (option.reason !== null && !option.projectSelectionRequired) ||
-                  !canMove
+                  !canMove ||
+                  (handoffOptionUnanswered(option)
+                    ? targetsResult.waiting
+                    : option.reason !== null && !option.projectSelectionRequired)
                 }
-                onPress={() => setPicked(option.environmentId)}
+                dimmed={handoffOptionUnanswered(option)}
+                onPress={() => {
+                  // Asks again; once it answers, the row can be picked.
+                  if (handoffOptionUnanswered(option)) refreshTargets();
+                  else setPicked(option.environmentId);
+                }}
               />
             )),
             ...linkable.map((machine) => (

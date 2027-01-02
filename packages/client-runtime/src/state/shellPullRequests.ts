@@ -1,24 +1,22 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  OrchestrationV2ShellSnapshot,
-  type ThreadId,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+  OrchestrationV2ShellHttpSnapshot,
+  type OrchestrationV2ShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
+import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { StoredOrchestrationShellSnapshot } from "../platform/orchestrationCache.ts";
+import { yieldToHostTimer } from "../platform/hostYield.ts";
+import { decodeStoredShellRows } from "../platform/shellCacheDecoding.ts";
 
 export interface DeferredShellSnapshot extends OrchestrationV2ShellSnapshot {
   readonly loadPullRequests?: Effect.Effect<
     ReadonlyMap<ThreadId, ReadonlyArray<ThreadPullRequestLink>>
   >;
 }
-
-// A zero sleep is a microtask yield, which on React Native runs before the next frame.
-// A 1ms sleep takes a host timer, so the rows can render before the deferred decode.
-const yieldToHost = Effect.sleep("1 millis");
 
 const decodeThreadLinks = Schema.decodeUnknownEffect(
   Schema.UndefinedOr(Schema.toCodecJson(Schema.Array(ThreadPullRequestLink))),
@@ -57,7 +55,8 @@ function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
       if (raw === undefined) continue;
       const size = Array.isArray(raw) ? raw.length : 1;
       if (batchSize + size > LINKS_PER_BATCH || (yield* Clock.monotonicTimeNanos) >= deadline) {
-        yield* yieldToHost;
+        // Not a sleep: Android stops timers in an app that was left, which still has to save its shell.
+        yield* yieldToHostTimer;
         batchSize = 0;
         deadline = (yield* Clock.monotonicTimeNanos) + DECODE_SLICE_NS;
       }
@@ -78,26 +77,26 @@ function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
 }
 
 const decodeShellSnapshotJson = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(OrchestrationV2ShellSnapshot),
+  Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
 );
 
 export const decodeShellSnapshotDeferringPullRequests = Effect.fnUntraced(function* (
   json: unknown,
 ) {
   const rawLinks = detachPullRequests(json);
-  const snapshot = yield* decodeShellSnapshotJson(json);
+  const { projectIdentities: _projectIdentities, ...snapshot } =
+    yield* decodeShellSnapshotJson(json);
   return rawLinks.some((links) => links !== undefined)
     ? deferPullRequests(snapshot, rawLinks)
     : snapshot;
 });
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeStoredShell = Schema.decodeUnknownEffect(StoredOrchestrationShellSnapshot);
 
 export const decodeStoredShellSnapshot = Effect.fnUntraced(function* (raw: string) {
   const parsed = yield* decodeJson(raw);
   const rawLinks = Predicate.isObject(parsed) ? detachPullRequests(parsed.snapshot) : [];
-  const stored = yield* decodeStoredShell(parsed);
+  const stored = yield* decodeStoredShellRows(parsed);
   if (!rawLinks.some((links) => links !== undefined)) return stored;
   return { ...stored, snapshot: deferPullRequests(stored.snapshot, rawLinks) };
 });

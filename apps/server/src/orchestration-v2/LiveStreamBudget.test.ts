@@ -1,3 +1,4 @@
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -8,10 +9,12 @@ import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 
 import {
+  estimateSerializedBytes,
   makeLiveStreamBudget,
   replayAndBufferProjectedLiveEvents,
   type RetainedLiveItem,
 } from "./LiveStreamBudget.ts";
+import { makeStreamingTextLinker } from "./streamingText.ts";
 
 describe("LiveStreamBudget", () => {
   it.effect("closes the source without releasing a batch still waiting for an ACK", () =>
@@ -46,9 +49,64 @@ describe("LiveStreamBudget", () => {
       expect(yield* budget.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
     }),
   );
+
+  it.effect("reports the overflow when closing the source interrupts a waiting pull", () =>
+    Effect.gen(function* () {
+      const budget = yield* makeLiveStreamBudget({ maxItems: 1 });
+      const first = yield* budget.retain({ text: "first" });
+      const pull = yield* Stream.toPull(
+        budget.deliver(
+          Stream.concat(Stream.succeed(first), Stream.never).pipe(
+            Stream.bufferArray({ capacity: 1 }),
+          ),
+        ),
+      );
+      yield* pull;
+      const waiting = yield* pull.pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      yield* budget.retain({ text: "second" });
+      yield* budget.retain({ text: "third" }).pipe(Effect.flip);
+      expect(yield* Fiber.join(waiting)).toMatchObject({ _tag: "LiveStreamBufferError" });
+    }),
+  );
 });
 
 type Event = { readonly sequence: number; readonly text: string; readonly threadId?: string };
+
+describe("estimateSerializedBytes", () => {
+  it("matches JSON for escaped, ill-formed, toJSON, and deeply nested values", () => {
+    let nested: object = { leaf: "\u001b[31m" };
+    for (let depth = 0; depth < 40; depth++) nested = { child: nested };
+    const values = [
+      { output: "line\n".repeat(1_000) + '\u001b[0m"quoted"\\', "key\n": "é漢😀" },
+      { at: { toJSON: () => ({ text: "\t".repeat(100) }) }, list: [1, -2.5, null, undefined] },
+      nested,
+      { text: "a".repeat(10) + "\ud83d", tail: "\ude00" },
+    ];
+    for (const value of values) {
+      expect(estimateSerializedBytes(value)).toBe(Buffer.byteLength(JSON.stringify(value)));
+    }
+    // Text sized as it grows, with a surrogate pair split across two updates, then rewritten.
+    const link = makeStreamingTextLinker();
+    const texts = ['"\\\n\u0000é漢\ud83d'];
+    for (const delta of ["\ude00", "\udfff", "\ud800", "end"]) texts.push(texts.at(-1)! + delta);
+    for (const markdown of [...texts, "rewritten", "rewritten\n"]) {
+      const event = {
+        type: "plan.updated",
+        payload: { id: "plan", kind: "proposed_plan", status: "active", markdown },
+      } as OrchestrationV2DomainEvent;
+      link(event);
+      expect(estimateSerializedBytes(event)).toBe(Buffer.byteLength(JSON.stringify(event)));
+    }
+    const sharedEvent = {
+      type: "turn-item.updated",
+      payload: { id: "item-1", text: "hello\nworld\n".repeat(100) },
+    };
+    const first = { kind: "event", sequence: 1, event: sharedEvent };
+    const second = { kind: "event", sequence: 100, event: sharedEvent };
+    expect(estimateSerializedBytes(first)).toBe(Buffer.byteLength(JSON.stringify(first)));
+    expect(estimateSerializedBytes(second)).toBe(Buffer.byteLength(JSON.stringify(second)));
+  });
+});
 
 describe("replayAndBufferProjectedLiveEvents", () => {
   it.effect.each(["items", "bytes"] as const)(

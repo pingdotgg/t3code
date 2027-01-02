@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   available: vi.fn(),
   open: vi.fn(),
   uuid: vi.fn(),
+  platform: { OS: "android" },
 }));
 
 vi.mock("expo-file-system", () => {
@@ -62,6 +63,7 @@ vi.mock("expo-file-system", () => {
 });
 
 vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
+vi.mock("react-native", () => ({ Platform: mocks.platform }));
 
 vi.mock("expo-sharing", () => ({
   isAvailableAsync: mocks.available,
@@ -85,6 +87,7 @@ const input = {
 };
 
 beforeEach(() => {
+  mocks.platform.OS = "android";
   mocks.open.mockReset();
   mocks.open.mockResolvedValue(undefined);
   mocks.directories.clear();
@@ -132,18 +135,35 @@ describe("downloadAndShareAttachment", () => {
     expect(mocks.deleted).not.toHaveBeenCalled();
   });
 
-  it.each([["../../résumé.pdf", "résumé.pdf"]])(
-    "uses a safe basename for %j",
-    async (name, expected) => {
-      await downloadAndShareAttachment({
+  it("declares no type on iOS when it came from the name, which iOS would rename", async () => {
+    mocks.platform.OS = "ios";
+    const share = (mimeType: string) =>
+      downloadAndShareAttachment({
         ...input,
-        attachment: { ...input.attachment, name },
+        attachment: { name: "SCAN.PDF", mimeType },
         signal: new AbortController().signal,
       });
-      const file = mocks.download.mock.calls[0]![1] as { uri: string };
-      expect(decodeURIComponent(file.uri.split("/").at(-1)!)).toBe(expected);
-    },
-  );
+    await share("application/octet-stream");
+    expect(mocks.share).toHaveBeenLastCalledWith(expect.any(String), { dialogTitle: "SCAN.PDF" });
+    await share("application/pdf");
+    expect(mocks.share).toHaveBeenLastCalledWith(expect.any(String), {
+      mimeType: "application/pdf",
+      dialogTitle: "SCAN.PDF",
+    });
+  });
+
+  it.each([
+    ["../../résumé.pdf", "application/pdf", "résumé.pdf"],
+    ["Generated clip", "video/mp4", "Generated clip.mp4"],
+  ])("uses a safe basename for %j (%s)", async (name, mimeType, expected) => {
+    await downloadAndShareAttachment({
+      ...input,
+      attachment: { name, mimeType },
+      signal: new AbortController().signal,
+    });
+    const file = mocks.download.mock.calls[0]![1] as { uri: string };
+    expect(decodeURIComponent(file.uri.split("/").at(-1)!)).toBe(expected);
+  });
 });
 
 describe("attachment preview files", () => {

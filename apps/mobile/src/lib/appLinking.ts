@@ -1,4 +1,16 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+
+/** The URL prefixes of app links, besides the one this build's own scheme gives. */
+export const APP_LINK_PREFIXES = [
+  "t3code://",
+  "t3code-dev://",
+  "t3code-preview://",
+  DEFAULT_HOSTED_APP_URL,
+];
+
+/** The path of a link to the thread screen. */
+export const THREAD_LINK_PATH = "threads/:environmentId?/:threadId?";
 
 /**
  * The Expo dev client launches the app via
@@ -18,6 +30,38 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
 }
 
 /**
+ * Reads the initial app URL and consumes a handled link natively, so an in-process JS reload
+ * cannot reopen it. Android clears the launch intent; iOS keeps returning the launch URL, so
+ * there an already consumed one is dropped.
+ */
+export async function consumeInitialAppURL(input: {
+  readonly getInitialURL: () => Promise<string | null>;
+  readonly clearInitialURL?: () => void;
+  readonly consumeNativeLaunchIntent: (url: string) => Promise<boolean> | boolean;
+  readonly cloudConfigured: boolean;
+  readonly isAndroid: boolean;
+}): Promise<string | null> {
+  const url = await input.getInitialURL();
+  if (!url) return null;
+  if (shouldHandleAppLink(url, input.cloudConfigured)) {
+    if (input.isAndroid) {
+      try {
+        input.clearInitialURL?.();
+      } catch (error) {
+        console.warn("[app-linking] failed to clear initial URL", error);
+      }
+    }
+    try {
+      const consumed = await input.consumeNativeLaunchIntent(url);
+      if (!consumed && !input.isAndroid) return null;
+    } catch (error) {
+      console.warn("[app-linking] failed to consume native launch intent", error);
+    }
+  }
+  return url;
+}
+
+/**
  * Screens that only exist with T3 Connect configured. A build without it has
  * no entry points to them, so a link must not open one empty. Anchored to the
  * app-relative path (after `exp://host/--/` in Expo Go) so a file route whose
@@ -25,6 +69,24 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
  */
 const CLOUD_ONLY_LINK_PATH =
   /^[a-z][\w+.-]*:\/*(?:[^/]*\/--\/)?(?:connect-onboarding|settings\/(?:auth|waitlist))\/*$/i;
+
+/** Converts the cached Android notification URL to an app-relative thread path. */
+export function takeCachedAndroidNotificationPath(
+  linking: { getLinkingURL(): string | null; clearInitialURL(): void },
+  receivedURL?: string,
+): string | undefined {
+  const url = linking.getLinkingURL();
+  if (!url || (receivedURL !== undefined && receivedURL !== url)) return undefined;
+  const path = /^t3code(?:-dev|-preview)?:\/\/(threads\/[^/?#]+\/[^/?#]+)$/.exec(url)?.[1];
+  if (!path) return undefined;
+  linking.clearInitialURL();
+  try {
+    decodeURI(path);
+    return `/${path}`;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * A file path param spanning every remaining segment. React Navigation 7 has no `:param*`

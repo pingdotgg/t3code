@@ -2,7 +2,9 @@ import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildReviewThreads,
   decodeCommentsJson,
+  decodePipelineJson,
   decodePullRequestJson,
   decodePullRequestPageJson,
   decodeRepositoryPermissionJson,
@@ -54,6 +56,7 @@ describe("decodePullRequestPageJson", () => {
       headSha: "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93",
       headRepositoryNameWithOwner: "fork/web",
       baseBranch: "master",
+      baseSha: "base-commit",
       state: "open",
       isDraft: false,
       mergeability: "unknown",
@@ -179,6 +182,40 @@ describe("decodeCommentsJson", () => {
   });
 });
 
+describe("buildReviewThreads", () => {
+  it("keeps one thread when a middle reply or the root is deleted", () => {
+    const comment = (id: number, parent: number | null, extra: Record<string, unknown> = {}) => ({
+      id,
+      content: { raw: `comment ${id}` },
+      created_on: `2026-05-15T02:0${id}:00+00:00`,
+      ...(parent === null ? {} : { parent: { id: parent } }),
+      inline: { path: "src/app.ts", to: 3 },
+      ...extra,
+    });
+    const threadsOf = (values: ReadonlyArray<unknown>) =>
+      buildReviewThreads(expectSuccess(decodeCommentsJson(page(values))).entries).map((thread) => ({
+        line: thread.line,
+        isResolved: thread.isResolved,
+        comments: thread.comments.map((entry) => entry.id),
+      }));
+
+    expect(
+      threadsOf([
+        comment(1, null, { resolution: {} }),
+        comment(2, 1, { deleted: true, content: { raw: "" } }),
+        comment(3, 2),
+      ]),
+    ).toEqual([{ line: 3, isResolved: true, comments: ["1", "3"] }]);
+    expect(
+      threadsOf([
+        comment(1, null, { deleted: true, content: { raw: "" } }),
+        comment(2, 1),
+        comment(3, 1),
+      ]),
+    ).toEqual([{ line: 3, isResolved: false, comments: ["2", "3"] }]);
+  });
+});
+
 describe("decodeStatusesJson", () => {
   it("reads a build status as a check", () => {
     const decoded = expectSuccess(
@@ -190,6 +227,7 @@ describe("decodeStatusesJson", () => {
             state: "SUCCESSFUL",
             description: "",
             url: "https://bitbucket.org/acme/web/pipelines/results/8126",
+            commit: { hash: "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93" },
           },
         ]),
       ),
@@ -202,6 +240,7 @@ describe("decodeStatusesJson", () => {
           status: "success",
           description: null,
           url: "https://bitbucket.org/acme/web/pipelines/results/8126",
+          nativeId: "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93",
         },
       ],
       next: null,
@@ -212,6 +251,38 @@ describe("decodeStatusesJson", () => {
     const decoded = expectSuccess(decodeStatusesJson(page([{ name: "Pipeline", state }])));
 
     expect(decoded.items[0]?.status).toBe(expected);
+  });
+});
+
+describe("decodePipelineJson", () => {
+  const commit = { type: "commit", hash: "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93" };
+  const branch = { type: "pipeline_ref_target", ref_type: "branch", ref_name: "main", commit };
+  const custom = { type: "custom", pattern: "deploy" };
+
+  it.each([
+    {
+      run: "a branch's own pipeline by its ref and commit",
+      pipeline: { target: { ...branch, selector: { type: "branches", pattern: "main" } } },
+      target: branch,
+    },
+    {
+      run: "a custom pipeline by its name too",
+      pipeline: { target: { ...branch, selector: custom } },
+      target: { ...branch, selector: custom },
+    },
+    {
+      run: "no pipeline that ran with variables",
+      pipeline: { has_variables: true, target: branch },
+      target: null,
+    },
+  ])("re-runs $run", ({ pipeline, target }) => {
+    const { rerunBody } = expectSuccess(
+      decodePipelineJson(JSON.stringify({ uuid: "{pipe}", ...pipeline })),
+    );
+
+    expect(rerunBody === null ? null : JSON.parse(rerunBody)).toEqual(
+      target === null ? null : { target },
+    );
   });
 });
 

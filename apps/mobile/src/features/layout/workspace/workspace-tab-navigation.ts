@@ -1,3 +1,4 @@
+import { sameChangeRequestRoute } from "@t3tools/client-runtime/change-request-routes";
 import type { WorkspaceSelections } from "../../../persistence/mobile-preferences";
 import {
   SETTINGS_PAGE_TARGETS,
@@ -39,6 +40,50 @@ export function rememberedSettingsPage(selections: WorkspaceSelections): Setting
     : DEFAULT_SETTINGS_PAGE;
 }
 
+/**
+ * Whether a remembered chat is reopened. Shells leave idle subagents and older settled chats out,
+ * so a missing row does not say the chat is gone; a removal the shell applied does. A chat
+ * reopened without a row closes itself when its detail says it was archived or deleted.
+ */
+export function rememberedThreadReopens(input: {
+  readonly listed: boolean;
+  readonly removed: boolean;
+}) {
+  return input.listed || !input.removed;
+}
+
+function showsThread(route: RouteLike, thread: ThreadSelection) {
+  return (
+    route.name === "Thread" &&
+    stringParam(route.params, "environmentId") === thread.environmentId &&
+    stringParam(route.params, "threadId") === thread.threadId
+  );
+}
+
+/**
+ * The remembered chat, when opening a tab put it on screen. A chat that was on screen and stays
+ * is "unchanged": opening its tab again is no choice of that chat, so it keeps what it was.
+ */
+export function threadReopenedByTab(
+  previous: readonly RouteLike[],
+  next: readonly RouteLike[],
+  selections: WorkspaceSelections,
+) {
+  const thread = selections.threads;
+  if (!thread || !next.some((route) => showsThread(route, thread))) return undefined;
+  return previous.some((route) => showsThread(route, thread)) ? "unchanged" : thread;
+}
+
+/**
+ * Whether the user opened something from the chat: a page or a sheet on its route, or a subagent
+ * beside it, which lives in the route's `inspector` param. A chat that is not on screen says no.
+ */
+export function threadHasPageOpened(routes: readonly RouteLike[], thread: ThreadSelection) {
+  const index = routes.findLastIndex((route) => showsThread(route, thread));
+  const params = routes[index]?.params as { readonly inspector?: unknown } | undefined;
+  return index >= 0 && (index < routes.length - 1 || params?.inspector !== undefined);
+}
+
 /** Whether a remembered chat, pull request or issue can still be opened. */
 export interface WorkspaceSelectionCheck {
   readonly thread: (selection: ThreadSelection) => boolean;
@@ -72,19 +117,6 @@ function pullRequestSelection(
   };
 }
 
-function samePullRequest(
-  left: PullRequestSelection | undefined,
-  right: Omit<PullRequestSelection, "key">,
-) {
-  return (
-    left?.environmentId === right.environmentId &&
-    left.projectId === right.projectId &&
-    left.repository === right.repository &&
-    left.number === right.number &&
-    left.host === right.host
-  );
-}
-
 const ISSUE_IDENTITY = ["environmentId", "projectId", "tracker", "scope", "issueKey"] as const;
 
 function issueSelection(params: object | undefined): Omit<IssueSelection, "key"> | undefined {
@@ -99,14 +131,6 @@ function issueSelection(params: object | undefined): Omit<IssueSelection, "key">
     issueKey: identity.issueKey,
     ...(typeof value?.host === "string" ? { host: value.host } : {}),
   };
-}
-
-function sameIssue(left: IssueSelection | undefined, right: Omit<IssueSelection, "key">) {
-  return (
-    left !== undefined &&
-    ISSUE_IDENTITY.every((key) => left[key] === right[key]) &&
-    left.host === right.host
-  );
 }
 
 /**
@@ -142,14 +166,17 @@ export function workspaceSelectionsIn(
   const pullRequest = pullRequestSelection(pullRequestRoute?.params);
   if (
     pullRequest &&
-    (!samePullRequest(next.pullRequests, pullRequest) ||
+    (!sameChangeRequestRoute("PullRequest", next.pullRequests, pullRequest) ||
       next.pullRequests?.key !== pullRequestRoute?.key)
   ) {
     next = { ...next, pullRequests: { ...pullRequest, key: pullRequestRoute?.key } };
   }
   const issueRoute = routes.findLast((route) => route.name === "Issue");
   const issue = issueSelection(issueRoute?.params);
-  if (issue && (!sameIssue(next.issues, issue) || next.issues?.key !== issueRoute?.key)) {
+  if (
+    issue &&
+    (!sameChangeRequestRoute("Issue", next.issues, issue) || next.issues?.key !== issueRoute?.key)
+  ) {
     next = { ...next, issues: { ...issue, key: issueRoute?.key } };
   }
   const list = routes.findIndex((route) => route.name === "Settings");
@@ -208,12 +235,7 @@ function detailRoute(
     const thread = selections.threads;
     if (!thread || !check.thread(thread)) return undefined;
     return (
-      state.routes.find(
-        (route) =>
-          route.name === "Thread" &&
-          stringParam(route.params, "environmentId") === thread.environmentId &&
-          stringParam(route.params, "threadId") === thread.threadId,
-      ) ?? {
+      state.routes.find((route) => showsThread(route, thread)) ?? {
         key: thread.key,
         name: "Thread",
         params: { environmentId: thread.environmentId, threadId: thread.threadId },
@@ -226,7 +248,7 @@ function detailRoute(
     return (
       state.routes.find((route) => {
         const shown = route.name === "Issue" ? issueSelection(route.params) : undefined;
-        return shown !== undefined && sameIssue(issue, shown);
+        return shown !== undefined && sameChangeRequestRoute("Issue", issue, shown);
       }) ?? { key: issue.key, name: "Issue", params: identityOf(issue) }
     );
   }
@@ -236,7 +258,7 @@ function detailRoute(
     state.routes.find(
       (route) =>
         route.name === "PullRequest" &&
-        samePullRequest(pullRequestSelection(route.params), pullRequest),
+        sameChangeRequestRoute("PullRequest", pullRequestSelection(route.params), pullRequest),
     ) ?? {
       key: pullRequest.key,
       name: "PullRequest",
@@ -283,7 +305,7 @@ export function workspaceTabNavigationState<
   }
   const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
   const detail =
-    options.columns && (tab === "threads" || tab === "pullRequests")
+    options.columns && (tab === "threads" || tab === "pullRequests" || tab === "issues")
       ? detailRoute(state, tab, selections, options.check, options.seedPullRequest)
       : undefined;
   const routes = [keyed(home), ...(detail ? [keyedPage(detail)] : []), ...overlays];

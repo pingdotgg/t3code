@@ -1,13 +1,21 @@
 import { RegistryContext } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { PullRequestOperationError, type PullRequestDiffResult } from "@t3tools/contracts";
+import {
+  PullRequestOperationError,
+  type PullRequestDiffResult,
+} from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({ diff: vi.fn() }));
+vi.mock("../../state/diff-preferences", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  return { diffIgnoreWhitespaceAtom: Atom.make(false) };
+});
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: { diff: mocks.diff } }));
 
 import { usePullRequestDiff, usePullRequestDiffEntry } from "./usePullRequestDiff";
@@ -34,17 +42,19 @@ function setup() {
     resolve: (value: PullRequestDiffResult) => void;
     reject: (error: Error) => void;
   }[] = [];
+  const session = Atom.make(0);
   const queries = Atom.family((cursor: string | null) =>
-    Atom.make(
-      Effect.tryPromise({
+    Atom.make((get) => {
+      get(session);
+      return Effect.tryPromise({
         try: () =>
           new Promise<PullRequestDiffResult>((resolve, reject) => {
             requests.push({ cursor, resolve, reject });
           }),
         catch: (cause) =>
           new PullRequestOperationError({ operation: "diff", detail: "Connection lost", cause }),
-      }),
-    ).pipe(Atom.keepAlive),
+      });
+    }).pipe(Atom.keepAlive),
   );
   mocks.diff.mockImplementation((target: { input: { cursor?: string } }) =>
     queries(target.input.cursor ?? null),
@@ -75,6 +85,9 @@ function setup() {
   );
   return {
     requests,
+    reconnect() {
+      act(() => registry.set(session, registry.get(session) + 1));
+    },
     remount() {
       act(() =>
         root.render(
@@ -248,3 +261,23 @@ it.each(["failed", "loaded"] as const)(
     expect(screen.current.parsed.files.map((file) => file.path)).toEqual(["first.ts", "second.ts"]);
   },
 );
+
+it("keeps diff pages from mixing revisions when the connection returns", async () => {
+  using screen = setup();
+  await screen.succeed(0, patch("first.ts", "second", "before-reconnect"));
+  act(() => screen.current.loadMore());
+  await screen.succeed(1, patch("second.ts", null, "before-reconnect"));
+
+  screen.reconnect();
+  expect(screen.requests.map((request) => request.cursor)).toEqual([
+    null,
+    "second",
+    null,
+    "second",
+  ]);
+  await screen.succeed(2, patch("first.ts", "second", "after-reconnect"));
+  await screen.succeed(3, patch("second.ts", null, "after-reconnect"));
+
+  expect(screen.current.patch).toContain("+after-reconnect");
+  expect(screen.current.patch).not.toContain("+before-reconnect");
+});

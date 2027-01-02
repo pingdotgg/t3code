@@ -98,6 +98,7 @@ internal class SocksListener(private val requestAccess: () -> String?) {
 
   private sealed interface Handshake {
     data class Connect(val port: Int, val reply: (Boolean) -> ByteArray) : Handshake
+
     data class Refuse(val reply: ByteArray) : Handshake
   }
 

@@ -1,28 +1,32 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  AntigravitySettings,
-  ProviderDriverKind,
-  type ProviderInstallState,
-  ProviderSetupError,
-  RuntimeMode,
-  type ServerProvider,
-  settingsSecretLiteral,
-} from "@t3tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { type ProviderInstallState, ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { AntigravitySettings } from "@t3tools/contracts/settings";
+import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import {
   createProviderVersionAdvisory,
+  homebrewOwnershipFromCommandPath,
+  isNixStoreCommandPath,
   makeManualOnlyProviderMaintenanceCapabilities,
+  makeProviderMaintenanceCapabilities,
+  normalizeCommandPath,
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
+  resolveNodeExecutable,
+  resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Digest from "effect/crypto/Digest";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -36,18 +40,34 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import type { McpServer } from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
 
+import {
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t3tools/provider-core/server/lazyAdapter";
+import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
+  antigravityExpandsSkillsConfigHome,
+  antigravityModelOptions,
+  AntigravityProviderCapabilities,
+  antigravityServesT3Code,
+  antigravitySessionMode,
+  antigravitySharesProcess,
   isAntigravityTextGenerationAvailable,
-  makeAntigravityTextGeneration,
-} from "../../textGeneration/AntigravityTextGeneration.ts";
+  legacyAntigravityFamily,
+  OPEN_MODEL_ACCESS_RELEASE,
+} from "../acp/AntigravityConfig.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
+import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
+  ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+  AntigravityHelperResourceError,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
@@ -55,18 +75,13 @@ import {
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
+  splitSessionEnvironment,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
-import {
-  antigravityModelOptions,
-  antigravityServesT3Code,
-  antigravitySessionMode,
-  antigravityThinkingConfig,
-  makeAntigravityAcpRuntime,
-  OPEN_MODEL_ACCESS_RELEASE,
-  type AntigravityAcpRuntimeInput,
-} from "../acp/AntigravityAcpSupport.ts";
+import type { AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
+import { makeAntigravitySessionShell } from "../acp/AntigravitySessionShell.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { makeSharedAcpProcesses } from "@t3tools/provider-acp/server/SharedAcpProcess";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   removeAntigravitySessionFiles,
@@ -74,11 +89,10 @@ import {
 } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import {
-  makeAntigravityAdapterV2,
-  type AntigravityAdapterV2RuntimeInput,
-} from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
-import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
+import type {
+  AntigravityAdapterOptions,
+  AntigravityAdapterRuntimeInput,
+} from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
@@ -92,7 +106,12 @@ import {
   type ProviderDriver,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvider";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
@@ -100,9 +119,32 @@ import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./Antigra
 const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
 const isNodeRuntimeUnavailableError = Schema.is(NodeRuntimeUnavailableError);
+const isAntigravityHelperResourceError = Schema.is(AntigravityHelperResourceError);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
+/**
+ * Threads that agree on this share a process. While agy connects a session's HTTP MCP servers it
+ * starts no turn in any session, for up to 10 seconds, so a dead server only slows its own users.
+ * T3's own address for a server differs per worktree, so its name counts there.
+ */
+const sharedProcessKey = (
+  executable: AntigravityInstallation.AntigravityExecutable,
+  { process, session }: ReturnType<typeof splitSessionEnvironment>,
+  mcpServers: ReadonlyArray<McpServer>,
+) =>
+  JSON.stringify([
+    executable.executablePath,
+    executable.version,
+    process,
+    mcpServers
+      .map((server) => {
+        const url = "url" in server ? String(server.url) : "";
+        return url.startsWith(`${session.T3_ACP_MCP_ENDPOINT}/`) ? String(server.name) : url;
+      })
+      .toSorted(),
+  ]);
+
 const RememberedRuntimeModes = Schema.fromJsonString(
   Schema.Struct({ authMethod: Schema.String, modes: Schema.Array(RuntimeMode) }),
 );
@@ -118,34 +160,224 @@ const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
   "verifying",
 ]);
 
+const manualAntigravityMaintenance = makeManualOnlyProviderMaintenanceCapabilities({
+  provider: DRIVER,
+  packageName: null,
+});
+
+// The runner extends the host env, so the key must be present as undefined to be removed.
+function antigravityPathUpdateEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: undefined };
+  for (const key of [...Object.keys(env), ...Object.keys(process.env)]) {
+    if (key.toUpperCase() === "AGY_CLI_DISABLE_AUTO_UPDATE") next[key] = undefined;
+  }
+  return next;
+}
+
+function antigravityPathMaintenanceCapabilities(input: {
+  readonly executablePath: string;
+  readonly latestVersion: string | null;
+  readonly lookupLatestVersion: Effect.Effect<string | null>;
+  readonly env: NodeJS.ProcessEnv;
+  readonly platform: NodeJS.Platform;
+}): ProviderMaintenanceCapabilities {
+  return {
+    ...makeProviderMaintenanceCapabilities({
+      provider: DRIVER,
+      packageName: null,
+      updateExecutable: input.executablePath,
+      updateArgs: ["update"],
+      updateLockKey: `${DRIVER}-path:${normalizeCommandPath(input.executablePath)}`,
+      updateCommand: "agy update",
+      platform: input.platform,
+      env: antigravityPathUpdateEnv(input.env),
+      latestVersion: input.latestVersion,
+      lookupLatestVersion: input.lookupLatestVersion,
+    }),
+    latestVersionCacheKey: `${DRIVER}-cli-manifest`,
+    requireVerifiedLatestVersion: true,
+  };
+}
+
+function isAntigravityOfficialStandalonePath(input: {
+  readonly realCommandPath: string;
+  readonly platform: NodeJS.Platform;
+  readonly userHome: string;
+  readonly realUserHome: string;
+  readonly localAppData: string | null;
+  readonly realLocalAppData: string | null;
+  readonly path: Pick<Path.Path, "join">;
+}): boolean {
+  if (input.platform === "win32") {
+    const normalizedReal = normalizeCommandPath(input.realCommandPath);
+    const roots = [
+      input.localAppData,
+      input.realLocalAppData,
+      ...(input.localAppData === null
+        ? [
+            input.path.join(input.userHome, "AppData", "Local"),
+            input.path.join(input.realUserHome, "AppData", "Local"),
+          ]
+        : []),
+    ].filter((root): root is string => root !== null);
+    return roots.some(
+      (root) =>
+        normalizedReal === normalizeCommandPath(input.path.join(root, "agy", "bin", "agy.exe")),
+    );
+  }
+  return [
+    input.path.join(input.userHome, ".local", "bin", "agy"),
+    input.path.join(input.realUserHome, ".local", "bin", "agy"),
+  ].some((candidate) => input.realCommandPath === candidate);
+}
+
+// Prove standalone ownership before offering `agy update`; leave package-managed, wrapped,
+// read-only, or non-standard PATH installs manual-only.
+const resolveAntigravityPathMaintenance = Effect.fn(
+  "AntigravityDriver.resolveAntigravityPathMaintenance",
+)(function* (input: {
+  readonly executablePath: string;
+  readonly latestVersion: string | null;
+  readonly lookupLatestVersion: Effect.Effect<string | null>;
+  readonly env: NodeJS.ProcessEnv;
+  readonly platform: NodeJS.Platform;
+  readonly userHome: string;
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly path: Path.Path;
+}): Effect.fn.Return<ProviderMaintenanceCapabilities> {
+  const manual = (installPath?: string) =>
+    makeManualOnlyProviderMaintenanceCapabilities({
+      provider: DRIVER,
+      packageName: null,
+      ...(installPath ? { installPath } : {}),
+    });
+  const realCommandPath = yield* input.fileSystem
+    .realPath(input.executablePath)
+    .pipe(Effect.orElseSucceed(() => null));
+  if (realCommandPath === null) {
+    return manual(input.executablePath);
+  }
+  const commandPaths = [input.executablePath, realCommandPath];
+  if (
+    commandPaths.some(isNixStoreCommandPath) ||
+    homebrewOwnershipFromCommandPath(realCommandPath) !== null
+  ) {
+    return manual(realCommandPath);
+  }
+  const launcher = yield* isLauncherExecutable({
+    realExecutablePath: realCommandPath,
+    platform: input.platform,
+    fs: input.fileSystem,
+    path: input.path,
+  });
+  if (launcher) {
+    return manual(realCommandPath);
+  }
+  const realUserHome = yield* input.fileSystem
+    .realPath(input.userHome)
+    .pipe(Effect.orElseSucceed(() => input.userHome));
+  const localAppData =
+    input.platform === "win32"
+      ? Object.entries(input.env)
+          .findLast(([key]) => key.toUpperCase() === "LOCALAPPDATA")?.[1]
+          ?.trim() || null
+      : null;
+  const realLocalAppData =
+    localAppData === null
+      ? null
+      : yield* input.fileSystem
+          .realPath(localAppData)
+          .pipe(Effect.orElseSucceed(() => localAppData));
+  if (
+    !isAntigravityOfficialStandalonePath({
+      realCommandPath,
+      platform: input.platform,
+      userHome: input.userHome,
+      realUserHome,
+      localAppData,
+      realLocalAppData,
+      path: input.path,
+    })
+  ) {
+    return manual(realCommandPath);
+  }
+  const writable = yield* input.fileSystem.access(realCommandPath, { writable: true }).pipe(
+    Effect.andThen(
+      input.fileSystem.access(input.path.dirname(realCommandPath), { writable: true }),
+    ),
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!writable) {
+    return manual(realCommandPath);
+  }
+  return antigravityPathMaintenanceCapabilities({
+    executablePath: realCommandPath,
+    latestVersion: input.latestVersion,
+    lookupLatestVersion: input.lookupLatestVersion,
+    env: input.env,
+    platform: input.platform,
+  });
+});
+
+interface AntigravityActiveObservation {
+  readonly executable: AntigravityInstallation.AntigravityExecutable;
+  readonly pathCompatible: boolean;
+  readonly pathMaintenance: ProviderMaintenanceCapabilities | undefined;
+}
+
 /**
  * The managed runtime can only move to the release the installation offers, so any other
  * version is behind it, the same rule as the setup section's update button.
  */
-function antigravityMaintenanceCapabilities(
+function antigravityManagedMaintenanceCapabilities(
   state: ProviderInstallState | undefined,
   run: ProviderMaintenanceManagedAction["run"],
 ): ProviderMaintenanceCapabilities {
-  const manual = makeManualOnlyProviderMaintenanceCapabilities({
-    provider: DRIVER,
-    packageName: null,
-  });
-  if (state?.installedVersion == null) return manual;
+  if (state?.installedVersion == null) return manualAntigravityMaintenance;
   return {
-    ...manual,
+    ...manualAntigravityMaintenance,
     latestVersion: state.version,
     compareVersions: (current, latest) => (current === latest ? 0 : -1),
     managedUpdate: { lockKey: `${DRIVER}-managed`, run },
   };
 }
 
-// The install state names the active runtime; the snapshot's version waits for the next probe.
-function withVersionAdvisory(
-  snapshot: ServerProvider,
-  state: ProviderInstallState | undefined,
-  run: ProviderMaintenanceManagedAction["run"],
-): ServerProvider {
-  if (state?.installedVersion == null || state.version === null) return snapshot;
+// Route advisories by whichever runtime T3 resolves: standalone PATH `agy` updates via
+// `agy update`, other PATH installs stay manual-only, and managed installs use the installer.
+function withVersionAdvisory(input: {
+  readonly snapshot: ServerProvider;
+  readonly state: ProviderInstallState | undefined;
+  readonly manifestLatestVersion: string | null;
+  readonly activeObservation: AntigravityActiveObservation | undefined;
+  readonly runManagedUpdate: ProviderMaintenanceManagedAction["run"];
+}): ServerProvider {
+  const { snapshot, state, manifestLatestVersion, activeObservation } = input;
+  if (state === undefined) return snapshot;
+  if (activeObservation?.executable.source === "path") {
+    const currentVersion = activeObservation.executable.version ?? snapshot.version;
+    if (!currentVersion || manifestLatestVersion === null) return snapshot;
+    return {
+      ...snapshot,
+      versionAdvisory: createProviderVersionAdvisory({
+        driver: DRIVER,
+        currentVersion,
+        latestVersion: manifestLatestVersion,
+        checkedAt: snapshot.checkedAt,
+        maintenanceCapabilities: activeObservation.pathMaintenance ?? manualAntigravityMaintenance,
+      }),
+    };
+  }
+  if (state.installedVersion == null || state.version === null) return snapshot;
+  // Without an observed runtime (a disabled instance), the version shown is the one last saved,
+  // which can be a PATH agy; the managed update then belongs only in the setup section.
+  if (
+    activeObservation === undefined &&
+    snapshot.version !== null &&
+    snapshot.version !== state.installedVersion
+  ) {
+    return snapshot;
+  }
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({
@@ -153,7 +385,10 @@ function withVersionAdvisory(
       currentVersion: state.installedVersion,
       latestVersion: state.version,
       checkedAt: snapshot.checkedAt,
-      maintenanceCapabilities: antigravityMaintenanceCapabilities(state, run),
+      maintenanceCapabilities: antigravityManagedMaintenanceCapabilities(
+        state,
+        input.runManagedUpdate,
+      ),
     }),
   };
 }
@@ -197,10 +432,10 @@ export const AntigravityDriver: ProviderDriver<
     accentColor,
     environment,
     enabled,
+    usageAccess = Effect.succeed(false),
     config,
   }) {
     const digest = yield* Digest.Digest;
-    const random = yield* SecureRandom.SecureRandom;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -212,7 +447,10 @@ export const AntigravityDriver: ProviderDriver<
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER);
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-    const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    const credentialsPath = environment?.findLast(
+      (entry) => entry.name.toUpperCase() === "GOOGLE_APPLICATION_CREDENTIALS",
+    )?.value;
     const settings = { ...config, enabled } satisfies AntigravitySettings;
     const auth: AntigravityAuthConfig = {
       authMethod: settings.authMethod,
@@ -220,14 +458,17 @@ export const AntigravityDriver: ProviderDriver<
       apiKey: settingsSecretLiteral(settings.apiKey),
       gcpProject: settings.gcpProject,
       gcpLocation: settings.gcpLocation,
+      googleApplicationCredentials:
+        typeof credentialsPath === "string"
+          ? expandHomePath(credentialsPath.trim(), homeDirectory)
+          : undefined,
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
-    const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
-    const userHome = resolveAntigravityUserHome(
-      yield* HostProcess.Platform,
-      processEnvironment,
-      yield* HostProcess.HomeDirectory,
+    const processEnvironment = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(environment),
     );
+    const hostPlatform = yield* HostProcess.Platform;
+    const userHome = resolveAntigravityUserHome(hostPlatform, processEnvironment, homeDirectory);
     const directories = yield* resolveAntigravityInstanceDirectories(
       host.paths.stateDir,
       instanceId,
@@ -257,7 +498,7 @@ export const AntigravityDriver: ProviderDriver<
       ),
       Effect.orElseSucceed(() => undefined),
     );
-    // The health check does not run a PATH agy, so start from the version and commands last saved.
+    // The health check does not run a PATH agy, so start from the metadata last saved.
     const cachedStatus = yield* resolveProviderStatusCachePath({
       cacheDir: host.paths.providerStatusCacheDir,
       instanceId,
@@ -270,7 +511,11 @@ export const AntigravityDriver: ProviderDriver<
       cachedStatus?.instanceId === instanceId &&
       cachedStatus.driver === DRIVER &&
       cachedStatus.auth.type === auth.authMethod
-        ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
+        ? {
+            version: cachedStatus.version,
+            slashCommands: cachedStatus.slashCommands,
+            models: cachedStatus.models,
+          }
         : undefined;
     for (const directory of [
       directories.runtimeTemp,
@@ -329,27 +574,101 @@ export const AntigravityDriver: ProviderDriver<
         });
       }
     });
-    const resolveMaintenance = managedRuntimeState.pipe(
-      Effect.map((state) => antigravityMaintenanceCapabilities(state, updateManagedRuntime)),
-    );
+    let activeObservation: AntigravityActiveObservation | undefined;
+    const resolveMaintenance = Effect.gen(function* () {
+      const initial = yield* managedRuntimeState;
+      if (initial === undefined) return manualAntigravityMaintenance;
+      // Resolving can spawn PATH probes; a disabled instance must not launch `agy`.
+      if (!settings.enabled) {
+        return antigravityManagedMaintenanceCapabilities(initial, updateManagedRuntime);
+      }
+      const resolved = yield* installation
+        .resolve(settings.binaryPath, processEnvironment)
+        .pipe(Effect.option);
+      // Resolving re-reads active.json and can refresh the managed installation state.
+      const state = (yield* managedRuntimeState) ?? initial;
+      if (Option.isSome(resolved)) {
+        if (resolved.value.source === "path") {
+          return yield* resolveAntigravityPathMaintenance({
+            executablePath: resolved.value.executablePath,
+            // Defer to the live channel lookup so a withdrawn or unreachable manifest cannot
+            // fall back to a stale cached version during one-click `agy update`.
+            latestVersion: null,
+            lookupLatestVersion: installation.fetchChannelVersion,
+            env: processEnvironment,
+            platform: hostPlatform,
+            userHome,
+            fileSystem,
+            path,
+          });
+        }
+        if (resolved.value.source === "managed") {
+          return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
+        }
+        return manualAntigravityMaintenance;
+      }
+      return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
+    });
     const classifyModels = (draft: ServerProviderDraft) =>
-      Effect.all([currentCatalog, managedRuntimeState, updateChecksEnabled]).pipe(
-        Effect.map(([catalog, state, checksEnabled]) =>
-          withVersionAdvisory(
-            stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog)),
-            checksEnabled ? state : undefined,
-            updateManagedRuntime,
-          ),
-        ),
+      Effect.all([
+        currentCatalog,
+        managedRuntimeState,
+        installation.latestVersion,
+        updateChecksEnabled,
+      ]).pipe(
+        Effect.map(([catalog, state, manifestLatestVersion, checksEnabled]) => {
+          const listed = draft.models.map((model) => model.slug);
+          const snapshot = stampIdentity(
+            // The manifest default can be a runtime 1.3 ID; it marks the listed model it belongs to.
+            ModelCatalog.applyModelCatalog(draft, catalog, {
+              family: (slug) =>
+                listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug),
+            }),
+          );
+          // A discarded failed check keeps the ready draft, so keep the observation that produced
+          // it; an accepted missing-runtime result marks the draft not installed.
+          const observation = draft.installed ? activeObservation : undefined;
+          const canInstall =
+            installation.supported &&
+            settings.binaryPath.trim() === "" &&
+            !(observation?.pathCompatible ?? false);
+          return withVersionAdvisory({
+            snapshot: {
+              ...snapshot,
+              setup: {
+                ...snapshot.setup,
+                canAuthenticate: snapshot.setup?.canAuthenticate ?? true,
+                canInstall,
+              },
+            },
+            state: checksEnabled ? state : undefined,
+            manifestLatestVersion: checksEnabled ? manifestLatestVersion : null,
+            activeObservation: observation,
+            runManagedUpdate: updateManagedRuntime,
+          });
+        }),
       );
+
+    const loadAcpSupport = Effect.tryPromise({
+      try: () => import("../acp/AntigravityAcpSupport.ts"),
+      catch: (cause) =>
+        new ProviderSetupError({
+          instanceId,
+          operation: "start",
+          detail: "Could not load Antigravity's ACP support.",
+          cause,
+        }),
+    });
 
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
+      profileMcpLogFile?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
         readonly spawn: AcpSessionRuntime.AcpSpawnInput;
+        readonly profileMcpNames: ReadonlyArray<string>;
       },
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
@@ -390,17 +709,42 @@ export const AntigravityDriver: ProviderDriver<
                 detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
                 cause,
               })
-            : cause,
+            : isAntigravityHelperResourceError(cause.cause)
+              ? new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+                  cause,
+                })
+              : cause,
         ),
       );
+      // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
+      const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
+      const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      );
+      const logFile =
+        profileMcpLogFile === undefined
+          ? undefined
+          : yield* fileSystem
+              .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
+              .pipe(
+                Effect.as(profileMcpLogFile),
+                Effect.orElseSucceed(() => undefined),
+              );
       return {
         executable,
+        profileMcpNames,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,
           cwd,
           baseEnv,
           auth,
+          logFile,
         }),
       };
     });
@@ -456,28 +800,127 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
+    const sharedProcesses = yield* makeSharedAcpProcesses<{
+      readonly shell: Effect.Success<ReturnType<typeof makeAntigravitySessionShell>>;
+      readonly logFile: string | undefined;
+      readonly csrfToken: string | undefined;
+    }>();
+
+    const startSharedProcess = Effect.fn("AntigravityDriver.startSharedProcess")(function* (
+      spawnAcpAgent: (typeof AcpSessionRuntime)["spawnAcpAgent"],
+      spawn: AcpSessionRuntime.AcpSpawnInput & { readonly env: NodeJS.ProcessEnv },
+      logFile: string | undefined,
+      csrfToken: string | undefined,
+    ) {
+      const shell = yield* makeAntigravitySessionShell({
+        directory: directories.shells,
+        environment: spawn.env,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(HostProcess.Platform, hostPlatform),
+        Effect.mapError(
+          (cause) =>
+            new AcpErrors.AcpTransportError({
+              detail: "Could not prepare the shell for Antigravity's commands.",
+              cause,
+            }),
+        ),
+      );
+      const agent = yield* spawnAcpAgent(
+        { ...spawn, env: { ...spawn.env, ...shell.environment } },
+        { shared: true },
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      return { launch: { shell, logFile, csrfToken }, agent };
+    });
+
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-      input: AntigravityAdapterV2RuntimeInput,
+      input: AntigravityAdapterRuntimeInput,
+      options?: { readonly shareProcess: boolean },
     ): Effect.fn.Return<
-      AcpSessionRuntime.AcpSessionRuntime["Service"],
+      Effect.Success<ReturnType<AntigravityAdapterOptions["makeRuntime"]>>,
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, ...runtimeInput } = input;
-      const { executable, spawn } = yield* prepareSpawn(
+      const {
+        processEnvironment: threadEnvironment,
+        profileMcpLogFile,
+        profileMcpCsrfToken,
+        ...runtimeInput
+      } = input;
+      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
+        profileMcpLogFile,
       );
+      // Kept out of `spawn`: a token of its own in the shared process key would stop all sharing.
+      const csrfEnvironment =
+        profileMcpCsrfToken === undefined
+          ? {}
+          : { ANTIGRAVITY_SERVER_CSRF_TOKEN: profileMcpCsrfToken };
+      const { makeAntigravityAcpRuntime, spawnAcpAgent } = yield* loadAcpSupport;
+      let sharedLogFile: string | undefined;
+      let sharedCsrfToken: string | undefined;
+      const mcpServers = (runtimeInput.httpMcpServers ?? []).filter(
+        (server) => !profileMcpNames.includes(String(server.name)),
+      );
+      const shared =
+        options?.shareProcess === true &&
+        antigravitySharesProcess({
+          platform: hostPlatform,
+          authMethod: auth.authMethod,
+          version: executable.version,
+          environment: processEnvironment,
+          mcpServers,
+        })
+          ? splitSessionEnvironment(spawn.env ?? {}, processEnvironment)
+          : undefined;
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
-        spawn,
-      }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+        spawn: { ...spawn, env: { ...spawn.env, ...csrfEnvironment } },
+        profileMcpNames,
+        ...(shared === undefined
+          ? {}
+          : {
+              threadId: shared.session.T3CODE_THREAD_ID,
+              connect: sharedProcesses
+                .connect({
+                  key: sharedProcessKey(executable, shared, mcpServers),
+                  start: startSharedProcess(
+                    spawnAcpAgent,
+                    // The process outlives this thread, so it must not hold on to its worktree.
+                    {
+                      ...spawn,
+                      cwd: profileDirectory,
+                      env: { ...shared.process, ...csrfEnvironment },
+                    },
+                    profileMcpLogFile,
+                    profileMcpCsrfToken,
+                  ),
+                  onSession: ({ shell }, sessionId) =>
+                    shell.setSessionEnvironment(sessionId, shared.session).pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning("Antigravity commands will lack their thread variables", {
+                          cause,
+                        }),
+                      ),
+                    ),
+                })
+                .pipe(
+                  Effect.map(({ launch, agent }) => {
+                    sharedLogFile = launch.logFile;
+                    sharedCsrfToken = launch.csrfToken;
+                    return agent;
+                  }),
+                ),
+            }),
+      });
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;
@@ -499,6 +942,8 @@ export const AntigravityDriver: ProviderDriver<
       });
       return {
         ...runtime,
+        profileMcpLogFile: sharedLogFile,
+        profileMcpCsrfToken: sharedCsrfToken,
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>
@@ -524,11 +969,12 @@ export const AntigravityDriver: ProviderDriver<
         .makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" })
         .pipe(
           Effect.mapError(
-            () =>
+            (cause) =>
               new ProviderSetupError({
                 instanceId,
                 operation: "start",
                 detail: "Could not create an Antigravity setup workspace.",
+                cause,
               }),
           ),
         );
@@ -571,11 +1017,12 @@ export const AntigravityDriver: ProviderDriver<
         .makeTempDirectoryScoped({ prefix: "t3-antigravity-login-" })
         .pipe(
           Effect.mapError(
-            () =>
+            (cause) =>
               new ProviderSetupError({
                 instanceId,
                 operation: "start",
                 detail: "Could not create an Antigravity setup workspace.",
+                cause,
               }),
           ),
         );
@@ -584,13 +1031,16 @@ export const AntigravityDriver: ProviderDriver<
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.
       const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = spawn.env ?? {};
+      const resolvedLogin = yield* resolveSpawnCommand(spawn.command, [...spawn.args, "--login"], {
+        env,
+      }).pipe(Effect.provideService(HostProcess.Platform, hostPlatform));
       const child = yield* spawner
         .spawn(
-          ChildProcess.make(spawn.command, [...spawn.args, "--login"], {
+          ChildProcess.make(resolvedLogin.command, resolvedLogin.args, {
             cwd,
             env,
             extendEnv: false,
-            shell: false,
+            shell: resolvedLogin.shell,
           }),
         )
         .pipe(Effect.mapError((cause) => failed("Could not start Antigravity sign-in.", cause)));
@@ -602,15 +1052,19 @@ export const AntigravityDriver: ProviderDriver<
         Effect.ignore,
         Effect.forkScoped,
       );
+      let blockedByConfiguration = false;
       const output = yield* child.stdout.pipe(
         Stream.decodeText(),
         Stream.splitLines,
         Stream.map((line) => line.trim()),
-        Stream.runForEach((line) =>
-          line.startsWith("https://accounts.google.com/")
+        Stream.runForEach((line) => {
+          if (line.includes("sign-in isn't available in this configuration")) {
+            blockedByConfiguration = true;
+          }
+          return line.startsWith("https://accounts.google.com/")
             ? input.onAuthorizationUrl(line)
-            : Effect.void,
-        ),
+            : Effect.void;
+        }),
         Effect.forkScoped,
       );
       yield* Stream.runDrain(child.stderr).pipe(Effect.ignore, Effect.forkScoped);
@@ -628,7 +1082,9 @@ export const AntigravityDriver: ProviderDriver<
           );
           if (Number(exitCode) !== 0) {
             return yield* failed(
-              "Antigravity could not finish Google sign-in. Start sign-in again.",
+              blockedByConfiguration
+                ? "Antigravity's configuration does not allow Google sign-in. A custom gateway (AGY_LLM_GATEWAY_URL) is a common cause."
+                : "Antigravity could not finish Google sign-in. Start sign-in again.",
             );
           }
         }),
@@ -658,10 +1114,14 @@ export const AntigravityDriver: ProviderDriver<
       // Thinking levels differ per model and are reported only for the selected one.
       const configOptions = started.sessionSetupResult.configOptions ?? [];
       const current = configOptions.find((option) => option.id === "model")?.currentValue;
-      if (antigravityThinkingConfig(configOptions) !== undefined && typeof current === "string") {
-        for (const model of [...antigravityModelOptions(configOptions), { value: current }]) {
+      const otherModels = antigravityModelOptions(configOptions).filter(
+        (model) => model.value !== current,
+      );
+      if (typeof current === "string" && otherModels.length > 0) {
+        for (const model of otherModels) {
           yield* runtime.setModel(model.value).pipe(Effect.ignore);
         }
+        yield* runtime.setModel(current).pipe(Effect.ignore);
       }
       yield* runtime.drainEvents;
     }, Effect.scoped);
@@ -679,9 +1139,7 @@ export const AntigravityDriver: ProviderDriver<
       codeLogin,
     });
 
-    // The probe must not spawn. The agent is a PyInstaller one-file bundle
-    // that unpacks about 1 GB per launch, and the health check runs every
-    // minute.
+    // Health checks must not open an ACP session; PATH agy only runs a cached --version / acp --help probe.
     const probe = Effect.gen(function* () {
       yield* modelCatalog.refreshInBackground;
       if (authConfigIssue !== null) {
@@ -692,11 +1150,21 @@ export const AntigravityDriver: ProviderDriver<
         });
       }
       // Rate-limited and gated on the update-checks setting inside the installation. Runs before
-      // resolution, so a runtime this release refuses is still offered its update.
-      if ((yield* managedRuntimeState)?.installedVersion != null) {
+      // resolution, so a managed runtime this release refuses is still offered its update.
+      const managedState = yield* managedRuntimeState;
+      const checkedBeforeResolve = managedState?.installedVersion != null;
+      if (checkedBeforeResolve) {
         yield* Effect.forkIn(installation.checkForUpdate, driverScope);
       }
+      // A deferred periodic failure may be discarded with the ready draft kept, so it keeps the
+      // observation that produced that draft. Accepted failures replace it.
+      const deferringFailure = yield* DeferringFailedCheck;
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            if (!deferringFailure) activeObservation = undefined;
+          }),
+        ),
         Effect.mapError(
           (cause) =>
             new ProviderSetupError({
@@ -707,6 +1175,22 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      const pathMaintenance =
+        executable.source === "path"
+          ? yield* resolveAntigravityPathMaintenance({
+              executablePath: executable.executablePath,
+              latestVersion: null,
+              lookupLatestVersion: installation.fetchChannelVersion,
+              env: processEnvironment,
+              platform: hostPlatform,
+              userHome,
+              fileSystem,
+              path,
+            })
+          : undefined;
+      if (managedState !== undefined && executable.source === "path" && !checkedBeforeResolve) {
+        yield* Effect.forkIn(installation.checkForUpdate, driverScope);
+      }
       const previousRejection = rejectedExternalRuntime;
       const identity =
         executable.version === null && previousRejection
@@ -730,9 +1214,31 @@ export const AntigravityDriver: ProviderDriver<
       if (version) {
         const refused = yield* runtimeIncompatibility(executable, version);
         if (refused) {
+          if (!deferringFailure) {
+            activeObservation = { executable, pathCompatible: false, pathMaintenance };
+          }
           return yield* new AntigravityProbeIncompatibility({ version, detail: refused.detail });
         }
       }
+      activeObservation = {
+        executable,
+        pathCompatible: executable.source === "path" && executable.version !== null,
+        pathMaintenance,
+      };
+      // Every session's profile needs Node.js for its browser helper; see prepareAntigravityProfile.
+      yield* resolveNodeExecutable("Antigravity sign-in", processEnvironment).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.mapError(
+          (cause) =>
+            new ProviderSetupError({
+              instanceId,
+              operation: "start",
+              detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
+              cause,
+            }),
+        ),
+      );
       return {
         protocolVersion: 1,
         ...(invalidatedVersion === undefined ? {} : { invalidatedVersion }),
@@ -764,13 +1270,17 @@ export const AntigravityDriver: ProviderDriver<
       environment: processEnvironment,
       stampIdentity: classifyModels,
       resolveMaintenance,
+      canInstall: installation.supported && settings.binaryPath.trim() === "",
       snapshotInputChanges: Stream.merge(
-        installation.changes.pipe(
-          Stream.changesWith(
-            (previous, next) =>
-              previous.version === next.version &&
-              previous.installedVersion === next.installedVersion,
+        Stream.merge(
+          installation.changes.pipe(
+            Stream.changesWith(
+              (previous, next) =>
+                previous.version === next.version &&
+                previous.installedVersion === next.installedVersion,
+            ),
           ),
+          installation.latestVersionChanges.pipe(Stream.changes),
         ),
         host.settings.changes.pipe(
           Stream.map((current) => current.enableProviderUpdateChecks),
@@ -779,7 +1289,9 @@ export const AntigravityDriver: ProviderDriver<
             checksEnabled
               ? managedRuntimeState.pipe(
                   Effect.flatMap((state) =>
-                    state?.installedVersion != null
+                    state !== undefined &&
+                    (state.installedVersion != null ||
+                      activeObservation?.executable.source === "path")
                       ? Effect.forkIn(installation.checkForUpdate, driverScope)
                       : Effect.void,
                   ),
@@ -790,7 +1302,9 @@ export const AntigravityDriver: ProviderDriver<
       ),
       probe,
       probeUsage: usage.probe,
+      usageAccess,
       clearUsage: usage.clear,
+      readAccountEmail: usage.accountEmail,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
@@ -819,48 +1333,98 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
-    const orchestrationAdapter = yield* makeAntigravityAdapterV2({
+    // The alias requests the model the picker shows as the default. The manifest default covers a
+    // snapshot that has no default yet.
+    const defaultModel = Effect.all([provider.snapshot.getSnapshot, currentCatalog]).pipe(
+      Effect.map(
+        ([snapshot, catalog]) =>
+          snapshot.models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
+            ?.slug ?? catalog?.defaultChatModel,
+      ),
+    );
+    // Until a session reports models, the picker shows the ones last saved.
+    const models = Effect.map(provider.snapshot.getSnapshot, (snapshot) =>
+      snapshot.models.length > 0 ? snapshot.models : (rememberedMetadata?.models ?? []),
+    );
+    const supportsNativeGoals = provider.snapshot.getSnapshot.pipe(
+      Effect.map(
+        (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
+      ),
+    );
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
-      selfInvocation,
-      makeRuntime,
-      withProcess: authFlow.withProcess,
-      defaultModel,
-      supportsNativeGoals: provider.snapshot.getSnapshot.pipe(
-        Effect.map(
-          (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
+      driver: DRIVER,
+      checksVersionAtHandshake: true,
+      getCapabilities: () =>
+        supportsNativeGoals.pipe(
+          Effect.map((nativeGoals) => ({
+            ...AntigravityProviderCapabilities,
+            turns: {
+              ...AntigravityProviderCapabilities.turns,
+              supportsNativeGoals: nativeGoals,
+            },
+          })),
+        ),
+      planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
+      loadModule: () =>
+        Promise.all([
+          import("../../orchestration-v2/Adapters/AntigravityAdapter.ts"),
+          import("@t3tools/provider-acp/server/nativeLogging"),
+        ]),
+      create: Effect.fn("AntigravityDriver.createAdapter")(function* ([
+        { makeAntigravityAdapter },
+        { makeAcpNativeLoggerFactory },
+      ]) {
+        const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+        return yield* makeAntigravityAdapter({
+          instanceId,
+          selfInvocation,
+          environment: processEnvironment,
+          makeRuntime: (input) => makeRuntime(input, { shareProcess: true }),
+          withProcess: authFlow.withProcess,
+          defaultModel,
+          models,
+          supportsNativeGoals,
+          profileDirectory,
+          onSessionStarted: (started, cwd, session) =>
+            provider
+              .onSessionStarted(started, cwd, session)
+              .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+          onSessionEvent: (event, cwd) => {
+            if (event._tag === "ConfigOptionsUpdated") {
+              return provider.onConfigOptionsUpdated(event.configOptions);
+            }
+            return event._tag === "AvailableCommandsUpdated"
+              ? provider.onAvailableCommands(event.availableCommands, cwd)
+              : Effect.void;
+          },
+          continuationRequests,
+          nativeLogging: (threadId) =>
+            makeNativeLogger({
+              nativeEventLogger: loggers.native,
+              provider: DRIVER,
+              threadId,
+            }),
+        });
+      }),
+    });
+    const textGeneration = yield* makeLazyProviderTextGeneration({
+      driver: DRIVER,
+      load: Effect.promise(() => import("../../textGeneration/AntigravityTextGeneration.ts")).pipe(
+        Effect.flatMap(({ makeAntigravityTextGeneration }) =>
+          makeAntigravityTextGeneration({
+            profileDirectory,
+            defaultModel,
+            models,
+            withProcess: authFlow.withProcess,
+            makeRuntime: (cwd) =>
+              makeRuntime({
+                cwd,
+                mcpServers: [],
+              }),
+          }),
         ),
       ),
-      profileDirectory,
-      onSessionStarted: (started, cwd, session) =>
-        provider
-          .onSessionStarted(started, cwd, session)
-          .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
-      onSessionEvent: (event, cwd) => {
-        if (event._tag === "ConfigOptionsUpdated") {
-          return provider.onConfigOptionsUpdated(event.configOptions);
-        }
-        return event._tag === "AvailableCommandsUpdated"
-          ? provider.onAvailableCommands(event.availableCommands, cwd)
-          : Effect.void;
-      },
-      continuationRequests,
-      nativeLogging: (threadId) =>
-        makeNativeLogger({
-          nativeEventLogger: loggers.native,
-          provider: DRIVER,
-          threadId,
-        }),
-    });
-    const textGeneration = yield* makeAntigravityTextGeneration({
-      profileDirectory,
-      defaultModel,
-      withProcess: authFlow.withProcess,
-      makeRuntime: (cwd) =>
-        makeRuntime({
-          cwd,
-          mcpServers: [],
-        }),
     });
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
@@ -891,7 +1455,12 @@ export const AntigravityDriver: ProviderDriver<
           ),
       }),
       Effect.tapError((cause) =>
-        isAntigravitySignInRequiredError(cause) ? provider.onAuthRequired : Effect.void,
+        isAntigravitySignInRequiredError(cause)
+          ? provider.onAuthRequired
+          : // The health check reports setup failures too, so re-run it to put this one on the card.
+            cause._tag === "ProviderSetupError"
+            ? provider.snapshot.refresh
+            : Effect.void,
       ),
       Effect.mapError((cause) =>
         cause._tag === "ProviderDriverError"
@@ -927,7 +1496,16 @@ export const AntigravityDriver: ProviderDriver<
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
-          : discoverAntigravitySkills({ cwd, userHome, profileDirectory }).pipe(
+          : discoverAntigravitySkills({
+              cwd,
+              userHome,
+              profileDirectory,
+              // Only the version the last health check read from this executable counts: the
+              // cached status may describe a binary that has since been replaced.
+              expandsHome: antigravityExpandsSkillsConfigHome(
+                activeObservation?.executable.version,
+              ),
+            }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
               Effect.flatMap((skills) => provider.snapshotForCwd(cwd, skills)),

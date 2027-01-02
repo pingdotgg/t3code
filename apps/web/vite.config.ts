@@ -1,6 +1,5 @@
 import * as NodeZlib from "node:zlib";
 
-import { vite as gtCompiler } from "@generaltranslation/compiler";
 import react from "@vitejs/plugin-react";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import compression from "compression";
@@ -17,7 +16,9 @@ import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
+import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -89,6 +90,7 @@ const buildSourcemap: boolean | "hidden" =
 
 const unitTestProject = {
   extends: true,
+  resolve: { alias: [{ find: /^gt-react$/, replacement: "gt-react/testing" }] },
   test: {
     name: "unit",
     include: ["src/**/*.test.{ts,tsx}"],
@@ -96,6 +98,7 @@ const unitTestProject = {
     hookTimeout: 15_000,
     testTimeout: 15_000,
     setupFiles: [
+      "./test/i18n.ts",
       "../../packages/shared/src/testing/longTempDir.ts",
       "../../packages/shared/src/testing/providerEnv.ts",
       "../../packages/shared/src/testing/gitEnv.ts",
@@ -113,8 +116,20 @@ const namesUnitTest = namedTestFiles?.some((file) => !/\.browser\.test\.tsx?$/.t
 // Stay below ephemeral ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
 const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
 
+// Requests under this path never answer, so a test can hold a download open without CDP Fetch
+// interception (Fetch.enable can reply before the test frame's requests pass through it).
+function pendingResponsePlugin(): Plugin {
+  return {
+    name: "t3code:test-pending-response",
+    configureServer(server) {
+      server.middlewares.use("/__test-pending/", () => {});
+    },
+  };
+}
+
 const browserTestProject = {
   extends: true,
+  plugins: [pendingResponsePlugin()],
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
     include: [
@@ -142,7 +157,6 @@ const browserTestProject = {
       "parse5",
       "entities",
       "dompurify",
-      "heic-to/csp",
       "jszip",
       "pdfjs-dist",
       "sql.js",
@@ -174,6 +188,10 @@ const browserTestProject = {
         },
         pointerUp: async ({ page }) => {
           await page.mouse.up();
+        },
+        // userEvent.wheel moves to its target first; this scrolls whatever is under the mouse.
+        pointerWheel: async ({ page }, deltaY: number) => {
+          await page.mouse.wheel(0, deltaY);
         },
       },
     },
@@ -387,6 +405,39 @@ function bootstrapTitlePlugin(): Plugin {
   };
 }
 
+// Fetch the hosted connection graph before the rest of the UI competes for bandwidth.
+// One missing static import stalls the whole graph until the second round of requests.
+function hostedConnectionPlugin(): Plugin {
+  return {
+    name: "t3code:hosted-connection",
+    apply: "build",
+    transformIndexHtml(_, { bundle, chunk }) {
+      if (!bundle || !chunk) return;
+      const entry = chunk.dynamicImports.find((file) => {
+        const dep = bundle[file];
+        return (
+          dep?.type === "chunk" &&
+          dep.facadeModuleId?.endsWith("/src/connection/startHostedConnection.ts")
+        );
+      });
+      if (!entry) return;
+      const files = new Set([entry]);
+      for (const file of files) {
+        const dep = bundle[file];
+        if (dep?.type !== "chunk") continue;
+        for (const child of dep.imports) {
+          if (!chunk.imports.includes(child)) files.add(child);
+        }
+      }
+      return Array.from(files, (file) => ({
+        tag: "link",
+        injectTo: "head" as const,
+        attrs: { rel: "modulepreload", crossorigin: true, href: `/${file}` },
+      }));
+    },
+  };
+}
+
 // Allow Tailnet hosts for sharing; Tailscale-controlled DNS prevents attacker rebinding.
 const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
   .split(",")
@@ -405,17 +456,27 @@ export default defineConfig(({ command, mode }) => {
   return {
     run: {
       tasks: {
-        // A local tsbuildinfo is leftover build state, not a typecheck input.
-        typecheck: {
-          command: "effect-tsgo tsrs --noEmit",
-          cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
+        test: {
+          command: "vp test run --passWithNoTests --project unit --project browser",
+          cache: {
+            // Vitest reads and rewrites these caches while running otherwise unchanged tests.
+            input: [
+              { auto: true },
+              "!**/node_modules/.vite/**",
+              "!**/node_modules/.vitest-cache/**",
+            ],
+            output: [],
+            untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
+          },
         },
       },
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
       bootstrapTitlePlugin(),
+      configuredHostedAppChannel ? hostedConnectionPlugin() : undefined,
       devCompressionPlugin(),
+      desktopFrontendPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
@@ -431,8 +492,10 @@ export default defineConfig(({ command, mode }) => {
             ],
           }),
       tanstackRouter({ autoCodeSplitting: true }),
-      // Hashes each <T> and message template before React Compiler reads the file. Builds only until generaltranslation/gt#3093: it doubles dev start, and the runtime computes the same hashes.
-      { ...gtCompiler(), apply: "build" },
+      // Precompute before React Compiler, without loading GT's compiler in dev or tests (generaltranslation/gt#3093).
+      command === "build"
+        ? import("@generaltranslation/compiler").then(({ vite }) => vite())
+        : undefined,
       react({ compiler: true }),
       tailwindPlugins(bundledDev),
       warmBundledDevPlugin(),
@@ -478,6 +541,12 @@ export default defineConfig(({ command, mode }) => {
     resolve: {
       tsconfigPaths: true,
       dedupe: ["react", "react-dom"],
+    },
+    // Dev transforms default to esnext, so Safari gets `using` it cannot parse.
+    // Mirror the build's baseline-widely-available list; Oxc lowers `using` for
+    // chrome111 (its compat data has no Safari entry, so safari16.4 alone won't).
+    oxc: {
+      target: ["chrome111", "edge111", "firefox114", "safari16.4", "ios16.4"],
     },
     experimental: {
       bundledDev,
@@ -545,6 +614,7 @@ export default defineConfig(({ command, mode }) => {
     },
     worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
     test: {
+      ...testWorkerLimit(),
       projects: [
         ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
         ...(namesBrowserTest === false ? [] : [defineProject(browserTestProject)]),

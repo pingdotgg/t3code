@@ -1,12 +1,19 @@
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  type AssistantCitation,
+} from "@t3tools/contracts/assistantCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { citationFromViewedThread } from "@t3tools/client-runtime/citation-source";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
 import { Platform, ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useOpenLinkedThread } from "../features/threads/useOpenLinkedThread";
-import { requestThreadMessageJump } from "../features/threads/threadMessageJump";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
+import { appAtomRegistry } from "../state/atom-registry";
+import { environmentThreadDetails } from "../state/threads";
 import { AppText as Text } from "./ui/AppText";
 import { ListActionRow } from "./ui/ListActionRow";
 import { ListSection } from "./ui/ListSection";
@@ -18,18 +25,23 @@ function contextBefore(prefix: string) {
   const flat = prefix.replace(/\s+/g, " ");
   if (flat.length <= CONTEXT_CHARS) return flat.trimStart();
   const cut = flat.slice(-CONTEXT_CHARS);
-  return `…${cut.slice(cut.indexOf(" ") + 1)}`;
+  // A space only at the quote's edge marks no partial word to drop.
+  const start = cut.indexOf(" ") + 1;
+  return `…${cut.slice(start < cut.length ? start : 0)}`;
 }
 
 function contextAfter(suffix: string) {
   const flat = suffix.replace(/\s+/g, " ");
   if (flat.length <= CONTEXT_CHARS) return flat.trimEnd();
   const cut = flat.slice(0, CONTEXT_CHARS);
-  return `${cut.slice(0, cut.lastIndexOf(" "))}…`;
+  const end = cut.lastIndexOf(" ");
+  return `${cut.slice(0, end > 0 ? end : -1)}…`;
 }
 
 export function AssistantCitationSheet(props: {
   readonly citation: AssistantCitation;
+  /** The thread the quote shows in. */
+  readonly threadRef: ScopedThreadRef | null;
   readonly onClose: () => void;
   readonly onRemove?: () => void;
   readonly onCommentChange?: (comment: string) => void;
@@ -58,6 +70,7 @@ export function AssistantCitationSheet(props: {
       <ScrollView
         contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
         automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingTop: 12,
@@ -108,8 +121,20 @@ export function AssistantCitationSheet(props: {
             onPress={() => {
               if (commentTooLong) return;
               close();
-              requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
-              openLinkedThread(citation);
+              const { threadRef } = props;
+              const target = citationFromViewedThread(
+                citation,
+                threadRef,
+                threadRef === null
+                  ? []
+                  : (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))
+                      ?.projection.visibleTurnItems ?? []),
+              );
+              const key = scopedThreadKey(target);
+              requestThreadMessageJump(key, target.messageId);
+              if (threadRef === null || key !== scopedThreadKey(threadRef)) {
+                openLinkedThread(target);
+              }
             }}
           />
           <ListActionRow

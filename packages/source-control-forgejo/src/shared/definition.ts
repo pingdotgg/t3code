@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import {
   buildCommitUrl,
@@ -17,15 +17,25 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 import { icon } from "./icon.ts";
 
-const CHECKOUT_COMMAND = /^(?:gt\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
+const CHECKOUT_COMMAND = /^(?:(?:fj|gt)\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/\s]+\/(?:[^/\s]+\/)+[^/\s]+\/pulls\/(\d+)(?:[/?#].*)?$/i;
 
 // Forgejo and Gitea run on any hostname, possibly mounted below a path.
 const CHANGE_REQUEST_PATH = /^\/([^/]+(?:\/[^/]+)+)\/pulls\/(\d+)(?:\/|$)/u;
-const COMMIT_PATH = /^\/([^/]+(?:\/[^/]+)+)\/commit\/([0-9a-f]+)\/?$/iu;
+// Forgejo reserves `-` as a repository name, and GitLab ends a project path with `/-/commit/`.
+const COMMIT_PATH =
+  /^\/([^/]+(?:\/[^/]+)*\/(?!-\/)[^/]+)\/(?:commit|pulls\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+(?:\/[^/]+)+)\/issues\/(\d+)(?:\/|$)/u;
 const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u;
+// These public servers have no mount path, so a repository is exactly two segments here.
+const ROOT_MOUNTED_HOSTS = new Set(["codeberg.org", "gitea.com"]);
+// An owner's own boards are at `/owner/-/projects`, which names no repository.
+const ROOT_MOUNTED_PAGE_PATH =
+  /^\/(?!(?:org|user|-)\/)([^/]+\/(?!-\/)[^/]+)\/(?:src|raw|media|blame|find|archive|rss|atom|search|commits?|graph|issues|pulls|compare|releases|tags|branches|labels|milestones?|activity|actions|projects|packages|forks|stars|watchers|settings|wiki)(?:\/|$)/u;
+// The repository's own page, which a README heading's link opens with a fragment.
+const REPOSITORY_HOME_PATH =
+  /^\/(?!(?:explore|notifications|org|repo|user|-)\/)([^/]+\/[^/]+)\/?$/u;
 
 const KIND = SourceControlProviderKind.make("forgejo");
 
@@ -109,12 +119,19 @@ export const definition = defineSourceControl({
   repositoryUrlFromPage: (url, known) => {
     // A mount path may itself contain `src/branch/`, so a `.git` path is always the clone URL.
     if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
-    const repositoryUrl = repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH);
+    const route = ROOT_MOUNTED_HOSTS.has(url.hostname)
+      ? ROOT_MOUNTED_PAGE_PATH
+      : REPOSITORY_PAGE_PATH;
+    const repositoryUrl =
+      repositoryUrlFromPagePath(url, route) ??
+      (known ? repositoryUrlFromPagePath(url, REPOSITORY_HOME_PATH) : null);
     // Elsewhere the same path is a GitLab project nested under groups named `src` and `branch`.
     return repositoryUrl === null || known ? repositoryUrl : url.href;
   },
   changeRequestActions: new Set([
     "merge",
+    "ready",
+    "draft",
     "close",
     "reopen",
     "update-branch",
@@ -130,6 +147,7 @@ export const definition = defineSourceControl({
   changeRequestCloseCommand: /\b(?:tea\s+(?:pr|pulls?)|(?:fj|gt)\s+pr)\s+(?:merge|m|close)\b/u,
   authorProfileUrl: () => null,
   hardLineBreaks: true,
+  githubEmoji: true,
   // Forgejo refuses a change request review without a summary, even with inline comments.
   reviewSummaryRequired: (verdict) => verdict === "request-changes",
   checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,

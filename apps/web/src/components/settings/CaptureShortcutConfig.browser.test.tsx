@@ -1,8 +1,5 @@
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  type DesktopCaptureConfigPreview,
-  type DesktopSnapShotState,
-} from "@t3tools/contracts";
+import type { DesktopCaptureConfigPreview, DesktopSnapShotState } from "@t3tools/contracts/ipc";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -64,7 +61,7 @@ async function renderConfig(desktop: "niri" | "hyprland" = "niri") {
   const { container } = screen;
   const button = (label: string) =>
     [...container.querySelectorAll("button")].find((element) => element.textContent === label);
-  const recorder = () => container.querySelector<HTMLButtonElement>("[data-keybinding-capture]")!;
+  const recorder = () => container.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
   return Object.assign(screen, {
     button,
     recorder,
@@ -91,6 +88,11 @@ it.each(["niri"] as const)(
     expect(screen.recorder().getAttribute("aria-label")).toBe(
       "Record snapshot shortcut, currently Ctrl+Shift+2",
     );
+    await expect.element(screen.recorder()).not.toHaveAttribute("data-keybinding-capture");
+    await userEvent.click(screen.recorder());
+    await expect.element(screen.recorder()).toHaveAttribute("data-keybinding-capture", "");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.recorder()).not.toHaveAttribute("data-keybinding-capture");
     expect(screen.advanced().textContent).toContain("manual binding");
     expect(bridge.previewSnapShotConfig).not.toHaveBeenCalled();
     await screen.click("Review changes");

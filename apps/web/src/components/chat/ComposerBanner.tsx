@@ -61,7 +61,7 @@ function Surface({
           : // Bleed the mask 1px past the seam to cover Chromium's fractional-pixel backdrop loss.
             "[--chat-composer-attachment-overlap:calc(1rem+1px)] before:rounded-t-2xl before:mask-t-from-transparent before:mask-t-from-4 before:mask-t-to-black before:mask-t-to-4",
         "before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:border before:border-(--chat-composer-attached-outline)",
-        "before:bg-(--chat-composer-attached-surface)/(--glass-opacity) before:bg-linear-to-b before:from-(--chat-composer-attached-tint) before:to-(--chat-composer-attached-tint) before:backdrop-blur-(--glass-blur) before:backdrop-saturate-(--glass-saturation)",
+        "before:bg-(--chat-composer-attached-surface)/(--glass-opacity) before:bg-linear-to-b before:from-(--chat-composer-attached-tint) before:to-(--chat-composer-attached-tint) before:glass-backdrop",
         "before:shadow-composer dark:before:shadow-composer-dark",
         !detached &&
           "dark:supports-[(backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px))]:before:bg-composer-seam-above",
@@ -248,18 +248,34 @@ function Children({ className, render, ...props }: useRender.ComponentProps<"div
   });
 }
 
+const scrollMaxHeight = "max-h-[min(24rem,40dvh)]";
+
 function Scroll({ className, children, ...props }: ComponentProps<typeof ScrollArea>) {
   return (
     <ScrollArea
       radius="none"
       scrollFade
-      className={cn("h-auto max-h-[min(24rem,40dvh)]", className)}
+      overflowEdgeThreshold={1}
+      // A click focuses a list that fits too, and Space there still belongs to the composer.
+      render={(rootProps, { overflowYStart, overflowYEnd }) => (
+        <div
+          {...rootProps}
+          aria-keyshortcuts={overflowYStart || overflowYEnd ? "Space Shift+Space" : undefined}
+        />
+      )}
+      className={cn("h-auto", scrollMaxHeight, className)}
       {...props}
     >
-      {}
-      <div className="[[data-has-overflow-y]>&]:pe-2">{children}</div>
+      {/* WebKit can round a fitting card's scrollHeight 1px up. Padding for that rewraps text, which
+          clears the overflow and the padding again, forever. */}
+      <div className="[:is([data-overflow-y-start],[data-overflow-y-end])>&]:pe-2">{children}</div>
     </ScrollArea>
   );
+}
+
+/** Stacked `Scroll` regions that share the height of one. */
+function ScrollGroup({ className, ...props }: ComponentProps<"div">) {
+  return <div className={cn("flex flex-col", scrollMaxHeight, className)} {...props} />;
 }
 
 function Count({ className, ...props }: ComponentProps<"span">) {
@@ -319,6 +335,7 @@ export const ComposerBanner = {
   Actions,
   Children,
   Scroll,
+  ScrollGroup,
   Count,
   Body,
   Dot,

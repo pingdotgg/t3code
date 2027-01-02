@@ -6,6 +6,7 @@ internal import Foundation
 internal import NitroModules
 internal import NitroUIRenderer
 internal import UIKit
+internal import os
 
 final class HybridVideoPlayerView: HybridVideoPlayerViewSpec {
   typealias AllowedChildrenType = Never
@@ -41,6 +42,33 @@ final class HybridVideoPlayerView: HybridVideoPlayerViewSpec {
     view.pause()
   }
 
+  private let frameCopyGeneration = OSAllocatedUnfairLock(initialState: 0)
+
+  func cancelVideoFrameCopy() throws {
+    frameCopyGeneration.withLock { $0 += 1 }
+  }
+
+  func copyVideoFrame() throws -> any Promise<Void> {
+    let generation = frameCopyGeneration.withLock { $0 }
+    let host = view
+    return .async { @MainActor in
+      guard let item = host.currentItem, item.status == .readyToPlay else {
+        throw URLError(.resourceUnavailable)
+      }
+      var time = item.currentTime()
+      if item.duration.isNumeric && time >= item.duration {
+        time = max(.zero, item.duration - CMTime(value: 1, timescale: 1000))
+      }
+      let generator = AVAssetImageGenerator(asset: item.asset)
+      generator.appliesPreferredTrackTransform = true
+      generator.requestedTimeToleranceAfter = .zero
+      generator.requestedTimeToleranceBefore = .zero
+      let (image, _) = try await generator.image(at: time)
+      guard self.frameCopyGeneration.withLock({ $0 == generation }) else { return }
+      UIPasteboard.general.image = UIImage(cgImage: image)
+    }
+  }
+
   func setOnReady(listener: (any Callback<(Double, Double, Double), Void>)?) throws {
     view.onReady = listener
   }
@@ -53,7 +81,9 @@ final class HybridVideoPlayerView: HybridVideoPlayerViewSpec {
 final class VideoPlayerHostView: UIView {
   private let controller = AVPlayerViewController()
   private var player: AVPlayer?
+  var currentItem: AVPlayerItem? { player?.currentItem }
   private var statusObservation: NSKeyValueObservation?
+  private var playbackObservation: NSKeyValueObservation?
   private var endObserver: NSObjectProtocol?
   private var attachedToParent = false
 
@@ -125,6 +155,13 @@ final class VideoPlayerHostView: UIView {
       }
     }
 
+    let owner = ObjectIdentifier(self)
+    // AVKit's own controls start playback too, so follow the player rather than play().
+    playbackObservation = newPlayer.observe(\.timeControlStatus, options: [.new]) { player, _ in
+      guard player.timeControlStatus != .waitingToPlayAtSpecifiedRate else { return }
+      PlaybackAudioSession.setPlaying(player.timeControlStatus == .playing, owner: owner)
+    }
+
     endObserver = NotificationCenter.default.addObserver(
       forName: .AVPlayerItemDidPlayToEndTime,
       object: item,
@@ -155,6 +192,8 @@ final class VideoPlayerHostView: UIView {
   private func teardownPlayer() {
     statusObservation?.invalidate()
     statusObservation = nil
+    playbackObservation?.invalidate()
+    playbackObservation = nil
     if let endObserver {
       NotificationCenter.default.removeObserver(endObserver)
       self.endObserver = nil
@@ -162,6 +201,7 @@ final class VideoPlayerHostView: UIView {
     player?.pause()
     player = nil
     controller.player = nil
+    PlaybackAudioSession.setPlaying(false, owner: ObjectIdentifier(self))
   }
 
   private func attachControllerIfNeeded() {

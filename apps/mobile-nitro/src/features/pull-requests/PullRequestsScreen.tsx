@@ -1,7 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   distinctIgnoringCase,
   filterPullRequestList,
+  pullRequestListCoveredRepositories,
   pullRequestListFacets,
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
@@ -12,6 +13,7 @@ import {
   applyPullRequestFilterChange,
   parsePullRequestQuery,
   pullRequestMenuFilters,
+  typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
 import { msg } from "gt-i18n";
 import {
@@ -21,12 +23,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListDataSourceConfig,
   type ListItem,
@@ -40,9 +43,10 @@ import { useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts"
 import type { DetailRoutes } from "../../routes.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentProjects } from "../../state/threads.ts";
+import { appReturningAtom, environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
@@ -59,11 +63,14 @@ import {
   type EnvironmentPullRequestListEntry,
   pullRequestListInput,
   pullRequestListKey,
+  pullRequestListNotices,
+  pullRequestListQueryAtom,
 } from "./pullRequestList.ts";
 import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequestListFilters.tsx";
 import {
   pullRequestRowMenu,
   pullRequestRowsWritableAtom,
+  openPullRequestReference,
   selectPullRequestRowAction,
 } from "./pullRequestListActions.ts";
 import { PullRequestListRow } from "./PullRequestListRow.tsx";
@@ -74,7 +81,6 @@ type Rows = {
   filters: Record<string, never>;
   pullRequest: {
     readonly entry: EnvironmentPullRequestListEntry;
-    readonly nowMs: number;
     readonly selected: boolean;
   };
   notice: { readonly message: string };
@@ -107,7 +113,6 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
     >
       <PullRequestListRow
         entry={entry}
-        nowMs={props.nowMs}
         selected={props.selected}
         onPress={() => selectPullRequestRowAction(navigation, entry, "open", splitRole)}
       />
@@ -119,8 +124,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   filters: () => true,
   pullRequest: (left, right) =>
     left.data.selected === right.data.selected &&
-    pullRequestListRowsAreEqual(left.data.entry, right.data.entry) &&
-    Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
+    pullRequestListRowsAreEqual(left.data.entry, right.data.entry),
   notice: (left, right) => left.data.message === right.data.message,
   message: (left, right) =>
     left.data.icon === right.data.icon &&
@@ -164,7 +168,7 @@ function MoreRow(props: Rows["more"]) {
 const renderers: ListRenderers<Rows> = {
   filters: () => <FiltersRow />,
   pullRequest: ({ item }) => (
-    <PullRequestRow entry={item.data.entry} nowMs={item.data.nowMs} selected={item.data.selected} />
+    <PullRequestRow entry={item.data.entry} selected={item.data.selected} />
   ),
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
@@ -177,7 +181,7 @@ const renderers: ListRenderers<Rows> = {
 export function PullRequestsScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const selectedSplitDetail = useSelectedSplitDetail("PullRequests");
@@ -192,7 +196,20 @@ export function PullRequestsScreen() {
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const listControls = usePullRequestListControls();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useAtom(pullRequestListQueryAtom);
+  const searchField = useSearchField();
+  const syncedQueryRef = useRef("");
+  const replaceQuery = (next: string) => {
+    syncedQueryRef.current = next;
+    searchField.setText(next);
+    setQuery(next);
+  };
+  // The author picker rewrites the query from its own screen; only `setText` reaches the native field.
+  useEffect(() => {
+    if (query === syncedQueryRef.current) return;
+    syncedQueryRef.current = query;
+    searchField.setText(query);
+  }, [query, searchField]);
 
   const environmentId = environments.some(
     (environment) => environment.environmentId === listControls.environmentId,
@@ -223,6 +240,10 @@ export function PullRequestsScreen() {
   );
   const list = usePullRequestList(targets, environments);
   const listing = list.listing;
+  const coveredRepositories = useMemo(
+    () => pullRequestListCoveredRepositories(list.answeredHeads, allProjects, connectedIds),
+    [allProjects, connectedIds, list.answeredHeads],
+  );
 
   const entries = useMemo(
     () =>
@@ -235,8 +256,9 @@ export function PullRequestsScreen() {
             query,
             listing.localSearchHosts,
             connectedIds,
+            coveredRepositories,
           ),
-    [connectedIds, controls, listing, query],
+    [connectedIds, controls, coveredRepositories, listing, query],
   );
 
   // Labels and authors seen in this environment scope stay offered after the rows that carried
@@ -274,11 +296,11 @@ export function PullRequestsScreen() {
       ...controls,
       filters: pullRequestMenuFilters(parsePullRequestQuery(query).filters, controls.filters),
     },
-    onChange: (next) => {
-      const update = applyPullRequestFilterChange(query, controls.filters, next.filters);
+    hidesAuthor: typedAuthorsConflict(parsePullRequestQuery(query).filters),
+    onChange: (next, reset) => {
+      const update = applyPullRequestFilterChange(query, controls.filters, next.filters, reset);
       void listControls.setControls(environmentId, { ...next, filters: update.filters });
-      // The native search field keeps its text; the list follows the rewritten query.
-      if (update.query !== query) setQuery(update.query);
+      if (update.query !== query) replaceQuery(update.query);
     },
     authors: shownFacets.authors,
     labels: shownFacets.labels,
@@ -306,7 +328,7 @@ export function PullRequestsScreen() {
           }
           onApply={(view) => {
             void listControls.applyView(view);
-            setQuery(view.query.trim());
+            replaceQuery(view.query.trim());
           }}
         />
       }
@@ -315,6 +337,7 @@ export function PullRequestsScreen() {
 
   // Show cached entries immediately even before an environment finishes reconnecting; only show
   // offline or skeleton states when there are no cached entries to display.
+  const returning = useAtomValue(appReturningAtom);
   const emptyMessage = useMemo(
     () =>
       environments.length === 0
@@ -323,7 +346,8 @@ export function PullRequestsScreen() {
             title: m(msg("Connect an environment")),
             detail: m(msg("Add an environment in Settings to browse its pull requests.")),
           }
-        : list.waiting && listing === null
+        : listing === null &&
+            (list.waiting || (returning && serving.length > 0 && connectedIds.size === 0))
           ? null
           : serving.length === 0 || (listing === null && connectedIds.size === 0)
             ? {
@@ -352,22 +376,25 @@ export function PullRequestsScreen() {
       listing,
       m,
       query,
+      returning,
       serving.length,
     ],
   );
+  // The notices name the projects that could not be read, so an empty list is not "no matches".
+  const readFailed = connectedIds.size > 0 && (listing?.errors.length ?? 0) > 0;
   const notices = useMemo(
-    () => [
-      ...(list.loadMoreError === null && listing !== null ? list.failures : []),
-      ...(listing?.errors.map((error) => error.message) ?? []),
-    ],
+    () =>
+      pullRequestListNotices(
+        list.loadMoreError === null && listing !== null ? list.failures : [],
+        listing?.errors ?? [],
+      ),
     [list.failures, list.loadMoreError, listing],
   );
 
-  const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
+  const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
 
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
-    const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
     const next: Array<ListItem<Rows>> = [
       { type: "filters" as const, key: "filters", data: {} },
       ...notices.map((message) => ({
@@ -378,23 +405,25 @@ export function PullRequestsScreen() {
       ...(entries.length === 0
         ? emptyMessage === null
           ? FORGE_LIST_SKELETON_ROWS
-          : [{ type: "message" as const, key: "message", data: emptyMessage }]
+          : readFailed
+            ? []
+            : [{ type: "message" as const, key: "message", data: emptyMessage }]
         : entries.map((entry) => ({
             type: "pullRequest" as const,
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
             data: {
               entry,
-              nowMs: nowMinuteMs,
               selected:
                 selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
             },
           }))),
-      ...((list.hasMore || list.loadMoreError !== null) && entries.length > 0
+      // Filters can hide every row of a loaded page, so the footer follows the unfiltered listing.
+      ...((list.hasMore || list.loadMoreError !== null) && listing !== null
         ? [
             {
               type: "more" as const,
               // Each page mounts a new footer, so one still in view asks for the next.
-              key: `more:${entries.length}:${list.loadMoreError === null ? "" : "error"}`,
+              key: `more:${listing.entries.length}:${list.loadMoreError === null ? "" : "error"}`,
               data: { loading: list.loadingMore, error: list.loadMoreError },
             },
           ]
@@ -420,8 +449,10 @@ export function PullRequestsScreen() {
     list.hasMore,
     list.loadMoreError,
     list.loadingMore,
+    listing,
     notices,
     rows,
+    readFailed,
     selectedPrKey,
   ]);
 
@@ -433,7 +464,7 @@ export function PullRequestsScreen() {
     }),
     [loadMore],
   );
-  const listBottomPadding = Platform.OS === "android" ? insets.bottom + 88 : 24;
+  const listBottomPadding = useListBottomPadding(24);
   const pullRequestsList = useMemo(
     () => (
       <List
@@ -462,11 +493,19 @@ export function PullRequestsScreen() {
         <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
           <NavigationBar
             title={forgeTitle}
+            railCompose
             search={{
               debounceMs: 180,
               placeholder: m(msg`Search, or ${{ example: "author:me label:bug" }}`),
               onChange: (text) => {
-                setQuery(text.trim());
+                const next = text.trim();
+                syncedQueryRef.current = next;
+                setQuery(next);
+              },
+              field: searchField,
+              onSubmit: (text) => {
+                // Clearing the field reports the empty text, which resets the list.
+                if (openPullRequestReference(navigation, text, splitRole)) searchField.setText("");
               },
             }}
             {...(Platform.OS === "android"

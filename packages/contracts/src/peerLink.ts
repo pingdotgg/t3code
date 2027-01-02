@@ -121,6 +121,23 @@ export const PeerLinkThreadInput = Schema.Struct({
 });
 export type PeerLinkThreadInput = typeof PeerLinkThreadInput.Type;
 
+export const PeerLinkSubscribeThreadInput = Schema.Struct({
+  ...PeerLinkThreadInput.fields,
+  /** Omit for legacy clients, send null for a first read or the hash of a retained snapshot. */
+  ifSnapshotMatches: Schema.optionalKey(
+    Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
+  ),
+  /** Opt in to compact snapshots where local turn items appear once in `visibleTurnItems`. */
+  acceptCompactTurnItems: Schema.optional(Schema.Boolean),
+  /** Opt in to body deduplication within the initial bounded snapshot. */
+  acceptDedupedBodies: Schema.optional(Schema.Boolean),
+  /** Opt in to incremental `text-delta` items instead of the full text on each streaming tick. */
+  acceptTextDeltas: Schema.optional(Schema.Boolean),
+  /** Opt in to preview-only settled reasoning, subagent, and checkpoint bodies. */
+  acceptCompactItemBodies: Schema.optional(Schema.Boolean),
+});
+export type PeerLinkSubscribeThreadInput = typeof PeerLinkSubscribeThreadInput.Type;
+
 export const PeerLinkThreadHistoryInput = Schema.Struct({
   ...PeerLinkThreadInput.fields,
   /** The `historyCursor` of the snapshot or of the page before. */
@@ -286,6 +303,44 @@ export class PeerLinkRequestError extends Schema.TaggedError<PeerLinkRequestErro
     return PEER_LINK_REQUEST_FAILURE_MESSAGES[this.reason];
   }
 }
+
+/**
+ * Hands a thread in a linked environment to a captain of this one, or takes it back. The thread
+ * stays and runs where it is.
+ */
+export const CaptainLinkedThreadInput = Schema.Struct({
+  captainThreadId: ThreadId,
+  /** The linked environment the thread lives in. */
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  move: Schema.Literals(["take", "give_back"]),
+});
+export type CaptainLinkedThreadInput = typeof CaptainLinkedThreadInput.Type;
+
+export const CaptainLinkedThreadResult = Schema.Struct({
+  /** False when the thread's environment did not confirm a give-back. The client then asks it. */
+  settled: Schema.Boolean,
+});
+export type CaptainLinkedThreadResult = typeof CaptainLinkedThreadResult.Type;
+
+/** Why a thread in a linked environment could not move to a captain. */
+export class CaptainLinkedThreadError extends Schema.TaggedError<CaptainLinkedThreadError>()(
+  "CaptainLinkedThreadError",
+  {
+    reason: Schema.Literals([
+      /** Linking the environment, again or with full access, fixes these three. */
+      "link_missing",
+      "link_expired",
+      "link_access",
+      /** The linked environment runs a version from before this. */
+      "incompatible",
+      "unreachable",
+      "refused",
+    ]),
+    message: Schema.String,
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {}
 
 /**
  * Moving a thread to a linked environment failed or was refused. The message

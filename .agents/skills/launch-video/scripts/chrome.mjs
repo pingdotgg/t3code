@@ -20,6 +20,11 @@ export const findChrome = (chromium) => {
   const candidates = builds.flatMap(({ cache, d }) => [
     NodePath.join(cache, d, "chrome-linux64/chrome"),
     NodePath.join(cache, d, "chrome-linux/chrome"),
+    NodePath.join(
+      cache,
+      d,
+      "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    ),
     NodePath.join(cache, d, "chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium"),
     NodePath.join(cache, d, "chrome-mac/Chromium.app/Contents/MacOS/Chromium"),
   ]);

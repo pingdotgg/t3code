@@ -1,13 +1,21 @@
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { useSyncExternalStore } from "react";
 
+export interface ThreadUndoClaim {
+  readonly isCurrent: () => boolean;
+  readonly finish: () => void;
+}
+
 type UndoNotice = {
-  readonly action: "Settled" | "Snoozed" | "Unpinned";
-  readonly claim: ReturnType<typeof ThreadUndo.begin>;
+  readonly action: "Settled" | "Snoozed" | "Unpinned" | "MovedToCaptain" | "RemovedFromCaptain";
+  readonly count?: number;
+  readonly sequence?: number;
+  readonly claim: ThreadUndoClaim;
   readonly undo: () => Promise<void>;
 };
 
 let notice: UndoNotice | null = null;
+let latestPublishedSequence = 0;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
 
@@ -32,10 +40,16 @@ ThreadUndo.subscribe(() => {
 });
 
 export function showThreadUndoNotice(options: UndoNotice) {
-  if (!options.claim.isCurrent()) return;
+  const sequence = options.sequence ?? ThreadUndo.nextSequence();
+  if (!options.claim.isCurrent() || sequence < latestPublishedSequence) {
+    options.claim.finish();
+    return;
+  }
+  latestPublishedSequence = sequence;
   dismissThreadUndoNotice();
   notice = {
     ...options,
+    sequence,
     undo: async () => {
       if (notice?.claim !== options.claim || !options.claim.isCurrent()) return;
       dismissThreadUndoNotice();
@@ -46,11 +60,30 @@ export function showThreadUndoNotice(options: UndoNotice) {
   expiry = setTimeout(dismissThreadUndoNotice, 5_000);
 }
 
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 export function useThreadUndoNotice() {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  }, readThreadUndoNotice);
+  return useSyncExternalStore(subscribe, readThreadUndoNotice);
+}
+
+let visibleLists = 0;
+
+/** Counts a thread list that shows the notice itself. Returns its removal. */
+export function registerUndoNoticeList() {
+  visibleLists += 1;
+  notify();
+  return () => {
+    visibleLists -= 1;
+    notify();
+  };
+}
+
+/** Whether a thread list on screen shows the notice, so nothing beside it has to. */
+export function useUndoNoticeInList() {
+  return useSyncExternalStore(subscribe, () => visibleLists > 0);
 }

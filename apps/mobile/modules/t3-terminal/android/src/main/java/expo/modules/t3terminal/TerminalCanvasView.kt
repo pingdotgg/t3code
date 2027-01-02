@@ -98,6 +98,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
   }
 
   var onScrollRows: ((Int) -> Unit)? = null
+  var onRequestFocus: (() -> Unit)? = null
   var onRequestKeyboard: (() -> Unit)? = null
   var onCellMetricsChanged: (() -> Unit)? = null
   var selectionDelegate: TerminalSelectionDelegate? = null
@@ -178,6 +179,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
   fun hasActiveSelection(): Boolean = selectionActive
 
   fun usableWidth(): Float = max(width - contentPadding * 2f, 1f)
+
   fun usableHeight(): Float = max(height - contentPadding * 2f, 1f)
 
   @Suppress("NestedBlockDepth", "ComplexCondition")
@@ -568,11 +570,12 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     override fun onDown(event: MotionEvent): Boolean {
       scroller.forceFinished(true)
       removeCallbacks(flingRunnable)
-      onRequestKeyboard?.invoke()
+      onRequestFocus?.invoke()
       return true
     }
 
     override fun onSingleTapUp(event: MotionEvent): Boolean {
+      onRequestKeyboard?.invoke()
       if (selectionActive) {
         clearSelection()
       } else {

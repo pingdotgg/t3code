@@ -14,18 +14,19 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
-  type EnvironmentId,
-  type GitResolvePullRequestResult,
-  type SourceControlCloneProtocol,
-  type SourceControlProviderKind,
-  type SourceControlRepositoryVisibility,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { GitResolvePullRequestResult } from "@t3tools/contracts/git";
+import type {
+  SourceControlCloneProtocol,
+  SourceControlProviderKind,
+  SourceControlRepositoryVisibility,
+} from "@t3tools/contracts/sourceControl";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { m } from "../i18n/messages";
+
 import { gitEnvironment } from "./git";
 import { useEnvironmentQuery } from "./query";
 import { readEnvironmentScope, useEnvironmentScope } from "./session";
@@ -80,9 +81,9 @@ function useAction<
   readonly label: string;
   readonly scope: SourceControlActionScope;
   readonly action: (...args: TArgs) => Promise<R>;
-  readonly onSuccess?: () => void;
   readonly managedExternally?: boolean;
 }): SourceControlActionState<TArgs, R> {
+  const m = useMessages();
   const isAllowed = useEnvironmentScope(input.scope.environmentId, AuthSourceControlWriteScope);
   const operation = ACTION_OPERATION[input.kind];
   const state = useAtomValue(vcsActionManager.stateAtom(input.scope));
@@ -108,13 +109,11 @@ function useAction<
     }
     const execute = async (): Promise<
       AtomCommandResult<AtomCommandSuccess<R>, AtomCommandFailure<R>>
-    > => {
-      const result = await input.action(...args);
-      if (AsyncResult.isSuccess(result)) {
-        input.onSuccess?.();
-      }
-      return result as AtomCommandResult<AtomCommandSuccess<R>, AtomCommandFailure<R>>;
-    };
+    > =>
+      (await input.action(...args)) as AtomCommandResult<
+        AtomCommandSuccess<R>,
+        AtomCommandFailure<R>
+      >;
     return input.managedExternally === true
       ? execute()
       : vcsActionManager.track(
@@ -184,14 +183,6 @@ export function useVcsInitAction(scope: SourceControlActionScope) {
 
 export function useVcsPullAction(scope: SourceControlActionScope) {
   const pull = useAtomCommand(vcsEnvironment.pull, { reportFailure: false });
-  const status = useEnvironmentQuery(
-    scope.environmentId !== null && scope.cwd !== null
-      ? vcsEnvironment.status({
-          environmentId: scope.environmentId,
-          input: { cwd: scope.cwd },
-        })
-      : null,
-  );
   const action = async () => {
     const target = resolveScope(scope);
     if (target === null) {
@@ -215,7 +206,6 @@ export function useVcsPullAction(scope: SourceControlActionScope) {
     label: msg("Pulling latest changes..."),
     scope,
     action,
-    onSuccess: status.refresh,
   });
 }
 
@@ -223,14 +213,6 @@ export function useGitStackedAction(scope: SourceControlActionScope) {
   const runStackedAction = useAtomCommand(vcsActionManager.runStackedAction(scope), {
     reportFailure: false,
   });
-  const status = useEnvironmentQuery(
-    scope.environmentId !== null && scope.cwd !== null
-      ? vcsEnvironment.status({
-          environmentId: scope.environmentId,
-          input: { cwd: scope.cwd },
-        })
-      : null,
-  );
 
   const action = async (input: RunVcsStackedActionInput) => {
     if (resolveScope(scope) === null) {
@@ -252,7 +234,6 @@ export function useGitStackedAction(scope: SourceControlActionScope) {
     label: msg("Running source control action"),
     scope,
     action,
-    onSuccess: status.refresh,
     managedExternally: true,
   });
 }
@@ -261,18 +242,11 @@ export function useSourceControlPublishRepositoryAction(scope: SourceControlActi
   const publishRepository = useAtomCommand(sourceControlEnvironment.publishRepository, {
     reportFailure: false,
   });
-  const status = useEnvironmentQuery(
-    scope.environmentId !== null && scope.cwd !== null
-      ? vcsEnvironment.status({
-          environmentId: scope.environmentId,
-          input: { cwd: scope.cwd },
-        })
-      : null,
-  );
   const action = async (input: {
     provider: SourceControlProviderKind;
     repository: string;
     visibility: SourceControlRepositoryVisibility;
+    expectedHost?: string;
     remoteName: string;
     protocol: SourceControlCloneProtocol;
   }) => {
@@ -305,11 +279,11 @@ export function useSourceControlPublishRepositoryAction(scope: SourceControlActi
     label: msg("Publishing repository"),
     scope,
     action,
-    onSuccess: status.refresh,
   });
 }
 
 export function usePreparePullRequestThreadAction(scope: SourceControlActionScope) {
+  const m = useMessages();
   const preparePullRequestThread = useAtomCommand(gitEnvironment.preparePullRequestThread, {
     reportFailure: false,
   });

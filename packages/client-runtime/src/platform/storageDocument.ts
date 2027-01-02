@@ -1,5 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
@@ -8,6 +9,7 @@ import {
   ConnectionProfile,
 } from "../connection/catalog.ts";
 import { type ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
+import { connectionRouteId, RELAY_ROUTE_ID, routesAfterRemoving } from "../connection/routes.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";
 import { StoredPullRequestRoutingPermission } from "../connection/pullRequestRoutingPermissions.ts";
 
@@ -16,6 +18,19 @@ export const StoredConnectionCredential = Schema.Struct({
   credential: ConnectionCredential,
 });
 export type StoredConnectionCredential = typeof StoredConnectionCredential.Type;
+
+export const StoredLastConnectedRoute = Schema.Struct({
+  environmentId: EnvironmentId,
+  routeId: Schema.String,
+});
+export type StoredLastConnectedRoute = typeof StoredLastConnectedRoute.Type;
+
+const StoredHeaderAddress = Schema.Struct({
+  environmentId: EnvironmentId,
+  httpBaseUrl: Schema.String,
+});
+// Leases and hotspots give a machine new addresses. The older ones only cost a ticket request.
+const MAX_HEADER_ADDRESSES_PER_ENVIRONMENT = 8;
 
 export const ConnectionCatalogDocument = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -29,6 +44,17 @@ export const ConnectionCatalogDocument = Schema.Struct({
   disabledEnvironmentIds: Schema.Array(EnvironmentId).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
+  // Environments removed on this device. T3 Connect does not add these back by itself.
+  removedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
+  // Environments the T3 Connect account stopped listing. Their data stays for when it lists them
+  // again, and goes with a sign-out.
+  unlistedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
+  pinnedEnvironmentIds: Schema.Array(EnvironmentId).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
+  lastConnectedRoutes: Schema.optionalKey(Schema.Array(StoredLastConnectedRoute)),
+  /** What `HeaderAddressStore` keeps. */
+  headerAddresses: Schema.optionalKey(Schema.Array(StoredHeaderAddress)),
 });
 export type ConnectionCatalogDocument = typeof ConnectionCatalogDocument.Type;
 
@@ -39,6 +65,7 @@ export const EMPTY_CONNECTION_CATALOG_DOCUMENT: ConnectionCatalogDocument = Obje
   credentials: [],
   remoteDpopTokens: [],
   disabledEnvironmentIds: [],
+  pinnedEnvironmentIds: [],
 });
 
 export function replaceCatalogValue<A>(
@@ -118,9 +145,24 @@ export function setRoutesInCatalog(
       ? others.length
       : document.targets.slice(0, firstIndex).filter((t) => t.environmentId !== environmentId)
           .length;
+  const keptRouteIds = new Set(routes.map(connectionRouteId));
+  const lastConnectedRoutes =
+    document.lastConnectedRoutes === undefined
+      ? undefined
+      : document.lastConnectedRoutes.filter(
+          (entry) => entry.environmentId !== environmentId || keptRouteIds.has(entry.routeId),
+        );
   return {
     ...removeRouteMetadata(document, dropped),
     targets: [...others.slice(0, insertAt), ...routes, ...others.slice(insertAt)],
+    ...(lastConnectedRoutes === undefined ? {} : { lastConnectedRoutes }),
+    ...(document.headerAddresses === undefined || routes.length > 0
+      ? {}
+      : {
+          headerAddresses: document.headerAddresses.filter(
+            (entry) => entry.environmentId !== environmentId,
+          ),
+        }),
   };
 }
 
@@ -129,7 +171,13 @@ export function registerConnectionInCatalog(
   registration: ConnectionRegistration,
   routes: ReadonlyArray<PersistedConnectionTarget> = [registration.target],
 ): ConnectionCatalogDocument {
-  const next = setRoutesInCatalog(document, registration.target.environmentId, routes);
+  const environmentId = registration.target.environmentId;
+  const routed = setRoutesInCatalog(document, environmentId, routes);
+  const next = { ...routed };
+  for (const key of ["removedEnvironmentIds", "unlistedEnvironmentIds"] as const) {
+    const ids = routed[key];
+    if (ids?.includes(environmentId)) next[key] = ids.filter((id) => id !== environmentId);
+  }
 
   switch (registration._tag) {
     case "RelayConnectionRegistration":
@@ -151,13 +199,50 @@ export function registerConnectionInCatalog(
   }
 }
 
+/** What is left of an environment's routes without T3 Connect. */
+export function routesWithoutConnect(
+  targets: ReadonlyArray<PersistedConnectionTarget>,
+  profileOf: (connectionId: string) => ConnectionProfile | undefined,
+): ReadonlyArray<PersistedConnectionTarget> {
+  const kept = routesAfterRemoving(
+    targets.map((target) => ({
+      target,
+      profile: Option.fromUndefinedOr(profileOf(routeKey(target))),
+    })),
+    RELAY_ROUTE_ID,
+  );
+  return targets.filter((target) => kept.some((route) => route.target === target));
+}
+
+/** Records the removal, so T3 Connect discovery does not add the environment back. */
 export function removeConnectionFromCatalog(
   document: ConnectionCatalogDocument,
   environmentId: EnvironmentId,
+  options?: { readonly preservePin?: boolean; readonly connectOnly?: boolean },
 ): ConnectionCatalogDocument {
+  if (options?.connectOnly === true) {
+    const kept = routesWithoutConnect(catalogRoutes(document, environmentId), (connectionId) =>
+      document.profiles.find((profile) => profile.connectionId === connectionId),
+    );
+    const next = setRoutesInCatalog(document, environmentId, kept);
+    if (kept.length > 0) return next;
+    const switchedOn = setConnectionEnabledInCatalog(next, environmentId, true);
+    return {
+      // Added again it is a new machine, neither switched off nor pinned.
+      ...setConnectionPinnedInCatalog(switchedOn, environmentId, false),
+      unlistedEnvironmentIds: [
+        ...(next.unlistedEnvironmentIds ?? []).filter((id) => id !== environmentId),
+        environmentId,
+      ],
+    };
+  }
   const next = setRoutesInCatalog(document, environmentId, []);
   return {
     ...next,
+    removedEnvironmentIds: [
+      ...(next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId),
+      environmentId,
+    ],
     remoteDpopTokens: removeCatalogValue(
       next.remoteDpopTokens,
       (value) => value.environmentId,
@@ -168,6 +253,9 @@ export function removeConnectionFromCatalog(
       (value) => value,
       environmentId,
     ),
+    pinnedEnvironmentIds: options?.preservePin
+      ? next.pinnedEnvironmentIds
+      : removeCatalogValue(next.pinnedEnvironmentIds, (value) => value, environmentId),
     ...(next.githubRoutingPermissions === undefined
       ? {}
       : {
@@ -192,6 +280,108 @@ export function setConnectionEnabledInCatalog(
   return {
     ...document,
     disabledEnvironmentIds: registered && !enabled ? [...without, environmentId] : without,
+  };
+}
+
+export function forgetRemovedConnectionsInCatalog(
+  document: ConnectionCatalogDocument,
+): ConnectionCatalogDocument {
+  const { removedEnvironmentIds: _removed, unlistedEnvironmentIds: _unlisted, ...rest } = document;
+  return rest;
+}
+
+export function setConnectionPinnedInCatalog(
+  document: ConnectionCatalogDocument,
+  environmentId: EnvironmentId,
+  pinned: boolean,
+): ConnectionCatalogDocument {
+  const alreadyPinned = document.pinnedEnvironmentIds.includes(environmentId);
+  if (alreadyPinned === pinned) {
+    return document;
+  }
+  const without = removeCatalogValue(
+    document.pinnedEnvironmentIds,
+    (value) => value,
+    environmentId,
+  );
+  return {
+    ...document,
+    pinnedEnvironmentIds: pinned ? [...without, environmentId] : without,
+  };
+}
+
+export function lastConnectedRoutesFromCatalog(
+  document: ConnectionCatalogDocument,
+): ReadonlyMap<EnvironmentId, string> {
+  return new Map(
+    (document.lastConnectedRoutes ?? []).map((entry) => [entry.environmentId, entry.routeId]),
+  );
+}
+
+export function setLastConnectedRouteInCatalog(
+  document: ConnectionCatalogDocument,
+  environmentId: EnvironmentId,
+  routeId: string | null,
+): ConnectionCatalogDocument {
+  const existing = document.lastConnectedRoutes ?? [];
+  const current = existing.find((entry) => entry.environmentId === environmentId)?.routeId ?? null;
+  if (current === routeId) return document;
+  if (routeId === null) {
+    return {
+      ...document,
+      lastConnectedRoutes: removeCatalogValue(
+        existing,
+        (value) => value.environmentId,
+        environmentId,
+      ),
+    };
+  }
+  const hasRoute = document.targets.some(
+    (target) => target.environmentId === environmentId && connectionRouteId(target) === routeId,
+  );
+  if (!hasRoute) return document;
+  return {
+    ...document,
+    lastConnectedRoutes: replaceCatalogValue(existing, (value) => value.environmentId, {
+      environmentId,
+      routeId,
+    }),
+  };
+}
+
+export function setHeaderAddressInCatalog(
+  document: ConnectionCatalogDocument,
+  environmentId: EnvironmentId,
+  httpBaseUrl: string,
+  opens: boolean,
+): ConnectionCatalogDocument {
+  // Removed while it connected.
+  if (!document.targets.some((target) => target.environmentId === environmentId)) return document;
+  const others = (document.headerAddresses ?? []).filter(
+    (entry) => entry.environmentId !== environmentId,
+  );
+  const own = (document.headerAddresses ?? []).filter(
+    (entry) => entry.environmentId === environmentId && entry.httpBaseUrl !== httpBaseUrl,
+  );
+  if (opens) own.push({ environmentId, httpBaseUrl });
+  return {
+    ...document,
+    headerAddresses: [...others, ...own.slice(-MAX_HEADER_ADDRESSES_PER_ENVIRONMENT)],
+  };
+}
+
+export function markDpopTunnelFailedInCatalog(
+  document: ConnectionCatalogDocument,
+  environmentId: EnvironmentId,
+  tunnelUrl: string,
+): ConnectionCatalogDocument {
+  return {
+    ...document,
+    remoteDpopTokens: document.remoteDpopTokens.map((token) =>
+      token.environmentId === environmentId && token.endpoint.httpBaseUrl === tunnelUrl
+        ? new TokenStore.RemoteDpopAccessToken({ ...token, tunnelFailed: true })
+        : token,
+    ),
   };
 }
 

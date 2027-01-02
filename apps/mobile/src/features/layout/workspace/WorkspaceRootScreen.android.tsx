@@ -1,10 +1,11 @@
 import { useGT } from "gt-react-native";
+import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab";
 import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
-import { useMemo, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, type ReactNode } from "react";
 import { View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
@@ -13,6 +14,7 @@ import { WorkspaceEmptyDetail } from "../WorkspaceEmptyDetail";
 import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { HomeRouteScreen } from "../../home/HomeRouteScreen";
+import { holdLaunchSplashForHomeRows } from "../../home/home-launch-splash";
 import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
 import { ListSearchToolbar } from "./ListSearchToolbar.android";
 import { IssuesScreen } from "../../issues/IssuesScreen";
@@ -35,7 +37,12 @@ import { useHardwareBack } from "../../../lib/backHandler";
 
 const TABS: readonly WorkspaceTab[] = NAVIGATION_TAB_ORDER;
 
+// The cached shells can be read before Home renders, and the splash must not hide in between.
+const releaseLaunchSplash = holdLaunchSplashForHomeRows();
+
 export function WorkspaceRootScreen() {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets go of the native splash after the children's layout effects, where a list with rows takes its own hold
+  useLayoutEffect(releaseLaunchSplash, []);
   return usePaneRole() === "sidebar" ? <AndroidWorkspaceSidebar /> : <WorkspaceRoot />;
 }
 
@@ -51,33 +58,19 @@ function WorkspaceRoot() {
   const enabled = useEnabledNavigationTabs();
   const insets = useSafeAreaInsets();
   const { fabClearance, fabSize } = useAndroidControlSizing();
-  // Each pane gets values for its own tab, so switching tabs leaves every pane's context alone
-  // and hidden panes do not re-render.
-  const panes = useMemo(() => {
-    const paneFor = (paneTab: WorkspaceTab) => {
-      const bottomClearance = layout.usesSplitView
-        ? controls.bottomClearance
-        : floatingTabsEnabled
-          ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
-          : paneTab === "threads"
-            ? fabClearance + 16
-            : 16;
-      return {
-        context: { ...controls, bottomClearance },
-        insets: layout.usesSplitView
-          ? insets
-          : floatingTabsEnabled
-            ? !workspaceUsesColumns(paneTab)
-              ? { ...insets, bottom: bottomClearance }
-              : insets
-            : { ...insets, bottom: 0 },
-      };
-    };
-    return Object.fromEntries(TABS.map((paneTab) => [paneTab, paneFor(paneTab)])) as Record<
-      WorkspaceTab,
-      ReturnType<typeof paneFor>
-    >;
-  }, [controls, layout.usesSplitView, floatingTabsEnabled, insets, fabClearance, fabSize]);
+  const paneInsets = useMemo(
+    () => (layout.usesSplitView || floatingTabsEnabled ? insets : { ...insets, bottom: 0 }),
+    [layout.usesSplitView, floatingTabsEnabled, insets],
+  );
+  // Keep context references stable across tab switches so hidden panes do not re-render.
+  const paneContext = useMemo(() => {
+    const bottomClearance = layout.usesSplitView
+      ? controls.bottomClearance
+      : floatingTabsEnabled
+        ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
+        : fabClearance + 16;
+    return { ...controls, bottomClearance };
+  }, [controls, layout.usesSplitView, floatingTabsEnabled, insets.bottom, fabClearance, fabSize]);
   const selectTab = useSelectWorkspaceTab();
   // Tabs are panes of Home, not routes, so Back has nothing to pop and would leave the app.
   // An open search keeps Back for itself.
@@ -130,28 +123,34 @@ function WorkspaceRoot() {
     );
 
   return (
-    <WorkspaceTabsContext value={panes[tab].context}>
+    <WorkspaceTabsContext value={paneContext}>
       <View className={layout.usesSplitView ? "flex-1 bg-screen" : "flex-1 bg-header"}>
         {!layout.usesSplitView ? (
           <NativeStackScreenOptions options={{ headerShown: false }} />
         ) : null}
         {enabled.length === 0 ? (
-          <SafeAreaInsetsContext value={panes[tab].insets}>
+          <SafeAreaInsetsContext value={paneInsets}>
             {layout.usesSplitView ? <View className="flex-1 bg-screen" /> : <WorkspaceNoTabs />}
           </SafeAreaInsetsContext>
         ) : (
           <WorkspaceAppBarScope enabled={!layout.usesSplitView}>
-            <WorkspaceTabPanes
-              tabs={TABS}
-              selected={tab}
-              renderTab={(tab) => (
-                <WorkspaceTabsContext value={panes[tab].context}>
-                  <SafeAreaInsetsContext value={panes[tab].insets}>
-                    {renderPane(tab)}
-                  </SafeAreaInsetsContext>
-                </WorkspaceTabsContext>
-              )}
-            />
+            <SafeAreaInsetsContext value={paneInsets}>
+              <WorkspaceTabPanes
+                tabs={TABS}
+                selected={tab}
+                renderTab={(tab) => (
+                  <WorkspaceTabsContext value={paneContext}>
+                    <AndroidHomeFabLayout
+                      disabled={layout.usesSplitView}
+                      reserveSafeAreaBottom={!workspaceUsesColumns(tab)}
+                      onStartNewTask={startNewTask}
+                    >
+                      {renderPane(tab)}
+                    </AndroidHomeFabLayout>
+                  </WorkspaceTabsContext>
+                )}
+              />
+            </SafeAreaInsetsContext>
           </WorkspaceAppBarScope>
         )}
         {layout.usesSplitView ? null : floatingTabsEnabled ? (

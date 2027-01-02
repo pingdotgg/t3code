@@ -2,7 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, type ProviderAuthState } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -175,6 +176,7 @@ const makeHarness = (
               },
               kill: () => {
                 killed = true;
+                exit?.({ exitCode: 1, signal: null });
               },
               onData: (callback) => {
                 data = callback;
@@ -328,10 +330,16 @@ it.effect(
 it.effect("cancels the login PTY and rejects further terminal input", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness(terminalMethod);
-    const flow = yield* h.controller.start("owner");
+    let released = false;
+    const flow = yield* h.controller.start(
+      "owner",
+      Effect.sync(() => {
+        released = h.killed();
+      }),
+    );
     yield* h.phase("waiting");
     yield* h.controller.cancel("owner", flow.flowId!);
-    assert.isTrue(h.killed());
+    assert.isTrue(released);
     assert.deepEqual(h.started, []);
     assert.deepEqual(h.changed, []);
     assert.strictEqual(
@@ -349,12 +357,19 @@ it.effect("cancels the login PTY and rejects further terminal input", () =>
 it.effect("does not report authentication when post-login verification fails", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness(terminalMethod, true);
-    yield* h.controller.start("owner");
+    let released = false;
+    yield* h.controller.start(
+      "owner",
+      Effect.sync(() => {
+        released = true;
+      }),
+    );
     yield* h.phase("waiting");
     h.exit(0);
     yield* h.phase("verifying");
     yield* Deferred.succeed(h.verify, undefined);
     const failed = yield* h.phase("failed");
+    assert.isTrue(released);
     assert.deepEqual(h.changed, []);
     assert.isTrue(h.killed());
     assert.strictEqual(
@@ -400,6 +415,30 @@ it.effect("surfaces the agent error message when authenticate fails with AcpRequ
       failed.message,
       "The ACP agent could not complete sign-in. Connect to the VPN, then sign in again.",
     );
+    assert.deepEqual(h.changed, []);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("surfaces error.data.details when authenticate fails with a generic message", () =>
+  Effect.gen(function* () {
+    const details =
+      "Missing API key for openai auth. Provide an API key via settings (security.auth.apiKey), or set the environment variable 'OPENAI_API_KEY'.";
+    const error = new AcpRequestError({
+      method: "authenticate",
+      code: -32603,
+      errorMessage: "Internal error",
+      data: { details },
+    });
+    const h = yield* makeHarness(
+      browserMethod,
+      false,
+      decodeSettings({ agentId: "test-agent" }),
+      instanceId,
+      error,
+    );
+    yield* h.controller.start("owner", Effect.void, "browser");
+    const failed = yield* h.phase("failed");
+    assert.include(failed.message, details);
     assert.deepEqual(h.changed, []);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

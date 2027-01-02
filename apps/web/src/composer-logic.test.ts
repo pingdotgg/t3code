@@ -1,4 +1,5 @@
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -11,8 +12,8 @@ import {
   clampCollapsedComposerCursor,
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
+  sendAndNextChordMeanings,
   composerStateAtPromptEnd,
-  detectComposerTrigger,
   expandCollapsedComposerCursor,
 } from "./composer-logic";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
@@ -44,12 +45,21 @@ describe("composerSubmissionIntentForKey", () => {
     context: {},
     platform: "Linux",
     isSoftwareKeyboardOpen: false,
+    hasSoftwareKeyboard: false,
     isDraftThread: false,
   };
-  const enter = { key: "Enter", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+  const enter = {
+    key: "Enter",
+    code: "Enter",
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+  };
 
   it.each([
     ["enter", "one line", false, "foreground"],
+    ["enter", "one line", true, "next"],
     ["mod-enter-multiline", "one line", false, "foreground"],
     ["mod-enter-multiline", "two\nlines", false, null],
     ["mod-enter-multiline", "two\nlines", true, "foreground"],
@@ -64,6 +74,32 @@ describe("composerSubmissionIntentForKey", () => {
         prompt,
       }),
     ).toBe(expected);
+  });
+
+  it("lets only a key of its own always send and go to the next thread", () => {
+    const keybindings = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig([
+        {
+          key: "alt+enter",
+          command: "composer.sendAndNextThread",
+          when: "composerFocus && !draftThreadRoute && !turnRunning",
+        },
+      ]),
+    );
+    const own = { ...input, keybindings, event: { ...enter, altKey: true } };
+    expect(composerSubmissionIntentForKey(own)).toBe("next");
+    expect(sendAndNextChordMeanings(own)).toEqual({ sendsQueuedMessage: false, followsUp: false });
+    expect(sendAndNextChordMeanings({ ...input, event: { ...enter, ctrlKey: true } })).toEqual({
+      sendsQueuedMessage: true,
+      followsUp: true,
+    });
+    expect(
+      sendAndNextChordMeanings({
+        ...input,
+        platform: "MacIntel",
+        event: { ...enter, metaKey: true },
+      }),
+    ).toEqual({ sendsQueuedMessage: false, followsUp: true });
   });
 
   it.each([["mod-enter", "one line"]] as const)(
@@ -150,9 +186,7 @@ describe("composerSubmissionIntentForKey", () => {
         ctrlKey: platform !== "MacIntel",
       };
       const keyboardOpen = { ...input, platform, isSoftwareKeyboardOpen: true };
-      expect(composerSubmissionIntentForKey({ ...keyboardOpen, event: modEnter })).toBe(
-        "foreground",
-      );
+      expect(composerSubmissionIntentForKey({ ...keyboardOpen, event: modEnter })).toBe("next");
       expect(
         composerSubmissionIntentForKey({ ...keyboardOpen, isRunning: true, event: modEnter }),
       ).toBe("alternate");
@@ -164,90 +198,47 @@ describe("composerSubmissionIntentForKey", () => {
 
   it.each([
     { isSoftwareKeyboardOpen: true },
+    { hasSoftwareKeyboard: true, event: { ...enter, code: "" } },
     { event: { ...enter, isComposing: true } },
     { event: { ...enter, keyCode: 229 } },
     { event: { ...enter, repeat: true } },
   ])("does not submit with %j", (override) => {
     expect(composerSubmissionIntentForKey({ ...input, event: enter, ...override })).toBeNull();
   });
-});
 
-describe("detectComposerTrigger", () => {
-  it.each(["\u3000"])("detects completion after Unicode space %j", (space) => {
-    for (const [token, kind, query] of [
-      ["@src", "path", "src"],
-      ["#123", "pull-request", "123"],
-      ["$review", "skill", "review"],
-      ["/model", "slash-command", "model"],
-    ]) {
-      const prefix = `日本語${space}`;
-      const text = `${prefix}${token}`;
-      expect(detectComposerTrigger(text, text.length)).toEqual({
-        kind,
-        query,
-        rangeStart: prefix.length,
-        rangeEnd: text.length,
-      });
+  it("submits an Enter that a dictation or macro tool injects with an empty code", () => {
+    expect(composerSubmissionIntentForKey({ ...input, event: { ...enter, code: "" } })).toBe(
+      "foreground",
+    );
+  });
+
+  it("falls through Ctrl+Enter to foreground submit when no queued message intercepted it", () => {
+    const cases = [
+      ["MacIntel", { composerEmpty: false }, "enter", "hello", { ctrlKey: true }, "foreground"],
+      ["MacIntel", { composerEmpty: false }, "mod-enter", "hello", { ctrlKey: true }, "foreground"],
+      ["Linux", { composerEmpty: true }, "mod-enter", "", { ctrlKey: true }, "foreground"],
+      [
+        "MacIntel",
+        { composerEmpty: true },
+        "enter",
+        "hello",
+        { metaKey: true, shiftKey: true },
+        null,
+      ],
+      ["Linux", { composerEmpty: true }, "enter", "hello", { ctrlKey: true, shiftKey: true }, null],
+    ] as const;
+    for (const [platform, context, sendShortcut, prompt, mods, expected] of cases) {
+      expect(
+        composerSubmissionIntentForKey({
+          ...input,
+          platform,
+          context,
+          sendShortcut,
+          prompt,
+          event: { ...enter, ...mods },
+        }),
+      ).toBe(expected);
     }
-  });
-
-  it.each([
-    ["Run /tmp/build.sh", "Run /tmp/build.sh".length],
-    ["/etc/hosts", "/etc/hosts".length],
-  ])("keeps the path in %j out of the slash menu", (text, cursor) => {
-    expect(detectComposerTrigger(text, cursor)).toBeNull();
-  });
-
-  it.each(["Use "])("detects inline slash skills after %j", (prefix) => {
-    const text = `${prefix}/skill:review later`;
-    const cursor = `${prefix}/skill:review`.length;
-    expect(detectComposerTrigger(text, cursor)).toEqual({
-      kind: "slash-command",
-      query: "skill:review",
-      rangeStart: prefix.length,
-      rangeEnd: cursor,
-    });
-  });
-
-  it.each(["https://example.com/review", "Use /review "])("does not trigger for %j", (text) =>
-    expect(detectComposerTrigger(text, text.length)).toBeNull(),
-  );
-
-  it.each(["It costs $5", "raise $10k"])(
-    "does not detect a skill trigger for the amount in %j",
-    (text) => {
-      expect(detectComposerTrigger(text, text.length)).toBeNull();
-    },
-  );
-
-  it("detects a pull request number at a token boundary", () => {
-    const text = "Compare this with #8737";
-
-    expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind: "pull-request",
-      query: "8737",
-      rangeStart: "Compare this with ".length,
-      rangeEnd: text.length,
-    });
-  });
-
-  it("does not keep pull request completion active for headings or embedded hashes", () => {
-    expect(detectComposerTrigger("# Heading", "# Heading".length)).toBeNull();
-    expect(detectComposerTrigger("issue#123", "issue#123".length)).toBeNull();
-  });
-
-  // regression: #936 @file autocomplete used the wrong cursor when typing mid-text
-  it("detects @path trigger in the middle of existing text", () => {
-    const text = "Please inspect @in this sentence";
-    const cursorAfterAt = "Please inspect @".length;
-
-    const trigger = detectComposerTrigger(text, cursorAfterAt);
-    expect(trigger).toEqual({
-      kind: "path",
-      query: "",
-      rangeStart: "Please inspect ".length,
-      rangeEnd: cursorAfterAt,
-    });
   });
 });
 
@@ -270,6 +261,18 @@ describe("composerStateAtPromptEnd", () => {
     expect(composerStateAtPromptEnd(prompt).cursor).toBe("see ".length + 1 + " please".length);
     expect(composerStateAtPromptEnd(prompt).cursor).not.toBe(0);
     expect(composerStateAtPromptEnd(prompt).cursor).not.toBe(prompt.length);
+  });
+
+  it("detects a trigger at the end of the draft after a mention chip", () => {
+    const prompt = "see @AGENTS.md @src/comp";
+
+    expect(composerStateAtPromptEnd(prompt).trigger).toEqual({
+      kind: "path",
+      query: "src/comp",
+      rangeStart: "see @AGENTS.md ".length,
+      rangeEnd: prompt.length,
+    });
+    expect(composerStateAtPromptEnd(prompt, true).trigger).toBeNull();
   });
 });
 

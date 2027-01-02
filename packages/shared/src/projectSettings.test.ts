@@ -1,14 +1,12 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "./model.ts";
 import {
   clearProjectSettingsOverrides,
   hasProjectSettingsOverrides,
+  namedProjectId,
   resolveNewThreadEnvMode,
   resolveProjectSettings,
   resolveSendEnvMode,
@@ -86,19 +84,32 @@ describe("resolveProjectSettings", () => {
   });
 
   it("keeps the environment default model when the override's provider is disabled", () => {
+    const envSelection = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6-mini");
     const disabledSelection = createModelSelection(ProviderInstanceId.make("claudeAgent"), "opus");
     const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      sourceControlWriterModelSelection: envSelection,
+      reviewGuideModelSelection: envSelection,
       providerInstances: {
         [ProviderInstanceId.make("claudeAgent")]: {
           driver: ProviderDriverKind.make("claudeAgent"),
           enabled: false,
         },
       },
-      projectSettingsOverrides: { [projectId]: { defaultModelSelection: disabledSelection } },
+      projectSettingsOverrides: {
+        [projectId]: {
+          defaultModelSelection: disabledSelection,
+          sourceControlWriterModelSelection: disabledSelection,
+          reviewGuideModelSelection: disabledSelection,
+        },
+      },
     });
     const resolved = resolveProjectSettings(settings, projectId);
     expect(resolved.settings.defaultModelSelection).toBeNull();
     expect(resolved.sources.defaultModelSelection).toBe("environment");
+    expect(resolved.settings.sourceControlWriterModelSelection).toEqual(envSelection);
+    expect(resolved.sources.sourceControlWriterModelSelection).toBe("environment");
+    expect(resolved.settings.reviewGuideModelSelection).toEqual(envSelection);
+    expect(resolved.sources.reviewGuideModelSelection).toBe("environment");
   });
 
   // regression: #17556 a hidden project default silently became the catalog's first model
@@ -201,6 +212,7 @@ describe("resolveNewThreadEnvMode", () => {
     null,
   );
   const newProject = {
+    projectId,
     projectSettings: worktreeEnvironment,
     workspaceRoot: "/data/projects/pinball-stats",
     newProjectsRoot: "/data/projects/",
@@ -214,6 +226,13 @@ describe("resolveNewThreadEnvMode", () => {
         ...newProject,
         workspaceRoot: "C:\\Data\\Projects\\Pinball-Stats",
         newProjectsRoot: "c:/data/projects",
+      }),
+    ).toBe("local");
+    expect(
+      resolveNewThreadEnvMode({
+        ...newProject,
+        projectId: namedProjectId("1"),
+        workspaceRoot: "/home/me/code/pinball-stats",
       }),
     ).toBe("local");
   });

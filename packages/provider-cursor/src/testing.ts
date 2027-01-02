@@ -1,7 +1,6 @@
 export {
   CURSOR_DEFAULT_INSTANCE_ID,
-  CursorProviderCapabilitiesV2,
   cursorSdkModelSelection,
   makeCursorAgentOptions,
-  makeCursorAdapterV2,
+  makeCursorAdapter,
 } from "./server/adapter.ts";

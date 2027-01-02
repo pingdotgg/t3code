@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -80,13 +80,14 @@ export function BrowserPreviewScreen(props?: {
   const selectTab = (next: string) => {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
     setSelectedTabId(next);
+    if (inspector === undefined) navigation.setParams({ tabId: next });
   };
   const live = (focused && foreground) || pictureInPicture.active;
   const ready = streaming && canControl;
   const command: PreviewStreamRef["command"] = (input) => streamRef.current?.command(input);
   const showPictureInPicture =
     pictureInPicture.supported && (pictureInPicture.active || pdfUri === null);
-  const { ink, scheme } = browserInk(theme.sheet);
+  const { ink, scheme } = browserInk(theme.sheetSolid);
 
   return (
     <BrowserChrome

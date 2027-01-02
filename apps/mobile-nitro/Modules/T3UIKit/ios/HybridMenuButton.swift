@@ -22,6 +22,10 @@ final class HybridMenuButton: HybridMenuButtonSpec {
     didSet { view.showsMenuAsPrimaryAction = !opensOnLongPress }
   }
 
+  var disabled: Bool = false {
+    didSet { view.isEnabled = !disabled }
+  }
+
   func setOnSelect(listener: (any Callback<(String), Void>)?) throws {
     view.onSelect = listener
   }
@@ -51,6 +55,15 @@ final class MenuButtonView: UIButton {
     fatalError("init(coder:) has not been implemented")
   }
 
+  /// A menu over a whole row belongs to the value at the row's end.
+  override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
+    guard showsMenuAsPrimaryAction, let window, bounds.width > window.bounds.width / 2 else {
+      return super.menuAttachmentPoint(for: configuration)
+    }
+    let leftToRight = effectiveUserInterfaceLayoutDirection == .leftToRight
+    return CGPoint(x: leftToRight ? bounds.maxX - 18 : 18, y: bounds.maxY)
+  }
+
   private func makeMenuSections() -> [UIMenuElement] {
     var groups: [String] = []
     for item in items where !groups.contains(item.group) { groups.append(item.group) }
@@ -62,11 +75,14 @@ final class MenuButtonView: UIButton {
             title: item.title, subtitle: item.subtitle,
             image: item.systemImage.flatMap { UIImage(systemName: $0) },
             state: item.on ? .on : .off
-          ) { [weak self] _ in
+          ) { [weak self] action in
+            // A menu kept open shows the toggle at once; the next open reads it from `items`.
+            if item.keepsMenuOpen == true { action.state = action.state == .on ? .off : .on }
             self?.onSelect?.callAndForget(item.id)
           }
           if item.destructive == true { action.attributes.insert(.destructive) }
           if item.disabled == true { action.attributes.insert(.disabled) }
+          if item.keepsMenuOpen == true { action.attributes.insert(.keepsMenuPresented) }
           return action
         })
     }

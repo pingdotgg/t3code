@@ -119,6 +119,76 @@ describe("ssh config", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("reports the configured port only when the user config sets it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* makeTempHomeDir();
+      const sshDir = path.join(homeDir, ".ssh");
+      yield* fs.makeDirectory(sshDir);
+      yield* fs.writeFileString(
+        path.join(sshDir, "config"),
+        [
+          "Host box",
+          "  Port 2222",
+          "Host *.lab",
+          "  Port 2200",
+          "Host plain",
+          "  Port 22",
+          "Match user dev",
+          "  Port 2201",
+          "Host unsure",
+        ].join("\n"),
+      );
+      yield* fs.writeFileString(
+        path.join(sshDir, "known_hosts"),
+        "[box]:2223 ssh-ed25519 AAAA\nother.lab ssh-ed25519 AAAA\n",
+      );
+
+      const hosts = yield* discoverSshHosts({ homeDir });
+      assert.deepEqual(
+        hosts.map((host) => [host.alias, host.port, host.configuredPort]),
+        [
+          ["box", null, 2222],
+          ["box", 2223, 2222],
+          ["other.lab", null, 2200],
+          ["plain", null, 22],
+          ["unsure", null, undefined],
+        ],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("skips unreadable directories when expanding Include globs", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* makeTempHomeDir();
+      const sshDir = path.join(homeDir, ".ssh");
+      const restrictedDir = path.join(sshDir, "restricted.d");
+      const lockedDir = path.join(sshDir, "locked");
+      yield* fs.makeDirectory(restrictedDir, { recursive: true });
+      yield* fs.makeDirectory(path.join(lockedDir, "sub"), { recursive: true });
+      yield* fs.chmod(restrictedDir, 0o000);
+      yield* fs.chmod(lockedDir, 0o000);
+      yield* Effect.addFinalizer(() => fs.chmod(restrictedDir, 0o700).pipe(Effect.ignore));
+      yield* Effect.addFinalizer(() => fs.chmod(lockedDir, 0o700).pipe(Effect.ignore));
+      yield* fs.writeFileString(
+        path.join(sshDir, "config"),
+        "Include restricted.d/*.conf\nInclude locked/sub/*.conf\nHost ok\n  HostName ok.example.com\n",
+      );
+      assert.deepEqual(yield* discoverSshHosts({ homeDir }), [
+        {
+          alias: "ok",
+          hostname: "ok.example.com",
+          username: null,
+          port: null,
+          source: "ssh-config",
+        },
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("parses known_hosts entries without hashed, revoked or unknown-marker hosts", () =>
     Effect.sync(() => {
       assert.deepEqual(

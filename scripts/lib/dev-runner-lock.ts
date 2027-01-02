@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - The supervisor lock is a native SQLite handle held for the runner's lifetime.
 import * as NodeSqlite from "node:sqlite";
 
 import * as Effect from "effect/Effect";

@@ -1,6 +1,6 @@
 // What a step's own code may use besides plain Effect: state shared between runs, and a way to
 // wake a run that waits. Both touch the world, so they are for inside `step` and `onEnd`.
-import type { WorkflowRunSubject } from "@t3tools/contracts";
+import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { checkOptions } from "./options.ts";
+import { checkOptions, durationOf } from "./options.ts";
 import { type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
@@ -74,6 +74,9 @@ export interface RunFilter {
   readonly tag?: string | undefined;
   /** A subject's kind and key, or a web address matched as `t3 workflow list --subject` does. */
   readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
+  /** Only runs listed after the run with this id. */
+  readonly before?: string | undefined;
+  readonly limit?: number | undefined;
 }
 
 /** Signals from the step that is running. Its signals are numbered, so a retry sends the same ones. */
@@ -428,6 +431,7 @@ export const signal = (
       "runId" in address ? ["runId", "wait"] : ["workflow", "channel"],
     );
     checkOptions("signal", options, ["id", "ttl"]);
+    if (options?.ttl !== undefined) durationOf("signal's ttl", options.ttl);
     return signals.send(
       "runId" in address
         ? address
@@ -503,9 +507,9 @@ export const withdraw = (options: {
   });
 
 /**
- * Find runs: of one workflow, in one status, started with a key that begins with `keyPrefix`,
- * tagged with `tag`, about `subject`, or with an open question of `kind`. Newest first, 500 at
- * most. Inside `step` or `onEnd` only: the answer changes over time.
+ * Find runs by workflow, status, `keyPrefix`, `tag`, `subject` or open question `kind`. Newest
+ * first, `limit` (1 to 500, default 500) at most; pass the last run's `id` as `before` for the
+ * next page, and a shorter page is the last. Inside `step` or `onEnd` only: the answer changes.
  */
 export const runs = (filter?: {
   readonly workflow?: WorkflowName;
@@ -514,9 +518,24 @@ export const runs = (filter?: {
   readonly kind?: string;
   readonly tag?: string;
   readonly subject?: SubjectInput;
+  readonly before?: string | undefined;
+  readonly limit?: number;
 }) =>
   Effect.flatMap(Runs, (all) => {
-    checkOptions("runs", filter, ["workflow", "status", "keyPrefix", "kind", "tag", "subject"]);
+    checkOptions("runs", filter, [
+      "workflow",
+      "status",
+      "keyPrefix",
+      "kind",
+      "tag",
+      "subject",
+      "before",
+      "limit",
+    ]);
+    const limit = filter?.limit;
+    if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 500)) {
+      throw new Error(`runs' \`limit\` is a whole number from 1 to 500, not ${String(limit)}.`);
+    }
     const about =
       filter?.subject === undefined ? undefined : subjectReference("runs' subject", filter.subject);
     return all.list({
@@ -532,5 +551,7 @@ export const runs = (filter?: {
       keyPrefix: filter?.keyPrefix,
       kind: filter?.kind,
       tag: filter?.tag,
+      before: filter?.before,
+      limit,
     });
   });

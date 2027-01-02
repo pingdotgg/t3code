@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - flushSync must write before the process exits.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- flushSync must write before the process exits.
 import * as NodeFS from "node:fs";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -14,9 +14,12 @@ import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Tracer from "effect/Tracer";
-import { OtlpResource, OtlpTracer, OtlpSerialization } from "effect/observability";
+import * as OtlpResource from "effect/observability/OtlpResource";
+import * as OtlpTracer from "effect/observability/OtlpTracer";
+import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 
 import { makeAsyncRotatingFileSink } from "./logging.ts";
+import { keepRoutineSample, ROUTINE_ATTRIBUTE, SLOW_ROUTINE_SPAN_NANOS } from "./routineSpan.ts";
 
 export const OtlpProtocol = Schema.Literals(["http/json", "http/protobuf"]);
 export type OtlpProtocol = typeof OtlpProtocol.Type;
@@ -51,7 +54,7 @@ export const processServiceInstanceId = (
   operatorAttributes: Readonly<Record<string, string>> = {},
 ): string => {
   if (operatorAttributes["service.instance.id"]) return operatorAttributes["service.instance.id"];
-  // @effect-diagnostics-next-line cryptoRandomUUID:off -- Resources are built synchronously, outside any Effect.
+  // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Resources are built synchronously, outside any Effect.
   generatedServiceInstanceId ??= crypto.randomUUID();
   return generatedServiceInstanceId;
 };
@@ -431,6 +434,7 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
   let buffer: Array<{ readonly text: string; readonly bytes: number }> = [];
   let bufferBytes = 0;
   const maxBufferBytes = Math.max(options.maxBytes, 4 * 1024 * 1024);
+  const wakeRequests = yield* Queue.sliding<void>(1);
   const flushRequests = yield* Queue.sliding<void>(1);
   const flushSemaphore = yield* Semaphore.make(1);
   let writeFailing = false;
@@ -526,12 +530,20 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
     );
 
   yield* Effect.addFinalizer(() => flush.pipe(Effect.ignore));
+  const waitForBatchWindow = Effect.gen(function* () {
+    while (buffer.length < FLUSH_BUFFER_THRESHOLD) {
+      yield* Queue.take(flushRequests);
+    }
+  }).pipe(Effect.timeoutOption(`${options.batchWindowMs} millis`));
   yield* Effect.forkScoped(
-    Queue.take(flushRequests).pipe(
-      Effect.timeoutOption(`${options.batchWindowMs} millis`),
-      Effect.andThen(flush),
-      Effect.forever,
-    ),
+    Effect.gen(function* () {
+      // Sleep while empty unless a non-disk-error backlog warning is waiting to report recovery.
+      while (buffer.length === 0 && (!failureReported || writeFailing)) {
+        yield* Queue.take(wakeRequests);
+      }
+      if (buffer.length < FLUSH_BUFFER_THRESHOLD) yield* waitForBatchWindow;
+      yield* flush;
+    }).pipe(Effect.forever),
   );
 
   return {
@@ -547,6 +559,9 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
         }
         buffer.push({ text, bytes });
         bufferBytes += bytes;
+        if (buffer.length === 1) {
+          Queue.offerUnsafe(wakeRequests, undefined);
+        }
         if (buffer.length >= FLUSH_BUFFER_THRESHOLD) {
           Queue.offerUnsafe(flushRequests, undefined);
         }
@@ -588,9 +603,7 @@ function redactExitCredentials(exit: Exit.Exit<unknown, unknown>): Exit.Exit<unk
   return cause === exit.cause ? exit : ExitRuntime.failCause(cause);
 }
 
-const ROUTINE_ATTRIBUTE = "t3.trace.routine";
-/** Marks high-volume bookkeeping spans the local trace file may sample. SQLite spans count without it. */
-export const routineSpan = { [ROUTINE_ATTRIBUTE]: true } as const;
+export { routineSpan } from "./routineSpan.ts";
 
 /** Runs real work that a routine context (such as the workflow engine) calls without the routine marker. */
 export const withoutRoutineSpans = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -599,7 +612,18 @@ export const withoutRoutineSpans = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return rest;
   });
 
-const SLOW_ROUTINE_SPAN_NANOS = 10_000_000n;
+/** The local file tracer's routine sampling, for client spans that reach the trace file over OTLP. */
+export function isDroppableRoutineOtlpRecord(record: OtlpTraceRecord): boolean {
+  return (
+    record.attributes[ROUTINE_ATTRIBUTE] === true &&
+    // Effect's OTLP exporter sends success and interruption as Unset; interruption also sets this.
+    record.status?.code === "0" &&
+    record.attributes["effect.fiber.interrupted"] !== true &&
+    record.events.length === 0 &&
+    record.durationMs < Number(SLOW_ROUTINE_SPAN_NANOS) / 1_000_000 &&
+    !keepRoutineSample(record.spanId)
+  );
+}
 
 class LocalFileSpan implements Tracer.Span {
   readonly _tag = "Span";
@@ -616,17 +640,17 @@ class LocalFileSpan implements Tracer.Span {
   attributes: Map<string, unknown>;
   events: Array<[name: string, startTime: bigint, attributes: Record<string, unknown>]>;
   private readonly delegate: Tracer.Span;
-  private readonly sampleRoutineSpans: boolean;
+  private readonly lastSample: Map<string, bigint> | undefined;
   private readonly push: (record: EffectTraceRecord) => void;
 
   constructor(
     options: Parameters<Tracer.Tracer["span"]>[0],
     delegate: Tracer.Span,
     push: (record: EffectTraceRecord) => void,
-    sampleRoutineSpans: boolean,
+    lastSample: Map<string, bigint> | undefined,
   ) {
     this.delegate = delegate;
-    this.sampleRoutineSpans = sampleRoutineSpans;
+    this.lastSample = lastSample;
     this.push = push;
     this.name = delegate.name;
     this.spanId = delegate.spanId;
@@ -655,21 +679,27 @@ class LocalFileSpan implements Tracer.Span {
     };
     this.delegate.end(endTime, redactExitCredentials(traceExit));
 
-    if (this.sampled && !(this.sampleRoutineSpans && this.isDroppableRoutine(endTime, traceExit))) {
+    if (this.sampled && !this.isDroppable(endTime, traceExit)) {
       this.push(spanToTraceRecord(this));
     }
   }
 
-  // Keyed per span: background fibers share the boot trace, and recurring ticks reuse one parent span.
-  private isDroppableRoutine(endTime: bigint, exit: Exit.Exit<unknown, unknown>): boolean {
-    return (
-      (this.attributes.get("db.system.name") === "sqlite" ||
-        this.attributes.get(ROUTINE_ATTRIBUTE) === true) &&
-      ExitRuntime.isSuccess(exit) &&
-      this.events.length === 0 &&
-      endTime - this.status.startTime < SLOW_ROUTINE_SPAN_NANOS &&
-      !this.spanId.endsWith("00")
-    );
+  private isDroppable(endTime: bigint, exit: Exit.Exit<unknown, unknown>): boolean {
+    if (
+      !this.lastSample ||
+      !ExitRuntime.isSuccess(exit) ||
+      this.events.length > 0 ||
+      endTime - this.status.startTime >= 50_000_000n
+    )
+      return false;
+    const last = this.lastSample.get(this.name);
+    if (last !== undefined && endTime - last < 60_000_000_000n)
+      return !keepRoutineSample(this.spanId);
+    // Some span names contain dynamic paths. Bound their lifetime in the tracer.
+    this.lastSample.delete(this.name);
+    if (this.lastSample.size >= 4096) this.lastSample.delete(this.lastSample.keys().next().value!);
+    this.lastSample.set(this.name, endTime);
+    return false;
   }
 
   attribute(key: string, value: unknown): void {
@@ -716,14 +746,10 @@ export const makeLocalFileTracer = Effect.fn("makeLocalFileTracer")(function* (
       span: (spanOptions) => new Tracer.NativeSpan(spanOptions),
     });
 
+  const lastSample = options.sampleRoutineSpans ? new Map<string, bigint>() : undefined;
   return Tracer.make({
     span(spanOptions) {
-      return new LocalFileSpan(
-        spanOptions,
-        delegate.span(spanOptions),
-        sink.push,
-        options.sampleRoutineSpans === true,
-      );
+      return new LocalFileSpan(spanOptions, delegate.span(spanOptions), sink.push, lastSample);
     },
     ...(delegate.context ? { context: delegate.context } : {}),
   });

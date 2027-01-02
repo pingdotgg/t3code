@@ -29,8 +29,9 @@ export const config: VercelConfig = {
   git: {
     deploymentEnabled: false,
   },
+  // Vercel's cached node_modules is linked to the workspace's .pnpm-store.
   installCommand:
-    "npm install -g vite-plus && vp install --ignore-scripts --filter '@t3tools/scripts...' --filter '@t3tools/web...'",
+    "npm install -g vite-plus && vp exec -w -- env pnpm_config_store_dir=.pnpm-store vp install --ignore-scripts --filter '@t3tools/scripts...' --filter '@t3tools/web...'",
   routes: [
     {
       src: "/__t3code/channel",
@@ -60,6 +61,13 @@ export const config: VercelConfig = {
       src: "/(.*)",
       has: [matchers.host(ROUTER_HOST)],
       dest: `${LATEST_ORIGIN}/$1`,
+    },
+    // Build files have a hash or version in their path. "hit" skips missing files, which get index.html.
+    { handle: "hit" },
+    {
+      src: "/assets/(.*)",
+      headers: { "Cache-Control": "public, max-age=31536000, immutable" },
+      continue: true,
     },
   ],
   rewrites: [

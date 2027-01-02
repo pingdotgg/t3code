@@ -1,16 +1,21 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import {
+  createTerminalPasteSession,
+  hostPlatformFromOs,
+  resolveModifiedTerminalInput,
+  type HostPlatform,
+  type PendingModifier,
+} from "@t3tools/client-runtime/mobile-terminal-input";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
-  DEFAULT_TERMINAL_ID,
-  type EnvironmentId,
   sessionGrantsScope,
-  type TerminalWriteInput,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_TERMINAL_ID, type TerminalWriteInput } from "@t3tools/contracts/terminal";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -47,12 +52,6 @@ import { alert, confirm } from "../../ui/uikit.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
-  hostPlatformFromOs,
-  type HostPlatform,
-  type PendingModifier,
-  resolveModifiedTerminalInput,
-} from "./terminalInput.ts";
-import {
   type PendingTerminalLaunch,
   takePendingTerminalLaunch,
   useInitialTerminalLaunchLocation,
@@ -66,7 +65,6 @@ import {
   resolveTerminalSessionLabel,
   type TerminalMenuSession,
 } from "./terminalMenu.ts";
-import { createTerminalPasteSession } from "./terminalPaste.ts";
 import { getMobileTerminalTheme } from "./terminalTheme.ts";
 import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState.ts";
 import {
@@ -134,9 +132,12 @@ function useTerminalThread(threadRef: {
   readonly threadId: ThreadId;
 }) {
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
+  const detailProjectId = useAtomValue(
+    environmentThreadDetails.threadOutlineAtom(threadRef),
+    (thread) => thread?.projection.thread.projectId,
+  );
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
-  const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
+  const projectId = shell?.projectId ?? detailProjectId ?? null;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
   return {
     project,
@@ -245,8 +246,9 @@ function ThreadTerminal(props: {
   const activeThemeId = useAtomValue(preferencesAtom, (p) =>
     appearance === "dark" ? p.darkThemeId : p.lightThemeId,
   );
+  const customThemes = useAtomValue(preferencesAtom, (p) => p.customThemes);
   const fontSize = typography.appearance.terminalFontSize;
-  const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance);
+  const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance, customThemes);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const isEnvironmentReady = presentation?.connection.phase === "connected";
   const environmentLabel = presentation?.entry.target.label ?? m(msg("Environment"));

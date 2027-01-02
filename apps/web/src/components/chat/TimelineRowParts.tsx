@@ -1,11 +1,17 @@
 import { useMessages } from "gt-react";
-import { type ReactNode } from "react";
+import { createContext, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const MESSAGE_HEADING_LEVEL = 3;
+
+/** How headings name the thread owner's messages. Unset, the reader is the owner: "You". */
+export const OwnerMessageAuthorContext = createContext<string | undefined>(undefined);
+
+/** True where the timeline shows a captain, whose sent messages are its replies and act like them. */
+export const CaptainTimelineContext = createContext(false);
 
 export function MessageAuthorHeading({ children }: { children: string }) {
   return <h3 className="sr-only select-none">{children}</h3>;

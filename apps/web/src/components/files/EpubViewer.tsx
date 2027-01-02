@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { observeResize } from "~/lib/observeResize";
+import { focusFullscreenVideo } from "~/lib/videoFullscreenFocus";
 import { externalUrl } from "./office/links";
 import { useTheme } from "~/hooks/useTheme";
 import { FileSurfaceAction, FileSurfaceLoading } from "./fileSurfaceChrome";
@@ -25,14 +26,20 @@ import { epubSource, prepareEpubDocument } from "./epubSource";
 import { EpubNarration } from "./EpubNarration";
 import { EpubMediaDialog } from "./EpubMediaDialog";
 import { Button } from "~/components/ui/button";
+import { hasRightToLeftLetter, textDirection } from "~/textDirection";
 import { previewFailureText } from "./previewFailureMessages";
 
 type Book = Extract<OfficeWorkerResult, { type: "epub" }>;
 type PageResponse = Extract<OfficeWorkerResult, { type: "epub-page" }>;
 
-function goToAnchor(doc: Document, anchor: string | undefined) {
-  if (anchor) (doc.getElementById(anchor) ?? doc.getElementsByName(anchor)[0])?.scrollIntoView();
-  else doc.defaultView?.scrollTo(0, 0);
+function goToAnchor(doc: Document, anchor: string | undefined, container: HTMLElement | null) {
+  const target = anchor && (doc.getElementById(anchor) ?? doc.getElementsByName(anchor)[0]);
+  if (target) target.scrollIntoView();
+  else if (!anchor || anchor.toLowerCase() === "top") {
+    doc.defaultView?.scrollTo(0, 0);
+    // A zoomed fixed-layout page scrolls in its container, not in its own window.
+    container?.scrollTo(0, 0);
+  }
 }
 
 function ReadingFrame(props: {
@@ -74,7 +81,7 @@ function ReadingFrame(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A table-of-contents entry can change the anchor within the current document.
   useEffect(() => {
     const doc = frame.current?.contentDocument;
-    if (doc?.body) goToAnchor(doc, anchor);
+    if (doc?.body) goToAnchor(doc, anchor, container.current);
   }, [anchor]);
   const darkPage = resolvedTheme === "dark" && !props.page.styles?.length && !fixed;
   const srcDoc = epubSource(props.page, darkPage);
@@ -96,8 +103,8 @@ function ReadingFrame(props: {
                 setOpenMedia(item);
               }}
             >
-              {item.title ||
-                item.getAttribute("aria-label") ||
+              {item.title.trim() ||
+                item.getAttribute("aria-label")?.trim() ||
                 (item.localName === "video" ? gt`Video preview` : gt`Audio preview`)}
             </Button>
           ))}
@@ -128,6 +135,8 @@ function ReadingFrame(props: {
               const doc = event.currentTarget.contentDocument;
               if (!doc?.body) return;
               prepareEpubDocument(doc);
+              for (const video of doc.querySelectorAll("video"))
+                video.onfullscreenchange = () => focusFullscreenVideo(video);
               // WKWebView can only start media from controls in the parent of this sandbox.
               if ("ReactNativeWebView" in window && "webkit" in window) {
                 setMedia(
@@ -140,7 +149,7 @@ function ReadingFrame(props: {
               }
               if (!fixed)
                 doc.documentElement.style.setProperty("zoom", String(props.zoom), "important");
-              goToAnchor(doc, props.location.anchor);
+              goToAnchor(doc, props.location.anchor, container.current);
               doc.onclick = (click) => {
                 const target = click.target;
                 if (!(target instanceof doc.defaultView!.Element)) return;
@@ -157,7 +166,7 @@ function ReadingFrame(props: {
                 if (linkIndex === null) return;
                 const index = Number(linkIndex);
                 const anchor = link.getAttribute("data-epub-anchor") ?? undefined;
-                if (index === props.location.index) goToAnchor(doc, anchor);
+                if (index === props.location.index) goToAnchor(doc, anchor, container.current);
                 props.navigate({ index, ...(anchor ? { anchor } : {}) });
               };
             }}
@@ -197,9 +206,9 @@ export default function EpubViewer(props: {
       named.has(i) ? [] : [{ index: i, title: chapterLabel(i) }],
     ),
   ].sort((a, b) => a.index - b.index);
-  const selected = options.findIndex(
-    (option) => option.index === index && option.anchor === anchor,
-  );
+  const exact = options.findIndex((option) => option.index === index && option.anchor === anchor);
+  const selected = exact < 0 ? options.findIndex((option) => option.index === index) : exact;
+  const title = options[selected]?.title;
   const previous = props.book.chapters.findLastIndex((chapter, i) => i < index && chapter.linear);
   const next = props.book.chapters.findIndex((chapter, i) => i > index && chapter.linear);
   const reader = useRef<HTMLDivElement>(null);
@@ -249,12 +258,26 @@ export default function EpubViewer(props: {
                 aria-label={gt({ context: "noun, book chapter picker" })`Chapter`}
                 size="xs"
               >
-                <SelectValue>{options[selected]?.title ?? chapterLabel(index)}</SelectValue>
+                <SelectValue
+                  dir={title && hasRightToLeftLetter(title) ? textDirection(title) : undefined}
+                >
+                  {title ?? chapterLabel(index)}
+                </SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {options.map((option, i) => (
-                  <SelectItem key={`${option.index}:${option.anchor ?? ""}`} value={i}>
-                    {option.title}
+                  <SelectItem
+                    key={`${option.index}:${option.anchor ?? ""}`}
+                    value={i}
+                    label={option.title}
+                  >
+                    <span
+                      dir={
+                        hasRightToLeftLetter(option.title) ? textDirection(option.title) : undefined
+                      }
+                    >
+                      {option.title}
+                    </span>
                   </SelectItem>
                 ))}
               </SelectPopup>

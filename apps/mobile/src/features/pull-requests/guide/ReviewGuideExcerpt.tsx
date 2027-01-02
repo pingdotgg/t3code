@@ -1,9 +1,9 @@
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages, useLocale } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts";
-import { excerptRows, fileDiffRows, rowsToPatch } from "@t3tools/client-runtime/review-guide-tour";
+import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts/pullRequestReviewGuide";
+import { fileDiffExcerpt, rowsToPatch } from "@t3tools/client-runtime/review-guide-tour";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { resolveNativeReviewDiffView } from "../../diffs/nativeReviewDiffSurface";
@@ -31,11 +31,14 @@ export function ReviewGuideExcerpt({
   const messages = useMessages();
   const { nativeReviewDiffStyle, codeWordBreak } = useAppearanceCodeSurface();
   const { themeAppearance } = useAppearancePreferences();
+  const locale = useLocale();
   const slice = excerptPatch(file, excerpt);
   const data = (() => {
-    const parsed = buildNativeReviewDiffData(
-      buildReviewParsedDiff(slice, `guide:${excerpt.path}:${excerpt.start}`, messages),
-    );
+    const parsed = buildNativeReviewDiffData({
+      parsedDiff: buildReviewParsedDiff(slice, `guide:${excerpt.path}:${excerpt.start}`, messages),
+      locale,
+      resolve: messages,
+    });
     return {
       ...parsed,
       rows: parsed.rows.filter((row) => row.kind !== "file" && row.kind !== "hunk"),
@@ -136,7 +139,7 @@ function excerptPatch(
     return rowsToPatch(
       excerpt.path,
       file.prevName ?? excerpt.path,
-      excerptRows(fileDiffRows(file), excerpt),
+      fileDiffExcerpt(file, excerpt).rows,
     );
   } catch {
     return "";

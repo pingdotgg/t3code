@@ -1,5 +1,5 @@
 import type { DiffRow } from "@t3tools/client-runtime/review-guide-tour";
-import type { PullRequestReviewGuideStop } from "@t3tools/contracts";
+import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import { msg, plural, part } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -9,7 +9,7 @@ import { Icon } from "../../../ui/Icon.tsx";
 import { Pressable } from "../../../ui/Pressable.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { ForgeMarkdown } from "../../forge/ForgeMarkdown.tsx";
-import { createNativeReviewDiffTheme } from "../../review/nativeReviewDiffAdapter.ts";
+import { useNativeReviewDiffTheme } from "../../review/useDiffColors.ts";
 import type { guideNoticeState } from "./useReviewGuide.ts";
 
 export type GuideNotice = ReturnType<typeof guideNoticeState>;
@@ -163,7 +163,13 @@ export function GuideStopRow(props: {
         </Text>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {stop.attention ? <Icon name="eye" size={14} color={theme.warningForeground} /> : null}
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: 1 }}
+          >
             {`${filename ?? m(msg({ context: "guide stop with no file" })`Context`)}${paths.length > 1 ? ` +${paths.length - 1}` : ""}`}
           </Text>
         </View>
@@ -220,7 +226,7 @@ export function CodeExcerpt(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const diffTheme = createNativeReviewDiffTheme(theme, theme.appearance === "dark");
+  const diffTheme = useNativeReviewDiffTheme();
   const shown = props.rows.slice(0, MAX_EXCERPT_ROWS);
   return (
     <View
@@ -242,7 +248,13 @@ export function CodeExcerpt(props: {
           paddingRight: 12,
         }}
       >
-        <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+        <Text
+          fontSize={12}
+          color={theme.muted}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={{ flex: 1 }}
+        >
           {props.path}
         </Text>
         <Text fontSize={11} color={theme.muted}>
@@ -277,7 +289,13 @@ export function CodeExcerpt(props: {
               >
                 {String((row.kind === "deletion" ? row.oldLine : row.newLine) ?? "")}
               </Text>
-              <Text fontSize={12} color={diffTheme.text} numberOfLines={1} layout={{ flex: 1 }}>
+              <Text
+                fontSize={12}
+                color={diffTheme.text}
+                numberOfLines={1}
+                iosRenderer="label"
+                layout={{ flex: 1 }}
+              >
                 {`${row.kind === "addition" ? "+" : row.kind === "deletion" ? "-" : " "} ${row.text}`}
               </Text>
             </View>

@@ -1,4 +1,5 @@
-import { AuthOrchestrationReadScope, EnvironmentHttpApi } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
@@ -15,7 +16,7 @@ export const layer = HttpApiBuilder.group(
     return handlers.handle(
       "diff",
       Effect.fn("environment.pullRequests.diff")(function* (args) {
-        yield* annotateEnvironmentRequest(args.endpoint.name);
+        yield* annotateEnvironmentRequest(args.endpoint.identifier);
         yield* requireEnvironmentScope(AuthOrchestrationReadScope);
         return yield* pullRequests.diff(args.payload).pipe(traceLocalHandlerWork);
       }),

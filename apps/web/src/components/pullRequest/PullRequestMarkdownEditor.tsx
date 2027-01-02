@@ -1,14 +1,14 @@
 import { T, useGT } from "gt-react";
-import { useState } from "react";
-import {
-  AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { cn } from "~/lib/utils";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 
+import { isCommentCancelShortcut, isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import { Button } from "../ui/button";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
@@ -30,6 +30,7 @@ export function PullRequestMarkdownEditor({
   className,
   onSave,
   onCancel,
+  onDraftChange,
 }: {
   readonly value: string;
   readonly cwd: string;
@@ -43,15 +44,18 @@ export function PullRequestMarkdownEditor({
   readonly className?: string | undefined;
   readonly onSave: (next: string) => void;
   readonly onCancel: () => void;
+  readonly onDraftChange?: (next: string) => void;
 }) {
   const gt = useGT();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const [draft, setDraft] = useState(value);
+  const textarea = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);
   const [seed, setSeed] = useState(value);
   if (seed !== value) {
     setSeed(value);
-    setDraft(value);
+    // Each issue or comment mounts its own editor, so a new value is a refresh: keep typed text.
+    if (draft === seed) setDraft(value);
   }
   const empty = draft.trim().length === 0;
   const saveDisabled = !canWriteSourceControl || saving || (empty && !allowEmpty);
@@ -61,12 +65,7 @@ export function PullRequestMarkdownEditor({
       className={cn("space-y-2", className)}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (
-          event.key === "Enter" &&
-          (event.metaKey || event.ctrlKey) &&
-          !event.shiftKey &&
-          !event.altKey
-        ) {
+        if (isCommentSubmitShortcut(event)) {
           event.preventDefault();
           event.stopPropagation();
           if (
@@ -80,7 +79,7 @@ export function PullRequestMarkdownEditor({
         if (event.key !== "Escape" || saving) return;
         event.preventDefault();
         event.stopPropagation();
-        onCancel();
+        if (isCommentCancelShortcut(event)) onCancel();
       }}
     >
       <ToggleGroup
@@ -90,7 +89,11 @@ export function PullRequestMarkdownEditor({
         disabled={saving}
         onValueChange={(next) => {
           const mode = next[0];
-          if (mode === "write" || mode === "preview") setPreview(mode === "preview");
+          if (mode === "preview") setPreview(true);
+          if (mode === "write") {
+            flushSync(() => setPreview(false));
+            textarea.current?.focus();
+          }
         }}
       >
         <Toggle value="write">
@@ -115,8 +118,11 @@ export function PullRequestMarkdownEditor({
             />
           )}
         </div>
-      ) : (
+      ) : null}
+      {/* Keep the selection and native undo stack while previewing. */}
+      <div hidden={preview}>
         <PullRequestMarkdownTextarea
+          ref={textarea}
           autoFocus
           disabled={saving}
           completionScope={completionScope}
@@ -124,9 +130,12 @@ export function PullRequestMarkdownEditor({
           rows={6}
           placeholder={placeholder}
           aria-label={label}
-          onValueChange={setDraft}
+          onValueChange={(next) => {
+            setDraft(next);
+            onDraftChange?.(next);
+          }}
         />
-      )}
+      </div>
       <div className="flex justify-end gap-2">
         <Button size="xs" variant="ghost" disabled={saving} onClick={onCancel}>
           <T>Cancel</T>

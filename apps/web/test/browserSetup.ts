@@ -1,8 +1,6 @@
 import { beforeEach } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 
-import { initializeI18n } from "../src/i18n/initializeI18n";
-
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     /** Defined in vite.config.ts. Moves Playwright's mouse off the page. */
@@ -11,6 +9,8 @@ declare module "vite-plus/test/browser" {
     pointerDown: () => Promise<void>;
     /** Defined in vite.config.ts. Releases the primary button. */
     pointerUp: () => Promise<void>;
+    /** Defined in vite.config.ts. Turns the wheel where the mouse is. */
+    pointerWheel: (deltaY: number) => Promise<void>;
   }
 }
 
@@ -40,4 +40,4 @@ beforeEach(async () => {
 });
 
 // The app initializes GT at startup; components using its hooks need the same here.
-initializeI18n();
+await import("../src/i18n/initializeI18n");

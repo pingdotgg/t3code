@@ -20,12 +20,14 @@ export function fileIconPathForMimeType(path: string, mimeType?: string): string
 }
 
 export const WORKSPACE_IMAGE_PREVIEW_EXTENSIONS = [
+  ".apng",
   ".avif",
   ".bmp",
   ".gif",
   ".ico",
   ".heic",
   ".heif",
+  ".jfif",
   ".jpeg",
   ".jpg",
   ".png",
@@ -36,12 +38,15 @@ export const WORKSPACE_IMAGE_PREVIEW_EXTENSIONS = [
 ] as const;
 
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
+  [".apng", "image/apng"],
   [".avif", "image/avif"],
   [".bmp", "image/bmp"],
   [".heic", "image/heic"],
   [".heif", "image/heif"],
   [".gif", "image/gif"],
   [".ico", "image/x-icon"],
+  // Chrome on Windows saves JPEGs from the web as .jfif.
+  [".jfif", "image/jpeg"],
   [".jpeg", "image/jpeg"],
   [".jpg", "image/jpeg"],
   [".png", "image/png"],
@@ -54,11 +59,14 @@ const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
 const AUDIO_MIME_TYPE_BY_EXTENSION = new Map([
   [".mp3", "audio/mpeg"],
   [".wav", "audio/wav"],
+  [".wave", "audio/wav"],
   [".ogg", "audio/ogg"],
   [".oga", "audio/ogg"],
   [".flac", "audio/flac"],
   [".aac", "audio/aac"],
   [".m4a", "audio/mp4"],
+  [".m4b", "audio/mp4"],
+  [".m4r", "audio/mp4"],
   [".opus", "audio/ogg"],
   [".aiff", "audio/aiff"],
   [".webm-audio", "audio/webm"],

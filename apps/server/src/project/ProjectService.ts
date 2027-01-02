@@ -1,19 +1,19 @@
+import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import {
-  CommandId,
-  type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
-  ProjectId,
   type Project,
   type ProjectCreatePayload,
   type ProjectTrackedFolder,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import { isWslSharePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import * as CliError from "effect/cli/CliError";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -61,6 +62,8 @@ export interface ProjectCreateInput extends ProjectCreatePayload {
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
   readonly expectedMissingWorkspaceRoot?: string;
+  /** Threads working in a folder under the old root continue in the same folder under the new one. */
+  readonly moveThreadFolders?: boolean;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   /** Added to, and removed by path from, the list the project has when the update commits. */
@@ -74,6 +77,8 @@ export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  readonly expectedThreadIds?: ReadonlyArray<ThreadId>;
+  readonly snapshotSequence?: number;
 }
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
@@ -114,6 +119,10 @@ export class ProjectInvalidError extends Schema.TaggedError<ProjectInvalidError>
 ) {
   override get message(): string {
     return this.detail;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -156,6 +165,15 @@ export class ProjectService extends Context.Service<
       ProjectServiceError
     >;
     readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
+    /**
+     * Settles a freshly cloned project on its folder: `subdirectory` when the checkout has it,
+     * the checkout itself otherwise.
+     */
+    readonly finishClone: (input: {
+      readonly projectId: ProjectId;
+      readonly workspaceRoot: string;
+      readonly subdirectory: string | null;
+    }) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly getById: (
       projectId: ProjectId,
@@ -188,6 +206,8 @@ export class ProjectService extends Context.Service<
     readonly listShells: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectOperationError>;
+    /** Monotonic counter bumped whenever projects or their workspace/tracked folders change. */
+    readonly topologyRevision: Effect.Effect<number>;
   }
 >()("t3/project/ProjectService") {}
 
@@ -212,6 +232,7 @@ export const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
+  let topologyRevision = 0;
 
   const toProject = (
     row: ProjectStore.ProjectRow,
@@ -239,6 +260,8 @@ export const make = Effect.gen(function* () {
   // with the disk when a project is read, at most this often. Server work reads the disk itself.
   const folderSyncDue = new Map<ProjectId, number>();
   const scanningRoots = new Set<string>();
+  // A snapshot forks one sync per project. Run them one at a time to bound filesystem work.
+  const folderScans = yield* Semaphore.make(1);
   const syncFolders = Effect.fn("ProjectService.syncFolders")(function* (
     row: ProjectStore.ProjectRow,
   ) {
@@ -251,6 +274,7 @@ export const make = Effect.gen(function* () {
     const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
+      folderScans.withPermits(1),
       Effect.ensuring(Effect.sync(() => scanningRoots.delete(row.workspaceRoot))),
     );
     if (sameProjectFolders(mergeProjectFolders(discovered, row.trackedFolders), row.trackedFolders))
@@ -299,7 +323,8 @@ export const make = Effect.gen(function* () {
     readonly createIfMissing?: boolean;
   }) =>
     workspacePaths
-      .normalizeWorkspaceRoot(input.workspaceRoot, {
+      // Project roots are stored trimmed (TrimmedNonEmptyString), so lookups and creates must match.
+      .normalizeWorkspaceRoot(input.workspaceRoot.trim(), {
         createIfMissing: input.createIfMissing ?? false,
       })
       .pipe(
@@ -404,9 +429,9 @@ export const make = Effect.gen(function* () {
     refine?: (
       current: ProjectStore.ProjectRow | undefined,
     ) => Effect.Effect<ProjectCommand | null, ProjectServiceError>,
-    // Runs under the same lock only when this call commits, so retries skip it and writes keep
-    // the commit order.
-    onCommitted?: Effect.Effect<void, ProjectOperationError>,
+    // Runs under the same lock just before the command first commits; a failure commits nothing,
+    // so a retry runs it again, while a retry of a committed command skips it.
+    beforeCommit?: Effect.Effect<void, ProjectOperationError>,
   ) {
     const { projectId } = initial;
     const dispatchError = (cause: unknown) =>
@@ -440,14 +465,28 @@ export const make = Effect.gen(function* () {
         now,
       });
       if (Result.isSuccess(planned)) {
-        const { receipt, committed } = yield* eventSink.commitProjectCommand({
-          commandId: command.commandId,
-          projectId,
-          commandType: command.type,
-          acceptedAt: now,
-          event: planned.success,
-        });
-        if (committed && onCommitted !== undefined) yield* onCommitted;
+        const { receipt } = yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            const committedCommand = yield* eventSink.commitProjectCommand({
+              commandId: command.commandId,
+              projectId,
+              commandType: command.type,
+              acceptedAt: now,
+              event: planned.success,
+              ...(beforeCommit === undefined ? {} : { beforeCommit }),
+            });
+            if (
+              committedCommand.committed &&
+              (planned.success.type === "project.created" ||
+                planned.success.type === "project.deleted" ||
+                planned.success.payload.workspaceRoot !== undefined ||
+                planned.success.payload.trackedFolders !== undefined)
+            ) {
+              topologyRevision += 1;
+            }
+            return committedCommand;
+          }),
+        );
         return { receipt };
       }
       const receipt = yield* eventSink.commitRejectedProjectCommand({
@@ -574,37 +613,41 @@ export const make = Effect.gen(function* () {
     input.defaultThreadEnvMode === undefined &&
     input.autoPull === undefined
       ? Effect.void
-      : serverSettings.getSettings.pipe(
-          // A patch replaces the project's whole entry, so its other overrides are carried over.
-          Effect.flatMap(({ projectSettingsOverrides }) => {
-            const entry = {
-              ...projectSettingsOverrides[projectId],
-              ...(input.scripts === undefined ? {} : { defaultProjectScripts: input.scripts }),
-              ...(input.defaultModelSelection == null
-                ? {}
-                : { defaultModelSelection: input.defaultModelSelection }),
-              ...(input.defaultThreadEnvMode == null
-                ? {}
-                : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-              ...(input.autoPull === undefined ? {} : { defaultAutoPull: input.autoPull }),
-            };
-            // A cleared project default inherits the machine's setting again.
-            if (input.defaultModelSelection === null) delete entry.defaultModelSelection;
-            if (input.defaultThreadEnvMode === null) delete entry.defaultThreadEnvMode;
-            return serverSettings.updateSettings({
-              projectSettingsOverrides: { [projectId]: entry },
-            });
-          }),
-          Effect.asVoid,
-          Effect.mapError(
-            (cause) =>
-              new ProjectOperationError({
-                operation: "dispatch-project-command",
-                projectId,
-                cause,
-              }),
-          ),
-        );
+      : (() => {
+          const patch = {
+            ...(input.scripts === undefined ? {} : { defaultProjectScripts: input.scripts }),
+            ...(input.defaultModelSelection == null
+              ? {}
+              : { defaultModelSelection: input.defaultModelSelection }),
+            ...(input.defaultThreadEnvMode == null
+              ? {}
+              : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+            ...(input.autoPull === undefined ? {} : { defaultAutoPull: input.autoPull }),
+          };
+          return serverSettings
+            .updateProjectSettingsOverrides(
+              projectId,
+              (current) => {
+                const entry = { ...current, ...patch };
+                // A cleared project default inherits the machine's setting again.
+                if (input.defaultModelSelection === null) delete entry.defaultModelSelection;
+                if (input.defaultThreadEnvMode === null) delete entry.defaultThreadEnvMode;
+                return entry;
+              },
+              patch,
+            )
+            .pipe(
+              Effect.asVoid,
+              Effect.mapError(
+                (cause) =>
+                  new ProjectOperationError({
+                    operation: "dispatch-project-command",
+                    projectId,
+                    cause,
+                  }),
+              ),
+            );
+        })();
 
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
@@ -644,6 +687,52 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const moveThreadFolders = Effect.fn("ProjectService.moveThreadFolders")(
+    function* (projectId: ProjectId, previousRoot: string, workspaceRoot: string) {
+      const snapshot = yield* threadProjections.getShellSnapshot({ projectId });
+      yield* Effect.forEach(
+        [...snapshot.threads, ...snapshot.archivedThreads],
+        ({ id: threadId }) =>
+          threadCommands.withLock(
+            threadId,
+            Effect.gen(function* () {
+              const thread = yield* threadProjections.getThread(threadId);
+              if (
+                thread.projectId !== projectId ||
+                thread.worktreePath === null ||
+                !isWithinRoot(path, thread.worktreePath, previousRoot)
+              )
+                return;
+              yield* eventSink.write({
+                events: [
+                  {
+                    id: yield* idAllocator.allocate.event({ threadId }),
+                    type: "thread.metadata-updated",
+                    threadId,
+                    occurredAt: yield* DateTime.now,
+                    payload: {
+                      ...thread,
+                      worktreePath: path.join(
+                        workspaceRoot,
+                        path.relative(previousRoot, thread.worktreePath),
+                      ),
+                    },
+                  },
+                ],
+              });
+            }),
+          ),
+        { discard: true },
+      );
+    },
+    (effect, projectId) =>
+      Effect.mapError(
+        effect,
+        (cause) =>
+          new ProjectOperationError({ operation: "dispatch-project-command", projectId, cause }),
+      ),
+  );
+
   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
     function* (input) {
       const existing = yield* readRow(input.projectId);
@@ -663,6 +752,10 @@ export const make = Effect.gen(function* () {
             });
       if (workspaceRoot !== previousRoot) {
         yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+        // Before the root: a move that stops halfway is still recognised by its old root and finished.
+        if (input.moveThreadFolders === true) {
+          yield* moveThreadFolders(input.projectId, previousRoot, workspaceRoot);
+        }
       }
       const command = {
         type: "project.meta.update",
@@ -693,7 +786,9 @@ export const make = Effect.gen(function* () {
             const root = yield* fileSystem.stat(current.workspaceRoot).pipe(
               Effect.map((stat) => (stat.type === "Directory" ? "present" : "missing")),
               Effect.catch((error) =>
-                Effect.succeed(error.reason._tag === "NotFound" ? "missing" : "unreadable"),
+                Effect.succeed(
+                  WorkspacePaths.isUnreachableFolder(error) ? "missing" : "unreadable",
+                ),
               ),
             );
             if (root === "unreadable") {
@@ -713,14 +808,14 @@ export const make = Effect.gen(function* () {
             }
           }
           const root = command.workspaceRoot ?? current.workspaceRoot;
+          // An empty relative path also matches spellings that differ only in case on Windows.
+          const sameFolder = (left: string, right: string) => path.relative(left, right) === "";
           // Moving the project's folder re-checks the folders it keeps tracking.
-          const untracked = new Set(
-            (input.untrackFolders ?? []).map((entry) => path.resolve(entry)),
-          );
+          const untracked = input.untrackFolders ?? [];
           const tracking = input.trackFolders ?? [];
           if (
             input.trackedFolders === undefined &&
-            untracked.size === 0 &&
+            untracked.length === 0 &&
             tracking.length === 0 &&
             root === current.workspaceRoot
           )
@@ -728,7 +823,9 @@ export const make = Effect.gen(function* () {
           const listed: ReadonlyArray<ProjectTrackedFolder> =
             input.trackedFolders ?? current.trackedFolders;
           const kept = listed.filter(
-            (folder) => folder.discovered !== true && !untracked.has(path.resolve(folder.path)),
+            (folder) =>
+              folder.discovered !== true &&
+              !untracked.some((entry) => sameFolder(entry, folder.path)),
           );
           const trackedFolders = yield* normalizeTrackedFolders(
             input.projectId,
@@ -736,8 +833,7 @@ export const make = Effect.gen(function* () {
             [
               ...kept,
               ...tracking.filter(
-                (folder) =>
-                  !kept.some((entry) => path.resolve(entry.path) === path.resolve(folder.path)),
+                (folder) => !kept.some((entry) => sameFolder(entry.path, folder.path)),
               ),
             ],
             current.trackedFolders,
@@ -753,6 +849,32 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const finishClone: ProjectService["Service"]["finishClone"] = Effect.fn(
+    "ProjectService.finishClone",
+  )(function* (input) {
+    const nested =
+      input.subdirectory === null ? null : path.join(input.workspaceRoot, input.subdirectory);
+    const inside =
+      nested !== null &&
+      isWithinRoot(path, nested, input.workspaceRoot) &&
+      (yield* fileSystem.stat(nested).pipe(
+        Effect.map((stat) => stat.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      ));
+    const workspaceRoot = inside ? nested : input.workspaceRoot;
+    yield* projectEnrichment.refreshRepositoryIdentity(workspaceRoot);
+    const project = yield* update({
+      commandId: CommandId.make(`project-clone-done:${input.projectId}`),
+      projectId: input.projectId,
+      workspaceRoot,
+    });
+    // The folder was empty when the project was created, so the cached
+    // enrichment says "no repository" and clients cannot group it yet.
+    yield* projectEnrichment.invalidate([workspaceRoot]);
+    yield* projectEnrichment.request(workspaceRoot);
+    return project;
+  });
+
   const bootstrap: ProjectService["Service"]["bootstrap"] = Effect.fn("ProjectService.bootstrap")(
     function* (input) {
       const existing = yield* getByWorkspaceRoot(input.workspaceRoot);
@@ -764,17 +886,25 @@ export const make = Effect.gen(function* () {
   const deleteChildThread = Effect.fn("ProjectService.deleteChildThread")(function* (
     input: ProjectDeleteInput,
     threadId: ThreadId,
+    projectId = input.projectId,
   ) {
     yield* legacyImporter.ensureTranscript(threadId);
-    const projection = yield* threadProjections.getThreadRecords(threadId, [
-      "runs",
-      "attempts",
-      "nodes",
-      "runtimeRequests",
-      "subagents",
-      "providerSessions",
-    ]);
-    if (projection.thread.deletedAt !== null || projection.thread.projectId !== input.projectId) {
+    const projection = yield* threadProjections.getThreadRecords(
+      threadId,
+      [
+        "runs",
+        "attempts",
+        "nodes",
+        "providerTurns",
+        "runtimeRequests",
+        "subagents",
+        "providerSessions",
+        "providerThreads",
+      ],
+      // The plan cancels only active runs' work, so finished runs' history stays unread.
+      { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
+    );
+    if (projection.thread.deletedAt !== null || projection.thread.projectId !== projectId) {
       return;
     }
     const command = {
@@ -811,6 +941,30 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  // Subagents in other projects, or started after removal listed this project's threads, go with
+  // their parent as when it is deleted alone. They go first, so a retry finds the rest through
+  // the parent. `claimed` starts as the listed threads, which have turns of their own. The caller
+  // holds the parent's lock.
+  const deleteNestedElsewhere = Effect.fn("ProjectService.deleteNestedElsewhere")(function* (
+    input: ProjectDeleteInput,
+    parentId: ThreadId,
+    claimed: Set<ThreadId>,
+  ): Effect.fn.Return<void, Effect.Error<ReturnType<typeof deleteChildThread>>> {
+    for (const child of yield* threadProjections.listLiveNestedThreads(parentId)) {
+      if (child.parentThreadId !== parentId || claimed.has(child.threadId)) continue;
+      // A side chat the user moved out of a lost folder stays, with its own subagents.
+      if (child.sideChat) continue;
+      claimed.add(child.threadId);
+      yield* threadCommands.withLock(
+        child.threadId,
+        Effect.andThen(
+          deleteNestedElsewhere(input, child.threadId, claimed),
+          deleteChildThread(input, child.threadId, child.projectId),
+        ),
+      );
+    }
+  });
+
   const deleteChildThreads = Effect.fn("ProjectService.deleteChildThreads")(function* (
     input: ProjectDeleteInput,
   ) {
@@ -829,12 +983,45 @@ export const make = Effect.gen(function* () {
     if (projectThreads.length > 0 && input.force !== true) {
       return yield* new ProjectNotEmptyError({ projectId });
     }
+    // A thread the client did not list was either counted unloaded at its snapshot or changed since.
+    // Subagent and side-chat threads are left out: clients neither hold nor count them.
+    if (input.expectedThreadIds !== undefined && input.snapshotSequence !== undefined) {
+      const expected = new Set(input.expectedThreadIds);
+      for (const thread of snapshot.threads) {
+        if (expected.has(thread.id) || !isListedThreadLineage(thread.lineage)) continue;
+        const sequence = yield* eventSink
+          .latestSequence({ threadId: thread.id })
+          .pipe(
+            Effect.mapError(
+              (cause) => new ProjectOperationError({ operation: "list-threads", projectId, cause }),
+            ),
+          );
+        if (sequence > input.snapshotSequence) {
+          return yield* new ProjectInvalidError({
+            projectId,
+            detail:
+              "The project has new threads since removal was confirmed. Review them and try again.",
+          });
+        }
+      }
+    }
+    const claimed = new Set(projectThreads.map((thread) => thread.id));
     // Delete children durably before the project so a failed cascade can be retried.
     yield* Effect.forEach(
       projectThreads,
       (thread) =>
         threadCommands
-          .withDeletionLock(threadCommands.withLock(thread.id, deleteChildThread(input, thread.id)))
+          .withDeletionLock(
+            threadCommands.withLock(
+              thread.id,
+              Effect.gen(function* () {
+                const current = yield* threadProjections.findThread(thread.id);
+                if (current?.deletedAt === null && current.projectId === projectId)
+                  yield* deleteNestedElsewhere(input, thread.id, claimed);
+                yield* deleteChildThread(input, thread.id);
+              }),
+            ),
+          )
           .pipe(
             Effect.mapError(
               (cause) =>
@@ -884,6 +1071,7 @@ export const make = Effect.gen(function* () {
       yield* projectEnrichment.invalidate([existing.value.workspaceRoot]);
       return yield* readCommitted(projectId);
     },
+    (effect, input) => threadCommands.withProjectLock(input.projectId, effect),
   );
 
   const enrichShell = (shell: OrchestrationProjectShell) =>
@@ -920,14 +1108,17 @@ export const make = Effect.gen(function* () {
     return yield* Effect.forEach(shells, enrichShell, { concurrency: 16 });
   });
 
-  const listRows = projects
-    .list()
-    .pipe(
-      Effect.mapError((cause) => new ProjectOperationError({ operation: "list-projects", cause })),
-    );
+  const listRows = (options?: Parameters<typeof projects.list>[0]) =>
+    projects
+      .list(options)
+      .pipe(
+        Effect.mapError(
+          (cause) => new ProjectOperationError({ operation: "list-projects", cause }),
+        ),
+      );
 
   const snapshot = Effect.gen(function* () {
-    const rows = yield* listRows;
+    const rows = yield* listRows();
     const hydrated = yield* Effect.forEach(rows, hydrate, { concurrency: 8 });
     return {
       projects: hydrated,
@@ -937,11 +1128,14 @@ export const make = Effect.gen(function* () {
 
   const listPage: ProjectService["Service"]["listPage"] = Effect.fn("ProjectService.listPage")(
     function* ({ cursor, limit }) {
-      const rows = (yield* listRows).filter((project) => project.deletedAt === null);
+      const rows = yield* listRows({ page: { cursor, limit: limit + 1 } });
       const projects = yield* Effect.forEach(
-        rows.slice(cursor, cursor + limit),
+        rows.slice(0, limit),
         (row) =>
-          hydrate(row).pipe(
+          // A catalog lookup needs repository identities. Refreshing every project's folders
+          // here competes with turn startup for the same filesystem workers.
+          projectEnrichment.getAvailable(row.workspaceRoot).pipe(
+            Effect.map((enrichment) => toProject(row, enrichment)),
             Effect.filterOrElse(
               (project) => project.repositoryIdentity !== null,
               (project) =>
@@ -952,7 +1146,7 @@ export const make = Effect.gen(function* () {
           ),
         { concurrency: 8 },
       );
-      return { projects, nextCursor: cursor + limit < rows.length ? cursor + limit : null };
+      return { projects, nextCursor: rows.length > limit ? cursor + limit : null };
     },
   );
 
@@ -960,6 +1154,7 @@ export const make = Effect.gen(function* () {
     create,
     bootstrap,
     update,
+    finishClone,
     delete: deleteProject,
     getById,
     getByWorkspaceRoot,
@@ -968,6 +1163,7 @@ export const make = Effect.gen(function* () {
     listPage,
     getShell,
     listShells,
+    topologyRevision: Effect.sync(() => topologyRevision),
   });
 });
 

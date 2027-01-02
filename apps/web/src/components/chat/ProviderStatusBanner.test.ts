@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   dismissProviderStatusBannerForSession,
   getProviderStatusBannerKey,
   getProviderStatusDismissalKey,
   isProviderStatusBannerDismissedForSession,
   shouldShowProviderStatusBanner,
+  welcomeSetupFor,
 } from "./ProviderStatusBanner";
 
 const provider: ServerProvider = {
@@ -84,5 +86,31 @@ describe("banner dismissal", () => {
         getProviderStatusDismissalKey("environment-a", { ...failing, message: "Codex exited." }),
       ),
     ).toBe(false);
+  });
+});
+
+describe("welcomeSetupFor", () => {
+  it("sends a CLI that was never installed, or a signed-out one, to Welcome when the server can set it up", () => {
+    const canSetUp = { canInstall: true, canAuthenticate: true };
+    const missing = { installed: false, status: "error", auth: { status: "unknown" } } as const;
+    const signedOut = { status: "error", auth: { status: "unauthenticated" } } as const;
+    expect(welcomeSetupFor({ ...provider, ...missing, setup: canSetUp })).toBe("install");
+    expect(welcomeSetupFor({ ...provider, ...signedOut, setup: canSetUp })).toBe("signIn");
+    // An older server keeps the usual banner with its PATH advice.
+    expect(welcomeSetupFor({ ...provider, ...missing })).toBe(null);
+    expect(welcomeSetupFor({ ...provider, ...signedOut })).toBe(null);
+    expect(welcomeSetupFor({ ...provider, setup: canSetUp })).toBe(null);
+  });
+
+  it("does not offer setup before the provider's first check has finished", () => {
+    const notCheckedYet = {
+      installed: false,
+      version: null,
+      status: "warning",
+      auth: { status: "unknown" },
+      message: "Claude provider status has not been checked in this session yet.",
+      setup: { canInstall: true, canAuthenticate: true },
+    } as const;
+    expect(welcomeSetupFor({ ...provider, ...notCheckedYet })).toBe(null);
   });
 });

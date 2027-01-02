@@ -1,7 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ThreadId, type DeviceServiceState } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { useEffect } from "react";
@@ -21,6 +23,22 @@ vi.mock(import("./presentation"), async (original) => ({
     ...(await original()).environmentSummaries,
     connectedEnvironmentIdsAtom: Atom.make([EnvironmentId.make("device-loading")]),
   },
+}));
+vi.mock(import("./server"), async (original) => ({
+  ...(await original()),
+  environmentServerConfigsAtom: Atom.make(
+    new Map([
+      [
+        EnvironmentId.make("device-loading"),
+        {
+          settings: {
+            enableDeviceSupport: true,
+            enableAgentDeviceAccess: true,
+          },
+        } as never,
+      ],
+    ]),
+  ),
 }));
 vi.mock(import("../hooks/useSettings"), () => ({
   getClientSettings: (() => ({ browserAutoShowFloatingPreview: true })) as never,

@@ -3,12 +3,13 @@ import type {
   ServerProviderResetCredits,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import type * as CodexErrors from "effect-codex-app-server/errors";
 
 import { clampPercent, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import { planUsageWindows } from "@t3tools/shared/usageLimits";
 
 interface CodexRateLimitWindow {
   readonly usedPercent: number;
@@ -186,24 +187,35 @@ export function mergeCodexRateLimits(
   };
 }
 
-/** All exhausted windows must reset before a continuation can run. */
+export function activeCodexUsageLimit(
+  snapshot: CodexRateLimitSnapshot | undefined,
+  now?: DateTime.Utc,
+) {
+  if (!snapshot) return undefined;
+  const nowMs = now === undefined ? undefined : DateTime.toEpochMillis(now);
+  let resetAt: string | undefined;
+  for (const window of planUsageWindows("codex", codexRateLimitsToWindows(snapshot))) {
+    if (window.usedPercent < 100) continue;
+    // All exhausted windows must reset before a continuation can run.
+    if (!window.resetsAt) return { resetAt: null };
+    if (nowMs !== undefined && Date.parse(window.resetsAt) <= nowMs) continue;
+    if (resetAt === undefined || Date.parse(window.resetsAt) > Date.parse(resetAt)) {
+      resetAt = window.resetsAt;
+    }
+  }
+  return resetAt === undefined ? undefined : { resetAt };
+}
+
 export function codexUsageLimitResetAt(
   snapshot: CodexRateLimitSnapshot | undefined,
 ): string | null {
-  if (!snapshot) return null;
-  const windows = codexRateLimitsToWindows(snapshot).filter((window) => window.usedPercent >= 100);
-  if (windows.length === 0 || windows.some((window) => !window.resetsAt)) return null;
-  return windows.reduce<string | null>(
-    (latest, window) =>
-      latest === null || Date.parse(window.resetsAt!) > Date.parse(latest)
-        ? window.resetsAt!
-        : latest,
-    null,
-  );
+  return activeCodexUsageLimit(snapshot)?.resetAt ?? null;
 }
 
 const CODEX_RESET_TEXT =
   /[Tt]ry again at (?:([A-Z][a-z]{2}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) ([AP]M)\./;
+// The Retry-After deadline Codex adds once it gives up on 429s.
+const CODEX_RETRY_AT_TEXT = /[Tt]ry again at (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) UTC\./;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** The zone Codex prints reset times in: its own `TZ`, else the server's. */
@@ -227,6 +239,13 @@ export function codexMessageResetAt(
   failedAt: DateTime.DateTime,
   zone: DateTime.TimeZone,
 ): string | null {
+  const retryAt = CODEX_RETRY_AT_TEXT.exec(message);
+  if (retryAt) {
+    return Option.match(DateTime.make(`${retryAt[1]}T${retryAt[2]}Z`), {
+      onNone: () => null,
+      onSome: (at) => (DateTime.isGreaterThan(at, failedAt) ? DateTime.formatIso(at) : null),
+    });
+  }
   const match = CODEX_RESET_TEXT.exec(message);
   if (!match) return null;
   const [, month, day, year, hour, minute, meridiem] = match;

@@ -1,3 +1,4 @@
+import { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -8,6 +9,7 @@ function setup() {
   let queue: ReturnType<typeof useSubmitAfterNativeImages>;
   let generation = 0;
   let blocked = false;
+  let approvals: Array<{ requestId: RuntimeRequestId }> = [];
   const onSubmit = vi.fn();
   const preparations: Array<(success: boolean) => void> = [];
   const onPasteImages = () => new Promise<boolean>((resolve) => preparations.push(resolve));
@@ -16,6 +18,7 @@ function setup() {
       draftKey: "draft",
       readResetGeneration: () => generation,
       blocked,
+      approvals,
       onPasteImages,
       onSubmit: (action) => {
         if (!blocked) onSubmit(action);
@@ -37,6 +40,11 @@ function setup() {
       blocked = value;
       render();
     },
+    setApprovals(ids: string[]) {
+      approvals = ids.map((id) => ({ requestId: RuntimeRequestId.make(id) }));
+      render();
+      return approvals;
+    },
     reset() {
       generation += 1;
       render();
@@ -52,8 +60,24 @@ function setup() {
   };
 }
 
-it("does not send when conversion finishes without adding an image", async () => {
+it("keeps the draft unsent when an accepted paste fails", async () => {
   using state = setup();
+  const release = state.queue.afterDictation("queue");
+  const finishContext = state.queue.beginContextPaste();
+  act(() => finishContext(false));
+  act(release);
+  expect(state.onSubmit).not.toHaveBeenCalled();
+  const releaseText = state.queue.afterDictation();
+  await act(async () => {
+    const finishText = state.queue.beginTextPaste();
+    releaseText();
+    finishText(false);
+  });
+  expect(state.onSubmit).not.toHaveBeenCalled();
+  state.queue.imagesPending(1);
+  expect(state.queue.deferSend()).toBe(true);
+  act(() => state.queue.imagesPending(-1));
+  expect(state.onSubmit).not.toHaveBeenCalled();
   const paste = state.queue.pasteImages(["image"]);
   expect(state.queue.deferSend()).toBe(true);
   await state.finish(false);
@@ -75,13 +99,32 @@ it("does not send when conversion finishes without adding an image", async () =>
   expect(state.onSubmit).toHaveBeenCalledOnce();
 });
 
-it("waits for other attachment preparation and sends once after all images join the draft", async () => {
+it("sends once when dictation and pastes finish on the original draft", async () => {
   using state = setup();
+  const release = state.queue.afterDictation("steer");
+  const finishContext = state.queue.beginContextPaste();
+  act(release);
+  expect(state.onSubmit).not.toHaveBeenCalled();
+  act(() => finishContext(true));
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer");
+  state.onSubmit.mockClear();
+  const stale = state.queue.afterDictation();
+  const finishStale = state.queue.beginContextPaste();
+  act(stale);
+  state.reset();
+  expect(state.queue.deferSend()).toBe(false);
+  const next = state.queue.beginContextPaste();
+  act(() => finishStale(false));
+  expect(state.queue.isPending()).toBe(true);
+  act(() => next(true));
+  expect(state.onSubmit).not.toHaveBeenCalled();
+  state.queue.imagesPending(2);
+  expect(state.queue.deferSend("queue")).toBe(true);
   const first = state.queue.pasteImages(["first"]);
   const second = state.queue.pasteImages(["second"]);
-  state.queue.deferSend("queue");
   state.queue.deferSend("steer");
   await state.finish(true);
+  act(() => state.queue.imagesPending(-2));
   expect(state.onSubmit).not.toHaveBeenCalled();
   state.setBlocked(true);
   await state.finish(true);
@@ -92,4 +135,15 @@ it("waits for other attachment preparation and sends once after all images join 
   state.setBlocked(true);
   state.setBlocked(false);
   expect(state.onSubmit).toHaveBeenCalledOnce();
+});
+
+it("keeps a dictated draft unsent when another approval arrived after Send", () => {
+  using state = setup();
+  const release = state.queue.afterDictation("steer", state.setApprovals(["a"]));
+  state.setApprovals(["b"]);
+  act(release);
+  expect(state.onSubmit).not.toHaveBeenCalled();
+
+  act(state.queue.afterDictation("steer", state.setApprovals(["b"])));
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer");
 });

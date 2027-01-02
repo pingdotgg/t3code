@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { selectRetainedTurnFoldAssistantIds, type TurnFoldReplyEntry } from "./turnFoldReplies.ts";
+import {
+  findTerminalTurnFoldAssistantIndex,
+  selectRetainedTurnFoldAssistantIds,
+  selectSupersededTurnFoldUpdateIds,
+  selectTurnFoldSteerAnswerIds,
+  type TurnFoldReplyEntry,
+} from "./turnFoldReplies.ts";
 
 describe("turnFoldReplies", () => {
   it("keeps the assistant context immediately before an answered question", () => {
@@ -19,6 +25,71 @@ describe("turnFoldReplies", () => {
       { kind: "assistant", id: "final", text: "Sol round 2 is running." },
     ];
     expect([...selectRetainedTurnFoldAssistantIds(entries)]).toEqual(["context"]);
+  });
+
+  it("folds a brief background update only once a newer reply replaces it", () => {
+    const wake = { kind: "background-wake" } as const;
+    const reply = (id: string, text = "Waiting on one more review."): TurnFoldReplyEntry => ({
+      kind: "assistant",
+      id,
+      text,
+    });
+    const retained = (...entries: TurnFoldReplyEntry[]) => [
+      ...selectRetainedTurnFoldAssistantIds(
+        entries,
+        undefined,
+        selectSupersededTurnFoldUpdateIds(entries),
+      ),
+    ];
+    const answer = reply("answer", "Do not deploy.");
+    const update = reply("update");
+    const final = reply("final", "Both reviews approved.");
+    expect(retained(answer, wake, update, wake, final)).toEqual(["answer"]);
+    // Findings and screenshots stay, even when a tool call ends their run.
+    const report = reply("report", "x".repeat(400));
+    const shot = reply("shot", "![After](/tmp/after.png)");
+    expect(retained(answer, wake, report, { kind: "work" }, wake, shot, wake, final)).toEqual([
+      "answer",
+      "report",
+      "shot",
+    ]);
+    // Nothing replaced it: the next wake never replied, or the user steered after reading it.
+    expect(retained(answer, wake, update, wake)).toEqual(["answer", "update"]);
+    const steer = { kind: "steer" } as const;
+    const progress = reply("progress", "Checking the logs now.");
+    expect(retained(answer, wake, update, wake, progress, { kind: "work" }, steer, final)).toEqual([
+      "answer",
+      "update",
+    ]);
+    // A steer turns the wake run into an answer to the user, even if another notice lands first.
+    expect(retained(answer, wake, steer, wake, reply("steered"), wake, final)).toEqual([
+      "answer",
+      "steered",
+    ]);
+    // So does answering a question.
+    const qa = { kind: "question-answer" } as const;
+    expect(retained(answer, wake, update, qa, reply("decided"), wake, final)).toEqual([
+      "answer",
+      "update",
+      "decided",
+    ]);
+    // A short progress note neither takes the answer's place nor outlives a steer.
+    const note = { ...progress, phase: "commentary" } as const;
+    expect(retained(answer, note, wake, final)).toEqual(["answer"]);
+    const work = { kind: "work" } as const;
+    expect(retained(progress, work, steer, work, wake, final)).toEqual([]);
+    expect(retained(progress, work, qa, work, wake, final)).toEqual([]);
+    // Long replies stay either way.
+    const longNote: TurnFoldReplyEntry = {
+      kind: "assistant",
+      id: "long-note",
+      text: "x".repeat(400),
+      phase: "commentary",
+    };
+    expect(retained(answer, longNote, wake, final)).toEqual(["answer", "long-note"]);
+    expect(retained(report, work, steer, work, wake, final)).toEqual(["report"]);
+    // The prompt's run said nothing, so the first update is its answer.
+    expect(retained({ kind: "work" }, wake, update, wake, final)).toEqual(["update"]);
   });
 
   describe("a short sign-off after an answer", () => {
@@ -57,6 +128,53 @@ describe("turnFoldReplies", () => {
           watch,
         ),
       ).toEqual(["answer"]);
+    });
+    it("keeps a long answer when one tool call separates them", () => {
+      const longAnswer = { ...answer, text: `## Findings\n\n- ${answer.text}\n- ${answer.text}` };
+      const edit = { kind: "work" } as const;
+      expect(retained(longAnswer, edit)).toEqual(["answer"]);
+      // Server paging sees a long reply as this placeholder and must agree.
+      expect(retained({ ...answer, text: "x".repeat(400) }, edit)).toEqual(["answer"]);
+      expect(retained(longAnswer, edit, edit)).toEqual([]);
+      expect(retained(answer, edit)).toEqual([]);
+    });
+    it("excludes delivery=async messages from terminal selection and keeps them inline", () => {
+      const asyncNote: TurnFoldReplyEntry = {
+        kind: "assistant",
+        id: "async-note",
+        text: "Background job finished.",
+        delivery: "async",
+      };
+      // Trailing async notification does not displace the non-async thin sign-off as terminal,
+      // so the substantive answer before the sign-off is still retained alongside the async note.
+      const withTrailingAsync: TurnFoldReplyEntry[] = [
+        answer,
+        watch,
+        { kind: "assistant", id: "final", text: "Watching #25632." },
+        asyncNote,
+      ];
+      expect(findTerminalTurnFoldAssistantIndex(withTrailingAsync)).toBe(2);
+      expect([...selectRetainedTurnFoldAssistantIds(withTrailingAsync)]).toEqual([
+        "async-note",
+        "answer",
+      ]);
+
+      // When the only assistant message is async, there is no terminal reply boundary.
+      const onlyAsync: TurnFoldReplyEntry[] = [{ kind: "work" }, asyncNote];
+      expect(findTerminalTurnFoldAssistantIndex(onlyAsync)).toBe(-1);
+      expect([...selectRetainedTurnFoldAssistantIds(onlyAsync)]).toEqual(["async-note"]);
+
+      // Async notifications between steer and steer replies do not break steer-answer detection.
+      const steeredWithAsync: TurnFoldReplyEntry[] = [
+        { kind: "steer" },
+        asyncNote,
+        { kind: "assistant", id: "steer-ans", text: "Handled steer." },
+        { kind: "assistant", id: "confirm", text: "All set." },
+      ];
+      expect([...selectTurnFoldSteerAnswerIds(steeredWithAsync)]).toEqual(["steer-ans"]);
+      expect([
+        ...selectTurnFoldSteerAnswerIds(steeredWithAsync, { includeConfirmingReply: true }),
+      ]).toEqual(["steer-ans", "confirm"]);
     });
   });
 });

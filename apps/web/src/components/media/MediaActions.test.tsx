@@ -1,5 +1,6 @@
-import { EnvironmentId, ThreadId, type AuthSessionState } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createElement, isValidElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -15,6 +16,10 @@ const state = vi.hoisted(() => ({
   menuFinished: null as (() => void) | null,
 }));
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useCallback: <A,>(callback: A) => callback,
@@ -91,7 +96,7 @@ function openMenu(source: MediaActionSource) {
   };
   const handler = find(MediaActions({ source, children: createElement("img") }));
   if (!handler) throw new Error("Media menu handler missing");
-  handler({
+  const event = {
     defaultPrevented: false,
     preventDefault() {},
     stopPropagation() {},
@@ -100,7 +105,9 @@ function openMenu(source: MediaActionSource) {
     button: 2,
     clientX: 1,
     clientY: 1,
-  });
+  };
+  handler(event);
+  return () => handler(event);
 }
 
 beforeEach(() => {
@@ -127,6 +134,37 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("saves the original image and copies the decoded preview", async () => {
+  const { save, copyImage } = useMediaActions({
+    kind: "image",
+    name: "scan.tiff",
+    src: "https://host.test/scan.tiff",
+    copyImageSrc: "blob:decoded-preview",
+  });
+
+  await save();
+  await copyImage();
+
+  expect(state.download).toHaveBeenCalledWith("https://host.test/scan.tiff", "scan.tiff");
+  expect(state.png).toHaveBeenCalledWith("blob:decoded-preview");
+});
+
+it("copies through the desktop main process, which works while the window is unfocused", async () => {
+  const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
+  const { copyImage } = useMediaActions({
+    kind: "image",
+    name: "image.png",
+    src: "https://host.test/image.png",
+  });
+
+  await copyImage();
+
+  expect(state.png).toHaveBeenCalledWith("https://host.test/image.png");
+  expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
+  expect(state.clipboard).not.toHaveBeenCalled();
+});
+
 it.each(["workspace-file"] as const)(
   "disables denied %s byte actions and prevents imperative requests",
   async (_tag) => {
@@ -148,3 +186,16 @@ it.each(["workspace-file"] as const)(
     expect(state.clipboard).not.toHaveBeenCalled();
   },
 );
+
+it("opens again after a failed menu and while a save is still running", async () => {
+  state.showMenu.mockRejectedValueOnce(new Error("menu unavailable")).mockResolvedValue("save");
+  state.download.mockReturnValue(new Promise(() => {}));
+  const failed = new Promise<void>((resolve) => (state.menuFinished = resolve));
+
+  const open = openMenu({ kind: "image", name: "a.png", src: "https://host.test/a.png" });
+  await failed;
+  open();
+  await vi.waitFor(() => expect(state.download).toHaveBeenCalledTimes(1));
+  open();
+  await vi.waitFor(() => expect(state.download).toHaveBeenCalledTimes(2));
+});

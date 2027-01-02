@@ -46,6 +46,41 @@ export class TranscriptJsonLimitError extends Schema.TaggedError<TranscriptJsonL
   { message: Schema.String },
 ) {}
 
+const STRING_SPECIAL = /["\\\x00-\x1f]/g;
+const UNICODE_ESCAPE = /\\u[\da-fA-F]{4}/y;
+
+// Stops at the closing quote or anything the tokenizer must judge: a raw control character,
+// or an escape that is invalid or split across writes.
+function skipStringContent(chunk: string, start: number) {
+  let i = start;
+  let plainRun = 0;
+  while (i < chunk.length) {
+    const code = chunk.charCodeAt(i);
+    if (code < 32 || code === 34) break;
+    if (code !== 92) {
+      i++;
+      // Regex search is faster on long plain runs such as base64, slower between dense escapes.
+      if (++plainRun === 32) {
+        STRING_SPECIAL.lastIndex = i;
+        if (!STRING_SPECIAL.test(chunk)) return chunk.length;
+        i = STRING_SPECIAL.lastIndex - 1;
+        plainRun = 0;
+      }
+      continue;
+    }
+    plainRun = 0;
+    const escape = chunk[i + 1];
+    if (escape !== undefined && '"\\/bfnrt'.includes(escape)) {
+      i += 2;
+      continue;
+    }
+    UNICODE_ESCAPE.lastIndex = i;
+    if (!UNICODE_ESCAPE.test(chunk)) break;
+    i += 6;
+  }
+  return i;
+}
+
 export function createTranscriptJsonReader(
   reserve: (bytes: number) => void,
   selectPath: (path: JsonPath) => boolean,
@@ -64,6 +99,7 @@ export function createTranscriptJsonReader(
   const tokenize = jsonParser({ packValues: false });
   const assembler = new Assembler();
   let key: string | null = null;
+  let keySelected = false;
   let value = "";
   let depth = 0;
   let complete = false;
@@ -97,6 +133,8 @@ export function createTranscriptJsonReader(
   // Preserve actual keys; adjacent duplicates share a path, but JSON.parse keeps the last value.
   const stack: Array<{ path: JsonPath; key: string | number | null; selected: boolean }> = [];
   let selectedValue = false;
+  let discardingString = false;
+  let tokenizerMayBuffer = false;
   const startValue = () => {
     const parent = stack.at(-1);
     const path = parent?.selected ? [...parent.path, parent.key] : [];
@@ -133,10 +171,12 @@ export function createTranscriptJsonReader(
       case "startString":
       case "startNumber":
         selectedValue = startValue().selected;
+        discardingString = token.name === "startString" && !selectedValue;
         if (selectedValue) assemble(token);
         return;
       case "endString":
       case "endNumber":
+        discardingString = false;
         if (selectedValue) {
           const parent = stack[0];
           if (token.name === "endString" && stack.length === 1 && typeof parent?.key === "string") {
@@ -160,6 +200,7 @@ export function createTranscriptJsonReader(
     if (malformed) return;
     try {
       const tokens = tokenize(input);
+      tokenizerMayBuffer = tokens === none;
       if (tokens === none) return;
       for (const token of tokens.values) {
         if (token.name === "startObject" || token.name === "startArray") {
@@ -172,12 +213,16 @@ export function createTranscriptJsonReader(
         }
         if (token.name === "startKey") {
           key = "";
+          keySelected = stack.at(-1)?.selected !== false;
         } else if (token.name === "stringChunk" && key !== null) {
-          reserve(token.value.length * 2);
-          key += token.value;
+          if (keySelected) {
+            reserve(token.value.length * 2);
+            key += token.value;
+          }
         } else if (token.name === "endKey") {
           selectToken({ name: "keyValue", value: key ?? "" });
           key = null;
+          keySelected = false;
         } else {
           selectToken(token);
         }
@@ -190,8 +235,20 @@ export function createTranscriptJsonReader(
       }
     }
   };
+  const write = (chunk: string) => {
+    let start = 0;
+    // The tokenizer may hold a split escape. Fed single characters, it emits a token exactly when
+    // that buffer empties, and rejects an invalid escape within six.
+    while (discardingString && tokenizerMayBuffer && !malformed && start < chunk.length) {
+      consume(chunk.charAt(start++));
+    }
+    if (discardingString && !tokenizerMayBuffer) start = skipStringContent(chunk, start);
+    if (start === chunk.length) return;
+    consume(chunk.slice(start));
+    tokenizerMayBuffer = true;
+  };
   return {
-    write: (chunk: string) => consume(chunk),
+    write,
     finish: (): unknown => {
       consume(none);
       if (malformed || !complete) return undefined;

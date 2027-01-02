@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Niri exposes its compositor API through a local Unix socket.
-// @effect-diagnostics globalTimers:off -- Bound native socket operations outside Effect fibers.
+// oxlint-disable effecttsgo/node-builtin-import -- Niri exposes its compositor API through a local Unix socket.
+// oxlint-disable effecttsgo/global-timers -- Bound native socket operations outside Effect fibers.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
@@ -214,10 +214,11 @@ export async function captureNiriWindow(path: string): Promise<LinuxWindowSnapsh
     });
     await captured;
     const png = await readPortalPng(NodeURL.pathToFileURL(imagePath).href);
-    const after = decodeWindows(await request(path, "Windows")).Windows.find(
-      (item) => item.id === window.id,
-    );
-    // A changed/closed window still yields an image, but never attach text from its replacement.
+    const windows = await request(path, "Windows")
+      .then(decodeWindows)
+      .catch(() => undefined);
+    const after = windows?.Windows.find((item) => item.id === window.id);
+    // Keep the image, but only attach text if we can confirm the window is unchanged.
     const identityUnchanged =
       after &&
       after.pid === window.pid &&

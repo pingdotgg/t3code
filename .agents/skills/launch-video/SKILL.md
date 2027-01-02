@@ -103,6 +103,12 @@ harness's task stop; it ends its servers' process groups.
   on; the CLI needs them too, because a link introduces the machine by its label.
 - **Linked environments** refuse loopback addresses ("this machine"), and plain http works
   only on tailnet names. `serve.mjs` links to this machine's tailnet DNS name.
+- **Projects on two machines** match by their `origin` URL, never by title, so a thread handoff
+  needs the same remote on both (add it before `createProject`; it is never fetched). Use a host
+  that is not a real forge, or the server looks the repository up with the developer's login.
+- **Agents' own config files** (`~/.claude.json`, `~/.codex/config.toml`, `~/.kiro/...`) are read
+  from `HOME`. Pass `env: { HOME: <fake dir> }` to `startEnvironment` when a screen lists them,
+  or the developer's real servers show up.
 - **Leaks.** Grep the beats for the real hostname, username and tailnet name before
   rendering. `snapshot.mjs` drops hidden inputs' values (they hold local paths).
 - **Timeline rows** (`[data-timeline-row-id]`) are placed by a transform; `rise`/`pop` on one
@@ -124,9 +130,9 @@ Three layers, composited at the end:
    phone, a progress bar, the tablet beat's header and pills, and the outro. `new.sh <dir>
    mobile` starts from the 2.4 story. Its beats are timed by hand in `setup()` against the cuts.
 2. **3D phone** (`phone-3d.mov`): the iPhone recording cut to one 416×904 clip, extracted to
-   `phone-frames/f%04d.jpg`, and rendered onto `iphone-18-pro.glb` by `scripts/phone-3d.mjs
-   <dir>`. It adds a 2 s spin-in before the clip and a 0.3 s exit after it, so a 29.4 s clip
-   occupies 2.0–31.7 s.
+   `phone-frames/f%04d.jpg`, and rendered onto `iphone-18-pro.glb` by
+   `scripts/phone-3d.mjs <dir>`. It adds a 2 s spin-in before the clip and a 0.3 s exit after
+   it, so a 29.4 s clip occupies 2.0–31.7 s.
 3. **Tablet** (optional): an Android tablet recording cut to 1200×750 and placed in the
    story's `.tablet-stage` hole with `assets/tablet-mask.png`.
 
@@ -148,8 +154,9 @@ Steps:
    beat needs by sending their prompts from the device before you record.
 4. **Record** each beat with the `agent-device` command `device_open` returns:
    `record start --scope device <dir>/clipN.mp4`, the taps with `sleep`s between them, then
-   `record stop`. It also writes `clipN.gesture-telemetry.json` with each tap's time; cut
-   from those, not from guesses. Dry-run a flow once to learn coordinates (`snapshot -i
+   `record stop <dir>/clipN.mp4`, run from `<dir>`: without the path the video goes to the
+   current folder, and a `*.gesture-telemetry.json` with each tap's time always does, often
+   under a random name, so rename it to match its clip. Cut from those, not from guesses. Dry-run a flow once to learn coordinates (`snapshot -i
    --json` gives rects in points; iOS taps are in points, Android in pixels) before the take.
 5. **Cut** with `scripts/cut.mjs <spec.json>`: segments (source, from, to, speed),
    optional cover boxes, and `fade` for crossfaded joins. It prints where each segment

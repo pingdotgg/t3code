@@ -1,34 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import type { RelayEnvironmentView } from "../connection/useConnectionController";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
-
-const SHOWCASE_LOCAL_ENVIRONMENT_DISPLAY_URLS: Readonly<Record<string, string>> = {
-  "Moonbase Terminal": "https://moonbase.tail9f3a.ts.net/",
-  "Suspense Station": "https://suspense-vps.hel1.t3.sh/",
-  "Kernel Cabin": "http://100.82.16.5:3773/",
-};
-
-export function applyShowcaseLocalEnvironmentDisplayUrls(
-  environments: ReadonlyArray<ConnectedEnvironmentSummary>,
-): ReadonlyArray<ConnectedEnvironmentSummary> {
-  return environments.map((environment) => ({
-    ...environment,
-    displayUrl:
-      SHOWCASE_LOCAL_ENVIRONMENT_DISPLAY_URLS[environment.environmentLabel] ??
-      environment.displayUrl,
-  }));
-}
-
-export function resolveShowcaseEnvironmentUpdateDisplayUrl(input: {
-  readonly actualDisplayUrl: string;
-  readonly presentedDisplayUrl: string;
-  readonly submittedDisplayUrl: string;
-}): string {
-  return input.submittedDisplayUrl === input.presentedDisplayUrl
-    ? input.actualDisplayUrl
-    : input.submittedDisplayUrl;
-}
 
 const pocketPiId = EnvironmentId.make("showcase-pocket-pi");
 const pocketPiEndpoint = {
@@ -39,12 +12,13 @@ const pocketPiEndpoint = {
 
 export const SHOWCASE_CONNECTED_CLOUD_ENVIRONMENTS: ReadonlyArray<ConnectedEnvironmentSummary> = [
   {
-    environmentId: EnvironmentId.make("showcase-aurora-gpu"),
+    environmentId: EnvironmentId.make("showcase-studio-gpu"),
     // oxlint-disable-next-line t3code/no-untranslated-copy -- showcase fixture data
-    environmentLabel: "Aurora GPU Pod",
-    displayUrl: "https://aurora-gpu.t3.sh",
+    environmentLabel: "Studio GPU Pod",
+    displayUrl: "https://studio-gpu.t3.sh",
     isRelayManaged: true,
     isEnabled: true,
+    isPinned: false,
     connectionState: "connected",
     connectionError: null,
     connectionErrorTraceId: null,

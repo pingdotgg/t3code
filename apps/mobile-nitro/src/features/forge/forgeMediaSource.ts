@@ -1,9 +1,7 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  SOURCE_CONTROL_MEDIA_ASSET,
-  type AssetResource,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { withHttpsScheme } from "@t3tools/client-runtime/pull-request-references";
+import { pullRequestMediaResource } from "@t3tools/client-runtime/pull-request-markdown";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import type { AssetUrlState } from "../../state/assets.ts";
 
@@ -11,6 +9,7 @@ export interface ForgeMediaLocation {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly repository?: string;
+  readonly host?: string | undefined;
 }
 
 export type ForgeMediaSource =
@@ -22,18 +21,13 @@ export function forgeMediaSource(
   url: string,
   location: ForgeMediaLocation | null,
 ): ForgeMediaSource {
-  const fetchUrl = sourceControlClients.mediaUrl(url)?.fetchUrl;
-  return location && fetchUrl
-    ? {
-        environmentId: location.environmentId,
-        resource: {
-          _tag: SOURCE_CONTROL_MEDIA_ASSET,
-          cwd: location.cwd,
-          url: fetchUrl,
-          ...(location.repository ? { repository: location.repository } : {}),
-        },
-      }
-    : { url };
+  const direct = withHttpsScheme(url);
+  const resource = location
+    ? pullRequestMediaResource(direct, location.cwd, location.repository, location.host)
+    : null;
+  return location && resource
+    ? { environmentId: location.environmentId, resource }
+    : { url: direct };
 }
 
 /**
@@ -46,11 +40,19 @@ export function forgeMediaUri(
   asset: AssetUrlState,
 ): { readonly uri: string | null; readonly proxied: boolean; readonly unavailable: boolean } {
   if (!proxied || (asset._tag === "Failure" && asset.reason !== "missing-file-access")) {
-    return { uri: url, proxied: false, unavailable: false };
+    return { uri: withHttpsScheme(url), proxied: false, unavailable: false };
   }
   return {
     uri: asset._tag === "Success" ? asset.url : null,
     proxied: true,
     unavailable: asset._tag === "Failure",
   };
+}
+
+/** The page of `gallery` that tapping `url` opens, or undefined to open the image on its own. */
+export function forgeGalleryIndex(
+  gallery: { items: ReadonlyArray<unknown>; indexByUrl: ReadonlyMap<string, number> },
+  url: string,
+) {
+  return gallery.items.length > 1 ? gallery.indexByUrl.get(url) : undefined;
 }

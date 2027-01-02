@@ -1,17 +1,19 @@
 import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProviderInstanceId,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import {
   AVAILABLE_CONNECTION_STATE,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -93,7 +95,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   ensureClientSettingsHydrated,
   startModelPreferencesMigration,
-  useToggleEnvironmentModelFavorite,
+  useEnvironmentModelFavorites,
 } from "./useSettings";
 
 const primaryId = EnvironmentId.make("primary");
@@ -123,10 +125,14 @@ function FavoriteEditor({
   toggles: Array<() => Promise<void>>;
   onClicked: (pending: Promise<void>) => void;
 }) {
-  const toggle = useToggleEnvironmentModelFavorite(environmentId);
+  const { favorites, toggle } = useEnvironmentModelFavorites(environmentId);
   const onClick = () => toggle(provider, model);
   toggles.push(onClick);
-  return <button onClick={() => onClicked(onClick())}>Toggle favorite</button>;
+  return (
+    <button aria-pressed={favorites.length > 0} onClick={() => onClicked(onClick())}>
+      Toggle favorite
+    </button>
+  );
 }
 
 async function setup() {
@@ -224,6 +230,30 @@ describe("environment favorite toggles", () => {
       expect(durable.get(primaryId)!.favorites).toEqual(favorites);
     },
   );
+
+  it("shows a star while it saves and takes it back when the save fails", async () => {
+    await using fixture = await setup();
+    const { registry, durable, writes, mount, click } = fixture;
+    await mount();
+    const starred = () => document.querySelector("button")!.getAttribute("aria-pressed") === "true";
+
+    const first = click();
+    await act(async () => {});
+    expect(starred()).toBe(true);
+    writes[0]!.finish();
+    await act(() => first);
+    // The reply is in and the settings update is not: the star stays.
+    expect(starred()).toBe(true);
+    await act(async () => registry.set(settingsAtom(primaryId), durable.get(primaryId)!));
+    expect(starred()).toBe(true);
+
+    const second = click();
+    await act(async () => {});
+    expect(starred()).toBe(false);
+    writes[1]!.finish(false);
+    await act(() => second);
+    expect(starred()).toBe(true);
+  });
 });
 
 describe("legacy model preferences migration", () => {

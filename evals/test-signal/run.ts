@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // An eval script, not server code: it shells out to git and reads files directly.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -10,7 +10,9 @@ import * as NodeUtil from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { proxyConfig } from "../shared/proxy.ts";
 import { cases, type Case } from "./cases.ts";
 import { grade, testRange, type Comment } from "./grade.ts";
@@ -23,7 +25,7 @@ const { values } = NodeUtil.parseArgs({
     case: { type: "string", multiple: true },
     samples: { type: "string", default: "2" },
     concurrency: { type: "string", default: "6" },
-    reasoning: { type: "string", default: "low" },
+    reasoning: { type: "string" },
   },
 });
 if (!values.out) throw new Error("Use --out <directory> [--model <id>] [--prompt <file>].");
@@ -33,9 +35,13 @@ const repo = NodePath.resolve(import.meta.dirname, "../..");
 const checkFile =
   values.prompt ?? NodePath.join(repo, ".macroscope/check-run-agents/test-signal.md");
 // Macroscope gives the model the body; the front matter only configures the run.
-const instructions = NodeFS.readFileSync(checkFile, "utf8")
-  .replace(/^---\n[\s\S]*?\n---\n/, "")
-  .trim();
+const rawCheck = NodeFS.readFileSync(checkFile, "utf8");
+const frontmatter = rawCheck.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
+const reasoning =
+  values.reasoning ??
+  frontmatter?.[1]?.match(/^reasoning:\s*["']?([a-z-]+)["']?/im)?.[1]?.toLowerCase() ??
+  "low";
+const instructions = rawCheck.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim();
 const words = instructions.split(/\s+/).length;
 const promptHash = NodeCrypto.createHash("sha256").update(instructions).digest("hex").slice(0, 12);
 const selected = values.case ? cases.filter((entry) => values.case!.includes(entry.id)) : cases;
@@ -216,7 +222,7 @@ const runSample = Effect.fn("evaluateTestSignal.sample")(function* (entry: Case,
       instructions: system(instructions),
       input,
       tools,
-      reasoning: { effort: values.reasoning },
+      reasoning: { effort: reasoning },
       store: false,
       include: ["reasoning.encrypted_content"],
     });

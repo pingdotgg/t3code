@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";
-import type { FontAsset } from "nitro-ui-renderer";
+import { type FontAsset, setDefaultTextFonts } from "nitro-ui-renderer";
 
 import dmSansRegular from "../assets/fonts/DMSans_400Regular.ttf";
 import dmSansMedium from "../assets/fonts/DMSans_500Medium.ttf";
@@ -9,6 +9,7 @@ import dmSansBold from "../assets/fonts/DMSans_700Bold.ttf";
 import mesloRegular from "../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { t3Platform } from "../platform/native.ts";
 import { preferencesAtom } from "../state/preferences.ts";
+import { appAtomRegistry } from "../state/registry.ts";
 import {
   resolveAppearance,
   resolveMobileFontId,
@@ -28,6 +29,9 @@ export interface NativeFontNames {
   readonly medium: string;
   readonly bold: string;
 }
+
+// The renderer resolves this face at the requested weight and keeps letters proportional.
+export const TABULAR_FONT = "system:tabular" as FontAsset;
 
 const SYSTEM_UI_NAME = Platform.OS === "ios" ? "System" : "sans-serif";
 const SYSTEM_MONO_NAME = Platform.OS === "ios" ? "ui-monospace" : "monospace";
@@ -69,15 +73,14 @@ function registerAssetOnce(asset: FontAsset | undefined): void {
 }
 
 /** Lazily registers bundled custom fonts with CoreText so native markdown/diff/terminal views resolve them. */
-export function ensureFontsRegistered(fontId: MobileFontId, monoFontId: MobileMonoFontId): void {
+export function ensureFontsRegistered(fontId: MobileFontId): void {
   if (fontId === "dm-sans") {
     registerAssetOnce(dmSansRegular);
     registerAssetOnce(dmSansMedium);
     registerAssetOnce(dmSansBold);
   }
-  if (monoFontId === "meslo") {
-    registerAssetOnce(mesloRegular);
-  }
+  // Registered for every mono font: the native terminal draws Nerd Font icons with it.
+  registerAssetOnce(mesloRegular);
 }
 
 export interface AppearanceTypography {
@@ -101,8 +104,8 @@ export const appearanceTypographyAtom = Atom.make((get): AppearanceTypography =>
   const appearance = resolveAppearance(preferences);
   const fontId = resolveMobileFontId(preferences.fontId, Platform.OS);
   const monoFontId = preferences.monoFontId;
-  ensureFontsRegistered(fontId, monoFontId);
-  const key = `${appearance.baseFontSize}:${appearance.codeFontSize}:${appearance.terminalFontSize}:${appearance.codeWordBreak ? 1 : 0}:${fontId}:${monoFontId}`;
+  ensureFontsRegistered(fontId);
+  const key = `${appearance.baseFontSize}:${appearance.codeFontSize}:${appearance.terminalFontSize}:${appearance.isCodeFontSizeCustom ? 1 : 0}${appearance.isTerminalFontSizeCustom ? 1 : 0}:${appearance.codeWordBreak ? 1 : 0}:${fontId}:${monoFontId}`;
   return {
     appearance,
     fontId,
@@ -118,6 +121,14 @@ export const appearanceTypographyAtom = Atom.make((get): AppearanceTypography =>
     (left: AppearanceTypography, right: AppearanceTypography) => left.key === right.key,
   ),
   Atom.withLabel("nitro:appearance-typography"),
+);
+
+// Every Text without its own `font` takes the app font, like apps/mobile's AppText. Runs before
+// the first render, then again when the saved preference loads or changes.
+appAtomRegistry.subscribe(
+  appearanceTypographyAtom,
+  (typography) => setDefaultTextFonts(typography.uiFonts),
+  { immediate: true },
 );
 
 export function useAppearanceTypography(): AppearanceTypography {

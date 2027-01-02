@@ -2,6 +2,11 @@ export const COMPOSER_ATTACHMENT_DIRECTORY = "t3-composer-attachments";
 
 const UUID_PATTERN = "[a-f\\d]{8}-[a-f\\d]{4}-[a-f\\d]{4}-[a-f\\d]{4}-[a-f\\d]{12}";
 const GENERATED_FILE_NAME = new RegExp(`^${UUID_PATTERN}-`, "i");
+// Expo stages picks as `<uuid>.<ext>`, or `<uuid>.` or `<uuid>` without an extension.
+const PICKER_CACHE_FILE = new RegExp(
+  `^(?:DocumentPicker|ImagePicker)/${UUID_PATTERN}(?:\\.[^/]*)?$`,
+  "i",
+);
 const IOS_DOCUMENTS_PATH = new RegExp(
   `^(.*/Containers/Data/Application/)${UUID_PATTERN}/Documents$`,
   "i",
@@ -98,4 +103,15 @@ export function resolveOwnedComposerAttachmentFileUri(
   const resolved = new URL(documentDirectoryUri);
   resolved.pathname = `${resolved.pathname.replace(/\/+$/, "")}/${COMPOSER_ATTACHMENT_DIRECTORY}/${encodeURIComponent(location.name)}`;
   return resolved.href;
+}
+
+/** Only copies Expo's pickers staged in our cache are ours to delete; picks can be external files. */
+export function isPickerCacheFile(uri: string, cacheDirectoryUri: string): boolean {
+  const path = fileUriPath(uri);
+  const cachePath = fileUriPath(cacheDirectoryUri)?.replace(/\/+$/, "");
+  if (!path || !cachePath) {
+    return false;
+  }
+  const prefix = `${cachePath}/`;
+  return path.startsWith(prefix) && PICKER_CACHE_FILE.test(path.slice(prefix.length));
 }

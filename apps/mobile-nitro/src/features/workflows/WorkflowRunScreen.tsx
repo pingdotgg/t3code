@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { askedAgo, workflowStartedAgo } from "@t3tools/client-runtime/relative-time";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
@@ -11,9 +12,11 @@ import {
   type WorkflowBeat,
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
+  withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -26,6 +29,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -35,7 +39,6 @@ import {
   Facts,
   plain,
   reportFailure,
-  timeAgo,
   useWorkflowSessionId,
   useWorkflowThreadTarget,
   workflowQueryError,
@@ -107,9 +110,12 @@ function QuestionCard(props: {
           <Text fontSize={12} fontWeight="medium" color={theme.warningForeground}>
             {m(msg({ context: "workflow run status: it waits on a person" })`Needs you`)}
           </Text>
-          <Text fontSize={12} color={theme.muted}>
-            {m(msg`asked ${{ time: timeAgo(question.askedAt, m) }}`)}
-          </Text>
+          <RelativeTimeText
+            timestamp={question.askedAt}
+            sentence={askedAgo}
+            fontSize={12}
+            color={theme.muted}
+          />
         </View>
       )}
       <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
@@ -247,8 +253,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     navigation.push("WorkflowStep", { environmentId, runId: run.runId, step, title });
 
   const state = workflowRunState(node, m);
-  const steps = detail?.steps;
-  const feed = steps === undefined ? null : workflowRunFeedOf(node, steps);
+  const feed = detail === null ? null : workflowRunFeedOf(node, detail);
   const beats = (feed ?? []).flatMap((row) =>
     row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
   );
@@ -303,7 +308,8 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     </Card>
   );
   const ended = run.endedAt !== null;
-  const resultLines = workflowResultLines(run.result);
+  // A list sends a large result cut short; the run itself has all of it.
+  const resultLines = workflowResultLines(detail?.run.result ?? run.result);
   // A result worth showing says more than the last answer it may only repeat.
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
@@ -312,7 +318,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     !(resultLines.length === 1 && answered !== null && resultLines[0]?.value === answered.choice);
 
   return (
-    <ScrollPage gap={12} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
+    <ScrollPage lazy gap={12} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
       <View key="header" layout={{ gap: 4, paddingLeft: 4, paddingRight: 4 }}>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
           <Text fontSize={18} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>
@@ -324,9 +330,15 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
         </View>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <WorkflowChip name={run.workflow} />
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
-            {m(msg`${{ workflow: run.workflow }} · started ${{ time: timeAgo(run.startedAt, m) }}`)}
-          </Text>
+          <RelativeTimeText
+            timestamp={run.startedAt}
+            sentence={workflowStartedAgo(run.workflow)}
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: 1 }}
+          />
         </View>
         {run.subject === undefined ? null : (
           <Pressable
@@ -335,8 +347,9 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
           >
             <Text
               fontSize={14}
-              color={openSubject === null ? theme.secondary : theme.primary}
+              color={openSubject === null ? theme.secondary : theme.primaryText}
               numberOfLines={1}
+              iosRenderer="label"
             >
               {workflowSubjectLine(run.subject)}
             </Text>
@@ -436,8 +449,25 @@ export function WorkflowRunScreen() {
   const params = useRoute().params as DetailRoutes["WorkflowRun"];
   const { environmentId, runId } = params;
   const liveResult = useAtomValue(serverEnvironment.workflowsLive({ environmentId, input: {} }));
-  const snapshot = AsyncResult.getOrElse(liveResult, () => null);
+  // A run the list leaves out is read on its own: the list holds only the newest runs.
+  const detailResult = useAtomValue(
+    serverEnvironment.workflowRun({ environmentId, input: { runId } }),
+  );
+  const live = AsyncResult.getOrElse(liveResult, () => null);
+  const lookingUp =
+    live !== null &&
+    !live.runs.some((run) => run.runId === runId) &&
+    detailResult._tag === "Initial";
+  const snapshot =
+    live === null || lookingUp
+      ? null
+      : withWorkflowRun(
+          live,
+          AsyncResult.getOrElse(detailResult, () => null),
+        );
   const liveError = liveResult._tag === "Failure" ? workflowQueryError(liveResult.cause, m) : null;
+  const unlistedError =
+    detailResult._tag === "Failure" ? workflowQueryError(detailResult.cause, m) : null;
   const node =
     snapshot === null
       ? undefined
@@ -454,7 +484,7 @@ export function WorkflowRunScreen() {
       ) : node === undefined ? (
         <CenteredMessage
           title={m(msg("This run is not in the list"))}
-          detail={m(msg("It may be older than the runs this server still lists."))}
+          detail={unlistedError ?? m(msg("It may be older than the runs this server still lists."))}
         />
       ) : (
         <RunBody key={node.run.runId} environmentId={environmentId} node={node} />
