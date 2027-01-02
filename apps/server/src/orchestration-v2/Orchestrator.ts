@@ -21896,7 +21896,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (accepted.length === 0) continue;
         const taskIds = new Set(accepted.flatMap(({ ownership }) => ownership.taskIds));
         // The results of a thread the user took back are no news to its former captain.
-        const childThreadIds = new Set(yield* projectionStore.listAppOwnedChildThreadIds(threadId));
+        const childThreadIds = new Set(
+          yield* projectionStore.listAppOwnedChildThreadIds(threadId, { includeDeleted: true }),
+        );
         const nextTaskStates = new Map(
           projection.subagents
             .filter((task) => task.childThreadId === null || childThreadIds.has(task.childThreadId))
