@@ -40,7 +40,7 @@ export const WrappedHistory = Schema.Struct({
       f: WrappedFamily,
       m: Schema.optionalKey(WrappedIndex),
       phone: Schema.optionalKey(Schema.Literal(1)),
-      /** An answer or approval feedback recorded without the client that sent it. */
+      /** An answer or approval feedback whose device is unknown. */
       serverReply: Schema.optionalKey(Schema.Literal(1)),
       /** Set for answers to agents and slash commands, which only count in comparisons. */
       untyped: Schema.optionalKey(Schema.Literal(1)),

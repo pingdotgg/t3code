@@ -299,8 +299,10 @@ const make = Effect.gen(function* () {
       .map((row): WrappedHistory["prompts"][number] => {
         const named = model(row.driver, row.model);
         const answer = row.messageId.startsWith("async-answer:");
-        const serverReply =
-          row.source === "server" && (answer || row.messageId.startsWith("approval-feedback:"));
+        // Clients do not say where an answer came from, so "web" on one is only the default.
+        const serverReply = answer
+          ? row.source !== "mobile"
+          : row.source === "server" && row.messageId.startsWith("approval-feedback:");
         const typed =
           !isSlashCommand({ text: row.opening ?? "", attachments: [] }) &&
           !answer &&

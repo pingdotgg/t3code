@@ -697,15 +697,16 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
     const model = (index: number | undefined) => (index === undefined ? undefined : models[index]);
     for (const { t, at, f, m, phone, serverReply, untyped } of history.prompts) {
       if (!isNew("prompt", thread(t), at)) continue;
-      const fromPhone = phone === 1;
       prompts.push({
         threadId: thread(t),
         sentAt: at,
         family: f,
         model: model(m),
-        fromPhone,
+        fromPhone: phone === 1,
         serverReply:
-          serverReply === 1 || (!fromPhone && serverReplies.has(promptKey(thread(t), at))),
+          history.marksServerReplies === 1
+            ? serverReply === 1
+            : phone !== 1 && serverReplies.has(promptKey(thread(t), at)),
         typed: untyped !== 1,
       });
     }
