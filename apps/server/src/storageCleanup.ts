@@ -961,11 +961,13 @@ const make = Effect.gen(function* () {
     return false;
   });
 
+  const fullCommitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
   // Use two small Git reads: statusDetailsLocal also diffs and counts for every worktree.
   // Task-folder checkouts pass undefined to accept any branch: no thread branch follows them,
   // and removal keeps branches. "detached" is a detached HEAD on no branch: `heldHead` is the
   // commit there that outlasts removal, held by a merged pull request or by T3 for a resume.
-  const branchChanged = Effect.fn("StorageCleanup.branchChanged")(function* (
+  const inspectBranch = Effect.fn("StorageCleanup.branchChanged")(function* (
     cwd: string,
     branch: string | null | undefined,
     heldHead?: string,
@@ -1045,7 +1047,76 @@ const make = Effect.gen(function* () {
     if (born === null) return true;
     if (born.exitCode !== 0) return "unborn";
     const name = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
-    return branch !== undefined && name !== branch;
+    if (branch !== undefined && name !== branch) return true;
+    const commitSha = trimAsciiWhitespace(born.stdout);
+    return fullCommitId.test(commitSha) ? { commitSha } : false;
+  });
+
+  const branchChanged = (cwd: string, branch: string | null | undefined, heldHead?: string) =>
+    inspectBranch(cwd, branch, heldHead).pipe(
+      Effect.map((result) => (typeof result === "object" ? false : result)),
+    );
+
+  const branchIntegrated = Effect.fn("StorageCleanup.branchIntegrated")(function* (
+    cwd: string,
+    head: string,
+    base: string,
+  ) {
+    if (head === base) return true;
+    // Check `base...head` without diffing blobs: a merge strictly on `head`'s side can never be
+    // dropped by `--cherry-pick`, and any non-empty output already proves `head` is not an
+    // ancestor of `base`. Empty, failed, or truncated reads fall back so this never authorizes
+    // removal.
+    const rightOnly = yield* git
+      .execute({
+        operation: "StorageCleanup.uniqueMerge",
+        cwd,
+        args: ["rev-list", "--parents", "--right-only", "--max-count=4096", `${base}...${head}`],
+        env: { GIT_NO_LAZY_FETCH: "1" },
+        allowNonZeroExit: true,
+        maxOutputBytes: 1024 * 1024,
+        appendTruncationMarker: true,
+      })
+      .pipe(Effect.orElseSucceed(() => null));
+    let diverged = false;
+    if (
+      rightOnly?.exitCode === 0 &&
+      !rightOnly.stdoutTruncated &&
+      !rightOnly.stderrTruncated &&
+      rightOnly.stderr === ""
+    ) {
+      const stdout = trimAsciiWhitespace(rightOnly.stdout);
+      if (stdout !== "") {
+        const lines = stdout.split(/\r?\n/);
+        if (lines.every((line) => line.split(" ").every((id) => fullCommitId.test(id)))) {
+          if (lines.some((line) => line.split(" ").length > 2)) return false;
+          diverged = true;
+        }
+      }
+    }
+    if (!diverged) {
+      const ancestor = yield* git.execute({
+        operation: "StorageCleanup.integratedBranch",
+        cwd,
+        args: ["merge-base", "--is-ancestor", head, base],
+        allowNonZeroExit: true,
+      });
+      if (ancestor.exitCode === 0) return true;
+    }
+    // A rebase or cherry-pick land rewrites SHAs; patch-equivalent commits still count.
+    // Merge commits have no patch id, so `--cherry-pick` never drops them.
+    const patches = yield* git.execute({
+      operation: "StorageCleanup.integratedPatches",
+      cwd,
+      args: ["rev-list", "--cherry-pick", "--right-only", `${base}...${head}`],
+      allowNonZeroExit: true,
+      appendTruncationMarker: true,
+    });
+    return (
+      patches.exitCode === 0 &&
+      !patches.stdoutTruncated &&
+      trimAsciiWhitespace(patches.stdout) === ""
+    );
   });
 
   // Nothing watches an idle worktree, so its threads still record the branch it left.
@@ -1932,6 +2003,103 @@ const make = Effect.gen(function* () {
     // Failures are cached too, so one broken repository costs one fetch per sweep.
     const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
     const defaultBranches = new Map<string, string | null>();
+    const repoPrimaryRemotes = new Map<string, Exit.Exit<string | null, GitCommandError>>();
+    const repoProjectHeads = new Map<
+      string,
+      Exit.Exit<{ readonly defaultRef: string; readonly branch: string } | null, GitCommandError>
+    >();
+    const repoBaseCommits = new Map<
+      string,
+      Exit.Exit<{ readonly commitSha: string }, GitCommandError>
+    >();
+    const repoCommonDirs = new Map<string, string | null>();
+    const getRepoCommonDir = Effect.fn("StorageCleanup.repoCommonDir")(function* (
+      repositoryCwd: string,
+    ) {
+      const cached = repoCommonDirs.get(repositoryCwd);
+      if (cached !== undefined) return cached;
+      const dotGit = path.join(repositoryCwd, ".git");
+      const stat = yield* fs.lstat(dotGit).pipe(Effect.orElseSucceed(() => null));
+      const resolved =
+        stat?.type === "Directory"
+          ? yield* fs.realPath(dotGit).pipe(Effect.orElseSucceed(() => null))
+          : null;
+      repoCommonDirs.set(repositoryCwd, resolved);
+      return resolved;
+    });
+    const getWorktreeCommonDir = Effect.fn("StorageCleanup.worktreeCommonDir")(function* (
+      worktreePath: string,
+    ) {
+      const adminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
+      if (adminDir === null) return null;
+      const commondir = yield* fs
+        .readFileString(path.join(adminDir, "commondir"))
+        .pipe(Effect.orElseSucceed(() => null));
+      if (commondir === null) return null;
+      return yield* fs
+        .realPath(path.resolve(adminDir, commondir.trim()))
+        .pipe(Effect.orElseSucceed(() => null));
+    });
+    const getRepoPrimaryRemote = Effect.fn("StorageCleanup.repoPrimaryRemote")(function* (
+      repositoryCwd: string,
+    ) {
+      let cached = repoPrimaryRemotes.get(repositoryCwd);
+      if (cached === undefined) {
+        cached = yield* Effect.exit(
+          Effect.gen(function* () {
+            const remotes = yield* git.execute({
+              operation: "StorageCleanup.listRemotes",
+              cwd: repositoryCwd,
+              args: ["remote"],
+            });
+            return remotes.stdout.trim() === ""
+              ? null
+              : yield* git.resolvePrimaryRemoteName(repositoryCwd);
+          }),
+        );
+        repoPrimaryRemotes.set(repositoryCwd, cached);
+      }
+      return yield* cached;
+    });
+    const getRepoProjectHead = Effect.fn("StorageCleanup.repoProjectHead")(function* (
+      repositoryCwd: string,
+    ) {
+      let cached = repoProjectHeads.get(repositoryCwd);
+      if (cached === undefined) {
+        cached = yield* Effect.exit(
+          git
+            .execute({
+              operation: "StorageCleanup.resolveProjectBranch",
+              cwd: repositoryCwd,
+              args: ["symbolic-ref", "--quiet", "HEAD"],
+              allowNonZeroExit: true,
+            })
+            .pipe(
+              Effect.map((projectHead) => {
+                if (projectHead.exitCode !== 0) return null;
+                const defaultRef = trimAsciiWhitespace(projectHead.stdout);
+                return { defaultRef, branch: defaultRef.slice("refs/heads/".length) };
+              }),
+            ),
+        );
+        repoProjectHeads.set(repositoryCwd, cached);
+      }
+      return yield* cached;
+    });
+    const getRepoBaseCommit = Effect.fn("StorageCleanup.repoBaseCommit")(function* (
+      repositoryCwd: string,
+      defaultRef: string,
+    ) {
+      const key = `${repositoryCwd}\0${defaultRef}`;
+      let cached = repoBaseCommits.get(key);
+      if (cached === undefined) {
+        cached = yield* Effect.exit(
+          git.resolveCommit({ cwd: repositoryCwd, revision: defaultRef }),
+        );
+        repoBaseCommits.set(key, cached);
+      }
+      return yield* cached;
+    });
     // Pre-lease screening caches project realPaths per sweep; under-lease checks always resolve afresh.
     const projectRealPaths = new Map<string, string>();
     const resolveDefaultBranch = Effect.fnUntraced(function* (
@@ -2565,7 +2733,9 @@ const make = Effect.gen(function* () {
           );
           if (root?.type !== "Directory") return keep("project folder is missing");
         }
-        const changed = yield* branchChanged(worktreePath, thread.branch);
+        const inspected = yield* inspectBranch(worktreePath, thread.branch);
+        const resolvedHead = typeof inspected === "object" ? inspected : null;
+        const changed = resolvedHead === null ? inspected : false;
         if (changed === "unborn") return keep("branch ref is missing");
         // A detached commit on no branch survives removal when a merged pull request holds it, or
         // when the worktree is due by age: removal then saves it for the thread to resume on. That
@@ -2590,19 +2760,12 @@ const make = Effect.gen(function* () {
         if (changed !== false && !detached) return yield* keepChanged;
         const keepNotDue = (reason: string) =>
           detached ? keepChanged : Effect.sync(() => keep(reason));
-        const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+        const head =
+          resolvedHead ?? (yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" }));
         let trackedHeads: ReadonlyMap<string, string> | null = null;
         if (!eligible) {
           const repositoryCwd = path.resolve(project.workspaceRoot);
-          const remotes = yield* git.execute({
-            operation: "StorageCleanup.listRemotes",
-            cwd: repositoryCwd,
-            args: ["remote"],
-          });
-          const remote =
-            remotes.stdout.trim() === ""
-              ? null
-              : yield* git.resolvePrimaryRemoteName(repositoryCwd);
+          const remote = yield* getRepoPrimaryRemote(repositoryCwd);
           let branch: string | null | undefined;
           let defaultRef: string;
           // The project checkout has nothing of its own to ship and no pull request to wait for.
@@ -2614,16 +2777,10 @@ const make = Effect.gen(function* () {
                   ? notDueReason
                   : "no remote is configured for merged-worktree cleanup",
               );
-            const projectHead = yield* git.execute({
-              operation: "StorageCleanup.resolveProjectBranch",
-              cwd: repositoryCwd,
-              args: ["symbolic-ref", "--quiet", "HEAD"],
-              allowNonZeroExit: true,
-            });
-            if (projectHead.exitCode !== 0)
-              return yield* keepNotDue("project branch is unavailable");
-            defaultRef = trimAsciiWhitespace(projectHead.stdout);
-            branch = defaultRef.slice("refs/heads/".length);
+            const projectHead = yield* getRepoProjectHead(repositoryCwd);
+            if (projectHead === null) return yield* keepNotDue("project branch is unavailable");
+            defaultRef = projectHead.defaultRef;
+            branch = projectHead.branch;
           } else {
             branch = yield* resolveDefaultBranch(repositoryCwd, remote);
             if (branch === null) return yield* keepNotDue("default branch is unavailable");
@@ -2645,41 +2802,16 @@ const make = Effect.gen(function* () {
             }
             yield* refresh;
           }
-          const base = yield* git.resolveCommit({
-            cwd: worktreePath,
-            revision: defaultRef,
-          });
-          const ancestor = yield* git.execute({
-            operation: "StorageCleanup.integratedBranch",
-            cwd: worktreePath,
-            args: ["merge-base", "--is-ancestor", head.commitSha, base.commitSha],
-            allowNonZeroExit: true,
-          });
-          // A rebase or cherry-pick land rewrites SHAs; patch-equivalent commits still count.
-          // Merge commits have no patch id, so `--cherry-pick` never drops them.
-          const integrated =
-            ancestor.exitCode === 0 ||
-            (yield* git
-              .execute({
-                operation: "StorageCleanup.integratedPatches",
+          const repoCommonDir = yield* getRepoCommonDir(repositoryCwd);
+          const sameRepo =
+            repoCommonDir !== null && (yield* getWorktreeCommonDir(worktreePath)) === repoCommonDir;
+          const base = sameRepo
+            ? yield* getRepoBaseCommit(repositoryCwd, defaultRef)
+            : yield* git.resolveCommit({
                 cwd: worktreePath,
-                args: [
-                  "rev-list",
-                  "--cherry-pick",
-                  "--right-only",
-                  `${base.commitSha}...${head.commitSha}`,
-                ],
-                allowNonZeroExit: true,
-                appendTruncationMarker: true,
-              })
-              .pipe(
-                Effect.map(
-                  (result) =>
-                    result.exitCode === 0 &&
-                    !result.stdoutTruncated &&
-                    trimAsciiWhitespace(result.stdout) === "",
-                ),
-              ));
+                revision: defaultRef,
+              });
+          const integrated = yield* branchIntegrated(worktreePath, head.commitSha, base.commitSha);
           eligible = !detached && integrated && unchangedApplies;
           if (eligible)
             removalReason =
