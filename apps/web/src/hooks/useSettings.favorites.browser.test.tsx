@@ -163,7 +163,7 @@ async function setup() {
       id,
       Atom.make<AsyncResult.AsyncResult<SupervisorConnectionState>>(
         connectionState("connected", 1),
-      ),
+      ).pipe(Atom.keepAlive),
     );
     durable.set(id, initialSettings);
   }
@@ -245,6 +245,7 @@ describe("environment favorite toggles", () => {
   });
 
   it.each([
+    { lost: "connection before the tap", starred: true },
     { lost: "request", starred: true },
     { lost: "reply", starred: false },
   ])("after a lost $lost, reconnecting leaves starred=$starred", async ({ lost, starred }) => {
@@ -252,8 +253,13 @@ describe("environment favorite toggles", () => {
     const { registry, click, mount, writes, durable } = fixture;
     const connection = state.connections.get(primaryId)!;
     await mount();
-    state.persist.mockResolvedValueOnce(AsyncResult.failure(Cause.interrupt()));
+    if (lost === "connection before the tap") {
+      await act(() => registry.set(connection, connectionState("offline", 1)));
+    } else {
+      state.persist.mockResolvedValueOnce(AsyncResult.failure(Cause.interrupt()));
+    }
     await act(click);
+    expect(writes).toHaveLength(0);
     expect(fixture.starred()).toBe(true);
     if (lost === "reply") {
       // The star landed, and another client removed it before this one reconnected.
