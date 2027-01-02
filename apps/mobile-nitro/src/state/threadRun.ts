@@ -287,25 +287,41 @@ const savingAtomFamily = Atom.family((key: string) =>
   Atom.make((get) => key in get(queuedRunEdits.savingAtom)),
 );
 
-/** An edit can end while the user is elsewhere, so its notice waits on the thread for the composer. */
-const queuedEditExitNoticesAtom = Atom.make<Readonly<Record<string, string>>>({}).pipe(
-  Atom.keepAlive,
-);
-const NO_NOTICE = Atom.make<string | null>(null);
-const exitNoticeAtomFamily = Atom.family((key: string) =>
-  Atom.make((get) => get(queuedEditExitNoticesAtom)[key] ?? null),
-);
-
-export function useQueuedEditExitNotice(ref: ThreadRef | null): string | null {
-  return useAtomValue(ref === null ? NO_NOTICE : exitNoticeAtomFamily(threadKey(ref)));
+export interface ComposerNotice {
+  readonly text: string;
+  /** Background work refused the message, so the notice says to press Stop. */
+  readonly blockedByBackgroundWork?: boolean;
 }
 
-export function clearQueuedEditExitNotice(ref: ThreadRef) {
+/**
+ * Why a queued edit ended or a message came back. Either can happen while the user is elsewhere, so
+ * the notice waits on the thread for the composer.
+ */
+const composerNoticesAtom = Atom.make<Readonly<Record<string, ComposerNotice>>>({}).pipe(
+  Atom.keepAlive,
+);
+const NO_NOTICE = Atom.make<ComposerNotice | null>(null);
+const composerNoticeFamily = Atom.family((key: string) =>
+  Atom.make((get) => get(composerNoticesAtom)[key] ?? null),
+);
+
+export function useComposerNotice(ref: ThreadRef | null): ComposerNotice | null {
+  return useAtomValue(ref === null ? NO_NOTICE : composerNoticeFamily(threadKey(ref)));
+}
+
+export function setComposerNotice(ref: ThreadRef, notice: ComposerNotice) {
+  appAtomRegistry.set(composerNoticesAtom, {
+    ...appAtomRegistry.get(composerNoticesAtom),
+    [threadKey(ref)]: notice,
+  });
+}
+
+export function clearComposerNotice(ref: ThreadRef) {
   const key = threadKey(ref);
-  const notices = appAtomRegistry.get(queuedEditExitNoticesAtom);
+  const notices = appAtomRegistry.get(composerNoticesAtom);
   if (!(key in notices)) return;
   const { [key]: _shown, ...rest } = notices;
-  appAtomRegistry.set(queuedEditExitNoticesAtom, rest);
+  appAtomRegistry.set(composerNoticesAtom, rest);
 }
 
 export function useQueuedRunEdit(ref: ThreadRef | null): QueuedRunEdit | null {
@@ -415,9 +431,8 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
       (recoveredText.trim() !== "" || attachments.length > 0 || pasting) && threadDraftEmpty,
   });
   if (exit !== "clean") {
-    appAtomRegistry.set(queuedEditExitNoticesAtom, {
-      ...appAtomRegistry.get(queuedEditExitNoticesAtom),
-      [key]:
+    setComposerNotice(ref, {
+      text:
         exit === "kept"
           ? mNow(msg("That message already started. Your edit is back in the composer."))
           : mNow(msg("That message already started, so the edit was discarded.")),
@@ -489,12 +504,11 @@ export function installMovedThreadDrafts(): () => void {
 export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
   if (isQueuedRunEditSaving(ref)) return;
-  const previous = queuedRunEdits.get(key);
-  // The queue's row for the open edit asks again; that edit keeps what was typed and attached.
-  if (previous?.runId === edit.runId) return;
+  // Only Save or Cancel ends an edit, so asking again, from its own row or another message's,
+  // keeps what was typed and attached.
+  if (queuedRunEdits.get(key) !== null) return;
   globalVoiceSession.cancel(key);
-  clearQueuedEditExitNotice(ref);
-  if (previous !== null) discardEditDraft(ref, previous.runId);
+  clearComposerNotice(ref);
   discardEditDraft(ref, edit.runId);
   const referenced = new Set(
     collectComposerContextReferences(edit.originalText).map((reference) => reference.contextId),
@@ -581,7 +595,7 @@ export async function saveQueuedRunEdit(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
-  // Switching edits would discard the draft and its files while the upload is in flight.
+  // Cancelling would discard the draft and its files while the upload is in flight.
   const finish = queuedRunEdits.startSave(key);
   if (finish === null) return null;
   const uploaded = await uploadAttachmentsForSend(ref.environmentId, added).catch(
