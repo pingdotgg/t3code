@@ -647,10 +647,13 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineLiveFollowEnabled,
   ]);
 
-  /** Arms the anchor for a message the user just sent, before its run exists. */
+  /**
+   * Arms the anchor for a message the user just sent, before its run exists.
+   * A reader who scrolled up to history keeps their position and Scroll to end.
+   */
   const anchorNewTurn = (threadKey: string, messageId: MessageId) => {
+    if (readFollow().mode !== "following") return;
     if (boundaryScrollRef.current?.visit === visit) cancelBoundaryScroll();
-    followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
     setTimelineAnchor({ threadKey, messageId });

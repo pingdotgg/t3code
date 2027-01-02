@@ -3896,3 +3896,106 @@ it("fills a secret request field that holds only whitespace from a composer past
   expect(filled).toBe(true);
   expect(input.value).toBe("sk-test-dummy-value");
 });
+
+describe("MessagesTimeline follow on send", () => {
+  function SendingWhileReadingTimeline({
+    entries: initialEntries,
+    routeThreadKey,
+  }: {
+    entries: Entry[];
+    routeThreadKey: string;
+  }) {
+    const [staticProps] = useState(baseProps);
+    const [entries, setEntries] = useState(initialEntries);
+    const [anchor, setAnchor] = useState<{
+      readonly threadKey: string | null;
+      readonly messageId: MessageId | null;
+    }>({ threadKey: routeThreadKey, messageId: null });
+    const listRef = useRef<LegendListRef | null>(null);
+    const follow = useTimelineFollow({
+      legendListRef: listRef,
+      composerTimelineInset: 0,
+      routeThreadKey,
+      activeThreadKey: routeThreadKey,
+      isServerThread: false,
+      detailLoaded: false,
+      conversationRows: [],
+      workRows: [],
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: entries,
+      timelineAnchorMessageId: anchor.messageId,
+      setTimelineAnchor: setAnchor,
+    });
+    const send = () => {
+      const id = MessageId.make("sent-while-reading");
+      follow.anchorNewTurn(routeThreadKey, id);
+      setEntries((current) => [...current, message("Sent from older history", {}, id)]);
+    };
+    return (
+      <div className="relative flex h-80 w-[640px] flex-col">
+        <output aria-label="Follow mode">
+          {follow.timelineLiveFollowEnabled ? "following" : "released"}
+        </output>
+        <MessagesTimeline
+          {...staticProps}
+          listRef={listRef}
+          routeThreadKey={routeThreadKey}
+          displayThreadKey={routeThreadKey}
+          timelineEntries={entries}
+          anchorMessageId={anchor.messageId}
+          onAnchorReady={follow.onTimelineAnchorReadyStable}
+          onAnchorSizeChanged={follow.onTimelineAnchorSizeChangedStable}
+          liveFollowEnabled={follow.timelineLiveFollowEnabled}
+          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onViewportAttach={follow.attachTimelineViewport}
+        />
+        <button onClick={send}>Send from history</button>
+        {follow.showScrollToBottom ? (
+          <ScrollToEndButton
+            summary={null}
+            bottom={4}
+            onScrollToEnd={() => follow.scrollToEnd(true)}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  it("keeps the reading position and Scroll to end when sending while reading history", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-send-${Math.random().toString(36).slice(2)}`;
+    const entries = Array.from({ length: 16 }, (_, index) => [
+      message(`Question ${index}`, {}, `send-user-${index}`),
+      message(`Answer ${index} `.repeat(40), { role: "assistant" }, `send-assistant-${index}`),
+    ]).flat();
+    await using screen = await renderElement(
+      <SendingWhileReadingTimeline entries={entries} routeThreadKey={routeThreadKey} />,
+    );
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+      expect(distanceFromEnd()).toBeLessThanOrEqual(1);
+    });
+
+    await userEvent.wheel(viewport, { delta: { y: -900 } });
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+    const readingTop = viewport.scrollTop;
+    expect(distanceFromEnd()).toBeGreaterThan(300);
+
+    await click(screen.button("Send from history"));
+    await expect.element(screen.getByText("Sent from older history")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("status", { name: "Follow mode" }))
+      .toHaveTextContent("released");
+    expect(Math.abs(viewport.scrollTop - readingTop)).toBeLessThanOrEqual(1);
+
+    await click(screen.button("Scroll to end"));
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThanOrEqual(1));
+    expect(screen.buttons("Scroll to end")).toEqual([]);
+  });
+});
