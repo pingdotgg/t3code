@@ -715,6 +715,13 @@ const deriveCodexTurnId = (nativeTurnId: string) =>
     }),
   );
 
+const MANAGED_RUNTIME = {
+  config: DEFAULT_CODEX_SETTINGS,
+  environment: {},
+  revision: "managed",
+  modelProvider: "openai_token_sharing",
+};
+
 const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(function* (
   options: {
     readonly scenario?: string;
@@ -723,6 +730,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
+    readonly resolveRuntime?: CodexAdapter.CodexAdapterOptions["resolveRuntime"];
     readonly sampleUsage?: CodexAdapter.CodexAdapterOptions["sampleUsage"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
     readonly backgroundCompaction?: Effect.Effect<boolean>;
@@ -758,6 +766,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
+    ...(options.resolveRuntime === undefined ? {} : { resolveRuntime: options.resolveRuntime }),
     digest: yield* Digest.Digest,
     fileSystem: yield* FileSystem.FileSystem,
     idAllocator: yield* IdAllocator.IdAllocatorV2,
@@ -3990,6 +3999,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       assert.isTrue(
         resumeRequests.every((r) => (r.params as { readonly excludeTurns?: boolean }).excludeTurns),
       );
+      assert.isFalse(resumeRequests.some((r) => Predicate.hasProperty(r.params, "modelProvider")));
       yield* harness.awaitEventOf(
         "provider_session.updated",
         () => harness.eventsOf("provider_session.updated").length >= 4,
@@ -4007,6 +4017,37 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         `resume for ${explicitThreadId}`,
         null,
       ]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #54262 a managed instance resumed a thread saved on `openai` and 401'd every turn
+  it.effect("resumes a managed thread only on the managed provider", () =>
+    Effect.gen(function* () {
+      let modelProvider = "openai_token_sharing";
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "codex-managed-resume-provider",
+        resolveRuntime: Effect.succeed(MANAGED_RUNTIME),
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/resume"
+              ? Effect.succeed({
+                  thread: { id: "fake-codex-thread-1", updatedAt: 1 },
+                  modelProvider,
+                })
+              : method === "thread/unsubscribe"
+                ? Effect.succeed({ status: "unsubscribed" })
+                : fallback(),
+        },
+      });
+      yield* thread.resume();
+      const resume = controller.requests().find((r) => r.method === "thread/resume");
+      assert.nestedPropertyVal(resume, "params.modelProvider", "openai_token_sharing");
+
+      // Codex answers with the saved provider when a rollback already loaded the thread.
+      modelProvider = "openai";
+      const error = yield* Effect.flip(thread.resume());
+      assert.equal(error._tag, "ProviderAdapterResumeThreadError");
+      assert.equal(controller.requests().at(-1)?.method, "thread/unsubscribe");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -7812,6 +7853,7 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
       let forkAttempts = 0;
       const { thread, controller } = yield* openCodexHarness({
         scenario: "codex-archived-rollback-and-fork",
+        resolveRuntime: Effect.succeed(MANAGED_RUNTIME),
         client: {
           onRequest: (method, params, _ctrl, fallback) => {
             const id =
@@ -7870,6 +7912,9 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         [firstTurn, secondTurn],
       );
       assert.deepEqual(snapshot.providerThread.nativeConversationHeadRef, firstTurn.nativeTurnRef);
+      // A managed rollback has no recovery, so it must load a thread saved on any provider.
+      const rollbackResume = controller.requests().findLast((r) => r.method === "thread/resume");
+      assert.notNestedProperty(rollbackResume, "params.modelProvider");
       const lastConfigRead = controller.requests().findLast((r) => r.method === "config/read");
       assert.deepEqual(lastConfigRead?.params, { cwd: "/archived-project", includeLayers: false });
 

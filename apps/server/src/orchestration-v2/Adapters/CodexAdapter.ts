@@ -2216,7 +2216,10 @@ function codexUserMcpServers(
 }
 
 const decodeCodexResumeMetadata = Schema.decodeUnknownEffect(
-  Schema.Struct({ thread: Schema.Struct({ id: Schema.String, updatedAt: Schema.Number }) }),
+  Schema.Struct({
+    thread: Schema.Struct({ id: Schema.String, updatedAt: Schema.Number }),
+    modelProvider: Schema.optionalKey(Schema.String),
+  }),
 );
 
 const CodexChildSelection = Schema.Struct({
@@ -10679,6 +10682,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       threadInput.runtimePolicy,
                       McpProviderSession.isCaptainSession(mcpSession),
                     )),
+                // A thread saved on another provider has no credentials here and would 401 every
+                // turn. Codex refuses it when named, and the turn then recovers in a new thread.
+                ...(resolvedRuntime === undefined
+                  ? {}
+                  : { modelProvider: resolvedRuntime.modelProvider }),
               });
               // Codex resumes an active goal's turns right after the response; own them before it.
               const previousRoot = rootProviderThreads.get(nativeThreadId);
@@ -10703,6 +10711,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 Effect.andThen(appThreadId == null ? resume : reportingResume(appThreadId, resume)),
                 withAppServerDeadline("thread/resume"),
                 Effect.flatMap(decodeCodexResumeMetadata),
+                // Codex ignores the named provider when a rollback already loaded the thread. Left
+                // loaded, its goal updates would point the recovered thread back at it.
+                Effect.filterOrElse(
+                  ({ modelProvider }) =>
+                    resolvedRuntime === undefined ||
+                    modelProvider === resolvedRuntime.modelProvider,
+                  () =>
+                    unsubscribeNativeThread(nativeThreadId).pipe(
+                      withAppServerDeadline("thread/unsubscribe"),
+                      Effect.andThen(
+                        Effect.fail(
+                          toProtocolError("This Codex thread was saved on another model provider"),
+                        ),
+                      ),
+                    ),
+                ),
                 // Stay registered: a lost or undecodable response may still have resumed the thread.
                 Effect.onError(() =>
                   Effect.suspend(() => {
