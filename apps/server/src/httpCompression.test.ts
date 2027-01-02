@@ -153,7 +153,7 @@ describe("HTTP compression and SSE stream delivery", () => {
   );
 
   it.effect(
-    "compresses SSE at the origin, keeps no-transform for proxies and flushes each event before EOF",
+    "flushes each gzip event before EOF and keeps no-transform so proxies do not buffer SSE",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -180,7 +180,7 @@ describe("HTTP compression and SSE stream delivery", () => {
           const url = `http://127.0.0.1:${address.port}/events`;
 
           const receivedFrames = yield* Queue.unbounded<string, Cause.Done>();
-          const first = { seq: 1, text: "incremental-sse-chunk ".repeat(24) };
+          const first = { seq: 1, text: "incremental-sse-chunk ".repeat(3200) };
           yield* Queue.offer(events, first);
 
           const request = NodeHttp.get(url, {
@@ -198,11 +198,11 @@ describe("HTTP compression and SSE stream delivery", () => {
             catch: (cause) => new HttpCompressionTestError({ cause }),
           });
           expect(response.statusCode).toBe(200);
-          expect(response.headers["content-encoding"]).toBe("zstd");
+          expect(response.headers["content-encoding"]).toBe("gzip");
           expect(response.headers["cache-control"]).toBe("no-store, no-transform");
           expect(response.headers["x-accel-buffering"]).toBe("no");
 
-          const decompressor = decompressStreamFor("zstd");
+          const decompressor = decompressStreamFor("gzip");
           let buffer = "";
           decompressor.on("data", (chunk: Buffer) => {
             buffer += chunk.toString("utf8");
@@ -346,7 +346,7 @@ const status = (url: string, headers: Record<string, string>) =>
 
 describe("HTTP compression with a starved libuv pool", () => {
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "still answers /.well-known/t3/environment to clients that accept gzip",
+    "still serves the environment descriptor and event streams to clients that accept gzip",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -357,6 +357,14 @@ describe("HTTP compression with a starved libuv pool", () => {
           expect(Buffer.byteLength(descriptor)).toBeGreaterThan(512);
 
           const layerRoutes = Layer.mergeAll(
+            HttpRouter.add(
+              "GET",
+              "/events",
+              eventStreamResponse(
+                Stream.make("live"),
+                Schema.encodeEffect(Schema.fromJsonString(Schema.String)),
+              ),
+            ),
             HttpRouter.add(
               "GET",
               "/.well-known/t3/environment",
@@ -380,6 +388,10 @@ describe("HTTP compression with a starved libuv pool", () => {
             Effect.timeoutOption("2 seconds"),
           );
           expect(Option.getOrUndefined(gzip)).toBe(200);
+          const streamed = yield* status(`http://127.0.0.1:${address.port}/events`, {
+            "accept-encoding": "gzip",
+          }).pipe(Effect.timeoutOption("2 seconds"));
+          expect(Option.getOrUndefined(streamed)).toBe(200);
         }),
       ),
   );

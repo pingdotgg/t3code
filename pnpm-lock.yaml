@@ -1282,6 +1282,9 @@ importers:
       koffi:
         specifier: 3.3.6
         version: 3.3.6
+      minizlib:
+        specifier: 3.1.0
+        version: 3.1.0
       node-pty:
         specifier: 1.2.0-beta.15
         version: 1.2.0-beta.15(patch_hash=baeeeb71bb6889010408bed607ca71f8699497fc26ca4cc7e0eefd006a806eff)
