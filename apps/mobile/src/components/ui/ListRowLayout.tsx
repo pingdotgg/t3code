@@ -61,6 +61,8 @@ export function ListRowLayout({
   const stackDetail = fontScale >= 1.5;
   return (
     <View
+      // Android can crash when `disabled` toggles opacity and so flattens this view (react/react-native#60018).
+      collapsable={false}
       className={cn(
         "min-h-14 flex-row items-center gap-3 px-4 py-3",
         (description || problem) && "min-h-18",
