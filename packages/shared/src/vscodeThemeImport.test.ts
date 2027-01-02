@@ -80,6 +80,15 @@ describe("theme import text", () => {
 });
 
 describe("VS Code theme import", () => {
+  it("keeps plain code readable on a contrasting code block background", () => {
+    const { colors } = parseVsCodeThemeFile({
+      ...VSCODE_DARK,
+      colors: { ...VSCODE_DARK.colors, "textCodeBlock.background": "#fafafa" },
+    });
+    expect(asHex(colors.codeBackground)).toBe("#fafafa");
+    expect(contrastRatio(colors.codeBackground, colors.codeForeground)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it("carries the editor surfaces and accent across", () => {
     const theme = parseVsCodeThemeFile(VSCODE_DARK);
     expect(theme.label).toBe("Pierre Dark Soft");

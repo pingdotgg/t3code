@@ -412,6 +412,7 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
       break;
     }
   }
+  const codeBackground = solidOver(canvas, "textCodeBlock.background") ?? derived.codeBackground;
   const searchMatchBackground =
     solidOver(canvas, "editor.findMatchHighlightBackground") ?? derived.searchMatchBackground;
   const searchMatchActiveBackground =
@@ -440,7 +441,8 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
     accentSurface:
       solidOver(canvas, "list.activeSelectionBackground", "list.hoverBackground") ??
       derived.accentSurface,
-    codeBackground: solidOver(canvas, "textCodeBlock.background") ?? derived.codeBackground,
+    codeBackground,
+    codeForeground: readableOn(codeBackground, derived.codeForeground),
     searchMatchBackground,
     searchMatchForeground: readableOn(
       searchMatchBackground,
