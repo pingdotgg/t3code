@@ -1159,5 +1159,75 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         digests("a cleared one is forgotten", ["undefined"]),
       );
     });
+
+    it.effect("goes by the digest of a host of another version", () => {
+      const { host, configured } = setup("rpc-host-digest");
+      const answers: Array<string> = [];
+      let hostDigest: string | undefined;
+      const reconnect = [
+        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Client.awaitPhase(host, "backoff"),
+        Rpc.advanceUntilConnected(host, { maxSeconds: 60 }),
+      ];
+      return Story.make({
+        name: "rpc-host-digest",
+        hosts: [host],
+        connection: DELTA_OPTS,
+        seedStorage: (storage) => {
+          const configs = makeSharedServerConfigs(
+            () => 0,
+            () => 0,
+          );
+          storage.serverConfigs = {
+            knownServerConfig: (id) => Effect.sync(() => configs.known(id)),
+            keepServerConfigs: configs.keep,
+          };
+        },
+      })(
+        configured({ defaultAutoPull: true }),
+        Rpc.serveConfig(host, ({ config, input }) => {
+          const encoded = Rpc.encodeConfig(config);
+          // An older host lacks one setting and has one that was removed since.
+          const { defaultAutoPull: _newer, ...older } = encoded.settings;
+          const settings = { ...older, removedSetting: true };
+          const expected = hostDigest ?? serverConfigSnapshotDigest(config, settings);
+          if (input.knownConfigDigest === expected) {
+            answers.push("unchanged");
+            return serverConfigSnapshotUnchangedEvent(config);
+          }
+          answers.push("full");
+          return hostDigest === undefined
+            ? { version: 1, type: "snapshot", config: { ...encoded, settings } }
+            : { ...Rpc.snapshot(config), configDigest: hostDigest };
+        }),
+        Story.Client.registerBearer(host, { bearerToken: "token" }),
+        Story.Client.awaitConnected(host, { minGeneration: 1 }),
+        ...reconnect,
+        ...reconnect,
+        Story.Host.configure(host, "matched the older host's digest twice", () => {
+          expect(answers).toEqual(["full", "unchanged", "unchanged"]);
+          hostDigest = "digest-of-a-newer-host";
+        }),
+        ...reconnect,
+        ...reconnect,
+        Story.Host.configure(host, "echoed the newer host's digest", () => {
+          expect(answers.slice(3)).toEqual(["full", "unchanged"]);
+        }),
+        Rpc.sendConfig(host, {
+          chunks: [
+            {
+              version: 1,
+              type: "settingsUpdated",
+              payload: { settings: { ...DEFAULT_SERVER_SETTINGS, threadTitleInstructions: "x" } },
+            },
+          ],
+        }),
+        Story.advance("1 second"),
+        ...reconnect,
+        Story.Host.configure(host, "dropped that digest after a live update", () => {
+          expect(answers.slice(5)).toEqual(["full"]);
+        }),
+      );
+    });
   });
 });

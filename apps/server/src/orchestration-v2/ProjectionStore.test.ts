@@ -1029,6 +1029,35 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         `${table} is not read through ${index}`,
       );
     }
+    // A full read takes its order from the index, so payloads never spill into a temporary sort.
+    // Filters with a narrower index keep it instead of walking every subagent for that order.
+    for (const [filter, index, sorts] of [
+      [undefined, "subagents_thread_idx (thread_id=?)", false],
+      [{ subagentStatuses: ["running"] }, "subagents_settled_idx (thread_id=? AND status=?)", true],
+      [
+        {
+          subagentRemoteResult: {
+            environmentId: EnvironmentId.make("env:idle-compaction"),
+            threadId,
+            runId: found.runs[0]!.id,
+          },
+        },
+        "subagents_remote_result_idx (thread_id=? AND <expr>=?",
+        true,
+      ],
+    ] as const) {
+      const traced = traceSqlStatements();
+      yield* store
+        .getThreadRecords(threadId, ["subagents"], filter)
+        .pipe(Effect.withTracer(traced.tracer));
+      const plan = (yield* queryPlan(
+        traced.statements.find((statement) =>
+          statement.includes("FROM orchestration_v2_projection_subagents AS subagent"),
+        ),
+      )).join("\n");
+      assert.include(plan, index);
+      assert.equal(plan.includes("TEMP B-TREE"), sorts, plan);
+    }
     // The filters every command reads with seek the rows they keep, not every row of the thread.
     const command = traceSqlStatements();
     yield* store
@@ -1114,12 +1143,15 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         statement.includes("FROM orchestration_v2_projection_turn_items"),
       );
       assert.isDefined(runQuery);
-      assert.include(
-        (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${runQuery}`))
-          .map((row) => row.detail)
-          .join("\n"),
-        "USING COVERING INDEX orchestration_v2_projection_turn_items_thread_run_idx (thread_id=? AND run_id=?)",
-      );
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${runQuery}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      if (expectedIds.some((id) => id === rolledBackItem))
+        assert.include(plan, "turn_items_fold_run_idx (run_id=?)");
+      if (expectedIds.some((id) => id === runlessItem))
+        assert.include(plan, "turn_items_window_ordinal_idx (thread_id=?)");
     }
     assert.deepEqual(
       records.providerTurns.map((turn) => turn.id),
@@ -2136,6 +2168,16 @@ it.effect("shows the running run past removed queue entries without walking olde
       }),
     );
     assert.equal(shell?.latestRunId, id(running));
+    const shellPlan = yield* queryPlan(
+      statements.find(([query]) => query.includes("shown.inline_work_output"))?.[0],
+    );
+    assert.isTrue(
+      shellPlan.some(
+        (line) =>
+          line.startsWith("SEARCH shown ") && line.includes("turn_items_fold_run_idx (run_id=?)"),
+      ),
+      shellPlan.filter((line) => line.includes("shown")).join("\n"),
+    );
     const path = "file:/removed-queue-steps?vfs=memdb";
     using copy = new NodeSqlite.DatabaseSync(path);
     yield* sql`VACUUM INTO ${path}`;
@@ -2973,6 +3015,20 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     forTask.turnItems.map((item) => item.title),
     ["delivered"],
   );
+  for (const childThreadId of [childThreadIds.delivered!, childThreadIds["no-delivery"]!]) {
+    yield* store.apply(
+      threadCreatedEvent(
+        `event:${childThreadId}:created`,
+        makeThread(childThreadId, now, {
+          lineage: {
+            parentThreadId: threadId,
+            relationshipToParent: "subagent",
+            rootThreadId: threadId,
+          },
+        }),
+      ),
+    );
+  }
   assert.deepEqual(
     [...(yield* store.listAppOwnedChildThreadIds(threadId))],
     [childThreadIds.delivered, childThreadIds["no-delivery"]],
@@ -3925,6 +3981,19 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+    // A client without the delegating environment lists its tasks on their own.
+    const withRemote = {
+      before,
+      projectIds: [ProjectId.make("project:b")],
+      delegatedFromEnvironmentIds: [EnvironmentId.make("remote")],
+    };
+    assert.deepEqual(
+      (yield* store.listOlderSettledThreads({ ...withRemote, limit: 5 })).threadIds,
+      [id("d"), id("remote")],
+    );
+    assert.deepEqual((yield* store.listOlderSettledThreads({ ...withRemote, limit: 0 })).counts, [
+      { projectId: ProjectId.make("project:b"), count: 2 },
+    ]);
     // Thread lists hide a workflow's steps, so a settled one is neither counted nor paged in.
     yield* createThread({ name: "step", project: "project:b", settledDay: 4, workflowStep: true });
     const step = (yield* store.listActiveShellIndex()).find((entry) => entry.id === id("step"));
@@ -4757,6 +4826,10 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
     // to reach the last prompt a user wrote.
     const promptRead = promptReads.find(([query]) => query.includes("crosses_turn"));
     assert.isDefined(promptRead);
+    const earlier = (yield* queryPlan(promptRead[0])).find((line) =>
+      line.startsWith("SEARCH earlier "),
+    );
+    assert.include(earlier, "turn_items_window_ordinal_idx (thread_id=? AND ordinal<?)");
     const sql = yield* SqlClient.SqlClient;
     const path = "file:/detached-prompt-steps?vfs=memdb";
     using copy = new NodeSqlite.DatabaseSync(path);
@@ -5410,16 +5483,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const now = yield* DateTime.now;
       const nowIso = DateTime.formatIso(now);
       const threadId = ThreadId.make("thread:bounded-sql-history");
-      // The raw SQL edits below stand in for committed writes, which always append a thread event.
-      let revision = 0;
+      // A projection commit also advances the thread's durable head.
       const committed = <A, E, R>(read: Effect.Effect<A, E, R>) =>
-        sql`INSERT INTO orchestration_events (
-          event_id, aggregate_kind, stream_id, stream_version, event_type,
-          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-        ) VALUES (
-          ${`event:bounded-sql-history:revision:${++revision}`}, 'thread', ${threadId}, ${revision},
-          'turn-item.updated', ${nowIso}, 'user', '{}', '{}', 2
-        )`.pipe(Effect.andThen(read));
+        sql`UPDATE orchestration_v2_projection_threads SET last_sequence=last_sequence+1 WHERE thread_id=${threadId}`.pipe(
+          Effect.andThen(read),
+        );
       const historyPage = (...args: Parameters<typeof projectionStore.getThreadHistoryPage>) =>
         committed(projectionStore.getThreadHistoryPage(...args));
       yield* projectionStore.apply(
@@ -6102,7 +6170,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         )
         SELECT request.payload_json
         FROM orchestration_v2_projection_turn_items AS request
-        WHERE request.run_id IN (
+        WHERE request.inline_work_output >= 0 AND request.run_id IN (
             SELECT run_id FROM selected
             WHERE type = 'run_interrupt_result' AND run_id IS NOT NULL
           )
@@ -6110,7 +6178,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       `;
       assert.isTrue(
         retainedRequestPlan.some((row) =>
-          row.detail.includes("orchestration_v2_projection_turn_items_run_ordinal_idx"),
+          row.detail.includes("orchestration_v2_projection_turn_items_fold_run_idx"),
         ),
       );
 
@@ -15803,7 +15871,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             );
             assert.include(
               bucketPlan,
-              "USING COVERING INDEX orchestration_v2_projection_turn_items_thread_ordinal_idx (thread_id=? AND ordinal>? AND (ordinal,turn_item_id)<(?,?))",
+              "USING COVERING INDEX orchestration_v2_projection_turn_items_window_ordinal_idx (thread_id=? AND ordinal>? AND (ordinal,turn_item_id)<(?,?))",
             );
 
             const windowQuery = traced.statements.find(

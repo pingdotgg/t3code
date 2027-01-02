@@ -20,6 +20,8 @@ describe("compactDynamicToolOutput", () => {
       { ...metadata, response: "Private response body" },
       { structuredContent: JSON.parse(json), content: "Ignored alternative body" },
       [{ type: "text", text: json }],
+      [{ type: "content", content: { type: "text", text: json } }],
+      { structuredContent: {}, content: [{ type: "text", text: json }] },
       { content: [{ text: { text: json } }], isError: false },
       json,
       ` \t\n${json}`,
