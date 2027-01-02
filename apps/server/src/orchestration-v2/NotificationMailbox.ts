@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -51,17 +52,32 @@ function threadMessageReference(message: PromptMessage): string {
   return `Read the message with t3_thread_read ${JSON.stringify(read)}`;
 }
 
+// Codex loads a skill from `$name` anywhere in user input, even inside quotes or backticks, where
+// the composer's SKILL_MENTION_PATTERN sees none. Tool output loads no skills.
+const SKILL_SIGIL = /\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z]/u;
+
 /**
- * Another thread's message, unless it opens this thread: that one is the thread's task. Commands
- * and skill mentions get no sender note and must reach the provider as sent.
+ * Another thread's message or a scheduled prompt, unless it opens the conversation: that one is
+ * the task. Commands and leading skill mentions get no sender note and must reach the provider as
+ * sent. Below Full access Codex can ask before t3_thread_read, which would leave an unattended
+ * scheduled run waiting for a person before it knows its task.
  */
-function isThreadMessage(message: PromptMessage, opensThread: boolean) {
+function isReferencedMessage(
+  message: PromptMessage,
+  opensConversation: boolean,
+  runtimeMode: RuntimeMode | undefined,
+) {
+  const automated =
+    (message.scheduledTaskId !== undefined &&
+      runtimeMode === "full-access" &&
+      !SKILL_SIGIL.test(message.text)) ||
+    (message.createdBy === "agent" &&
+      (message.senderThreadId !== undefined || message.linkedSender !== undefined));
   return (
-    !opensThread &&
+    !opensConversation &&
     // t3_thread_read returns the stored text without attached composer records.
     !message.context?.records.length &&
-    message.createdBy === "agent" &&
-    (message.senderThreadId !== undefined || message.linkedSender !== undefined) &&
+    automated &&
     withMessageSenderNote(message, message.text) !== message.text
   );
 }
@@ -69,7 +85,8 @@ function isThreadMessage(message: PromptMessage, opensThread: boolean) {
 export function withMessageReferences<Message extends PromptMessage>(
   message: Message,
   session: ProviderAdapterSessionRuntime,
-  opensThread: boolean,
+  opensConversation: boolean,
+  runtimeMode: RuntimeMode | undefined,
 ): Message {
   if (session.prefersMessageReferences !== true) return message;
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
@@ -80,7 +97,7 @@ export function withMessageReferences<Message extends PromptMessage>(
         delegatedCompletionText(message.delegatedCompletion.taskIds),
     };
   }
-  if (!isThreadMessage(message, opensThread)) return message;
+  if (!isReferencedMessage(message, opensConversation, runtimeMode)) return message;
   const text = threadMessageReference(message);
   return text.length < message.text.length ? { ...message, text } : message;
 }

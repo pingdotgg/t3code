@@ -9,6 +9,7 @@ import {
   type OrchestrationV2RunAttempt,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -54,6 +55,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
     readonly promptText: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly session: ProviderAdapterSessionRuntime;
+    readonly runtimeMode: RuntimeMode;
   }) {
     const { run, session } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -91,7 +93,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       )
         break;
       const text = promptPartText(
-        withMessageReferences(message, session, false),
+        withMessageReferences(message, session, false, input.runtimeMode),
         previous.createdBy,
       );
       const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
@@ -117,6 +119,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
+    readonly runtimeMode: RuntimeMode;
   }) {
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -146,7 +149,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               !item.textOmitted &&
               !isSlashCommandMessage({ role: "user", text: item.text }) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-                ? [withMessageReferences(item, input.session, false)]
+                ? [withMessageReferences(item, input.session, false, input.runtimeMode)]
                 : [],
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)

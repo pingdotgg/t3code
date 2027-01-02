@@ -2464,12 +2464,18 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       const followUp = resumeSource ?? run;
-      const opensThread =
-        followUp.ordinal === 1 &&
+      const opensConversation =
+        (followUp.ordinal === 1 ||
+          (followUp.freshContext === true && providerMessage.scheduledTaskId !== undefined)) &&
         !projection.attempts.some(
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
-      const promptMessage = withMessageReferences(providerMessage, session, opensThread);
+      const promptMessage = withMessageReferences(
+        providerMessage,
+        session,
+        opensConversation,
+        resolvedRuntimePolicy.runtimeMode,
+      );
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (
         items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,
@@ -2489,6 +2495,7 @@ export const layer: Layer.Layer<
         providerMessage: promptMessage,
         manualResume,
         session,
+        runtimeMode: resolvedRuntimePolicy.runtimeMode,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const plainText = goalCommand || isProviderCommand(providerMessage);
@@ -4701,6 +4708,7 @@ export const layer: Layer.Layer<
               promptText: userText,
               attachments: promptAttachments,
               session,
+              runtimeMode: resolvedRuntimePolicy.runtimeMode,
             }).pipe(
               Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
               // The run is already running; left queued, they are steered in once its turn starts.
