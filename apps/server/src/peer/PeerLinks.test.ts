@@ -641,6 +641,12 @@ it.effect(
           "http://100.100.1.2:3773",
           "http://169.254.169.254:3773",
           "http://[::ffff:192.168.1.20]:3773",
+          // DNS names whose labels `Number` reads as LAN or loopback octets.
+          "http://10.0.0.1e2:3773",
+          "http://10.0.0.0b10:3773",
+          "http://10.0.0.0o10:3773",
+          "http://10..0.1e2:3773",
+          "http://127.0.0.1e2:3773",
         ]) {
           const refused = yield* a.links
             .link({ url, pairingCode: pairing.credential, access: "auto" })

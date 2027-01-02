@@ -3059,6 +3059,7 @@
   "b85b2b5b53c9a874": "Another environment answered",
   "8e4409d2062d8f3d": "Could not get a pairing code there",
   "123b603bb41f3798": "Could not link",
+  "1334468f94d24011": [["label"], " is already linked at another address. If it moved, forget that link first."],
   "778771cda9fabf61": "a machine",
   "3286abe604774ebb": "Waiting for an answer in the original thread",
   "c2214771bde36125": "Linked a machine",

@@ -3062,6 +3062,7 @@
   "b85b2b5b53c9a874": "Odpowiedziało inne środowisko",
   "8e4409d2062d8f3d": "Nie udało się uzyskać tam kodu parowania",
   "123b603bb41f3798": "Nie udało się połączyć",
+  "1334468f94d24011": [["label"], " ma już powiązanie pod innym adresem. Jeśli adres się zmienił, najpierw zapomnij to powiązanie."],
   "778771cda9fabf61": "maszyna",
   "3286abe604774ebb": "Oczekiwanie na odpowiedź w oryginalnym wątku",
   "c2214771bde36125": "Połączono maszynę",

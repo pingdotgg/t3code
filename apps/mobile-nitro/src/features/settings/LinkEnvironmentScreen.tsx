@@ -6,6 +6,7 @@ import {
   linkFailureMessage,
   linkFormInput,
   linkFormTarget,
+  typedAddressProblem,
 } from "@t3tools/client-runtime/link-form";
 import {
   ANOTHER_ADDRESS,
@@ -17,6 +18,7 @@ import {
   staleLinkChoices,
 } from "@t3tools/client-runtime/link-request";
 import {
+  executeAtomQuery,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -126,6 +128,21 @@ export function LinkEnvironmentScreen() {
   };
 
   const makeLink = async (): Promise<string | null> => {
+    // Links made elsewhere are not pushed, so this asks again.
+    if (machine !== null && needsAddress) {
+      const links = await executeAtomQuery(
+        appAtomRegistry,
+        peerLinkEnvironment.list({ environmentId, input: {} }),
+        { reportFailure: false, refresh: true },
+      );
+      if (links._tag === "Failure") {
+        return isAtomCommandInterrupted(links)
+          ? mNow(msg("The connection dropped before this finished."))
+          : linkFailureMessage(squashAtomCommandFailure(links), mNow);
+      }
+      const problem = typedAddressProblem(links.value.links, machine, draft.address, mNow);
+      if (problem !== null) return problem;
+    }
     let code = pairingCode.current.key === target.key ? pairingCode.current.code : "";
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, draft.access);

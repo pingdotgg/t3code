@@ -6,6 +6,7 @@ import {
   linkFailureMessage,
   linkFormInput,
   linkFormTarget,
+  typedAddressProblem,
 } from "@t3tools/client-runtime/link-form";
 import {
   ANOTHER_ADDRESS,
@@ -46,6 +47,7 @@ import {
   usePreparedConnection,
 } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { accessLabel, LINK_ACCESS_CHOICES } from "../threads/LinkRequestCard";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -76,6 +78,10 @@ export function SettingsLinkEnvironmentRouteScreen({
     // The failure cause holds the request, and with it the code; keep it out of the console.
     reportFailure: false,
     reportDefect: false,
+  });
+  const readLinks = useAtomQueryRunner(peerLinkEnvironment.list, {
+    reportFailure: false,
+    refresh: true,
   });
   const [pasted, setPasted] = useState({ key: "", code: "" });
   // The target the user chose to paste a code for while this app could not create one.
@@ -138,6 +144,17 @@ export function SettingsLinkEnvironmentRouteScreen({
     } else setError(failure);
   };
   const makeLink = async (): Promise<string | null> => {
+    // Links made elsewhere are not pushed, so this asks again.
+    if (machine !== null && needsAddress) {
+      const links = await readLinks({ environmentId, input: {} });
+      if (links._tag === "Failure") {
+        return isAtomCommandInterrupted(links)
+          ? gt`The connection dropped before this finished.`
+          : linkFailureMessage(squashAtomCommandFailure(links), m);
+      }
+      const problem = typedAddressProblem(links.value.links, machine, draft.address, m);
+      if (problem !== null) return problem;
+    }
     let code = pairingCode;
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, draft.access);

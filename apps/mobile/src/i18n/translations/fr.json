@@ -3059,6 +3059,7 @@
   "b85b2b5b53c9a874": "Un autre environnement a répondu",
   "8e4409d2062d8f3d": "Impossible d’obtenir un code d’appairage là-bas",
   "123b603bb41f3798": "Association impossible",
+  "1334468f94d24011": [["label"], " est déjà associé à une autre adresse. S’il a changé d’adresse, oubliez d’abord cette association."],
   "778771cda9fabf61": "une machine",
   "3286abe604774ebb": "En attente d’une réponse dans le fil d’origine",
   "c2214771bde36125": "Machine associée",

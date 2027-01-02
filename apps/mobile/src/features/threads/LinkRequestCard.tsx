@@ -17,6 +17,7 @@ import {
   linkRequestTarget,
   rankMachinesByHint,
 } from "@t3tools/client-runtime/link-request";
+import { typedAddressProblem } from "@t3tools/client-runtime/link-form";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -44,7 +45,9 @@ import {
   usePreparedConnection,
 } from "../../state/session";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
+import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { Button } from "../../components/ui/Button";
@@ -219,6 +222,10 @@ function LinkRequestSheet(props: {
   const pickMachine = picksMachine(item);
   const listed = useLinkableMachines(props.environmentId, true);
   const machines = useMemo(() => rankMachinesByHint(listed, item.hint), [listed, item.hint]);
+  // The same shared list `useLinkableMachines` reads `linked` from.
+  const knownLinks = useEnvironmentQuery(
+    peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }),
+  );
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
@@ -231,14 +238,21 @@ function LinkRequestSheet(props: {
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
+  // The offer last tapped. The link list can change under the card at any time, and a tap meant for
+  // one offer must not answer another, so on a different one the next tap only accepts it.
+  const [accepted, setAccepted] = useState<string | null>(null);
   const answer = useAtomCommand(peerLinkEnvironment.answerRequest, {
     label: "answer link request",
     // The failure cause holds the request, and with it the code; keep it out of the console.
     reportFailure: false,
     reportDefect: false,
   });
+  const readLinks = useAtomQueryRunner(peerLinkEnvironment.list, {
+    reportFailure: false,
+    refresh: true,
+  });
   const selected = choice ?? linkRequestInitialMachine(item, machines);
-  const target = linkRequestTarget(item, machines, selected, m);
+  const target = linkRequestTarget(item, machines, selected, knownLinks.data?.links ?? [], m);
   const targetName =
     target.kind === "machine"
       ? target.label
@@ -246,6 +260,10 @@ function LinkRequestSheet(props: {
         ? null
         : linkDestination(item.url);
   const targetId = target.kind === "machine" ? target.environmentId : null;
+  const offer = target.kind === "machine" ? `${targetId} ${target.linked}` : target.kind;
+  const changed = accepted !== null && accepted !== offer;
+  // Forgotten once another offer shows, so changing back needs a new look too.
+  if (changed && accepted !== "") setAccepted("");
   const prepared = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
@@ -282,11 +300,29 @@ function LinkRequestSheet(props: {
 
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;
-    if (target.kind === "machine" && target.linked) {
-      return linkRequestAnswerInput(item, {
-        type: "use-existing",
-        environmentId: target.environmentId,
-      });
+    // Naming the machine lets the server move its link, which a typed address must not do. Links
+    // changed elsewhere are not pushed, so this asks again; what changed is shown before it is sent.
+    if (target.kind === "machine" && (needsAddress || target.linked)) {
+      const links = await readLinks({ environmentId: props.environmentId, input: {} });
+      if (links._tag === "Failure") {
+        if (!isAtomCommandInterrupted(links)) {
+          setError(linkRequestFailureMessage(squashAtomCommandFailure(links), m));
+        }
+        return null;
+      }
+      const current = linkRequestTarget(item, machines, selected, links.value.links);
+      if (current.kind === "machine" && current.linked !== target.linked) return null;
+      if (target.linked) {
+        return linkRequestAnswerInput(item, {
+          type: "use-existing",
+          environmentId: target.environmentId,
+        });
+      }
+      const problem = typedAddressProblem(links.value.links, target, address, m);
+      if (problem !== null) {
+        setError(problem);
+        return null;
+      }
     }
     let code = pairingCode;
     if (canMint && targetId !== null) {
@@ -300,14 +336,21 @@ function LinkRequestSheet(props: {
     }
     return linkRequestAnswerInput(item, {
       type: "link",
-      target: target.kind === "machine" && target.urls.length > 0 ? target : { url: address },
+      target:
+        target.kind === "address"
+          ? { url: address }
+          : needsAddress
+            ? { ...target, urls: [address.trim()] }
+            : target,
       access,
       pairingCode: code,
     });
   };
 
   const submit = async () => {
-    if (inFlight.current || target.kind === "none") return;
+    if (inFlight.current) return;
+    setAccepted(offer);
+    if (changed || target.kind === "none") return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -383,6 +426,7 @@ function LinkRequestSheet(props: {
                 disabled={busy}
                 onPress={() => {
                   setChoice(machine.environmentId);
+                  setAccepted(null);
                   setError(null);
                 }}
               />
@@ -395,12 +439,13 @@ function LinkRequestSheet(props: {
               disabled={busy}
               onPress={() => {
                 setChoice(ANOTHER_ADDRESS);
+                setAccepted(null);
                 setError(null);
               }}
             />
           </SettingsSection>
         ) : null}
-        {needsAddress && item.url === undefined ? (
+        {needsAddress && !useExisting && item.url === undefined ? (
           <View className="gap-2">
             <TextInput
               accessibilityLabel={gt`Address`}
@@ -507,11 +552,13 @@ function LinkRequestSheet(props: {
           label={
             busy
               ? gt`Linking…`
-              : useExisting
-                ? gt`Use this link`
-                : gt({ context: "verb, confirms linking the machine" })`Link`
+              : changed
+                ? gt`Continue`
+                : useExisting
+                  ? gt`Use this link`
+                  : gt({ context: "verb, confirms linking the machine" })`Link`
           }
-          disabled={busy || !ready}
+          disabled={busy || (!changed && !ready)}
           onPress={() => void submit()}
           tone="primary"
           fullWidth

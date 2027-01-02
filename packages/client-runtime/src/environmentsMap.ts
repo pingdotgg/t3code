@@ -323,10 +323,7 @@ export const linkTroubleRank = (health: PeerLinkHealth) =>
 export const worseLinkHealth = (left: PeerLinkHealth, right: PeerLinkHealth) =>
   linkTroubleRank(right) < linkTroubleRank(left) ? right : left;
 
-/**
- * Whether the map offers to link a one-way link's target back to its source: the same rule
- * the link dialogs use, read from what the map knows of the two machines.
- */
+/** Unlike an automatic link back, the map opens a dialog that can ask for an address and code. */
 export function fleetLinkBackOffered(graph: FleetGraph, edge: FleetLinkEdge): boolean {
   const source = graph.nodes.find((node) => node.id === edge.from);
   const target = graph.nodes.find((node) => node.id === edge.to);
@@ -351,6 +348,9 @@ export function fleetLinkBackOffered(graph: FleetGraph, edge: FleetLinkEdge): bo
           : null,
     },
   });
+  if (offer.kind === "blocked") {
+    return offer.reason === "source_no_address" && target.outgoing === "loaded";
+  }
   return offer.kind === "offered";
 }
 

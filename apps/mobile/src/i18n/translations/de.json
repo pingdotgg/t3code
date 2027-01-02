@@ -3087,6 +3087,7 @@
   "b85b2b5b53c9a874": "Eine andere Umgebung hat geantwortet",
   "8e4409d2062d8f3d": "Dort konnte kein Kopplungscode erstellt werden",
   "123b603bb41f3798": "Verknüpfen fehlgeschlagen",
+  "1334468f94d24011": [["label"], " ist bereits unter einer anderen Adresse verknüpft. Falls sich die Adresse geändert hat, vergiss zuerst diese Verknüpfung."],
   "778771cda9fabf61": "einen Rechner",
   "3286abe604774ebb": "Wartet auf eine Antwort im ursprünglichen Thread",
   "c2214771bde36125": "Rechner verknüpft",

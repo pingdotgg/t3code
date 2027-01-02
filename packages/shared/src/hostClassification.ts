@@ -7,10 +7,11 @@ export const normalizeHostname = (host: string): string => {
 };
 
 const parseIpv4Address = (host: string): readonly number[] | null => {
-  const parts = normalizeHostname(host).split(".").map(Number);
+  const parts = normalizeHostname(host).split(".");
+  // `Number` also reads 1e2, 0b10 and an empty label, which only a DNS name can hold.
   return parts.length === 4 &&
-    parts.every((part) => Number.isInteger(part) && part >= 0 && part <= 255)
-    ? parts
+    parts.every((part) => /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)
+    ? parts.map(Number)
     : null;
 };
 
@@ -87,6 +88,21 @@ export const isTailnetHost = (host: string): boolean => {
   if (normalized.endsWith(".ts.net")) return true;
   const ipv6 = parseIpv6Address(normalized);
   return ipv6 !== null && ipv6PrefixMatches(ipv6, [0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 0], 48);
+};
+
+/**
+ * An RFC 1918 address, as a home or office LAN hands out. Not the shared 100.64.0.0/10 space
+ * carrier-grade NAT uses, nor link-local or test ranges, and never a name: DNS could resolve it to a
+ * public address.
+ */
+export const isLanAddress = (host: string): boolean => {
+  const parts = parseIpv4Address(host);
+  return (
+    parts !== null &&
+    (parts[0] === 10 ||
+      (parts[0] === 172 && parts[1]! >= 16 && parts[1]! <= 31) ||
+      (parts[0] === 192 && parts[1] === 168))
+  );
 };
 
 export const isSharedAddressSpaceHost = (host: string): boolean => {

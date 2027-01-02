@@ -3059,6 +3059,7 @@
   "b85b2b5b53c9a874": "En annan miljö svarade",
   "8e4409d2062d8f3d": "Kunde inte hämta en parkopplingskod där",
   "123b603bb41f3798": "Kunde inte länka",
+  "1334468f94d24011": [["label"], " är redan länkad på en annan adress. Om adressen har ändrats, glöm den länken först."],
   "778771cda9fabf61": "en dator",
   "3286abe604774ebb": "Väntar på svar i den ursprungliga tråden",
   "c2214771bde36125": "Länkade en dator",

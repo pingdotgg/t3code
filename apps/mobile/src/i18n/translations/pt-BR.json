@@ -3059,6 +3059,7 @@
   "b85b2b5b53c9a874": "Outro ambiente respondeu",
   "8e4409d2062d8f3d": "Não foi possível obter um código de pareamento lá",
   "123b603bb41f3798": "Não foi possível vincular",
+  "1334468f94d24011": [["label"], " já está vinculado em outro endereço. Se o endereço mudou, esqueça esse vínculo primeiro."],
   "778771cda9fabf61": "uma máquina",
   "3286abe604774ebb": "Aguardando uma resposta na thread original",
   "c2214771bde36125": "Máquina vinculada",

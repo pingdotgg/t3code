@@ -1,10 +1,10 @@
 import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PeerLinkCreateInput } from "@t3tools/contracts/peerLink";
+import type { PeerLinkCreateInput, PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import { linkBatchFailureLabel, linkFailure } from "./linkBatch.ts";
-import { ANOTHER_ADDRESS, type LinkableMachine } from "./linkRequest.ts";
+import { ANOTHER_ADDRESS, linkDestination, type LinkableMachine } from "./linkRequest.ts";
 import type { PeerLinkHealth } from "./state/peerLinks.ts";
 
 /** What someone filled in to link a machine. The pairing code is a credential and is not kept here. */
@@ -46,8 +46,28 @@ export function linkFormTarget<Machine extends LinkableMachine>(
 }
 
 /**
- * The link to make, or null while something is missing. A typed address links alone: only known
- * addresses, this app's own or those of a link being renewed, name the machine that must answer.
+ * Why a typed address can't link `machine`, or null when it can. Naming a machine lets the server
+ * move its link, which a typed address must not do.
+ */
+export function typedAddressProblem(
+  links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status" | "urls">>,
+  machine: Pick<LinkableMachine, "environmentId" | "label">,
+  address: string,
+  resolve: M = mSource,
+): string | null {
+  const current = links.find(
+    (link) => link.environmentId === machine.environmentId && link.status !== "expired",
+  );
+  return current === undefined || current.urls.includes(linkDestination(address))
+    ? null
+    : resolve(
+        msg`${{ label: machine.label }} is already linked at another address. If it moved, forget that link first.`,
+      );
+}
+
+/**
+ * The link to make, or null while something is missing. A picked machine, or the one whose link is
+ * being renewed at its address, is named as the one that must answer.
  */
 export function linkFormInput(
   { machine, needsAddress }: Pick<ReturnType<typeof linkFormTarget>, "machine" | "needsAddress">,
@@ -56,8 +76,9 @@ export function linkFormInput(
 ): PeerLinkCreateInput | null {
   const address = draft.address.trim();
   const renews = machine === null && draft.renews?.urls[0] === address ? draft.renews : null;
-  const known = machine !== null && !needsAddress ? machine : renews;
-  const [url, ...alternateUrls] = known?.urls ?? [address];
+  const known = machine ?? renews;
+  const [url, ...alternateUrls] =
+    machine !== null && needsAddress ? [address] : (known?.urls ?? [address]);
   if (!url || pairingCode.trim() === "") return null;
   return {
     url,
