@@ -1321,7 +1321,7 @@ export const Composer = memo(function Composer(props: {
   const presentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
-      running: controls?.busy === true && !draftRunsLocally,
+      running: (controls?.busy === true || controls?.sentTurnPending === true) && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
       followUpBehavior: redirectsApproval ? "steer" : followUpBehavior,
       deliveryDeferred:
@@ -1344,7 +1344,11 @@ export const Composer = memo(function Composer(props: {
       !(freshSession && local.offersFreshSession),
     selection: picks.selection,
     config: picks.config,
-    idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0 && unsentCount === 0,
+    idle:
+      controls?.busy !== true &&
+      controls?.sentTurnPending !== true &&
+      (controls?.queuedCount ?? 0) === 0 &&
+      unsentCount === 0,
   });
 
   // A side chat's attachments upload first, with their progress in the strip. The outbox uploads
@@ -1602,15 +1606,13 @@ export const Composer = memo(function Composer(props: {
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
     const keptFullHistory = compaction.readKeepFullHistory();
-    // A fresh session drops what a compaction would summarize; a picked follow-up mode sends as is.
-    const compactFirst =
-      !freshContext &&
-      approvals.length === 0 &&
-      followUp === undefined &&
-      compaction.compactsOnSend(reviewComments.text, keptFullHistory);
     const resolved = resolveThreadSend({
       ...props.threadRef,
-      ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
+      ...(approvals.some((approval) => approval.responseCapability === "live")
+        ? { followUp: "approvalRedirect" as const }
+        : followUp
+          ? { followUp }
+          : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
       modelSelection: picks.selection,
     });
@@ -1618,7 +1620,14 @@ export const Composer = memo(function Composer(props: {
       settle(m(msg("This thread is still loading.")), reviewComments.restore);
       return;
     }
-    const { pick, dispatchMode, ...settings } = resolved;
+    const { pick, running, dispatchMode, ...settings } = resolved;
+    // A fresh session drops what a compaction would summarize; a picked follow-up mode sends as is.
+    const compactFirst =
+      !running &&
+      !freshContext &&
+      approvals.length === 0 &&
+      followUp === undefined &&
+      compaction.compactsOnSend(reviewComments.text, keptFullHistory);
     // A message the thread does not show yet can switch its model, so this one names its own.
     const followsPending =
       appAtomRegistry.get(threadPendingRepliesAtom(scopedThreadKey(props.threadRef))).length > 0;

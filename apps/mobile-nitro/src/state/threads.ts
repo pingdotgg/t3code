@@ -18,11 +18,16 @@ import {
 } from "@t3tools/client-runtime/state/captain";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
+  resolveActiveThreadRun,
+  threadCanSteer,
+} from "@t3tools/client-runtime/state/thread-workflows";
+import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
   createThreadActiveAgentCountAtom,
   startIdleThreadPageSaver,
+  threadHasCaughtUpTo,
   createOlderSettledThreadAtoms,
   createProjectHasThreadsAtom,
   createThreadEnvironmentAtoms,
@@ -30,15 +35,17 @@ import {
   resolveListedAncestorThreadRef,
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type ProjectId,
+  type RunId,
   type ThreadId,
   MessageId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isNativeMaintenanceCommand } from "@t3tools/contracts/orchestrationV2";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
@@ -407,6 +414,85 @@ export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode)
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
 
+type PendingSend = {
+  readonly messageId: MessageId;
+  readonly maintenance: boolean;
+  readonly sequence?: number;
+};
+
+// Match the thread snapshot's warm return window without holding its live subscription open.
+const pendingSendsAtom = Atom.family((_key: string) =>
+  Atom.make<ReadonlyArray<PendingSend>>([]).pipe(Atom.setIdleTTL("5 minutes")),
+);
+
+/** Tracks a turn send until the thread's projection catches up to it. */
+export function trackPendingSend(ref: ThreadRef, send: PendingSend) {
+  const sends = pendingSendsAtom(scopedThreadKey(ref));
+  appAtomRegistry.update(sends, (sent) => [
+    ...sent.filter((entry) => entry.messageId !== send.messageId),
+    send,
+  ]);
+}
+
+/** Records a send's commit sequence on success, or drops it when the send fails or stops. */
+export function settlePendingSend(ref: ThreadRef, messageId: MessageId, sequence?: number) {
+  const sends = pendingSendsAtom(scopedThreadKey(ref));
+  if (!appAtomRegistry.getNodes().has(sends)) return;
+  appAtomRegistry.update(sends, (sent) =>
+    sequence === undefined
+      ? sent.filter((entry) => entry.messageId !== messageId)
+      : sent.map((entry) => (entry.messageId === messageId ? { ...entry, sequence } : entry)),
+  );
+}
+
+// Retire an echo permanently, even when a later bounded snapshot omits the message.
+export const unechoedSendsAtom = Atom.family((key: string) => {
+  const sends = pendingSendsAtom(key);
+  const state = environmentThreadDetails.stateAtom(parseScopedThreadKey(key)!);
+  return Atom.make((get) => {
+    const pending = get(sends);
+    if (pending.length === 0) return pending;
+    get.subscribe(
+      state,
+      (thread) => {
+        const sent = get.once(sends);
+        const snapshot = {
+          sequence: thread.sequence,
+          messages: Option.getOrUndefined(thread.data)?.messages,
+        };
+        const remaining = sent.filter((entry) => !threadHasCaughtUpTo(entry, snapshot));
+        if (remaining.length !== sent.length) get.set(sends, remaining);
+      },
+      { immediate: true },
+    );
+    return get.once(sends);
+  }).pipe(Atom.withLabel(`nitro:unechoed-sends:${key}`));
+});
+
+export function pendingSentTurn(sent: ReadonlyArray<PendingSend>, projection: ThreadStructure) {
+  return composerThreadRunning(projection.runs, null) ? undefined : sent[0];
+}
+
+export function canSteerTurn(
+  projection: ThreadStructure,
+  activeRunId: RunId | null,
+  pending?: PendingSend,
+): boolean {
+  return (
+    !pending?.maintenance &&
+    threadCanSteer(projection, {
+      compactCommandIsActive: false,
+      compactionRunning:
+        activeRunId !== null &&
+        projection.turnItems.some(
+          (item) =>
+            item.runId === activeRunId && item.type === "compaction" && item.status === "running",
+        ),
+      activeRunId,
+    })
+  );
+}
+
 /** How many messages are on their way into a thread, before the server has taken them. */
 export const threadSendsInFlightAtom = Atom.family((_key: string) =>
   Atom.make(0).pipe(Atom.keepAlive),
@@ -414,7 +500,7 @@ export const threadSendsInFlightAtom = Atom.family((_key: string) =>
 
 interface ThreadSend extends ThreadRef {
   /** The send-mode menu's pick while a turn runs; else the follow-up setting. */
-  readonly followUp?: ActiveTurnComposerAction;
+  readonly followUp?: ActiveTurnComposerAction | "approvalRedirect";
   readonly canSteer?: boolean;
   /** The model the composer shows; without it, the composer's pick. */
   readonly modelSelection?: ModelSelection | null;
@@ -431,21 +517,31 @@ export function resolveThreadSend(input: ThreadSend) {
   if (!thread) return null;
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
-  const running = composerThreadRunning(projection?.runs, shell);
+  const key = scopedThreadKey(input);
+  const pending = projection
+    ? pendingSentTurn(appAtomRegistry.get(unechoedSendsAtom(key)), projection)
+    : undefined;
+  const running = pending !== undefined || composerThreadRunning(projection?.runs, shell);
+  // The menu selection can predate dictation or an upload. An approval redirect follows a
+  // successful decline, so the waiting turn can take it even when the menu offered only Queue.
+  const redirect = input.followUp === "approvalRedirect";
   return {
     pick,
+    running,
     ...(pick && !modelSelectionsEqual(pick, thread.modelSelection) ? { modelSelection: pick } : {}),
     runtimeMode: settings.runtimeMode ?? thread.runtimeMode,
     interactionMode: thread.interactionMode,
-    dispatchMode:
-      running && input.followUp !== undefined
-        ? input.followUp
-        : resolveComposerDispatchMode({
-            running,
-            alternateModifier: false,
-            activeTurnDefault: readPreferences().followUpBehavior,
-            ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
-          }),
+    dispatchMode: resolveComposerDispatchMode({
+      running,
+      alternateModifier: false,
+      activeTurnDefault: redirect
+        ? "steer"
+        : (input.followUp ?? readPreferences().followUpBehavior),
+      canSteer:
+        (pending !== undefined || redirect || input.canSteer !== false) &&
+        (projection === undefined ||
+          canSteerTurn(projection, resolveActiveThreadRun(projection)?.id ?? null, pending)),
+    }),
   };
 }
 
@@ -456,29 +552,41 @@ export function resolveThreadSend(input: ThreadSend) {
 export function sendMessage(input: ThreadSend & { readonly text: string }) {
   const send = resolveThreadSend(input);
   if (send === null) return Promise.resolve(null);
-  const { pick, ...settings } = send;
+  const { pick, running: _running, ...settings } = send;
+  const messageId = MessageId.make(randomUUID());
+  const message = {
+    messageId,
+    role: "user" as const,
+    text: input.text,
+    attachments: [],
+  };
+  trackPendingSend(input, { messageId, maintenance: isNativeMaintenanceCommand(message) });
   const inFlight = threadSendsInFlightAtom(scopedThreadKey(input));
   appAtomRegistry.update(inFlight, (count) => count + 1);
   return runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
     environmentId: input.environmentId,
     input: {
       threadId: input.threadId,
-      message: {
-        messageId: MessageId.make(randomUUID()),
-        role: "user",
-        text: input.text,
-        attachments: [],
-      },
+      message,
       ...settings,
     },
   })
     .then((result) => {
+      settlePendingSend(
+        input,
+        messageId,
+        result._tag === "Success" ? result.value.sequence : undefined,
+      );
       if (result._tag === "Success" && pick !== undefined) {
         updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
           current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
         );
       }
       return result;
+    })
+    .catch((error: unknown) => {
+      settlePendingSend(input, messageId);
+      throw error;
     })
     .finally(() => appAtomRegistry.update(inFlight, (count) => count - 1));
 }

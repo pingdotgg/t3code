@@ -29,7 +29,7 @@ import {
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { isNativeMaintenanceCommand, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
@@ -75,7 +75,9 @@ import {
   environmentThreadShells,
   releaseSavedModelPick,
   setComposerModelSelection,
+  settlePendingSend,
   threadEnvironment,
+  trackPendingSend,
   undeliveredThreadKeysAtom,
 } from "./threads.ts";
 import { gitEnvironment } from "./vcs.ts";
@@ -961,6 +963,12 @@ async function deliverReply(reply: QueuedReply) {
     );
   inFlight.add(messageId);
   toggle(sendingRepliesAtom, messageId, true);
+  const maintenance =
+    reply.compactFirst === true ||
+    (reply.attachments.length === 0 &&
+      isNativeMaintenanceCommand({ text: reply.text, attachments: [] }));
+  trackPendingSend(reply, { messageId, maintenance });
+  let settledPending = false;
   try {
     const uploaded = await uploadAttachmentsForSend(environmentId, reply.attachments, signal);
     if (signal.aborted) return;
@@ -1022,6 +1030,8 @@ async function deliverReply(reply: QueuedReply) {
       );
       return;
     }
+    settledPending = true;
+    settlePendingSend(reply, messageId, result.value.sequence);
     if (reply.modelSelection) releaseSavedModelPick(reply, reply.modelSelection);
     armLiveActivityForThread(reply, reply.text.split("\n")[0]?.slice(0, 60));
     appAtomRegistry.set(deliveredRepliesAtom, [
@@ -1041,6 +1051,7 @@ async function deliverReply(reply: QueuedReply) {
   } catch (error) {
     if (!signal.aborted) throw error;
   } finally {
+    if (!settledPending) settlePendingSend(reply, messageId);
     endSend(messageId);
     toggle(sendingRepliesAtom, messageId, false);
   }

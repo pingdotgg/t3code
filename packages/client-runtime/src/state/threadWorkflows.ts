@@ -2,6 +2,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   isCompactionCommandMessage,
+  isNativeMaintenanceCommand,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
@@ -197,11 +198,14 @@ export function threadCanSteer(
   ) {
     return false;
   }
+  const run = projection?.runs.find((run) => run.id === input.activeRunId);
+  const message = run && projection?.messages.findLast((item) => item.id === run.userMessageId);
+  if (message && isNativeMaintenanceCommand(message)) return false;
   return !compactionBlocksSteering({
     compactCommandIsActive: input.compactCommandIsActive,
     compactionRunning: input.compactionRunning,
     steersDuringCompaction: turns?.activeSteeringDuringCompaction === true,
-    run: projection?.runs.find((run) => run.id === input.activeRunId),
+    run,
     messages: projection?.messages,
   });
 }
