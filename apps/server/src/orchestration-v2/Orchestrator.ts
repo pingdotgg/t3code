@@ -202,6 +202,7 @@ import {
   followUpOwnerRun,
   goalCommandStopsActiveRun,
   isActiveRun,
+  isDirectUserMessage,
   providerSwitchWaitsForTurn,
   providerTurnCapabilities,
   resolveMessageDispatch,
@@ -10317,23 +10318,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Native goal commands must not steer an existing turn.
     const goalCommand = yield* goalCommandFor(command, command, modelSelection.instanceId);
     if (goalCommand !== null) yield* refuseCaptainGoal(command, projection.thread, goalCommand);
-    // A captain is always on the line: the user's words join its turn unless they asked for a queue.
+    const sentByUserFromClient =
+      command.steerFollowUpOfRunId === undefined && isDirectUserMessage(command);
+    // A client can queue during setup or still see an idle thread when a captain starts.
+    // Both are ordinary sends unless the caller explicitly requested a separate turn.
     const deliveryIntent =
       goalCommand === null &&
       projection.thread.captain != null &&
       command.createdBy === "user" &&
       command.explicitQueue !== true &&
-      command.dispatchMode.type === "queue_after_active"
+      (command.dispatchMode.type === "queue_after_active" ||
+        (command.dispatchMode.type === "start_immediately" &&
+          command.deliveryIntent === undefined &&
+          sentByUserFromClient &&
+          !automaticWake &&
+          command.manualContinuationOfRunId === undefined))
         ? ("auto" as const)
         : command.deliveryIntent;
-    // A worker can report in while the captain's provider is still starting. Ask for a
-    // deferred steer then, keeping auto delivery's Stop and ordering checks below.
-    const captainReport =
+    // Defer delivery until the provider can take input, keeping auto's Stop and ordering checks.
+    const captainMessage =
       projection.thread.captain != null &&
       deliveryIntent === "auto" &&
-      (command.senderThreadId !== undefined || command.linkedSender !== undefined);
-    let deferCaptainReport = false;
-    if (captainReport) {
+      (sentByUserFromClient ||
+        command.senderThreadId !== undefined ||
+        command.linkedSender !== undefined);
+    let deferCaptainMessage = false;
+    if (captainMessage) {
       const active = projection.runs.findLast(isActiveRun);
       if (
         active !== undefined &&
@@ -10348,10 +10358,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.flatMap((adapter) => adapter.getCapabilities()),
             mapDispatchError(command),
           )).turns;
-        deferCaptainReport = turns.supportsActiveSteering;
+        deferCaptainMessage = turns.supportsActiveSteering;
       }
     }
-    const dispatchIntent = deferCaptainReport ? "steer" : deliveryIntent;
+    const dispatchIntent = deferCaptainMessage ? "steer" : deliveryIntent;
     // A goal command keeps the run it was sent at; the goal handling below queues it.
     let dispatchMode =
       goalCommand === null
@@ -10397,12 +10407,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // composer steer or async answer in that window queues behind the stopped queue, or the
     // agent never receives it. Like any user send it releases the hold, except an answer.
     // Target-run and agent steers still fail below.
-    const sentByUserFromClient =
-      command.steerFollowUpOfRunId === undefined &&
-      command.createdBy === "user" &&
-      (command.creationSource === "web" || command.creationSource === "mobile") &&
-      command.scheduledTaskId === undefined;
-    // The thread lock keeps this answer true for the whole dispatch, so a steer reads it once.
     let runWithoutStop: RunId | undefined;
     if (
       (deliveryIntent === "auto" ||
@@ -10467,11 +10471,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // The provider can be running before startup reports have drained. Join those
           // in order, but any earlier message waiting for its own turn still blocks us.
           if (
-            captainReport &&
+            captainMessage &&
             dispatchMode.type === "steer_active" &&
             run.steerWhenReadyRunId === dispatchMode.targetRunId
           ) {
-            deferCaptainReport = true;
+            deferCaptainMessage = true;
             continue;
           }
           dispatchMode = { type: "queue_after_active" };
@@ -10823,7 +10827,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (target?.status === "preparing" ||
           target?.status === "starting" ||
           (target?.status === "running" &&
-            (deferCaptainReport ||
+            (deferCaptainMessage ||
               !projection.providerTurns.some(
                 (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
               )))) &&
