@@ -1,4 +1,7 @@
-import { changeRequestMediaHost } from "@t3tools/client-runtime/source-control-clients";
+import {
+  changeRequestMediaHost,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
@@ -293,6 +296,8 @@ function collectGalleryItems(
 export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   readonly text: string;
   readonly artifactUrl?: string;
+  /** `false` for text that did not come from the host, such as a review guide. */
+  readonly lineBreaks?: boolean;
   readonly onTaskListItemPress?: (index: number, checked: boolean, text: string) => void;
 }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -302,6 +307,10 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   const environmentId = params?.environmentId;
   const projectId = params?.projectId;
   const changeRequest = useContext(ForgeChangeRequestContext);
+  const lineBreaks =
+    props.lineBreaks ??
+    sourceControlClients.find(changeRequest?.provider ?? "")?.hardLineBreaks ??
+    false;
   const location = useForgeMediaLocation(changeRequestMediaHost(changeRequest));
   const resolveUrl = useCallback(
     (url: string) =>
@@ -353,6 +362,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   const renderMarkdown = (segment: Extract<PullRequestBodySegment, { kind: "markdown" }>) => {
     const markdown = {
       variant: "forge" as const,
+      lineBreaks,
       text: segment.text,
       onLinkPress,
       onTaskListItemPress: props.onTaskListItemPress,

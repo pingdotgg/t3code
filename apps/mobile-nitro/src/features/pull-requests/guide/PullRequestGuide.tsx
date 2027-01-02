@@ -113,7 +113,7 @@ export function GuideOutlineHeader(props: {
           )}
         </Text>
       </View>
-      {props.summary === "" ? null : <ForgeMarkdown text={props.summary} />}
+      {props.summary === "" ? null : <ForgeMarkdown lineBreaks={false} text={props.summary} />}
     </View>
   );
 }

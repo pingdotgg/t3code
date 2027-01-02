@@ -118,7 +118,9 @@ export function PullRequestGuideStopScreen() {
       >
         {stop.title}
       </Text>
-      {stop.summary.trim() === "" ? null : <ForgeMarkdown key="summary" text={stop.summary} />}
+      {stop.summary.trim() === "" ? null : (
+        <ForgeMarkdown key="summary" lineBreaks={false} text={stop.summary} />
+      )}
       {stop.attention ? (
         <View
           key="attention"
@@ -131,7 +133,7 @@ export function PullRequestGuideStopScreen() {
               {m(ATTENTION_LABELS[stop.attention.kind])}
             </Text>
           </View>
-          <ForgeMarkdown text={stop.attention.note} />
+          <ForgeMarkdown lineBreaks={false} text={stop.attention.note} />
         </View>
       ) : null}
       {stale ? (
@@ -143,7 +145,9 @@ export function PullRequestGuideStopScreen() {
           const file = files.get(excerpt.path);
           return (
             <View key={JSON.stringify(excerpt)} layout={{ gap: 12 }}>
-              {excerpt.caption.trim() === "" ? null : <ForgeMarkdown text={excerpt.caption} />}
+              {excerpt.caption.trim() === "" ? null : (
+                <ForgeMarkdown lineBreaks={false} text={excerpt.caption} />
+              )}
               <CodeExcerpt
                 path={excerpt.path}
                 range={`${excerpt.start}–${excerpt.end}`}
@@ -195,7 +199,7 @@ export function PullRequestGuideStopScreen() {
                 <Text fontSize={12} color={theme.muted}>
                   {`${note.path.split("/").at(-1)}:${note.line}`}
                 </Text>
-                <ForgeMarkdown text={note.body} />
+                <ForgeMarkdown lineBreaks={false} text={note.body} />
               </View>
             </View>
           ))}
@@ -220,7 +224,7 @@ export function PullRequestGuideStopScreen() {
             {m(msg("Questions to consider"))}
           </Text>
           {stop.questions.map((question) => (
-            <ForgeMarkdown key={question} text={question} />
+            <ForgeMarkdown key={question} lineBreaks={false} text={question} />
           ))}
         </View>
       ) : null}
