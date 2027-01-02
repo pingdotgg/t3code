@@ -139,6 +139,29 @@ const finishBackgroundAgent = (session: FakeCopilotSession) => {
   session.idle();
 };
 
+describe("CopilotSdk.open", () => {
+  it.live("reports a missing CLI when VS Code's copilot-shim answers the start", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const directory = yield* fileSystem.makeTempDirectoryScoped();
+        const shim = (yield* Path.Path).join(directory, "copilot");
+        // The SDK rejects when the shim exits; a child prints the hint later, so the error lacks it.
+        yield* fileSystem.writeFileString(
+          shim,
+          "#!/bin/sh\n(sleep 0.2; echo 'GitHub Copilot CLI was not found. Run copilot in a terminal to install it.' >&2) &\nexit 1\n",
+        );
+        yield* fileSystem.chmod(shim, 0o755);
+        const failure = yield* Effect.flip(
+          (yield* CopilotSdk).open({ binaryPath: shim, environment: {}, cwd: directory }),
+        );
+        assert.equal(failure.reason, "not_installed");
+        assert.notInclude(String(failure.cause), "was not found");
+      }),
+    ).pipe(Effect.provide(COPILOT_TEST_LAYER)),
+  );
+});
+
 describe("copilotEnvironmentProvider", () => {
   it("takes the provider and model the CLI would, unless a providers file is named", () => {
     const environment = {

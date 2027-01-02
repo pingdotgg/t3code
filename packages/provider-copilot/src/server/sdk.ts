@@ -437,7 +437,8 @@ function failureReason(cause: unknown): CopilotSdkError["reason"] {
   if (/protocol version mismatch|unknown option|--headless/iu.test(text)) {
     return "unsupported_version";
   }
-  if (/CLI not found|ENOENT/u.test(text)) return "not_installed";
+  // VS Code's copilot-shim starts, prints "GitHub Copilot CLI was not found" and exits.
+  if (/CLI (?:was )?not found|ENOENT/u.test(text)) return "not_installed";
   if (/session not found|no session with id/iu.test(text)) return "session_missing";
   if (/not (?:authenticated|signed in|logged in)|authentication required/iu.test(text)) {
     return "not_signed_in";
@@ -826,6 +827,8 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
   yield* Effect.addFinalizer(() => stopper.stop());
   const exited = yield* Deferred.make<void>();
   yield* Effect.forkIn(Deferred.await(exited), scope);
+  const closed = yield* Deferred.make<void>();
+  let stderr = "";
   const runSync = Effect.runSyncWith(yield* Effect.context<never>());
   const client = yield* Effect.acquireRelease(
     Effect.sync(
@@ -839,6 +842,10 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
             workingDirectory: input.cwd,
             env: runtimeEnvironment(input.environment),
             onProcessSpawn: (child) => {
+              child.stderr?.on("data", (chunk) => {
+                stderr = (stderr + String(chunk)).slice(-8192);
+              });
+              child.once("close", () => Deferred.doneUnsafe(closed, Effect.void));
               child.once("exit", (_code, signal) =>
                 Deferred.doneUnsafe(exited, stopper.stop(signal === "SIGKILL")),
               );
@@ -863,6 +870,17 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
       ),
   );
   yield* copilotCall("start", () => client.start()).pipe(
+    // The SDK can reject with a bare EPIPE before the CLI's stderr arrives, so read what it printed.
+    Effect.catchIf(
+      (error) => error.reason === "request_failed",
+      ({ operation, cause }) =>
+        Deferred.await(closed).pipe(
+          Effect.timeoutOption("2 seconds"),
+          Effect.flatMap(
+            () => new CopilotSdkError({ operation, reason: failureReason(stderr), cause }),
+          ),
+        ),
+    ),
     Effect.catchIf(
       (error) => error.reason === "unsupported_version",
       ({ operation, reason, cause }) =>
