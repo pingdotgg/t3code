@@ -7,6 +7,7 @@ import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
@@ -17,9 +18,10 @@ import { refusal } from "../testkit/server/Commands.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
 import { CODEX_ENCODED, provider, replay } from "../testkit/fixtures/ServerData.ts";
-import { type PlayAppOptions, PlayServers } from "../testkit/PlayApp.ts";
+import { type PlayAppOptions, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { threadApp } from "../testkit/ThreadHost.ts";
 import { showWholeLists } from "../testkit/Viewport.ts";
+import { storedInTab } from "../testkit/FakeBrowser.ts";
 
 const THREAD = "thread-1";
 const { thread: _clampThread, ...clampTurn } = Turns.projection;
@@ -291,6 +293,64 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
       // The notice closes: it is left only in its ending transition.
       yield* play.expect(Locator.attr("data-ending-style", "")).toHaveCount(1);
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: "/new",
+          primary: {
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+/** apps/web's composer drafts file, as far as a thread's draft entry. */
+const decodeSavedDrafts = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      state: Schema.Struct({
+        draftsByThreadKey: Schema.Record(
+          Schema.String,
+          Schema.Record(Schema.String, Schema.Unknown),
+        ),
+      }),
+    }),
+  ),
+);
+
+it.effect(
+  "a sent draft's model, traits and permissions stay in the thread it starts, as apps/web's draft promotion",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("What should we build in", { exact: false })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+      yield* play.click(Locator.text("High", { exact: false }));
+      yield* play.keydown(HtmlLocator.label("Search models"), "Escape");
+      yield* play.click(HtmlLocator.role("button", { name: /^Permissions/ }));
+      yield* play.click(HtmlLocator.role("menuitemradio", { name: "Supervised" }));
+      yield* play.mounted(MountPromptEditor, edited("hi"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const threadId = server.commands.launches[0]?.threadId;
+      assert.isDefined(threadId);
+      // apps/web moves the draft's composer draft, picks and all, to the thread's key.
+      const drafts = yield* decodeSavedDrafts(
+        (yield* storedInTab).local?.["t3code:composer-drafts:v1"],
+      );
+      const entry = drafts.state.draftsByThreadKey[`${PRIMARY_ENVIRONMENT_ID}:${threadId}`];
+      assert.deepInclude(entry, {
+        activeProvider: "codex",
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      });
+      assert.deepInclude(
+        (entry?.modelSelectionByProvider as Record<string, unknown> | undefined)?.codex,
+        { model: "gpt-5", options: [{ id: "reasoningEffort", value: "high" }] },
+      );
     }).pipe(
       Effect.provide(
         threadApp({

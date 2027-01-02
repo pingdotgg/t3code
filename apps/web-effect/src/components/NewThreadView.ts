@@ -1,4 +1,6 @@
 import { storesPastedSecretsOf } from "./composer/pendingKeys.ts";
+import { CarryDraftPicks } from "./composer/draftPicks.ts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type * as View from "effect/ui/View";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -555,7 +557,19 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   ClosedAddToMachine: {},
   StartedCloneToMachine: { project: ScopedProjectRef },
   DismissedFileCopyFailure: {},
-  SucceededLaunchThread: { threadId: ThreadId, background: Schema.Boolean },
+  SucceededLaunchThread: {
+    threadId: ThreadId,
+    background: Schema.Boolean,
+    /** What the first thread started on, which its composer draft keeps, as apps/web's. */
+    started: Schema.optional(
+      Schema.Struct({
+        provider: ProviderInstanceId,
+        model: Schema.String,
+        modelOptions: Schema.Array(ModelOptionSelection),
+        runtimeMode: RuntimeModeValue,
+      }),
+    ),
+  },
   FailedLaunchThread: {
     message: Schema.String,
     /** Nothing started: the draft's thread id belongs to another thread, so it takes a new one. */
@@ -656,7 +670,20 @@ export class LaunchThreads extends Command.Service<LaunchThreads>()("t3/NewThrea
             onSuccess: ([threadId]) =>
               threadId === undefined
                 ? NewThreadMessage.FailedLaunchThread({ message: msg("No model to start.") })
-                : NewThreadMessage.SucceededLaunchThread({ threadId, background }),
+                : NewThreadMessage.SucceededLaunchThread({
+                    threadId,
+                    background,
+                    ...(inputs[0] === undefined
+                      ? {}
+                      : {
+                          started: {
+                            provider: inputs[0].provider,
+                            model: inputs[0].model,
+                            modelOptions: inputs[0].modelOptions,
+                            runtimeMode: inputs[0].runtimeMode,
+                          },
+                        }),
+                  }),
             onFailure: (error) =>
               NewThreadMessage.FailedLaunchThread({
                 message: ComposerApi.composerErrorText(error),
@@ -3178,12 +3205,31 @@ export const NewThreadViewNoDeps = Html.component({
       );
       return sending.evolve(step.patch).run(...step.commands);
     },
-    SucceededLaunchThread: ($, { threadId, background }) => {
+    SucceededLaunchThread: ($, { threadId, background, started: launched }) => {
       const thread = { environmentId: $.model.selectedEnvironmentId, threadId };
       const checkout = $.model.checkoutPullRequest;
-      const emitted = $.evolve({ checkoutPullRequest: null }).emit(
-        NewThreadEvents.StartedThread({ thread }),
-      );
+      const emitted = $.evolve({ checkoutPullRequest: null })
+        .emit(NewThreadEvents.StartedThread({ thread }))
+        .run(
+          ...(launched === undefined
+            ? []
+            : [
+                CarryDraftPicks.make({
+                  key: threadKey(thread),
+                  model: {
+                    provider: launched.provider,
+                    model: launched.model,
+                    ...(launched.modelOptions.length === 0
+                      ? {}
+                      : { options: launched.modelOptions }),
+                    // A draft that followed the default keeps it as a seeded pick, as apps/web's.
+                    ...($.model.pickedModel === null ? { seeded: true } : {}),
+                  },
+                  runtimeMode: launched.runtimeMode,
+                  interactionMode: $.model.interactionMode,
+                }),
+              ]),
+        );
       const started =
         checkout !== null && checkout.branch === $.model.selectedBranch
           ? emitted.run(LinkCheckoutPullRequest.make({ ...thread, url: checkout.url }))

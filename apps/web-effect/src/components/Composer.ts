@@ -2478,9 +2478,10 @@ const scanningWorkspace = (
  * prompt holds. An answer that can't be typed, or one with a literal starting text, has no menu.
  */
 const menuSource = (
-  model: Pick<ComposerModel, "draft" | "cursor" | "questionDraft" | "shownQuestion">,
+  model: Pick<ComposerModel, "draft" | "cursor" | "questionDraft" | "shownQuestion" | "voiceSend">,
   props: ComposerProps,
 ) => {
+  if (frozenForVoiceSend(model)) return null;
   const question = openQuestion(model, props);
   if (question === null) return { text: model.draft, cursor: model.cursor, question: null };
   return answerTyping(question, props) && question.question.initialAnswer === undefined
@@ -3111,7 +3112,7 @@ const promptEditorArgs = (
   cursor: model.cursor,
   editSeq: model.promptEditSeq,
   // apps/web's freezesEditor: a send waiting on the transcript locks the draft it will send.
-  disabled: model.voiceSend !== null,
+  disabled: frozenForVoiceSend(model),
   richText: model.settings.richText,
   autoFocus: props.autoFocus === true,
   skills: (provider?.skills ?? []).flatMap((skill) =>
@@ -3428,6 +3429,7 @@ const FOOTER_FIELDS = [
   "voiceBusyElsewhere",
   "voiceDisconnected",
   "voiceSetup",
+  "voiceSend",
 ] as const satisfies ReadonlyArray<keyof ComposerView>;
 
 /** Everything in the Model the footer shows: the prompt text is not in it. */
@@ -4102,6 +4104,8 @@ function ComposerFooter(
             fileAttachmentStagingLimit(
               model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
             ) !== null &&
+            // apps/web drops Attach while a send waits on the transcript.
+            !frozenForVoiceSend(model) &&
             h.div.class("me-2").children(AttachButton(h, model, m, secretAddable)),
           pendingKeyCount > 0 &&
             Button(h, {
@@ -4999,6 +5003,12 @@ const microphoneChanges = Stream.unwrap(
     microphone.changes.pipe(Stream.map(() => ComposerMessage.PressedRefreshVoiceMicrophones())),
   ),
 );
+
+/**
+ * apps/web's freezesEditor: a send waiting on the transcript locks the draft it will send, so
+ * its menus stay shut and nothing new joins it.
+ */
+const frozenForVoiceSend = (model: Pick<ComposerModel, "voiceSend">) => model.voiceSend !== null;
 
 const dictating = (model: Pick<ComposerModel, "voice">) =>
   model.voice === "starting" ||
@@ -6516,7 +6526,7 @@ const questionTakesFiles = (catalog: ComposerView["catalog"], progress: Question
 const intakeTarget = (
   $: ComposerStep,
 ): "draft" | "refused" | "question refused" | QuestionProgress => {
-  if ($.props.rewinding === true) return "refused";
+  if ($.props.rewinding === true || frozenForVoiceSend($.model)) return "refused";
   const progress = openQuestion($.model, $.props);
   if (progress === null) return "draft";
   return questionTakesFiles(viewOf($).catalog, progress) && $.props.answeringQuestion !== true
@@ -8424,10 +8434,12 @@ const sendOrWarn = ($: ComposerStep, alternate: boolean, m: Messages, variant?: 
   // transcript, keeping the first Send, Steer or Queue choice. One still starting is dropped.
   if (dictating($.model) && $.model.voiceTarget === "prompt" && $.model.voiceQuestion === null) {
     if ($.model.voiceSend !== null || $.model.voice === "starting") return $.model;
-    const voiceSend = { alternate, ...(variant === undefined ? {} : { variant }) };
-    return $.model.voice === "recording"
-      ? finishVoice($).evolve({ voiceSend })
-      : $.evolve({ voiceSend });
+    // apps/web's composerMenusClosed: the wait shuts the controls' menus; the stash stays.
+    const held = {
+      voiceSend: { alternate, ...(variant === undefined ? {} : { variant }) },
+      panel: $.model.panel === "stash" ? ("stash" as const) : ("none" as const),
+    };
+    return $.model.voice === "recording" ? finishVoice($).evolve(held) : $.evolve(held);
   }
   if ($.model.skillTextRead !== null) return skillTextPendingNotice($);
   if ($.model.previewFilesPending) return previewFilesPendingNotice($, "send");
@@ -9199,16 +9211,18 @@ const openedSubProviders = ($: ComposerStep) => {
 };
 
 const toggleModelPicker = ($: ComposerStep) =>
-  $.evolve({
-    panel: $.model.panel === "model" ? "none" : "model",
-    modelQuery: "",
-    // apps/web highlights no row until the pointer or an arrow key moves to one.
-    modelIndex: -1,
-    pickerProvider: null,
-    pickerPermissionsOpen: false,
-    expandedSubProviders: openedSubProviders($),
-    modelOpenedOnPress: false,
-  });
+  frozenForVoiceSend($.model)
+    ? $
+    : $.evolve({
+        panel: $.model.panel === "model" ? "none" : "model",
+        modelQuery: "",
+        // apps/web highlights no row until the pointer or an arrow key moves to one.
+        modelIndex: -1,
+        pickerProvider: null,
+        pickerPermissionsOpen: false,
+        expandedSubProviders: openedSubProviders($),
+        modelOpenedOnPress: false,
+      });
 
 const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string) => {
   // apps/web's rememberedOptions: a picked model starts with the traits last chosen for it.
@@ -9865,21 +9879,25 @@ const runShortcut = ($: ComposerStep, command: string) => {
             modelIndex: -1,
           });
     case "composer.effort":
-      return $.evolve({
-        panel: "model",
-        modelQuery: "",
-        modelIndex: -1,
-        pickerProvider: null,
-        pickerPermissionsOpen: false,
-      });
+      return frozenForVoiceSend($.model)
+        ? $.model
+        : $.evolve({
+            panel: "model",
+            modelQuery: "",
+            modelIndex: -1,
+            pickerProvider: null,
+            pickerPermissionsOpen: false,
+          });
     case "composer.mode":
-      return $.evolve({
-        panel: "model",
-        modelQuery: "",
-        modelIndex: -1,
-        pickerProvider: null,
-        pickerPermissionsOpen: true,
-      });
+      return frozenForVoiceSend($.model)
+        ? $.model
+        : $.evolve({
+            panel: "model",
+            modelQuery: "",
+            modelIndex: -1,
+            pickerProvider: null,
+            pickerPermissionsOpen: true,
+          });
     case "composer.increaseEffort":
     case "composer.decreaseEffort": {
       const catalogModel = findCatalogModel(viewOf($).catalog, $.props.provider, $.props.model);
@@ -10563,7 +10581,8 @@ export const ComposerNoDeps = ComposerDef.make({
     HoveredMenuItem: ($, { index }) =>
       index === $.model.menuIndex ? $.model : $.evolve({ menuIndex: index, menuHovered: true }),
     RequestedOpenPanel: ($, { panel }) =>
-      (panel === "runtime" || panel === "overflow") && $.props.runtimeMode === undefined
+      ((panel === "runtime" || panel === "overflow") && $.props.runtimeMode === undefined) ||
+      (panel !== "stash" && frozenForVoiceSend($.model))
         ? $.model
         : $.evolve({
             panel,
@@ -11417,7 +11436,7 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     ClosedAttachmentPreview: ($) => $.evolve({ previewing: null }),
     ToggledAttachMenu: ($, { open, refocus }) => {
-      if (open) return $.evolve({ panel: "attach" });
+      if (open) return frozenForVoiceSend($.model) ? $.model : $.evolve({ panel: "attach" });
       if (refocus) {
         return $.model.panel === "attach"
           ? $.evolve({ panel: "none" }).run(focusPrompt())
@@ -11759,7 +11778,7 @@ export const ComposerNoDeps = ComposerDef.make({
     ChangedPermissionsFit: ($, { overflow, compact }) =>
       $.evolve({ permissionsOverflow: overflow, permissionsCompact: compact }),
     ToggledRuntimeMenu: ($) =>
-      $.props.runtimeMode === undefined
+      $.props.runtimeMode === undefined || frozenForVoiceSend($.model)
         ? $.model
         : $.evolve({ panel: $.model.panel === "runtime" ? "none" : "runtime" }),
     PickedRuntimeMode: ($, { runtimeMode }) => {
