@@ -361,8 +361,25 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
         const result = yield* threads
           .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
-          .pipe(Effect.mapError(dispatchFailure));
-        return { sequence: result.sequence };
+          .pipe(
+            Effect.map(({ sequence }) => ({ sequence })),
+            Effect.catchTags({
+              OrchestratorProviderSelectionBusyError: Effect.fn("ThreadToolkit.pickQueuedModel")(
+                function* (busy) {
+                  const { sequence, storedEvents } = yield* threads.dispatch({
+                    type: "queue.model-selection.set",
+                    threadId: thread.id,
+                    commandId: yield* newCommandId(),
+                    modelSelection,
+                  });
+                  if (storedEvents.length === 0) return yield* busy;
+                  return { sequence, appliedTo: "queued_messages" as const };
+                },
+              ),
+            }),
+            Effect.mapError(dispatchFailure),
+          );
+        return result;
       }),
     ),
   ),

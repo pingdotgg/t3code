@@ -1,3 +1,4 @@
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -7,7 +8,7 @@ import {
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
-import { followsCurrentConversation } from "@t3tools/shared/queuedMessageSelection";
+import { queuedRunPick } from "@t3tools/shared/queuedMessageSelection";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { msg } from "gt-i18n";
 
@@ -43,12 +44,30 @@ export function composerModelSelectionOverride(
     ahead.runs.some(
       (run) =>
         run.status === "queued" &&
-        movesThread(run.modelSelection) &&
-        !followsCurrentConversation(
-          ahead.messages.find((message) => message.id === run.userMessageId),
+        // The message is looked up only for a run that could move the thread.
+        (movesThread(run.modelSelection) || run.pickedModelSelection !== undefined) &&
+        movesThread(
+          queuedRunPick(
+            run,
+            ahead.messages.find((message) => message.id === run.userMessageId),
+          ),
         ),
     );
   return pinnedElsewhere ? pick : undefined;
+}
+
+/**
+ * Where a model picked for an existing thread is saved at once. Another instance would replace the
+ * live session, which may hold an open question, so that pick stays in the composer for the next
+ * message and only queued messages that follow the thread take it. Null saves it nowhere yet.
+ */
+export function modelPickTarget(
+  pick: ModelSelection,
+  threadSelection: ModelSelection,
+  capabilities: Pick<ExecutionEnvironmentCapabilities, "queueModelSelection"> | undefined,
+): "thread" | "queue" | null {
+  if (pick.instanceId === threadSelection.instanceId) return "thread";
+  return capabilities?.queueModelSelection === true ? "queue" : null;
 }
 
 export function resolveComposerDispatchMode(input: {

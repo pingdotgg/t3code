@@ -185,6 +185,7 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "queued-message.promote-to-steer":
     case "queued-run.start":
     case "queue.resume":
+    case "queue.model-selection.set":
     case "queued-run.reorder":
     case "queued-run.cancel":
     case "queued-run.edit":

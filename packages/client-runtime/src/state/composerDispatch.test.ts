@@ -10,6 +10,7 @@ import {
   compactionBlocksSteering,
   composerModelSelectionOverride,
   composerRunsDraftLocally,
+  modelPickTarget,
 } from "./composerDispatch.ts";
 
 it("blocks steering for explicit compaction, and for automatic compaction unless the provider takes steers then", () => {
@@ -125,6 +126,13 @@ it("names a follow-up's model only when the thread would not be on it", () => {
       queuedOn(other, { followsThreadSelection: true }),
     ),
   ).toBeUndefined();
+  const followsAPick = queuedOn(thread, { followsThreadSelection: true });
+  expect(
+    composerModelSelectionOverride(thread, thread, {
+      ...followsAPick,
+      runs: followsAPick.runs.map((run) => ({ ...run, pickedModelSelection: other })),
+    }),
+  ).toEqual(thread);
   expect(
     composerModelSelectionOverride(thread, thread, {
       runs: [],
@@ -132,4 +140,12 @@ it("names a follow-up's model only when the thread would not be on it", () => {
       undelivered: [undefined, other],
     }),
   ).toEqual(thread);
+});
+
+it("sends a pick on another provider to the queue only where the server takes it", () => {
+  const thread = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  const other = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet" };
+  expect(modelPickTarget({ ...thread, model: "gpt-5.5" }, thread, undefined)).toBe("thread");
+  expect(modelPickTarget(other, thread, { queueModelSelection: true })).toBe("queue");
+  expect(modelPickTarget(other, thread, {})).toBeNull();
 });

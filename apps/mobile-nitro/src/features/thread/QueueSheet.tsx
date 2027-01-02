@@ -4,6 +4,7 @@ import {
   collectComposerModelMentions,
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
+import { queuedRunPick } from "@t3tools/shared/queuedMessageSelection";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { queuedSkillRestart } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -187,9 +188,10 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         existingAttachments: entry.attachments,
         context: entry.context,
         followsThreadSelection,
-        modelSelection: followsThreadSelection
-          ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
-          : entry.run.modelSelection,
+        modelSelection:
+          queuedRunPick(entry.run, entry.message) ??
+          thread?.projection.thread.modelSelection ??
+          entry.run.modelSelection,
       });
       uikit().dismissSheet();
       return;

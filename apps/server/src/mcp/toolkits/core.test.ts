@@ -990,6 +990,55 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
   );
 });
 
+it.effect(
+  "a provider pick during a turn reaches the queued messages that follow the thread",
+  () => {
+    const busyThreadId = ThreadId.make("busy-thread");
+    let waiting = true;
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const configure = server
+        .callTool({
+          name: "t3_thread_configure",
+          arguments: {
+            threadId: busyThreadId,
+            modelSelection: { instanceId: "claude", model: "claude-sonnet" },
+          },
+        })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect((yield* configure).structuredContent).toEqual({
+        sequence: 7,
+        appliedTo: "queued_messages",
+      });
+      waiting = false;
+      expect(declaredFailure(yield* configure)).toMatchObject({ code: "invalid_request" });
+    }).pipe(
+      Effect.provide(
+        layerThreadServer({
+          seedThreads: [McpToolAccessTestkit.liveThreadShell(busyThreadId)],
+          wrapThreads: () => ({
+            dispatch: (command) =>
+              command.type === "queue.model-selection.set"
+                ? Effect.succeed({ sequence: 7, storedEvents: waiting ? [{} as never] : [] })
+                : Effect.fail(
+                    new OrchestratorProviderSelectionBusyError({
+                      commandId: command.commandId,
+                      threadId: busyThreadId,
+                    }),
+                  ),
+          }),
+        }),
+      ),
+    );
+  },
+);
+
 it.effect("hides act-as-caller tools from a client caller", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;

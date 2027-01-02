@@ -913,7 +913,21 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!serverConfig) return yield* retryDelivery;
-    const settings = resolveQueuedThreadSettings(queuedMessage, thread, serverConfig.providers);
+    // The server has not seen this follow-up, so a pick on another provider made since reaches it
+    // from the composer, where that pick waits.
+    const pendingPick =
+      queuedMessage.dispatchMode === "queue" && queuedMessage.modelSelection === undefined
+        ? getComposerDraftSnapshot(
+            scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
+          ).modelSelection
+        : undefined;
+    const settings = resolveQueuedThreadSettings(
+      pendingPick !== undefined && pendingPick.instanceId !== thread.modelSelection.instanceId
+        ? { ...queuedMessage, modelSelection: pendingPick }
+        : queuedMessage,
+      thread,
+      serverConfig.providers,
+    );
     if (isModelSelectionUnavailable(serverConfig, settings.modelSelection, thread.projectId)) {
       const { title, detail } = describeUnavailableModelSelection(
         serverConfig,

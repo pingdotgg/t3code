@@ -2,6 +2,7 @@ import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 import {
   followsCurrentConversation,
   isBufferedProviderNotification,
+  queuedRunPick,
 } from "@t3tools/shared/queuedMessageSelection";
 
 import {
@@ -1078,6 +1079,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-message.promote-to-steer":
     case "queued-run.start":
     case "queue.resume":
+    case "queue.model-selection.set":
     case "queued-run.reorder":
     case "queued-run.cancel":
     case "queued-run.edit":
@@ -1516,9 +1518,7 @@ function queuedRunModelSelection(
   run: OrchestrationV2Run,
 ): ModelSelection {
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-  return followsCurrentConversation(message)
-    ? projection.thread.modelSelection
-    : run.modelSelection;
+  return queuedRunPick(run, message) ?? projection.thread.modelSelection;
 }
 
 /** The selection the thread will be on once every queued run has started. */
@@ -1526,12 +1526,14 @@ function queueTailModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
 ): ModelSelection {
   return (
-    queuedRunsInDeliveryOrder(projection).findLast(
-      (run) =>
-        !followsCurrentConversation(
+    queuedRunsInDeliveryOrder(projection)
+      .map((run) =>
+        queuedRunPick(
+          run,
           projection.messages.find((message) => message.id === run.userMessageId),
         ),
-    )?.modelSelection ?? projection.thread.modelSelection
+      )
+      .findLast((pick) => pick !== undefined) ?? projection.thread.modelSelection
   );
 }
 
@@ -3553,8 +3555,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
       const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      const { pickedModelSelection: _, ...waitingRun } = storedQueuedRun;
       const queuedRun = {
-        ...storedQueuedRun,
+        ...waitingRun,
         modelSelection,
         providerInstanceId: modelSelection.instanceId,
       };
@@ -7897,6 +7900,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedThread,
     });
+    if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
+      // The thread's own pick replaces one made for the messages that follow it.
+      const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      for (const { pickedModelSelection, ...run } of runs) {
+        if (pickedModelSelection === undefined) continue;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: run,
+        });
+      }
+    }
     if (command.type === "thread.pull-request.watch" && command.watching) {
       yield* resumeQueuedPullRequestWakes(command, thread, updatedThread, now, events);
     }
@@ -17132,6 +17156,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const dispatchQueueModelSelection = Effect.fn("Orchestrator.dispatchQueueModelSelection")(
+    function* (
+      command: Extract<OrchestrationV2Command, { readonly type: "queue.model-selection.set" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorProviderAdapterError({
+              commandId: command.commandId,
+              providerInstanceId: command.modelSelection.instanceId,
+              cause,
+            }),
+        ),
+      );
+      const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      // A parked steer joins the running turn, so it stays on that turn's provider.
+      const waiting = runs.filter((run) => run.steerWhenReadyRunId === undefined);
+      if (waiting.length === 0) return;
+      const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+        messageIds: waiting.map((run) => run.userMessageId),
+      });
+      const following = new Set(
+        messages
+          .filter((message) => message.followsThreadSelection === true)
+          .map((message) => message.id),
+      );
+      const now = yield* DateTime.now;
+      for (const run of waiting) {
+        if (!following.has(run.userMessageId)) continue;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...run, pickedModelSelection: command.modelSelection },
+        });
+      }
+    },
+  );
+
   const dispatchQueuedRunReorder = Effect.fn("Orchestrator.dispatchQueuedRunReorder")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "queued-run.reorder" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -17465,10 +17537,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    const { pickedModelSelection: _pickedModelSelection, ...unpickedRun } = queuedRun;
     let updatedRun =
       command.modelSelection === undefined
         ? queuedRun
-        : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
+        : { ...unpickedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
       (isSlashCommand({
@@ -22668,6 +22741,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         break;
       }
+      case "queue.model-selection.set":
+        yield* dispatchQueueModelSelection(command, events);
+        break;
       case "queued-run.reorder":
         yield* dispatchQueuedRunReorder(command, events);
         break;
@@ -22973,6 +23049,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
           command.type === "queued-run.reorder" ||
+          // Nothing queued may follow the thread's model.
+          command.type === "queue.model-selection.set" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
           // A claim released before, or one that no longer matches, changes nothing.

@@ -1083,6 +1083,11 @@ export const OrchestrationV2Run = Schema.Struct({
   queueHeld: Schema.optional(Schema.Boolean),
   /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
+  /**
+   * A pick on another provider, made while this queued message followed the thread. The thread
+   * moves to it when the message starts, since the running turn holds the thread's session.
+   */
+  pickedModelSelection: Schema.optional(ModelSelection),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -4323,6 +4328,13 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+  }),
+  /** Picks the model of queued messages that follow the thread; the thread and its session stay. */
+  Schema.Struct({
+    type: Schema.Literal("queue.model-selection.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    modelSelection: ModelSelection,
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.reorder"),

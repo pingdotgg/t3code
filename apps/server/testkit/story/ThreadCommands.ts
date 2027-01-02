@@ -705,6 +705,19 @@ export const Thread = {
       }),
   }),
 
+  setQueueModel: (threadId: ThreadId, modelSelection: ModelSelection): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `setQueueModel (${modelSelection.instanceId}/${modelSelection.model})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "queue.model-selection.set",
+        commandId: ctx.nextCommandId("set-queue-model"),
+        threadId: tid,
+        modelSelection,
+      }),
+  }),
+
   setRuntimeMode: (threadId: ThreadId, runtimeMode: RuntimeMode): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `setRuntimeMode (${runtimeMode})`,

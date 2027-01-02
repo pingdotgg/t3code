@@ -6,6 +6,7 @@ import {
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { queuedRunPick } from "@t3tools/shared/queuedMessageSelection";
 import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -216,10 +217,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           runId,
           messageId: entry.messageId,
           originalText: entry.text,
-          modelSelection: entry.message?.followsThreadSelection
-            ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection
-                .thread.modelSelection ?? entry.run.modelSelection)
-            : entry.run.modelSelection,
+          modelSelection:
+            queuedRunPick(entry.run, entry.message) ??
+            appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection.thread
+              .modelSelection ??
+            entry.run.modelSelection,
           followsThreadSelection: entry.message?.followsThreadSelection === true,
           existingAttachments: entry.attachments,
           ...(entry.context ? { context: entry.context } : {}),

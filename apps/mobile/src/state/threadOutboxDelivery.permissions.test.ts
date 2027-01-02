@@ -1,3 +1,4 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   CommandId,
@@ -18,6 +19,7 @@ import { threadOutboxRetryDelayMs, type QueuedThreadMessage } from "./thread-out
 
 const state = vi.hoisted(() => ({
   draftText: "Keep this draft separate",
+  draftModel: undefined as ModelSelection | undefined,
   cleanups: [] as Array<() => void>,
   delivery: null as {
     readonly drain: () => void;
@@ -179,7 +181,11 @@ vi.mock("./use-composer-drafts", async () => {
     clearComposerDraft: vi.fn(),
     clearComposerDraftContent: vi.fn(),
     flushComposerDrafts: vi.fn(async () => {}),
-    getComposerDraftSnapshot: vi.fn(() => ({ text: state.draftText, attachments: [] })),
+    getComposerDraftSnapshot: vi.fn(() => ({
+      text: state.draftText,
+      attachments: [],
+      modelSelection: state.draftModel,
+    })),
     mergeComposerDraftContent: vi.fn(async (_key: string, input: { text: string }) => {
       state.draftText += `\n${input.text}`;
     }),
@@ -450,6 +456,16 @@ describe("queued follow-up model selection", () => {
       expect(remaining()).toEqual([]);
     },
   );
+});
+
+it("delivers a waiting follow-up on the provider picked before the server had it", async () => {
+  const picked = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet" };
+  setOperateGrant("secondary", true);
+  await state.manager.enqueue(message({ dispatchMode: "queue" }));
+  state.draftModel = picked;
+  state.cleanups.push(() => (state.draftModel = undefined));
+  await runDrain();
+  expect(state.start.mock.calls[0]?.[0].input.modelSelection).toEqual(picked);
 });
 
 describe("queued task operation access", () => {

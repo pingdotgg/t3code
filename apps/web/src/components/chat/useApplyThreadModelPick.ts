@@ -1,4 +1,5 @@
 import { useMessages, msg } from "gt-react";
+import { modelPickTarget } from "@t3tools/client-runtime/state/composer-dispatch";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { RegistryContext } from "@effect/atom-react";
@@ -10,6 +11,7 @@ import {
 import { useContext } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -21,6 +23,9 @@ export function useApplyThreadModelPick() {
   const setModelSelection = useOrchestrationCommand(threadEnvironment.setModelSelection, {
     label: "change model",
   });
+  const setQueueModelSelection = useOrchestrationCommand(threadEnvironment.setQueueModelSelection, {
+    label: "change queued model",
+  });
   return async (target: ComposerThreadTarget) => {
     if (typeof target === "string") return;
     const store = useComposerDraftStore.getState();
@@ -29,14 +34,19 @@ export function useApplyThreadModelPick() {
     const pick = draft.modelSelectionByProvider[draft.activeProvider];
     const thread = registry.get(environmentThreadShells.threadShellAtom(target));
     if (!pick || !thread || store.draftThreadsByThreadKey[scopedThreadKey(target)]) return;
-    // Another instance replaces the live session, which may hold an open question; that pick
-    // still waits for a sent message.
-    if (pick.instanceId !== thread.modelSelection.instanceId) return;
-    const result = await setModelSelection({
+    const saveTo = modelPickTarget(
+      pick,
+      thread.modelSelection,
+      registry.get(environmentServerConfigsAtom).get(target.environmentId)?.environment
+        .capabilities,
+    );
+    if (saveTo === null) return;
+    const result = await (saveTo === "thread" ? setModelSelection : setQueueModelSelection)({
       environmentId: target.environmentId,
       input: { threadId: target.threadId, modelSelection: pick },
     });
     if (result._tag === "Success") {
+      if (saveTo === "queue") return;
       useComposerDraftStore.getState().releaseModelSelection(target, pick);
     } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);

@@ -1,6 +1,7 @@
 import {
   type ActiveTurnComposerAction,
   composerModelSelectionOverride,
+  modelPickTarget,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -350,13 +351,28 @@ export function setComposerModelSelection(ref: ThreadRef, modelSelection: ModelS
 /**
  * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick on the thread's own
  * provider instance is saved on the thread at once; one on another instance replaces the live
- * session, so it waits in the composer for the next message.
+ * session, so it waits in the composer for the next message, and only queued messages that follow
+ * the thread take it.
  */
 export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection) {
   const pick = { ...modelSelection };
   updateComposerSettings(ref, (current) => ({ ...current, modelSelection: pick }));
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  if (thread?.modelSelection.instanceId !== pick.instanceId) return;
+  if (!thread) return;
+  const saveTo = modelPickTarget(
+    pick,
+    thread.modelSelection,
+    appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))?.environment
+      .capabilities,
+  );
+  if (saveTo === null) return;
+  if (saveTo === "queue") {
+    void runAtomCommand(appAtomRegistry, threadEnvironment.setQueueModelSelection, {
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId, modelSelection: pick },
+    });
+    return;
+  }
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, modelSelection: pick },
@@ -451,11 +467,6 @@ export function sendMessage(
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
-  const modelSelection = composerModelSelectionOverride(
-    pick,
-    thread.projection.thread.modelSelection,
-    thread.projection,
-  );
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
@@ -468,6 +479,11 @@ export function sendMessage(
           activeTurnDefault: readPreferences().followUpBehavior,
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
+  const modelSelection = composerModelSelectionOverride(
+    pick,
+    thread.projection.thread.modelSelection,
+    running && dispatchMode === "queue" ? thread.projection : undefined,
+  );
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
   const compaction = input.compactFirst

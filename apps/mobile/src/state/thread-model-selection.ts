@@ -3,6 +3,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { modelPickTarget } from "@t3tools/client-runtime/state/composer-dispatch";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -13,6 +14,7 @@ import * as Dialog from "../components/ui/Dialog";
 import { type M, msg } from "gt-react-native";
 import { appAtomRegistry } from "./atom-registry";
 import { activeComposerDraftKey, getQueuedRunEdit, isQueuedRunEditSaving } from "./queued-run-edit";
+import { serverEnvironment } from "./server";
 import { readEnvironmentScope } from "./session";
 import { environmentThreadShells, threadEnvironment } from "./threads";
 import {
@@ -42,23 +44,25 @@ export function selectThreadModel(
   updateComposerDraftSettings(draftKey, { modelSelection });
   if (draftKey !== threadKey) return;
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  // Another instance replaces the live session, which may hold an open question; that pick
-  // still waits for a sent message.
-  if (
-    thread?.modelSelection.instanceId !== modelSelection.instanceId ||
-    !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
-  ) {
-    return;
-  }
+  if (!thread || !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return;
+  const saveTo = modelPickTarget(
+    modelSelection,
+    thread.modelSelection,
+    appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))?.environment
+      .capabilities,
+  );
+  if (saveTo === null) return;
   void runAtomCommand(
     appAtomRegistry,
-    threadEnvironment.setModelSelection,
+    saveTo === "thread"
+      ? threadEnvironment.setModelSelection
+      : threadEnvironment.setQueueModelSelection,
     { environmentId: ref.environmentId, input: { threadId: ref.threadId, modelSelection } },
     { label: "change model", reportFailure: true, reportDefect: true },
   ).then((result) => {
     // Released on the reply, so a later change from another client shows.
     if (result._tag === "Success") {
-      releaseComposerDraftModelSelection(threadKey, modelSelection);
+      if (saveTo === "thread") releaseComposerDraftModelSelection(threadKey, modelSelection);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(

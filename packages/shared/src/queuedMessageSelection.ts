@@ -1,4 +1,8 @@
-import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 
 export function isBufferedProviderNotification(
   message: Pick<
@@ -33,4 +37,12 @@ export function followsCurrentConversation(
     message?.followsThreadSelection === true ||
     (message?.notification?.source.kind === "monitor" && !isBufferedProviderNotification(message))
   );
+}
+
+/** The model a queued run moves the thread to, or undefined when it runs on the thread's own. */
+export function queuedRunPick(
+  run: Pick<OrchestrationV2Run, "modelSelection" | "pickedModelSelection">,
+  message: Parameters<typeof followsCurrentConversation>[0],
+): ModelSelection | undefined {
+  return followsCurrentConversation(message) ? run.pickedModelSelection : run.modelSelection;
 }

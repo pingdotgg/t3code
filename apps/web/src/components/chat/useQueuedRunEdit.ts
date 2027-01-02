@@ -1,5 +1,6 @@
 import { getMessages, useMessages, msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
+import { queuedRunPick } from "@t3tools/shared/queuedMessageSelection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -360,9 +361,9 @@ export function useQueuedRunEdit(input: {
     const hydrated = hydrateQueuedEditContext({ threadId: activeThreadId, sentText, context });
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
-    const originalModelSelection = followsThreadSelection
-      ? serverProjection?.thread.modelSelection
-      : run?.modelSelection;
+    const originalModelSelection =
+      (run && queuedRunPick(run, message)) ??
+      (followsThreadSelection ? serverProjection?.thread.modelSelection : undefined);
     if (!resume) {
       const store = useComposerDraftStore.getState();
       store.clearComposerContent(target);

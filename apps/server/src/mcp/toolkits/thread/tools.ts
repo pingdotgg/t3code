@@ -242,7 +242,15 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
   }),
-  success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
+  success: Schema.Union([
+    threadConfiguration,
+    // A running turn keeps its provider; only the queued messages that follow the thread changed.
+    Schema.Struct({
+      ...OrchestrationV2DispatchCommandResult.fields,
+      appliedTo: Schema.Literal("queued_messages"),
+    }),
+    OrchestrationV2DispatchCommandResult,
+  ]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
 }).annotate(Tool.Destructive, true);
 

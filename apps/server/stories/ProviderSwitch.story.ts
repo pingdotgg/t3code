@@ -320,6 +320,41 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect("a pick on another provider moves waiting messages that follow the thread", () => {
+    const t1 = Thread.ref("queue-follows-provider-pick");
+    return story(
+      Story.runningTurn(t1, "first on codex"),
+      Story.when(Thread.queue(t1, "pinned to codex", { modelSelection: codexModel })),
+      Story.when(Thread.queue(t1, "follows the thread")),
+      Story.when(Thread.setQueueModel(t1, claudeModel)),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(p.thread.modelSelection, codexModel);
+        assert.equal(p.runs[0]?.status, "running");
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /pinned to codex/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t1, /follows the thread/, { provider: claude }),
+      Story.projection(t1, (p) => assert.deepEqual(p.thread.modelSelection, claudeModel)),
+    );
+  });
+
+  it.effect("picking the thread's own provider again keeps waiting messages on it", () => {
+    const t1 = Thread.ref("queue-pick-undone");
+    return story(
+      Story.runningTurn(t1, "first on codex"),
+      Story.when(Thread.queue(t1, "follows the thread")),
+      Story.when(Thread.setQueueModel(t1, claudeModel)),
+      Story.when(Thread.setModel(t1, codexModel)),
+      Story.call(codex.applyModelSelection, { threadId: t1 }),
+      Story.succeed(codex.applyModelSelection),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /follows the thread/, { provider: codex }),
+    );
+  });
+
   it.effect("[#65727] Stop settles old-provider work while a new-provider turn waits", () => {
     const thread = Thread.ref("stop-during-provider-handoff");
     return story(
