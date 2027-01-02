@@ -214,6 +214,45 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  for (const { label, steps } of [
+    {
+      label: "refused after the turn ended",
+      steps: (t1: ReturnType<typeof Thread.ref>) => [
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      ],
+    },
+    {
+      label: "left unread by the turn",
+      steps: (t1: ReturnType<typeof Thread.ref>) => [
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+        Story.emit(Provider.turnCompleted(t1)),
+      ],
+    },
+  ]) {
+    it.effect(`[#43485] an approval ${label} leaves Plan when it starts its own turn`, () => {
+      const t1 = Thread.ref("plan-approval-unread");
+      return story(
+        Story.when(Thread.create(t1, { interactionMode: "plan" })),
+        Story.when(Thread.send(t1, "plan it")),
+        Story.turnStarts(t1, "plan it"),
+        Story.when(
+          Thread.steer(t1, "approved", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            leavesPlan: true,
+          }),
+        ),
+        Story.call(Provider.steerTurn, { threadId: t1, text: /approved/ }),
+        Story.projection(t1, (p) => assert.equal(p.thread.interactionMode, "plan")),
+        ...steps(t1),
+        Story.turnStarts(t1, /approved/),
+        Story.projection(t1, (p) => assert.equal(p.thread.interactionMode, "default")),
+      );
+    });
+  }
+
   it.effect("a failed run's unanswered steer does not block the next send", () => {
     const t1 = Thread.ref("failed-with-unanswered-steer");
     return story(

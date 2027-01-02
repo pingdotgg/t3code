@@ -4952,6 +4952,8 @@ const make = Effect.gen(function* () {
           ...(parent === undefined && scope.client?.senderThread !== undefined
             ? { linkedSender: scope.client.senderThread }
             : {}),
+          // A linked environment names the agent it calls for; its workflow steps have none.
+          keepsMode: scope.client?.linked === true && scope.client.senderThread === undefined,
           messageId,
           text: input.message,
           attachments: [],

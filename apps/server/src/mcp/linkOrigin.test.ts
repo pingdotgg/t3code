@@ -485,6 +485,30 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
     }),
   );
 
+  it.effect("a linked agent's send leaves Plan and a linked workflow step's does not", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const senderThread = {
+        environmentId: EnvironmentId.make("environment-laptop"),
+        threadId: ThreadId.make("thread:laptop-parent"),
+        title: "Laptop parent",
+      };
+      const agent = { ...laptop, client: { ...laptop.client!, senderThread } };
+      const modeAfterSend = Effect.fn(function* (scope: typeof laptop, title: string) {
+        const threadId = yield* launch(laptop, title, { interactionMode: "plan" });
+        const sent = yield* call(scope, "t3_thread_send", {
+          threadId,
+          message: "Continue.",
+          mode: "queue",
+        });
+        assert.equal(sent.isError, false, JSON.stringify(sent.content));
+        return (yield* threads.getThreadProjection(threadId)).thread.interactionMode;
+      });
+      assert.equal(yield* modeAfterSend(agent, "Sent by an agent"), "default");
+      assert.equal(yield* modeAfterSend(laptop, "Continued by a workflow"), "plan");
+    }),
+  );
+
   it.effect("changes only that link's threads below full access", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

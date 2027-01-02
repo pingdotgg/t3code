@@ -229,6 +229,8 @@ export interface ThreadManagementSendInput {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
+  /** The message is not an agent's own, so a Plan thread stays in Plan. */
+  readonly keepsMode?: boolean;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
@@ -1205,6 +1207,13 @@ const make = Effect.gen(function* () {
         );
     }
 
+    // An agent's message leaves Plan as a client's does, unless the agent is limited to Plan itself.
+    const leavesPlan =
+      input.createdBy === "agent" &&
+      input.scheduledTaskId === undefined &&
+      input.keepsMode !== true &&
+      (yield* DispatchModeLimit)?.interactionMode !== "plan";
+
     const dispatched = yield* dispatch({
       type: "message.dispatch",
       commandId: input.commandId,
@@ -1221,6 +1230,7 @@ const make = Effect.gen(function* () {
       dispatchMode,
       ...(deliveryIntent === "auto" || deliveryIntent === "steer" ? { deliveryIntent } : {}),
       ...(mode === "queue" ? { explicitQueue: true as const } : {}),
+      ...(leavesPlan ? { leavesPlan: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
     });
