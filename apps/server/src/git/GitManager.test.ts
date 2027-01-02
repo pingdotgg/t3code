@@ -5070,6 +5070,52 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("does not reuse an origin PR when the branch remote is a mirror on another host", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "https://github.com/pingdotgg/codething-mvp.git",
+        originDir,
+      );
+      const forkUrl = "https://gitlab.com/pingdotgg/codething-mvp.git";
+      yield* runGit(repoDir, ["config", `url.${forkDir}.insteadOf`, forkUrl]);
+      yield* runGit(repoDir, ["checkout", "-b", "topic"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Topic"]);
+      yield* runGit(repoDir, ["push", forkUrl, "topic"]);
+      yield* runGit(repoDir, ["config", "branch.topic.remote", forkUrl]);
+      yield* runGit(repoDir, ["config", "branch.topic.pushRemote", forkUrl]);
+      yield* runGit(repoDir, ["config", "branch.topic.merge", "refs/heads/topic"]);
+
+      const originPr = {
+        number: 7,
+        title: "Unrelated",
+        url: "https://github.com/pingdotgg/codething-mvp/pull/7",
+        baseRefName: "main",
+        headRefName: "topic",
+        isCrossRepository: false,
+      };
+      const { manager } = yield* makeManager({
+        providerScenario: { prListSequence: [[originPr], [originPr], [originPr]] },
+      });
+      const result = yield* manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Topic",
+        body: "Body",
+        baseBranch: "main",
+      });
+
+      expect(result.status).toBe("created");
+    }),
+  );
+
   it.effect("creates a same-repository PR when the branch remote is a shorthand for origin", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

@@ -72,6 +72,7 @@ import {
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import {
   type ChangeRequestTerminology,
+  parseGitRemoteHost,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t3tools/source-control-core/shared/definition";
 import {
@@ -828,6 +829,18 @@ function publishedRemoteName(branchRemote: string | null): string | null {
 }
 
 const isRemoteAddress = (remote: string) => remote.includes("://") || isSshRemoteUrl(remote);
+
+// An ssh config alias names no real host: `github-work`, or `github.com-work` after a public one.
+const usesSshHostAlias = (remote: string): boolean => {
+  const host = isSshRemoteUrl(remote) ? parseGitRemoteHost(remote)?.host : undefined;
+  return (
+    host !== undefined &&
+    (!host.includes(".") ||
+      sourceControlDefinitions.definitions.some(
+        ({ publicHost }) => publicHost !== null && host.startsWith(`${publicHost}-`),
+      ))
+  );
+};
 
 function headBranchProbe(
   provider: SourceControlProvider.SourceControlProvider["Service"],
@@ -3214,9 +3227,13 @@ export const make = Effect.gen(function* () {
       (expandedPrimary !== null &&
         sourceControlDefinitions.repositoryKeyFromRemote(expanded) ===
           sourceControlDefinitions.repositoryKeyFromRemote(expandedPrimary)) ||
+      (head.remoteUrlKey !== null && head.remoteUrlKey === primary.remoteUrlKey) ||
+      // The same path on another host is another repository, unless an alias hides the host.
       (head.repositoryNameWithOwner !== null &&
         head.repositoryNameWithOwner.toLowerCase() ===
-          primary.repositoryNameWithOwner?.toLowerCase());
+          primary.repositoryNameWithOwner?.toLowerCase() &&
+        (usesSshHostAlias(expanded) ||
+          (expandedPrimary !== null && usesSshHostAlias(expandedPrimary))));
     if (primaryRemoteName !== null && isPrimaryRepository) {
       return yield* resolveBranchHeadContext(cwd, {
         branch: details.branch,
