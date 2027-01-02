@@ -55,6 +55,7 @@ import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import { eventStreamResponse } from "../eventStreamResponse.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -265,6 +266,38 @@ const normalizeMcpHttpResponse = (
     : response;
 };
 
+/** Each JSON-RPC message is one line, in a JSON body and in an event stream's `data` alike. */
+const responseMessages = ({ body }: HttpServerResponse.HttpServerResponse) =>
+  (body._tag === "Stream"
+    ? body.stream
+    : body._tag === "Uint8Array"
+      ? Stream.succeed(body.body)
+      : Stream.empty
+  ).pipe(
+    Stream.decodeText(),
+    Stream.splitLines,
+    Stream.map((line) => line.replace(/^data: /, "")),
+    Stream.filter((line) => line !== "" && !line.startsWith(":")),
+  );
+
+/**
+ * Node's fetch, which many agents call with, drops a request that gets no bytes for 300 seconds,
+ * and a secret card waits up to an hour. A call still running after a minute answers as an event
+ * stream, whose heartbeat keeps it open. Untraced, like the middleware it runs in.
+ */
+const keepLongCallsOpen = Effect.fnUntraced(function* <E, R>(
+  httpEffect: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+) {
+  const call = yield* Effect.forkScoped(httpEffect);
+  const answered = yield* Fiber.join(call).pipe(Effect.timeoutOption("1 minute"));
+  if (Option.isSome(answered)) return answered.value;
+  const messages = Stream.fromEffect(Fiber.join(call)).pipe(
+    Stream.flatMap(responseMessages),
+    Stream.orDie,
+  );
+  return eventStreamResponse(messages, Effect.succeed);
+});
+
 // The first protocol is the fallback for clients that offer an unknown version.
 const mcpProtocols = [McpProtocol.v2025_06_18, McpProtocol.v2026_07_28] as const;
 
@@ -441,7 +474,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   ) => {
     const body = response.body;
     if (client === undefined || Option.isNone(sessions) || body._tag !== "Stream") return response;
-    if (request.headers["mcp-method"] === "events/stream") return response;
+    // Only this protocol has `events/stream` and refuses a method header its body contradicts.
+    if (
+      request.headers["mcp-protocol-version"] === McpProtocol.v2026_07_28.protocolVersion &&
+      request.headers["mcp-method"] === "events/stream"
+    ) {
+      return response;
+    }
     const invalidated = sessions.value
       .awaitInvalidation(AuthSessionId.make(client.sessionId))
       .pipe(Effect.ignore);
@@ -631,6 +670,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       }),
       Effect.map((response) => trackToolReplies(response, pending)),
       Effect.map(normalizeMcpHttpResponse),
+      keepLongCallsOpen,
       Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>
         linkExpiresAt === undefined
