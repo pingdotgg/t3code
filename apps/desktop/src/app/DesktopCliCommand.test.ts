@@ -207,6 +207,42 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
+  it.effect("finds and removes only the current T3 home's links", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const localBin = path.join(home, ".local", "bin");
+      const bin = path.join(home, "bin");
+      const env = { PATH: `${bin}:${localBin}` };
+      const firstHome = path.join(home, "first");
+      const first = yield* commandIn({ home, baseDir: firstHome, env });
+      const second = yield* commandIn({ home, env });
+
+      yield* first.install;
+      // While the first home is offline its dangling link still occupies ~/.local/bin/t3.
+      yield* fs.rename(firstHome, `${firstHome}.offline`);
+      const installed = yield* second.install;
+      yield* fs.rename(`${firstHome}.offline`, firstHome);
+
+      const link = path.join(bin, "t3");
+      expect(yield* second.state).toMatchObject({ installedPath: link, onPath: true });
+      env.PATH = `${localBin}:${bin}`;
+      expect(yield* second.state).toMatchObject({
+        installedPath: link,
+        shadowedBy: path.join(localBin, "t3"),
+      });
+      yield* first.uninstall;
+      expect(yield* fs.exists(path.join(localBin, "t3"))).toBe(false);
+      expect(yield* fs.readLink(link)).toBe(installed.launcherPath);
+      expect(yield* second.state).toMatchObject({ installedPath: link, onPath: true });
+
+      // Explicit Install can still take over the remaining link in place.
+      expect((yield* first.install).installedPath).toBe(link);
+      expect(yield* fs.readLink(link)).toBe(path.join(firstHome, "bin", "t3"));
+    }),
+  );
+
   it.effect("never replaces or removes a t3 it did not create", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };

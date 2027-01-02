@@ -211,6 +211,34 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(serializeRenderedMarkdownFragment(asNode(container))).toBe("first line\nsecond line");
   });
 
+  it("keeps line breaks in preformatted commands copied with surrounding prose", () => {
+    const container = new FakeElement("DIV").append(
+      new FakeElement("P").append(new FakeText("Run")),
+      new FakeElement("PRE").append(
+        new FakeText("npm install"),
+        new FakeElement("BR"),
+        new FakeText("npm test"),
+      ),
+      new FakeElement("P").append(new FakeText("Done")),
+    );
+
+    expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(
+      "Run\n\nnpm install\nnpm test\n\nDone",
+    );
+  });
+
+  it("keeps literal whitespace around nested breaks when copying only a pre", () => {
+    const span = new FakeElement("SPAN").append(
+      new FakeText("  first  "),
+      new FakeElement("BR"),
+      new FakeText("\t# second\n\n"),
+    );
+    const pre = new FakeElement("PRE").append(new FakeElement("CODE").append(span));
+    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(pre)))).toBe(
+      "  first  \n\t# second\n",
+    );
+  });
+
   it.each([
     String.raw`see C:\me\.t3\shot.png`,
     String.raw`edit C:\proj\pkg\__init__.py and C:/temp/**bold**.txt`,

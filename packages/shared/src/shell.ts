@@ -1238,9 +1238,58 @@ const PathScanIndex = Context.Reference<Effect.Success<typeof makePathScanIndex>
   { defaultValue: () => undefined },
 );
 
+// Read install roots afresh on each scan. A searchable but unreadable directory
+// still permits opening a known launcher, so only NotFound proves it is empty.
+const listInstallDirectory = (directory: string) =>
+  FileSystem.FileSystem.use((fs) => fs.readDirectory(directory)).pipe(
+    Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? [] : undefined)),
+  );
+
+const makeWindowsScan = Effect.all({
+  path: Cache.make({
+    lookup: (directory: string) =>
+      PathDirectoryListings.use((listings) => currentPathListing(listings, directory)),
+    capacity: PATH_DIRECTORY_LISTINGS_MAX_ENTRIES,
+    requireServicesAt: "lookup",
+  }),
+  installs: Cache.make({
+    lookup: listInstallDirectory,
+    capacity: PATH_DIRECTORY_LISTINGS_MAX_ENTRIES,
+    requireServicesAt: "lookup",
+  }),
+});
+
+const WindowsScan = Context.Reference<Effect.Success<typeof makeWindowsScan> | undefined>(
+  "@t3tools/shared/shell/WindowsScan",
+  { defaultValue: () => undefined },
+);
+
+export const readInstallDirectory = Effect.fnUntraced(function* (directory: string) {
+  const scan = yield* WindowsScan;
+  const entries =
+    scan && NodePath.win32.isAbsolute(directory)
+      ? yield* Cache.get(scan.installs, directory)
+      : yield* listInstallDirectory(directory);
+  return entries ?? [];
+});
+
+export const missingFromInstallScan = Effect.fnUntraced(function* (
+  directory: string,
+  name: string,
+) {
+  const scan = yield* WindowsScan;
+  if (!scan || !NodePath.win32.isAbsolute(directory)) return false;
+  const entries = yield* Cache.get(scan.installs, directory);
+  const lower = name.toLowerCase();
+  return (
+    entries?.every((entry) => PLAIN_NAME_PATTERN.test(entry) && entry.toLowerCase() !== lower) ??
+    false
+  );
+});
+
 /**
- * On Linux, lists each absolute PATH directory at most once while `scan` runs, so its many command
- * lookups probe only names that exist. Only for one bounded scan: listings are never rechecked.
+ * Share each absolute PATH listing across the commands in one scan. On Windows this
+ * checks the directory's mtime once per scan instead of once per editor.
  */
 export const withPathScanIndex = Effect.fnUntraced(function* <A, E, R>(
   scan: Effect.Effect<A, E, R>,
@@ -1248,7 +1297,15 @@ export const withPathScanIndex = Effect.fnUntraced(function* <A, E, R>(
 ) {
   // WSL's PATH includes Windows folders, which are large and slow to list.
   const isWsl = env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined;
-  if ((yield* HostProcess.Platform) !== "linux" || isWsl) return yield* scan;
+  const platform = yield* HostProcess.Platform;
+  if (platform === "win32") {
+    return yield* scan.pipe(
+      Effect.provideService(WindowsScan, yield* makeWindowsScan),
+      // A command installed after its directory was listed must be visible on the next scan.
+      Effect.provideService(CommandResolutionCache, new Map()),
+    );
+  }
+  if (platform !== "linux" || isWsl) return yield* scan;
   return yield* Effect.provideService(scan, PathScanIndex, yield* makePathScanIndex);
 });
 
@@ -1278,14 +1335,24 @@ const findOnPath = Effect.fnUntraced(function* (
   // across the lookups of one scan.
   const listings = platform === "win32" ? yield* PathDirectoryListings : undefined;
   const scanIndex = platform === "win32" ? undefined : yield* PathScanIndex;
+  const windows = platform === "win32" ? yield* WindowsScan : undefined;
+  // Eliminate misses before expanding each PATHEXT spelling in every directory.
+  const lookupNames =
+    windows && commandCandidates.every((name) => LISTED_NAME_PATTERN.test(name))
+      ? [...new Set(commandCandidates.map((name) => name.toLowerCase()))]
+      : undefined;
   const matches: string[] = [];
   for (const pathEntry of pathEntries) {
-    const listing = listings && (yield* currentPathListing(listings, pathEntry));
+    const listing =
+      windows && path.isAbsolute(pathEntry)
+        ? yield* Cache.get(windows.path, pathEntry)
+        : listings && (yield* currentPathListing(listings, pathEntry));
     // `path.join` normalizes `..`, so list the directory the probe below reads.
     const names =
       scanIndex && path.isAbsolute(pathEntry)
         ? yield* Cache.get(scanIndex, path.join(pathEntry))
         : listing?.names;
+    if (lookupNames && names && !lookupNames.some((name) => names.has(name))) continue;
     for (const candidate of candidateProbeOrder(commandCandidates, listing?.listedByLower)) {
       if (isAbsentFromListing(names, candidate)) continue;
       // Probe what is returned: other relative entries stay relative, since the cached cwd
