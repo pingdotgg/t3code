@@ -38,7 +38,6 @@ import {
 import {
   buildFixFindingsHandoff,
   buildResolveConflictsPrompt,
-  classifyPullRequestChecks,
   describePullRequestChecks,
   isPullRequestConflicting,
   resolvePullRequestMergeMethod,
@@ -210,7 +209,6 @@ export function ThreadDetailsPrRow({
     setConfirmation(null);
   }
   const conflicting = isPullRequestConflicting(detail);
-  const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
   const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
   const selectedMergeMethod = resolvePullRequestMergeMethod(
     detail ? allowedPullRequestMergeMethods(detail) : [],
@@ -380,15 +378,17 @@ export function ThreadDetailsPrRow({
                     {detail.baseBranch} ← {detail.headBranch}
                   </div>
                 </div>
-                {detail.state === "open" && checksState !== "none" ? (
+                {detail.state === "open" && detail.checks.length > 0 ? (
                   <div className="flex min-w-0 items-center gap-2">
                     <PullRequestCheckStatusIcon
                       status={
-                        checksState === "failing"
+                        checksRollup === "failing"
                           ? "failure"
-                          : checksState === "pending"
+                          : checksRollup === "pending"
                             ? "pending"
-                            : "success"
+                            : checksRollup === "passing"
+                              ? "success"
+                              : "neutral"
                       }
                     />
                     <div className="min-w-0 truncate text-foreground/75">
