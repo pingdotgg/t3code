@@ -5013,3 +5013,188 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("Antigravity model defaults", () => {
+  it.effect("reports defaults only until a fresh session sets its own thinking level", () =>
+    Effect.gen(function* () {
+      const defaults: Record<string, string> = { "gemini-a": "high", "gemini-b": "medium" };
+      const unlistedDefaults: Record<string, string> = {
+        "gemini-c": "low",
+        "gemini-b-preview": "medium",
+      };
+      let model = "gemini-a";
+      let level = "high";
+      const configOptions = (): ReadonlyArray<EffectAcpSchema.SessionConfigOption> => [
+        {
+          id: "model",
+          name: "Model",
+          category: "model",
+          type: "select",
+          currentValue: model,
+          options: Object.keys(defaults).map((value) => ({ value, name: value })),
+        },
+        {
+          id: "thought_level",
+          name: "Thinking",
+          category: "thought_level",
+          type: "select",
+          currentValue: level,
+          options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
+        },
+      ];
+      let sessions = 0;
+      const freshStart = () =>
+        Effect.sync(() => {
+          model = "gemini-a";
+          level = "high";
+          sessions += 1;
+          return {
+            sessionId: `session-${sessions}`,
+            initializeResult: {},
+            sessionSetupResult: { configOptions: configOptions() },
+          };
+        });
+      const inner = {
+        start: freshStart,
+        newSession: freshStart,
+        getConfigOptions: Effect.sync(configOptions),
+        setConfigOption: (id: string, value: string) =>
+          Effect.sync(() => {
+            if (id === "thought_level") level = value;
+            if (id === "model") {
+              if (value in defaults) {
+                model = value;
+                level = defaults[value]!;
+              } else if (value in unlistedDefaults) {
+                // agy can accept a newly added model-only ID not listed when the session opened.
+                model = value;
+                level = unlistedDefaults[value]!;
+              } else {
+                // agy accepts a 1.3 ID, selecting its family with the level it encodes.
+                [model, level] = [value.slice(0, "gemini-b".length), "high"];
+              }
+            }
+          }),
+      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const reported: Array<string> = [];
+      const makeFlavor = (models?: AntigravityAdapterOptions["models"]) =>
+        Effect.gen(function* () {
+          return makeAntigravityAcpAdapterFlavor({
+            instanceId: ProviderInstanceId.make("antigravity-model-defaults-test"),
+            random: yield* SecureRandom.SecureRandom,
+            fileSystem: yield* FileSystem.FileSystem,
+            path: yield* Path.Path,
+            host: undefined as never,
+            selfInvocation: undefined as never,
+            makeRuntime: () => Effect.succeed(inner),
+            withProcess: (_stop, task) => task,
+            defaultModel: Effect.undefined,
+            ...(models ? { models } : {}),
+            onModelDefaults: (options) =>
+              Effect.sync(() => {
+                const [modelOption, thinking] = options;
+                reported.push(`${modelOption?.currentValue}=${thinking?.currentValue}`);
+              }),
+          });
+        });
+      const open = Effect.fn("openSession")(function* (flavor: AcpAdapterFlavor) {
+        const runtime = yield* flavor.makeRuntime({
+          cwd: "/workspace",
+          mcpServers: [],
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+        const startResult = yield* runtime.start();
+        const applyFor =
+          (result: AcpSessionRuntime.AcpSessionRuntimeStartResult) =>
+          (selection: Omit<ModelSelection, "instanceId">) =>
+            flavor.applyModelSelection!({
+              runtime,
+              startResult: result,
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("antigravity-model-defaults-test"),
+                ...selection,
+              },
+            });
+        return {
+          apply: applyFor(startResult),
+          newSession: () => Effect.map(runtime.newSession(), applyFor),
+        };
+      });
+
+      const flavor = yield* makeFlavor();
+      const session = yield* open(flavor);
+      yield* session.apply({ model: "gemini-a" });
+      // A model first offered mid-chat, with no thread level yet.
+      yield* session.apply({ model: "gemini-b" });
+      // Accepted model-only IDs added after open (including prefixed names) still report defaults.
+      yield* session.apply({ model: "gemini-c" });
+      yield* session.apply({ model: "gemini-b-preview" });
+      yield* session.apply({ model: "gemini-b", options: [{ id: "thought_level", value: "low" }] });
+      yield* session.apply({ model: "gemini-a" });
+      assert.deepEqual(reported, [
+        "gemini-a=high",
+        "gemini-b=medium",
+        "gemini-c=low",
+        "gemini-b-preview=medium",
+      ]);
+
+      // A replacement session on the same runtime is fresh and reports defaults too.
+      const applyReplacement = yield* session.newSession();
+      yield* applyReplacement({ model: "gemini-b" });
+      assert.deepEqual(reported, [
+        "gemini-a=high",
+        "gemini-b=medium",
+        "gemini-c=low",
+        "gemini-b-preview=medium",
+        "gemini-b=medium",
+      ]);
+
+      // A 1.3 ID's level is the thread's choice, not the family default.
+      const { apply: applyLegacy } = yield* open(flavor);
+      yield* applyLegacy({ model: "gemini-b-high" });
+      assert.deepEqual(reported, [
+        "gemini-a=high",
+        "gemini-b=medium",
+        "gemini-c=low",
+        "gemini-b-preview=medium",
+        "gemini-b=medium",
+      ]);
+
+      // Applying a differing catalog default writes thought_level, so later switches stay silent.
+      const catalogFlavor = yield* makeFlavor(
+        Effect.succeed([
+          {
+            slug: "gemini-a",
+            name: "Gemini A",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "thought_level",
+                  label: "Thinking",
+                  type: "select",
+                  role: "reasoning",
+                  currentValue: "medium",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "medium", label: "Medium" },
+                    { id: "high", label: "High" },
+                  ],
+                },
+              ],
+            },
+          },
+        ]),
+      );
+      const { apply: applyCatalog } = yield* open(catalogFlavor);
+      yield* applyCatalog({ model: "gemini-a" });
+      yield* applyCatalog({ model: "gemini-b" });
+      assert.deepEqual(reported, [
+        "gemini-a=high",
+        "gemini-b=medium",
+        "gemini-c=low",
+        "gemini-b-preview=medium",
+        "gemini-b=medium",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});

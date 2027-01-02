@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
+import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -82,8 +83,13 @@ import {
   type AcpAdapterFlavor,
   type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
+import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
 
-import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityConfig.ts";
+import {
+  antigravityModelOptions,
+  AntigravityProviderCapabilities,
+  antigravityThinkingConfig,
+} from "../../provider/acp/AntigravityConfig.ts";
 
 const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
@@ -144,6 +150,32 @@ function subagentModelSelection(
   return { instanceId, model: family, options: [{ id: thinking.id, value: level }] };
 }
 
+function isLegacyLevelModel(input: {
+  readonly listed: ReadonlyArray<string>;
+  readonly model: string;
+  readonly currentModel: string | undefined;
+  readonly catalogModels: ReadonlyArray<ServerProviderModel>;
+  readonly currentThinking: EffectAcpSchema.SessionConfigOption | undefined;
+}): boolean {
+  if (input.listed.includes(input.model)) return false;
+  if (input.currentModel !== undefined && input.currentModel !== input.model) return true;
+  const family = legacyAntigravityFamily(input.listed, input.model);
+  if (family === undefined) return false;
+  const suffix = input.model.slice(family.length + 1);
+  const catalogThinking = input.catalogModels
+    .find(({ slug }) => slug === family)
+    ?.capabilities?.optionDescriptors?.find(
+      (option) => option.type === "select" && option.role === "reasoning",
+    );
+  if (catalogThinking?.type === "select") {
+    return catalogThinking.options.some(({ id }) => id === suffix);
+  }
+  if (input.currentThinking !== undefined) {
+    return collectSessionConfigOptionValues(input.currentThinking).includes(suffix);
+  }
+  return true;
+}
+
 export interface AntigravityAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly selfInvocation: SelfInvocation;
@@ -168,6 +200,10 @@ export interface AntigravityAdapterOptions {
     session?: { readonly resumed: boolean },
   ) => Effect.Effect<void>;
   readonly onSessionEvent?: AcpAdapterFlavor["onSessionEvent"];
+  /** Options a fresh session reports after selecting the thread's model, before any thread override. */
+  readonly onModelDefaults?: (
+    configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+  ) => Effect.Effect<void>;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
@@ -220,9 +256,19 @@ export function makeAntigravityAcpAdapterFlavor(
     ...extraRoots,
     options.host.paths.attachmentsDir,
   ];
+  const untouchedSessionIds = new Set<string>();
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
+      const trackFreshSession = (sessionId: string) => {
+        untouchedSessionIds.add(sessionId);
+        return Scope.addFinalizer(
+          scope,
+          Effect.sync(() => {
+            untouchedSessionIds.delete(sessionId);
+          }),
+        );
+      };
       const newLogFile =
         profileDirectory === undefined
           ? undefined
@@ -409,15 +455,24 @@ export function makeAntigravityAcpAdapterFlavor(
             }
             return yield* runtime.start();
           },
-          Effect.tap(
-            (started) =>
-              options.onSessionStarted?.(started, input.cwd, {
-                resumed:
-                  input.resumeSessionId !== undefined &&
-                  started.sessionId === input.resumeSessionId,
-              }) ?? Effect.void,
-          ),
+          Effect.tap((started) => {
+            const resumed =
+              input.resumeSessionId !== undefined && started.sessionId === input.resumeSessionId;
+            if (resumed) {
+              untouchedSessionIds.delete(started.sessionId);
+              return options.onSessionStarted?.(started, input.cwd, { resumed }) ?? Effect.void;
+            }
+            return trackFreshSession(started.sessionId).pipe(
+              Effect.andThen(
+                options.onSessionStarted?.(started, input.cwd, { resumed }) ?? Effect.void,
+              ),
+            );
+          }),
         ),
+        newSession: (activationOptions) =>
+          runtime
+            .newSession(activationOptions)
+            .pipe(Effect.tap((started) => trackFreshSession(started.sessionId))),
       } satisfies typeof runtime;
     },
     Effect.mapError((cause): EffectAcpErrors.AcpError =>
@@ -503,22 +558,56 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapter.applyModelSelection")(function* ({
       runtime,
+      startResult,
       modelSelection,
     }) {
       const defaultModel = yield* options.defaultModel;
+      const model =
+        modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model;
+      const untouched = untouchedSessionIds.has(startResult.sessionId);
+      const listed =
+        untouched && model !== undefined
+          ? antigravityModelOptions(yield* runtime.getConfigOptions).map((option) => option.value)
+          : undefined;
       const appliedModel = yield* applyAntigravityAcpModelSelection({
         runtime,
-        model:
-          modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
+        model,
         defaultModel,
         mapError: (cause) => cause,
       });
-      yield* applyAntigravityThinkingLevel({
+      const catalogModels = yield* options.models ?? Effect.succeed([]);
+      const wroteLevel = yield* applyAntigravityThinkingLevel({
         runtime,
         modelSelection,
         appliedModel,
-        models: yield* options.models ?? Effect.succeed([]),
+        models: catalogModels,
       });
+      if (!untouched) return appliedModel;
+      // Until T3 sets a level in a fresh session, the level agy reports for each selected model is
+      // that model's default, as in the catalog probe. An option, a catalog write, or a legacy 1.3
+      // ID (which encodes a level and maps to its family) sets the level, unlike an accepted
+      // model-only ID added since the session opened.
+      const configOptions = yield* runtime.getConfigOptions;
+      const modelOption = configOptions.find(
+        (option) => option.id === "model" || option.category === "model",
+      );
+      const currentModel = modelOption?.type === "select" ? modelOption.currentValue : undefined;
+      const currentThinking = antigravityThinkingConfig(configOptions);
+      const legacyModelId =
+        model !== undefined &&
+        listed !== undefined &&
+        isLegacyLevelModel({
+          listed,
+          model,
+          currentModel,
+          catalogModels,
+          currentThinking,
+        });
+      if ((modelSelection.options?.length ?? 0) > 0 || wroteLevel || legacyModelId) {
+        untouchedSessionIds.delete(startResult.sessionId);
+      } else if (options.onModelDefaults && currentThinking) {
+        yield* options.onModelDefaults(configOptions);
+      }
       return appliedModel;
     }),
     sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),

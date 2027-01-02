@@ -384,9 +384,9 @@ export const applyAntigravityThinkingLevel = Effect.fn("applyAntigravityThinking
     /** The model `applyAntigravityAcpModelSelection` selected. */
     readonly appliedModel: string | undefined;
     readonly models: ReadonlyArray<ServerProviderModel>;
-  }): Effect.fn.Return<void, EffectAcpErrors.AcpError> {
+  }): Effect.fn.Return<boolean, EffectAcpErrors.AcpError> {
     const thinking = antigravityThinkingConfig(yield* input.runtime.getConfigOptions);
-    if (thinking === undefined) return;
+    if (thinking === undefined) return false;
     const { model, options } = input.modelSelection;
     // A saved 1.3 ID sets its own level and is not in the catalog, so it gets no default.
     const slug = model === ANTIGRAVITY_DEFAULT_MODEL ? input.appliedModel : model;
@@ -400,15 +400,16 @@ export const applyAntigravityThinkingLevel = Effect.fn("applyAntigravityThinking
       options?.find((option) => option.id === thinking.id)?.value,
       catalogDefault,
     ].find((value) => typeof value === "string" && offered.includes(value));
-    if (level === undefined || level === thinking.currentValue) return;
-    yield* input.runtime.setConfigOption(thinking.id, level).pipe(
+    if (level === undefined || level === thinking.currentValue) return false;
+    return yield* input.runtime.setConfigOption(thinking.id, level).pipe(
+      Effect.as(true),
       Effect.catchTags({
         AcpRequestError: (error) =>
           error.code === -32602
             ? Effect.logDebug("Antigravity rejected the thinking level", {
                 optionId: thinking.id,
                 value: level,
-              })
+              }).pipe(Effect.as(false))
             : Effect.fail(error),
       }),
     );

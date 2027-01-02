@@ -699,6 +699,31 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           ["neon", "medium"],
           ["carbon", "medium"],
         ]);
+
+        // A fresh session's model switch fills in a missing default without overwriting saved ones.
+        const catalogWithHelium = {
+          ...catalogModels,
+          currentValue: "helium",
+          options: [...catalogModels.options, { value: "helium", name: "Helium" }],
+        } satisfies EffectAcpSchema.SessionConfigOption;
+        yield* remembering.provider.onConfigOptionsUpdated(
+          [switchedToCarbon, thinking("xhigh", ["low", "medium", "high", "xhigh"])],
+          { fromFreshSession: true },
+        );
+        yield* remembering.provider.onConfigOptionsUpdated(
+          [catalogWithHelium, thinking("high", ["low", "medium", "high"])],
+          { fromFreshSession: true },
+        );
+        expect(
+          (yield* remembering.provider.snapshot.getSnapshot).models.map((model) => [
+            model.slug,
+            model.capabilities?.optionDescriptors?.[0]?.currentValue,
+          ]),
+        ).toEqual([
+          ["neon", "medium"],
+          ["carbon", "medium"],
+          ["helium", "high"],
+        ]);
       }),
   );
 
