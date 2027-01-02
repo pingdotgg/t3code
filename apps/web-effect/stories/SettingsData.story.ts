@@ -1,4 +1,5 @@
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { PROJECT_TRACKED_FOLDERS_MAX } from "@t3tools/contracts/project";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
@@ -641,4 +642,34 @@ it.effect(
         .expect(Locator.text(/^No available editor can open .+ in environment Local\.$/))
         .toExist();
     }).pipe(Effect.provide(settingsApp("/settings/diagnostics"))),
+);
+
+const listedFolder = (index: number, discovered: boolean) => ({
+  name: `repo-${index}`,
+  path: `/workspace/codething-mvp/repo-${index}`,
+  state: "git" as const,
+  ...(discovered ? { discovered: true } : {}),
+});
+
+it.effect(
+  "repositories found inside a project leave Add folder open; the limit counts added folders, as apps/web (#70946)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("repo-0", { exact: false })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Add folder" })).toBeEnabled();
+    }).pipe(
+      Effect.provide(
+        settingsApp(`/settings/projects?project=${projectKey}`, {
+          workspace: {
+            listedFolders: [
+              ...Array.from({ length: PROJECT_TRACKED_FOLDERS_MAX }, (_, index) =>
+                listedFolder(index, true),
+              ),
+              listedFolder(PROJECT_TRACKED_FOLDERS_MAX, false),
+            ],
+          },
+        }),
+      ),
+    ),
 );
