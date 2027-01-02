@@ -650,6 +650,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   /** Arms the anchor for a message the user just sent, before its run exists. */
   const anchorNewTurn = (threadKey: string, messageId: MessageId) => {
     if (boundaryScrollRef.current?.visit === visit) cancelBoundaryScroll();
+    // The list follows its end by itself only from within one screen of it.
+    if (readFollow().mode !== "following") scrollToEnd();
     followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
