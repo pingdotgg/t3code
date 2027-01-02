@@ -4783,6 +4783,7 @@ const make = Effect.gen(function* () {
       readonly emit?: boolean;
       readonly project?: SupportedProject;
       readonly inputRef?: PullRequestRef;
+      readonly keepWatchSummaryOf?: PullRequestRef;
     },
   ) {
     const project = options?.project;
@@ -4830,7 +4831,14 @@ const make = Effect.gen(function* () {
       addRepository(ref.host, ref.repository);
     }
     yield* invalidateRefCache(ref);
+    // Read, bump and take the new key with no wait between: a summary from before any other
+    // invalidation must stay behind under its old key.
+    const reader = options?.keepWatchSummaryOf;
+    const kept = reader === undefined ? undefined : lastGoodSummary.peek(refCacheKey(reader));
     const epoch = bumpRefEpoch(ref);
+    if (reader !== undefined && kept !== undefined && isRecentWatchRead(kept)) {
+      yield* lastGoodSummary.record(refCacheKey(reader), kept);
+    }
     const invalidatedRepoRefScopes = new Set<string>();
     const primaryRepoRefScope = repoRefScope(ref);
     if (primaryRepoRefScope !== null) {
@@ -4916,16 +4924,15 @@ const make = Effect.gen(function* () {
       yield* resolveCanonicalRef(reference).pipe(
         Effect.flatMap(({ project, ref }) =>
           Effect.gen(function* () {
-            const reader = yield* credentialRef(ref, project);
-            const held = lastGoodSummary.peek(refCacheKey(reader));
             yield* forgetProviderReads({ repository: ref.repository, number: ref.number });
             yield* invalidateRefAndEmit(ref, "invalidate", {
               emit: options?.notifyReaders === true,
               project,
               inputRef: reference,
+              ...(options?.keepWatchSummary === true
+                ? { keepWatchSummaryOf: yield* credentialRef(ref, project) }
+                : {}),
             });
-            if (options?.keepWatchSummary === true && held !== undefined && isRecentWatchRead(held))
-              yield* lastGoodSummary.record(refCacheKey(reader), held);
           }),
         ),
         Effect.catch(() =>
