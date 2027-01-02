@@ -1596,6 +1596,8 @@ describe("locating a device id across hosts", () => {
         defaultList: DeviceHost.DeviceOperations["list"],
       ) => DeviceHost.DeviceOperations["list"];
       readonly ensureAgentReady?: DeviceHost.DeviceHost["Service"]["ensureAgentReady"];
+      /** Runs before the host answers its probe or starts. */
+      readonly reach?: Effect.Effect<void, DeviceHost.DeviceHostError>;
     },
   ): DeviceHost.DeviceHost["Service"] => {
     const devices = ids.map((entry) => ({
@@ -1626,23 +1628,26 @@ describe("locating a device id across hosts", () => {
       run: () => Effect.succeed({ code: 0, stdout: " V....D libx264", stderr: "" }),
       helpers: { serveSimAxSettings: null, serveSimCli: null },
     };
+    const summary: DeviceHost.DeviceHost["Service"]["summary"] = Effect.succeed({
+      ...host,
+      kind: host.id === LOCAL_DEVICE_HOST_ID ? "local" : "ssh",
+      platforms: [
+        { platform: "ios", available: true },
+        { platform: "android", available: true },
+      ],
+      hubInstalled: true,
+      agentDeviceInstalled: false,
+    });
+    const reach = options?.reach;
     return {
       ...host,
-      summary: Effect.succeed({
-        ...host,
-        kind: host.id === LOCAL_DEVICE_HOST_ID ? "local" : "ssh",
-        platforms: [
-          { platform: "ios", available: true },
-          { platform: "android", available: true },
-        ],
-        hubInstalled: true,
-        agentDeviceInstalled: false,
-      }),
+      summary,
+      ...(reach ? { inspect: reach.pipe(Effect.andThen(summary)) } : {}),
       platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
-      ensureReady: () => Effect.succeed(ready),
+      ensureReady: () => (reach ?? Effect.void).pipe(Effect.as(ready)),
       ensureAgentReady:
         options?.ensureAgentReady ?? (() => Effect.die("Agent access is not used in this test")),
-      current: Effect.succeed(ready),
+      current: Effect.succeed(reach ? null : ready),
       stopAgent: Effect.void,
       stop: Effect.void,
     };
@@ -1678,6 +1683,82 @@ describe("locating a device id across hosts", () => {
       deviceId: DeviceId.make(deviceId),
       platform: deviceId.startsWith("Pixel") ? "android" : "ios",
     });
+
+  // An SSH host that keeps its caller waiting until `giveUp`, then fails like a connect timeout.
+  const unreachableHost = Effect.gen(function* () {
+    const attempts = yield* Queue.unbounded<void>();
+    const giveUp = yield* Deferred.make<void>();
+    const reach = Queue.offer(attempts, undefined).pipe(
+      Effect.andThen(Deferred.await(giveUp)),
+      Effect.andThen(
+        Effect.fail(
+          new DeviceHost.DeviceHostError({
+            hostId: macMini.id,
+            step: "probe",
+            cause: new Error("offline"),
+          }),
+        ),
+      ),
+    );
+    const host = listingHost(macMini, [], { reach, ensureAgentReady: () => reach });
+    return {
+      host,
+      reaching: Queue.take(attempts),
+      giveUp: Deferred.succeed(giveUp, undefined),
+    };
+  });
+  const finishesWithinASecond = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const fiber = yield* effect.pipe(Effect.timeoutOption("1 second"), Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      return Option.isSome(yield* Fiber.join(fiber));
+    });
+
+  it.effect.each(["listing", "agent start"] as const)(
+    "opens a simulator here while the %s waits for a host that does not answer",
+    (waiting) =>
+      Effect.gen(function* () {
+        const { host, reaching, giveUp } = yield* unreachableHost;
+        yield* withHosts(
+          [listingHost(thisMachine, ["LOCAL-UDID"]), host],
+          (service) =>
+            Effect.gen(function* () {
+              const other = yield* (
+                waiting === "listing"
+                  ? service.list
+                  : service.agentReadinessIfSupported(host.id).pipe(Effect.ignore)
+              ).pipe(Effect.forkChild);
+              yield* reaching;
+              const opened = open(service, LOCAL_DEVICE_HOST_ID, "LOCAL-UDID");
+              expect(yield* finishesWithinASecond(opened)).toBe(true);
+              yield* giveUp;
+              yield* Fiber.join(other);
+              expect((yield* service.state).hostStatuses[host.id]?.status).toBe("failed");
+            }),
+          { enableDeviceSupport: true, enableAgentDeviceAccess: true },
+        );
+      }),
+  );
+
+  it.effect("turning support off does not wait for a host that does not answer", () =>
+    Effect.gen(function* () {
+      const { host, reaching, giveUp } = yield* unreachableHost;
+      yield* withHosts([host], (service) =>
+        Effect.gen(function* () {
+          const listing = yield* service.list.pipe(Effect.forkChild);
+          const starting = yield* service.readiness(host.id).pipe(Effect.flip, Effect.forkChild);
+          yield* reaching;
+          expect(yield* finishesWithinASecond(service.configure({ enabled: false }))).toBe(true);
+          yield* giveUp;
+          expect((yield* Fiber.join(starting)).message).toContain("Device support is off");
+          yield* Fiber.join(listing);
+          const state = yield* service.state;
+          expect(state.hostStatus).toBe("disabled");
+          expect(state.hostStatuses).toEqual({});
+        }),
+      );
+    }),
+  );
 
   it.effect("finds a device id that exists only on another host", () =>
     withTwoHosts((service) =>
