@@ -197,6 +197,8 @@ export const ComposerProps = Schema.Struct({
    * stops dictating. Shown when omitted.
    */
   onScreen: Schema.optional(Schema.Boolean),
+  /** True while Settings or Usage is open over the thread it belongs to; its prompt is inert. */
+  overlaid: Schema.optional(Schema.Boolean),
   /**
    * apps/web's lockedProvider: the started thread's provider instance when it can't switch
    * providers (no handoff); the model picker keeps to it and says why other models can't be used.

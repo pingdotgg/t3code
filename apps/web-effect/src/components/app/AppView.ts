@@ -1270,6 +1270,7 @@ export function AppView(
                   shownThread !== null && !unreachable && loadFailure === null && !shownPoppedOut
                     ? threadKey(shownThread)
                     : null,
+                ...(overlaid ? { overlaid: true } : {}),
                 ...(primaryId !== null ? { primaryEnvironmentId: primaryId } : {}),
               },
               onEmit: ({ key, event }) => {

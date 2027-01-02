@@ -19,6 +19,19 @@ const isPrimaryThread = (
   view: ThreadViewProps | undefined,
 ) => primaryEnvironmentId !== undefined && view?.environmentId === primaryEnvironmentId;
 
+const viewProps = (
+  props: {
+    readonly views: Record<string, ThreadViewProps>;
+    readonly shown: string | null;
+    readonly overlaid?: boolean | undefined;
+  },
+  key: string,
+): ThreadViewProps => ({
+  ...props.views[key]!,
+  onScreen: key === props.shown,
+  ...(props.overlaid === true && key === props.shown ? { overlaid: true } : {}),
+});
+
 /**
  * The recent threads' views, bound and placed hidden so a thread switched away from keeps its
  * Model and its page; a hidden one is told it isn't `onScreen`. Placed under App's I18n and Toast
@@ -30,6 +43,8 @@ export const ThreadViews = Html.component({
     /** Each kept thread's props, by `threadKey`. */
     views: Schema.Record(Schema.String, ThreadViewProps),
     shown: Schema.NullOr(Schema.String),
+    /** Settings or Usage is open over the shown thread. */
+    overlaid: Schema.optional(Schema.Boolean),
     /** Threads on the primary environment reuse App's root Env so child layers stay cached. */
     primaryEnvironmentId: Schema.optional(EnvironmentId),
   }),
@@ -47,12 +62,12 @@ export const ThreadViews = Html.component({
     return {
       primary: Component.childMany(ThreadViewInEnv, {
         keys: primaryKeys,
-        props: (key) => ({ ...$.props.views[key]!, onScreen: key === $.props.shown }),
+        props: (key) => viewProps($.props, key),
         onEmit: (event, key) => ThreadViewsMessage.EmittedFromThread({ key, event }),
       }),
       remote: Component.childMany(ThreadView, {
         keys: remoteKeys,
-        props: (key) => ({ ...$.props.views[key]!, onScreen: key === $.props.shown }),
+        props: (key) => viewProps($.props, key),
         onEmit: (event, key) => ThreadViewsMessage.EmittedFromThread({ key, event }),
       }),
     };
