@@ -210,7 +210,11 @@ export function useReviewCommentSelectionController(input: {
       return;
     }
 
-    if (pendingRange && pendingRange.filePath === target.filePath) {
+    // A type change has two blocks at one path. Resolve both rows in the current diff.
+    if (
+      pendingRange &&
+      nativeReviewDiffData.commentTargetsByRowId.get(pendingRange.rowId)?.lines === target.lines
+    ) {
       completeReviewCommentRange(
         scope,
         buildReviewCommentTarget(pendingRange, pendingRange.lineIndex, target.lineIndex),

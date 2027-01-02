@@ -51,6 +51,8 @@ interface SharedTooltipContent {
   readonly className?: string;
   /** Its text is there to be copied: a press in the popup or a selection keeps it open. */
   readonly selectable?: boolean;
+  /** Clicks reach what the popup covers, such as the row above. Resting on it still keeps it open. */
+  readonly clickThrough?: boolean;
 }
 
 interface SharedTooltipState extends SharedTooltipContent {
@@ -285,6 +287,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             referenceRect: active.positionAnchor?.getBoundingClientRect(),
             floating,
             side: resolvePopupSide(floating, active.side ?? "top"),
+            clickThrough: active.clickThrough,
             origin: { x: event.clientX, y: event.clientY },
             leaveEvent: event,
             onLand() {
@@ -426,7 +429,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             collisionAvoidance={state.collisionAvoidance}
             variant={state.variant ?? "default"}
             instantPosition={state.instant}
-            className={cn("data-open:pointer-events-auto", state.className)}
+            className={cn(!state.clickThrough && "data-open:pointer-events-auto", state.className)}
             onWheel={(event) => {
               // The popup is portaled, so the wheel cannot chain to the list under it.
               if (event.ctrlKey || holdsSelection()) return;
@@ -535,7 +538,8 @@ export function useSharedTooltip(
         clientX: event.clientX,
         clientY: event.clientY,
         target: event.target,
-        relatedTarget: event.relatedTarget,
+        // React replaces the null of a pointer that left the page with `window`.
+        relatedTarget: event.nativeEvent.relatedTarget,
       });
     },
     // Keyboard focus shows it at once, as Base UI does.
@@ -599,6 +603,7 @@ export function SharedTooltipTrigger({
   variant,
   className,
   selectable = false,
+  clickThrough = false,
   disabled,
 }: {
   render: ReactElement;
@@ -612,6 +617,7 @@ export function SharedTooltipTrigger({
   variant?: SharedTooltipContent["variant"];
   className?: SharedTooltipContent["className"];
   selectable?: boolean;
+  clickThrough?: boolean;
   disabled?: boolean | undefined;
 }) {
   const inactive = disabled ?? renderedDisabled(render);
@@ -623,6 +629,7 @@ export function SharedTooltipTrigger({
       collisionAvoidance,
       holdPositionOnExit,
       selectable,
+      clickThrough,
       ...(align ? { align } : {}),
       ...(sideOffset === undefined ? {} : { sideOffset }),
       ...(variant ? { variant } : {}),

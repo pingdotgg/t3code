@@ -31,6 +31,8 @@ import {
 import type { VcsError } from "@t3tools/contracts/vcs";
 
 import * as GitManager from "./GitManager.ts";
+import { parseRemoteNames } from "./remoteRefs.ts";
+import { gitBool } from "../vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspaceLease.ts";
@@ -38,6 +40,12 @@ import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspace
 export interface GitWorkflowCheckoutOptions {
   /** Runs inside the checkout lease before changing HEAD. */
   readonly beforeCheckout?: Effect.Effect<void, GitCommandError>;
+}
+
+interface BlockingBranch {
+  readonly name: string;
+  /** `same`: it has the requested name. `nested`: one of the two names is a parent path of the other. */
+  readonly relation: "same" | "nested";
 }
 
 export class GitWorkflowService extends Context.Service<
@@ -81,6 +89,8 @@ export class GitWorkflowService extends Context.Service<
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
     /** The checkout's own HEAD file, inside a linked worktree's admin directory when there is one. */
     readonly headPath: (cwd: string) => Effect.Effect<string | null, never>;
+    /** Where the branch's remote-tracking ref is, or will be after its first push. */
+    readonly trackingRefPath: (cwd: string) => Effect.Effect<string | null, never>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly autoPullDefaultBranch: (
       cwd: string,
@@ -113,6 +123,14 @@ export class GitWorkflowService extends Context.Service<
       readonly worktreePath: string;
     }) => Effect.Effect<void, GitCommandError>;
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
+    /** The listed branch that keeps Git from creating `branch`, if any. */
+    readonly findBlockingBranch: (input: {
+      readonly cwd: string;
+      readonly branch: string;
+      readonly localBranchNames: ReadonlyArray<string>;
+      /** Compare names exactly, even in a repository that ignores case. */
+      readonly exactCase: boolean;
+    }) => Effect.Effect<BlockingBranch | undefined>;
     readonly fetchRemote: (input: {
       readonly cwd: string;
       readonly remoteName: string;
@@ -157,6 +175,8 @@ export class GitWorkflowService extends Context.Service<
     readonly pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"];
     readonly removeKeepingHead: GitVcsDriver.GitVcsDriver["Service"]["removeKeepingHead"];
     readonly findSavedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["findSavedWorktreeHead"];
+    readonly holdsDeletedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["holdsDeletedWorktreeHead"];
+    readonly restoreDeletedWorktree: GitVcsDriver.GitVcsDriver["Service"]["restoreDeletedWorktree"];
     readonly forgetWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["forgetWorktreeHead"];
     readonly deleteLocalBranch: (
       input: GitVcsDriver.GitDeleteLocalBranchInput,
@@ -177,6 +197,21 @@ export class GitWorkflowService extends Context.Service<
     }) => Effect.Effect<{ readonly branch: string }, GitManagerServiceError>;
   }
 >()("t3/git/GitWorkflowService") {}
+
+function blockingBranch(
+  branch: string,
+  names: ReadonlyArray<string>,
+  key: (name: string) => string,
+): BlockingBranch | undefined {
+  const wanted = key(branch);
+  const same = names.find((name) => key(name) === wanted);
+  if (same !== undefined) return { name: same, relation: "same" };
+  const nested = names.find((name) => {
+    const existing = key(name);
+    return existing.startsWith(`${wanted}/`) || wanted.startsWith(`${existing}/`);
+  });
+  return nested === undefined ? undefined : { name: nested, relation: "nested" };
+}
 
 function nonRepositoryLocalStatus(): VcsStatusLocalResult {
   return {
@@ -382,13 +417,38 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
                 cwd: input.cwd,
                 args: [
                   "for-each-ref",
-                  "--count=1",
+                  // Lists every match: a longer name with this suffix can sort before the exact one.
                   "--format=%(refname)",
                   `refs/**/${input.refName}`,
                 ],
               }),
             ),
-            Effect.map((result) => result.stdout.trim().length > 0),
+            Effect.flatMap(({ stdout }) => {
+              const refs = stdout.split(/\r?\n/).filter(Boolean);
+              const named = refs.some((ref) => {
+                const [, namespace, ...rest] = ref.split("/");
+                if (namespace === "heads" || namespace === "tags")
+                  return rest.join("/") === input.refName;
+                // Custom namespaces have no known prefix to strip; Git decides on those.
+                return namespace !== "remotes" || rest.slice(1).join("/") === input.refName;
+              });
+              if (named || !refs.some((ref) => ref.startsWith("refs/remotes/")))
+                return Effect.succeed(named);
+              // Only a remote whose own name contains a slash can still hold the branch.
+              return git
+                .execute({
+                  operation: "GitWorkflowService.hasRefNamed",
+                  cwd: input.cwd,
+                  args: ["remote"],
+                })
+                .pipe(
+                  Effect.map((result) =>
+                    parseRemoteNames(result.stdout).some((remote) =>
+                      refs.includes(`refs/remotes/${remote}/${input.refName}`),
+                    ),
+                  ),
+                );
+            }),
           );
     }),
     status: Effect.fn("GitWorkflowService.status")(function (input) {
@@ -469,6 +529,46 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         })
         .pipe(
           Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() || null : null)),
+          Effect.orElseSucceed(() => null),
+        );
+    }),
+    trackingRefPath: Effect.fn("GitWorkflowService.trackingRefPath")(function* (cwd) {
+      return yield* git
+        .execute({
+          operation: "GitWorkflowService.trackingRefPath",
+          cwd,
+          args: [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "refs/remotes",
+            "--symbolic-full-name",
+            "HEAD",
+            "@{upstream}",
+          ],
+          allowNonZeroExit: true,
+        })
+        .pipe(
+          Effect.flatMap(({ stdout }) => {
+            // Without an upstream Git fails on the last argument, after printing the others.
+            const match = /^([^]+)\nrefs\/heads\/(.+)\n(?:refs\/remotes\/(.+))?/.exec(stdout);
+            // Git echoes that argument when the upstream is configured but its ref is missing.
+            if (match && stdout.endsWith("\n@{upstream}\n")) {
+              return git
+                .execute({
+                  operation: "GitWorkflowService.trackingRefPath",
+                  cwd,
+                  args: ["for-each-ref", "--format=%(upstream)", `refs/heads/${match[2]}`],
+                })
+                .pipe(
+                  Effect.map((upstream) => {
+                    const remoteRef = /^refs\/remotes\/(.+)/.exec(upstream.stdout)?.[1];
+                    return `${match[1]}/${remoteRef ?? `origin/${match[2]}`}`;
+                  }),
+                );
+            }
+            return Effect.succeed(match && `${match[1]}/${match[3] ?? `origin/${match[2]}`}`);
+          }),
           Effect.orElseSucceed(() => null),
         );
     }),
@@ -559,6 +659,25 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         Effect.andThen(git.listLocalBranchNames(cwd)),
       );
     }),
+    findBlockingBranch: Effect.fn("GitWorkflowService.findBlockingBranch")(function* (input) {
+      const exact = blockingBranch(input.branch, input.localBranchNames, (name) => name);
+      if (exact !== undefined || input.exactCase) return exact;
+      const otherCase = blockingBranch(input.branch, input.localBranchNames, (name) =>
+        name.toLowerCase(),
+      );
+      if (otherCase === undefined) return undefined;
+      // Reftable keeps branches out of the file system, so names differing in case never collide.
+      const [ignoreCase, refStorage] = yield* Effect.all(
+        [
+          git.readConfigValue(input.cwd, "core.ignoreCase"),
+          git.readConfigValue(input.cwd, "extensions.refStorage"),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(Effect.orElseSucceed(() => [null, null] as const));
+      return ignoreCase !== null && gitBool(ignoreCase) && refStorage?.toLowerCase() !== "reftable"
+        ? otherCase
+        : undefined;
+    }),
     fetchRemote: Effect.fn("GitWorkflowService.fetchRemote")(function (input) {
       return ensureGitCommand("GitWorkflowService.fetchRemote", input.cwd).pipe(
         Effect.andThen(git.fetchRemote(input)),
@@ -633,6 +752,8 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         Effect.andThen(git.findSavedWorktreeHead(input)),
       );
     }),
+    holdsDeletedWorktreeHead: git.holdsDeletedWorktreeHead,
+    restoreDeletedWorktree: git.restoreDeletedWorktree,
     forgetWorktreeHead: Effect.fn("GitWorkflowService.forgetWorktreeHead")(function (input) {
       return ensureGitCommand("GitWorkflowService.forgetWorktreeHead", input.cwd).pipe(
         Effect.andThen(git.forgetWorktreeHead(input)),
