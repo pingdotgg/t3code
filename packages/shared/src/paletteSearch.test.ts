@@ -6,7 +6,6 @@ import {
   projectSearchPathTerm,
   rankMessageMatches,
   rankSearchGroups,
-  pickedQuery,
   rankSearchItems,
   recordThreadOpen,
   messageMatcher,
@@ -106,19 +105,6 @@ describe("scoreThreadSearch", () => {
     expect(scoreThreadSearch("ci", thread("Decision log"), NOW)).toBeNull();
     // A vowel sign belongs to its letter, so "ताब" is inside "किताब", not a word of its own.
     expect(scoreThreadSearch(foldSearchQuery("ताब"), thread("किताब सूची"), NOW)).toBeNull();
-  });
-
-  it("ignores sentence punctuation dictated at the end of a query", () => {
-    expect(rankTitles(foldSearchQuery("Acme OS."), [thread("acme-os"), thread("other")])).toEqual([
-      "acme-os",
-    ]);
-    expect(foldSearchQuery("index.ts.")).toBe("index.ts");
-    expect(foldSearchQuery('"sidebar lag".')).toBe('"sidebar lag"');
-    // Inside double quotes it is literal, and alone it is all there is to search for.
-    expect(foldSearchQuery('"what?"')).toBe('"what?"');
-    expect(foldSearchQuery(".")).toBe(".");
-    // The client sends a pick's key and the server folds it again.
-    expect(pickedQuery(pickedQuery('"what?"'))).toBe(pickedQuery('"what?"'));
   });
 
   it("lets recent activity and frequent opens decide between equal matches", () => {

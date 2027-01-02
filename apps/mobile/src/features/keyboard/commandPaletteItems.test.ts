@@ -44,4 +44,15 @@ describe("filterCommandPaletteItems", () => {
     ]);
     expect(keys(filterCommandPaletteItems(items, "keyboard short", [], NOW))).toEqual(["siva:one"]);
   });
+
+  it("finds a name without a dictated period, below the names that hold it", () => {
+    const projects = ["node", "node-api", "node-web", "node.js", "acme-os"].map((name) =>
+      item(name, name, "project", [`/work/${name}`]),
+    );
+    const withThread = [...projects, item("upgrade", "Node upgrade", "thread")];
+    const found = keys(filterCommandPaletteItems(withThread, "node.", [], NOW));
+    // Next to a matching thread only three projects show.
+    expect(found.filter((key) => key !== "upgrade")).toEqual(["node.js", "node", "node-api"]);
+    expect(keys(filterCommandPaletteItems(withThread, "Acme OS.", [], NOW))).toEqual(["acme-os"]);
+  });
 });
