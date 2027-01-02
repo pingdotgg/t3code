@@ -13,12 +13,13 @@ const STALE_RUNTIME =
 
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
-/** agent-device 0.22.0's flags that take a value, so the launcher can find the command past them. */
+/** agent-device 0.22.21's flags that take a value, so the launcher can find the command past them. */
 const VALUE_FLAGS: ReadonlyArray<string> = [
   "--activity",
   "--all",
   "--android-device-allowlist",
   "--app",
+  "--app-group",
   "--app-url",
   "--appium-version",
   "--artifact",
@@ -31,10 +32,13 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "-b",
   "--baseline",
   "--bearer-token",
+  "--build-key-env",
+  "--builder",
   "--bundle-url",
   "--button",
   "--capture-backend",
   "--config",
+  "--configuration",
   "--count",
   "--crop-on",
   "--custom-network",
@@ -48,6 +52,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--device",
   "--device-baseline",
   "--device-mode",
+  "--device-needs",
   "--device-orientation",
   "--dsym",
   "--duration-ms",
@@ -71,6 +76,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--jitter-px",
   "--keyframes",
   "--kind",
+  "--label",
   "--language",
   "--launch-args",
   "--launch-console",
@@ -78,8 +84,11 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--lease-backend",
   "--lease-id",
   "--level",
+  "--limit",
   "--listen-host",
   "--locale",
+  "--match",
+  "--max-build-minutes",
   "--max-minutes",
   "--max-passes",
   "--max-steps",
@@ -87,6 +96,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--metro-host",
   "--metro-kind",
   "--metro-port",
+  "--modifiers",
   "--needs",
   "--network-profile",
   "--on-error",
@@ -111,6 +121,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--provider-custom-network",
   "--provider-device-orientation",
   "--provider-device-type",
+  "--provider-egress-hosts",
   "--provider-geo-location",
   "--provider-language",
   "--provider-locale",
@@ -136,9 +147,11 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--runtime-file",
   "-s",
   "--scale",
+  "--scheme",
   "--scope",
   "--screen-mask",
   "--search-path",
+  "--send-file",
   "--serial",
   "--session",
   "--session-isolation",
@@ -165,6 +178,7 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--until",
   "--vendor",
   "--wait",
+  "--xcode",
 ];
 
 const launcherTemplate = rawAsset("device/agentDeviceLauncher.raw.mjs");
