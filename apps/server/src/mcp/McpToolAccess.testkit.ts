@@ -6,6 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -62,6 +63,26 @@ export const liveThreadShell = (
     deletedAt: null,
   };
 };
+
+/** The message a launch records for the run it starts. */
+export const launchedMessage = (
+  threadId: ThreadId,
+  runId: RunId,
+  initialMessage: { readonly messageId?: MessageId; readonly text: string },
+): OrchestrationV2ConversationMessage => ({
+  id: initialMessage.messageId!,
+  threadId,
+  runId,
+  nodeId: null,
+  role: "user",
+  text: initialMessage.text,
+  attachments: [],
+  streaming: false,
+  createdBy: "agent",
+  creationSource: "mcp",
+  createdAt: EPOCH,
+  updatedAt: EPOCH,
+});
 
 /** The real thread service, with some of its reads answered by the test. */
 export const threadsLayer = (reads: Partial<ThreadManagement.ThreadManagementService["Service"]>) =>

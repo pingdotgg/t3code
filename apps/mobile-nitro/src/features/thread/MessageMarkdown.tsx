@@ -26,6 +26,7 @@ import {
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
+import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
@@ -96,6 +97,10 @@ import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
+import {
+  InlineResolvedMarkdown,
+  type InlineAssetEntry,
+} from "../markdown/InlineResolvedMarkdown.tsx";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
 import { fileLinkColor, type MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
@@ -106,7 +111,6 @@ import {
   markdownAppLink,
   markdownLinkUrls,
   markdownParts,
-  rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
@@ -653,6 +657,7 @@ function runLinkMenuAction(
   diffRef: ScopedThreadRef,
   openDiff: (turnCount: number, path: string) => void,
   reply: MessageReply | undefined,
+  isDraft: boolean,
 ) {
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
   const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
@@ -735,11 +740,14 @@ function runLinkMenuAction(
         environmentHomeDirectory(threadRef.environmentId),
       )?.fullPath;
       if (fullPath == null) return;
-      void refreshAssetUrl(threadRef.environmentId, {
-        _tag: "media-file",
-        threadId: threadRef.threadId,
+      const resource = workspaceAssetResource({
+        kind: "media-file",
+        threadId: isDraft ? null : threadRef.threadId,
+        workspaceRoot: directory,
         path: fullPath,
-      })
+      });
+      if (resource === null) return;
+      void refreshAssetUrl(threadRef.environmentId, resource)
         .then(async (url) => {
           if (url === null) return;
           // The file itself, not its link: a share target wants the document.
@@ -811,105 +819,11 @@ function openImageInPreview(
   }
 }
 
-/** Resolves one inline/nested host image URL inside a list, blockquote, or table for T3MarkdownView. */
-function InlineImageAssetResolver(props: {
-  readonly environmentId: EnvironmentId;
-  readonly href: string;
-  readonly resource: AssetResource;
-  readonly srcFragment: string;
-  readonly onResolved: (href: string, signedUrl: string | null) => void;
-}) {
-  const state = useImageAssetUrlState(props.environmentId, props.resource);
-  const signedUrl = state._tag === "Success" ? state.url + props.srcFragment : null;
-  const { href, onResolved } = props;
-  useEffect(() => {
-    onResolved(href, signedUrl);
-  }, [href, onResolved, signedUrl]);
-  return null;
-}
-
-interface InlineAssetEntry {
-  readonly href: string;
-  readonly resource: AssetResource;
-  readonly srcFragment: string;
-}
-
-/**
- * Only mounted when a message has inline local/workspace images inside lists, blockquotes, or tables.
- * Resolves signed server URLs and rewrites those destinations before handing the markdown to native.
- */
-function InlineResolvedMarkdown(props: {
-  readonly mathScrollKey: string | undefined;
-  readonly text: string;
-  readonly streaming?: boolean | undefined;
-  readonly environmentId: EnvironmentId;
-  readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
-  readonly onLinkPress: (url: string) => void;
-  readonly onCite?: MessageMarkdownProps["onCite"];
-  readonly linkMenusJson: string;
-  readonly onLinkMenuAction: (url: string, id: string) => void;
-  readonly linksJson?: string | undefined;
-  readonly variant?: MarkdownStyleVariant | undefined;
-  readonly windowsDrivePaths: boolean | undefined;
-  readonly onImagePress: (url: string) => void;
-  readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
-  readonly renderTemplate: MessageMarkdownProps["renderTemplate"];
-}) {
-  const [signedByHref, setSignedByHref] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const onResolved = useCallback((href: string, signedUrl: string | null) => {
-    setSignedByHref((prev) => {
-      if (signedUrl === null) {
-        if (!prev.has(href)) return prev;
-        const next = new Map(prev);
-        next.delete(href);
-        return next;
-      }
-      if (prev.get(href) === signedUrl) return prev;
-      const next = new Map(prev);
-      next.set(href, signedUrl);
-      return next;
-    });
-  }, []);
-
-  const rewrittenText = useMemo(
-    () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
-    [props.text, signedByHref],
-  );
-
-  return (
-    <>
-      {props.inlineAssets.map((entry) => (
-        <InlineImageAssetResolver
-          key={entry.href}
-          environmentId={props.environmentId}
-          href={entry.href}
-          resource={entry.resource}
-          srcFragment={entry.srcFragment}
-          onResolved={onResolved}
-        />
-      ))}
-      <Markdown
-        text={rewrittenText}
-        mathScrollKey={props.mathScrollKey}
-        streaming={props.streaming}
-        onLinkPress={props.onLinkPress}
-        linkMenusJson={props.linkMenusJson}
-        onCite={props.onCite}
-        onLinkMenuAction={props.onLinkMenuAction}
-        linksJson={props.linksJson}
-        variant={props.variant}
-        windowsDrivePaths={props.windowsDrivePaths}
-        onImagePress={props.onImagePress}
-        renderImage={props.renderImage}
-        renderTemplate={props.renderTemplate}
-      />
-    </>
-  );
-}
-
 interface MessageMarkdownProps {
   readonly onCite?: ((text: string, start: number, end: number) => void) | undefined;
   readonly threadRef: ScopedThreadRef;
+  /** The thread does not exist yet, so the server reads local files through `directory` instead. */
+  readonly isDraft?: boolean;
   readonly text: string;
   readonly streaming?: boolean;
   readonly directory?: string | null;
@@ -986,6 +900,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   },
 ) {
   const { threadRef, directory = null, mentionTarget, mediaSizes, workspaceRoot } = props;
+  const mediaThreadId = props.isDraft ? undefined : threadRef.threadId;
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const windowsDrivePaths = useAtomValue(
@@ -1034,15 +949,15 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   const mediaContext = useMemo<MessageImageContext>(
     () => ({
       environmentId: threadRef.environmentId,
-      threadId: threadRef.threadId,
+      threadId: mediaThreadId,
       workspaceRoot,
       directory,
     }),
-    [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
+    [threadRef.environmentId, mediaThreadId, workspaceRoot, directory],
   );
 
   const { gallery, inlineAssets, videoLinks } = useMemo(() => {
-    if (!text.includes("![")) return EMPTY_MEDIA_STATE;
+    if (!text.includes("![") && !/<img\b/i.test(text)) return EMPTY_MEDIA_STATE;
     const parts = markdownParts(text);
     const images: MarkdownImage[] = [];
     const nestedAssets: InlineAssetEntry[] = [];
@@ -1148,6 +1063,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         diffRef,
         (turnCount, path) => navigation.push("ThreadReview", { ...diffRef, turnCount, path }),
         props.reply,
+        props.isDraft === true,
       );
     },
     [
@@ -1159,6 +1075,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       diffRef,
       navigation,
       props.reply,
+      props.isDraft,
     ],
   );
 

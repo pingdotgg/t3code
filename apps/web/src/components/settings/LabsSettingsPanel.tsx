@@ -21,6 +21,7 @@ import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { useHiddenSettingsState } from "./useHiddenSettings";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
@@ -52,14 +53,13 @@ export function LabsSettingsPanel() {
 
 function HiddenSettingsSection() {
   const subsection = useSettingsSubsection();
-  const visible = useClientSettings(hiddenSettingsVisible);
-  const canHide = useClientSettings((settings) => !hiddenSettingInUse(settings));
-  if (!visible) return null;
+  const settings = useHiddenSettingsState();
+  if (!hiddenSettingsVisible(settings)) return null;
   return (
     <SettingsSection
       {...subsection("hidden-settings")}
       headerAction={
-        canHide ? (
+        !hiddenSettingInUse(settings) ? (
           <Button
             size="xs"
             variant="ghost-muted"
@@ -70,6 +70,7 @@ function HiddenSettingsSection() {
         ) : null
       }
     >
+      <CaptainsRow />
       <FoldBackgroundUpdatesRow />
     </SettingsSection>
   );
@@ -120,6 +121,45 @@ function ThreadGroupsRow() {
           checked={settings.threadGroupsEnabled}
           onCheckedChange={(checked) => updateSettings({ threadGroupsEnabled: Boolean(checked) })}
           aria-label={gt`Thread groups`}
+        />
+      }
+    />
+  );
+}
+
+function CaptainsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("captains")}
+      settingKeys={["captainsEnabled"]}
+      description={
+        <>
+          {gt`Let one thread run your other threads for you.`}{" "}
+          <T>
+            Inspired by{" "}
+            <a
+              className="underline underline-offset-2 hover:text-foreground"
+              href="https://docs.capy.ai/captains"
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              Captains in Capy
+            </a>
+            .
+          </T>
+        </>
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["captainsEnabled"]}
+          checked={settings.captainsEnabled}
+          onCheckedChange={(checked) => updateSettings({ captainsEnabled: Boolean(checked) })}
+          aria-label={gt`T3 Captains`}
         />
       }
     />

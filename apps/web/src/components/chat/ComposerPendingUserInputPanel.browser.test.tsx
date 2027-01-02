@@ -6,6 +6,8 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
+import { openCommandPalette } from "../../commandPaletteBus";
+import { useCommandPaletteMount } from "../../commandPaletteStore";
 import type { PendingUserInput } from "../../session-logic";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -45,6 +47,11 @@ function panel(onToggleOption: (questionId: string, optionValue: string) => bool
   );
 }
 
+function CommandPaletteMount({ children }: { children: ReactNode }) {
+  useCommandPaletteMount();
+  return children;
+}
+
 it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
   { focus: "a page button", control: <button type="button" aria-label="Focused" />, toggles: true },
   {
@@ -74,6 +81,19 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
     expect(onToggleOption.mock.calls).toEqual(toggles ? [["question", "Incremental"]] : []);
   },
 );
+
+it("ignores a digit pressed before the opening command palette's popup mounts", async () => {
+  const onToggleOption = vi.fn(() => true);
+  await using screen = await render(
+    <CommandPaletteMount>{panel(onToggleOption)}</CommandPaletteMount>,
+  );
+  await expect.element(screen.getByText("Incremental")).toBeVisible();
+
+  openCommandPalette();
+  await userEvent.keyboard("1");
+
+  expect(onToggleOption).not.toHaveBeenCalled();
+});
 
 it("picks an option with Alt+1 from the answer box while keeping bare digits typing", async () => {
   const onToggleOption = vi.fn(() => true);
