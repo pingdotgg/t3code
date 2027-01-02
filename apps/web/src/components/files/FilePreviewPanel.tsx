@@ -1543,6 +1543,11 @@ function EditableFileSurface({
     });
   };
   const hasOpenCommentForm = openDraft !== undefined;
+  // Only an open box may depend on the text, or each key typed would set up the viewer again.
+  const draftAnchor = openDraft && {
+    draft: openDraft,
+    contents: editedContents ?? externalFile.contents,
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- installs selection dismissal listeners on the editor surface DOM node
   useEffect(() => {
     const root = surfaceRef.current;
@@ -1687,16 +1692,13 @@ function EditableFileSurface({
                       onCancel: () => removeAnnotationEntry(entry.id),
                       onComment: (text: string) => submitAnnotationEntry(entry.id, text),
                     };
-                    return entry.kind === "draft" ? (
+                    return draftAnchor && entry.kind === "draft" ? (
                       <LineCommentDraft
                         key={entry.id}
                         {...boxProps}
                         unsent={unsent}
                         restored={restored}
-                        anchor={{
-                          draft: entry,
-                          contents: editedContents ?? externalFile.contents,
-                        }}
+                        anchor={draftAnchor}
                         onQuote={(text) => quoteAnnotationEntry(entry.id, text)}
                       />
                     ) : (
