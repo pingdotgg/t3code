@@ -45,6 +45,7 @@ import com.margelo.nitro.renderer.ViewState
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 class HybridSwipeActionsView
 private constructor(
@@ -643,6 +644,8 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   }
 }
 
+private val CSS_RGB_REGEX = Regex("^rgba?\\(([^)]+)\\)$", RegexOption.IGNORE_CASE)
+
 internal fun parseCssColor(raw: String?): Int? {
   if (raw.isNullOrBlank()) return null
   val text = raw.trim()
@@ -654,19 +657,26 @@ internal fun parseCssColor(raw: String?): Int? {
         Color.parseColor("#${text[1]}${text[1]}${text[2]}${text[2]}${text[3]}${text[3]}")
       text.startsWith("#") -> Color.parseColor(text)
       text.startsWith("rgb", ignoreCase = true) -> {
-        val inner = text.substringAfter("(").substringBefore(")").split(",")
-        if (inner.size < 3) null
-        else {
-          val r = inner[0].trim().toDouble().toInt().coerceIn(0, 255)
-          val g = inner[1].trim().toDouble().toInt().coerceIn(0, 255)
-          val b = inner[2].trim().toDouble().toInt().coerceIn(0, 255)
-          val a = if (inner.size >= 4) (inner[3].trim().toDouble() * 255.0).toInt().coerceIn(0, 255) else 255
-          Color.argb(a, r, g, b)
+        val inner = CSS_RGB_REGEX.matchEntire(text)?.groupValues?.get(1)?.split(",") ?: return null
+        if (inner.size != 3 && inner.size != 4) return null
+        val r = inner[0].trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        val g = inner[1].trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        val b = inner[2].trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        val a = if (inner.size == 4) {
+          inner[3].trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        } else {
+          1.0
         }
+        Color.argb(
+          (a.coerceIn(0.0, 1.0) * 255.0).roundToInt(),
+          r.roundToInt().coerceIn(0, 255),
+          g.roundToInt().coerceIn(0, 255),
+          b.roundToInt().coerceIn(0, 255),
+        )
       }
       else -> Color.parseColor(text)
     }
-  } catch (_: Throwable) {
+  } catch (_: IllegalArgumentException) {
     null
   }
 }
