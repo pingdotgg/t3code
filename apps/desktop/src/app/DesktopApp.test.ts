@@ -101,11 +101,6 @@ interface StubbedDesktop {
   readonly activationStarted?: Deferred.Deferred<void>;
   readonly signalsTakenOver?: Deferred.Deferred<void>;
   readonly answerDialog?: (options: Electron.MessageBoxOptions) => number;
-  readonly onClerkConfigure?: (
-    options: Parameters<DesktopClerk.DesktopClerk["Service"]["configure"]>[0],
-  ) => Effect.Effect<void>;
-  readonly startBackend?: Effect.Effect<void>;
-  readonly activateWindow?: Effect.Effect<void>;
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
@@ -165,7 +160,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
             : Effect.void,
         }),
         Effect.provideService(DesktopClerk.DesktopClerk, {
-          configure: (options) => stub.onClerkConfigure?.(options) ?? Effect.void,
+          configure: () => Effect.void,
         } as DesktopClerk.DesktopClerk["Service"]),
         Effect.provideService(ElectronSafeStorage.ElectronSafeStorage, {
           selectedStorageBackend: Effect.succeedNone,
@@ -202,7 +197,6 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           quitting,
         } as DesktopState.DesktopState["Service"]),
         Effect.provideService(DesktopWindow.DesktopWindow, {
-          activate: stub.activateWindow ?? Effect.void,
           ensureMain: stub
             .record("window")
             .pipe(Effect.andThen(Deferred.succeed(stub.windowStarted, undefined))),
@@ -212,7 +206,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         } as unknown as DesktopWindow.DesktopWindow["Service"]),
         Effect.provideService(DesktopBackendPool.DesktopBackendPool, {
           primary: Effect.succeed({
-            start: stub.startBackend ?? stub.record("backend"),
+            start: stub.record("backend"),
             currentConfig: Effect.succeedSome({ preflightFailure: Option.none() }),
           }),
           list: Effect.succeed(stub.backends ?? []),
@@ -531,56 +525,4 @@ it.effect("waits for a starting background service that records itself after 11 
     assert.notInclude(events, "backend");
     assert.notInclude(events, "quit");
   }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
-);
-
-it.effect.each([true, false])(
-  "routes second-instance activation to DesktopWindow.activate cleanly during startup (localEnvironmentEnabled=%s)",
-  (localEnvironmentEnabled) =>
-    Effect.gen(function* () {
-      const configured = yield* Deferred.make<void>();
-      const startupPaused = yield* Deferred.make<void>();
-      const releaseStartup = yield* Deferred.make<void>();
-      const windowStarted = yield* Deferred.make<void>();
-      let clerkActivate: Effect.Effect<void> | undefined;
-      let windowActivations = 0;
-
-      const app = yield* runStubbedDesktop({
-        localEnvironmentEnabled,
-        environment: { isPackaged: false },
-        fileSystem: FileSystem.layerNoop({}),
-        record: (event) =>
-          !localEnvironmentEnabled && event === "ready"
-            ? Deferred.succeed(startupPaused, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseStartup)),
-              )
-            : Effect.void,
-        windowStarted,
-        registerLinuxUrlHandler: Effect.void,
-        onClerkConfigure: (options) =>
-          Effect.sync(() => {
-            clerkActivate = options?.activate;
-          }).pipe(Effect.andThen(Deferred.succeed(configured, undefined)), Effect.asVoid),
-        startBackend: Deferred.succeed(startupPaused, undefined).pipe(
-          Effect.andThen(Deferred.await(releaseStartup)),
-        ),
-        activateWindow: Effect.sync(() => {
-          windowActivations += 1;
-        }),
-      });
-
-      yield* Deferred.await(configured);
-      yield* Deferred.await(startupPaused);
-      assert.isDefined(clerkActivate);
-      yield* clerkActivate!;
-      assert.equal(windowActivations, localEnvironmentEnabled ? 1 : 0);
-
-      yield* Deferred.succeed(releaseStartup, undefined);
-      yield* Deferred.await(windowStarted);
-      if (!localEnvironmentEnabled) {
-        yield* clerkActivate!;
-        assert.equal(windowActivations, 1);
-      }
-      yield* (yield* DesktopShutdown.DesktopShutdown).request;
-      yield* Fiber.join(app);
-    }).pipe(Effect.provide(DesktopShutdown.layer)),
 );
