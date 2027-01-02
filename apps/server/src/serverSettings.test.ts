@@ -2769,7 +2769,7 @@ it.effect("publishes edits made before the restored settings watch is registered
 );
 
 it.effect(
-  "skips invalid provider instance keys on load and preserves their raw entries across migrations and saves",
+  "skips invalid provider entries on load and preserves them across migrations and saves",
   () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -2785,6 +2785,10 @@ it.effect(
         config: { customFlag: 1 },
       };
       const rawLongProjectOverride = { enabled: false };
+      const badValueId = ProviderInstanceId.make("codex");
+      const rawBadValue = { driver: "codex", enabled: "yes" };
+      const legacyCodex = { binaryPath: "/opt/codex" };
+      const rawBadCodexPref = { hiddenModels: ["m1"], modelOrder: "bad" };
       const rawBadPref = { hiddenModels: ["m2"], modelOrder: [] };
       const rawBadGen = {
         kind: "openaiCompatible",
@@ -2795,6 +2799,7 @@ it.effect(
       };
       type RawSettingsJson = {
         defaultAutoPull?: boolean;
+        providers?: Record<string, unknown>;
         providerInstances?: Record<string, unknown>;
         providerModelPreferences?: Record<string, unknown>;
         textGenerators?: Record<string, unknown>;
@@ -2808,14 +2813,16 @@ it.effect(
             compactIdleThreads: "beforeCacheExpires",
             projectAutoPullOverrides: { [projectId]: true },
             cloudSpeechCredentials: { openai: "sk-inline-secret-test" },
-            providers: {},
+            providers: { [badValueId]: legacyCodex, claudeAgent: { binaryPath: "/opt/claude" } },
             providerInstances: {
               claude_work: { driver: "claudeAgent", displayName: "Work Claude" },
               [longId]: rawLongInstance,
+              [badValueId]: rawBadValue,
             },
             providerModelPreferences: {
               claude_work: { hiddenModels: ["m1"], modelOrder: [] },
               [badPrefId]: rawBadPref,
+              [badValueId]: rawBadCodexPref,
             },
             textGenerators: {
               [badGenId]: rawBadGen,
@@ -2825,6 +2832,7 @@ it.effect(
                 providerInstances: {
                   claude_work: { enabled: true },
                   [longId]: rawLongProjectOverride,
+                  [badValueId]: rawBadValue,
                 },
               },
             },
@@ -2840,6 +2848,7 @@ it.effect(
         loaded.providerInstances[ProviderInstanceId.make("claude_work")]?.displayName,
         "Work Claude",
       );
+      assert.notProperty(loaded.providerInstances, badValueId);
       assert.deepEqual(loaded.providerModelPreferences?.[ProviderInstanceId.make("claude_work")], {
         hiddenModels: ["m1"],
         modelOrder: [],
@@ -2851,6 +2860,13 @@ it.effect(
         yield* fs.readFileString(config.settingsPath),
       ) as RawSettingsJson;
       assert.deepEqual(afterMigration.providerInstances?.[longId], rawLongInstance);
+      assert.deepEqual(afterMigration.providerInstances?.[badValueId], rawBadValue);
+      assert.deepEqual(afterMigration.providers, { [badValueId]: legacyCodex });
+      assert.deepEqual(afterMigration.providerModelPreferences?.[badValueId], rawBadCodexPref);
+      assert.deepEqual(
+        afterMigration.projectSettingsOverrides?.[projectId]?.providerInstances?.[badValueId],
+        rawBadValue,
+      );
       assert.deepEqual(afterMigration.providerModelPreferences?.[badPrefId], rawBadPref);
       assert.deepEqual(afterMigration.textGenerators?.[badGenId], rawBadGen);
       assert.deepEqual(
@@ -2859,11 +2875,40 @@ it.effect(
       );
 
       yield* service.updateSettings({ defaultAutoPull: true });
+      const replaced = yield* service
+        .updateProviderInstance({
+          operation: "upsert",
+          instanceId: badValueId,
+          instance: { driver: ProviderDriverKind.make("codex"), enabled: false },
+        })
+        .pipe(Effect.flip);
+      assert.equal(replaced.providerInstanceId, badValueId);
+      const replacedPreference = yield* service
+        .updateSettings({
+          providerModelPreferences: { [badValueId]: { hiddenModels: ["m2"], modelOrder: [] } },
+        })
+        .pipe(Effect.flip);
+      assert.equal(replacedPreference.providerInstanceId, badValueId);
+      const replacedOverride = yield* service
+        .updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [badValueId]: { enabled: false } } },
+          },
+        })
+        .pipe(Effect.flip);
+      assert.equal(replacedOverride.providerInstanceId, badValueId);
       const afterSave = JSON.parse(
         yield* fs.readFileString(config.settingsPath),
       ) as RawSettingsJson;
       assert.isTrue(afterSave.defaultAutoPull);
       assert.deepEqual(afterSave.providerInstances?.[longId], rawLongInstance);
+      assert.deepEqual(afterSave.providerInstances?.[badValueId], rawBadValue);
+      assert.deepEqual(afterSave.providers, { [badValueId]: legacyCodex });
+      assert.deepEqual(afterSave.providerModelPreferences?.[badValueId], rawBadCodexPref);
+      assert.deepEqual(
+        afterSave.projectSettingsOverrides?.[projectId]?.providerInstances?.[badValueId],
+        rawBadValue,
+      );
       assert.deepEqual(afterSave.providerModelPreferences?.[badPrefId], rawBadPref);
       assert.deepEqual(afterSave.textGenerators?.[badGenId], rawBadGen);
       assert.deepEqual(
@@ -2876,11 +2921,17 @@ it.effect(
       if (Option.isSome(report)) {
         assert.equal(report.value._tag, "SkippedProviderInstances");
         if (report.value._tag === "SkippedProviderInstances") {
-          assert.deepEqual(report.value.skippedProviderInstanceIds, [longId, badPrefId, badGenId]);
+          assert.deepEqual(report.value.skippedProviderInstanceIds, [
+            longId,
+            badValueId,
+            badPrefId,
+            badGenId,
+          ]);
         }
       }
 
       delete afterSave.providerInstances?.[longId];
+      afterSave.providerInstances![badValueId] = { driver: "codex", enabled: true };
       delete afterSave.providerModelPreferences?.[badPrefId];
       delete afterSave.textGenerators?.[badGenId];
       delete afterSave.projectSettingsOverrides?.[projectId]?.providerInstances?.[longId];
@@ -2891,6 +2942,12 @@ it.effect(
         yield* fs.readFileString(config.settingsPath),
       ) as RawSettingsJson;
       assert.isUndefined(afterManualRepair.providerInstances?.[longId]);
+      assert.deepEqual(afterManualRepair.providerInstances?.[badValueId], {
+        driver: "codex",
+        enabled: true,
+        config: legacyCodex,
+      });
+      assert.isUndefined(afterManualRepair.providers);
       assert.isUndefined(afterManualRepair.providerModelPreferences?.[badPrefId]);
       assert.isUndefined(afterManualRepair.textGenerators?.[badGenId]);
       assert.isUndefined(
