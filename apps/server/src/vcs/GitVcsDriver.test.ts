@@ -447,14 +447,16 @@ const checkpointLfsStorageCases = [
 ];
 
 it.effect.each(checkpointLfsStorageCases)(
-  "checkpoint staging moves Git LFS objects into configured storage $configuredStorage (prepared after a timeout: $prepared)",
+  "checkpoints budget only new Git LFS objects in storage $configuredStorage (prepared after a timeout: $prepared)",
   ({ configuredStorage, prepared }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const live = yield* VcsProcess.VcsProcess;
       let timeOut = false;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      const driver = yield* GitVcsDriver.makeVcsDriverShape({
+        checkpointNewObjectsMaxBytes: 8_192,
+      }).pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) =>
             timeOut && input.args.includes("add") && (input.timeoutMs ?? 30_000) <= 30_000
@@ -495,23 +497,29 @@ it.effect.each(checkpointLfsStorageCases)(
       yield* git(["config", "filter.lfs-standin.required", "true"]);
       if (configuredStorage !== undefined) yield* git(["config", "lfs.storage", configuredStorage]);
       yield* fs.writeFileString(path.join(cwd, ".gitattributes"), "*.npz filter=lfs-standin\n");
-      yield* fs.writeFileString(path.join(cwd, "weights.npz"), "large untracked data\n");
+      const weights = "a".repeat(32_768);
+      yield* fs.writeFileString(path.join(cwd, "weights.npz"), weights);
       // Older than the index, so Git trusts its stat data instead of filtering it again.
       yield* fs.utimes(path.join(cwd, "weights.npz"), 1_700_000_000, 1_700_000_000);
 
-      if (prepared) {
+      const prepareAfterTimeout = Effect.fnUntraced(function* (ref: CheckpointRef) {
         const jobs: Array<Effect.Effect<void, VcsError>> = [];
         timeOut = true;
-        yield* Effect.flip(
+        const capture = yield* Effect.result(
           driver.checkpoints.captureCheckpoint({
             cwd,
-            checkpointRef,
+            checkpointRef: ref,
             onStagingTimeout: (job) => jobs.push(job),
           }),
         );
-        yield* jobs[0]!;
         timeOut = false;
-      }
+        assert.isTrue(
+          capture._tag === "Failure" && capture.failure._tag === "VcsProcessTimeoutError",
+        );
+        assert.lengthOf(jobs, 1);
+        yield* jobs[0]!;
+      });
+      if (prepared) yield* prepareAfterTimeout(checkpointRef);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
       const pointer = yield* git(["show", `${checkpointRef}:weights.npz`]);
@@ -521,9 +529,34 @@ it.effect.each(checkpointLfsStorageCases)(
         yield* fs.readFileString(
           path.join(storage, "objects", oid.slice(0, 2), oid.slice(2, 4), oid),
         ),
-        "large untracked data\n",
+        weights,
       );
       assert.isFalse(yield* fs.exists(path.join(storage, "tmp")));
+
+      // A second path forces the filter to write another private copy of the same object.
+      const copy = path.join(cwd, "copy.npz");
+      yield* fs.writeFileString(copy, weights);
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: CheckpointRef.make(`${checkpointRef}-copy`),
+      });
+      const before = yield* fs.readDirectory(storage, { recursive: true });
+
+      yield* fs.writeFileString(copy, "b".repeat(32_768));
+      const changed = { cwd, checkpointRef: CheckpointRef.make(`${checkpointRef}-changed`) };
+      // An unborn HEAD prevents preparation from saving a reusable capture index.
+      if (prepared) yield* git(["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+      const result = yield* Effect.result(
+        prepared
+          ? prepareAfterTimeout(changed.checkpointRef)
+          : driver.checkpoints.captureCheckpoint(changed),
+      );
+      assert.strictEqual(result._tag, "Failure");
+      if (result._tag === "Failure") {
+        assert.strictEqual(result.failure._tag, "VcsCheckpointSizeLimitError");
+      }
+      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef(changed));
+      assert.sameMembers(yield* fs.readDirectory(storage, { recursive: true }), before);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -1699,7 +1732,7 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref", "stray
       yield* fs.writeFileString(path.join(cwd, "local.txt"), "local\n");
       yield* git(["add", "."]);
       yield* git(["commit", "-m", "local"]);
-      yield* driver.checkpoints.captureCheckpoint({
+      const range = yield* driver.checkpoints.captureCheckpoint({
         cwd,
         checkpointRef: toCheckpointRef,
         previousCheckpointRef: fromCheckpointRef,
@@ -1749,13 +1782,25 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref", "stray
           },
         }),
       );
+      const authored = new Set(imports ? ["shared.txt", "local.txt"] : ["local.txt"]);
       assert.deepEqual(
         yield* queryDriver.checkpoints.listAuthoredPaths({
           cwd,
           fromCheckpointRef,
           toCheckpointRef,
         }),
-        new Set(imports ? ["shared.txt", "local.txt"] : ["local.txt"]),
+        authored,
+      );
+      // What the capture saw in HEAD's reflog must not claim an imported commit.
+      assert.isNotNull(range);
+      assert.deepEqual(
+        yield* driver.checkpoints.listAuthoredPaths({
+          cwd,
+          fromCheckpointRef,
+          toCheckpointRef,
+          range,
+        }),
+        authored,
       );
       // Git before 2.45 echoes the flag. It and other platforms keep searching every ref.
       const refFormat = (yield* git(["rev-parse", "--show-ref-format"])).stdout.trim();

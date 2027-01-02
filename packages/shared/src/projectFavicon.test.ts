@@ -1,10 +1,25 @@
+import { AssetCreateUrlInput } from "@t3tools/contracts/assets";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   getProjectFaviconCacheKey,
   isProjectFaviconFallbackUrl,
+  PROJECT_FAVICON_EXTENSIONS,
   PROJECT_FAVICON_FALLBACK_MARKER,
 } from "./projectFavicon.ts";
+
+it("asset URL requests accept every supported project icon extension", () => {
+  const isAssetCreateUrlInput = Schema.is(AssetCreateUrlInput);
+  const rejected = PROJECT_FAVICON_EXTENSIONS.flatMap((extension) => [
+    `icon${extension}`,
+    `ICON${extension.toUpperCase()}`,
+  ]).filter(
+    (path) =>
+      !isAssetCreateUrlInput({ resource: { _tag: "project-favicon", cwd: "/project", path } }),
+  );
+  expect(rejected).toEqual([]);
+});
 
 describe("isProjectFaviconFallbackUrl", () => {
   it.each([

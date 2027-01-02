@@ -541,7 +541,7 @@ internal object T3MenuStyle {
 
   fun update(json: JSONObject) {
     fun color(key: String): Int? =
-      json.optString(key).takeIf { it.isNotEmpty() }?.let(HybridComposerEditorView::parseColor)
+      json.optString(key).takeIf { it.isNotEmpty() }?.let(::parseCssColor)
     val background = color("menuBg") ?: return
     configured = Resolved(
       dark = json.optBoolean("dark"),

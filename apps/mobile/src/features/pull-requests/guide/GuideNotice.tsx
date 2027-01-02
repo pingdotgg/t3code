@@ -1,3 +1,4 @@
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import { Button } from "../../../components/ui/Button";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { View } from "react-native";
@@ -66,6 +67,7 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
                 {new Date(state.data.run.startedAt).toLocaleTimeString([], {
                   hour: "2-digit",
                   minute: "2-digit",
+                  ...clockOptions(),
                 })}
               </Var>
             </T>

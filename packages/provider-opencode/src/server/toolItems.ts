@@ -106,9 +106,9 @@ function patchChanges(metadata: unknown) {
   const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
   return (Array.isArray(files) ? files : []).flatMap((file: unknown) => {
     const operation = recordString(file, "type", "status")?.trim();
-    const path = recordString(file, "filePath", "file")?.trim();
+    const path = recordString(file, "filePath", "file");
     if (operation === undefined || path === undefined) return [];
-    const movePath = recordString(file, "movePath")?.trim();
+    const movePath = recordString(file, "movePath");
     return [movePath ? { operation, path: movePath, oldPath: path } : { operation, path }];
   });
 }
@@ -421,7 +421,7 @@ export function openCodeToolTurnItem(
       const query = recordString(input, "pattern", "query");
       const path = recordString(input, "path", "filePath");
       const pattern = query ?? path;
-      const searchRoot = (path ?? pattern)?.trim();
+      const searchRoot = path ?? pattern;
       // Glob lists paths, and a filename like `rules:12:strict.ts` reads as a grep match.
       const isListing = tool.name.toLowerCase().includes("glob");
       return {

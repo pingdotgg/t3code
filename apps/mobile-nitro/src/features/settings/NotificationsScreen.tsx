@@ -1,3 +1,4 @@
+import { applyForegroundSuppression } from "../../navigation/rootNavigation.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -5,7 +6,6 @@ import {
   PHONE_ALERT_HOLD_TITLE,
   phoneAlertHoldTargets,
 } from "@t3tools/client-runtime/phone-alert-hold";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -22,7 +22,7 @@ import {
   savePreferences,
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentsWithScope } from "../../state/server.ts";
+import { useEnvironmentsWithScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { showAlert } from "../../ui/uikit.ts";
 import {
@@ -40,6 +40,7 @@ import {
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { saveEnvironmentSettings } from "./settingsWrites.ts";
 
 async function alertOpenSettings(title: string, message: string): Promise<void> {
   const buttons = [
@@ -69,7 +70,7 @@ function PhoneAlertHoldSection() {
     label: presentation.entry.target.label,
   }));
   const writable = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
-  const targets = phoneAlertHoldTargets(environments, (id) => writable.has(id));
+  const targets = phoneAlertHoldTargets(environments, (id) => writable.has(id), m);
   if (targets.length === 0) return null;
   return (
     <GroupedSection footer={m(PHONE_ALERT_HOLD_DESCRIPTION)}>
@@ -77,12 +78,7 @@ function PhoneAlertHoldSection() {
         title={m(PHONE_ALERT_HOLD_TITLE)}
         targets={targets}
         write={({ environmentId }, on) =>
-          runAtomCommand(
-            appAtomRegistry,
-            serverEnvironment.updateSettings,
-            { environmentId, input: { patch: { holdPhoneAlertsAtComputer: on } } },
-            { reportFailure: false },
-          )
+          saveEnvironmentSettings(environmentId, { holdPhoneAlertsAtComputer: on })
         }
       />
     </GroupedSection>
@@ -345,6 +341,15 @@ export function NotificationsScreen() {
           value={preferencesLoaded ? preferences.notificationsOnlyWhenNeeded : null}
           disabled={savingOnlyWhenNeeded}
           onChange={(value) => void onOnlyWhenNeededChange(value)}
+        />
+        <ToggleRow
+          title={m(msg("In-app notifications"))}
+          description={m(msg("Banners while the app is open"))}
+          value={preferencesLoaded ? preferences.inAppNotificationsEnabled : null}
+          onChange={(inAppNotificationsEnabled) => {
+            void savePreferences({ inAppNotificationsEnabled });
+            applyForegroundSuppression();
+          }}
         />
         <ToggleRow
           title={liveActivityTitle}

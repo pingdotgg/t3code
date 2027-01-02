@@ -79,20 +79,34 @@ export function useStartTriage() {
       environmentId,
       input: { client: currentClientMetadata() },
     });
-    if (prepared._tag === "Failure") return failWith(prepared);
+    if (prepared._tag === "Failure") {
+      failWith(prepared);
+      return false;
+    }
     const project = await openScratch({ environmentId, input: {} });
-    if (project._tag === "Failure") return failWith(project);
-    if (routeChanged()) return;
-    // A null result means the user went elsewhere; only a throw is a failure.
-    await handleNewThread(scopeProjectRef(project.value.environmentId, project.value.id), {
-      prompt: prepared.value.prompt,
-    }).catch(() => fail(m(msg("T3 Code could not open a new thread."))));
+    if (project._tag === "Failure") {
+      failWith(project);
+      return false;
+    }
+    if (routeChanged()) return false;
+    try {
+      // A null result means the user went elsewhere; only a throw is a failure.
+      const opened = await handleNewThread(
+        scopeProjectRef(project.value.environmentId, project.value.id),
+        { prompt: prepared.value.prompt },
+      );
+      return opened != null;
+    } catch {
+      fail(m(msg("T3 Code could not open a new thread.")));
+      return false;
+    }
   };
 
-  return async (environmentId: EnvironmentId) => {
+  /** Resolves to whether the triage draft is now open. */
+  return async (environmentId: EnvironmentId): Promise<boolean> => {
     if (scratchWorkspaceRootFor(environmentId) === null) {
       fail(m(msg("This machine cannot start threads without a project.")));
-      return;
+      return false;
     }
     const requestingRouteHref = router.state.location.href;
     // The palette is already closed, and a slow network can hold up the source
@@ -105,7 +119,7 @@ export function useStartTriage() {
         timeout: 0,
       });
     }, 400);
-    await openTriageDraft(
+    return openTriageDraft(
       environmentId,
       () => router.state.location.href !== requestingRouteHref,
     ).finally(() => {
