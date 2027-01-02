@@ -244,6 +244,8 @@ export interface FindModel {
   /** The server find match whose turns are loading; revealed once they land in the snapshot. */
   readonly findRevealEntryId: string | null;
   readonly scrollRequest: ScrollRequest;
+  /** ThreadView's follow of the live end, which a jump to a match lets go of. */
+  readonly followRelease?: "following" | "navigated" | "away";
 }
 
 export const closedFind = {
@@ -426,6 +428,9 @@ export function revealFindRow(model: FindModel, rowId: string) {
   return {
     findNavigation: model.findNavigation + 1,
     scrollRequest: { rowId, nonce: model.scrollRequest.nonce + 1, align: "center" as const },
+    // apps/web: the jump moves the reader as their own scroll does, so landing short of the end
+    // lets go of the live end.
+    ...(model.followRelease === "following" ? { followRelease: "navigated" as const } : {}),
   };
 }
 

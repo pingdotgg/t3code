@@ -76,6 +76,8 @@ export const ThreadTimelineProps = Schema.Struct({
   scrollRequest: ScrollRequest,
   /** Each new value eases the list to the conversation's start: apps/web's composer Home. */
   scrollToStart: Schema.optional(Schema.Number),
+  /** Find in thread is open: the list holds its place instead of chasing the live end. */
+  followPaused: Schema.optional(Schema.Boolean),
   /** Where the thread opens isn't decided yet: the rows stay unpainted until it is. */
   holdOpening: Schema.optional(Schema.Boolean),
   /**
@@ -1065,6 +1067,7 @@ export const ThreadTimeline = Html.component({
               props.scrollContainer === undefined ? "nearest" : { selector: props.scrollContainer },
             // An anchored turn stays where it was placed; the reply grows below it.
             followEnd:
+              props.followPaused === true ||
               model.followHeld ||
               anchorKey !== undefined ||
               model.toStart?.nonce === props.scrollRequest.nonce

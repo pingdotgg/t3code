@@ -3,6 +3,7 @@ import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestHtmlHost from "effect/ui/html/testing/TestHtmlHost";
+import * as TestHost from "effect/ui/testing/TestHost";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -116,4 +117,51 @@ it.effect("a server that doesn't search threads leaves find to the browser", () 
     yield* play.expectIgnored();
     yield* play.expect(findBox).toBeAbsent();
   }).pipe(Effect.provide(appWith(false))),
+);
+
+/** The timeline reports where its viewport sits, as a browser's list does once it scrolls. */
+const reportTimeline = (atEnd: boolean) =>
+  Effect.map(TestHost.TestHost, (test) => {
+    for (const entry of test.host.mounts()) {
+      if (entry.mount.name !== "TrackVirtualList") continue;
+      entry.answer({
+        _tag: "MovedViewport",
+        start: atEnd ? 1_000 : 0,
+        height: 600,
+        anchor: null,
+        atStart: !atEnd,
+        atEnd,
+        overflowing: true,
+        length: 1_600,
+        scrolled: null,
+      });
+    }
+  });
+
+it.effect(
+  "Scroll to end stays offered while find holds a growing reply, and after find jumps to an earlier match, as apps/web (#69954)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const scrollToEndButton = HtmlLocator.role("button", { name: /Scroll to end/ });
+      yield* play
+        .expect(Locator.text("Added a needle to src/math.ts.", { exact: false }))
+        .toExist();
+      yield* reportTimeline(true);
+      yield* play.press("f", { meta: true });
+      yield* play.expect(findBox).toExist();
+      // The reply grows past the list find holds in place.
+      yield* reportTimeline(false);
+      yield* play.expect(scrollToEndButton).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Close find" }));
+      yield* reportTimeline(true);
+      yield* play.expect(scrollToEndButton).toBeAbsent();
+
+      // A jump to a match short of the end lets go of it: the way back stays once find closes.
+      yield* play.press("f", { meta: true });
+      yield* play.type(findBox, "needle");
+      yield* reportTimeline(false);
+      yield* play.click(HtmlLocator.role("button", { name: "Close find" }));
+      yield* play.expect(scrollToEndButton).toExist();
+    }).pipe(Effect.provide(appWith(true))),
 );
