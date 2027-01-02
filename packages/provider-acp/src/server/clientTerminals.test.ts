@@ -367,6 +367,8 @@ describe("AcpClientTerminals", () => {
         expect(results.every(Result.isFailure)).toBe(true);
         expect(terminals.readOutputSnapshot("foreign-session", created.terminalId)).toBeUndefined();
         expect(terminals.readOutputSnapshot("owner-session", created.terminalId)).toBeDefined();
+        expect(terminals.readCommandLine("foreign-session", created.terminalId)).toBeUndefined();
+        expect(terminals.readCommandLine("owner-session", created.terminalId)).toContain("owned");
       }),
     ),
   );

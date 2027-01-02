@@ -3200,7 +3200,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ?.terminalIds ?? []
           ).flatMap((terminalId) => {
             const command =
-              clientTerminals?.readCommandLine(terminalId) ??
+              clientTerminals?.readCommandLine(sessionId, terminalId) ??
               agentTerminalsById.get(sessionScopedId(sessionId, terminalId))?.command;
             return command === undefined ? [] : [command];
           });
