@@ -11,6 +11,7 @@ import * as AutomaticPort from "./automaticPort.ts";
 
 const WSL_KERNEL = "6.6.87.2-microsoft-standard-WSL2\n";
 const NETSTAT_PATH = "/windows/c/Windows/System32/netstat.exe";
+const TASKLIST_PATH = "/windows/c/Windows/System32/tasklist.exe";
 
 const output = (stdout: string): ProcessRunner.ProcessRunOutput => ({
   stdout,
@@ -23,12 +24,16 @@ const output = (stdout: string): ProcessRunner.ProcessRunOutput => ({
   stderrInvalidUtf8: false,
 });
 
-const listening = (ports: ReadonlyArray<number>) =>
-  ports.map((port) => `  TCP    127.0.0.1:${port}    0.0.0.0:0    ABHÖREN    4242`).join("\r\n");
+const WINDOWS_PID = 4242;
+const WSL_RELAY_PID = 11_608;
+
+const listening = (ports: ReadonlyArray<number>, pid: number) =>
+  ports.map((port) => `  TCP    127.0.0.1:${port}    0.0.0.0:0    ABHÖREN    ${pid}`).join("\r\n");
 
 interface Scenario {
   readonly kernelRelease?: string;
   readonly windowsPorts?: ReadonlyArray<number>;
+  readonly wslRelayPorts?: ReadonlyArray<number>;
   readonly host?: string;
 }
 
@@ -45,8 +50,20 @@ const select = (scenario: Scenario) => {
   const run: ProcessRunner.ProcessRunner["Service"]["run"] = (input) => {
     commands.push(input.command);
     if (input.command === "wslpath") return Effect.succeed(output(`${NETSTAT_PATH}\n`));
+    if (input.command === TASKLIST_PATH) {
+      return Effect.succeed(
+        output(`"wslrelay.exe","${WSL_RELAY_PID}","Console","2","11,000 K"\r\n`),
+      );
+    }
     if (input.args.includes("tcpv6")) return Effect.succeed(output(""));
-    return Effect.succeed(output(listening(scenario.windowsPorts ?? [])));
+    return Effect.succeed(
+      output(
+        [
+          listening(scenario.windowsPorts ?? [], WINDOWS_PID),
+          listening(scenario.wslRelayPorts ?? [], WSL_RELAY_PID),
+        ].join("\r\n"),
+      ),
+    );
   };
   const layer = Layer.mergeAll(
     Layer.succeed(HostProcess.Platform, "linux"),
@@ -81,6 +98,20 @@ describe("automatic port selection", () => {
 
       const owned = yield* select({ kernelRelease: WSL_KERNEL, windowsPorts: [3773] });
       expect(owned.port).toBe(50_001);
+    }),
+  );
+
+  it.effect("keeps the default port when only the WSL relay still listens on it", () =>
+    Effect.gen(function* () {
+      const relayOnly = yield* select({ kernelRelease: WSL_KERNEL, wslRelayPorts: [3773] });
+      expect(relayOnly.port).toBe(3773);
+
+      const shared = yield* select({
+        kernelRelease: WSL_KERNEL,
+        windowsPorts: [3773],
+        wslRelayPorts: [3773],
+      });
+      expect(shared.port).toBe(50_001);
     }),
   );
 
