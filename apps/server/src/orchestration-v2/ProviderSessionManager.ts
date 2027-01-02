@@ -2946,7 +2946,7 @@ export const layerWithOptions = (
           });
           // The task record of a child from a linked environment is there, and its result is read
           // from the projection here, so only its own work decides.
-          if (thread.delegatedFrom != null) {
+          if (thread.delegatedFrom != null && thread.takenOver == null) {
             const status = runs.at(-1)?.status;
             return status === undefined ||
               (status !== "queued" && !WORKING_RUN_STATUSES.includes(status))
