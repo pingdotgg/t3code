@@ -1,4 +1,5 @@
 import * as Command from "effect/ui/Command";
+import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import { ipcErrorMessage } from "@t3tools/shared/ipcError";
 import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
 import { errorI18nMessage, type MarkedText } from "@t3tools/client-runtime/errors";
@@ -85,7 +86,10 @@ export function parseManualSshTarget(
   if (rawHost.length === 0) return { error: m(msg("SSH host or alias is required.")) };
   // `ssh` also accepts its URI form, ssh://[user@]host[:port][/], with a percent-encoded user.
   const sshUri = /^ssh:\/\/(.*?)\/?$/iu.exec(rawHost);
-  let hostname = sshUri ? sshUri[1]! : rawHost;
+  let hostname = (sshUri ? sshUri[1]! : rawHost).replace(
+    /:[\d\u0660-\u0669\u06f0-\u06f9]+$/u,
+    toAsciiDigits,
+  );
   let username = input.username.trim() || null;
   let port: number | null = null;
 
@@ -110,7 +114,8 @@ export function parseManualSshTarget(
     }
   }
 
-  const rawPort = input.port.trim();
+  // As apps/web: Persian and Arabic-Indic digits read as the port they spell.
+  const rawPort = toAsciiDigits(input.port.trim());
   if (rawPort.length > 0) {
     port = /^\d+$/u.test(rawPort) ? Number.parseInt(rawPort, 10) : Number.NaN;
   }
