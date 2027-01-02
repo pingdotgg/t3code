@@ -332,6 +332,40 @@ const notFound = (operation: string) =>
 const failed = (operation: string, detail: string) =>
   new IssueTrackerError({ tracker: LinearApi.KIND, operation, reason: "failed", detail });
 
+/** Where an issue's history and attachments carry on, as one opaque `activityCursor`. */
+const ActivityCursor = Schema.fromJsonString(
+  Schema.Struct({
+    history: Schema.NullOr(Schema.String),
+    attachments: Schema.NullOr(Schema.String),
+  }),
+);
+const encodeActivityCursor = Schema.encodeSync(ActivityCursor);
+const decodeActivityCursor = Schema.decodeUnknownEffect(ActivityCursor);
+
+/**
+ * Every node of a connection past a cursor. Stops at a page with nothing new, since a Linear
+ * cursor can repeat nodes. Untraced: `getIssueActivity`'s span covers it.
+ */
+const readRest = Effect.fnUntraced(function* <A extends { readonly id: string }>(
+  cursor: string | null,
+  next: (
+    after: string,
+  ) => Effect.Effect<
+    { readonly nodes: ReadonlyArray<A>; readonly nextCursor: string | null },
+    IssueTrackerError
+  >,
+) {
+  const nodes = new Map<string, A>();
+  let after = cursor;
+  while (after) {
+    const known = nodes.size;
+    const page = yield* next(after);
+    for (const node of page.nodes) nodes.set(node.id, node);
+    after = nodes.size > known ? page.nextCursor : null;
+  }
+  return [...nodes.values()];
+});
+
 export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.LinearApi> =
   Effect.gen(function* () {
     const linear = yield* LinearApi.LinearApi;
@@ -504,6 +538,8 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           { concurrency: 2 },
         );
         const viewer = me?.id ?? null;
+        const history = LinearApi.nextCursor(issue.history.pageInfo);
+        const attachments = LinearApi.nextCursor(issue.attachments.pageInfo);
         return {
           ...toSummary(issue, issue.comments.nodes.length),
           body: issue.description ?? "",
@@ -517,6 +553,29 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
             : null,
           events: toEvents(issue.history.nodes),
           linkedPullRequests: toLinkedPullRequests(issue.attachments.nodes),
+          ...(history || attachments
+            ? { activityCursor: encodeActivityCursor({ history, attachments }) }
+            : {}),
+        };
+      }),
+
+      getIssueActivity: Effect.fn("LinearIssueTracker.getIssueActivity")(function* (input) {
+        const identifier = yield* requireIdentifier("getIssueActivity", input.key);
+        const cursor = yield* decodeActivityCursor(input.cursor).pipe(
+          Effect.mapError(() => failed("getIssueActivity", "This is not an activity cursor.")),
+        );
+        const [history, attachments] = yield* Effect.all(
+          [
+            readRest(input.brief === true ? null : cursor.history, (after) =>
+              linear.getHistory({ identifier, after }),
+            ),
+            readRest(cursor.attachments, (after) => linear.getAttachments({ identifier, after })),
+          ],
+          { concurrency: 2 },
+        );
+        return {
+          events: toEvents(history),
+          linkedPullRequests: toLinkedPullRequests(attachments),
         };
       }),
 

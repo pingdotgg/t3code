@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import {
   type IssueState,
+  type IssueActivity,
   type IssueCandidates,
   type IssueCapabilities,
   type IssueComment,
@@ -97,6 +98,8 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   readonly commentsUnavailable?: boolean;
   readonly events: ReadonlyArray<IssueEvent>;
   readonly linkedPullRequests: ReadonlyArray<IssueLinkedPullRequest>;
+  /** Where events and linked pull requests carry on, for `getIssueActivity`. */
+  readonly activityCursor?: string;
 }
 
 /**
@@ -158,6 +161,14 @@ export interface IssueTrackerApi {
   readonly getComments: (
     input: IssueTarget & { readonly cursor: string },
   ) => Effect.Effect<IssueCommentsPage, IssueTrackerError>;
+
+  /**
+   * Everything past the `activityCursor` a detail handed over. A `brief` read may leave out events.
+   * Kept out of `getIssue`, which badges and previews wait for.
+   */
+  readonly getIssueActivity?: (
+    input: IssueTarget & { readonly cursor: string; readonly brief?: boolean },
+  ) => Effect.Effect<IssueActivity, IssueTrackerError>;
 
   /** Only called when `capabilities.create` is true. */
   readonly create?: (

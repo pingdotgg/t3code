@@ -16,7 +16,7 @@ import type {
   IssueSummary,
 } from "@t3tools/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { T, useGT, useMessages, plural, part } from "gt-react-native";
+import { T, msg, useGT, useMessages, plural, part } from "gt-react-native";
 import { useContext, useState } from "react";
 import { Platform, Pressable, Share, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -526,9 +526,14 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const detailQuery = useEnvironmentQuery(detailAtom);
   const pullRefresh = usePullToRefresh(detailAtom);
   const registry = useContext(RegistryContext);
-  const [pager] = useState(() => createIssueCommentPager(detailAtom));
-  const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
-  const detail = detailQuery.data;
+  const [pager] = useState(() =>
+    createIssueCommentPager(detailAtom, (cursor) =>
+      issueEnvironment.activity({ ...target, input: { ...target.input, cursor } }),
+    ),
+  );
+  const { detail, activityFailed, comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(
+    pager.view,
+  );
   const issue: IssueSummary | null = detail ?? params.initialSummary ?? null;
   const access = useIssueAccess(params, detail);
 
@@ -769,6 +774,11 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                           disabled={busy !== null || !canLoadOlder}
                           onPress={() => void loadOlder()}
                         />
+                      ) : null}
+                      {activityFailed ? (
+                        <Text className="text-sm text-foreground-muted">
+                          {m(msg("Could not load earlier activity."))}
+                        </Text>
                       ) : null}
                       {detail.commentsUnavailable ? (
                         <Text className="text-sm text-foreground-muted">

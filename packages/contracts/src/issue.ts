@@ -287,6 +287,8 @@ export const IssueDetail = Schema.Struct({
   commentsUnavailable: Schema.optionalKey(Schema.Boolean),
   events: Schema.Array(IssueEvent),
   linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
+  /** Where `events` and `linkedPullRequests` carry on; absent once both are whole. */
+  activityCursor: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type IssueDetail = typeof IssueDetail.Type;
 
@@ -309,6 +311,32 @@ export const IssueCommentsPage = Schema.Struct({
   nextCursor: Schema.NullOr(TrimmedNonEmptyString),
 });
 export type IssueCommentsPage = typeof IssueCommentsPage.Type;
+
+/** Everything past the `activityCursor` a detail handed over. */
+export const IssueActivityInput = Schema.Struct({
+  ...IssueRef.fields,
+  cursor: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
+});
+export type IssueActivityInput = typeof IssueActivityInput.Type;
+
+export const IssueActivity = Schema.Struct({
+  events: Schema.Array(IssueEvent),
+  linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
+});
+export type IssueActivity = typeof IssueActivity.Type;
+
+/** An issue's first page of activity with the rest behind it, each event and link once. */
+export function mergeIssueActivity(first: IssueActivity, rest: IssueActivity): IssueActivity {
+  const events = new Set(first.events.map((event) => event.id));
+  const links = new Set(first.linkedPullRequests.map((link) => link.url));
+  return {
+    events: [...first.events, ...rest.events.filter((event) => !events.has(event.id))],
+    linkedPullRequests: [
+      ...first.linkedPullRequests,
+      ...rest.linkedPullRequests.filter((link) => !links.has(link.url)),
+    ],
+  };
+}
 
 /** Where each scope a listing already reached carries on, keyed `"<host> <scope>"`. */
 export const IssueListCursors = Schema.Record(

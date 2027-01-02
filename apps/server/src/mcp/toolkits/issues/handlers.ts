@@ -3,6 +3,7 @@ import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueOperationError,
   threadIssueKeysEqual,
+  mergeIssueActivity,
   type IssueDetail,
   type IssueRef,
 } from "@t3tools/contracts/issue";
@@ -174,6 +175,18 @@ const make = Effect.gen(function* () {
       ? issues.detail({ ...refOf(target), brief: true })
       : Effect.succeed(target.issue);
 
+  /** The links past the detail's first page; the ones already read stand when those cannot be. */
+  const allLinkedPullRequests = (target: ResolvedTarget, detail: IssueDetail) =>
+    detail.activityCursor === undefined
+      ? Effect.succeed(detail.linkedPullRequests)
+      : issues.activity({ ...refOf(target), cursor: detail.activityCursor, brief: true }).pipe(
+          Effect.map((rest) => mergeIssueActivity(detail, rest).linkedPullRequests),
+          Effect.tapError((cause) =>
+            Effect.logWarning("Could not read an issue's remaining linked pull requests", cause),
+          ),
+          Effect.orElseSucceed(() => detail.linkedPullRequests),
+        );
+
   /** A link needs the issue's URL, which a key-only reference does not carry; one read fills it. */
   const linkFailure = <E>(cause: Cause.Cause<E>) =>
     Cause.hasInterruptsOnly(cause)
@@ -242,6 +255,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
         const detail = yield* readIssue(target);
+        const linkedPullRequests = yield* allLinkedPullRequests(target, detail);
         return {
           ...identityOf(target),
           url: target.url ?? detail.url,
@@ -266,7 +280,7 @@ const make = Effect.gen(function* () {
             ...(comment.internal === true ? { internal: true } : {}),
           })),
           commentsTruncated: detail.commentsCursor !== null || detail.commentsUnavailable === true,
-          linkedPullRequests: detail.linkedPullRequests.map((pullRequest) => ({
+          linkedPullRequests: linkedPullRequests.map((pullRequest) => ({
             url: pullRequest.url,
             title: pullRequest.title,
             state: pullRequest.state,

@@ -754,11 +754,16 @@ function IssueRoute(props: {
   const connected = useIssueConnected(params.environmentId);
   const detailAtom = issues.detail(target);
   const detailResult = useAtomValue(detailAtom);
-  const detail = AsyncResult.getOrElse(detailResult, () => null);
   const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
+  const [pager] = useState(() =>
+    createIssueCommentPager(detailAtom, (cursor) =>
+      issues.activity({ ...target, input: { ...target.input, cursor } }),
+    ),
+  );
+  const { detail, activityFailed, comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(
+    pager.view,
+  );
   const access = useIssueAccess(params, detail);
-  const [pager] = useState(() => createIssueCommentPager(detailAtom));
-  const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const [busy, setBusy] = useState<"comment" | "state" | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
@@ -799,7 +804,11 @@ function IssueRoute(props: {
 
   const [rows] = useState(() => new ListDataSource<Rows>());
   const canReact = access?.react === true;
-  const shownError = mutationError ?? olderCommentsError ?? (detail ? detailError : null);
+  const shownError =
+    mutationError ??
+    olderCommentsError ??
+    (detail ? detailError : null) ??
+    (activityFailed ? m(msg("Could not load earlier activity.")) : null);
 
   // The native List owns its rows outside React.
   useEffect(() => {

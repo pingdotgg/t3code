@@ -487,9 +487,14 @@ export function IssueDetailPanel({
   const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
   const detailQuery = useEnvironmentQuery(detailAtom);
   const registry = useContext(RegistryContext);
-  const [pager] = useState(() => createIssueCommentPager(detailAtom));
-  const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
-  const detail = detailQuery.data;
+  const [pager] = useState(() =>
+    createIssueCommentPager(detailAtom, (cursor) =>
+      issueEnvironment.activity({ environmentId, input: { ...reference, cursor } }),
+    ),
+  );
+  const { detail, activityFailed, comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(
+    pager.view,
+  );
   const canWrite = useAtomValue(issueEnvironment.comment.permissionAtom(environmentId));
   const projects = useProjects();
   const cwd =
@@ -1043,6 +1048,11 @@ export function IssueDetailPanel({
               >
                 {loadingOlder ? <T>Loading…</T> : <T>Load older comments</T>}
               </Button>
+            ) : null}
+            {activityFailed ? (
+              <p className="text-sm text-muted-foreground">
+                {messages(msg("Could not load earlier activity."))}
+              </p>
             ) : null}
             {detail.commentsUnavailable ? (
               <p className="text-sm text-muted-foreground">

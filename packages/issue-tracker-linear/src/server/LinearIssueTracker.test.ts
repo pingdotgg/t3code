@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { IssueTrackerKind, mergeIssueActivity } from "@t3tools/contracts/issue";
 import type { StandaloneIssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
@@ -66,13 +66,15 @@ const issue = (
   ...overrides,
 });
 
+const LAST_PAGE = { hasNextPage: false, endCursor: null };
+
 /** An issue as the detail query answers it, with nothing hanging off it. */
 const bareDetail = (identifier: string) =>
   issue(identifier, {
-    comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    comments: { nodes: [], pageInfo: LAST_PAGE },
     reactions: [],
-    attachments: { nodes: [] },
-    history: { nodes: [] },
+    attachments: { nodes: [], pageInfo: LAST_PAGE },
+    history: { nodes: [], pageInfo: LAST_PAGE },
   });
 
 /** Answers each GraphQL document by its operation name, the way Linear would. */
@@ -301,13 +303,21 @@ describe("LinearIssueTracker", () => {
             attachments: {
               nodes: [
                 {
+                  id: "att_1",
                   url: "https://github.com/acme/web/pull/12",
                   title: "Fix it",
                   sourceType: "github",
                   metadata: { status: "merged" },
                 },
-                { url: "https://example.test/doc", title: "Doc", sourceType: null, metadata: {} },
+                {
+                  id: "att_2",
+                  url: "https://example.test/doc",
+                  title: "Doc",
+                  sourceType: null,
+                  metadata: {},
+                },
               ],
+              pageInfo: LAST_PAGE,
             },
             history: {
               nodes: [
@@ -327,6 +337,7 @@ describe("LinearIssueTracker", () => {
                   toTitle: null,
                 },
               ],
+              pageInfo: LAST_PAGE,
             },
           }),
         }),
@@ -370,6 +381,155 @@ describe("LinearIssueTracker", () => {
       expect(missing.reason).toBe("not-found");
     }),
   );
+
+  describe("history and attachments past the first page", () => {
+    const viewer = () => ({
+      viewer: JULIUS,
+      organization: { urlKey: "acme" },
+      teams: { nodes: [] },
+    });
+    const renames = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, index) => ({
+        id: `h${from + index}`,
+        createdAt: "2026-07-01T01:00:00.000Z",
+        actor: JULIUS,
+        botActor: null,
+        fromState: null,
+        toState: null,
+        fromAssignee: null,
+        toAssignee: null,
+        addedLabels: null,
+        removedLabels: null,
+        fromTitle: "Old",
+        toTitle: `Title ${from + index}`,
+      }));
+    const pulls = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, index) => ({
+        id: `att_${from + index}`,
+        url: `https://github.com/acme/web/pull/${from + index}`,
+        title: `Pull ${from + index}`,
+        sourceType: "github",
+        metadata: {},
+      }));
+    const range = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, index) => from + index);
+
+    it.effect("reads every page, once per node and in order", () =>
+      Effect.gen(function* () {
+        const more = (endCursor: string) => ({ hasNextPage: true, endCursor });
+        const { tracker, requests } = fakeLinear({
+          T3Viewer: viewer,
+          T3Issue: () => ({
+            issue: {
+              ...bareDetail("ENG-7"),
+              history: { nodes: renames(0, 100), pageInfo: more("h_100") },
+              attachments: { nodes: pulls(1, 51), pageInfo: more("a_50") },
+            },
+          }),
+          T3IssueHistory: ({ id, after }) => {
+            expect(id).toBe("ENG-7");
+            return {
+              issue: {
+                history:
+                  after === "h_100"
+                    ? // Overlaps the first page, as a drifting cursor does.
+                      { nodes: renames(99, 199), pageInfo: more("h_199") }
+                    : { nodes: renames(199, 205), pageInfo: LAST_PAGE },
+              },
+            };
+          },
+          T3IssueAttachments: ({ id, after }) => {
+            expect(id).toBe("ENG-7");
+            return {
+              issue: {
+                attachments:
+                  after === "a_50"
+                    ? { nodes: pulls(51, 101), pageInfo: more("a_100") }
+                    : { nodes: pulls(101, 103), pageInfo: LAST_PAGE },
+              },
+            };
+          },
+        });
+        const api = yield* tracker;
+        const ref = { ...target, key: "ENG-7" };
+        const detail = yield* api.getIssue(ref);
+        // Badges and previews wait for this read, so it must not follow the cursors.
+        expect(new Set(requests.map((request) => request.operation))).toEqual(
+          new Set(["T3Issue", "T3Viewer"]),
+        );
+        const rest = yield* api.getIssueActivity!({ ...ref, cursor: detail.activityCursor! });
+        const whole = mergeIssueActivity(detail, rest);
+        expect(whole.events.map((event) => event.detail)).toEqual(
+          range(0, 205).map((index) => `Title ${index}`),
+        );
+        expect(whole.linkedPullRequests.map((pull) => pull.number)).toEqual(range(1, 103));
+        const operations = requests.map((request) => request.operation);
+        expect(operations.filter((name) => name === "T3IssueHistory")).toHaveLength(2);
+        expect(operations.filter((name) => name === "T3IssueAttachments")).toHaveLength(2);
+      }),
+    );
+
+    it.effect("reads no history for a brief activity read", () =>
+      Effect.gen(function* () {
+        const { tracker, requests } = fakeLinear({
+          T3Viewer: viewer,
+          T3Issue: () => ({
+            issue: {
+              ...bareDetail("ENG-7"),
+              history: {
+                nodes: renames(0, 100),
+                pageInfo: { hasNextPage: true, endCursor: "h_100" },
+              },
+              attachments: {
+                nodes: pulls(1, 51),
+                pageInfo: { hasNextPage: true, endCursor: "a_50" },
+              },
+            },
+          }),
+          T3IssueAttachments: ({ after }) => {
+            expect(after).toBe("a_50");
+            return { issue: { attachments: { nodes: pulls(51, 53), pageInfo: LAST_PAGE } } };
+          },
+          T3IssueHistory: ({ after }) => {
+            expect(after).toBe("h_100");
+            return new Response(null, { status: 429 });
+          },
+        });
+        const api = yield* tracker;
+        const ref = { ...target, key: "ENG-7" };
+        const cursor = (yield* api.getIssue(ref)).activityCursor!;
+        const brief = yield* api.getIssueActivity!({ ...ref, cursor, brief: true });
+        expect(brief.linkedPullRequests.map((pull) => pull.number)).toEqual([51, 52]);
+        expect(requests.map((request) => request.operation)).not.toContain("T3IssueHistory");
+
+        const error = yield* Effect.flip(api.getIssueActivity!({ ...ref, cursor }));
+        expect(error.reason).toBe("rate-limited");
+      }),
+    );
+
+    it.effect("stops at a cursor that repeats the page", () =>
+      Effect.gen(function* () {
+        const pageInfo = { hasNextPage: true, endCursor: "loop" };
+        const history = { nodes: renames(0, 2), pageInfo };
+        const attachments = { nodes: pulls(1, 3), pageInfo };
+        const { tracker, requests } = fakeLinear({
+          T3Viewer: viewer,
+          T3Issue: () => ({ issue: { ...bareDetail("ENG-7"), history, attachments } }),
+          T3IssueHistory: () => ({ issue: { history } }),
+          T3IssueAttachments: () => ({ issue: { attachments } }),
+        });
+        const api = yield* tracker;
+        const ref = { ...target, key: "ENG-7" };
+        const cursor = (yield* api.getIssue(ref)).activityCursor!;
+        const rest = yield* api.getIssueActivity!({ ...ref, cursor });
+        expect(rest.events).toHaveLength(2);
+        expect(rest.linkedPullRequests).toHaveLength(2);
+        const operations = requests.map((request) => request.operation);
+        expect(operations.filter((name) => name === "T3IssueHistory")).toHaveLength(2);
+        expect(operations.filter((name) => name === "T3IssueAttachments")).toHaveLength(2);
+      }),
+    );
+  });
 
   it.effect("reports a failed viewer lookup when removing a reaction", () =>
     Effect.gen(function* () {

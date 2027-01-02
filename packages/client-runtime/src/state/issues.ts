@@ -3,6 +3,8 @@ import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/enviro
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
   IssueListResult,
+  mergeIssueActivity,
+  type IssueActivity,
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
@@ -190,11 +192,43 @@ function prependIssueComments(
   return [...older.filter((comment) => !seen.has(comment.id)), ...current];
 }
 
-export function createIssueCommentPager<E>(
-  detailAtom: Atom.Atom<
-    AsyncResult.AsyncResult<Pick<IssueDetail, "comments" | "commentsCursor">, E>
-  >,
+type PagedIssue = Pick<IssueDetail, "comments" | "commentsCursor" | "activityCursor"> &
+  Partial<IssueActivity>;
+
+const NO_ACTIVITY: IssueActivity = { events: [], linkedPullRequests: [] };
+
+/**
+ * An open issue's conversation. The detail shows at once; what lies past its `activityCursor` is
+ * read behind it, only while the view is mounted, and laid into `detail`.
+ */
+export function createIssueCommentPager<D extends PagedIssue, E>(
+  detailAtom: Atom.Atom<AsyncResult.AsyncResult<D, E>>,
+  readActivity: (cursor: string) => Atom.Atom<AsyncResult.AsyncResult<IssueActivity, unknown>>,
 ) {
+  const activityOf = (registryGet: <A>(atom: Atom.Atom<A>) => A) => {
+    const cursor = AsyncResult.getOrElse(registryGet(detailAtom), () => null)?.activityCursor;
+    return cursor === undefined ? null : readActivity(cursor);
+  };
+  const activity = Atom.make(
+    (get): { readonly rest: IssueActivity | null; readonly failed: boolean } => {
+      const atom = activityOf(get);
+      if (atom === null) return { rest: null, failed: false };
+      const result = get(atom);
+      // A new event moves the cursor; the older ones stay while they are read again.
+      const held = Option.getOrNull(get.self<{ readonly rest: IssueActivity | null }>())?.rest;
+      return {
+        rest: AsyncResult.getOrElse(result, () => held ?? null),
+        failed: result._tag === "Failure" && !result.waiting,
+      };
+    },
+  );
+  const whole = Atom.make((get): D | null => {
+    const detail = AsyncResult.getOrElse(get(detailAtom), () => null);
+    const { rest } = get(activity);
+    return detail === null || rest === null
+      ? detail
+      : { ...detail, ...mergeIssueActivity({ ...NO_ACTIVITY, ...detail }, rest) };
+  });
   const state = Atom.make<{
     readonly older: (IssueCommentsPage & { readonly seed: string }) | null;
     readonly loadingOlder: boolean;
@@ -220,6 +254,8 @@ export function createIssueCommentPager<E>(
   const view = Atom.make((get) => {
     const { comments, older, nextCursor, loadingOlder, unavailable } = get(page);
     return {
+      detail: get(whole),
+      activityFailed: get(activity).failed,
       comments: prependIssueComments(comments, older?.comments ?? []),
       nextCursor,
       loadingOlder,
@@ -235,10 +271,15 @@ export function createIssueCommentPager<E>(
       if (current.refreshing) return;
       registry.set(state, { ...current, refreshing: true });
       let succeeded = false;
+      const rest = activityOf((atom) => registry.get(atom));
       try {
         await read();
         const result = registry.get(detailAtom);
         succeeded = result._tag === "Success" && !result.waiting;
+        // A moved cursor is a new read already; the same one still holds the old answer.
+        if (rest !== null && rest === activityOf((atom) => registry.get(atom))) {
+          registry.refresh(rest);
+        }
       } finally {
         const latest = registry.get(state);
         // A successful read invalidates older pages even when the query reuses unchanged detail.
@@ -567,6 +608,12 @@ export function createIssueEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.projectId, input.scope, input.key, input.cursor]),
       },
+    }),
+    /** What lies past a detail's `activityCursor`, for an open issue only. */
+    activity: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:issues:activity",
+      tag: WS_METHODS.issuesActivity,
+      staleTimeMs: 30_000,
     }),
     /** Read when the composer opens: what a scope offers a new issue changes with a commit. */
     templates: createEnvironmentRpcQueryAtomFamily(runtime, {
