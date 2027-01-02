@@ -1244,18 +1244,25 @@ const isBlank = (char: string) => char === "" || /\s/.test(char);
 const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
 const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
+// Stands in for the third asterisk of a `***` that lost only two, so it can still pair as italic and
+// is hidden when it does not. Text that already contains it keeps the asterisk instead.
+const leftoverStar = "\uFFFF";
+
+const stripCodeAndItalic = (text: string) =>
+  text.replace(/`+|~~/g, "").replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2");
 
 // Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
 // globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
 // a path with no other asterisk in it (`**/my dir/**`), unless its paragraph has another globstar:
 // `**/*.ts, **/foo/** and dist/**` is three globs.
-function stripBoldMarkers(text: string): string {
-  if (!text.includes("**")) return text;
+function stripEmphasis(text: string): string {
+  if (!text.includes("**")) return stripCodeAndItalic(text);
   const codeSpans = [...text.matchAll(codeSpanPattern)].map(
     (match) => [match.index, match.index + match[0].length] as const,
   );
   let codeSpan = 0;
   const removed = new Set<number>();
+  let leftoverStars: Set<number> | undefined;
   let pathPairs: number[] = [];
   let pathRuns: number[] = [];
   let openers: Array<{
@@ -1268,7 +1275,11 @@ function stripBoldMarkers(text: string): string {
   let scanned = 0;
   // A thought is read while it streams, so bold that has not closed yet is still bold.
   const endParagraph = () => {
-    for (const opener of openers) if (opener.unclosed) removed.add(opener.index);
+    for (const opener of openers) {
+      if (!opener.unclosed) continue;
+      removed.add(opener.index);
+      if (opener.end - opener.index === 3) (leftoverStars ??= new Set()).add(opener.index);
+    }
     if (pathRuns.every((index) => removed.has(index) || pathPairs.includes(index))) {
       for (const index of pathPairs) removed.add(index);
     }
@@ -1300,6 +1311,9 @@ function stripBoldMarkers(text: string): string {
       if (certain || !/\s/.test(inner) || aroundPath) {
         if (!certain && aroundPath) pathPairs.push(opener.index, index);
         else removed.add(opener.index).add(index);
+        if (opener.end - opener.index === 3 && end - index === 2) {
+          (leftoverStars ??= new Set()).add(opener.index);
+        }
         openers.pop();
         continue;
       }
@@ -1315,13 +1329,23 @@ function stripBoldMarkers(text: string): string {
     });
   }
   endParagraph();
+  if (leftoverStars && text.includes(leftoverStar)) leftoverStars = undefined;
   let stripped = "";
   let from = 0;
   for (const index of [...removed].sort((a, b) => a - b)) {
-    stripped += text.slice(from, index);
-    from = index + 2;
+    const leftover = leftoverStars?.has(index);
+    stripped += text.slice(from, index) + (leftover ? leftoverStar : "");
+    from = index + (leftover ? 3 : 2);
   }
-  return stripped + text.slice(from);
+  stripped += text.slice(from);
+  if (!leftoverStars) return stripCodeAndItalic(stripped);
+  return stripped
+    .replace(/`+|~~/g, "")
+    .replace(
+      /(^|[^\w*\uFFFF])[*\uFFFF](?!\s)([^*\uFFFF\n]+)(?<!\s)[*\uFFFF](?![\w*\uFFFF])/g,
+      "$1$2",
+    )
+    .replaceAll(leftoverStar, "");
 }
 
 // Every `[` before the same `]` fails alike, so brackets that are no link are matched and kept whole:
@@ -1335,9 +1359,7 @@ const unlinkedText = (markdown: string) =>
     .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
 
 const plainText = (unlinked: string) =>
-  stripBoldMarkers(unlinked)
-    .replace(/`+|~~/g, "")
-    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
+  stripEmphasis(unlinked)
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ");
 
