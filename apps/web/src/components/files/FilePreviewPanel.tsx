@@ -374,7 +374,7 @@ export function WorkspaceBrowserPreview(props: {
   const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
   // Each workspace mutation or manual refresh re-mints the URL: a file outside the workspace is
   // signed by its inode, which an atomic replace changes.
-  const { assetUrl, reconnects } = useOpenAssetUrlState(
+  const { assetUrl, reconnects, isCurrent } = useOpenAssetUrlState(
     props.environmentId,
     resource,
     assetRevision,
@@ -387,6 +387,9 @@ export function WorkspaceBrowserPreview(props: {
     fileRevision ?? props.workspaceMutationId,
     props.refreshRevision ?? 0,
   );
+  // A PDF opens only the first URL for its revision. Don't start a refresh with the old URL.
+  const [pdfRevision, setPdfRevision] = useState(latestRevision);
+  if (pdf && isCurrent && pdfRevision !== latestRevision) setPdfRevision(latestRevision);
   // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
   const [endingGrant, setEndingGrant] = useState<string | null>(null);
@@ -418,7 +421,7 @@ export function WorkspaceBrowserPreview(props: {
     const timer = setTimeout(() => renewGrant(frame.url), frame.renewAt - Date.now());
     return () => clearTimeout(timer);
   }, [frame]);
-  const revision = pdf ? latestRevision : (frame?.revision ?? latestRevision);
+  const revision = pdf ? pdfRevision : (frame?.revision ?? latestRevision);
   const url =
     assetUrl._tag !== "Success" ? null : pdf ? assetUrl.url : (frame?.url ?? assetUrl.url);
   const revisionSuffix =
