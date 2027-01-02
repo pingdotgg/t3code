@@ -1,7 +1,9 @@
 import {
   encodeCanvasOnThisThread,
   fitImageToMaxEdge,
+  type ImageFileState,
   type ImageSize,
+  inspectImage,
   renderThumbnail,
 } from "./imageCanvas";
 
@@ -15,13 +17,13 @@ export type ImageWorkerTask =
     }
   | { kind: "fit"; file: Blob; mimeType: string; quality: number }
   | { kind: "thumbnail"; file: Blob }
-  | { kind: "decode"; file: Blob };
+  | { kind: "inspect"; file: Blob };
 
 export interface ImageWorkerResults {
   encode: Blob | null;
   fit: { blob: Blob; imageSize: ImageSize } | null;
   thumbnail: string | null;
-  decode: boolean;
+  inspect: ImageFileState;
 }
 
 export type ImageWorkerResponse =
@@ -62,11 +64,8 @@ async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorke
       const blob = await renderThumbnail(task.file, encodeCanvasOnThisThread);
       return blob ? readAsDataUrl(blob) : null;
     }
-    case "decode":
-      return createImageBitmap(task.file).then(
-        (bitmap) => (bitmap.close(), true),
-        () => false,
-      );
+    case "inspect":
+      return inspectImage(task.file);
   }
 }
 

@@ -38,6 +38,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.max
@@ -185,6 +186,18 @@ internal object AttachmentImporter {
     )
   }
 
+  // Keep in sync with isJpegTailTruncated in packages/client-runtime/src/imageAttachmentSize.ts.
+  private fun hasJpegEndMarker(source: File): Boolean {
+    return RandomAccessFile(source, "r").use { file ->
+      val size = file.length()
+      val tail = ByteArray(minOf(size, 4096L).toInt())
+      file.seek(size - tail.size)
+      file.readFully(tail)
+      val end = tail.indexOfLast { it != 0.toByte() && it != 0xff.toByte() }
+      end > 0 && tail[end - 1] == 0xff.toByte() && tail[end] == 0xd9.toByte()
+    }
+  }
+
   private fun saveFittedImage(
     source: File,
     outDir: File,
@@ -217,7 +230,8 @@ internal object AttachmentImporter {
     val canKeepOriginal = !needsRotation &&
       longest <= maxEdge &&
       sourceBytes <= maxBytes &&
-      (allowedImageMimes.isEmpty() || mime.lowercase(Locale.ROOT) in allowedImageMimes)
+      (allowedImageMimes.isEmpty() || mime.lowercase(Locale.ROOT) in allowedImageMimes) &&
+      (bounds.outMimeType != "image/jpeg" || hasJpegEndMarker(source))
 
     if (canKeepOriginal) {
       val ext = extensionFor(displayName, mime, "jpg")

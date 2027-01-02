@@ -1,4 +1,9 @@
-import { fitImageAttachmentSize } from "@t3tools/client-runtime/image-attachment-size";
+import {
+  downscalableImageMimeType,
+  fitImageAttachmentSize,
+  isJpegTailTruncated,
+  JPEG_TAIL_BYTES,
+} from "@t3tools/client-runtime/image-attachment-size";
 import {
   IMAGE_DIMENSIONS_HEADER_BYTES,
   readImageDimensions,
@@ -242,6 +247,37 @@ export const encodeCanvasOnThisThread: EncodeCanvas = async (
   return blob?.type === mimeType ? blob : null;
 };
 
+async function isTruncatedJpeg(file: Blob): Promise<boolean> {
+  if (downscalableImageMimeType(file.type) !== "image/jpeg") return false;
+  const ends = new Blob([file.slice(0, 2), file.slice(-JPEG_TAIL_BYTES)]);
+  const bytes = new Uint8Array(await ends.arrayBuffer());
+  return bytes[0] === 0xff && bytes[1] === 0xd8 && isJpegTailTruncated(bytes.subarray(2));
+}
+
+export type ImageFileState = "complete" | "truncated" | "unreadable";
+
+/**
+ * WebKit decodes a JPEG whose end is missing, but draws nothing from it until the end marker is
+ * there. The file as it is decodes first, so one the browser refuses still throws.
+ */
+export async function decodeImage(file: Blob, options?: ImageBitmapOptions): Promise<ImageBitmap> {
+  const bitmap = await createImageBitmap(file, options);
+  if (!(await isTruncatedJpeg(file))) return bitmap;
+  bitmap.close();
+  const ended = new Blob([file, new Uint8Array([0xff, 0xd9])], { type: file.type });
+  return createImageBitmap(ended, options);
+}
+
+/** A readable header is not proof: a truncated file keeps its dimensions but may not decode. */
+export async function inspectImage(file: Blob): Promise<ImageFileState> {
+  try {
+    (await createImageBitmap(file)).close();
+    return (await isTruncatedJpeg(file)) ? "truncated" : "complete";
+  } catch {
+    return "unreadable";
+  }
+}
+
 /** `null` when the image already fits, or the browser cannot draw or encode it. */
 export async function fitImageToMaxEdge(
   file: Blob,
@@ -253,7 +289,7 @@ export async function fitImageToMaxEdge(
     new Uint8Array(await file.slice(0, IMAGE_DIMENSIONS_HEADER_BYTES).arrayBuffer()),
   );
   if (!header || !fitImageAttachmentSize(header)) return null;
-  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const bitmap = await decodeImage(file, { imageOrientation: "from-image" });
   try {
     const imageSize = fitImageAttachmentSize(bitmap);
     if (!imageSize) return null;
@@ -295,7 +331,7 @@ export async function renderThumbnailFromBitmap(
 
 export async function renderThumbnail(file: Blob, encode: EncodeCanvas): Promise<Blob | null> {
   const colorSpace = await readImageColorSpace(file);
-  const bitmap = await createImageBitmap(file);
+  const bitmap = await decodeImage(file);
   try {
     return await renderThumbnailFromBitmap(bitmap, colorSpace, encode);
   } finally {

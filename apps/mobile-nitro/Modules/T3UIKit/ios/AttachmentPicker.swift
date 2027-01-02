@@ -237,7 +237,8 @@ private enum AttachmentPicker {
   }
 
   /// apps/mobile's composer image fit: a supported original under the byte cap keeps its bytes
-  /// unless a PNG or JPEG edge is over the limit; anything else renders as JPEG until it fits.
+  /// unless a PNG or JPEG edge is over the limit or a JPEG is cut short; anything else renders as
+  /// JPEG until it fits.
   private static func fitImage(
     _ file: URL, name: String, mimeType: String, keepsFormat: Bool,
     options: AttachmentPickerOptions
@@ -254,7 +255,10 @@ private enum AttachmentPicker {
     let maxEdge = options.maxImageEdge
     let fitsBytes = keepsFormat && Double(fileSize(file)) <= options.maxImageBytes
     let downscalable = mimeType == "image/png" || mimeType == "image/jpeg"
-    if fitsBytes && (!downscalable || longest <= maxEdge) {
+    let isJpeg = CGImageSourceGetType(source) == UTType.jpeg.identifier as CFString
+    if fitsBytes && (!downscalable || longest <= maxEdge)
+      && !(isJpeg && isTruncatedJpeg(file))
+    {
       return FittedImage(
         url: file, name: name, mimeType: mimeType, width: size.width, height: size.height)
     }
@@ -288,6 +292,19 @@ private enum AttachmentPicker {
       edge = max(1, floor(edge * sqrt(options.maxImageBytes / bytes) * 0.9))
     }
     throw RuntimeError("\(name) exceeds the attachment limit.")
+  }
+
+  // Keep in sync with isJpegTailTruncated in packages/client-runtime/src/imageAttachmentSize.ts.
+  private static func isTruncatedJpeg(_ file: URL) -> Bool {
+    guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+    defer { try? handle.close() }
+    guard let size = try? handle.seekToEnd(),
+      (try? handle.seek(toOffset: size - min(size, 4096))) != nil,
+      let tail = try? handle.readToEnd()
+    else { return false }
+    let bytes = [UInt8](tail)
+    guard let end = bytes.lastIndex(where: { $0 != 0 && $0 != 0xff }), end > 0 else { return true }
+    return bytes[end - 1] != 0xff || bytes[end] != 0xd9
   }
 
   private static func render(_ source: CGImageSource, maxEdge: Double) -> CGImage? {
