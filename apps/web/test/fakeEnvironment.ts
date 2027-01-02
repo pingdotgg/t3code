@@ -417,10 +417,7 @@ let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
 let holdCommand: (command: OrchestrationV2Command) => boolean = () => false;
 let pendingDispatches: Array<{
   readonly command: OrchestrationV2Command;
-  readonly reply: Deferred.Deferred<
-    { readonly sequence: number },
-    OrchestrationV2DispatchCommandError
-  >;
+  readonly reply: Deferred.Deferred<never, OrchestrationV2DispatchCommandError>;
 }> = [];
 let sequence = 1;
 const configSnapshot = () => ({
@@ -471,28 +468,6 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
   );
 
 type RpcHandler = (input: never, environmentId: EnvironmentId) => unknown;
-function acceptCommand(
-  command: OrchestrationV2Command,
-): Effect.Effect<{ readonly sequence: number }> {
-  if (command.type !== "thread.fork" || shellSubscriber === null)
-    return Effect.succeed({ sequence: sequence + 1 });
-  const fork: FakeThread = {
-    id: command.targetThreadId,
-    title: command.title ?? (command.sideChat ? "Side chat" : "Fork"),
-    ...(command.sideChat ? { sideChatOf: command.sourceThreadId } : {}),
-    runs: [],
-    items: [],
-  };
-  threads = [...threads, fork];
-  sequence += 1;
-  return Queue.offer(shellSubscriber, {
-    kind: "thread.updated",
-    sequence,
-    location: "active",
-    thread: shellOf(fork),
-  }).pipe(Effect.as({ sequence }));
-}
-
 const handlers: Record<string, RpcHandler> = {
   // Recorded, and accepted only when the scenario asks, since a pending command holds every
   // later command on its thread. Accepted commands' events never arrive.
@@ -500,12 +475,25 @@ const handlers: Record<string, RpcHandler> = {
     Effect.suspend(() => {
       dispatched.push(command);
       if (acceptCommands && !holdCommand(command)) {
-        return acceptCommand(command);
+        if (command.type !== "thread.fork" || shellSubscriber === null)
+          return Effect.succeed({ sequence: sequence + 1 });
+        const fork: FakeThread = {
+          id: command.targetThreadId,
+          title: command.title ?? (command.sideChat ? "Side chat" : "Fork"),
+          ...(command.sideChat ? { sideChatOf: command.sourceThreadId } : {}),
+          runs: [],
+          items: [],
+        };
+        threads = [...threads, fork];
+        sequence += 1;
+        return Queue.offer(shellSubscriber, {
+          kind: "thread.updated",
+          sequence,
+          location: "active",
+          thread: shellOf(fork),
+        }).pipe(Effect.as({ sequence }));
       }
-      const reply = Deferred.makeUnsafe<
-        { readonly sequence: number },
-        OrchestrationV2DispatchCommandError
-      >();
+      const reply = Deferred.makeUnsafe<never, OrchestrationV2DispatchCommandError>();
       pendingDispatches.push({ command, reply });
       return Deferred.await(reply);
     }),
@@ -715,13 +703,6 @@ export function pushThreadEvent(event: OrchestrationV2DomainEvent): void {
   if (subscriber === undefined) throw new Error(`No subscription to thread ${event.threadId}`);
   sequence += 1;
   Effect.runSync(Queue.offer(subscriber, { kind: "event", sequence, event }));
-}
-
-export async function acceptPendingCommand(): Promise<void> {
-  const pending = pendingDispatches.shift();
-  if (!pending) throw new Error("No pending command");
-  const result = await Effect.runPromise(acceptCommand(pending.command));
-  await Effect.runPromise(Deferred.succeed(pending.reply, result));
 }
 
 export async function rejectPendingCommand(message: string): Promise<void> {

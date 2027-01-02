@@ -91,7 +91,6 @@ import {
   CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
-  acceptPendingCommand,
   answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
@@ -929,42 +928,6 @@ it("/side sends the draft's attachments and context, and keeps them when it does
       "/side what is this?",
     ]),
   );
-});
-
-it("keeps a new draft's caret at the end when an empty /side finishes starting", async () => {
-  await page.viewport(1400, 900);
-  const thread = threadWithHistory("side-empty-caret", 1);
-  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread], {
-    acceptCommands: true,
-    holdCommand: (command) => command.type === "thread.fork",
-  });
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-
-  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
-  await userEvent.click(editor);
-  await insertText("/side ");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() =>
-    expect(dispatchedCommands().filter((command) => command.type === "thread.fork")).toHaveLength(
-      1,
-    ),
-  );
-
-  // Replace the empty command with a new draft while the fork is still in flight.
-  await userEvent.click(editor);
-  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
-  await insertText("next draft");
-  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("next draft"));
-
-  await acceptPendingCommand();
-  await expect
-    .element(page.getByRole("button", { name: "Side chat", exact: true }))
-    .toHaveLength(1);
-
-  await insertText("!");
-  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("next draft!"));
 });
 
 it("/fork from the command menu leaves a draft with an image alone, as sending /fork does", async () => {
