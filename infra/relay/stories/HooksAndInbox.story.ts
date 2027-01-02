@@ -201,6 +201,16 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
         Story.status(413, { error: "payload_too_large" }),
         Story.Hook.send(null, { endpointKeyOverride: "deadbeefdeadbeef", body: "{}" }),
         Story.status(404),
+
+        // 5. A lookup that fails asks the sender to come back, without naming the URL.
+        Story.External.clearRecorded("spans"),
+        Story.do("the database stops answering", ({ ctx }) => {
+          ctx.pg.query = () => Promise.reject(new Error("connection refused"));
+        }),
+        Story.Hook.send(box, { token: secretToken, body: "{}" }),
+        Story.status(503, { error: "relay_unavailable" }),
+        Story.header("retry-after", "30"),
+        assertNoSecretInSpans,
       );
     },
   );

@@ -24,6 +24,8 @@ import { sendUpstream, TUNNEL_OFFLINE_STATUS } from "./upstream.ts";
 
 export const RELAY_HOOK_MAX_BODY_BYTES = 1_048_576;
 export const RELAY_HOOK_RATE_LIMIT = { limit: 60, periodSeconds: 60 } as const;
+/** When a sender should try again after the relay could not look up the address. */
+const LOOKUP_RETRY_AFTER_SECONDS = 30;
 /** URL budgets alone are bypassable by minting URLs; cap each endpoint too. */
 export const RELAY_HOOK_ENDPOINT_RATE_LIMIT = { limit: 600, periodSeconds: 60 } as const;
 /** No tunnel origin (530) or local server unavailable (502/503/504) means the environment did not take the request. */
@@ -270,14 +272,18 @@ const make = Effect.gen(function* () {
       return errorResponse(413, "payload_too_large");
     }
 
-    const endpoint = yield* heldHooks.resolveEndpoint(parsed.endpointKey).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Failed to resolve hook endpoint", {
-          endpointKey: parsed.endpointKey,
-          errorTag: error._tag,
-        }).pipe(Effect.as(null)),
-      ),
-    );
+    const resolved = yield* heldHooks.resolveEndpoint(parsed.endpointKey).pipe(Effect.result);
+    if (Result.isFailure(resolved)) {
+      yield* Effect.logWarning("Failed to resolve hook endpoint", {
+        errorTag: resolved.failure._tag,
+      });
+      yield* outcome("lookup_failed");
+      // Not a 404: senders drop a delivery, or the whole webhook, when the address looks gone.
+      return errorResponse(503, "relay_unavailable", {
+        "retry-after": String(LOOKUP_RETRY_AFTER_SECONDS),
+      });
+    }
+    const endpoint = resolved.success;
     if (!endpoint) {
       yield* outcome("not_found");
       return hookNotFound();
