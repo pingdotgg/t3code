@@ -54,6 +54,8 @@ const {
   uploadCacheFile,
   importAttachmentFiles,
   pickDocuments,
+  removeCacheFiles,
+  fileContents,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -62,6 +64,8 @@ const {
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
   pickDocuments: vi.fn(),
+  removeCacheFiles: vi.fn(async (_path: string) => {}),
+  fileContents: new Map<string, string>(),
 }));
 
 vi.mock("app-t3uikit", () => ({
@@ -82,7 +86,10 @@ vi.mock("../platform/native.ts", () => ({
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
-    removeCacheFiles: async () => {},
+    removeCacheFiles,
+    readCacheFileBytes: async (path: string) =>
+      new TextEncoder().encode(fileContents.get(path)).buffer,
+    digest: (_algorithm: string, data: ArrayBuffer) => data,
   }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
@@ -463,6 +470,52 @@ it("attaches a document pasted on iOS under its original name, within the server
     { kind: "file", name: "Q3 report 100%.pdf", sizeBytes: 5 },
   ]);
   expect(onFailure).toHaveBeenCalledTimes(1);
+});
+
+it("attaches a file once when it is picked, pasted or shared again, and keeps a different one", async () => {
+  const { environmentId } = environment("repeat", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000 } } },
+  });
+  const key = "repeat-draft";
+  const staged = "0F4C2A52-9A31-4F0E-8C55-1B2D3E4F5A6B";
+  const photo = (copy: string, contents: string, name = "IMG_0001.png") => {
+    const path = `composer-attachments/${copy}.png`;
+    fileContents.set(path, contents);
+    const size = { sizeBytes: 3, width: 0, height: 0 };
+    const attachment = { path, name, mimeType: "image/png", kind: "image", thumbnailPath: "" };
+    return { attachments: [{ ...attachment, ...size }], failedNames: [] };
+  };
+  const pick = () =>
+    pickDraftAttachments({ key, environmentId, source: "files", readExistingCount: () => 0 });
+  const paths = () => readDraftAttachments(key).map(({ path }) => path);
+
+  pickDocuments.mockResolvedValueOnce(photo("first", "red"));
+  await pick();
+  pickDocuments.mockResolvedValueOnce(photo("other", "sky"));
+  await pick();
+  expect(paths()).toEqual(["composer-attachments/first.png", "composer-attachments/other.png"]);
+
+  removeCacheFiles.mockClear();
+  pickDocuments.mockResolvedValueOnce(photo("picked", "red"));
+  await pick();
+  importAttachmentFiles.mockResolvedValueOnce(photo("shared", "sky"));
+  await addSharedAttachmentFiles({ key, environmentId, fileURLs: ["file:///tmp/a.png"] });
+  importAttachmentFiles.mockResolvedValueOnce(photo("pasted", "red", `${staged}-IMG_0001.png`));
+  await addPastedImages({
+    key,
+    environmentId,
+    existingCount: 0,
+    fileURLs: [`file:///tmp/${staged}-IMG_0001.png`],
+    providerFailed: false,
+    onFailure: () => {},
+  });
+
+  expect(paths()).toEqual(["composer-attachments/first.png", "composer-attachments/other.png"]);
+  expect(removeCacheFiles.mock.calls.flat()).toEqual([
+    "composer-attachments/picked.png",
+    "composer-attachments/shared.png",
+    "composer-attachments/pasted.png",
+  ]);
 });
 
 const threadRefsAtom = Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(Atom.keepAlive);

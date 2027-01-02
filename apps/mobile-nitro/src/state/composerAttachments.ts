@@ -831,6 +831,44 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
   };
 }
 
+async function contentDigest(path: string): Promise<string> {
+  const bytes = await t3Platform().readCacheFileBytes(path);
+  return new Uint8Array(t3Platform().digest("SHA-256", bytes)).join();
+}
+
+/**
+ * Drops the files already in the draft or earlier in `picked`. A different photo or an edited file
+ * can share the name, type and size, so the bytes decide. They are read only when those match
+ * and the file fits in memory: a direct upload can be gigabytes, and a repeat of one stays.
+ */
+async function withoutDuplicates(
+  key: string | undefined,
+  picked: ReadonlyArray<PickedAttachment>,
+): Promise<ReadonlyArray<PickedAttachment>> {
+  const draft = key === undefined ? EMPTY : readDraftAttachments(key);
+  const unique: PickedAttachment[] = [];
+  const duplicates: PickedAttachment[] = [];
+  for (const file of picked) {
+    const alike = [...draft, ...unique].filter(
+      (other) =>
+        file.sizeBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
+        other.name === file.name &&
+        other.mimeType === file.mimeType &&
+        other.sizeBytes === file.sizeBytes,
+    );
+    let duplicate = false;
+    try {
+      const digest = alike.length > 0 ? await contentDigest(file.path) : "";
+      for (const other of alike) duplicate ||= (await contentDigest(other.path)) === digest;
+    } catch {
+      // A file that cannot be compared stays: an extra one can be removed.
+    }
+    (duplicate ? duplicates : unique).push(file);
+  }
+  discardAttachmentFiles(duplicates);
+  return unique;
+}
+
 const STAGED_PASTED_FILE_NAME = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}-(.+)$/is;
 
 /** The iOS editor stages a pasted document as `<uuid>-<name>` and a pasted image as `pasted-<uuid>.<extension>`. */
@@ -881,8 +919,12 @@ async function importPastedImages(
     if (readTarget()) fail(mNow(msg("Try again.")));
     return;
   }
+  const attachments = await withoutDuplicates(
+    readTarget()?.key,
+    result.attachments.map((file) => ({ ...file, name: pastedFileName(file.name) ?? file.name })),
+  );
   const target = readTarget();
-  if (target === null) return discardAttachmentFiles(result.attachments);
+  if (target === null) return discardAttachmentFiles(attachments);
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
   const problems: string[] = [];
@@ -898,9 +940,8 @@ async function importPastedImages(
   for (const name of failedFiles) problems.push(mNow(msg`Could not read '${{ name }}'.`));
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
   const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  for (const picked of result.attachments) {
+  for (const picked of attachments) {
     const kind = picked.kind === "image" ? "image" : "file";
-    const name = pastedFileName(picked.name) ?? picked.name;
     const limit =
       kind === "image"
         ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
@@ -909,14 +950,14 @@ async function importPastedImages(
       kind === "file" && maxUploadBytes === undefined
         ? mNow(msg("This server does not support file attachments."))
         : picked.sizeBytes > limit
-          ? fileAttachmentTooLargeMessage(name, limit, mNow)
+          ? fileAttachmentTooLargeMessage(picked.name, limit, mNow)
           : null;
     if (problem !== null) {
       rejected.push(picked);
       if (!problems.includes(problem)) problems.push(problem);
       continue;
     }
-    accepted.push({ ...picked, name, kind, id: randomUUID() });
+    accepted.push({ ...picked, kind, id: randomUUID() });
   }
   const current = readDraftAttachments(target.key);
   const limit = target.moved ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS : draftLimit;
@@ -1135,8 +1176,9 @@ async function importPickedAttachments(
     );
     return;
   }
+  const attachments = await withoutDuplicates(readTarget()?.key, result.attachments);
   const target = readTarget();
-  if (target === null) return discardAttachmentFiles(result.attachments);
+  if (target === null) return discardAttachmentFiles(attachments);
   const current = readDraftAttachments(target.key);
   const available =
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
@@ -1146,7 +1188,7 @@ async function importPickedAttachments(
   const problems = result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`));
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
-  for (const picked of result.attachments) {
+  for (const picked of attachments) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
       accepted.length >= available
@@ -1215,9 +1257,10 @@ async function importSharedAttachments(
       warnings: [...warnings, mNow(msg("Could not import shared content."))],
     };
   }
+  const attachments = await withoutDuplicates(readTarget()?.key, result.attachments);
   const target = readTarget();
   if (target === null) {
-    discardAttachmentFiles(result.attachments);
+    discardAttachmentFiles(attachments);
     return { addedCount: 0, warnings: [] };
   }
   const current = readDraftAttachments(target.key);
@@ -1228,7 +1271,7 @@ async function importSharedAttachments(
   }
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
-  for (const picked of result.attachments) {
+  for (const picked of attachments) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
       accepted.length >= available
