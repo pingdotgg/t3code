@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -56,6 +57,14 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
     readonly withSessionMutation: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
+    /** Publishes the instance's custom model ids until the scope closes or a newer call replaces them. */
+    readonly provideCustomModels: (
+      instanceId: ProviderInstanceId,
+      models: ReadonlyArray<string>,
+    ) => Effect.Effect<void, never, Scope.Scope>;
+    readonly getCustomModels: (
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<Option.Option<ReadonlyArray<string>>>;
     readonly clearAvailableCommands: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
     readonly publishAvailableCommands: (
       instanceId: ProviderInstanceId,
@@ -138,6 +147,9 @@ const make = Effect.gen(function* () {
   const pendingUrlAuthActions = yield* SubscriptionRef.make<
     ReadonlyMap<ProviderInstanceId, PendingUrlAuthAction>
   >(new Map());
+  const customModels = yield* Ref.make<ReadonlyMap<ProviderInstanceId, ReadonlyArray<string>>>(
+    new Map(),
+  );
   const sessionMutationPermit = yield* Semaphore.make(1);
 
   const withForegroundStartup: AcpRegistryRuntimeCoordinator["Service"]["withForegroundStartup"] = (
@@ -184,6 +196,25 @@ const make = Effect.gen(function* () {
   const withSessionMutation: AcpRegistryRuntimeCoordinator["Service"]["withSessionMutation"] = (
     effect,
   ) => sessionMutationPermit.withPermit(effect);
+
+  const provideCustomModels: AcpRegistryRuntimeCoordinator["Service"]["provideCustomModels"] = (
+    instanceId,
+    models,
+  ) =>
+    Effect.acquireRelease(
+      Ref.update(customModels, (current) => new Map(current).set(instanceId, models)),
+      () =>
+        Ref.update(customModels, (current) =>
+          current.get(instanceId) === models ? withoutEntry(current, instanceId) : current,
+        ),
+    );
+
+  const getCustomModels: AcpRegistryRuntimeCoordinator["Service"]["getCustomModels"] = (
+    instanceId,
+  ) =>
+    Ref.get(customModels).pipe(
+      Effect.map((current) => Option.fromNullishOr(current.get(instanceId))),
+    );
 
   const clearAvailableCommands: AcpRegistryRuntimeCoordinator["Service"]["clearAvailableCommands"] =
     (instanceId) =>
@@ -323,6 +354,8 @@ const make = Effect.gen(function* () {
     withForegroundStartup,
     runBackgroundProbe,
     withSessionMutation,
+    provideCustomModels,
+    getCustomModels,
     clearAvailableCommands,
     publishAvailableCommands,
     getAvailableCommands,

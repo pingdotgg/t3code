@@ -34,7 +34,6 @@ import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
   collectSessionConfigOptionValues,
   extractModelConfigId,
-  findModelConfigOption,
   findSessionConfigOption,
   parseSessionModeState,
   sessionUpdateIsReplay,
@@ -150,8 +149,6 @@ export interface AcpSessionRuntimeOptions {
   readonly onOutgoingResponseFailure?: EffectAcpClient.AcpClientOptions["onOutgoingResponseFailure"];
   readonly onOutgoingResponse?: EffectAcpClient.AcpClientOptions["onOutgoingResponse"];
   readonly onUndecodableNotification?: EffectAcpClient.AcpClientOptions["onUndecodableNotification"];
-  /** Unadvertised model IDs accepted by the config option; the agent validates them. */
-  readonly customModels?: ReadonlyArray<string>;
 }
 
 export interface AcpSessionRequestLogEvent {
@@ -800,12 +797,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       }
       const allowedValues = collectSessionConfigOptionValues(configOption);
       if (allowUnlistedValue || allowedValues.includes(value)) {
-        return;
-      }
-      if (
-        configOption === findModelConfigOption(configOptions) &&
-        options.customModels?.includes(value)
-      ) {
         return;
       }
       return yield* new EffectAcpErrors.AcpRequestError({

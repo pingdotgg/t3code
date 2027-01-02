@@ -14,12 +14,14 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -796,6 +798,32 @@ it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriv
         installed: false,
         message: "Checking ACP Registry agent readiness...",
       });
+    }),
+  );
+
+  it.effect("a replaced instance's sessions read the new custom models, also once it closes", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      const create = (customModels: ReadonlyArray<string>) =>
+        AcpRegistryDriver.create({
+          instanceId: identity.instanceId,
+          displayName: identity.displayName,
+          enabled: true,
+          environment: [],
+          config: decodeSettings({ agentId: "test-agent", customModels }),
+        }).pipe(
+          Effect.provideService(
+            AcpRegistrySupport.AcpRegistryCatalog,
+            catalogWithInspection({ status: "unconfigured" }),
+          ),
+        );
+      const replaced = yield* Scope.make();
+      yield* create([]).pipe(Scope.provide(replaced));
+      yield* create(["added-model"]);
+      const current = coordinator.getCustomModels(identity.instanceId);
+      expect(yield* current).toEqual(Option.some(["added-model"]));
+      yield* Scope.close(replaced, Exit.void);
+      expect(yield* current).toEqual(Option.some(["added-model"]));
     }),
   );
 
