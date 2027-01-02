@@ -10057,8 +10057,6 @@
   "b8e05df72428d5ee": "Diese Webhook-URL rotieren? Die aktuelle URL funktioniert dann nicht mehr.",
   "54cb3102eb65bb64": "Webhook-URL konnte nicht rotiert werden",
   "983199e7de9c8875": "Webhook-URL",
-  "9d9564b7dc8eb3e2": "Wird bis zu 24 Stunden zurückgehalten, solange diese Umgebung offline ist. ",
-  "58fca99c5b0a5f3a": "Wird live weitergeleitet. Anfragen schlagen fehl, solange diese Umgebung offline ist. ",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "9d1b5fc49478c312": "Wird bei der ersten Ausführung gestartet",
   "1855d5d0f7f62b9e": "Jede Ausführung startet einen neuen Thread mit dem Arbeitsbereich und Modell unten.",
@@ -13660,5 +13658,13 @@
   "024836ca0705c167": ["„", ["title"], "“ wird aus deinem Bereich „Angeheftet“ entfernt."],
   "97b1c933652c3404": "Die Verbindung brach ab, bevor die Aufgaben geladen waren.",
   "5c8385206c044a41": "Kann nicht laufen",
-  "317de69d0b76a9ae": ["Pausiert · ", ["schedule"]]
+  "317de69d0b76a9ae": ["Pausiert · ", ["schedule"]],
+  "18c38d0acecbeb81": "T3 Connect kann Anfragen bis zu 24 Stunden zurückhalten, solange diese Umgebung offline ist.",
+  "3f86cc87e47a6ad1": "Wird bis zu 24 Stunden zurückgehalten, solange diese Umgebung offline ist.",
+  "4817af01c5d016f0": "Wird live weitergeleitet. Anfragen schlagen fehl, solange diese Umgebung offline ist.",
+  "5359406321699493": "Header fehlt",
+  "c48b9620cac2f1b7": "Geheimnis fehlt",
+  "e883d93c25adae8f": ["An · ", ["header"]],
+  "6f931c9ab8fa5f6e": "Leere Platzhalter",
+  "e861546c2df47d46": "Grund"
 }

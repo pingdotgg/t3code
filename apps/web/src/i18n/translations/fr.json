@@ -9866,8 +9866,6 @@
   "b8e05df72428d5ee": "Renouveler cette URL de webhook ? L’URL actuelle cesse de fonctionner.",
   "54cb3102eb65bb64": "Impossible de renouveler l’URL du webhook",
   "983199e7de9c8875": "URL du webhook",
-  "9d9564b7dc8eb3e2": "Conservées jusqu’à 24 heures pendant que cet environnement est hors ligne. ",
-  "58fca99c5b0a5f3a": "Transférées en direct. Les requêtes échouent pendant que cet environnement est hors ligne. ",
   "8ff45796457632f4": ["Fil ", ["id"]],
   "9d1b5fc49478c312": "Démarré par la première exécution",
   "1855d5d0f7f62b9e": "Chaque exécution démarre un nouveau fil avec l’espace de travail et le modèle ci-dessous.",
@@ -13465,5 +13463,13 @@
   "024836ca0705c167": ["« ", ["title"], " » sera retiré de votre section des épinglés."],
   "97b1c933652c3404": "La connexion a été interrompue avant le chargement des tâches.",
   "5c8385206c044a41": "Exécution impossible",
-  "317de69d0b76a9ae": ["En pause · ", ["schedule"]]
+  "317de69d0b76a9ae": ["En pause · ", ["schedule"]],
+  "18c38d0acecbeb81": "T3 Connect peut conserver les requêtes jusqu’à 24 heures pendant que cet environnement est hors ligne.",
+  "3f86cc87e47a6ad1": "Conservées jusqu’à 24 heures pendant que cet environnement est hors ligne.",
+  "4817af01c5d016f0": "Transférées en direct. Les requêtes échouent pendant que cet environnement est hors ligne.",
+  "5359406321699493": "En-tête requis",
+  "c48b9620cac2f1b7": "Secret requis",
+  "e883d93c25adae8f": ["Activée · ", ["header"]],
+  "6f931c9ab8fa5f6e": "Champs vides",
+  "e861546c2df47d46": "Raison"
 }

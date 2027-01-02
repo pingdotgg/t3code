@@ -1,3 +1,7 @@
+import {
+  webhookDeliveryLabel,
+  webhookPromptTitle,
+} from "@t3tools/client-runtime/scheduled-task-deliveries";
 import { SCHEDULED_TASK_RUN_STATUS_LABELS } from "@t3tools/client-runtime/scheduled-task-runs";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -103,7 +107,7 @@ import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSe
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
 import { requestConfirmDialog } from "../../confirmDialog";
-import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { webhookAddress, webhookHoldNote } from "@t3tools/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
@@ -148,7 +152,6 @@ import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
   scheduleDraftErrors,
-  webhookDeliveryLabel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
   scheduleFromDraft,
@@ -1263,9 +1266,7 @@ function WebhookDeliveriesDialog({
                   {selected.error}
                 </p>
               ) : null}
-              <DeliveryBlock
-                title={selected.pendingWindow ? gt`Scheduled run` : gt`Prompt sent to the agent`}
-              >
+              <DeliveryBlock title={messages(webhookPromptTitle(selected))}>
                 {selected.renderedPrompt ??
                   (selected.pendingWindow
                     ? gt`Run scheduled when the window closes; no run started yet.`
@@ -1462,14 +1463,12 @@ function WebhookEndpointField({
 }
 
 function WebhookDeliveryMode({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
+  const messages = useMessages();
   const cloudLink = usePrimaryCloudLinkState();
   if (cloudLink.target?.environmentId !== environmentId || cloudLink.data === null) return null;
   return (
     <p className="text-xs text-muted-foreground">
-      {cloudLink.data.holdWebhooksWhileOffline
-        ? gt`Held for up to 24 hours while this environment is offline. `
-        : gt`Forwarded live. Requests fail while this environment is offline. `}
+      {messages(webhookHoldNote(cloudLink.data.holdWebhooksWhileOffline ?? false))}{" "}
       <Link to="/settings/access" className="underline underline-offset-2">
         <T>Change in Sharing & access</T>
       </Link>
