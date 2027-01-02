@@ -258,8 +258,7 @@ interface ShellTrimFacts {
   readonly remoteTaskParentIds: ReadonlySet<string>;
   /**
    * The parent and root of every subagent with children of its own. Snapshots once kept those
-   * subagents, and so the older settled threads above them; these ids keep those threads listed
-   * for clients that did not ask for `omitOlderDelegatedTasks`.
+   * subagents, and so the older settled threads above them; these ids keep those threads listed.
    */
   readonly nestedSubagentAncestorIds: ReadonlySet<string>;
   /** Undefined when no thread is settled, so none is older. */
@@ -337,11 +336,7 @@ function shellTrimFacts(
         delegatedCounts.set(key, { environmentId, projectId: row.projectId, count: 1 });
       } else entry.count += 1;
     }
-    if (
-      !omitOlderDelegatedTasks &&
-      row.lineage.relationshipToParent === "subagent" &&
-      subagentParentIds.has(row.id)
-    ) {
+    if (row.lineage.relationshipToParent === "subagent" && subagentParentIds.has(row.id)) {
       if (row.lineage.parentThreadId) nestedSubagentAncestorIds.add(row.lineage.parentThreadId);
       nestedSubagentAncestorIds.add(row.lineage.rootThreadId);
     }

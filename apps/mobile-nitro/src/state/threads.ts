@@ -60,6 +60,10 @@ export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAt
 export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
+  {
+    catalogValueAtom: environmentCatalog.catalogValueAtom,
+    hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
+  },
 );
 
 /** Threads of these projects the shell left out (older settled threads), for a removal confirm. */

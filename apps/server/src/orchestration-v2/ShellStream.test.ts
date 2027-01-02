@@ -583,8 +583,7 @@ describe("omitOlderSettledShells", () => {
         // Trimming full shells, as the HTTP snapshot does, keeps the same rows.
         expect(omit(all).threads.map((thread) => thread.id)).toContain("thread:import:moved");
 
-        // Asked to, the snapshot leaves out older delegated tasks and counts them apart, and
-        // older roots above a finished subagent branch.
+        // Asked to, the snapshot leaves out older delegated tasks and counts them apart.
         const environmentId = EnvironmentId.make("environment-b");
         const delegatedFrom = { environmentId, threadId: ThreadId.make("parent"), title: "P" };
         const nested = (id: string, parent: string) =>
@@ -624,6 +623,7 @@ describe("omitOlderSettledShells", () => {
         const after = (yield* load(withTasks, true)).snapshot;
         expect(kept(after.threads)).toEqual([
           "new-step",
+          "old",
           "thread:import:moved",
           "remote-parent",
           "remote-child-parent",

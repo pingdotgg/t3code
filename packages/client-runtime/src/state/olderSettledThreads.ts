@@ -6,7 +6,6 @@ import {
   isOlderSettledThreadShell,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2OlderSettledCursor,
-  type OrchestrationV2OlderSettledThreads,
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2ThreadFamily,
@@ -15,15 +14,13 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import * as EnvironmentRegistry from "../connection/registry.ts";
+import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { request } from "../rpc/client.ts";
-import { enabledEnvironmentIds } from "./connections.ts";
+import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { arrayElementsEqual } from "./entities.ts";
 import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
@@ -40,38 +37,8 @@ export interface OlderSettled {
   readonly before: string;
   readonly beforeMs: number;
   readonly counts: ReadonlyMap<ProjectId, number>;
-  /**
-   * Environments whose delegated tasks `counts` and pages include: the ones this client does not
-   * have, so it lists those tasks on their own.
-   */
+  /** Environments whose delegated tasks `counts` include. */
   readonly delegatedFrom?: ReadonlyArray<EnvironmentId>;
-}
-
-type DelegatedCounts = NonNullable<OrchestrationV2OlderSettledThreads["delegatedCounts"]>;
-const NO_DELEGATORS: ReadonlyArray<EnvironmentId> = [];
-
-/** Whether `older.counts` include this row. */
-function isCountedOlderSettled(thread: OlderSettledRow, older: OlderSettled): boolean {
-  return thread.delegatedFrom == null
-    ? isOlderSettledThreadShell(thread, older.beforeMs)
-    : older.delegatedFrom?.includes(thread.delegatedFrom.environmentId) === true &&
-        isOlderSettledDelegatedShell(thread, older.beforeMs);
-}
-
-/** `older` with the delegated tasks of `delegators` counted too. */
-function withDelegatedCounts(
-  older: OlderSettled,
-  delegated: DelegatedCounts,
-  delegators: ReadonlyArray<EnvironmentId>,
-): OlderSettled {
-  if (delegators.length === 0) return older;
-  const counts = new Map(older.counts);
-  for (const { environmentId, projectId, count } of delegated) {
-    if (delegators.includes(environmentId)) {
-      counts.set(projectId, (counts.get(projectId) ?? 0) + count);
-    }
-  }
-  return { ...older, counts, delegatedFrom: delegators };
 }
 
 /** The scope's projects in one environment, or null for all of them. */
@@ -121,8 +88,7 @@ export function sortOlderSettledScopes(
 /** A row's part of the count key, or null when it cannot affect the older count. */
 function olderSettledKeyRow(thread: OrchestrationV2ThreadShell, beforeMs: number): string | null {
   if (!isListedThreadLineage(thread.lineage)) return null;
-  const older =
-    isOlderSettledThreadShell(thread, beforeMs) || isOlderSettledDelegatedShell(thread, beforeMs);
+  const older = isOlderSettledThreadShell(thread, beforeMs);
   if (!older && DateTime.toEpochMillis(thread.createdAt) >= beforeMs) return null;
   return `${thread.id}:${thread.projectId}:${older ? 1 : 0}`;
 }
@@ -239,7 +205,10 @@ export function unloadedOlderSettledCount(input: {
       if (
         thread.environmentId === scope.environmentId &&
         (scope.projectIds === null || scope.projectIds.includes(thread.source.projectId)) &&
-        isCountedOlderSettled(thread.source, older)
+        (isOlderSettledThreadShell(thread.source, older.beforeMs) ||
+          (thread.source.delegatedFrom != null &&
+            older.delegatedFrom?.includes(thread.source.delegatedFrom.environmentId) === true &&
+            isOlderSettledDelegatedShell(thread.source, older.beforeMs)))
       ) {
         unloaded -= 1;
       }
@@ -277,6 +246,8 @@ export function wantedOlderSettledPages(input: {
   return next ?? input.requested;
 }
 
+const NO_DELEGATORS: ReadonlyArray<EnvironmentId> = [];
+
 /**
  * Shells that omit older settled threads (`omitOlderSettled`) name the cut and count what they left
  * out. These atoms keep those counts current and read older threads in pages for the Settled shelf.
@@ -286,47 +257,17 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   shellStateAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentShellState, E>>,
+  /** What decides which delegated tasks thread lists show. Without it none are counted. */
+  lists?: {
+    readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+    readonly hiddenThreadTagsAtom: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<ReadonlyArray<string> | null>;
+    readonly hiddenThreadTagsUnreadAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+  },
 ) {
   const shellStateValue = (state: AsyncResult.AsyncResult<EnvironmentShellState, E>) =>
     AsyncResult.getOrElse(state, () => null);
-
-  // Read only for a snapshot that left delegated tasks out.
-  const enabledAtom = runtime.atom(
-    Stream.unwrap(
-      EnvironmentRegistry.EnvironmentRegistry.pipe(
-        Effect.map((registry) =>
-          SubscriptionRef.changes(registry.entries).pipe(
-            Stream.map(
-              (entries): ReadonlySet<EnvironmentId> =>
-                new Set(enabledEnvironmentIds({ isReady: true, entries })),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-  /** Delegating environments this client does not have; none until it knows which it has. */
-  const unlistedDelegatorsAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get): ReadonlyArray<EnvironmentId> => {
-      const state = shellStateValue(get(shellStateAtom(environmentId)));
-      const delegated =
-        state === null
-          ? undefined
-          : Option.getOrNull(state.snapshot)?.olderSettled?.delegatedCounts;
-      if (delegated === undefined || delegated.length === 0) return NO_DELEGATORS;
-      const enabled = AsyncResult.getOrElse(get(enabledAtom), () => null);
-      if (enabled === null) return NO_DELEGATORS;
-      const unlisted = new Set(
-        delegated.flatMap((entry) =>
-          enabled.has(entry.environmentId) ? [] : [entry.environmentId],
-        ),
-      );
-      return unlisted.size === 0 ? NO_DELEGATORS : [...unlisted].sort();
-    }).pipe(
-      Atom.withEquality(arrayElementsEqual<EnvironmentId>),
-      Atom.withLabel(`environment-unlisted-delegators:${environmentId}`),
-    ),
-  );
   const delegatedInput = (delegators: ReadonlyArray<EnvironmentId>) =>
     delegators.length === 0 ? {} : { delegatedFromEnvironmentIds: delegators };
 
@@ -339,12 +280,10 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       readonly generation: number;
       readonly before: string;
       readonly key: string;
-      readonly delegators: ReadonlyArray<EnvironmentId>;
     }) {
       yield* Effect.sleep(COUNT_REREAD_DELAY);
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
         before: { settledAt: input.before },
-        ...delegatedInput(input.delegators),
         limit: 0,
       });
     }),
@@ -377,7 +316,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     readonly counts: OrchestrationV2OlderSettledThreadsPage["counts"];
   }) => new Map(source.counts.map(({ projectId, count }) => [projectId, count] as const));
 
-  const olderSettledAtom = Atom.family((environmentId: EnvironmentId) => {
+  const baseOlderSettledAtom = Atom.family((environmentId: EnvironmentId) => {
     let generation = -1;
     // The key of the first state seen this generation, when that state is the snapshot itself.
     let snapshotKey: string | null = null;
@@ -389,7 +328,6 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     } | null = null;
     let key = "";
     let fromSnapshot: OlderSettled | null = null;
-    let countedDelegators = NO_DELEGATORS;
     let lastRead: OlderSettled | null = null;
     let lastReadPage: OrchestrationV2OlderSettledThreadsPage | null = null;
     return Atom.make((get): OlderSettled | null => {
@@ -397,23 +335,12 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       const snapshot = state === null ? null : Option.getOrNull(state.snapshot);
       const cut = snapshot?.olderSettled;
       if (state === null || snapshot === null || cut === undefined) return null;
-      const delegators = get(unlistedDelegatorsAtom(environmentId));
-      if (
-        fromSnapshot?.before !== cut.before ||
-        state.generation !== generation ||
-        countedDelegators !== delegators
-      ) {
-        countedDelegators = delegators;
-        lastRead = null;
-        fromSnapshot = withDelegatedCounts(
-          {
-            before: cut.before,
-            beforeMs: DateTime.toEpochMillis(DateTime.makeUnsafe(cut.before)),
-            counts: countsOf(cut),
-          },
-          cut.delegatedCounts ?? [],
-          delegators,
-        );
+      if (fromSnapshot?.before !== cut.before || state.generation !== generation) {
+        fromSnapshot = {
+          before: cut.before,
+          beforeMs: DateTime.toEpochMillis(DateTime.makeUnsafe(cut.before)),
+          counts: countsOf(cut),
+        };
       }
       // Most shell updates move only the cursor; the key needs new rows or removals.
       if (keyInputs?.threads !== snapshot.threads || keyInputs.removedAt !== state.removedAt) {
@@ -440,7 +367,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         get(
           countReadAtom({
             environmentId,
-            input: { generation: state.generation, before: cut.before, key, delegators },
+            input: { generation: state.generation, before: cut.before, key },
           }),
         ),
       );
@@ -452,26 +379,71 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     }).pipe(Atom.withLabel(`environment-older-settled:${environmentId}`));
   });
 
-  const withAllDelegatedAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get): OlderSettled | null => {
-      const older = get(olderSettledAtom(environmentId));
-      const state = shellStateValue(get(shellStateAtom(environmentId)));
-      const delegated =
-        state === null
-          ? undefined
-          : Option.getOrNull(state.snapshot)?.olderSettled?.delegatedCounts;
-      if (older === null || delegated === undefined || delegated.length === 0) return older;
-      const counted = older.delegatedFrom ?? NO_DELEGATORS;
-      const missing = [...new Set(delegated.map((entry) => entry.environmentId))].filter(
-        (id) => !counted.includes(id),
+  const snapshotOf = (get: Atom.AtomContext, environmentId: EnvironmentId) => {
+    const state = shellStateValue(get(shellStateAtom(environmentId)));
+    return state === null ? null : Option.getOrNull(state.snapshot);
+  };
+
+  /**
+   * Delegating environments whose tasks thread lists show on their own: the ones this client
+   * does not have. None while any environment hides tags, which hides every such task.
+   */
+  const listedDelegatorsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): ReadonlyArray<EnvironmentId> => {
+      const delegated = snapshotOf(get, environmentId)?.olderSettled?.delegatedCounts;
+      if (lists === undefined || delegated === undefined) return NO_DELEGATORS;
+      const catalog = get(lists.catalogValueAtom);
+      if (!catalog.isReady) return NO_DELEGATORS;
+      const enabled = new Set(enabledEnvironmentIds(catalog));
+      const unlisted = new Set(
+        delegated.flatMap((entry) =>
+          enabled.has(entry.environmentId) ? [] : [entry.environmentId],
+        ),
       );
-      if (missing.length === 0) return older;
-      return {
-        ...withDelegatedCounts(older, delegated, missing),
-        delegatedFrom: [...counted, ...missing],
-      };
-    }).pipe(Atom.withLabel(`environment-older-settled-with-delegated:${environmentId}`)),
+      if (unlisted.size === 0) return NO_DELEGATORS;
+      for (const id of enabled) {
+        if (get(lists.hiddenThreadTagsAtom(id)) !== null) return NO_DELEGATORS;
+        if (lists.hiddenThreadTagsUnreadAtom && get(lists.hiddenThreadTagsUnreadAtom(id))) {
+          return NO_DELEGATORS;
+        }
+      }
+      return [...unlisted].sort();
+    }).pipe(
+      Atom.withEquality(arrayElementsEqual<EnvironmentId>),
+      Atom.withLabel(`environment-listed-delegators:${environmentId}`),
+    ),
   );
+
+  // Delegated counts stay as the snapshot gave them, so they cost no count reads.
+  const countedAtom = (label: string, all: boolean) =>
+    Atom.family((environmentId: EnvironmentId) => {
+      let last: {
+        readonly older: OlderSettled;
+        readonly delegators: ReadonlyArray<EnvironmentId>;
+        readonly value: OlderSettled;
+      } | null = null;
+      return Atom.make((get): OlderSettled | null => {
+        const older = get(baseOlderSettledAtom(environmentId));
+        const delegated = snapshotOf(get, environmentId)?.olderSettled?.delegatedCounts;
+        if (older === null || delegated === undefined) return older;
+        const delegators = all
+          ? [...new Set(delegated.map((entry) => entry.environmentId))]
+          : get(listedDelegatorsAtom(environmentId));
+        if (delegators.length === 0) return older;
+        if (last?.older === older && arrayElementsEqual(last.delegators, delegators)) {
+          return last.value;
+        }
+        const counts = new Map(older.counts);
+        for (const entry of delegated) {
+          if (delegators.includes(entry.environmentId)) {
+            counts.set(entry.projectId, (counts.get(entry.projectId) ?? 0) + entry.count);
+          }
+        }
+        last = { older, delegators, value: { ...older, counts, delegatedFrom: delegators } };
+        return last.value;
+      }).pipe(Atom.withLabel(`${label}:${environmentId}`));
+    });
+  const olderSettledAtom = countedAtom("environment-older-settled-listed", false);
 
   const pagesKey = (scope: OlderSettledScope, pages: number) =>
     JSON.stringify([
@@ -510,7 +482,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       }
       let frontier: OrchestrationV2OlderSettledCursor = { settledAt: cut.before };
       if (pages === 0) return keep({ reads: [], frontier, status: "ready" });
-      const delegators = get(unlistedDelegatorsAtom(environmentId));
+      const delegators = get(listedDelegatorsAtom(environmentId));
       const reads: OrchestrationV2ThreadFamily[] = [];
       for (let index = 0; index < pages; index += 1) {
         const result = get(
@@ -620,7 +592,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
           generation: state.generation,
           projectIds: scope.projectIds === null ? null : [...scope.projectIds].sort(),
           before: result.frontier,
-          delegators: registry.get(unlistedDelegatorsAtom(scope.environmentId)),
+          delegators: registry.get(listedDelegatorsAtom(scope.environmentId)),
         },
       }),
     );
@@ -633,7 +605,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
      * The same, counting every delegated task the shell left out too. For what a project holds,
      * such as a removal confirm.
      */
-    withAllDelegatedAtom,
+    withAllDelegatedAtom: countedAtom("environment-older-settled-all", true),
     /** Each scope's cut, counts and first `pages` pages. */
     shelfAtom: (
       scopes: ReadonlyArray<{ readonly scope: OlderSettledScope; readonly pages: number }>,
