@@ -402,8 +402,13 @@ export function SettingsScheduledTasksRouteScreen() {
       subscription.remove();
     };
   });
-  const { availableTargets, selectedTargets, selectedProjectKey, projectGroups } =
-    useSettingsEnvironmentFilter();
+  const {
+    availableTargets,
+    selectedTargets,
+    scopeConfigPending,
+    selectedProjectKey,
+    projectGroups,
+  } = useSettingsEnvironmentFilter();
   const selectedGroup = projectGroups.find((group) => group.key === selectedProjectKey);
   const visibleEnvironments = settingsTargetsForProject(
     selectedTargets,
@@ -482,9 +487,11 @@ export function SettingsScheduledTasksRouteScreen() {
           ))
         ) : (
           <Text className="px-2 text-base text-foreground-muted">
-            {availableTargets.length === 0
-              ? gt`Connect an environment to view and create scheduled tasks.`
-              : gt`No environments match these filters. Change the filter above.`}
+            {scopeConfigPending
+              ? gt`Loading…`
+              : availableTargets.length === 0
+                ? gt`Connect an environment to view and create scheduled tasks.`
+                : gt`No environments match these filters. Change the filter above.`}
           </Text>
         )}
       </ScrollView>
@@ -516,7 +523,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
     setSaving,
     draftForEnvironment,
   } = useScheduledTaskEditor();
-  const { availableTargets } = useSettingsEnvironmentFilter();
+  const { availableTargets, scopeConfigPending } = useSettingsEnvironmentFilter();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   // Set once the save lands, so the removal guard lets the editor close.
@@ -674,9 +681,11 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
           />
         ) : (
           <Text className="px-2 text-base text-foreground-muted">
-            {availableTargets.length === 0
-              ? gt`Connect an environment to create a scheduled task.`
-              : gt`No environments match the current filters. Change the filters to create a task.`}
+            {scopeConfigPending
+              ? gt`Loading…`
+              : availableTargets.length === 0
+                ? gt`Connect an environment to create a scheduled task.`
+                : gt`No environments match the current filters. Change the filters to create a task.`}
           </Text>
         )}
       </ScrollView>

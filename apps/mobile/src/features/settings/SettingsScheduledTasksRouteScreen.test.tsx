@@ -16,6 +16,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     preventRemove: null as ((event: { data: { action: unknown } }) => void) | null,
     tasks: [] as ScheduledTask[],
     branches: { refs: [], data: null, error: null } as Record<string, unknown>,
+    connectingFilter: null as Record<string, unknown> | null,
     timePicker: null as {
       value: Date;
       onValueChange: (event: unknown, selected: Date) => void;
@@ -32,6 +33,7 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ isFocused: () => false }),
+  useFocusEffect: () => {},
   usePreventRemove: (_prevent: boolean, callback: NonNullable<typeof mocks.preventRemove>) => {
     mocks.preventRemove = callback;
   },
@@ -123,8 +125,10 @@ vi.mock("./settings-environment-filter", () => ({
       { environmentId: "environment", label: "Environment" },
       { environmentId: "target", label: "Target" },
     ],
+    scopeConfigPending: false,
     selectedProjectKey: null,
     projectGroups: [],
+    ...mocks.connectingFilter,
   }),
 }));
 vi.mock("../../lib/modelOptions", () => ({
@@ -156,7 +160,10 @@ import {
   scheduledTaskEditorSessionAtom,
   startScheduledTaskEditor,
 } from "./scheduled-task-editor-state";
-import { SettingsScheduledTaskEditRouteScreen } from "./SettingsScheduledTasksRouteScreen";
+import {
+  SettingsScheduledTaskEditRouteScreen,
+  SettingsScheduledTasksRouteScreen,
+} from "./SettingsScheduledTasksRouteScreen";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -222,6 +229,18 @@ function button(label: string) {
   if (!element) throw new Error(`Missing button: ${label}`);
   return element;
 }
+it("shows loading while the only environment is still connecting", () => {
+  mocks.connectingFilter = { selectedTargets: [], availableTargets: [], scopeConfigPending: true };
+  using _filter = { [Symbol.dispose]: () => void (mocks.connectingFilter = null) };
+  act(() =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <SettingsScheduledTasksRouteScreen />
+      </RegistryContext.Provider>,
+    ),
+  );
+  expect(container.textContent).toBe("Loading…");
+});
 it("lets Android Back close the discard question", () => {
   act(() => mocks.preventRemove?.({ data: { action: { type: "GO_BACK" } } }));
 

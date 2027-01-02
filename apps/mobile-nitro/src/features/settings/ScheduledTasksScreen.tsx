@@ -78,7 +78,11 @@ import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/Mo
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
 import { ActionRow, Note, SettingsPage, TextBlock, ValueRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
-import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import {
+  settingsConfigPendingAtom,
+  type SettingsTarget,
+  settingsTargetsAtom,
+} from "./EnvironmentPicker.tsx";
 import {
   changeDraftProject,
   createDraft,
@@ -132,6 +136,7 @@ function alertFailure(title: string, result: AtomCommandResult<unknown, unknown>
 export function ScheduledTasksScreen() {
   const m = useMessages();
   const targets = useAtomValue(settingsTargetsAtom);
+  const configPending = useAtomValue(settingsConfigPendingAtom);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -140,7 +145,11 @@ export function ScheduledTasksScreen() {
   return (
     <SettingsPage lazy>
       {targets.length === 0 ? (
-        <Note>{m(msg("Connect an environment to view and create scheduled tasks."))}</Note>
+        <Note>
+          {configPending
+            ? m(msg("Loading…"))
+            : m(msg("Connect an environment to view and create scheduled tasks."))}
+        </Note>
       ) : null}
       {targets.map((target) => (
         <Fragment key={target.environmentId}>
