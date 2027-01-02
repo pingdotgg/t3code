@@ -8,6 +8,7 @@ import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
+  HTML_RENDER_NATIVE_SCROLLBAR_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
   readHtmlRenderSelection,
   htmlRenderFileName,
@@ -215,6 +216,7 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
+          HTML_RENDER_NATIVE_SCROLLBAR_SCRIPT +
           (props.nested ? OVERFLOW_SCRIPT : "") +
           HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
           HTML_RENDER_NATIVE_SELECTION_SCRIPT

@@ -9,6 +9,7 @@ import {
   HTML_RENDER_MAX_TITLE_LENGTH,
   HTML_RENDER_MEASURE_FONTS,
   HTML_RENDER_MEASURE_WIDTHS,
+  HTML_RENDER_SCROLLBAR_SCRIPT,
   htmlRenderTheme,
   htmlRenderThemeFragment,
   injectHtmlRenderBootstrap,
@@ -609,7 +610,7 @@ const make = Effect.gen(function* () {
         HeadlessChrome.measureHtmlRender({
           executable: executable.value,
           noSandbox,
-          html,
+          html: html + HTML_RENDER_SCROLLBAR_SCRIPT,
           widths: MEASURE_WIDTHS,
           onHeight: (width, height) => heights.push([width, height]),
           urlFragment: MEASURE_FRAGMENT,
@@ -832,7 +833,7 @@ const make = Effect.gen(function* () {
       HeadlessChrome.captureHtmlScreenshot({
         executable,
         noSandbox,
-        html: inlined.html,
+        html: inlined.html + HTML_RENDER_SCROLLBAR_SCRIPT,
         width,
         urlFragment: htmlRenderThemeFragment(theme),
         appearance,

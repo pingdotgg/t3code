@@ -1,0 +1,31 @@
+:root {
+  --app-scrollbar-width: 6px;
+  --app-scrollbar-thumb: rgb(128 128 128 / 65%);
+  --app-scrollbar-thumb-hover: rgb(128 128 128 / 85%);
+}
+
+@supports (color: light-dark(black, white)) {
+  :root {
+    /* Keeps the idle thumb above 3:1 (WCAG 1.4.11) on #000; 35% renders as gray 89, just under. */
+    --app-scrollbar-thumb: light-dark(rgb(217 217 217), rgb(255 255 255 / 36%));
+    --app-scrollbar-thumb-hover: light-dark(rgb(191 191 191), rgb(255 255 255 / 45%));
+  }
+}
+
+/* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485 */
+:where(:not(iframe))::-webkit-scrollbar {
+  width: var(--app-scrollbar-width);
+}
+
+:where(:not(iframe))::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:where(:not(iframe))::-webkit-scrollbar-thumb {
+  background: var(--app-scrollbar-thumb);
+  border-radius: 3px;
+}
+
+:where(:not(iframe))::-webkit-scrollbar-thumb:hover {
+  background: var(--app-scrollbar-thumb-hover);
+}
