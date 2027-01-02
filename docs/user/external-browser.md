@@ -6,11 +6,11 @@ Agents can open pages in Chrome (or Edge, Brave, Arc), Firefox (or Zen) or Safar
 
 Turn on **Settings → Labs → Your own browsers** for each environment whose agents may use your browsers. It is off by default, and the settings below appear only once it is on. While it is off, agents cannot use browsers you already paired; you can still revoke those in **Settings → Sharing & access**.
 
-## Install the extension
+## Add a browser
 
-In **Settings → Control → Browser → Your browsers**, choose **Install extension** next to a browser on this computer. For any other browser, open **Other ways to pair**, pick the environment, and choose **Install extension**. On the environment's machine, T3 Code unpacks the extension and shows the folder. For another machine, it shows a command to run there and a link to the `.zip`.
+In **Settings → Control → Browser → Your browsers**, choose **Add browser** and pick the browser. T3 Code then walks you through installing the extension and pairing it. For a browser on another machine, choose **It's on another computer**: you get a command to run there and a link to the `.zip`.
 
-Then load it:
+How you load the extension depends on the browser:
 
 - **Chromium**: open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and pick the folder.
 - **Firefox**: open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and pick `manifest.json` in the folder. Load it again after Firefox restarts.
@@ -21,9 +21,9 @@ On the environment's computer the extension updates with T3 Code. On another com
 
 ## Pair it with an environment
 
-In the desktop app, choose **Set up** next to a browser in **Your browsers** and pick the environments to pair. **Manage** adds more later. Otherwise, open **Other ways to pair**, pick the environment, and do one of these:
+The last step of **Add browser** pairs it. In the desktop app, pick the environments to pair and T3 Code opens the browser for you; **Manage** adds more later. Otherwise, do one of these:
 
-- Open T3 Code in that browser on the computer T3 Code runs on; the extension pairs on its own. **Pair a browser** does this in your default browser. For a T3 Code on another machine, click the T3 Code icon in the browser's toolbar and choose **Pair**.
+- Open T3 Code in that browser on the computer T3 Code runs on; the extension pairs on its own. **Open pairing page** does this in your default browser. For a T3 Code on another machine, click the T3 Code icon in the browser's toolbar and choose **Pair**.
 - Choose **Copy pairing link** and paste it into the extension's popup. A link works once.
 
 On the mobile app, open **Settings → Threads → Your browsers** and choose **New pairing link** to copy or share one. Installing the extension needs the computer the browser is on.
