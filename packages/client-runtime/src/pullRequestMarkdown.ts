@@ -81,7 +81,7 @@ const INDENTED_CODE_PATTERN = /^(?: {4}| {0,3}\t)/u;
 const HTML_COMMENT_START_PATTERN = /^ {0,3}<!--/u;
 const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
 const HTML_PRE_END_PATTERN = /<\/pre>/iu;
-const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
+const BARE_URL_PATTERN = /^<?(https?:\/\/[^\s<>]+)>?$/u;
 const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)$/iu;
 // A destination unescapes backslashed ASCII punctuation and decodes character references
 // (`&amp;`); a link with a reference stays Markdown so its parser decodes it.
