@@ -156,14 +156,13 @@ const make = Effect.gen(function* () {
       action: input.action,
       requestKey,
     });
+    const command = metadataCommand({
+      commandId: updateCommandId,
+      threadId,
+      update: input,
+    });
     const dispatched = yield* threadManagement
-      .dispatch(
-        metadataCommand({
-          commandId: updateCommandId,
-          threadId,
-          update: input,
-        }),
-      )
+      .dispatch(command)
       .pipe(
         Effect.mapError((error) =>
           failure(
@@ -176,12 +175,11 @@ const make = Effect.gen(function* () {
       (stored) => stored.event.type === "thread.metadata-updated",
     );
     // Compare with the title the first rename stored; the thread may have been renamed since.
-    const title = firstLineTitle(input.title) ?? input.title;
     if (
       dispatched.replayed === true &&
-      title !== undefined &&
+      command.title !== undefined &&
       metadataEvent?.event.type === "thread.metadata-updated" &&
-      metadataEvent.event.payload.title !== title
+      metadataEvent.event.payload.title !== command.title
     ) {
       return yield* failure(
         "invalid_request",
