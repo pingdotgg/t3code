@@ -24,6 +24,8 @@ import {
   decodeIterationsJson,
   decodeLabelsJson,
   decodePolicyChecksJson,
+  joinPolicyCheckPages,
+  type AzureDevOpsPolicyCheckPage,
   decodePullRequestCompletionJson,
   decodePullRequestJson,
   decodePullRequestListJson,
@@ -559,7 +561,7 @@ export const make = Effect.gen(function* () {
         operation: "readPolicies",
         cause,
       });
-    const checks: PullRequestCheck[] = [];
+    const pages: AzureDevOpsPolicyCheckPage[] = [];
     const forbiddenMergeStrategies = new Set<AzureDevOpsMergeStrategy>();
     for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
       const result = yield* executeJson({
@@ -581,12 +583,12 @@ export const make = Effect.gen(function* () {
       if (result.stdoutTruncated) return yield* unreadable("Policy output was truncated");
       const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft: input.isDraft });
       if (!Result.isSuccess(page)) return yield* unreadable(page.failure);
-      checks.push(...page.success.checks);
+      pages.push(page.success);
       for (const strategy of page.success.forbiddenMergeStrategies) {
         forbiddenMergeStrategies.add(strategy);
       }
       if (page.success.rawCount < POLICY_EVALUATIONS_PER_PAGE) {
-        return { checks: sortChecks(checks), forbiddenMergeStrategies };
+        return { checks: sortChecks(joinPolicyCheckPages(pages)), forbiddenMergeStrategies };
       }
     }
     return yield* unreadable("Policy evaluations exceeded the read limit");
