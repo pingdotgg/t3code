@@ -1649,6 +1649,28 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });
 
+it("a side chat open beside another thread links back to its parent", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-origin", 1);
+  const sideChat = { ...threadWithHistory("side-origin", 1), sideChatOf: parent.id };
+  const launched = threadWithHistory("launched-origin", 1);
+  using _environment = installFakeEnvironment([parent, sideChat, launched]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${launched.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${launched.id}.`)).toBeVisible();
+  act(() =>
+    useRightPanelStore
+      .getState()
+      .openThread(scopeThreadRef(ENVIRONMENT_ID, launched.id), sideChat.id),
+  );
+  const pane = page.getByTestId("side-thread-pane");
+  await expect.element(pane.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+
+  await userEvent.click(pane.getByRole("button", { name: /Open parent thread/ }));
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${parent.id}`),
+  );
+});
+
 it("a quote a fork inherited from a side chat opens on the reply in the fork", async () => {
   await page.viewport(1400, 900);
   const parent = threadWithHistory("parent-quoted", 1);
