@@ -2,6 +2,7 @@
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import {
   activeOrderKeyAt,
+  activeThreadAnchorTimestampMs,
   sortActiveThreadsByOrderKey,
   type ActiveOrder,
   toSortableTimestamp,
@@ -68,7 +69,10 @@ type InboxThreadInput = Pick<
   "id" | "environmentId" | "createdAt" | "unsettledAt" | "latestRun"
 > &
   Partial<
-    Pick<EnvironmentThreadShell, "activeOrderKey" | "activeOrderAt" | "archivedAt" | "group">
+    Pick<
+      EnvironmentThreadShell,
+      "activeOrderKey" | "activeOrderAt" | "archivedAt" | "captain" | "group"
+    >
   >;
 
 const ORDER_CLOCK_SKEW_MS = 60_000;
@@ -85,9 +89,13 @@ function inboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: number)
 }
 
 function computeInboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: number): string {
+  // Every report from its threads wakes a captain, so its runs are not returns and never move it.
+  if (thread.captain) {
+    const placedAt = activeThreadAnchorTimestampMs(thread);
+    return arrangedInboxKey(thread, placedAt) ?? activeOrderKeyAt(placedAt);
+  }
   const returnedAt = Math.max(
-    toSortableTimestamp(thread.createdAt) ?? 0,
-    toSortableTimestamp(thread.unsettledAt ?? undefined) ?? 0,
+    activeThreadAnchorTimestampMs(thread),
     toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0,
     toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0,
   );
@@ -128,6 +136,7 @@ const originReturns = new Map<string, number>();
 // This client then uses the return it saw before. A client that never saw it uses the formation
 // time: the latest place the thread could have had, and exact when it opened the child mid-run.
 function inboxOriginAt(thread: InboxThreadInput, formedAt: number): number {
+  if (thread.captain) return 0;
   const requestedAt = toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0;
   const completedAt = toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0;
   const key = `${thread.environmentId}:${thread.id}:${formedAt}`;

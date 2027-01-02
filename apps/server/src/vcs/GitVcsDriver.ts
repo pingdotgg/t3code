@@ -3,6 +3,7 @@ import * as NodeBuffer from "node:buffer";
 import * as NodeFSP from "node:fs/promises";
 
 import * as Arr from "effect/Array";
+import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -76,6 +77,7 @@ import {
 import * as CheckpointTargetedRestore from "./checkpointTargetedRestore.ts";
 import { releaseIndexLock } from "./gitIndexLock.ts";
 import { indexRefreshCreatedAt } from "./gitIndexRefreshCopy.ts";
+import { makeLooseCheckpointRefs } from "./gitLooseCheckpointRef.ts";
 import { EXCLUDE_NUL_FILES, isNulFileFailure } from "./gitNulFiles.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
@@ -221,6 +223,10 @@ export interface CreateWorktreeOptions {
    * of swapping it in later under index.lock.
    */
   readonly refreshIndexBeforeReturning?: boolean;
+  /** Repeat it on a retry: a checkout that this launch made and whose hook failed is used again. */
+  readonly launchId?: string;
+  /** Whether somebody else works in that checkout by now, so the retry must leave it alone. */
+  readonly checkoutIsTaken?: (worktreePath: string) => Effect.Effect<boolean>;
 }
 
 export interface GitCommitProgress {
@@ -465,6 +471,8 @@ export interface SavedWorktreeHead {
   readonly refName: string;
 }
 
+export const STAGED_RESTORE = ".t3-restore-";
+
 export class GitVcsDriver extends Context.Service<
   GitVcsDriver,
   {
@@ -649,12 +657,14 @@ export class GitVcsDriver extends Context.Service<
     ) => Effect.Effect<void, GitCommandError>;
     /**
      * Forgets the worktree at `path` when its folder is missing or empty, and the one on `branch`
-     * when its folder is missing.
+     * when its folder is missing. Keeps registrations whose index cannot be verified clean.
      */
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
       readonly path: string;
       readonly branch?: string;
+      /** Also forgets one whose folder has files but no `.git`. */
+      readonly keepsFiles?: boolean;
     }) => Effect.Effect<void, GitCommandError>;
     /**
      * Records what the worktree at `path` has checked out, then runs `removal`, for a thread that
@@ -668,6 +678,24 @@ export class GitVcsDriver extends Context.Service<
       readonly cwd: string;
       readonly path: string;
     }) => Effect.Effect<SavedWorktreeHead | null, GitCommandError>;
+    /** Whether `restoreDeletedWorktree` can. Not with submodules. */
+    readonly holdsDeletedWorktreeHead: (input: {
+      readonly cwd: string;
+      readonly path: string;
+    }) => Effect.Effect<boolean, GitCommandError>;
+    /**
+     * Checks a worktree whose folder is gone out on what Git still holds for it. What is in the
+     * folder stays, and `.git` comes last. `AlreadyExists` names what has to be moved away first.
+     * False with nothing to restore.
+     * A failure can leave a `STAGED_RESTORE` folder beside it, which only a person removes.
+     */
+    readonly restoreDeletedWorktree: (input: {
+      readonly cwd: string;
+      readonly path: string;
+    }) => Effect.Effect<
+      boolean,
+      GitCommandError | PlatformError.PlatformError | Cause.UnknownError | Cause.NoSuchElementError
+    >;
     readonly forgetWorktreeHead: (input: {
       readonly cwd: string;
       readonly saved: SavedWorktreeHead;
@@ -894,6 +922,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const vcsProcess = yield* VcsProcess.VcsProcess;
   const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
+  const looseCheckpointRefs = yield* makeLooseCheckpointRefs;
   // Returns stdout, or null when there is no work tree. A non-repository exits 128 like a broken
   // one, so only Git's message (pinned to the C locale) or a missing cwd tells them apart.
   const probeWorkTree = Effect.fn("GitVcsDriver.probeWorkTree")(function* (
@@ -1203,7 +1232,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ...(env !== undefined ? { env } : {}),
     }).pipe(Effect.map((result) => result.exitCode === 0));
 
-  const resolveCheckpointCommit = (cwd: string, checkpointRef: string) =>
+  const resolveCheckpointCommitWithGit = (cwd: string, checkpointRef: string) =>
     execute({
       operation: "GitVcsDriver.checkpoints.resolveCheckpointCommit",
       cwd,
@@ -1232,6 +1261,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         return Effect.succeed(commit.length > 0 ? commit : null);
       }),
     );
+
+  const resolveCheckpointCommit = Effect.fnUntraced(function* (cwd: string, checkpointRef: string) {
+    const commit = yield* looseCheckpointRefs.resolve(cwd, checkpointRef);
+    return commit ?? (yield* resolveCheckpointCommitWithGit(cwd, checkpointRef));
+  });
 
   // Git reports relative paths from the physical cwd, which can differ from a symlink.
   const resolveGitCommonDir = Effect.fn("GitVcsDriver.resolveGitCommonDir")(function* (

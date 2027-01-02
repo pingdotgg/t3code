@@ -504,6 +504,97 @@ const seedCodexHistory = (input: {
     }
   });
 
+/** A finished Grok Build turn with 1M input tokens. */
+const seedCursorTurn = (input: {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly startedAtMs: number;
+  readonly outputTokens: number;
+  readonly instanceId?: string;
+  readonly deleted?: boolean;
+}) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { id, instanceId = "cursor" } = input;
+    const at = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+    const owner = {
+      thread_id: `thread-${id}`,
+      provider: instanceId,
+      provider_instance_id: instanceId,
+    };
+    const providerThreadId = `provider-thread-${id}`;
+    const run = {
+      id: `run-${id}`,
+      activeAttemptId: `attempt-${id}`,
+      status: "running",
+      modelSelection: { instanceId, model: "grok-4.7" },
+    };
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_threads ${sql.insert({
+      ...owner,
+      provider_thread_id: providerThreadId,
+      driver: "cursor",
+      status: "idle",
+      updated_at: at(input.startedAtMs),
+      payload_json: encodeUnknownJsonString({ nativeThreadRef: { nativeId: input.sessionId } }),
+    })}`;
+    yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+      ...owner,
+      attempt_id: run.activeAttemptId,
+      run_id: run.id,
+      attempt_ordinal: 1,
+      root_node_id: `node-${id}`,
+      provider_thread_id: providerThreadId,
+      status: "completed",
+      payload_json: encodeUnknownJsonString({ nativeThreadId: input.sessionId }),
+    })}`;
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_turns ${sql.insert({
+      provider_turn_id: `turn-${id}`,
+      thread_id: owner.thread_id,
+      provider_thread_id: providerThreadId,
+      node_id: `node-${id}`,
+      run_attempt_id: run.activeAttemptId,
+      ordinal: 1,
+      status: "completed",
+      started_at: at(input.startedAtMs),
+      completed_at: at(input.startedAtMs + 60_000),
+      payload_json: encodeUnknownJsonString({
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 1_000_000,
+          cachedInputTokens: 800_000,
+          cacheCreationTokens: 0,
+          outputTokens: input.outputTokens,
+        },
+      }),
+    })}`;
+    if (input.deleted) {
+      yield* sql`INSERT INTO orchestration_events ${sql.insert({
+        event_id: `event-${id}`,
+        aggregate_kind: "thread",
+        stream_id: owner.thread_id,
+        stream_version: 1,
+        event_type: "run.updated",
+        occurred_at: at(input.startedAtMs),
+        actor_kind: "system",
+        metadata_json: "{}",
+        application_event_version: 2,
+        payload_json: encodeUnknownJsonString(run),
+      })}`;
+    } else {
+      yield* sql`INSERT INTO orchestration_v2_projection_runs ${sql.insert({
+        ...owner,
+        run_id: run.id,
+        ordinal: 1,
+        provider_thread_id: providerThreadId,
+        status: "completed",
+        requested_at: at(input.startedAtMs),
+        payload_json: encodeUnknownJsonString(run),
+      })}`;
+    }
+  });
+
 describe("Codex usage history", () => {
   const historyLayer = CodexUsageHistory.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
   const request = (nativeTurnId: string) => ({
@@ -1177,14 +1268,44 @@ describe("UsageService", () => {
               },
             },
           }) + "\n";
-        const original = call("a", "parent", "claude-example-7.3");
+        const start = (sessionId: string) =>
+          encodeUnknownJsonString({ type: "session.start", data: { sessionId } }) + "\n";
+        const compaction = (id: string) =>
+          encodeUnknownJsonString({
+            type: "session.compaction_complete",
+            id,
+            timestamp: "2026-08-01T10:16:00Z",
+            data: {
+              model: "summary-model",
+              tokensRemoved: 50000,
+              compactionTokensUsed: {
+                ...(id === "summary" ? { model: "summary-model" } : {}),
+                requestCount: 2,
+                inputTokens: 300000,
+                cacheReadTokens: 30,
+                cacheWriteTokens: 5,
+                outputTokens: 7,
+              },
+            },
+          }) + "\n";
+        const original = call("a", "parent", "claude-example-7.3") + compaction("summary");
         const child = call("b", "child", "unknown-model");
         const fork = NodePath.join(root, "fork", "events.jsonl");
+        // Read before the parent, with no calls of its own.
+        const copy = NodePath.join(root, "a-copy", "events.jsonl");
         yield* Effect.promise(async () => {
           await NodeFSP.mkdir(NodePath.join(root, "parent"), { recursive: true });
           await NodeFSP.mkdir(NodePath.dirname(fork), { recursive: true });
-          await NodeFSP.writeFile(NodePath.join(root, "parent", "events.jsonl"), original + child);
-          await NodeFSP.writeFile(fork, original + child + call("c", "fork", "claude-example-7.3"));
+          await NodeFSP.mkdir(NodePath.dirname(copy), { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(root, "parent", "events.jsonl"),
+            start("parent") + original + child,
+          );
+          await NodeFSP.writeFile(copy, start("copy") + original + child);
+          await NodeFSP.writeFile(
+            fork,
+            start("fork") + original + child + call("c", "fork", "claude-example-7.3"),
+          );
           await NodeFSP.writeFile(
             NodePath.join(root, "other.jsonl"),
             call("d", "other", "unexpected"),
@@ -1220,7 +1341,23 @@ describe("UsageService", () => {
           assert.isEmpty(pending.buckets);
           yield* setAccess("allowed");
           const first = yield* read(service);
-          assert.lengthOf(first.buckets, 2);
+          assert.lengthOf(first.buckets, 3);
+          // The parent, its subagent and the fork that made a call.
+          assert.strictEqual(
+            first.sources.find((s) => s.fingerprint.provider === "githubCopilot")?.distinctSessions,
+            3,
+          );
+          const summary = first.buckets.find((b) => b.model === "summary-model");
+          assert.strictEqual(summary?.records, 1);
+          // Two 150k prompts stay below the 200k premium threshold.
+          assert.closeTo(summary?.costUsd ?? NaN, 0.3, 1e-12);
+          assert.deepStrictEqual(summary?.totals, {
+            uncachedInputTokens: 299965,
+            cachedInputTokens: 30,
+            cacheCreationTokens: 5,
+            outputTokens: 7,
+            reasoningTokens: 0,
+          });
           const priced = first.buckets.find((b) => b.model === "claude-example-7.3");
           assert.strictEqual(priced?.provider, "githubCopilot");
           assert.strictEqual(priced?.records, 2);
@@ -1237,9 +1374,11 @@ describe("UsageService", () => {
             1,
           );
           yield* service.awaitPersisted;
-          yield* Effect.promise(() => NodeFSP.appendFile(fork, call("e", "fork", "unknown-model")));
+          yield* Effect.promise(() =>
+            NodeFSP.appendFile(fork, call("e", "fork", "unknown-model") + compaction("next")),
+          );
           const restarted = yield* UsageService.make;
-          assert.strictEqual(totalOutputTokens(yield* read(restarted)), 80);
+          assert.strictEqual(totalOutputTokens(yield* read(restarted)), 94);
           yield* restarted.awaitPersisted;
           yield* setAccess("allowed", NodePath.join(home, "other-copilot"));
           const moved = yield* UsageService.make;
@@ -1253,6 +1392,13 @@ describe("UsageService", () => {
               home,
               settings,
               ratesDocument: {
+                "summary-model": {
+                  input_cost_per_token: 1e-6,
+                  cache_read_input_token_cost: 1e-6,
+                  cache_creation_input_token_cost: 1e-6,
+                  output_cost_per_token: 0,
+                  input_cost_per_token_above_200k_tokens: 2e-6,
+                },
                 "claude-example-7-3": {
                   input_cost_per_token: 0.000002,
                   output_cost_per_token: 0.000004,
@@ -1590,6 +1736,111 @@ describe("UsageService", () => {
           ),
         );
       }),
+  );
+
+  it.effect("fills gaps in Cursor account history with recorded turns, counting each once", () =>
+    Effect.gen(function* () {
+      const { home } = yield* setup;
+      yield* TestClock.setTime(CURSOR_NOW);
+      const cursor = makeFakeCursor();
+      const layer = (prefix: string) =>
+        layerService({
+          prefix,
+          home,
+          environment: { CURSOR_API_KEY: "test-key" },
+          settings: {
+            providerInstances: {
+              [ProviderInstanceId.make("cursor")]: { driver: ProviderDriverKind.make("cursor") },
+              [ProviderInstanceId.make("cursor-hidden")]: {
+                driver: ProviderDriverKind.make("cursor"),
+                usageAccess: "denied",
+              },
+            },
+          },
+          ratesDocument: {
+            "xai/grok-4.7": {
+              input_cost_per_token: 1e-6,
+              cache_read_input_token_cost: 1e-6,
+              output_cost_per_token: 0,
+              input_cost_per_token_above_200k_tokens: 2e-6,
+            },
+          },
+        });
+      const read = { ...WINDOW, awaitRefresh: true };
+      const reported = { timestampMs: CURSOR_NOW - HOUR_MS / 2 + 2_000, outputTokens: 20 };
+
+      const stale = yield* Effect.gen(function* () {
+        const sessionId = "conversation-1";
+        yield* seedCursorTurn({
+          id: "old",
+          sessionId,
+          startedAtMs: CURSOR_NOW - 30 * HOUR_MS,
+          outputTokens: 10,
+          deleted: true,
+        });
+        yield* seedCursorTurn({
+          id: "new",
+          sessionId,
+          startedAtMs: CURSOR_NOW - HOUR_MS / 2,
+          outputTokens: 20,
+        });
+        yield* seedCursorTurn({
+          id: "next",
+          sessionId,
+          startedAtMs: CURSOR_NOW - HOUR_MS / 2 + 3 * 60_000,
+          outputTokens: 40,
+        });
+        yield* seedCursorTurn({
+          id: "hidden",
+          sessionId: "conversation-2",
+          startedAtMs: CURSOR_NOW - 2 * HOUR_MS,
+          outputTokens: 500,
+          instanceId: "cursor-hidden",
+        });
+        const service = yield* makeWithCursor(cursor.read);
+        const empty = yield* service.readSummary(read);
+        assert.deepStrictEqual(
+          empty.buckets.map(({ model, totals }) => [model, totals.outputTokens]),
+          [
+            ["grok-4.7", 10],
+            ["grok-4.7", 60],
+          ],
+        );
+        // A turn sums many requests, so its total does not reach the long-context rate.
+        assert.closeTo(empty.buckets[0]!.costUsd, 1, 1e-9);
+        assert.strictEqual(empty.buckets[0]!.t3CostUsd, 1);
+
+        // The event replaces only its own turn, not the one that followed two minutes later.
+        cursor.state.events = [reported];
+        yield* TestClock.adjust(Duration.minutes(2));
+        const filled = yield* service.readSummary(read);
+        assert.strictEqual(totalOutputTokens(filled), 70);
+        assert.strictEqual(
+          filled.sources.reduce((sum, source) => sum + source.distinctSessions, 0),
+          1,
+        );
+        return empty;
+      }).pipe(Effect.provide(layer("cursor-turns-a")));
+
+      // Another machine already read the events for both newer turns.
+      cursor.state.events = [
+        reported,
+        { timestampMs: reported.timestampMs + 3 * 60_000, outputTokens: 40 },
+      ];
+      const fresh = yield* Effect.gen(function* () {
+        const service = yield* makeWithCursor(cursor.read);
+        return yield* service.readSummary(read);
+      }).pipe(Effect.provide(layer("cursor-turns-b")));
+      const merged = mergeUsage(
+        [
+          { environmentId: EnvironmentId.make("a"), label: "a", summary: stale },
+          { environmentId: EnvironmentId.make("b"), label: "b", summary: fresh },
+        ],
+        fresh.contractVersion,
+      );
+      assert.strictEqual(merged.outputTokens, 70);
+      assert.strictEqual(merged.sessions, 1);
+    }),
   );
 
   it.effect("reads the Cursor account of an API key or T3 sign-in instead of a CLI login", () =>

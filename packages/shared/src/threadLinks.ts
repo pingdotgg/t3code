@@ -108,17 +108,9 @@ function parseHostedThreadLinkPath(path: string): ThreadLink | null {
   }
 }
 
-// First path segments the web app or its server serve as something other than `/$env/$thread`.
-const NON_THREAD_SEGMENTS = new Set([
-  "api",
-  "assets",
-  "attachments",
-  "draft",
-  "mcp",
-  "oauth",
-  "projects",
-  "settings",
-]);
+// An app origin can serve other two-segment paths, such as files behind the same proxy. Servers
+// name their environment with a UUID, which tells `/$env/$thread` from those without a lookup.
+const SHORT_THREAD_PATH = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\//i;
 
 function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): ThreadLink | null {
   const url = parseUrl(href);
@@ -129,9 +121,7 @@ function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): Th
     return parseHostedThreadLinkPath(url.pathname.slice("/threads/".length));
   }
   const path = url.pathname.slice(1);
-  return NON_THREAD_SEGMENTS.has(path.slice(0, path.indexOf("/")))
-    ? null
-    : parseHostedThreadLinkPath(path);
+  return SHORT_THREAD_PATH.test(path) ? parseHostedThreadLinkPath(path) : null;
 }
 
 /**
