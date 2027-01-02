@@ -27,6 +27,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     hasSoftwareKeyboard: false,
     isLiteralPendingAnswer: false,
     readPromptHistory: () => ({ entries: [], earlier: null }),
+    editLatestQueuedMessage: () => false,
     canRecallPromptHistory: () => false,
     pendingPromptHistoryRef: { current: null },
     promptHistoryPositionRef: { current: null },

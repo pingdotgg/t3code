@@ -222,10 +222,7 @@ export function QueuedRunsControl({
     },
     // Leave the key to caret navigation while editing.
     editLatest(repeat) {
-      const latest = queued.at(-1);
       if (
-        !latest ||
-        latest.context?.guest !== undefined ||
         props.editingRunId !== null ||
         props.isSavingEdit === true ||
         props.editBlockedReason !== null ||
@@ -233,6 +230,11 @@ export function QueuedRunsControl({
       ) {
         return false;
       }
+      // The newest message is not editable until the server has it, so hold the key
+      // instead of opening an older one.
+      if (optimisticQueued.length > 0) return true;
+      const latest = queued.at(-1);
+      if (!latest || latest.context?.guest !== undefined) return false;
       if (!repeat) {
         setShowAll(true);
         props.onEditQueuedRun({

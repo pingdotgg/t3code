@@ -27,7 +27,7 @@ After a stop or restart, choose **Resume** in an empty composer to release pause
 
 ## Prompt stash
 
-On web and desktop, `Cmd/Ctrl+S` stashes a draft after uploads finish. Press it in an empty composer to restore. Uploaded files require the original environment and expire after 24 hours. Choose **Attach again** if needed. Use Up and Down in an empty composer to recall sent prompts.
+On web and desktop, `Cmd/Ctrl+S` stashes a draft after uploads finish. Press it in an empty composer to restore. Uploaded files require the original environment and expire after 24 hours. Choose **Attach again** if needed. Use Up and Down in an empty composer to recall sent prompts. While messages are queued, Up edits the newest queued message instead.
 
 ## Edit an earlier prompt
 
