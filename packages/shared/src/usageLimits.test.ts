@@ -1337,6 +1337,29 @@ describe("/usage-limits", () => {
       { id: "codex", limits: { ...expected, resetCredits: { availableCount: 2 } } },
     ]);
 
+    const upgraded = {
+      ...signedIn,
+      instanceId: ProviderInstanceId.make("codex-upgraded"),
+      auth: { ...auth, label: "ChatGPT Pro" },
+      usageLimits: { checkedAt: "2026-09-03T11:15:00.000Z", windows: [window] },
+    };
+    const twoLogins = collectProviderUsageLimits(
+      upgraded.instanceId,
+      [{ ...signedIn, auth: { ...auth, label: "ChatGPT Plus" } }, upgraded],
+      [],
+      now,
+      null,
+      connected({ ...signedIn, usageLimits: newer }),
+    );
+    expect(twoLogins?.accounts).toMatchObject([
+      {
+        instanceId: upgraded.instanceId,
+        plan: "ChatGPT Pro",
+        resetCreditInput: { instanceId: signedIn.instanceId },
+        limits: { ...expected, resetCredits: { availableCount: 2 } },
+      },
+    ]);
+
     const routed = provider({
       auth: { status: "authenticated", type: "customEndpoint", endpoint: "http://hub:8317" },
     });

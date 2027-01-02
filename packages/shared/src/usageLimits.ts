@@ -1422,8 +1422,7 @@ export function collectProviderUsageLimits(
     if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
     const accountKey = resolveKey(nativeReport(provider));
     if (routedKeys && (accountKey === null || !routedKeys.has(accountKey))) continue;
-    const own = { provider, limits: provider.usageLimits };
-    const snapshot = latest ? { provider, limits: latest.native(provider, own.limits) } : own;
+    const snapshot = { provider, limits: provider.usageLimits };
     const key = accountKey ?? `instance:${provider.instanceId}`;
     const previous = nativeByAccount.get(key);
     const previousUsable = previous ? limitsNotice(previous.usage.limits) === null : false;
@@ -1435,17 +1434,21 @@ export function collectProviderUsageLimits(
         Date.parse(snapshot.limits.checkedAt) > Date.parse(previous.usage.limits.checkedAt));
     const previousCredit = previous?.credits;
     const credits =
-      own.limits.resetCredits &&
+      snapshot.limits.resetCredits &&
       (!previousCredit ||
-        Date.parse(own.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
-        ? own
+        Date.parse(snapshot.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
+        ? snapshot
         : (previousCredit ?? null);
     nativeByAccount.set(key, {
       usage: providerWins ? snapshot : previous.usage,
       credits,
     });
   }
-  const native = [...nativeByAccount.values()];
+  // Refresh only after choosing: equal readings would hide which login has the current plan.
+  const native = [...nativeByAccount.values()].map(({ usage: { provider, limits }, credits }) => ({
+    usage: { provider, limits: latest ? latest.native(provider, limits) : limits },
+    credits,
+  }));
   const nativeAccountKeys = new Set(
     native.flatMap(({ usage: { provider, limits } }) => {
       const key = resolveKey(nativeReport(provider));
