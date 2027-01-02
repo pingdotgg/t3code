@@ -399,6 +399,7 @@ it.effect("a picked image keeps its uploaded bytes in the saved draft", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
     yield* TestFiles.choose([pngFile("shot.png")]);
     yield* TestClock.adjust("1 second");
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
     const api = yield* ComposerApi.ComposerApi;
     const draft = Option.getOrThrow(
       yield* api.loadDraft(
