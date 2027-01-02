@@ -198,6 +198,30 @@ describe("ranking what a search found", () => {
     expect(entries.map((entry) => entry.number)).toEqual([1, 2, 3]);
   });
 
+  it("deduplicates pull requests across host and repository casing differences", () => {
+    const upper = row({ number: 1, host: "GitHub.com", repository: "Pingdotgg/T3Code" });
+    const lower = row({ number: 1, host: "github.com", repository: "pingdotgg/t3code" });
+
+    const { entries } = pullRequestGroups({
+      known: [upper],
+      baseline: [lower],
+      providers: [],
+      viewers: VIEWERS,
+      involvement: "all",
+      localFilters: {},
+      hasLocalFilters: false,
+      text: "pull",
+      answeredLocally: false,
+      baselineEmpty: false,
+      held: undefined,
+      authored: undefined,
+      reviewing: undefined,
+      partitionsWanted: false,
+    });
+
+    expect(entries).toHaveLength(1);
+  });
+
   it("matches whitespace-separated terms anywhere in a pull request", () => {
     const pr = row({ number: 42, title: "Fix bitbucket pull request commit links" });
     expect(matchesPullRequestQuery(pr, "bitbucket comm")).toBe(true);

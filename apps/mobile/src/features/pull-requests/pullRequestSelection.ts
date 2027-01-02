@@ -1,5 +1,17 @@
 import type { NavigationState } from "@react-navigation/native";
-import { pullRequestListKey } from "./pullRequestList";
+import type { EnvironmentPullRequestListEntry } from "./pullRequestList";
+
+/** Whether a row is the one a selected key, spelled as its route spells it, names. */
+export function isSelectedPullRequest(
+  selectedKey: string | null | undefined,
+  row: EnvironmentPullRequestListEntry,
+) {
+  const key = `${row.environmentId}:${row.host}:${row.repository}:${row.number}`;
+  // Azure rows carry a bare repository name; two that differ only in case are two repositories.
+  return row.provider === "azure-devops"
+    ? selectedKey === key
+    : selectedKey?.toLowerCase() === key.toLowerCase();
+}
 
 export function selectedPullRequestKey(state: Pick<NavigationState, "routes" | "index">) {
   for (let index = state.index; index >= 0; index--) {
@@ -19,11 +31,7 @@ export function selectedPullRequestKey(state: Pick<NavigationState, "routes" | "
       typeof params.repository === "string" &&
       typeof params.number === "number"
     ) {
-      return `${params.environmentId}:${pullRequestListKey({
-        host: params.host,
-        repository: params.repository,
-        number: params.number,
-      })}`;
+      return `${params.environmentId}:${params.host}:${params.repository}:${params.number}`;
     }
     if (route.name === "PullRequest") return null;
   }

@@ -108,10 +108,15 @@ export function pullRequestProjectChoices<
   );
 }
 
+/** One key per listed pull request, however its host and repository are capitalized. */
 export function pullRequestListKey(
-  item: Pick<PullRequestListEntry, "host" | "repository" | "number">,
+  entry: Pick<PullRequestListEntry, "provider" | "host" | "repository" | "number" | "url">,
 ) {
-  return `${item.host.toLowerCase()}:${item.repository.toLowerCase()}:${item.number}`;
+  // Azure rows carry a bare repository name, which repeats across organizations; the URL does not.
+  // Keys are rebuilt for every row while typing a search, so the URL is not parsed here.
+  return entry.provider === "azure-devops"
+    ? entry.url.toLowerCase()
+    : `${entry.host.toLowerCase()}:${entry.repository.toLowerCase()}:${entry.number}`;
 }
 
 const FILTER_CHOICE_LIMIT = 100;
