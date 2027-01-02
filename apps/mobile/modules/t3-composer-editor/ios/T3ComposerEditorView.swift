@@ -131,6 +131,8 @@ private final class ComposerBackGestureBlocker: UIPanGestureRecognizer, UIGestur
 private final class ComposerTextView: UITextView {
   private static let pastedImageDirectoryName = "t3-composer-paste"
   private static let stalePastedImageAge: TimeInterval = 60 * 60
+  /// Encoding a pasted image and writing it to disk would stall typing on the main thread.
+  private static let pasteStagingQueue = DispatchQueue(label: "t3.composer.paste-staging", qos: .userInitiated)
   private static let readOnlyActions = Set([
     "cut:",
     "delete:",
@@ -310,11 +312,15 @@ private final class ComposerTextView: UITextView {
 
     let images = pasteboard.images ?? []
     if !images.isEmpty {
-      let urls = images.compactMap(Self.writeTemporaryImage)
-      if !urls.isEmpty {
-        onPasteImages?(urls)
-        return
+      let generation = imagePasteGeneration
+      onPasteImagesPending?(images.count)
+      Self.pasteStagingQueue.async { [weak self] in
+        let urls = images.compactMap(Self.writeTemporaryImage)
+        DispatchQueue.main.async {
+          Self.finishPaste(in: self, urls: urls, count: images.count, generation: generation)
+        }
       }
+      return
     }
     // pasteboard.string is only the first item; super.paste inserts every text item.
     if !bypassTextPasteInterception,
@@ -425,25 +431,34 @@ private final class ComposerTextView: UITextView {
       }
     }
 
-    group.notify(queue: .main) { [weak self] in
-      let discardFiles = {
-        files.compactMap { $0.flatMap(URL.init(string:)) }.forEach { try? FileManager.default.removeItem(at: $0) }
-      }
-      guard let self, self.imagePasteGeneration == generation else {
-        discardFiles()
-        return
-      }
-      defer { self.onPasteImagesPending?(-providers.count) }
-      guard !self.isReadOnly else {
-        discardFiles()
-        return
-      }
+    group.notify(queue: Self.pasteStagingQueue) { [weak self] in
       let urls = zip(images, files).compactMap { image, file in
         file ?? image.flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
       }
-      if !urls.isEmpty {
-        self.onPasteImages?(urls)
+      DispatchQueue.main.async {
+        Self.finishPaste(in: self, urls: urls, count: providers.count, generation: generation)
       }
+    }
+  }
+
+  /// Staged files are dropped when the editor reset, locked or went away while they were written.
+  private static func finishPaste(in editor: ComposerTextView?, urls: [String], count: Int, generation: Int) {
+    let discard = {
+      pasteStagingQueue.async {
+        urls.compactMap(URL.init(string:)).forEach { try? FileManager.default.removeItem(at: $0) }
+      }
+    }
+    guard let editor, editor.imagePasteGeneration == generation else {
+      discard()
+      return
+    }
+    defer { editor.onPasteImagesPending?(-count) }
+    guard !editor.isReadOnly else {
+      discard()
+      return
+    }
+    if !urls.isEmpty {
+      editor.onPasteImages?(urls)
     }
   }
 

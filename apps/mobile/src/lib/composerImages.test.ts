@@ -70,12 +70,30 @@ vi.mock("expo-file-system", () => ({
       files.set(destination.uri, { ...entry });
     }
 
+    // Pasted images must not cross into JS as base64 text.
     async base64(): Promise<string> {
+      throw new Error("base64 read");
+    }
+
+    async bytes(): Promise<Uint8Array> {
       const entry = files.get(this.uri);
-      if (!entry || entry.deleted) {
-        throw new Error("missing file");
-      }
-      return entry.base64;
+      if (!entry || entry.deleted) throw new Error("missing file");
+      return Buffer.from(entry.base64, "base64");
+    }
+
+    open() {
+      const entry = files.get(this.uri);
+      if (!entry || entry.deleted) throw new Error("missing file");
+      let offset = 0;
+      const bytes = Buffer.from(entry.base64, "base64");
+      return {
+        readBytes: async (length: number) => {
+          const chunk = bytes.subarray(offset, offset + length);
+          offset += chunk.byteLength;
+          return chunk;
+        },
+        close: () => {},
+      };
     }
 
     delete(): void {
@@ -126,7 +144,7 @@ vi.mock("expo", () => ({
 
 vi.mock("expo-crypto", () => ({
   CryptoDigestAlgorithm: { SHA256: "SHA-256" },
-  digestStringAsync: async (_algorithm: string, data: string) => `sha256:${data}`,
+  digest: async (_algorithm: string, data: Uint8Array) => Uint8Array.from(data).buffer,
 }));
 
 vi.mock("./uuid", () => ({
@@ -158,12 +176,13 @@ describe("native pasted image cleanup", () => {
         mimeType: "image/jpeg",
         fileUri: `${STORED}-pasted-image.jpeg`,
         previewUri: `${STORED}-pasted-image.jpeg`,
-        contentDigest: "sha256:aGVsbG8=",
+        contentDigest: "bytes:68656c6c6f",
       }),
     ]);
     expect(attachments[0]).not.toHaveProperty("dataUrl");
     expect(files.get(`${STORED}-pasted-image.jpeg`)?.base64).toBe("aGVsbG8=");
     expect(files.get(uri)?.deleted).toBe(false);
+    expect(files.get(`${STORED}-pasted-image`)?.deleted).toBe(true);
   });
 
   it("renders unsupported images to JPEG and removes the cache file after attaching", async () => {
@@ -235,6 +254,26 @@ describe("native pasted image cleanup", () => {
     expect(attachments).toHaveLength(1);
     expect(files.get(`${STORED}-pasted-image.png`)?.base64).toBe(pngBase64);
     expect(manipulator.manipulate).not.toHaveBeenCalled();
+  });
+
+  it("scales a local PNG over 2000px from its file header", async () => {
+    const header = new Uint8Array(24);
+    header.set([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    new DataView(header.buffer).setUint32(16, 1080);
+    new DataView(header.buffer).setUint32(20, 4000);
+    const uri = "file:///tmp/t3-composer-paste/tall.png";
+    files.set(uri, { base64: Buffer.from(header).toString("base64"), deleted: false });
+    manipulator.state.sourceSize = { width: 1080, height: 4000 };
+
+    const { attachments } = await convertPastedImagesToAttachments({ uris: [uri] });
+
+    expect(attachments).toEqual([
+      expect.objectContaining({ mimeType: "image/png", contentDigest: "bytes:72656e6465726564" }),
+    ]);
+    expect(files.get(`${STORED}-pasted-image.png`)?.base64).toBe("cmVuZGVyZWQ=");
+    expect(files.get("file:///cache/rendered.png")?.deleted).toBe(true);
   });
 
   it("converts HEIC without forcing a 2000px resize when resizeImages is false", async () => {

@@ -26,7 +26,7 @@ function decodeBase64HeaderBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-async function readLocalImageHeaderBytes(uri: string): Promise<Uint8Array | null> {
+export async function readLocalImageHeaderBytes(uri: string): Promise<Uint8Array | null> {
   if (!uri.startsWith("file:")) return null;
   try {
     const { File, FileMode } = await import("expo-file-system");
@@ -182,6 +182,34 @@ async function readImageFileHeaderBytes(uri: string): Promise<Uint8Array | null>
     const { File } = await import("expo-file-system");
     return decodeBase64HeaderBytes(await new File(uri).base64());
   } catch {
+    return null;
+  }
+}
+
+/** Like fitComposerImage, for an image whose bytes stay out of JS: `uri` is its local file. */
+export async function fitPastedImageFile(image: {
+  readonly uri: string;
+  /** What the image is rendered from, when `uri` is a copy of it. */
+  readonly renderUri: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly resize?: boolean;
+}): Promise<{ sizeBytes: number; uri: string } | null> {
+  const exceedsByteLimit = image.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
+  if (image.resize === false && !exceedsByteLimit) return null;
+  const mimeType = downscalableImageMimeType(image.mimeType);
+  if (mimeType === null) return null;
+  try {
+    if (image.resize !== false && !exceedsByteLimit) {
+      const bytes = await readLocalImageHeaderBytes(image.uri);
+      const dimensions = bytes === null ? null : readImageDimensions(bytes);
+      if (dimensions === null || fitImageAttachmentSize(dimensions) === null) return null;
+    }
+    return await renderPhotoFile(image.renderUri, mimeType === "image/png" ? "png" : "jpeg", {
+      resize: image.resize,
+    });
+  } catch (error) {
+    console.warn("[composer-images] could not scale an oversized image", error);
     return null;
   }
 }

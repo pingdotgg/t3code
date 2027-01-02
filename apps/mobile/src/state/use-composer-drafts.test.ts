@@ -1017,6 +1017,17 @@ describe("mobile composer drafts", () => {
     });
     const storedKey = "new-task:environment-1:project-stored-pastes";
     appendComposerDraftAttachments(storedKey, [makeStoredPaste("red", "digest-red")]);
+    // A draft saved before pastes hashed raw bytes: pasting the same image again is still a repeat.
+    const upgradedKey = "new-task:environment-1:project-upgraded-pastes";
+    appendComposerDraftAttachments(upgradedKey, [makeStoredPaste("saved", "digest-of-base64")]);
+    appendComposerDraftAttachments(upgradedKey, [
+      makeStoredPaste("again", "bytes:010203"),
+      { ...makeStoredPaste("other", "bytes:0102030405"), sizeBytes: 5 },
+    ]);
+    expect(
+      appAtomRegistry.get(composerDraftsAtom)[upgradedKey]?.attachments.map(({ id }) => id),
+    ).toEqual(["saved", "other"]);
+
     const repeatCleanup = Promise.withResolvers<void>();
     onTestFinished(() => {
       composerAttachmentCleanupMocks.remove.mockImplementation(async () => undefined);

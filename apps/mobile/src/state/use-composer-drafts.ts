@@ -86,7 +86,11 @@ import {
   registerComposerAttachmentUnusedHandler,
   retainComposerAttachmentFileForPreview,
 } from "../lib/composerAttachmentPreviewRetention";
-import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../lib/composerImages";
+import {
+  isRawBytesDigest,
+  type DraftComposerAttachment,
+  type FileBackedComposerAttachment,
+} from "../lib/composerImages";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -1698,7 +1702,12 @@ function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment
   if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
   if (a.type !== "image" || b.type !== "image") return true;
   if (a.contentDigest !== undefined && b.contentDigest !== undefined) {
-    return a.contentDigest === b.contentDigest;
+    // A draft saved by an older version hashed base64 text, which cannot be compared with a hash
+    // of bytes without reading the file; the name, type and byte size checked above then decide.
+    return (
+      isRawBytesDigest(a.contentDigest) !== isRawBytesDigest(b.contentDigest) ||
+      a.contentDigest === b.contentDigest
+    );
   }
   return a.dataUrl === b.dataUrl && a.fileUri === b.fileUri;
 }

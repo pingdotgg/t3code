@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
@@ -37,10 +39,15 @@ import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+private val imagePasteExecutor =
+  Executors.newSingleThreadExecutor { Thread(it, "t3-composer-paste").apply { isDaemon = true } }
+private val mainHandler = Handler(Looper.getMainLooper())
 
 class HybridComposerEditorView
 private constructor(
@@ -202,8 +209,8 @@ private constructor(
     editor.onLargeTextPaste = { pastedText ->
       onPasteText?.callAndForget(pastedText, readDocument())
     }
-    editor.onImagePaste = { urls, providerFailed ->
-      onPasteImages?.callAndForget(urls.toTypedArray(), false, providerFailed)
+    editor.onImagePaste = { urls, loading, providerFailed ->
+      onPasteImages?.callAndForget(urls.toTypedArray(), loading, providerFailed)
     }
     editor.setOnFocusChangeListener { _, focused ->
       onFocusChange?.callAndForget(focused)
@@ -480,7 +487,9 @@ class ComposerEditText(context: Context) : EditText(context) {
   var onSelection: (() -> Unit)? = null
   var onChipTapped: ((ComposerChip) -> Unit)? = null
   var onLargeTextPaste: ((String) -> Unit)? = null
-  var onImagePaste: ((List<String>, Boolean) -> Unit)? = null
+  var onImagePaste: ((urls: List<String>, loading: Boolean, providerFailed: Boolean) -> Unit)? = null
+  private var pendingImagePastes = 0
+  private val imagePasteGrants = HashSet<Any>()
 
   private var activeChips: Array<ComposerChip> = emptyArray()
   private var downX = 0f
@@ -501,7 +510,7 @@ class ComposerEditText(context: Context) : EditText(context) {
 
     ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/plain")) { _, payload ->
       val clip = payload.clip
-      if (pasteImages(clip)) return@setOnReceiveContentListener null
+      if (pasteImages(clip, payload)) return@setOnReceiveContentListener null
       if (hasTextPasteHandler) {
         val text = (0 until clip.itemCount)
           .mapNotNull { clip.getItemAt(it).coerceToText(context)?.toString() }
@@ -689,19 +698,28 @@ class ComposerEditText(context: Context) : EditText(context) {
     return false
   }
 
-  private fun pasteImages(clip: ClipData): Boolean {
+  /** [grant] is the keyboard's payload: its read access to the URIs ends when it is collected. */
+  private fun pasteImages(clip: ClipData, grant: Any? = null): Boolean {
     if (!hasImagePasteHandler) return false
-    val urls = ArrayList<String>()
-    var failed = false
+    val images = ArrayList<Pair<Uri, String>>()
     for (i in 0 until clip.itemCount) {
       val uri = clip.getItemAt(i).uri ?: continue
       val mime = context.contentResolver.getType(uri) ?: continue
-      if (!mime.startsWith("image/")) continue
-      val url = copyImageUriToTempFile(uri, mime)
-      if (url == null) failed = true else urls.add(url)
+      if (mime.startsWith("image/")) images.add(uri to mime)
     }
-    if (urls.isEmpty() && !failed) return false
-    onImagePaste?.invoke(urls, failed)
+    if (images.isEmpty()) return false
+    pendingImagePastes += 1
+    grant?.let(imagePasteGrants::add)
+    onImagePaste?.invoke(emptyList(), true, false)
+    // Copying a provider's stream can take seconds, which would freeze typing on the UI thread.
+    imagePasteExecutor.execute {
+      val urls = images.mapNotNull { (uri, mime) -> copyImageUriToTempFile(uri, mime) }
+      mainHandler.post {
+        grant?.let(imagePasteGrants::remove)
+        pendingImagePastes -= 1
+        onImagePaste?.invoke(urls, pendingImagePastes > 0, urls.size != images.size)
+      }
+    }
     return true
   }
 

@@ -17,7 +17,6 @@ import * as Schema from "effect/Schema";
 import type { ImagePickerResult } from "expo-image-picker";
 import type { DocumentPickerResult } from "expo-document-picker";
 import { getMessages, msg } from "gt-react-native";
-import { estimateBase64ByteSize } from "./base64";
 import {
   COMPOSER_ATTACHMENT_DIRECTORY,
   isComposerAttachmentFileRetained,
@@ -28,10 +27,10 @@ import { imageMimeType, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import {
-  fitComposerImage,
   fitComposerImageFile,
+  fitPastedImageFile,
+  readLocalImageHeaderBytes,
   removePhotoRender,
-  renderPhoto,
   renderPhotoFile,
 } from "./composerImageFit";
 import { beginForegroundHandoff } from "./foreground-handoff";
@@ -798,6 +797,35 @@ export async function convertPastedFilesToAttachments(input: {
   return { attachments, error };
 }
 
+const RAW_BYTES_DIGEST_PREFIX = "bytes:";
+
+/** False for a digest saved before pastes hashed the file's bytes; those hashed its base64 text. */
+export function isRawBytesDigest(digest: string): boolean {
+  return digest.startsWith(RAW_BYTES_DIGEST_PREFIX);
+}
+
+async function rawBytesDigest(uri: string): Promise<string> {
+  const { File } = await import("expo-file-system");
+  const { CryptoDigestAlgorithm, digest } = await import("expo-crypto");
+  const hash = await digest(CryptoDigestAlgorithm.SHA256, await new File(uri).bytes());
+  const hex = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0"));
+  return RAW_BYTES_DIGEST_PREFIX + hex.join("");
+}
+
+/** A local copy of an Android provider's image, or null when it is over the image limit. */
+async function stagePastedContentImage(uri: string): Promise<string | null> {
+  try {
+    return await persistComposerAttachmentFile(
+      uri,
+      "pasted-image",
+      PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+    );
+  } catch (error) {
+    if (isComposerFileValidationError(error)) return null;
+    throw error;
+  }
+}
+
 /** Leave out existingCount when the draft store caps after its duplicate check. */
 export async function convertPastedImagesToAttachments(input: {
   readonly uris: ReadonlyArray<string>;
@@ -823,50 +851,53 @@ export async function convertPastedImagesToAttachments(input: {
       if (index >= Math.max(0, remainingSlots)) {
         continue;
       }
-      const file = new File(uri);
-      const reportedMimeType = file.type;
+      const reportedMimeType = new File(uri).type;
       const originalName = input.previewNames?.[index];
-      const previewBase64 = originalName === undefined ? undefined : await file.base64();
+      // A provider's stream can be slow or unsized, so it is copied natively before it is measured.
+      const staged = uri.startsWith("content:") ? await stagePastedContentImage(uri) : uri;
+      if (staged !== null && staged !== uri) temporaryUris.push(staged);
+      const localUri = staged ?? uri;
+      const headerBytes =
+        originalName === undefined ? null : await readLocalImageHeaderBytes(localUri);
       const sourceMimeType =
-        previewBase64 !== undefined
-          ? (imageMimeTypeFromBytes(
-              Uint8Array.from(atob(previewBase64.slice(0, 16)), (byte) => byte.charCodeAt(0)),
-            ) ?? "image/*")
+        originalName !== undefined
+          ? ((headerBytes === null ? null : imageMimeTypeFromBytes(headerBytes)) ?? "image/*")
           : reportedMimeType?.startsWith("image/")
             ? reportedMimeType
             : mimeTypeFromUri(uri);
       let mimeType = isProviderSendTurnSupportedImageMimeType(sourceMimeType)
         ? sourceMimeType
         : "image/jpeg";
-      const rendered =
-        mimeType === sourceMimeType
-          ? null
-          : await renderPhoto(uri, "jpeg", { resize: input.resizeImages });
-      const pastedBase64 = rendered?.base64 ?? previewBase64 ?? (await file.base64());
-      const fitted =
-        rendered ??
-        (await fitComposerImage({
-          uri,
-          mimeType,
-          base64: pastedBase64,
-          resize: input.resizeImages,
-        }));
-      if (fitted !== null) {
-        temporaryUris.push(fitted.uri);
-      }
-      let base64 = fitted?.base64 ?? pastedBase64;
-      let sourceUri = fitted?.uri ?? uri;
-      if (
-        rendered === null &&
-        estimateBase64ByteSize(base64) > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-      ) {
-        const jpeg = await renderPhoto(uri, "jpeg", { resize: input.resizeImages });
+      const renderJpeg = async () => {
+        const jpeg = await renderPhotoFile(uri, "jpeg", { resize: input.resizeImages });
         temporaryUris.push(jpeg.uri);
-        mimeType = "image/jpeg";
-        base64 = jpeg.base64;
-        sourceUri = jpeg.uri;
+        return jpeg;
+      };
+      let source = {
+        uri: localUri,
+        // A null stage is a provider image over the limit.
+        sizeBytes:
+          staged === null ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1 : (new File(localUri).size ?? 0),
+      };
+      if (mimeType !== sourceMimeType) {
+        source = await renderJpeg();
+      } else {
+        const fitted = await fitPastedImageFile({
+          ...source,
+          renderUri: uri,
+          mimeType,
+          resize: input.resizeImages,
+        });
+        if (fitted !== null) {
+          temporaryUris.push(fitted.uri);
+          source = fitted;
+        }
+        if (source.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+          source = await renderJpeg();
+          mimeType = "image/jpeg";
+        }
       }
-      const sizeBytes = estimateBase64ByteSize(base64);
+      const { sizeBytes } = source;
       if (sizeBytes <= 0 || sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
         error =
           sizeBytes > 0
@@ -880,10 +911,9 @@ export async function convertPastedImagesToAttachments(input: {
           ? originalName
           : `${originalName.replace(/\.[^.]+$/, "")}.${extension}`
         : `pasted-image.${extension}`;
-      const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
-      const contentDigest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, base64);
+      const contentDigest = await rawBytesDigest(source.uri);
       const fileUri = await persistComposerAttachmentFile(
-        sourceUri,
+        source.uri,
         name,
         PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
       );

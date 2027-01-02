@@ -223,6 +223,9 @@ enum ComposerPasteStaging {
 
 final class ComposerTextView: UITextView {
   private static let stalePastedImageAge: TimeInterval = 60 * 60
+  /// Encoding a pasted image and writing it to disk would stall typing on the main thread.
+  private static let pasteStagingQueue = DispatchQueue(
+    label: "t3.composer.paste-staging", qos: .userInitiated)
 
   var onPasteImages: (([String], Bool, Bool) -> Void)?
   private var pendingImageLoads = 0
@@ -343,10 +346,16 @@ final class ComposerTextView: UITextView {
     }
     let images = pasteboard.images ?? []
     if !images.isEmpty {
-      let urls = images.compactMap { $0.pngData() }.compactMap {
-        Self.writeTemporaryImage($0, fileExtension: "png")
+      pendingImageLoads += 1
+      onPasteImages?([], true, false)
+      Self.pasteStagingQueue.async { [weak self] in
+        let urls = images.compactMap { $0.pngData() }.compactMap {
+          Self.writeTemporaryImage($0, fileExtension: "png")
+        }
+        DispatchQueue.main.async {
+          self?.finishImageLoad(urls: urls, expected: images.count)
+        }
       }
-      onPasteImages?(urls, pendingImageLoads > 0, urls.count != images.count)
       return
     }
     // pasteboard.string is only the first item; super.paste inserts every text item.
@@ -465,15 +474,20 @@ final class ComposerTextView: UITextView {
         loadPNG()
       }
     }
-    group.notify(queue: .main) { [weak self] in
-      guard let self else { return }
-      self.pendingImageLoads -= 1
-      // The editor may have locked for a queued send since it accepted this paste.
+    group.notify(queue: Self.pasteStagingQueue) { [weak self] in
       let urls = zip(images, files).compactMap { image, file in
         file ?? image.flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
       }
-      self.onPasteImages?(urls, self.pendingImageLoads > 0, urls.count != providers.count)
+      DispatchQueue.main.async {
+        self?.finishImageLoad(urls: urls, expected: providers.count)
+      }
     }
+  }
+
+  private func finishImageLoad(urls: [String], expected: Int) {
+    pendingImageLoads -= 1
+    // The editor may have locked for a queued send since it accepted this paste.
+    onPasteImages?(urls, pendingImageLoads > 0, urls.count != expected)
   }
 
   /// iOS shows an inline prediction by adding grey marked text after the caret. Compositions, such
