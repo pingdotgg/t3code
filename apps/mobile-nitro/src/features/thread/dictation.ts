@@ -1,4 +1,5 @@
 import {
+  retriesKeptDictation,
   voiceInputBlocksSubmission,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
@@ -27,6 +28,8 @@ export type Dictation = {
   readonly rawAudio: boolean;
   readonly levels: ReadonlyArray<number>;
   readonly start: () => void;
+  /** `start` sends the kept recording again instead of recording a new one. */
+  readonly canRetry: boolean;
   readonly stop: () => void;
   readonly cancel: () => void;
   /** A send tapped while dictating waits for the transcript. */
@@ -61,9 +64,10 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
 
   const isOwner = global.ownerKey === draft.ownerKey;
   const state = isOwner ? global.state : IDLE_STATE;
+  const recordsRawAudio = !!draft.recordingHandler && !retriesKeptDictation(global, draft.ownerKey);
   const isAvailable = global.isBusy
     ? isOwner
-    : global.isAvailable || disconnectedDestination !== null || !!draft.recordingHandler;
+    : global.isAvailable || disconnectedDestination !== null || recordsRawAudio;
   const micVisible = global.isAvailable && isFocused && !draft.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useEffect(() => {
@@ -86,7 +90,9 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
         voiceInputBlocksSubmission(snapshot.state)
       )
         return;
-      if (!captured.recordingHandler && disconnectedDestination !== null) {
+      // A kept recording is retried; choosing another place, as the alert suggests, would discard it.
+      const retries = retriesKeptDictation(snapshot, captured.ownerKey);
+      if (!captured.recordingHandler && disconnectedDestination !== null && !retries) {
         // Never another machine or this device: the person chose where their audio goes.
         void showAlert(
           m(msg`${{ environment: disconnectedDestination }} is not connected.`),
@@ -99,6 +105,7 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
       }
       void globalVoiceSession.start(captured);
     },
+    canRetry: state.hasRetainedRetry === true && isAvailable && !draft.disabled,
     stop: () => globalVoiceSession.stop(),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),
     sendQueued: pendingSend !== null,

@@ -1,5 +1,6 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
-import { readCustomModelEntries } from "@t3tools/shared/model";
+import { getModelSelectionStringOptionValue, readCustomModelEntries } from "@t3tools/shared/model";
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
@@ -9,16 +10,31 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { findModelConfigOption } from "@t3tools/provider-acp/server/runtimeModel";
-import { flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
+import { acpChoiceId, flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
 
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
   makeAcpRegistryManagementRuntime,
   type AcpRegistryConfigurationProbeInput,
 } from "./probe.ts";
+import { acpRequestRefusal } from "./requestRefusal.ts";
 
 const TIMEOUT = "3 minutes";
 const isTextGenerationError = Schema.is(TextGenerationError);
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+// ThreadTitleRegenerationService reads these sentences to skip retries a refusal cannot survive.
+const REFUSAL_DETAIL = {
+  authentication: "The ACP agent requires authentication.",
+  billing: "Payment required. Check the balance or billing of the ACP agent's account.",
+  usage_limit: "The ACP agent's account reached its usage limit.",
+};
+
+function failureDetail(cause: unknown) {
+  const refusal = isAcpRequestError(cause) ? acpRequestRefusal(cause) : undefined;
+  return refusal === undefined
+    ? "The ACP text generation request failed."
+    : REFUSAL_DETAIL[refusal];
+}
 
 export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneration.make")(function* (
   input: Omit<AcpRegistryConfigurationProbeInput, "cwd">,
@@ -60,6 +76,28 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
           .pipe(Effect.interruptible, Effect.timeout("5 seconds"), Effect.ignore),
       );
       const model = request.modelSelection.model;
+      // A picked provider decides who reads the prompt, so the prompt goes there or nowhere.
+      const provider = getModelSelectionStringOptionValue(request.modelSelection, "provider");
+      const providerOption = (yield* runtime.getConfigOptions).find(({ id }) => id === "provider");
+      const providerChoice =
+        provider !== undefined && providerOption?.type === "select"
+          ? flattenSelectChoices(providerOption.options).find(
+              (choice) => acpChoiceId(choice.value) === provider,
+            )
+          : undefined;
+      const { operation } = request;
+      const detail = `The agent cannot use the provider "${providerChoice?.name ?? provider}" with the model "${model}". Choose another provider or model for this text in Settings.`;
+      const nameProvider = Effect.mapError((cause: EffectAcpErrors.AcpError) =>
+        provider !== undefined && cause._tag === "AcpRequestError"
+          ? new TextGenerationError({ operation, detail, cause })
+          : cause,
+      );
+      if (provider !== undefined) {
+        if (providerChoice === undefined) {
+          return yield* new TextGenerationError({ operation, detail });
+        }
+        yield* runtime.setConfigOption("provider", providerChoice.value).pipe(nameProvider);
+      }
       const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
       if (model.length > 0 && model !== "default" && modelOption?.currentValue !== model) {
         const modelState = started.sessionSetupResult.models;
@@ -71,16 +109,29 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             isCustomModel ||
             flattenSelectChoices(modelOption.options).some((choice) => choice.value === model)
           ) {
-            yield* runtime.setConfigOption(modelOption.id, model, {
-              allowUnlistedValue: isCustomModel,
-            });
+            yield* runtime
+              .setConfigOption(modelOption.id, model, { allowUnlistedValue: isCustomModel })
+              .pipe(nameProvider);
           }
         } else if (
           modelState != null &&
           modelState.currentModelId !== model &&
           (isCustomModel || modelState.availableModels.some((choice) => choice.modelId === model))
         ) {
-          yield* runtime.setSessionModel(model);
+          yield* runtime.setSessionModel(model).pipe(nameProvider);
+        }
+      }
+      if (providerChoice !== undefined) {
+        const live = yield* runtime.getConfigOptions;
+        // An agent that stops reporting either one does not contradict the choice.
+        const liveModel = findModelConfigOption(live)?.currentValue ?? model;
+        const liveProvider =
+          live.find(({ id }) => id === "provider")?.currentValue ?? providerChoice.value;
+        if (
+          liveProvider !== providerChoice.value ||
+          (model.length > 0 && model !== "default" && model !== "auto" && liveModel !== model)
+        ) {
+          return yield* new TextGenerationError({ operation, detail });
         }
       }
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
@@ -114,7 +165,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             ? cause
             : new TextGenerationError({
                 operation: request.operation,
-                detail: "The ACP text generation request failed.",
+                detail: failureDetail(cause),
                 cause,
               }),
         ),

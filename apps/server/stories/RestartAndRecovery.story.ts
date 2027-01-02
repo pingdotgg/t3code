@@ -128,6 +128,32 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     );
   });
 
+  // regression: #70646 a shutdown dropped events the provider had already sent
+  it.effect("keeps an answer that waited behind other events when the server shut down", () => {
+    const t1 = Thread.ref("restart-queued-answer");
+    return noContinueStory(
+      Story.runningTurn(t1, "refactor parser"),
+      Story.restartWhileLocked(
+        ...Array.from({ length: 200 }, (_, index) =>
+          Provider.commandItem(t1, {
+            id: `command-${index}`,
+            command: `echo ${index}`,
+            status: "completed",
+          }),
+        ),
+        Provider.assistantMessage(t1, "The parser is refactored."),
+        Provider.turnCompleted(t1),
+      ),
+      Story.projection(t1, ({ messages }) =>
+        assert.include(
+          messages.map(({ text }) => text),
+          "The parser is refactored.",
+        ),
+      ),
+      Story.runs(t1, ["completed"]),
+    );
+  });
+
   it.effect(
     "upgrades a cut blocking delegate_task to completionWake=always so it wakes its parent",
     () => {
@@ -173,7 +199,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
   );
 
   it.effect(
-    "continues a cut run ahead of queued follow-ups, leaving queued follow-ups held",
+    "holds a queued follow-up during restart recovery and sends it when the turn completes",
     () => {
       const t1 = Thread.ref("restart-queued");
       return autoContinueStory(
@@ -181,16 +207,13 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
         Story.when(Thread.queue(t1, "queued follow-up")),
         Story.runs(t1, ["running", "queued"]),
 
-        // Restart cancels run 1 and runs continuation FIRST while keeping the queued follow-up held.
         Story.reconcile("startup"),
         Story.turnStarts(t1),
+        Story.runs(t1, ["cancelled", "queued:held", "running"]),
         Story.emit(Provider.turnCompleted(t1)),
-
-        Story.projection(t1, (p) => {
-          const queued = p.runs.find((r) => r.status === "queued");
-          assert.isDefined(queued);
-          assert.isTrue(queued.queueHeld);
-        }),
+        Story.turnStarts(t1, "queued follow-up"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["cancelled", "completed", "completed"]),
       );
     },
   );

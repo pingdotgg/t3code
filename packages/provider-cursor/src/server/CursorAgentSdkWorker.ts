@@ -1,4 +1,3 @@
-import type { ToolApprovalDecision, ToolApprovalRequest } from "@cursor/sdk";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -17,6 +16,8 @@ import * as Stream from "effect/Stream";
 
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import {
+  type CursorRunReply,
+  type CursorRunRequest,
   type CursorWorkerMessage,
   type CursorWorkerRequest,
   type CursorWorkerResponsePayload,
@@ -27,6 +28,7 @@ import {
   serializeWorkerError,
 } from "./CursorAgentSdkWorkerProtocol.ts";
 import * as CursorSdk from "./CursorSdk.ts";
+import { CURSOR_QUESTION_UNANSWERED } from "./questions.ts";
 import { runCursorTextGenerationInProcess } from "./textGeneration.ts";
 import { CURSOR_STORE_HOME_ENV } from "./workerEnvironment.ts";
 
@@ -101,7 +103,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     }
   >();
   // Keyed by send and approval, so an answer reaches only the run that asked.
-  const pendingApprovals = new Map<string, Deferred.Deferred<ToolApprovalDecision>>();
+  const pendingApprovals = new Map<string, Deferred.Deferred<CursorRunReply>>();
   let nextApprovalId = 0;
   const sessionIdByOptions = new WeakMap<object, number>();
   let shuttingDown = false;
@@ -122,6 +124,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
   }, options?.storeHome);
 
   // Untraced: called from closeSession/close/shutdown handlers that already carry spans.
+  // Uninterruptible: a worker shutdown waits for a close that is still cancelling its run.
   const closeSession = Effect.fnUntraced(function* (
     sessionId: number,
     discard = false,
@@ -153,9 +156,11 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     for (const start of startingSends.values()) {
       if (start.sessionId === sessionId) start.controller.abort();
     }
+    // Closing the agent leaves the command its run started running, so the run is cancelled first.
     for (const [sendId, entry] of activeRuns.entries()) {
       if (entry.sessionId === sessionId) {
         activeRuns.delete(sendId);
+        yield* entry.run.cancel.pipe(Effect.timeoutOption(CLOSE_GRACE), Effect.ignore);
       }
     }
     if (current === undefined) {
@@ -164,7 +169,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     const close = discard ? (current.discard ?? current.close) : current.close;
     const closeExit = yield* Effect.exit(close.pipe(Effect.timeoutOption(CLOSE_GRACE)));
     return Exit.isFailure(closeExit) ? closeExit : Exit.void;
-  });
+  }, Effect.uninterruptible);
 
   // Untraced: shutdown helper invoked from close request or finalizer.
   const closeAllSessions = Effect.fnUntraced(function* () {
@@ -281,6 +286,25 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           controller: start,
           promptConfirmed,
         });
+        const askHost = (request: CursorRunRequest) =>
+          Effect.suspend(() => {
+            if (!sessions.has(req.sessionId) || start.signal.aborted) {
+              return Effect.undefined;
+            }
+            const approvalId = ++nextApprovalId;
+            const key = `${req.id}:${approvalId}`;
+            const answer = Deferred.makeUnsafe<CursorRunReply>();
+            pendingApprovals.set(key, answer);
+            writeMessage({ type: "toolApproval", sendId: req.id, approvalId, request });
+            return Deferred.await(answer).pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() =>
+                  writeMessage({ type: "withdrawToolApproval", sendId: req.id, approvalId }),
+                ),
+              ),
+              Effect.ensuring(Effect.sync(() => pendingApprovals.delete(key))),
+            );
+          });
         const exit = yield* Effect.exit(
           session.send({
             message: req.message,
@@ -297,20 +321,24 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
               }),
             ...(req.toolApproval === true
               ? {
-                  onToolApproval: (request: ToolApprovalRequest) =>
-                    Effect.suspend(() => {
-                      if (!sessions.has(req.sessionId) || start.signal.aborted) {
-                        return Effect.succeed(CursorAgentSdk.CURSOR_TOOL_APPROVAL_UNAVAILABLE);
-                      }
-                      const approvalId = ++nextApprovalId;
-                      const key = `${req.id}:${approvalId}`;
-                      const answer = Deferred.makeUnsafe<ToolApprovalDecision>();
-                      pendingApprovals.set(key, answer);
-                      writeMessage({ type: "toolApproval", sendId: req.id, approvalId, request });
-                      return Deferred.await(answer).pipe(
-                        Effect.ensuring(Effect.sync(() => pendingApprovals.delete(key))),
-                      );
-                    }),
+                  onToolApproval: (request) =>
+                    askHost(request).pipe(
+                      Effect.map((reply) =>
+                        reply === undefined || reply.kind === "question"
+                          ? CursorAgentSdk.CURSOR_TOOL_APPROVAL_UNAVAILABLE
+                          : reply,
+                      ),
+                    ),
+                }
+              : {}),
+            ...(req.questions === true
+              ? {
+                  onQuestion: (request) =>
+                    askHost(request).pipe(
+                      Effect.map((reply) =>
+                        reply?.kind === "question" ? reply : CURSOR_QUESTION_UNANSWERED,
+                      ),
+                    ),
                 }
               : {}),
             onStartupPhase: (phase) =>
@@ -341,6 +369,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
               ? {
                   onBackgroundShell: (event: CursorAgentSdk.CursorBackgroundShellEvent) =>
                     Effect.sync(() => {
+                      if (event.type === "lost") return;
                       const key = `${req.sessionId}:${event.id}`;
                       if (event.type === "started") {
                         backgroundShellStops.set(key, event.stop);
@@ -483,7 +512,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           });
           return;
         }
-        const exit = yield* Effect.exit(entry.run.steer(req.text));
+        const exit = yield* Effect.exit(entry.run.steer(req.text, req.images));
         if (Exit.isFailure(exit)) {
           writeMessage({
             type: "response",

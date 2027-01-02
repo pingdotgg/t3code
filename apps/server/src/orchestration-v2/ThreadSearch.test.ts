@@ -7,6 +7,7 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind, type ThreadIssueLink } from "@t3tools/contracts/issue";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
@@ -338,6 +339,9 @@ it.layer(layerTest)("ThreadSearch", (it) => {
 
       const both = ThreadId.make("thread:both");
       const assistantOnly = ThreadId.make("thread:assistant");
+      const captain = ThreadId.make("thread:captain");
+      const captainCreated = thread(captain, project);
+      assert(captainCreated.type === "thread.created");
       const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
         thread(both, project),
         message(both, "both-assistant", "assistant", "needle from the answer", { minute: 3 }),
@@ -353,6 +357,41 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         message(ThreadId.make("thread:archived"), "archived", "user", "needle archived"),
         thread(ThreadId.make("thread:deleted"), project, { deletedAt: at(1) }),
         message(ThreadId.make("thread:deleted"), "deleted", "user", "needle deleted"),
+        // A captain's user sees only what it sent, so its other text stays out.
+        {
+          ...captainCreated,
+          payload: {
+            ...captainCreated.payload,
+            captain: { promotedAt: DateTime.formatIso(at(0)) },
+          },
+        },
+        message(captain, "captain-hidden", "assistant", "needle nobody saw", { minute: 4 }),
+        {
+          id: EventId.make("item:captain-sent"),
+          type: "turn-item.updated",
+          threadId: captain,
+          occurredAt: at(3),
+          payload: {
+            id: TurnItemId.make("captain-sent"),
+            threadId: captain,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: at(3),
+            completedAt: at(3),
+            updatedAt: at(3),
+            type: "dynamic_tool",
+            toolName: "mcp__t3-code__message_user",
+            input: {},
+            output: { sentMessage: "needle for the user" },
+          },
+        },
         thread(ThreadId.make("thread:orphaned"), deletedProject),
         message(ThreadId.make("thread:orphaned"), "orphaned", "user", "needle orphaned"),
       ];
@@ -366,6 +405,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         [
           [assistantOnly, "assistant", "needle in an answer", "assistant-only"],
           [both, "user", "newer needle question", "both-user-new"],
+          [captain, "assistant", "needle for the user", "captain-sent"],
         ],
       );
       assert.lengthOf((yield* search.search({ query: "needle", limit: 1 })).matches, 1);
@@ -1314,6 +1354,82 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
     }),
   );
 });
+
+it.effect.each([
+  "has used a tool",
+  "has a matching answer that was undone",
+  "has a matching answer",
+] as const)("finds other threads when a damaged thread %s", (damaged) =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const search = yield* ThreadSearch.ThreadSearch;
+    const sql = yield* SqlClient.SqlClient;
+    const usedTool = damaged === "has used a tool";
+    const undone = damaged === "has a matching answer that was undone";
+    const word = usedTool ? "quokka" : undone ? "wombat" : "numbat";
+    const project = ProjectId.make(`project:damaged-${word}`);
+    const healthy = ThreadId.make(`thread:healthy-${word}`);
+    const broken = ThreadId.make(`thread:broken-${word}`);
+    const runId = RunId.make(`run:broken-${word}`);
+    yield* createProject(project);
+    yield* Effect.forEach(
+      [
+        thread(healthy, project),
+        message(healthy, `healthy-${word}`, "user", `where is the ${word}`),
+        thread(broken, project),
+      ],
+      projections.apply,
+      { discard: true },
+    );
+    if (usedTool) {
+      yield* projections.apply({
+        id: EventId.make(`item:${word}`),
+        type: "turn-item.updated",
+        threadId: broken,
+        occurredAt: at(2),
+        payload: {
+          id: TurnItemId.make(`item:${word}`),
+          threadId: broken,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: at(2),
+          completedAt: at(2),
+          updatedAt: at(2),
+          type: "dynamic_tool",
+          toolName: "read_file",
+          input: {},
+          output: "contents",
+        },
+      });
+    } else {
+      yield* projections.apply(
+        message(broken, `broken-${word}`, "assistant", `the ${word} is here`, { runId }),
+      );
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+          VALUES (${runId}, ${broken}, 1, 'codex', ${undone ? "rolled_back" : "completed"}, ${DateTime.formatIso(at(1))}, '{}')`;
+    }
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{broken' WHERE thread_id = ${broken}`;
+
+    const result = yield* search.search({ query: word });
+    assert.deepEqual(
+      result.matches.map((match) => match.threadId),
+      [healthy],
+    );
+    const forAgents = yield* search.searchThreads({ query: word });
+    assert.deepEqual(
+      forAgents.matches.map((match) => match.threadId),
+      [healthy],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("starts snippets a few words before the match so one line shows it", () =>
   Effect.sync(() => {

@@ -6,6 +6,8 @@ import {
   t3PendingOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 
+import { CURSOR_QUESTION_INSTRUCTIONS } from "./questions.ts";
+
 const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
   'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
 
@@ -24,7 +26,7 @@ const instructionInput = (access: ToolAccess, delivered?: ToolAccess) => ({
   browserInstructionsDelivered: delivered?.browser === true,
   // Cursor's own subagents block the turn, hold steers and restart when a run reconnects.
   nativeSubagents: false,
-  providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
+  providerInstructions: `${CURSOR_BACKGROUND_WAIT_INSTRUCTIONS}\n\n${CURSOR_QUESTION_INSTRUCTIONS}`,
   providerInstructionsDelivered: delivered !== undefined,
 });
 
@@ -81,12 +83,14 @@ export class CursorDeliveredInstructions {
   /**
    * Every instruction, for a run that carries them in Cursor's request context in place of
    * `prepare`. Forgets what earlier prompts delivered, so `prepare` sends them all if that
-   * context stops carrying them.
+   * context stops carrying them. The question tool stays when team policy blocks T3's MCP.
+   * A captain has no question tool and gets no instructions here.
    */
-  durable(access: ToolAccess | undefined) {
+  durable(access: ToolAccess | undefined, captain = false) {
     this.instructions = undefined;
+    if (captain) return undefined;
     return access === undefined
-      ? undefined
+      ? CURSOR_QUESTION_INSTRUCTIONS
       : t3PendingOrchestrationInstructions(instructionInput(access));
   }
 

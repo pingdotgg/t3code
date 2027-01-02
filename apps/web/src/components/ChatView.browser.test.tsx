@@ -21,7 +21,13 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopSnapShot,
+  DesktopSnapShotEvent,
+  DesktopSnapShotId,
+} from "@t3tools/contracts/ipc";
 import {
+  missingWorkspaceMessage,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
@@ -38,6 +44,7 @@ import {
   injectHtmlRenderBootstrap,
 } from "@t3tools/shared/htmlRender";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -52,7 +59,11 @@ import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
 import "~/components/ChatView";
 import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+  updateClientSettings,
+} from "~/hooks/useSettings";
 import { isModelPickerOpen } from "~/modelPickerVisibility";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
@@ -83,11 +94,14 @@ import {
   PROJECT_ID,
   answerRpc,
   dispatchedCommands,
+  finishThread,
+  startThread,
   installFakeEnvironment,
   pushThreadEvent,
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
@@ -1063,6 +1077,51 @@ it("returns focus to the pop-out composer when one of its menus closes", async (
   );
 });
 
+it("picks several suggestions in a thread pop-out while the main window draws no frames", async () => {
+  const thread = threadWithHistory("file-suggestions-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _search = answerRpc(WS_METHODS.projectsSearchEntries, () =>
+    Effect.succeed({
+      entries: ["a.ts", "b.ts"].map((path) => ({ path, kind: "file" })),
+      truncated: false,
+    }),
+  );
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+  const popout = threadPopoutWindow(threadRef)!.document;
+  const editor = await vi.waitFor(() => {
+    const element = popout.querySelector<HTMLElement>('[contenteditable="true"]');
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  const pick = async (file: string) => {
+    await act(async () => {
+      editor.focus();
+      popout.getSelection()!.selectAllChildren(editor);
+      popout.getSelection()!.collapseToEnd();
+    });
+    await act(async () => {
+      popout.execCommand("insertText", false, " @");
+    });
+    const option = await vi.waitFor(() => {
+      const row = popout.querySelector<HTMLElement>(`[data-composer-item-id="path:file:${file}"]`);
+      expect(row).not.toBeNull();
+      return row!;
+    });
+    await act(async () => option.click());
+  };
+
+  // A Wayland compositor sends no frames to a window on a hidden workspace.
+  using _frames = stubGlobal("requestAnimationFrame", () => 0);
+  await pick("a.ts");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toContain("[a.ts](a.ts)"));
+  await pick("b.ts");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toContain("[b.ts](b.ts)"));
+});
+
 it("copies selected Markdown and user context chips in a thread pop-out", async () => {
   const baseThread = threadWithHistory("copy-popout", 1);
   const messageContext = buildMessageContext({
@@ -1639,6 +1698,45 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });
 
+it("a quote a fork inherited from a side chat opens on the reply in the fork", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-quoted", 1);
+  const history = threadWithHistory("side-quoted", 2);
+  const quote = serializeAssistantCitation({
+    version: 1,
+    environmentId: ENVIRONMENT_ID,
+    threadId: history.id,
+    messageId: MessageId.make("side-quoted-assistant-0"),
+    text: "Answer 0",
+    start: 0,
+    end: 8,
+    prefix: "",
+    suffix: " for side-quoted.",
+  });
+  const sideChat = {
+    ...history,
+    sideChatOf: parent.id,
+    items: history.items.map((item) =>
+      item.id === "side-quoted-user-1" && item.type === "user_message"
+        ? { ...item, text: `${quote} Explain this part` }
+        : item,
+    ),
+  };
+  const fork = { ...threadWithHistory("fork-quoted", 0), items: sideChat.items };
+  using _environment = installFakeEnvironment([parent, sideChat, fork]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${fork.id}`);
+
+  await userEvent.click(page.getByRole("link", { name: "Go to quoted response: Answer 0" }));
+
+  await vi.waitFor(() => expect(app.router.state.location.hash).toContain("assistant-citation="));
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${fork.id}`);
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+      "Answer 0 for side-quoted.",
+    ),
+  );
+});
+
 it("a model picked for an existing thread reaches the server before any message is sent", async () => {
   const stored = {
     instanceId: ProviderInstanceId.make("codex"),
@@ -2121,6 +2219,62 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
 });
 
+it("a side chat with a missing folder offers no project-less move on a server that refuses it", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-missing-folder", 1);
+  const history = threadWithHistory("side-missing-folder", 1);
+  const run = history.runs[0]!;
+  const sideChat: FakeThread = {
+    ...history,
+    sideChatOf: parent.id,
+    runs: [{ ...run, status: "failed" }],
+    items: [
+      history.items[0]!,
+      {
+        id: TurnItemId.make("side-missing-folder-error"),
+        threadId: history.id,
+        runId: run.id,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "failed",
+        title: null,
+        startedAt: run.startedAt,
+        completedAt: run.completedAt,
+        updatedAt: run.requestedAt,
+        type: "error",
+        failure: {
+          class: "provider_error",
+          message: missingWorkspaceMessage("/workspace/render"),
+          code: null,
+          retryable: null,
+        },
+      },
+    ],
+  };
+  // Server 0.1.18 advertises threadWorkspaceMoves but refuses "scratch" for every side chat.
+  using _environment = installFakeEnvironment([parent, sideChat], { threadWorkspaceMoves: true });
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+    Effect.succeed({ entries: [null] }),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() =>
+    useRightPanelStore
+      .getState()
+      .openThread(scopeThreadRef(ENVIRONMENT_ID, parent.id), sideChat.id),
+  );
+  const pane = page.getByTestId("side-thread-pane");
+  await expect.element(pane.getByRole("button", { name: "Change project folder" })).toBeVisible();
+  // regression: #71690
+  await expect
+    .element(pane.getByRole("button", { name: "Continue without project" }))
+    .not.toBeInTheDocument();
+});
+
 it("keeps an unused side chat with an unsent draft when closing its tab", async () => {
   await page.viewport(1400, 900);
   const parent = threadWithHistory("parent-draft", 1);
@@ -2149,4 +2303,286 @@ it("keeps an unused side chat with an unsent draft when closing its tab", async 
   await vi.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("thread.delete"),
   );
+});
+
+it("attaches a desktop SnapShot to the chat in use, beside or over the main one", async () => {
+  await page.viewport(1400, 900);
+  using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+  const parent = threadWithHistory("parent-snapshot", 1);
+  const sideChat = { ...threadWithHistory("side-snapshot", 0), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+
+  let pending: DesktopSnapShot[] = [];
+  let reading: Promise<void> | undefined;
+  let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+  const acknowledgeSnapShot = vi.fn(async (_id: string) => {
+    pending = [];
+  });
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [],
+    getWindowZoomFactor: () => 1,
+    onMenuAction: () => () => {},
+    onWindowFullscreenStateChange: () => () => {},
+    onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+      receive = listener;
+      return () => {};
+    },
+    listPendingSnapShots: async () => pending,
+    readSnapShot: async () => {
+      await reading;
+      return pending[0];
+    },
+    acknowledgeSnapShot,
+    dismissSnapShotAnimation: async () => undefined,
+  });
+  await act(() =>
+    updateClientSettings({
+      snapShotEnabled: true,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    }),
+  );
+  await vi.waitFor(() => expect(receive).toBeDefined());
+  const startSnapShot = async (name: string, id: string) => {
+    await act(async () => receive?.({ type: "requested", id }));
+    pending = [
+      {
+        id: id as DesktopSnapShotId,
+        name,
+        dataUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+        mimeType: "image/png",
+        sizeBytes: 68,
+        source: {
+          kind: "snap-shot",
+          capturedAt: "2026-09-01T00:00:00.000Z",
+          appName: "Editor",
+          windowTitle: name,
+        },
+      },
+    ];
+    await act(async () => receive?.({ type: "ready", id }));
+  };
+  const takeSnapShot = async (name: string, id: string) => {
+    await startSnapShot(name, id);
+    await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(id));
+  };
+  const imageNames = (threadRef: typeof parentRef) =>
+    useComposerDraftStore
+      .getState()
+      .getComposerDraft(threadRef)
+      ?.images.map(({ name }) => name) ?? [];
+
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  const sideEditor = page.getByTestId("side-thread-pane").getByTestId("composer-editor");
+  const mainEditor = page.getByTestId("composer-editor").first();
+
+  // Closing the tab of an unused side chat deletes it, unless a SnapShot is on its way there.
+  const read = Promise.withResolvers<void>();
+  reading = read.promise;
+  await userEvent.click(sideEditor);
+  await startSnapShot("closed.png", "12345678-1234-1234-1234-123456789ad0");
+  await userEvent.click(page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }));
+  await expect.element(sideEditor).not.toBeInTheDocument();
+  read.resolve();
+  await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledOnce());
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+
+  await userEvent.click(sideEditor);
+  await takeSnapShot("side.png", "12345678-1234-1234-1234-123456789ad1");
+  await expect.element(sideEditor).toHaveFocus();
+
+  await userEvent.click(mainEditor);
+  await takeSnapShot("main.png", "12345678-1234-1234-1234-123456789ad2");
+  await expect.element(mainEditor).toHaveFocus();
+
+  await userEvent.click(page.getByRole("button", { name: "Maximize panel" }));
+  await takeSnapShot("maximized.png", "12345678-1234-1234-1234-123456789ad3");
+  await expect.element(sideEditor).toHaveFocus();
+
+  expect(imageNames(sideChatRef)).toEqual(["closed.png", "side.png", "maximized.png"]);
+  expect(imageNames(parentRef)).toEqual(["main.png"]);
+});
+
+// regression: #71217 one slow answer kept a reachable machine disabled while the move card was open
+it("the move card offers a machine that answers again once its picker is opened", async () => {
+  const history = threadWithHistory("move-card", 1);
+  const answer = history.items.at(-1)!;
+  const thread = {
+    ...history,
+    items: [
+      ...history.items,
+      {
+        id: TurnItemId.make("move-request"),
+        threadId: answer.threadId,
+        runId: answer.runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed" as const,
+        title: null,
+        startedAt: answer.startedAt,
+        completedAt: answer.completedAt,
+        updatedAt: answer.updatedAt,
+        type: "handoff_request" as const,
+        environmentId: EnvironmentId.make("linked-environment"),
+        handoffStatus: "pending" as const,
+      },
+    ],
+  };
+  let reason: string | null = "Not answering right now.";
+  using _environment = installFakeEnvironment([thread], { peerLinks: true });
+  using _links = answerRpc(WS_METHODS.peerLinksList, () => Effect.succeed({ links: [] }));
+  using _options = answerRpc(WS_METHODS.threadHandoffOptions, () =>
+    Effect.sync(() => ({
+      options: [
+        {
+          environmentId: EnvironmentId.make("linked-environment"),
+          label: "Desktop",
+          projectId: null,
+          reason,
+        },
+      ],
+      scratch: true,
+    })),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const picker = page.getByRole("combobox", { name: "Machine to continue on" });
+  await expect.element(picker).toHaveTextContent("Choose a machine");
+  const move = page.getByRole("button", { name: "Move", exact: true, includeHidden: true });
+  await expect.element(move).toBeDisabled();
+
+  reason = null;
+  await picker.click();
+  await expect.element(move).toBeEnabled();
+});
+
+it("a captain's thread list counts the thread moved to it, not that thread's old subagents", async () => {
+  const captain = { ...threadWithHistory("captain", 1), captain: true as const };
+  const moved = { ...threadWithHistory("moved", 1), providerSubagentOf: captain.id };
+  const subagents = ["old-a", "old-b"].map((name) => ({
+    ...threadWithHistory(name, 1),
+    providerSubagentOf: moved.id,
+  }));
+  using _environment = installFakeEnvironment([captain, moved, ...subagents]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  await expect.element(list.getByText("Thread moved")).toBeVisible();
+  await expect.element(list.getByRole("heading")).toHaveTextContent("1 thread");
+});
+
+// regression: #71667
+it("a captain's turn end is announced, and its steps are not at the default level", async () => {
+  const history = threadWithHistory("heard-captain", 1);
+  const captain = {
+    ...history,
+    captain: true as const,
+    working: true as const,
+    runs: [{ ...history.runs[0]!, status: "running" as const, completedAt: null }],
+  };
+  using _environment = installFakeEnvironment([captain]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-captain-status=working]")).not.toBeNull(),
+  );
+  const event = {
+    threadId: captain.id,
+    occurredAt: history.items[0]!.updatedAt,
+  };
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("event-step"),
+    type: "turn-item.updated",
+    payload: {
+      ...history.items[0]!,
+      id: TurnItemId.make("step"),
+      ordinal: 2,
+      status: "running",
+      completedAt: null,
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__t3_thread_send",
+      input: { threadId: "worker", message: "Add tests" },
+    } as never,
+  } as never);
+  const step = page.getByText("Messaging a thread", { exact: true });
+  await expect.element(step).toBeVisible();
+  expect
+    .soft(step.element().closest("[role=status], [aria-live]"), "the step is in a live region")
+    .toBeNull();
+
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("event-run"),
+    type: "run.updated",
+    payload: history.runs[0]!,
+  } as never);
+  finishThread(captain.id);
+  await expect.element(step).not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(
+      [...document.querySelectorAll("[aria-live=polite]")].map((region) => region.textContent),
+    ).toContain("Done"),
+  );
+});
+
+it("a group folded in a captain's thread list stays folded while its threads start and finish", async () => {
+  const captain = { ...threadWithHistory("folding-captain", 1), captain: true as const };
+  const [finished, next] = ["finished", "next"].map((name) => ({
+    ...threadWithHistory(name, 1),
+    providerSubagentOf: captain.id,
+  }));
+  using _environment = installFakeEnvironment([captain, finished!, next!]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  const done = list.getByRole("button", { name: /^Done/ });
+  await expect.element(done).toHaveAttribute("aria-expanded", "true");
+  await done.click();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
+
+  startThread(next!.id);
+  await expect.element(list.getByRole("button", { name: /^Working/ })).toBeVisible();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
+
+  finishThread(next!.id);
+  await expect.element(list.getByRole("button", { name: /^Working/ })).not.toBeInTheDocument();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
+});
+
+it("a captain's thread search can still be closed once a nested thread ends and the list gets short", async () => {
+  const captain = { ...threadWithHistory("searched-captain", 1), captain: true as const };
+  const own = Array.from({ length: 7 }, (_, index) => ({
+    ...threadWithHistory(`own-${index}`, 1),
+    providerSubagentOf: captain.id,
+  }));
+  const nested = {
+    ...threadWithHistory("nested", 1),
+    providerSubagentOf: own[0]!.id,
+    working: true as const,
+  };
+  using _environment = installFakeEnvironment([captain, ...own, nested]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  await expect.element(list.getByRole("heading")).toHaveTextContent("8 threads");
+  const find = list.getByRole("button", { name: "Find a thread" });
+  await find.click();
+  await list.getByRole("searchbox").fill("own");
+  finishThread(nested.id);
+  await expect.element(list.getByRole("heading")).toHaveTextContent("7 threads");
+  await find.click();
+  await expect.element(list.getByRole("searchbox")).not.toBeInTheDocument();
 });

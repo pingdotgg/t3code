@@ -68,6 +68,7 @@ import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
+import { planEnvironmentPatches } from "@t3tools/client-runtime/state/scoped-server-settings";
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
@@ -78,15 +79,21 @@ import { getMessages, plural, T, useGT, useMessages, Var } from "gt-react";
 
 import {
   useEnvironmentSettings,
+  useShownServerSettings,
   usePersistEnvironmentProviderInstanceMutation,
   useUpdateEnvironmentSettings,
   useUpdateEnvironmentModelPreferences,
 } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { useRunScopedPlan } from "./useScopedSettings";
 import { ensureLocalApi } from "../../localApi";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { cn } from "../../lib/utils";
-import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import {
+  readEnvironment,
+  useEnvironments,
+  type EnvironmentPresentation,
+} from "../../state/environments";
 import {
   EMPTY_SERVER_PROVIDERS,
   latestProviderCheckedAt,
@@ -100,6 +107,7 @@ import { useProjects } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { ProviderUpdatesAction, UncheckedProvidersNote } from "../ProviderUpdatesAction";
+import { providerInstanceEntriesFor } from "../../providerInstances";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
@@ -359,6 +367,7 @@ export function EnvironmentProviderSettings({
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const settings = useEnvironmentSettings(environmentId);
+  const shownSettings = useShownServerSettings(environmentId);
   const managedPolicy = useManagedPolicy(environmentId);
   // A policy that allows no provider leaves nothing to add.
   const canAddProvider =
@@ -368,6 +377,7 @@ export function EnvironmentProviderSettings({
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const runScopedPlan = useRunScopedPlan();
   const saveModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
   const [storedModelWrites, setModelWrites] = useState<ReadonlyArray<ModelPreferenceWrite>>([]);
   const modelWrites = outstandingModelWrites(storedModelWrites, settings);
@@ -437,7 +447,7 @@ export function EnvironmentProviderSettings({
     },
   );
 
-  const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(settings);
+  const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(shownSettings);
   const providerHealthPreset = getBackgroundActivityPresetSettings(
     resolvedBackgroundActivity.profile,
   ).providerHealthRefreshInterval;
@@ -539,6 +549,7 @@ export function EnvironmentProviderSettings({
     ) => {
       const { patch, providerInstanceMutation } = planProviderInstanceUpdate({
         settings,
+        managedPolicy,
         providers: serverProviders,
         instanceId,
         previous,
@@ -610,14 +621,21 @@ export function EnvironmentProviderSettings({
 
   const writeProjectOverride = useStableCallback(
     (instanceId: ProviderInstanceId, next: boolean | undefined) => {
-      updateSettings({
-        projectSettingsOverrides: buildProviderInstanceOverridePatch(
-          settings,
-          projectIds,
-          instanceId,
-          next,
+      const environment = readEnvironment(environmentId);
+      runScopedPlan(environment === null ? [] : [environment], (current) =>
+        planEnvironmentPatches(
+          current,
+          (_id, latest) => ({
+            projectSettingsOverrides: buildProviderInstanceOverridePatch(
+              latest,
+              projectIds,
+              instanceId,
+              next,
+            ),
+          }),
+          resolveNow,
         ),
-      });
+      );
     },
   );
 
@@ -645,9 +663,10 @@ export function EnvironmentProviderSettings({
   // resolveModelPreferences falls back to a fresh `[]`; keep it stable for the rows.
   const favorites = modelSettings.favorites?.length ? modelSettings.favorites : NO_FAVORITES;
 
+  const providerEntries = providerInstanceEntriesFor(serverProviders, settings, null);
   const enablementOf = (row: ProviderInstanceRowModel) =>
     resolveProviderInstanceEnablement(
-      settings,
+      shownSettings,
       row,
       projectIds.length > 0 ? projectIds : null,
       supportsProjectProviderOverrides,
@@ -660,6 +679,7 @@ export function EnvironmentProviderSettings({
         key={row.instanceId}
         instance={row.explicitInstance ?? { driver: row.driver }}
         provider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
+        badgeText={providerEntries.find((entry) => entry.instanceId === row.instanceId)?.initials}
         projectOverride={
           enablement.projectScoped
             ? { effectiveEnabled: enablement.enabled, mixed: enablement.mixed }
@@ -686,6 +706,7 @@ export function EnvironmentProviderSettings({
         readOnly={readOnly}
         canWriteSettings={canWriteSettings}
         liveProvider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
+        badgeText={providerEntries.find((entry) => entry.instanceId === row.instanceId)?.initials}
         isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
         showProjectOverride={enablement.projectScoped}
         projectOverridden={enablement.overridden}
@@ -829,7 +850,7 @@ export function EnvironmentProviderSettings({
           description={gt`Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.`}
           control={
             <Switch
-              checked={settings.autoUpdateProviders}
+              checked={shownSettings.autoUpdateProviders}
               disabled={readOnly || !canManageProviders}
               onCheckedChange={(checked) =>
                 updateSettings({ autoUpdateProviders: Boolean(checked) })
@@ -860,7 +881,7 @@ export function EnvironmentProviderSettings({
                   onClick={() =>
                     updateSettings(
                       backgroundActivityOverrideSettings(
-                        settings.backgroundActivity,
+                        shownSettings.backgroundActivity,
                         resolvedBackgroundActivity,
                         { providerHealthRefreshInterval: undefined },
                       ),
@@ -891,7 +912,7 @@ export function EnvironmentProviderSettings({
                 onCommit={(seconds, options) =>
                   updateSettings(
                     backgroundActivityOverrideSettings(
-                      settings.backgroundActivity,
+                      shownSettings.backgroundActivity,
                       resolvedBackgroundActivity,
                       { providerHealthRefreshInterval: Duration.seconds(seconds) },
                     ),
@@ -966,6 +987,7 @@ function ProviderInstanceEntry({
   readOnly,
   canWriteSettings,
   liveProvider,
+  badgeText,
   isUpdateDispatching,
   showProjectOverride,
   projectOverridden,
@@ -986,6 +1008,7 @@ function ProviderInstanceEntry({
   readonly readOnly: boolean;
   readonly canWriteSettings: boolean;
   readonly liveProvider: ServerProvider | undefined;
+  readonly badgeText: string | undefined;
   readonly isUpdateDispatching: boolean;
   readonly showProjectOverride: boolean;
   readonly projectOverridden: boolean;
@@ -1153,6 +1176,7 @@ function ProviderInstanceEntry({
       instance={instance}
       driverOption={driverOption}
       provider={liveProvider}
+      badgeText={badgeText}
       readOnly={readOnly}
       canWriteSettings={canWriteSettings}
       projectOverride={projectOverride}
