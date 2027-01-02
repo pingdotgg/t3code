@@ -188,7 +188,11 @@ export function compactSnoozedTargets(
 ): ReadonlyArray<SwitchTarget<ProvidersEnvironment>> {
   return environments.flatMap((environment) => {
     if (environment.config === null) return [];
-    const lock = settingLock(environment, "compactSnoozedThreads", environment.canWriteSettings);
+    const lock =
+      settingLock(environment, "compactSnoozedThreads", environment.canWriteSettings) ??
+      (environment.config.environment.capabilities.compactSnoozedThreads === true
+        ? null
+        : msg`Update T3 Code on ${{ environment: environment.label }}`);
     return [
       {
         environment,
