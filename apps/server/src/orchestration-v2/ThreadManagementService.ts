@@ -1942,26 +1942,26 @@ const make = Effect.gen(function* () {
           runs: records.runs,
         };
       }
-      // A watch records when it was last asked for, not by which run. It is another run's only
-      // when a left out run was working then and no kept run was.
-      const askedByOthers = (askedAt: number) => {
-        const working = all.runs.filter(
+      // A watch records when it was started and last asked for again, not by which run. It is
+      // this wait's when a kept run was working at either time.
+      const askedByKeptRun = (askedAt: string | undefined) => {
+        if (askedAt === undefined) return false;
+        const at = Date.parse(askedAt);
+        return records.runs.some(
           (run) =>
             run.startedAt !== null &&
-            DateTime.toEpochMillis(run.startedAt) <= askedAt &&
-            (run.completedAt === null || askedAt <= DateTime.toEpochMillis(run.completedAt)),
+            DateTime.toEpochMillis(run.startedAt) <= at &&
+            (run.completedAt === null || at <= DateTime.toEpochMillis(run.completedAt)),
         );
-        return working.length > 0 && working.every((run) => dropped.has(run.id));
       };
       if (
         resultRun.status === "completed" &&
         isDelegatedAppThread(all.thread) &&
-        awaitsPullRequest(
-          all.thread.pullRequests?.filter(
-            ({ watch }) =>
-              watch !== undefined &&
-              !askedByOthers(Date.parse(watch.requestedAt ?? watch.startedAt)),
-          ),
+        all.thread.pullRequests?.some(
+          (link) =>
+            link.watch !== undefined &&
+            awaitsPullRequest([link]) &&
+            (askedByKeptRun(link.watch.startedAt) || askedByKeptRun(link.watch.requestedAt)),
         )
       ) {
         return { resultRun: undefined, runs: records.runs };

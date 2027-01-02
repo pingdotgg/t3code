@@ -1541,11 +1541,19 @@ it.effect.each([
 );
 
 it.effect.each([
-  { askedBy: "first", held: false },
-  { askedBy: "second", held: true },
+  { label: "the first turn started", startedAt: 1, waitsFor: "second", held: false },
+  { label: "the second turn started", startedAt: 11, waitsFor: "second", held: true },
+  { label: "a person started between turns", startedAt: 5, waitsFor: "second", held: false },
+  {
+    label: "the first turn started and the second asked for again",
+    startedAt: 1,
+    requestedAt: 11,
+    waitsFor: "first",
+    held: true,
+  },
 ])(
-  "a linked wait on a follow-up holds for a pull request the $askedBy turn watches: $held",
-  ({ askedBy, held }) =>
+  "a linked wait on the $waitsFor turn holds for a watch $label: $held",
+  ({ startedAt, requestedAt, waitsFor, held }) =>
     Effect.gen(function* () {
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const sink = yield* EventSink.EventSinkV2;
@@ -1553,6 +1561,7 @@ it.effect.each([
       const after = (seconds: number) => DateTime.add(now, { seconds });
       const watch = (startedAt: DateTime.Utc) => ({
         startedAt: DateTime.formatIso(startedAt),
+        ...(requestedAt !== undefined && { requestedAt: DateTime.formatIso(after(requestedAt)) }),
         headSha: "abc123",
         failedChecks: [],
         passed: false,
@@ -1581,7 +1590,7 @@ it.effect.each([
           threadId: ThreadId.make("thread:laptop-parent"),
           title: "Parent",
         },
-        pullRequests: [link(7, after(askedBy === "first" ? 1 : 11))],
+        pullRequests: [link(7, after(startedAt))],
       };
       const runs = ["first", "second"].map((id, index) =>
         makeRun(thread.id, RunId.make(id), now, {
@@ -1606,7 +1615,7 @@ it.effect.each([
         .waitForThread({
           threadId: thread.id,
           projectId: thread.projectId,
-          runId: RunId.make("second"),
+          runId: RunId.make(waitsFor),
           untilDelegatedWorkSettled: true,
           timeoutMs: 15_000,
         })
@@ -1614,7 +1623,7 @@ it.effect.each([
       yield* TestClock.adjust(15_000);
       const result = yield* Fiber.join(waiter);
       expect([result.resultRun?.id, result.timedOut]).toEqual(
-        held ? [undefined, true] : ["second", false],
+        held ? [undefined, true] : [waitsFor, false],
       );
     }).pipe(Effect.provide(makeLayer())),
 );
