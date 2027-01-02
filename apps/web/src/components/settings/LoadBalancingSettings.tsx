@@ -1,3 +1,4 @@
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { msg, T, useGT, useMessages } from "gt-react";
 
@@ -7,11 +8,13 @@ import {
   updateClientSettings,
 } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
+import { useProjects } from "~/state/entities";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { computeSharedProjectCoverage } from "./LoadBalancingSettings.logic";
 import { useSearchableSetting } from "./settingsSearch";
 
 const preferences = [
@@ -59,12 +62,16 @@ export function LoadBalancingSettings({
     loadBalancingEnabled: current.loadBalancingEnabled,
     loadBalancingWeights: current.loadBalancingWeights,
   }));
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const allProjects = useProjects();
   const settingsHydrated = useClientSettingsHydrated();
   const gt = useGT();
   const m = useMessages();
   const items = preferences.map((entry) => ({ ...entry, label: m(entry.label) }));
 
   if (environments.length < 2) return null;
+
+  const coverage = computeSharedProjectCoverage(allProjects, environments, groupingSettings);
 
   const { id, title } = searchableSetting("load-balancing");
   return (
@@ -91,46 +98,59 @@ export function LoadBalancingSettings({
           weighted by each machine's preference.
         </T>
       </p>
-      {environments.map((environment) => (
-        <EnvironmentRow
-          key={environment.environmentId}
-          kind={resolveEnvironmentMachineKind(environment.serverConfig)}
-          label={environment.label}
-          subtitle={<EnvironmentTransportLabel environment={environment} />}
-        >
-          <Select
-            items={items}
-            value={loadPreferenceForWeight(
-              settings.loadBalancingWeights[environment.environmentId],
-            )}
-            disabled={!settingsHydrated || !settings.loadBalancingEnabled}
-            onValueChange={(value) => {
-              if (value === null) return;
-              updateClientSettings({
-                loadBalancingWeights: {
-                  ...settings.loadBalancingWeights,
-                  [environment.environmentId]: value,
-                },
-              });
-            }}
+      {environments.map((environment) => {
+        const hosted = coverage.hostedByEnvironment.get(environment.environmentId) ?? 0;
+        return (
+          <EnvironmentRow
+            key={environment.environmentId}
+            kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+            label={environment.label}
+            subtitle={
+              coverage.totalSharedProjects > 0 ? (
+                <>
+                  <EnvironmentTransportLabel environment={environment} />
+                  {" · "}
+                  {gt`${{ hosted }} of ${{ total: coverage.totalSharedProjects }} shared projects`}
+                </>
+              ) : (
+                <EnvironmentTransportLabel environment={environment} />
+              )
+            }
           >
-            <SelectTrigger
-              size="xs"
-              className="w-32"
-              aria-label={gt`${{ environment: environment.label }} load preference`}
+            <Select
+              items={items}
+              value={loadPreferenceForWeight(
+                settings.loadBalancingWeights[environment.environmentId],
+              )}
+              disabled={!settingsHydrated || !settings.loadBalancingEnabled}
+              onValueChange={(value) => {
+                if (value === null) return;
+                updateClientSettings({
+                  loadBalancingWeights: {
+                    ...settings.loadBalancingWeights,
+                    [environment.environmentId]: value,
+                  },
+                });
+              }}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {items.map(({ value, label }) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </EnvironmentRow>
-      ))}
+              <SelectTrigger
+                size="xs"
+                className="w-32"
+                aria-label={gt`${{ environment: environment.label }} load preference`}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {items.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </EnvironmentRow>
+        );
+      })}
     </FoldedSettingsSection>
   );
 }
