@@ -921,6 +921,79 @@ it.effect.each([
   }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect.each(["stopped by a user", "ended without a wake"] as const)(
+  "a wait for delegated work ends at once when its pull request watch is %s",
+  (ending) =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const thread = {
+        ...makeThread(ThreadId.make("thread:watching"), now),
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("environment:captain"),
+          threadId: ThreadId.make("thread:captain"),
+          title: "Captain",
+        },
+      };
+      const run = makeRun(thread.id, RunId.make("run:watching"), now);
+      yield* sink.write({
+        events: [threadCreatedEvent("thread", thread), runEvent("run", "run.created", run)],
+      });
+      const pullRequest = {
+        threadId: thread.id,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 7,
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("watch"),
+        ...pullRequest,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "agent" },
+      });
+      const waiter = yield* threads
+        .waitForThread({
+          threadId: thread.id,
+          projectId: thread.projectId,
+          runId: run.id,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 45_000,
+        })
+        .pipe(
+          Effect.map(({ resultRun }) => resultRun?.id),
+          Effect.forkChild,
+        );
+      yield* TestClock.adjust(1_000);
+      expect(waiter.pollUnsafe()).toBeUndefined();
+
+      yield* orchestrator.dispatch(
+        ending === "stopped by a user"
+          ? {
+              type: "thread.pull-request.watch",
+              commandId: CommandId.make("unwatch"),
+              ...pullRequest,
+              watching: false,
+            }
+          : {
+              type: "thread.pull-request-watch.sync",
+              commandId: CommandId.make("watch-ended"),
+              ...pullRequest,
+              startedAt: DateTime.formatIso(now),
+              watch: null,
+            },
+      );
+      // The wait's own clock stands still, so only the end of the watch can settle it.
+      const waited = yield* Fiber.join(waiter).pipe(
+        Effect.timeoutOption("5 seconds"),
+        TestClock.withLive,
+      );
+      expect(Option.getOrUndefined(waited)).toEqual(run.id);
+    }).pipe(Effect.provide(makeLayer())),
+);
+
 // A script gets the wait's answer, not the agent, so the message is still unread when it waits again.
 it.effect("a wait after one the same unread steer ended holds", () =>
   Effect.gen(function* () {
