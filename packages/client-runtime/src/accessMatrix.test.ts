@@ -16,6 +16,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type AccessEnvironment,
+  accessLinkExpiries,
   buildAccessClientRows,
   createAccessEnvironmentsAtom,
   deviceRevocation,
@@ -25,6 +26,7 @@ import {
   revokeDevice,
   withUnansweredPlaces,
 } from "./accessMatrix.ts";
+import { recordServerClock } from "./clock.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { environmentAccessLists } from "./environmentAccess.ts";
 import { RemoteEnvironmentAuthTimeoutError } from "./rpc/http.ts";
@@ -235,13 +237,50 @@ describe("access clients", () => {
       environment("mac", []),
       { ...vps, online: false, read: "pending", canWrite: false, lists: null } as const,
     ];
-    const kept = withUnansweredPlaces(rowsOf(frozen)[0], seen, frozen)!;
+    const kept = withUnansweredPlaces(rowsOf(frozen)[0], seen, frozen, NOW)!;
     expect(kept.places.map((place) => place.environment.label)).toEqual(["vps"]);
     const revocation = deviceRevocation(kept, frozen, OWN)!;
     expect([revocation.targets, revocation.locked]).toEqual([[], []]);
 
     const answered = [environment("mac", []), environment("vps", [])];
-    expect(withUnansweredPlaces(rowsOf(answered)[0], kept, answered)).toBeUndefined();
+    expect(withUnansweredPlaces(rowsOf(answered)[0], kept, answered, NOW)).toBeUndefined();
+  });
+
+  it("ends an open pairing link at its expiry on the server's clock, answered or not", () => {
+    const ready = environment("skewed", []);
+    const skewMs = 5_000;
+    recordServerClock(ready.environmentId, {
+      serverTimeMs: NOW + skewMs,
+      requestedAtMs: NOW,
+      receivedAtMs: NOW,
+    });
+    const link = {
+      id: "link-1",
+      scopes: [],
+      subject: "one-time-token",
+      createdAt: at,
+      expiresAt: DateTime.makeUnsafe(NOW + 10_000),
+    };
+    const listed = {
+      ...ready,
+      lists: environmentAccessLists({
+        pairingLinks: [link],
+        clientSessions: [],
+        connectDevices: [],
+      }),
+    };
+    const endsAtMs = NOW + 10_000 - skewMs;
+    expect(accessLinkExpiries([listed])).toEqual([endsAtMs]);
+
+    const [seen] = rowsOf([listed]);
+    const pending = { ...ready, read: "pending", lists: null } as const;
+    for (const [row, now] of [
+      [seen, listed],
+      [undefined, pending],
+    ] as const) {
+      expect(withUnansweredPlaces(row, seen, [now], endsAtMs - 1)?.kind).toBe("link");
+      expect(withUnansweredPlaces(row, seen, [now], endsAtMs)).toBeUndefined();
+    }
   });
 
   it("keeps a list through a refresh, and drops it once its stream has failed", () => {

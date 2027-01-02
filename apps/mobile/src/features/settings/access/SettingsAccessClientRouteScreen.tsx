@@ -31,6 +31,7 @@ import { ListActionRow } from "../../../components/ui/ListActionRow";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { authEnvironment } from "../../../state/auth";
 import { readEnvironmentScope } from "../../../state/session";
+import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
 import { MatrixListRow } from "../components/EnvironmentMatrix";
 import { SettingsSection } from "../components/SettingsSection";
 import { runDeviceRevoke, useAccessClients } from "./accessClients";
@@ -54,7 +55,11 @@ export function SettingsAccessClientRouteScreen({
   const access = useAccessClients(route.params.everywhere);
   const listed = access.rows.find(({ key }) => key === route.params.clientKey);
   const [seen, setSeen] = useState(listed);
-  const row = withUnansweredPlaces(listed, seen, access.environments);
+  const isOpenLink =
+    route.params.clientKey.startsWith("link:") && (listed !== undefined || seen !== undefined);
+  const linkNowMs = useVisibleSecondClock(isOpenLink);
+  const detailsNowMs = isOpenLink ? Math.max(access.nowMs, linkNowMs) : access.nowMs;
+  const row = withUnansweredPlaces(listed, seen, access.environments, detailsNowMs);
   if (accessPlacesKey(row) !== accessPlacesKey(seen)) setSeen(row);
   // Keeps the title once the client is revoked.
   const [name, setName] = useState(row?.name);
