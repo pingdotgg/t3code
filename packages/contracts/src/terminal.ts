@@ -20,6 +20,168 @@ const SEQUENCE_DCS = 4;
 const SEQUENCE_SOS_PM_APC = 5;
 const SEQUENCE_OSC = 6;
 
+// Only input modes and the screen they belong to survive history eviction.
+const SCREEN_MODES = [47, 1047, 1049] as const;
+const MOUSE_TRACKING = [9, 1000, 1002, 1003] as const;
+const MOUSE_ENCODING = [1005, 1006, 1015, 1016] as const;
+const MODE_GROUPS: readonly (readonly number[])[] = [SCREEN_MODES, MOUSE_TRACKING, MOUSE_ENCODING];
+const REPLAY_MODES = [
+  1,
+  66,
+  1004,
+  2004,
+  ...SCREEN_MODES,
+  ...MOUSE_TRACKING,
+  ...MOUSE_ENCODING,
+] as const;
+type TerminalMode = (typeof REPLAY_MODES)[number];
+type TerminalModes = readonly TerminalMode[];
+type ModeAction = "h" | "l" | "s" | "r";
+
+export interface TerminalReplayState {
+  readonly sequenceState: number;
+  readonly modes: TerminalModes;
+  // Ghostty saves individual mode bits, even when another member of a group is active.
+  readonly flags: TerminalModes;
+  readonly savedModes: TerminalModes;
+  // A cut can split a private mode command before its final byte.
+  readonly modePrefix?: string | undefined;
+}
+
+export const INITIAL_TERMINAL_REPLAY_STATE: TerminalReplayState = {
+  sequenceState: TERMINAL_SEQUENCE_GROUND,
+  modes: [],
+  flags: [],
+  savedModes: [],
+};
+
+function modeCommand(modes: TerminalModes, action: ModeAction): string {
+  if (modes.length === 0) return "";
+  return "\u001b[?" + modes.join(";") + action;
+}
+
+// A fresh replay can set, save and reset bits, then select the active modes and reset groups.
+const MAX_TERMINAL_MODE_BYTES = 5 * modeCommand(REPLAY_MODES, "h").length;
+
+function setModeBit(bits: TerminalModes, mode: TerminalMode, enabled: boolean) {
+  if (bits.includes(mode) === enabled) return bits;
+  return enabled ? [...bits, mode] : bits.filter((bit) => bit !== mode);
+}
+
+function setTerminalMode(modes: readonly TerminalMode[], mode: TerminalMode, enabled: boolean) {
+  // Ghostty treats these as selectors. Resetting any variant leaves the group.
+  const group = MODE_GROUPS.find((variants) => variants.includes(mode));
+  const index = modes.findIndex((active) => group?.includes(active) ?? active === mode);
+  if (index < 0) return enabled ? [...modes, mode] : modes;
+  if (!enabled) return modes.filter((_, position) => position !== index);
+  // Entering alternate screen twice preserves the original cursor-save behavior.
+  if (group === SCREEN_MODES || modes[index] === mode) return modes;
+  return modes.map((previous, position) => (position === index ? mode : previous));
+}
+
+/** Rebuild the saved bits before selecting the live modes. Clear starts from an attached viewer. */
+export function terminalModeSequence(
+  state: TerminalReplayState,
+  before = INITIAL_TERMINAL_REPLAY_STATE,
+): string {
+  if (
+    state.modes === before.modes &&
+    state.flags === before.flags &&
+    state.savedModes === before.savedModes
+  ) {
+    return "";
+  }
+  const saveOn = state.savedModes.filter((mode) => !before.savedModes.includes(mode));
+  const saveOff = before.savedModes.filter((mode) => !state.savedModes.includes(mode));
+  const inactive = state.flags.filter((mode) => !state.modes.includes(mode));
+  if (
+    !saveOn.length &&
+    !saveOff.length &&
+    !inactive.length &&
+    before.flags.length === before.modes.length
+  ) {
+    return (
+      modeCommand(
+        before.modes.filter((mode) => !state.modes.includes(mode)),
+        "l",
+      ) +
+      modeCommand(
+        state.modes.filter((mode) => !before.modes.includes(mode)),
+        "h",
+      )
+    );
+  }
+
+  // The first screen selector wins, but the last mouse selector wins. When a group
+  // is off with a bit still set, reset a different member after setting that bit.
+  const screen = (mode: TerminalMode) => SCREEN_MODES.some((value) => value === mode);
+  const enabled = [
+    ...state.modes.filter(screen),
+    ...inactive,
+    ...state.modes.filter((mode) => !screen(mode)),
+  ];
+  const resets: TerminalMode[] = [];
+  for (const group of MODE_GROUPS) {
+    if (
+      inactive.some((mode) => group.includes(mode)) &&
+      !state.modes.some((mode) => group.includes(mode))
+    ) {
+      const off = REPLAY_MODES.find((mode) => group.includes(mode) && !state.flags.includes(mode));
+      if (off !== undefined) resets.push(off);
+    }
+  }
+  return (
+    modeCommand(before.flags, "l") +
+    modeCommand(saveOff, "s") +
+    modeCommand(saveOn, "h") +
+    modeCommand(saveOn, "s") +
+    modeCommand(saveOn, "l") +
+    modeCommand(enabled, "h") +
+    modeCommand(resets, "l")
+  );
+}
+
+/** Resume a mode command without repeating controls the terminal already executed. */
+export function unfinishedTerminalModeSequence(state: TerminalReplayState): string {
+  if (state.sequenceState === SEQUENCE_ESCAPE) return "\u001b";
+  return state.modePrefix === undefined ? "" : "\u001b[" + state.modePrefix;
+}
+
+const MAX_MODE_PREFIX = 128;
+
+function nextModePrefix(prefix: string, unit: number): string | undefined {
+  if (unit < 0x20 || unit === 0x7f) return prefix;
+  if (prefix.length >= MAX_MODE_PREFIX) return undefined;
+  if (prefix === "") return unit === 0x3f || unit === 0x21 ? String.fromCharCode(unit) : undefined;
+  if (prefix === "!" || (unit !== 0x3b && (unit < 0x30 || unit > 0x39))) return undefined;
+  return prefix + String.fromCharCode(unit);
+}
+
+function modeChange(
+  prefix: string,
+  final: number,
+): { modes: TerminalModes; action: ModeAction } | undefined {
+  // DECSTR resets cursor and keypad input without leaving the alternate screen.
+  if (prefix === "!" && final === 0x70) {
+    return {
+      modes: [1, 66] as const,
+      action: "l",
+    };
+  }
+  if (!prefix.startsWith("?")) return undefined;
+  const action = String.fromCharCode(final);
+  if (action !== "h" && action !== "l" && action !== "s" && action !== "r") return undefined;
+  const modes = prefix
+    .slice(1)
+    .split(";")
+    .flatMap((parameter) => {
+      const value = Number(parameter);
+      const mode = REPLAY_MODES.find((candidate) => candidate === value);
+      return mode === undefined ? [] : [mode];
+    });
+  return { modes, action };
+}
+
 // Bits above the low three hold a high surrogate until its other half arrives.
 function nextTerminalSequenceState(
   state: number,
@@ -76,6 +238,88 @@ function nextTerminalSequenceState(
   return mode;
 }
 
+/** What follows `ESC [` in a command that changes a mode a replay restores. */
+export const TERMINAL_MODE_PARAMETERS = String.raw`\?(?:[\d;]*;)?0*(?:${REPLAY_MODES.join("|")})[;hlsr]`;
+
+// A control inside the sequence could hide a mode number, so any of those counts.
+const TERMINAL_MODE_CHANGE = new RegExp(
+  String.raw`\x1b(?:[=>c\0-\x1a\x1c-\x1f\x7f]|\[(?:!|${TERMINAL_MODE_PARAMETERS}|[\x20-\x3f]*[\0-\x1a\x1c-\x1f\x7f]))`,
+  "g",
+);
+
+/** False only when whole sequences in `text` leave every mode a replay restores as it was. */
+export function mayChangeTerminalModes(text: string): boolean {
+  return text.search(TERMINAL_MODE_CHANGE) >= 0;
+}
+
+/** Carry only the state needed before the next character, never discarded terminal text. */
+export function terminalReplayStateAfter(
+  initial: TerminalReplayState,
+  text: string,
+  start = 0,
+  end = text.length,
+): TerminalReplayState {
+  let { sequenceState, modes, flags, savedModes, modePrefix } = initial;
+  if (end < text.length) text = text.slice(0, end);
+  for (let index = start; index < end; index += 1) {
+    if (sequenceState === TERMINAL_SEQUENCE_GROUND) {
+      // ESC restarts the parser from every state, so between mode changes only the last
+      // one matters, for a sequence that `text` leaves unfinished.
+      TERMINAL_MODE_CHANGE.lastIndex = index;
+      const next = TERMINAL_MODE_CHANGE.exec(text)?.index ?? text.lastIndexOf("\u001b");
+      if (next < index) break;
+      index = next;
+    }
+    const unit = text.charCodeAt(index);
+    const previous = sequenceState;
+    sequenceState = nextTerminalSequenceState(previous, unit);
+    if (previous === SEQUENCE_ESCAPE) {
+      if (unit === 0x63) {
+        modes = [];
+        flags = [];
+        savedModes = [];
+      }
+      if (unit === 0x3d || unit === 0x3e) {
+        modes = setModeBit(modes, 66, unit === 0x3d);
+        flags = setModeBit(flags, 66, unit === 0x3d);
+      }
+      modePrefix = unit === 0x5b ? "" : undefined;
+    } else if (modePrefix !== undefined && sequenceState === SEQUENCE_CSI) {
+      modePrefix = nextModePrefix(modePrefix, unit);
+    } else if (modePrefix !== undefined) {
+      const change = modeChange(modePrefix, unit);
+      if (change) {
+        for (const mode of change.modes) {
+          if (change.action === "s") {
+            savedModes = setModeBit(savedModes, mode, flags.includes(mode));
+            continue;
+          }
+          const enabled = change.action === "r" ? savedModes.includes(mode) : change.action === "h";
+          flags = setModeBit(flags, mode, enabled);
+          modes = setTerminalMode(modes, mode, enabled);
+        }
+      }
+      modePrefix = undefined;
+    }
+  }
+  if (
+    sequenceState === initial.sequenceState &&
+    modes === initial.modes &&
+    flags === initial.flags &&
+    savedModes === initial.savedModes &&
+    modePrefix === initial.modePrefix
+  ) {
+    return initial;
+  }
+  return {
+    sequenceState,
+    modes,
+    flags,
+    savedModes,
+    modePrefix,
+  };
+}
+
 /** The parser state after `text.slice(start, end)`, for a terminal that entered it in `state`. */
 export function terminalSequenceStateAfter(
   state: number,
@@ -106,7 +350,7 @@ export function terminalSequenceEnd(state: number, text: string): number {
   return index;
 }
 
-function scanSnapshotContinuation(state: number, data: string, limit = data.length) {
+function scanSnapshotContinuation(state: number, data: string, limit: number, modePrefix?: string) {
   let control = "";
   let replacementCount = 0;
   const replayC1 = (byte: number, remainingBytes: number) => {
@@ -124,14 +368,29 @@ function scanSnapshotContinuation(state: number, data: string, limit = data.leng
     const unit = data.charCodeAt(end);
     if ((state & 7) === SEQUENCE_CSI && unit < 0x10) executed += data[end];
     state = nextTerminalSequenceState(state, unit, replayC1);
+    if (modePrefix !== undefined && state !== TERMINAL_SEQUENCE_GROUND) {
+      modePrefix = state === SEQUENCE_CSI ? nextModePrefix(modePrefix, unit) : undefined;
+    }
     end += 1;
   }
-  return { state, end, control: executed + control, replacementCount };
+  return {
+    state,
+    end,
+    control: executed + control,
+    replacementCount,
+    modePrefix,
+  };
 }
 
 /** Skip the continuation of an omitted snapshot prefix, retaining any new escape sequence. */
-export function skipTerminalSnapshotContinuation(state: number, data: string) {
-  if (data.length === 0) return { state, data };
+export function skipTerminalSnapshotContinuation(state: number, data: string, modePrefix?: string) {
+  if (data.length === 0 || state === TERMINAL_SEQUENCE_GROUND) {
+    return {
+      state,
+      data,
+      modePrefix,
+    };
+  }
   if (state === SEQUENCE_ESCAPE) {
     return {
       state: TERMINAL_SEQUENCE_GROUND,
@@ -145,9 +404,19 @@ export function skipTerminalSnapshotContinuation(state: number, data: string) {
     end,
     control,
     replacementCount,
-  } = scanSnapshotContinuation(state, data, escape < 0 ? data.length : escape);
+    modePrefix: prefix,
+  } = scanSnapshotContinuation(state, data, escape < 0 ? data.length : escape, modePrefix);
   if (next === TERMINAL_SEQUENCE_GROUND || end === data.length) {
-    return { state: next, data: control + "\ufffd".repeat(replacementCount) + data.slice(end) };
+    const change =
+      prefix !== undefined && next === TERMINAL_SEQUENCE_GROUND
+        ? modeChange(prefix, data.charCodeAt(end - 1))
+        : undefined;
+    const completed = change ? modeCommand(change.modes, change.action) : "";
+    return {
+      state: next,
+      data: control + completed + "\ufffd".repeat(replacementCount) + data.slice(end),
+      modePrefix: next === SEQUENCE_CSI ? prefix : undefined,
+    };
   }
   // Hold a final ESC until we know whether it starts a new sequence or completes ST.
   if (end + 1 === data.length) return { state: SEQUENCE_ESCAPE, data: control };
@@ -161,24 +430,26 @@ export function skipTerminalSnapshotContinuation(state: number, data: string) {
  * The final `maxBytes` of UTF-8 a client retains, starting at a code point boundary and
  * outside any control sequence the cut went through.
  */
-export function retainedTerminalHistory(
-  history: string,
-  maxBytes: number,
-  initialState = TERMINAL_SEQUENCE_GROUND,
-): string {
+function cutTerminalHistory(history: string, maxBytes: number, initialState: TerminalReplayState) {
   if (maxBytes <= 0) {
-    return "";
+    return {
+      history: "",
+      prefix: terminalReplayStateAfter(initialState, history),
+    };
   }
 
   // Each UTF-16 unit encodes to at least one UTF-8 byte; +1 ensures a split leading surrogate falls outside maxBytes.
   const suffix = history.length > maxBytes + 1 ? history.slice(-(maxBytes + 1)) : history;
   const encoded = historyEncoder.encode(suffix);
   if (
-    initialState === TERMINAL_SEQUENCE_GROUND &&
+    initialState.sequenceState === TERMINAL_SEQUENCE_GROUND &&
     suffix.length === history.length &&
     encoded.byteLength <= maxBytes
   ) {
-    return history;
+    return {
+      history,
+      prefix: initialState,
+    };
   }
 
   let start = Math.max(0, encoded.byteLength - maxBytes);
@@ -191,43 +462,113 @@ export function retainedTerminalHistory(
   }
 
   const retained = historyDecoder.decode(encoded.subarray(start));
-  const state = terminalSequenceStateAfter(
+  const prefix = terminalReplayStateAfter(
     initialState,
     history,
     0,
     history.length - retained.length,
   );
-  if (state === TERMINAL_SEQUENCE_GROUND) return retained;
+  if (prefix.sequenceState === TERMINAL_SEQUENCE_GROUND) {
+    return {
+      history: retained,
+      prefix,
+    };
+  }
   const escape = retained.indexOf("\u001b");
   const {
     state: next,
     end,
     control,
     replacementCount,
-  } = scanSnapshotContinuation(state, retained, escape < 0 ? retained.length : escape);
+  } = scanSnapshotContinuation(
+    prefix.sequenceState,
+    retained,
+    escape < 0 ? retained.length : escape,
+  );
+  const after = terminalReplayStateAfter(prefix, retained, 0, end);
   const tail = retained.slice(
     next !== TERMINAL_SEQUENCE_GROUND && retained[end + 1] === "\\" ? end + 2 : end,
   );
-  if (replacementCount === 0) return control + tail;
+  if (replacementCount === 0) {
+    return {
+      history: control + tail,
+      prefix: after,
+    };
+  }
   // The two-byte ESC form fits where the consumed code point did. Each replacement
   // glyph takes three bytes, so keep only as many as fit alongside the control and tail.
   const available = maxBytes - historyEncoder.encode(tail).byteLength - control.length;
-  return control + "\ufffd".repeat(Math.min(replacementCount, Math.floor(available / 3))) + tail;
+  return {
+    history:
+      control + "\ufffd".repeat(Math.min(replacementCount, Math.floor(available / 3))) + tail,
+    prefix: after,
+  };
+}
+
+export function retainedTerminalHistory(
+  history: string,
+  maxBytes: number,
+  initialState = TERMINAL_SEQUENCE_GROUND,
+): string {
+  return cutTerminalHistory(history, maxBytes, {
+    ...INITIAL_TERMINAL_REPLAY_STATE,
+    sequenceState: initialState,
+  }).history;
+}
+
+type TerminalModeSnapshot = Pick<
+  TerminalSessionSnapshot,
+  "historyModes" | "historyModeFlags" | "historySavedModes"
+>;
+
+export function terminalModeSnapshot(state: TerminalReplayState): TerminalModeSnapshot {
+  return {
+    ...(state.modes.length > 0 ? { historyModes: state.modes } : {}),
+    ...(state.flags.length !== state.modes.length ? { historyModeFlags: state.flags } : {}),
+    ...(state.savedModes.length > 0 ? { historySavedModes: state.savedModes } : {}),
+  };
+}
+
+export function terminalSnapshotState(snapshot: TerminalModeSnapshot): TerminalReplayState {
+  const modes = snapshot.historyModes ?? [];
+  return {
+    sequenceState: TERMINAL_SEQUENCE_GROUND,
+    modes,
+    flags: snapshot.historyModeFlags ?? modes,
+    savedModes: snapshot.historySavedModes ?? [],
+  };
 }
 
 /** Keep a whole unfinished prefix when possible, or skip its continuation during replay. */
 export function retainTerminalSnapshotHistory(
   history: string,
   maxBytes: number,
-  initialState = TERMINAL_SEQUENCE_GROUND,
-) {
-  const retained = retainedTerminalHistory(history, maxBytes, initialState);
-  // The last ESC starts a sequence independently of the discarded prefix. Without one in
-  // the retained text, a history ending outside ground was cut inside its final sequence.
-  if (retained.includes("\u001b")) return { history: retained };
-  const state = terminalSequenceStateAfter(initialState, history);
-  if (state === TERMINAL_SEQUENCE_GROUND) return { history: retained };
-  return { history: retained, historySequenceState: state };
+  initialState: number | TerminalReplayState = INITIAL_TERMINAL_REPLAY_STATE,
+): TerminalModeSnapshot &
+  Pick<TerminalSessionSnapshot, "history" | "historySequenceState" | "historyModePrefix"> {
+  const initial =
+    typeof initialState === "number"
+      ? {
+          ...INITIAL_TERMINAL_REPLAY_STATE,
+          sequenceState: initialState,
+        }
+      : initialState;
+  const { history: retained, prefix } = cutTerminalHistory(history, maxBytes, initial);
+  const snapshot = {
+    history: retained,
+    ...terminalModeSnapshot(prefix),
+  };
+  // A retained ESC starts its own sequence, independently of the discarded prefix.
+  if (prefix.sequenceState === TERMINAL_SEQUENCE_GROUND || retained.includes("\u001b")) {
+    return snapshot;
+  }
+  const state = terminalSequenceStateAfter(initial.sequenceState, history);
+  if (state === TERMINAL_SEQUENCE_GROUND) return snapshot;
+  return {
+    ...snapshot,
+    historySequenceState: state,
+    ...(prefix.modePrefix !== undefined ? { historyModePrefix: prefix.modePrefix } : {}),
+  };
 }
 
 const TrimmedNonEmptyStringSchema = TrimmedNonEmptyString;
@@ -364,6 +705,10 @@ export type TerminalCloseInput = typeof TerminalCloseInput.Type;
 export const TerminalSessionStatus = Schema.Literals(["starting", "running", "exited", "error"]);
 export type TerminalSessionStatus = typeof TerminalSessionStatus.Type;
 
+const TerminalModesSchema = Schema.optional(
+  Schema.Array(Schema.Literals(REPLAY_MODES)).check(Schema.isMaxLength(REPLAY_MODES.length)),
+);
+
 export const TerminalSessionSnapshot = Schema.Struct({
   threadId: Schema.String.check(Schema.isNonEmpty()),
   terminalId: Schema.String.check(Schema.isNonEmpty()),
@@ -373,6 +718,12 @@ export const TerminalSessionSnapshot = Schema.Struct({
   pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
   supportsConditionalWrites: Schema.optional(Schema.Boolean),
   history: Schema.String,
+  historyModes: TerminalModesSchema,
+  historyModeFlags: TerminalModesSchema,
+  historySavedModes: TerminalModesSchema,
+  historyModePrefix: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(MAX_MODE_PREFIX), Schema.isPattern(/^(?:\?[\d;]*|!|)$/)),
+  ),
   // Parser state of an unfinished prefix omitted after the replayable history.
   historySequenceState: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: (0xdbff << 3) | SEQUENCE_OSC })),
@@ -472,6 +823,9 @@ const TerminalErrorEvent = Schema.Struct({
 const TerminalClearedEvent = Schema.Struct({
   ...TerminalEventBaseSchema.fields,
   type: Schema.Literal("cleared"),
+  modeChanges: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(2 * MAX_TERMINAL_MODE_BYTES)),
+  ),
   pendingControlSequence: Schema.optionalKey(Schema.String),
 });
 

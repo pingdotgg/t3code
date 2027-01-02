@@ -39,6 +39,10 @@ final class HybridT3TerminalView: HybridT3TerminalViewSpec {
     view.writeOutput(data, reset: reset)
   }
 
+  func setReplayProvider(provider: (any Callback<(), String?>)?) throws {
+    view.replayProvider = provider.map { callback in { try? callback.callSync(()) } }
+  }
+
   func resetInput() throws {
     view.resetInputField()
   }

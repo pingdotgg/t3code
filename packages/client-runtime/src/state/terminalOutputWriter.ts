@@ -1,14 +1,16 @@
 import {
+  hasEvictedModes,
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   readTerminalOutputUpdate,
   type TerminalOutputState,
-} from "@t3tools/client-runtime/state/terminal";
+} from "./terminalOutput.ts";
 
 /** One writer per mounted native view; intermediate snapshots can be coalesced safely. */
 export function createTerminalOutputWriter(
-  writeOutput: (data: string, reset: boolean) => Promise<void>,
+  writeOutput: (data: string, reset: boolean) => void | Promise<void>,
 ) {
   let cursor = INITIAL_TERMINAL_OUTPUT_CURSOR;
+  let delivered: TerminalOutputState | null = null;
   let pending: TerminalOutputState | null = null;
   let draining: Promise<void> | null = null;
   let disposed = false;
@@ -21,20 +23,26 @@ export function createTerminalOutputWriter(
         const output = pending;
         pending = null;
         const update = readTerminalOutputUpdate(output, cursor);
-        if (update.type === "none") continue;
         try {
-          await writeOutput(update.data, update.type === "reset");
+          if (update.type !== "none") {
+            const completion = writeOutput(update.data, update.type === "reset");
+            // Nitro can request replay in the next microtask. Commit synchronous writes before it.
+            if (completion !== undefined) await completion;
+          }
         } catch (error) {
           if (disposed) return;
           // A rejected command may have partially applied. Replay the latest retained history
           // once per drain; a persistent native failure must settle instead of spinning.
           cursor = INITIAL_TERMINAL_OUTPUT_CURSOR;
+          delivered = null;
           pending ??= output;
           if (recovering) throw error;
           recovering = true;
           continue;
         }
+        if (disposed) return;
         cursor = update.cursor;
+        delivered = output;
       }
     } finally {
       draining = null;
@@ -42,6 +50,15 @@ export function createTerminalOutputWriter(
   }
 
   return {
+    replay() {
+      // Without evicted modes, what the native view buffered replays the same.
+      if (delivered === null || !hasEvictedModes(delivered)) return undefined;
+      const reset = readTerminalOutputUpdate(delivered, INITIAL_TERMINAL_OUTPUT_CURSOR);
+      if (reset.type !== "reset") return undefined;
+      // A new emulator never saw an unfinished sequence that the old one entered.
+      cursor = reset.cursor;
+      return reset.data;
+    },
     write(output: TerminalOutputState): Promise<void> {
       if (disposed) return Promise.resolve();
       pending = output;
@@ -50,6 +67,7 @@ export function createTerminalOutputWriter(
     },
     dispose() {
       disposed = true;
+      delivered = null;
       pending = null;
     },
   };

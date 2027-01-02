@@ -1,9 +1,12 @@
-import type { TerminalGrid, TerminalOutputState } from "@t3tools/client-runtime/state/terminal";
+import {
+  createTerminalOutputWriter,
+  type TerminalGrid,
+  type TerminalOutputState,
+} from "@t3tools/client-runtime/state/terminal";
 import { T3TerminalView } from "app-t3terminal";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
-import { createTerminalOutputWriter } from "./terminalOutputWriter.ts";
 import { buildGhosttyThemeConfig, type TerminalTheme } from "./terminalTheme.ts";
 
 interface NativeProps extends SharedViewProps {
@@ -145,9 +148,11 @@ export function TerminalSurface(
 
   useEffect(() => {
     if (view === null) return;
-    const next = createTerminalOutputWriter(async (data, reset) => view.writeOutput(data, reset));
+    const next = createTerminalOutputWriter((data, reset) => view.writeOutput(data, reset));
     writer.current = next;
+    view.setReplayProvider(next.replay);
     return () => {
+      view.setReplayProvider(undefined);
       writer.current = null;
       next.dispose();
     };

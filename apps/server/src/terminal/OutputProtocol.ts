@@ -46,11 +46,15 @@ const queuedSize = (event: TerminalEvent | TerminalAttachStreamEvent) =>
       : event.type === "activity"
         ? byteLengthOf(event.label)
         : event.type === "cleared"
-          ? byteLengthOf(event.pendingControlSequence)
+          ? byteLengthOf(event.pendingControlSequence) + byteLengthOf(event.modeChanges)
           : "snapshot" in event
             ? byteLengthOf(event.snapshot.threadId) +
               byteLengthOf(event.snapshot.terminalId) +
               byteLengthOf(event.snapshot.history) +
+              byteLengthOf(event.snapshot.historyModePrefix) +
+              (event.snapshot.historyModes?.length ?? 0) * 5 +
+              (event.snapshot.historyModeFlags?.length ?? 0) * 5 +
+              (event.snapshot.historySavedModes?.length ?? 0) * 5 +
               byteLengthOf(event.snapshot.cwd) +
               byteLengthOf(event.snapshot.worktreePath) +
               byteLengthOf(event.snapshot.label) +

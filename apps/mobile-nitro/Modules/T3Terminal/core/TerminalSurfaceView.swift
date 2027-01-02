@@ -217,6 +217,7 @@ public final class TerminalSurfaceView: UIView, UITextFieldDelegate, UIEditMenuI
   private var foregroundColorHex = "#d1d5da"
 
   public var onInput: ((String) -> Void)?
+  public var replayProvider: (() -> String?)?
   public var onResize: ((Int, Int) -> Void)?
   public var onCapture: ((String) -> Void)?
   public var onPaste: ((String) -> Void)?
@@ -436,7 +437,7 @@ public final class TerminalSurfaceView: UIView, UITextFieldDelegate, UIEditMenuI
 
     let viewportSize = terminalViewport.bounds.size
     if !hasSurface {
-      createSurfaceIfPossible()
+      createSurfaceIfPossible(replayFromWriter: true)
     }
 
     guard viewportSize != lastViewportSize || contentScaleFactor != lastContentScale else {
@@ -645,7 +646,7 @@ public final class TerminalSurfaceView: UIView, UITextFieldDelegate, UIEditMenuI
     terminalViewport.hasTerminal
   }
 
-  private func createSurfaceIfPossible() {
+  private func createSurfaceIfPossible(replayFromWriter: Bool = false) {
     guard !hasSurface, !surfaceCreationFailed,
       terminalViewport.bounds.width > 0, terminalViewport.bounds.height > 0
     else { return }
@@ -656,7 +657,9 @@ public final class TerminalSurfaceView: UIView, UITextFieldDelegate, UIEditMenuI
     updateVTTheme()
     resizeSurface()
     if let streamedOutput {
-      feedData(streamedOutput.data)
+      // Output arriving before layout may have pushed the reset out of the native buffer.
+      let replay = replayFromWriter ? replayProvider?() : nil
+      feedData(replay.map { Data($0.utf8) } ?? streamedOutput.data)
     }
   }
 
@@ -690,8 +693,9 @@ public final class TerminalSurfaceView: UIView, UITextFieldDelegate, UIEditMenuI
     streamedOutput = output
     if reset {
       resetSurface()
-    } else if !hasSurface {
       createSurfaceIfPossible()
+    } else if !hasSurface {
+      setNeedsLayout()
     } else {
       feedData(bytes)
     }

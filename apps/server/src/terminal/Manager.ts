@@ -10,12 +10,20 @@ import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import {
   DEFAULT_TERMINAL_ID,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  INITIAL_TERMINAL_REPLAY_STATE,
   retainTerminalSnapshotHistory,
   TERMINAL_SEQUENCE_GROUND,
   TERMINAL_BRACKETED_PASTE_END,
   TERMINAL_BRACKETED_PASTE_START,
+  mayChangeTerminalModes,
+  TERMINAL_MODE_PARAMETERS,
+  terminalModeSequence,
+  terminalModeSnapshot,
+  terminalReplayStateAfter,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
+  terminalSnapshotState,
+  unfinishedTerminalModeSequence,
   TerminalCwdError,
   TerminalCwdNotDirectoryError,
   TerminalCwdNotFoundError,
@@ -37,6 +45,7 @@ import {
   type TerminalMetadataStreamEvent,
   type TerminalOpenInput,
   type TerminalObserveInput,
+  type TerminalReplayState,
   type TerminalResizeInput,
   type TerminalSessionSnapshot,
   type TerminalSessionStatus,
@@ -1247,6 +1256,9 @@ interface TerminalHistoryChunk {
   data: string;
   byteLength: number;
   lineBreaks: number;
+  mayChangeModes: boolean;
+  /** The terminal's state before this chunk, once an attach has needed it. */
+  prefixState?: TerminalReplayState;
 }
 
 interface TerminalHistoryPersistenceCursor {
@@ -1263,6 +1275,11 @@ function countLineBreaks(data: string): number {
   return lineBreaks;
 }
 
+function needsModeScan(state: TerminalReplayState, mayChangeModes: boolean | undefined): boolean {
+  // ESC followed by a control can leave a mode command open across sanitized chunks.
+  return mayChangeModes || state.sequenceState !== TERMINAL_SEQUENCE_GROUND;
+}
+
 export class BoundedTerminalHistory {
   private readonly maxLines: number;
   private readonly maxBytes: number;
@@ -1272,8 +1289,8 @@ export class BoundedTerminalHistory {
   private lineBreaks = 0;
   // Reading the old string's tail on each append can force chunk concatenation.
   private lastCodeUnit: number | undefined;
-  // The terminal parser's state at the first retained code unit, which is where a replay starts.
-  private sequenceState = TERMINAL_SEQUENCE_GROUND;
+  // The terminal's state at the first retained code unit, which is where a replay starts.
+  private startState = INITIAL_TERMINAL_REPLAY_STATE;
   private cachedValue: string | null = "";
   private generation = 0;
   private appendedLength = 0;
@@ -1284,13 +1301,16 @@ export class BoundedTerminalHistory {
     this.append(initial);
   }
 
-  append(text: string): void {
+  /** Pass `mayChangeModes` false only for whole sequences that leave the replayed modes alone. */
+  append(text: string, mayChangeModes = true): void {
     if (text.length === 0) return;
     this.appendedLength += text.length;
     this.cachedValue = null;
     if (this.maxBytes <= 0 || this.maxLines <= 0) {
-      this.clear();
-      if (this.maxBytes > 0 && text.endsWith("\n")) this.appendChunk("\n");
+      const keepNewline = this.maxBytes > 0 && text.endsWith("\n");
+      const end = keepNewline ? text.length - 1 : text.length;
+      this.clear(terminalReplayStateAfter(this.stateBefore(this.chunks.length), text, 0, end));
+      if (keepNewline) this.appendChunk("\n", false);
       return;
     }
 
@@ -1330,13 +1350,14 @@ export class BoundedTerminalHistory {
         text.length > MAX_HISTORY_CHUNK_LENGTH
           ? Buffer.from(data, "utf16le").toString("utf16le")
           : data,
+        mayChangeModes,
       );
       this.trim();
       offset = end;
     }
   }
 
-  private appendChunk(data: string): void {
+  private appendChunk(data: string, mayChangeModes: boolean): void {
     const byteLength = Buffer.byteLength(data);
     const lineBreaks = countLineBreaks(data);
     const previous = this.chunks.at(-1);
@@ -1344,8 +1365,9 @@ export class BoundedTerminalHistory {
       previous.data += data;
       previous.byteLength += byteLength;
       previous.lineBreaks += lineBreaks;
+      previous.mayChangeModes ||= mayChangeModes;
     } else {
-      this.chunks.push({ data, byteLength, lineBreaks });
+      this.chunks.push({ data, byteLength, lineBreaks, mayChangeModes });
     }
     this.byteLength += byteLength;
     this.lineBreaks += lineBreaks;
@@ -1355,7 +1377,7 @@ export class BoundedTerminalHistory {
 
   private discardChunk(): void {
     const first = this.chunks[this.start]!;
-    this.sequenceState = terminalSequenceStateAfter(this.sequenceState, first.data);
+    this.startState = this.stateBefore(this.start + 1);
     this.byteLength -= first.byteLength;
     this.lineBreaks -= first.lineBreaks;
     this.chunks[this.start++] = undefined;
@@ -1367,7 +1389,7 @@ export class BoundedTerminalHistory {
       this.discardChunk();
       return;
     }
-    this.sequenceState = terminalSequenceStateAfter(this.sequenceState, first.data, 0, offset);
+    this.startState = this.stateAfter(this.startState, first, offset);
     first.data = first.data.slice(offset);
     first.byteLength -= byteLength;
     first.lineBreaks -= lineBreaks;
@@ -1416,9 +1438,13 @@ export class BoundedTerminalHistory {
       this.trimChunk(offset, bytes, lineBreaks);
     }
     // A cut inside a control sequence would replay the rest of it as text.
-    while (this.sequenceState !== TERMINAL_SEQUENCE_GROUND && this.start < this.chunks.length) {
+    while (
+      this.startState.sequenceState !== TERMINAL_SEQUENCE_GROUND &&
+      this.start < this.chunks.length
+    ) {
       const first = this.chunks[this.start]!;
-      const dropped = first.data.slice(0, terminalSequenceEnd(this.sequenceState, first.data));
+      const { sequenceState } = this.startState;
+      const dropped = first.data.slice(0, terminalSequenceEnd(sequenceState, first.data));
       this.trimChunk(dropped.length, Buffer.byteLength(dropped), countLineBreaks(dropped));
     }
     if (
@@ -1431,7 +1457,7 @@ export class BoundedTerminalHistory {
     }
   }
 
-  clear(): void {
+  clear(state = INITIAL_TERMINAL_REPLAY_STATE): void {
     this.generation += 1;
     this.appendedLength = 0;
     this.chunks = [];
@@ -1439,7 +1465,7 @@ export class BoundedTerminalHistory {
     this.byteLength = 0;
     this.lineBreaks = 0;
     this.lastCodeUnit = undefined;
-    this.sequenceState = TERMINAL_SEQUENCE_GROUND;
+    this.startState = state;
     this.cachedValue = "";
   }
 
@@ -1479,60 +1505,64 @@ export class BoundedTerminalHistory {
     };
   }
 
-  private sequenceStateAt(endChunk: number): number {
-    let startChunk = this.start;
-    let state = this.sequenceState;
-    for (let index = endChunk - 1; index >= this.start; index -= 1) {
-      const data = this.chunks[index]!.data;
-      const escape = data.lastIndexOf("\u001b");
-      if (escape >= 0) {
-        state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, data, escape);
-        startChunk = index + 1;
-        break;
+  /** Return at least the final `maxBytes` UTF-8 bytes without flattening earlier chunks. */
+  tail(maxBytes = Infinity) {
+    let firstKept = this.start;
+    if (this.byteLength > maxBytes) {
+      let collected = 0;
+      firstKept = this.chunks.length;
+      while (firstKept > this.start && collected < maxBytes) {
+        firstKept -= 1;
+        collected += this.chunks[firstKept]!.byteLength;
       }
     }
-    for (
-      let index = startChunk;
-      index < endChunk && state !== TERMINAL_SEQUENCE_GROUND;
-      index += 1
-    ) {
-      state = terminalSequenceStateAfter(state, this.chunks[index]!.data);
+    return {
+      history: firstKept === this.start ? this.value() : this.joinFrom(firstKept),
+      prefixState: this.stateBefore(firstKept),
+    };
+  }
+
+  /** Only chunks that may change a mode are read whole; for the rest, the last sequence decides. */
+  private stateAfter(
+    state: TerminalReplayState,
+    { data, mayChangeModes }: TerminalHistoryChunk,
+    end = data.length,
+  ): TerminalReplayState {
+    if (needsModeScan(state, mayChangeModes)) {
+      return terminalReplayStateAfter(state, data, 0, end);
     }
+    const escape = end > 0 ? data.lastIndexOf("\u001b", end - 1) : -1;
+    return escape < 0 ? state : terminalReplayStateAfter(state, data, escape, end);
+  }
+
+  private stateBefore(end: number): TerminalReplayState {
+    let index = end;
+    while (index > this.start && this.chunks[index]?.prefixState === undefined) index -= 1;
+    let state = index > this.start ? this.chunks[index]!.prefixState! : this.startState;
+    // The last ESC determines the final sequence state. Earlier chunks can still
+    // start or finish a mode change.
+    let lastEscape = end - 1;
+    while (lastEscape > index && !this.chunks[lastEscape]!.data.includes("\u001b")) lastEscape -= 1;
+    for (; index < end; index += 1) {
+      const chunk = this.chunks[index]!;
+      if (index < lastEscape && !needsModeScan(state, chunk.mayChangeModes)) continue;
+      state = this.stateAfter(state, chunk);
+    }
+    const next = this.chunks[end];
+    if (next) next.prefixState = state;
     return state;
   }
 
-  /** Return at least the final `maxBytes` UTF-8 bytes without flattening earlier chunks. */
-  tail(maxBytes: number): { readonly history: string; readonly prefixState: number } {
-    if (this.cachedValue !== null || this.byteLength <= maxBytes) {
-      return { history: this.value(), prefixState: this.sequenceState };
-    }
-    if (maxBytes <= 0) {
-      return { history: "", prefixState: this.sequenceStateAt(this.chunks.length) };
-    }
-    let collected = 0;
-    let firstKept = this.chunks.length;
-    while (firstKept > this.start && collected < maxBytes) {
-      firstKept -= 1;
-      collected += this.chunks[firstKept]!.byteLength;
-    }
-    if (firstKept === this.start) {
-      return { history: this.value(), prefixState: this.sequenceState };
-    }
-    const prefixState = this.sequenceStateAt(firstKept);
-    const history = this.chunks
-      .slice(firstKept)
-      .map((chunk) => chunk!.data)
-      .join("");
-    return { history, prefixState };
+  value(): string {
+    this.cachedValue ??= this.joinFrom(this.start);
+    return this.cachedValue;
   }
 
-  value(): string {
-    if (this.cachedValue !== null) return this.cachedValue;
-    this.cachedValue = this.chunks
-      .slice(this.start)
+  private joinFrom(start: number): string {
+    return this.chunks
+      .slice(start)
       .map((chunk) => chunk!.data)
       .join("");
-    return this.cachedValue;
   }
 }
 
@@ -1758,8 +1788,10 @@ function findEscapeSequenceEndIndex(input: string, start: number): number | null
 
 // libghostty prints UTF-8 C1 code points (U+0080-U+009F) as text, so only ESC starts a sequence.
 // Most output only colours text: a chunk whose every sequence is a whole CSI that history keeps
-// passes through as it came.
-const UNKEPT_SEQUENCE_START = /\u001b(?!\[[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))/;
+// and that changes no replayed mode passes through as it came.
+const UNKEPT_SEQUENCE_START = new RegExp(
+  String.raw`\x1b(?!\[(?!${TERMINAL_MODE_PARAMETERS})[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))`,
+);
 
 // Clients keep this much output and drop a sequence their trim cuts through, so none of them
 // could replay a longer string or CSI whole.
@@ -1804,6 +1836,18 @@ function unfinishedSequenceReplay(held: string): string {
   return introducer + tail;
 }
 
+function boundedSnapshotHistory(
+  history: string,
+  maxBytes: number,
+  prefixState: TerminalReplayState,
+  supportsSnapshotSequenceState: boolean | undefined,
+) {
+  const retained = retainTerminalSnapshotHistory(history, maxBytes, prefixState);
+  if (supportsSnapshotSequenceState) return retained;
+  const { historySequenceState: _, historyModePrefix: _prefix, ...snapshot } = retained;
+  return snapshot;
+}
+
 function snapshotHistory(
   session: TerminalSessionState,
   supportsSnapshotSequenceState: boolean,
@@ -1811,10 +1855,7 @@ function snapshotHistory(
 ) {
   const held = String(session.pendingHistoryControlSequence);
   const oversized = held.startsWith(OVERSIZED_SEQUENCE);
-  const { history, prefixState } =
-    maxHistoryBytes === undefined
-      ? { history: session.history.value(), prefixState: TERMINAL_SEQUENCE_GROUND }
-      : session.history.tail(maxHistoryBytes);
+  const { history, prefixState } = session.history.tail(maxHistoryBytes);
   // A long CSI compacts into a faithful replay, so only strings and oversized prefixes are omitted.
   const base =
     !supportsSnapshotSequenceState ||
@@ -1828,7 +1869,8 @@ function snapshotHistory(
           );
           // The omitted prefix's ESC may also have ended the preceding string in history.
           const closedHistory =
-            terminalSequenceStateAfter(prefixState, history) === TERMINAL_SEQUENCE_GROUND
+            terminalSequenceStateAfter(prefixState.sequenceState, history) ===
+            TERMINAL_SEQUENCE_GROUND
               ? history
               : history + STRING_TERMINATOR;
           return state === TERMINAL_SEQUENCE_GROUND
@@ -1836,12 +1878,16 @@ function snapshotHistory(
             : { history: closedHistory, historySequenceState: state };
         })();
   if (maxHistoryBytes === undefined) {
-    return base;
+    return { ...base, ...terminalModeSnapshot(prefixState) };
   }
-  const retained = retainTerminalSnapshotHistory(base.history, maxHistoryBytes, prefixState);
   return {
     ...base,
-    ...(supportsSnapshotSequenceState ? retained : { history: retained.history }),
+    ...boundedSnapshotHistory(
+      base.history,
+      maxHistoryBytes,
+      prefixState,
+      supportsSnapshotSequenceState,
+    ),
   };
 }
 
@@ -1893,15 +1939,32 @@ class HeldString {
 /** Held text of an unfinished sequence. A `HeldString` passed in is reused for the result. */
 export type PendingHistorySequence = string | HeldString;
 
+interface SanitizedHistoryChunk {
+  visibleText: string;
+  pendingControlSequence: PendingHistorySequence;
+  mayChangeModes?: true;
+}
+
 /** `omitted` collects the complete control sequences history leaves out, such as queries. */
 export function sanitizeTerminalHistoryChunk(
   pending: PendingHistorySequence,
   data: string,
   omitted?: string[],
-): { visibleText: string; pendingControlSequence: PendingHistorySequence } {
+): SanitizedHistoryChunk {
   if (pending.length === 0 && !UNKEPT_SEQUENCE_START.test(data)) {
     return { visibleText: data, pendingControlSequence: "" };
   }
+  const scanned = scanTerminalHistoryChunk(pending, data, omitted);
+  return mayChangeTerminalModes(scanned.visibleText)
+    ? { ...scanned, mayChangeModes: true }
+    : scanned;
+}
+
+function scanTerminalHistoryChunk(
+  pending: PendingHistorySequence,
+  data: string,
+  omitted?: string[],
+): SanitizedHistoryChunk {
   const heldString = HeldString.append(pending, data);
   if (heldString) return { visibleText: "", pendingControlSequence: heldString };
   const pendingControlSequence = String(pending);
@@ -3512,7 +3575,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           const sanitized = sanitizeTerminalHistoryChunk(held, nextEvent.data, omitted);
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
-            session.history.append(sanitized.visibleText);
+            session.history.append(sanitized.visibleText, sanitized.mayChangeModes ?? false);
           }
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
@@ -4584,12 +4647,19 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             if (!("snapshot" in event) || event.snapshot.incremental === true) {
               return rawListener(event);
             }
-            const retained = retainTerminalSnapshotHistory(event.snapshot.history, maxHistoryBytes);
+            const { history, historyModes, historyModeFlags, historySavedModes, ...snapshot } =
+              event.snapshot;
+            const retained = boundedSnapshotHistory(
+              history,
+              maxHistoryBytes,
+              terminalSnapshotState({ historyModes, historyModeFlags, historySavedModes }),
+              supportsSnapshotSequenceState,
+            );
             return rawListener({
               ...event,
               snapshot: {
-                ...event.snapshot,
-                ...(supportsSnapshotSequenceState ? retained : { history: retained.history }),
+                ...snapshot,
+                ...retained,
               },
             });
           };
@@ -5218,6 +5288,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         const terminalId = input.terminalId;
         const session = yield* requireSession(input.threadId, terminalId);
         let queuedExit: PendingProcessEvent | undefined;
+        const before = session.history.tail(0).prefixState;
+        let replay = before;
         // Discard pre-clear output while keeping the parser in sync with the PTY.
         for (const event of session.pendingProcessEvents.slice(session.pendingProcessEventIndex)) {
           if (event?.type === "exit") {
@@ -5226,10 +5298,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             break;
           }
           if (event?.type === "output") {
-            session.pendingHistoryControlSequence = sanitizeTerminalHistoryChunk(
+            const sanitized = sanitizeTerminalHistoryChunk(
               session.pendingHistoryControlSequence,
               event.data,
-            ).pendingControlSequence;
+            );
+            session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
+            if (needsModeScan(replay, sanitized.mayChangeModes)) {
+              replay = terminalReplayStateAfter(replay, sanitized.visibleText);
+            }
           }
         }
         // Controls embedded in an unfinished CSI have already run before the clear.
@@ -5239,12 +5315,22 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             /[\x00-\x0f]/g,
             "",
           );
+        } else if (!pendingHistoryControlSequence && !queuedExit && session.status === "running") {
+          // A control after ESC can leave the parser inside a command the sanitizer already emitted.
+          session.pendingHistoryControlSequence = unfinishedTerminalModeSequence(replay);
         }
-        session.history.clear();
+        session.history.clear({
+          ...INITIAL_TERMINAL_REPLAY_STATE,
+          modes: replay.modes,
+          flags: replay.flags,
+          savedModes: replay.savedModes,
+        });
         session.pendingProcessEvents = queuedExit ? [queuedExit] : [];
         session.pendingProcessEventIndex = 0;
         const eventStamp = advanceEventSequence(session);
         resetSessionGeneration(session);
+        // Attached viewers missed the queued mode changes but already applied the earlier ones.
+        const modeChanges = terminalModeSequence(replay, before);
         const pendingControlSequence = unfinishedSequenceReplay(
           String(session.pendingHistoryControlSequence),
         );
@@ -5259,6 +5345,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           threadId: input.threadId,
           terminalId,
           sequence: eventStamp.sequence,
+          ...(modeChanges === "" ? {} : { modeChanges }),
           ...(pendingControlSequence === "" ? {} : { pendingControlSequence }),
         });
       }),
