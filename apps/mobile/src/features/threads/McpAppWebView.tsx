@@ -227,7 +227,10 @@ export function ThreadMcpApp(props: {
     scopeThreadRef(props.environmentId, props.conversationThreadId),
   );
   const awaitingUser =
-    conversation?.hasPendingApprovals === true || conversation?.hasPendingUserInput === true;
+    conversation?.hasPendingApprovals === true ||
+    conversation?.pendingSubagentRequest === "approval" ||
+    // Not hasPendingUserInput: that includes background waits, which have no card to cover.
+    conversation?.source.pendingRuntimeRequest?.kind === "user_input";
   const live = {
     awaitingUser,
     theme,
