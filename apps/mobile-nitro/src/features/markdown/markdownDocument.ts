@@ -1163,6 +1163,16 @@ function mediaDestination(url: string): string {
     .replace(/\|/g, "%7C");
 }
 
+/**
+ * Other URLs the native renderer can report for an image written as `url`: an `<img>` is drawn
+ * as Markdown with an escaped destination, which the renderer parses again.
+ */
+export function renderedImageAliases(url: string): ReadonlyArray<string> {
+  if (!/[<>|\\&\r\n]/.test(url)) return [];
+  const destination = mediaDestination(url);
+  return [destination, decodeMarkdownString(destination)].filter((alias) => alias !== url);
+}
+
 function mediaMarkdown(alt: string, destination: string, kind: "image" | "link"): string {
   const escapedAlt = alt.replace(kind === "image" ? /[\\[\]&|]/g : /[\\[\]&|`*_~<>]/g, "\\$&");
   return `${kind === "image" ? "!" : ""}[${escapedAlt}](<${destination}>)`;
@@ -1274,6 +1284,34 @@ export function rewriteInlineMarkdownImageUrls(
     ? rewriteInlineMarkdownImageUrls(result, replacements)
     : result;
 }
+
+/**
+ * Which written URL each image is drawn by, once `rewriteInlineMarkdownImageUrls` has put a signed
+ * URL in its place. The native renderer reports a tap by the URL it drew, and a gallery knows
+ * the written one.
+ */
+export function drawnImageUrls() {
+  const drawnByHref = new Map<string, string>();
+  const hrefByDrawn = new Map<string, string>();
+  return {
+    set(href: string, drawn: string | null) {
+      const previous = drawnByHref.get(href);
+      if (previous === (drawn ?? undefined)) return;
+      if (previous !== undefined && hrefByDrawn.get(previous) === href) {
+        hrefByDrawn.delete(previous);
+      }
+      if (drawn === null) {
+        drawnByHref.delete(href);
+      } else {
+        drawnByHref.set(href, drawn);
+        hrefByDrawn.set(drawn, href);
+      }
+    },
+    written: (url: string) => hrefByDrawn.get(url) ?? url,
+  };
+}
+
+export type DrawnImageUrls = ReturnType<typeof drawnImageUrls>;
 
 const NO_REPLACEMENTS: ReadonlyMap<string, string> = new Map();
 

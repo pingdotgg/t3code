@@ -6,6 +6,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { pullRequestMediaResource } from "@t3tools/client-runtime/pull-request-markdown";
 import {
+  isPullRequestGalleryImage,
   resolveChangeRequestMediaUrl,
   withHttpsScheme,
 } from "@t3tools/client-runtime/pull-request-references";
@@ -13,7 +14,6 @@ import type { FilePreviewItem } from "../../components/ui/FilePreviewModal.types
 import type { AssetUrlState } from "../../state/asset-url-state";
 
 import { markdownImageSources } from "../../lib/markdownImageSources";
-import { videoMimeType } from "@t3tools/shared/video";
 
 export interface PullRequestMediaLocation {
   readonly environmentId: EnvironmentId;
@@ -96,10 +96,6 @@ export function pullRequestImageGallery(
 ): FilePreviewItem[] {
   return markdownImageSources(markdown)
     .map((href) => resolvePullRequestMediaUrl(href, changeRequest))
-    .filter(
-      (uri) =>
-        /^https?:\/\//i.test(uri) &&
-        videoMimeType({ name: uri.split(/[?#]/)[0] ?? uri, mimeType: "" }) === null,
-    )
+    .filter(isPullRequestGalleryImage)
     .map((uri) => pullRequestImageSource(uri, location));
 }

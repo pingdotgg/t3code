@@ -44,6 +44,7 @@ import {
   type InlineAssetEntry,
 } from "../markdown/InlineResolvedMarkdown.tsx";
 import {
+  drawnImageUrls,
   markdownReferenceDefinitions,
   markdownParts,
   extractInlineMarkdownImageUrls,
@@ -53,6 +54,7 @@ import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
 import {
   forgeGalleryIndex,
+  forgeImageGallery,
   forgeMediaSource,
   forgeMediaUri,
   type ForgeMediaLocation,
@@ -102,14 +104,14 @@ function useForgeMediaLocation(host: string | undefined): ForgeMediaLocation | n
       ? projectAtomOrNone(environmentId, params.projectId)
       : projectAtomOrNone(undefined as unknown as EnvironmentId, undefined),
   );
-  if (explicit !== null) return host ? { ...explicit, host } : explicit;
-  if (environmentId === undefined || project?.workspaceRoot === undefined) return null;
-  return {
-    environmentId,
-    cwd: project.workspaceRoot,
-    host,
-    ...(params?.repository ? { repository: params.repository } : {}),
-  };
+  const cwd = project?.workspaceRoot;
+  const repository = params?.repository;
+  // The body's gallery is derived from it, so it keeps its identity across renders.
+  return useMemo(() => {
+    if (explicit !== null) return host ? { ...explicit, host } : explicit;
+    if (environmentId === undefined || cwd === undefined) return null;
+    return { environmentId, cwd, host, ...(repository ? { repository } : {}) };
+  }, [explicit, host, environmentId, cwd, repository]);
 }
 
 function useForgeMediaUrl(url: string, location: ForgeMediaLocation | null) {
@@ -252,39 +254,6 @@ function ForgeMediaAttachment(props: {
   );
 }
 
-function collectGalleryItems(
-  segments: ReadonlyArray<PullRequestBodySegment>,
-  location: ForgeMediaLocation | null,
-): {
-  readonly items: ReadonlyArray<ImageGalleryItem>;
-  readonly indexByUrl: ReadonlyMap<string, number>;
-} {
-  const items: ImageGalleryItem[] = [];
-  const indexByUrl = new Map<string, number>();
-  const add = (url: string, label?: string) => {
-    if (indexByUrl.has(url)) return;
-    const source = forgeMediaSource(url, location);
-    const title = label || mediaReferenceFileName({ kind: "url", url }) || "Image";
-    indexByUrl.set(url, items.length);
-    items.push(
-      "resource" in source ? { title, resource: source.resource } : { title, url: source.url },
-    );
-  };
-  const visit = (list: ReadonlyArray<PullRequestBodySegment>) => {
-    for (const seg of list) {
-      if (seg.kind === "attachment" && seg.media !== "video") {
-        add(seg.url, seg.label);
-      } else if (seg.kind === "table") {
-        for (const row of seg.rows) {
-          for (const cell of row) visit(cell.segments);
-        }
-      }
-    }
-  };
-  visit(segments);
-  return { items, indexByUrl };
-}
-
 /**
  * Markdown from a pull request or issue, matching RN's PullRequestMedia:
  * authenticated forge media proxy, inline images (tapping into swipe gallery), inline video
@@ -332,22 +301,45 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     () => splitPullRequestBody(expanded, markdownReferenceDefinitions, resolveUrl, location?.host),
     [expanded, resolveUrl, location?.host],
   );
-  const gallery = useMemo(() => collectGalleryItems(segments, location), [segments, location]);
+  const gallery = useMemo(
+    () => forgeImageGallery(segments, location, resolveUrl),
+    [segments, location, resolveUrl],
+  );
 
+  const onImagePress = useCallback(
+    (href: string) => {
+      const index = gallery.indexByUrl.get(resolveUrl(href));
+      if (location === null || index === undefined) {
+        onLinkPress(href);
+        return;
+      }
+      openImagePreview(navigation, {
+        environmentId: location.environmentId,
+        title: gallery.items[index]!.title,
+        items: gallery.items,
+        initialIndex: index,
+      });
+    },
+    [gallery, location, navigation, onLinkPress, resolveUrl],
+  );
+
+  const [drawnImages] = useState(drawnImageUrls);
   const renderImage = useCallback(
     (image: MarkdownImage) => {
       const url = resolveUrl(image.url);
+      // An image alone on a line is drawn by the signed URL of a nested copy with the same URL.
+      const written = resolveUrl(drawnImages.written(image.url));
       return (
         <ForgeInlineImage
           url={url}
           alt={image.alt}
           location={location}
           gallery={gallery.items}
-          galleryIndex={forgeGalleryIndex(gallery, url)}
+          galleryIndex={forgeGalleryIndex(gallery, written)}
         />
       );
     },
-    [location, gallery, resolveUrl],
+    [location, gallery, resolveUrl, drawnImages],
   );
 
   const renderMarkdown = (segment: Extract<PullRequestBodySegment, { kind: "markdown" }>) => {
@@ -355,6 +347,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
       variant: "forge" as const,
       text: segment.text,
       onLinkPress,
+      onImagePress,
       onTaskListItemPress: props.onTaskListItemPress,
       renderImage,
     };
@@ -380,6 +373,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
             ])}
             environmentId={location.environmentId}
             inlineAssets={Array.from(assets.values())}
+            drawnImages={drawnImages}
             {...markdown}
           />
         );

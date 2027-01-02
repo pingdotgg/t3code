@@ -3,7 +3,11 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useImageAssetUrlState } from "../../state/assets.ts";
 import { Markdown, type MarkdownProps } from "./Markdown.tsx";
-import { rewriteInlineMarkdownImageUrls } from "./markdownDocument.ts";
+import {
+  type DrawnImageUrls,
+  drawnImageUrls,
+  rewriteInlineMarkdownImageUrls,
+} from "./markdownDocument.ts";
 
 /** Resolves one inline/nested host image URL inside a list, blockquote, or table for T3MarkdownView. */
 function InlineImageAssetResolver(props: {
@@ -28,33 +32,50 @@ export interface InlineAssetEntry {
   readonly srcFragment: string;
 }
 
+/** Draws inline images by their signed URLs; `onImagePress` gets them as written. */
 export function InlineResolvedMarkdown({
   environmentId,
   inlineAssets,
+  drawnImages,
   ...props
 }: MarkdownProps & {
   readonly environmentId: EnvironmentId;
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
+  /** The caller's record, when its `renderImage` also needs the written URL of a signed one. */
+  readonly drawnImages?: DrawnImageUrls;
 }) {
   const [signedByHref, setSignedByHref] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const onResolved = useCallback((href: string, signedUrl: string | null) => {
-    setSignedByHref((prev) => {
-      if (signedUrl === null) {
-        if (!prev.has(href)) return prev;
+  // Kept outside state so a newly signed URL rebinds no native listener.
+  const [ownDrawn] = useState(drawnImageUrls);
+  const drawn = drawnImages ?? ownDrawn;
+  const onResolved = useCallback(
+    (href: string, signedUrl: string | null) => {
+      drawn.set(href, signedUrl);
+      setSignedByHref((prev) => {
+        if (signedUrl === null) {
+          if (!prev.has(href)) return prev;
+          const next = new Map(prev);
+          next.delete(href);
+          return next;
+        }
+        if (prev.get(href) === signedUrl) return prev;
         const next = new Map(prev);
-        next.delete(href);
+        next.set(href, signedUrl);
         return next;
-      }
-      if (prev.get(href) === signedUrl) return prev;
-      const next = new Map(prev);
-      next.set(href, signedUrl);
-      return next;
-    });
-  }, []);
+      });
+    },
+    [drawn],
+  );
 
   const rewrittenText = useMemo(
     () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
     [props.text, signedByHref],
+  );
+
+  const { onImagePress } = props;
+  const pressWritten = useCallback(
+    (url: string) => onImagePress?.(drawn.written(url)),
+    [drawn, onImagePress],
   );
 
   return (
@@ -69,7 +90,11 @@ export function InlineResolvedMarkdown({
           onResolved={onResolved}
         />
       ))}
-      <Markdown {...props} text={rewrittenText} />
+      <Markdown
+        {...props}
+        text={rewrittenText}
+        {...(onImagePress ? { onImagePress: pressWritten } : {})}
+      />
     </>
   );
 }

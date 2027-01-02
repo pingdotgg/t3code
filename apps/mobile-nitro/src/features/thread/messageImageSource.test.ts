@@ -3,6 +3,13 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUri.ts";
+import { galleryAssetUrl } from "../forge/forgeMediaSource.ts";
+import {
+  drawnImageUrls,
+  extractInlineMarkdownImageUrls,
+  markdownParts,
+  rewriteInlineMarkdownImageUrls,
+} from "../markdown/markdownDocument.ts";
 import { buildMessageImageGallery, resolveMessageMedia } from "./messageImageSource.ts";
 
 const baseContext = {
@@ -195,6 +202,50 @@ describe("resolveMessageMedia", () => {
 });
 
 describe("buildMessageImageGallery", () => {
+  it("finds the page of an image the renderer drew by its signed URL", () => {
+    const text = '![Before](./before.png)\n\n- <img src="./before.png">\n- ![After](./after.png)';
+    const hrefs = ["./before.png", "./after.png"];
+    const { indexByUrl } = buildMessageImageGallery(
+      hrefs.map((url) => ({ url, alt: "" })),
+      baseContext,
+    );
+    const signed = new Map(hrefs.map((href, page) => [href, `https://env/api/assets/${page}`]));
+    const drawn = drawnImageUrls();
+    for (const [href, url] of signed) drawn.set(href, url);
+
+    const [alone, list] = markdownParts(rewriteInlineMarkdownImageUrls(text, signed));
+    if (alone?.kind !== "image" || list?.kind !== "markdown") throw new Error("Expected two parts");
+    const taps = [alone.image.url, ...extractInlineMarkdownImageUrls(list.text)];
+    expect(taps.map((url) => indexByUrl.get(url))).toEqual([undefined, undefined, undefined]);
+    expect(taps.map((url) => indexByUrl.get(drawn.written(url)))).toEqual([0, 0, 1]);
+
+    drawn.set("./before.png", "https://env/api/assets/renewed");
+    expect(drawn.written("https://env/api/assets/renewed")).toBe("./before.png");
+    expect(drawn.written("https://env/api/assets/0")).toBe("https://env/api/assets/0");
+  });
+
+  it("finds the page of an img tag whose URL the renderer escaped", () => {
+    const hrefs = ["https://example.org/a.png?filter=x|y", "https://example.org/b.png"];
+    const text = hrefs.map((href) => `- <img src="${href}">`).join("\n");
+    const { indexByUrl } = buildMessageImageGallery(
+      extractInlineMarkdownImageUrls(text).map((url) => ({ url, alt: "" })),
+      baseContext,
+    );
+    const taps = extractInlineMarkdownImageUrls(rewriteInlineMarkdownImageUrls(text, new Map()));
+    expect(taps[0]).toBe("https://example.org/a.png?filter=x%7Cy");
+    expect(taps.map((url) => indexByUrl.get(url))).toEqual([0, 1]);
+  });
+
+  it("keeps the direct URL of a forge image for a server that cannot sign it", () => {
+    const url = "https://github.com/user-attachments/assets/before";
+    const [item] = buildMessageImageGallery([{ url, alt: "" }], baseContext).items;
+    if (item === undefined || !("resource" in item)) throw new Error("Expected a forge asset");
+    expect(galleryAssetUrl({ _tag: "Failure" }, item.fallbackUrl)).toBe(url);
+    expect(
+      galleryAssetUrl({ _tag: "Failure", reason: "missing-file-access" }, item.fallbackUrl),
+    ).toBeNull();
+  });
+
   it("collects deduplicated gallery items across local and remote images", () => {
     const gallery = buildMessageImageGallery(
       [
