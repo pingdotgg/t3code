@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.text.Editable
 import android.text.InputType
@@ -27,6 +28,7 @@ import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -252,6 +254,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       )
 
       dialog.setContentView(root)
+      dialog.window?.decorView?.viewTreeObserver?.addOnGlobalFocusChangeListener { _, focused ->
+        if (focused is EditText) typeOpeningPaletteKeys(focused)
+      }
       dialog.setOnShowListener {
         val sheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
         if (sheet != null) {
@@ -1629,16 +1634,55 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       private set
 
     private var jumpModifierReported = false
+    private var openingPaletteKeys: StringBuilder? = null
+    private var openingPaletteDeadline = 0L
 
     fun handleHardwareKeyEvent(event: KeyEvent): Boolean {
       trackJumpModifier(event)
+      if (holdOpeningPaletteKey(event)) return true
       if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
       val callback = hardwareCommandCallback ?: return false
       if (enabledHardwareCommands.isEmpty()) return false
       val command = hardwareCommandFor(event) ?: return false
       if (!enabledHardwareCommands.contains(command)) return false
+      if (command == "commandPalette" || command == "paletteDismiss") {
+        val opening = !enabledHardwareCommands.contains("paletteDismiss")
+        openingPaletteKeys = if (opening) StringBuilder() else null
+        openingPaletteDeadline = SystemClock.uptimeMillis() + 2_000
+      }
       callback.callAndForget(command)
       return true
+    }
+
+    /**
+     * The palette opens some frames before its field can take focus. Plain keys pressed in that gap,
+     * which would reach the field behind the palette or nothing, are held here and typed into the
+     * field once it has focus. The deadline frees the keyboard if the palette never opens.
+     */
+    private fun holdOpeningPaletteKey(event: KeyEvent): Boolean {
+      val keys = openingPaletteKeys ?: return false
+      if (SystemClock.uptimeMillis() > openingPaletteDeadline) {
+        openingPaletteKeys = null
+        return false
+      }
+      if (event.action != KeyEvent.ACTION_DOWN) return false
+      if (event.isCtrlPressed || event.isMetaPressed || event.isAltPressed) return false
+      if (event.keyCode == KeyEvent.KEYCODE_DEL) {
+        keys.setLength(max(0, keys.length - 1))
+        return true
+      }
+      val char = event.unicodeChar
+      if (char == 0 || char and KeyCharacterMap.COMBINING_ACCENT != 0 || Character.isISOControl(char)) {
+        return false
+      }
+      keys.appendCodePoint(char)
+      return true
+    }
+
+    private fun typeOpeningPaletteKeys(field: EditText) {
+      val keys = openingPaletteKeys ?: return
+      openingPaletteKeys = null
+      if (keys.isNotEmpty()) field.text.insert(max(0, field.selectionStart), keys)
     }
 
     /** Reports Ctrl or Meta held on its own, for the thread jump hints. */

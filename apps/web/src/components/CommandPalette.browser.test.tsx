@@ -1,4 +1,5 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -116,6 +117,24 @@ function makeSearchableThreads(count: number) {
 }
 
 describe("CommandPalette open intents", () => {
+  it("keeps keys typed before the search field has focus", async () => {
+    setup();
+    // Settings is a modal outside the palette's inert page, so its field stays focused.
+    await using _screen = await render(
+      <>
+        <CommandPalette>{null}</CommandPalette>
+        <input aria-label="Search settings" />
+      </>,
+    );
+    const settingsField = page.getByLabelText("Search settings").element() as HTMLInputElement;
+    settingsField.focus();
+    flushSync(() => openCommandPalette());
+    for (const key of ["s", "x", "Backspace", "e"]) {
+      settingsField.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    }
+    await expect.element(page.getByRole("combobox")).toHaveValue("se");
+  });
+
   it("opens a searched project's latest listed thread, not a newer subagent, delegated task, or parked thread", async () => {
     const environmentId = EnvironmentId.make("local");
     const projectId = ProjectId.make("acme");

@@ -176,6 +176,11 @@ public final class T3KeyboardCommandsView: ExpoView {
   }
 
   private func emit(_ command: String) {
+    if command == "commandPalette", !enabledCommands.contains("paletteDismiss") {
+      T3OpeningPaletteKeys.shared.hold(in: self, over: window?.t3FirstResponder)
+    } else if command == "commandPalette" || command == "paletteDismiss" {
+      T3OpeningPaletteKeys.shared.giveBack()
+    }
     onCommand(["command": command])
   }
 
@@ -263,6 +268,66 @@ final class T3JumpModifierMonitor {
     guard held != next else { return }
     held = next
     onChange(next)
+  }
+}
+
+/// The palette opens some frames before its field can take focus. Keys pressed in that gap would
+/// reach the field behind the palette or nothing, so a hidden field takes them and the next field
+/// to gain focus receives its text.
+@MainActor
+final class T3OpeningPaletteKeys: NSObject {
+  static let shared = T3OpeningPaletteKeys()
+  private let holder = UITextField()
+  private weak var previous: UIResponder?
+  private var holding = false
+
+  private override init() {
+    super.init()
+    // An empty input view keeps the software keyboard away.
+    holder.inputView = UIView()
+    holder.alpha = 0
+    holder.accessibilityElementsHidden = true
+    holder.autocapitalizationType = .none
+    holder.autocorrectionType = .no
+    for name in [
+      UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification,
+    ] {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(fieldFocused(_:)), name: name, object: nil)
+    }
+  }
+
+  func hold(in host: UIView, over focused: UIResponder?) {
+    guard !holding else { return }
+    previous = focused === holder ? nil : focused
+    holder.text = ""
+    host.addSubview(holder)
+    holding = true
+    holder.becomeFirstResponder()
+    // A palette that never opens must not keep the keyboard.
+    NSObject.cancelPreviousPerformRequests(withTarget: self)
+    perform(#selector(giveBack), with: nil, afterDelay: 2)
+  }
+
+  /// Gives focus back to what had it before the palette.
+  @objc func giveBack() {
+    holding = false
+    guard holder.isFirstResponder else { return }
+    if previous?.becomeFirstResponder() != true { holder.resignFirstResponder() }
+  }
+
+  @objc private func fieldFocused(_ notification: Notification) {
+    guard let field = notification.object as? UIView & UITextInput else { return }
+    if field === holder {
+      // UIKit restores the field that was focused when the palette opened, once it closes.
+      if !holding { perform(#selector(giveBack), with: nil, afterDelay: 0) }
+      return
+    }
+    guard holding else { return }
+    holding = false
+    let text = holder.text ?? ""
+    // The field accepts text once it has finished becoming first responder.
+    if !text.isEmpty { DispatchQueue.main.async { field.insertText(text) } }
   }
 }
 
