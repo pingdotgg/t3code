@@ -126,10 +126,15 @@ export function repositoryPathFromRemoteUrl(url: string | null): string | null {
     return null;
   }
 
-  const match =
-    /^(?:[^@/:\s]+@[^:/\s]+:\/?|[^@:/\\\s]{2,}:(?!:)\/?|(?:ssh|https?|git):\/\/[^/\s]+\/)((?:[^/\s]+(?: +[^/\s]+)*\/)+[^/\s]+?(?: +[^/\s]+?)*)(?:\.git)?\/?$/iu.exec(
+  // Split the host first so a short path cannot backtrack into an IPv6 address.
+  const prefix =
+    /^(?:(?:ssh|https?|git):\/\/[^/\s]+\/|(?:[^/:\s]+@)?\[[^/\s[\]]+\]:\/?|[^@/:\s]+@[^:/\s]+:\/?|[^@:/\\\s]{2,}:(?!:)\/?)/iu.exec(
       trimmed,
     );
+  if (!prefix) return null;
+  const match = /^((?:[^/\s]+(?: +[^/\s]+)*\/)+[^/\s]+?(?: +[^/\s]+?)*)(?:\.git)?\/?$/iu.exec(
+    trimmed.slice(prefix[0].length),
+  );
   const path = match?.[1]?.trim() ?? "";
   return path.length > 0 ? path : null;
 }
@@ -192,16 +197,15 @@ export class SourceControlProvider extends Context.Service<
     }) => Effect.Effect<string | null, SourceControlProviderError>;
     readonly resolveLink?: ResolveSourceControlLink;
     /**
-     * Whether `createChangeRequest` from `cwd` targets `repository`, the `owner/name` of the
-     * context's remote, for a host whose tools let configuration outside the remotes name another
-     * repository. Absent means it does. An effect instead of an answer asks the host, for a
-     * caller that can wait; until then a caller treats it as false.
+     * Whether `createChangeRequest` from `cwd` targets `repository`, the `owner/name` of a remote.
+     * Absent means the context's own remote is the target; null, that it could not be read. An
+     * effect asks the host, for a caller that can wait; until then a caller treats it as false.
      */
     readonly createsChangeRequestsIn?: (input: {
       readonly cwd: string;
       readonly context: SourceControlProviderContext;
       readonly repository: string | null;
-    }) => Effect.Effect<boolean | Effect.Effect<boolean>>;
+    }) => Effect.Effect<boolean | null | Effect.Effect<boolean>>;
     /**
      * Told when T3 records `baseBranch`, a branch name on the host, as the base `branch` was cut
      * from, for a host whose own tools keep that in git config of their own.

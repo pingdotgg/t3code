@@ -1213,7 +1213,7 @@ it.effect.each([
       // Status must not wait for GitHub, so it gets the question back until the answer is known.
       const first = yield* takesOrigin;
       assert.strictEqual(asked, 0);
-      assert.strictEqual(typeof first === "boolean" ? first : yield* first, unrelated);
+      assert.strictEqual(Effect.isEffect(first) ? yield* first : first, unrelated);
       assert.strictEqual(yield* takesOrigin, unrelated);
       assert.strictEqual(
         yield* provider.getDefaultBranch({ ...input, headSelector }),

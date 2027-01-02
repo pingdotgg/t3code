@@ -1323,7 +1323,8 @@ export const make = Effect.gen(function* () {
         });
         const isTarget = ({ owner, name }: GitHubRepositoryLocator) =>
           `${owner}/${name}`.toLowerCase() === target;
-        if (locator === null || isTarget(locator)) return true;
+        if (locator === null) return null;
+        if (isTarget(locator)) return true;
         if (outrankedOrigin === null || !isTarget(outrankedOrigin)) return false;
         // Git status asks this for every fork checkout, so it must not wait for GitHub here.
         const [originRoot, pickRoot] = yield* Effect.all([

@@ -26,6 +26,10 @@ export const dropIndex = (
   rowHeight: number,
 ): number => Math.max(0, Math.min(count - 1, index + Math.round(distance / rowHeight)));
 
+/** A drop only counts in the order its drag started from: in another, it lands beside other rows. */
+export const sameRowOrder = (left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean =>
+  left.length === right.length && left.every((id, index) => id === right[index]);
+
 /** How far a row moves to open the gap the dragged one would drop into. */
 export function gapShift<Row extends { readonly group: string }>(
   { row, index }: RowPlace<Row>,

@@ -17,19 +17,20 @@ import * as Predicate from "effect/Predicate";
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderRef,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
-  OrchestrationV2UserInputQuestion,
-  OrchestrationV2ProviderTurnTokenUsage,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderRef,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2UserInputQuestion,
+  type OrchestrationV2ProviderTurnTokenUsage,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -347,6 +348,10 @@ interface ActivePiTurn {
     { readonly toolCallId: string; readonly toolName: string; partialJson: string }
   >;
   readonly commandOutputBytes: Map<string, number>;
+  /** Calls that Stop caught before Pi ran them, while one of their batch waited for approval. */
+  stoppedAwaitingApproval?: Set<string>;
+  /** Names of calls another tool made, such as from a codemode script, outside the model's batch. */
+  nestedToolCalls?: Map<string, string>;
   interrupted: boolean;
   nativeAborted: boolean;
   sawAgentActivity: boolean;
@@ -396,6 +401,8 @@ interface PendingPiPrompt {
   readonly method: "select" | "confirm" | "input" | "editor";
   readonly questionId: string;
   readonly approvalKey: string;
+  /** The model-issued call a tool confirmation is for. */
+  readonly toolCallId: string | undefined;
   readonly expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
@@ -670,6 +677,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // In-flight tool calls by toolCallId so updates/completions after their turn settles still
       // land on the originating turn item (e.g. backgrounded nested calls via ctx.executeTool).
       const openTools = new Map<string, ActivePiTurn>();
+      // Pi's confirm dialog names no call. Pi starts a call right before it asks about it, and a
+      // nested call (ctx.executeTool) also starts before its own dialog.
+      let lastStartedTool:
+        | { readonly toolCallId: string; readonly toolName: string; readonly nested: boolean }
+        | undefined;
       // Subagents a `subagent` call showed as running, by call and task key, until they finish.
       const openSubagentTasks = new Map<string, Map<string, OpenPiSubagentTask>>();
       const hasOutlivedOpenTools = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
@@ -1569,6 +1581,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         if (phase === "start" || phase === "stream") {
           turn.toolArgs.set(toolCallId, event["args"]);
         }
+        if (phase === "start") {
+          lastStartedTool = { toolCallId, toolName, nested: parentToolCallId !== undefined };
+          if (parentToolCallId !== undefined)
+            (turn.nestedToolCalls ??= new Map()).set(toolCallId, toolName);
+        }
         const args = event["args"] ?? turn.toolArgs.get(toolCallId);
         const emittedAt = yield* DateTime.now;
         const startedAt = turn.toolStartedAt.get(toolCallId) ?? emittedAt;
@@ -1598,6 +1615,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           ...base,
           status,
           completedAt: completed ? emittedAt : null,
+          ...(status === "interrupted" && turn.stoppedAwaitingApproval?.has(toolCallId)
+            ? { toolNonExecutionKind: TOOL_STOPPED_AWAITING_APPROVAL }
+            : {}),
         } as const;
         if (toolName === "bash" || toolName === "powershell") {
           const exitCode =
@@ -2196,6 +2216,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           method,
           questionId: nativeRequestId,
           approvalKey,
+          toolCallId:
+            method === "confirm" &&
+            lastStartedTool !== undefined &&
+            !lastStartedTool.nested &&
+            approvalTitle === `Allow ${lastStartedTool.toolName}?` &&
+            openTools.has(lastStartedTool.toolCallId)
+              ? lastStartedTool.toolCallId
+              : undefined,
           expiresAt,
           expirationFiber: null,
           runtimeRequest,
@@ -2706,7 +2734,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               // The tool row is published at once, so text still held for its flush would land below it.
               for (let index = 0; index < contentIndex; index++) {
                 const item = turn.streamItems.get(streamItemId(turn, index));
-                if (item === undefined || item.completed || item.published) continue;
+                if (item === undefined || item.completed) continue;
+                if (item.published && !item.flushScheduled) continue;
                 if (item.text.trim().length > 0) yield* emitStreamItem(turn, item, true);
               }
               turn.streamToolBlocks.set(contentIndex, { toolCallId, toolName, partialJson: "" });
@@ -3967,7 +3996,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       });
 
       const registerThread = Effect.fnUntraced(
-        function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput, publish = true) {
+        function* (
+          threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput,
+          publish = true,
+          expectsHistory = false,
+        ) {
           if (rollbackBarrier !== null)
             return yield* protocolError("Cannot register a Pi thread during rollback");
           if (threadState !== null && threadState.activeTurn !== null) {
@@ -4054,6 +4087,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             stateData = undefined;
           }
           stateData ??= yield* request({ type: "get_state" });
+          // Pi opens an empty session at a missing path without an error. Failing instead lets the
+          // orchestrator carry the conversation into a fresh session.
+          if (expectsHistory && recordField(stateData, "messageCount") === 0) {
+            return yield* protocolError("Pi's session no longer holds the conversation");
+          }
           if (discoveredModels === null) yield* discoverModels();
           contextWindow = rememberModelContextWindow(recordField(stateData, "model"));
           // Capture each baseline before applying selections so our own choices cannot become Pi defaults.
@@ -4258,23 +4296,52 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       });
 
       // Before every turn; cleanup runs on wakes too. Best effort: without it Pi compacts as before.
+      // Returns Pi's command list when it was read, for the rest of this turn only: Pi can reload.
       const syncBackgroundCompaction = Effect.fnUntraced(function* (continuation: boolean) {
-        if (yield* backgroundCompactionEnabled) {
-          if (continuation) return;
-          // Each turn, so a setting turned on mid-session or a reloaded extension reports too.
-          yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND}` }).pipe(
-            Effect.tap(() => Effect.sync(() => (compactionPointReporting = true))),
-            Effect.ignore,
-          );
-          return;
+        const enabled = yield* backgroundCompactionEnabled;
+        if (enabled) {
+          if (continuation) return undefined;
+        } else {
+          // Turned off since: nothing T3 handed over may outlive the setting.
+          yield* clearPreparedCompaction;
+          if (!compactionPointReporting) return undefined;
         }
-        // Turned off since: nothing T3 handed over may outlive the setting.
-        yield* clearPreparedCompaction;
-        if (!compactionPointReporting) return;
-        yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND} off` }).pipe(
-          Effect.tap(() => Effect.sync(() => (compactionPointReporting = false))),
+        const listed = yield* request({ type: "get_commands" }).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        const commands = recordField(listed, "commands");
+        if (!Array.isArray(commands)) {
+          compactionPoint = null;
+          return undefined;
+        }
+        if (
+          !commands.some(
+            (command) =>
+              recordString(command, "name") === PI_T3_COMPACTION_POINT_COMMAND &&
+              recordString(command, "source") === "extension",
+          )
+        ) {
+          compactionPointReporting = false;
+          compactionPoint = null;
+          return listed;
+        }
+        // Each turn, so a setting turned on mid-session or a reloaded extension reports too.
+        yield* request({
+          type: "prompt",
+          message: `/${PI_T3_COMPACTION_POINT_COMMAND}${enabled ? "" : " off"}`,
+        }).pipe(
+          Effect.tap((result) =>
+            Effect.sync(() => {
+              const disposition = recordString(result, "disposition");
+              if (!enabled) compactionPointReporting = false;
+              else if (disposition === undefined || disposition === "handled") {
+                compactionPointReporting = true;
+              }
+            }),
+          ),
           Effect.ignore,
         );
+        return listed;
       });
 
       const resolvePromptPayload = Effect.fnUntraced(function* (
@@ -4354,13 +4421,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ),
           ),
         resumeThread: (threadInput) =>
-          registerThread({
-            threadId:
-              threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
-            modelSelection: threadInput.modelSelection ?? input.modelSelection,
-            runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
-            existingProviderThread: threadInput.providerThread,
-          }).pipe(
+          registerThread(
+            {
+              threadId:
+                threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
+              modelSelection: threadInput.modelSelection ?? input.modelSelection,
+              runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
+              existingProviderThread: threadInput.providerThread,
+            },
+            true,
+            threadInput.hasDeliveredHistory === true || input.requireExistingSession === true,
+          ).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterResumeThreadError({
@@ -4427,7 +4498,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
             if (!continuation) yield* applySelection(turnInput.modelSelection);
-            yield* syncBackgroundCompaction(continuation);
+            const listedCommands = yield* syncBackgroundCompaction(continuation);
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({
                 type: "set_session_name",
@@ -4452,9 +4523,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               bareCommand !== undefined &&
               bareCommandName !== undefined &&
               parsePiDiscoveredCommands(
-                yield* request({ type: "get_commands" }, PI_BARE_COMMAND_LOOKUP_TIMEOUT_MS).pipe(
-                  Effect.orElseSucceed(() => undefined),
-                ),
+                listedCommands ??
+                  (yield* request({ type: "get_commands" }, PI_BARE_COMMAND_LOOKUP_TIMEOUT_MS).pipe(
+                    Effect.orElseSucceed(() => undefined),
+                  )),
               ).slashCommands.some((command) => command.name === bareCommandName);
             const payload =
               continuation || compactCommand !== null
@@ -4704,6 +4776,28 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               return yield* protocolError(`Pi turn ${interruptInput.providerTurnId} is not active`);
             }
             turn.interrupted = true;
+            const awaitingApproval = new Set<string>();
+            for (const prompt of pendingPrompts.values()) {
+              if (prompt.method !== "confirm") continue;
+              if (prompt.toolCallId !== undefined) {
+                if (openTools.get(prompt.toolCallId) !== turn) continue;
+                // Pi asks about every call of a batch before it runs the first one.
+                for (const [id, owner] of openTools) {
+                  if (owner === turn && !turn.nestedToolCalls?.has(id)) awaitingApproval.add(id);
+                }
+                continue;
+              }
+              // Nested calls can start before an earlier one asks, so the dialog's text names the
+              // call. Of equal calls the later one is waiting: the earlier was answered first.
+              const nested = Array.from(turn.nestedToolCalls ?? []).findLast(
+                ([id, toolName]) =>
+                  openTools.get(id) === turn &&
+                  !awaitingApproval.has(id) &&
+                  piConfirmIsForTool(prompt.approvalKey, toolName, turn.toolArgs.get(id)),
+              );
+              if (nested !== undefined) awaitingApproval.add(nested[0]);
+            }
+            if (awaitingApproval.size > 0) turn.stoppedAwaitingApproval = awaitingApproval;
             if (
               interruptInput.requestRuntimeRestart === true ||
               turn.settleWhenIdle ||
@@ -4739,7 +4833,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             yield* clearNativeQueue(turn);
             yield* request({ type: "abort" }).pipe(
-              Effect.tapError(() => Effect.sync(() => (turn.interrupted = false))),
+              Effect.tapError(() =>
+                Effect.sync(() => {
+                  turn.interrupted = false;
+                  delete turn.stoppedAwaitingApproval;
+                }),
+              ),
             );
           },
           (effect, interruptInput) =>
@@ -5789,6 +5888,22 @@ const rpivDecoded = (value: unknown, isShape: (parsed: unknown) => boolean) => {
  * from the tool call's arguments; each option answers with its original line, which the extension
  * maps back to that option.
  */
+/** Whether a confirm dialog is the one the T3 extension opens for this call (`Allow <tool>?`). */
+function piConfirmIsForTool(approvalKey: string, toolName: string, args: unknown): boolean {
+  const title = `Allow ${toolName}?`;
+  let input: string;
+  try {
+    input = JSON.stringify(args, null, 2) ?? String(args);
+  } catch {
+    input = String(args);
+  }
+  const key = `${title.length}:${title}${input}`;
+  // The extension cuts a long input there and appends a hash.
+  return input.length <= 4_000
+    ? approvalKey === key
+    : approvalKey.startsWith(`${key.slice(0, key.length - input.length + 4_000)}\n... `);
+}
+
 function piAskUserSingleSelectQuestion(
   questionId: string,
   title: string,

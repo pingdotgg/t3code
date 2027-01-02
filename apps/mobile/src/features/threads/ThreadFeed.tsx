@@ -109,6 +109,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  withLiteralBareMarkers,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
@@ -343,6 +344,7 @@ import {
   type RenderReasoning,
   type ViewedImageRenderer,
   WORK_GROUP_TOGGLE_HEIGHT,
+  workRowWraps,
 } from "./thread-work-log";
 import { SubagentStatusDot } from "./SubagentStatusDot";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
@@ -492,6 +494,7 @@ export interface ThreadFeedHistoryControls {
 export interface ThreadFeedProps {
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
   readonly activeAgentCount?: number;
+  readonly workflowAgents?: ThreadFeedDisplay["workflowAgents"];
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
@@ -1372,6 +1375,7 @@ function ThreadMediaVisibility(props: {
 type MarkdownLinkReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 interface MarkdownLinkHandlers {
+  readonly threadRef: ScopedThreadRef | null;
   readonly appLinkContext?: AppLinkContext;
   readonly onLinkPress: (href: string, reply?: MarkdownLinkReply) => void;
   /**
@@ -2713,7 +2717,10 @@ function renderFeedEntry(
       : presentation.text;
     const hasReviewCommentContext = presentation.text.includes("<review_comment");
     // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
-    const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
+    const hasWideBlock = hasWideMarkdownBlock(
+      withLiteralBareMarkers(renderedText),
+      WIDE_MARKDOWN_BLOCK_OPTIONS,
+    );
     const showAssistantMeta =
       entry.terminalAssistant &&
       !feedReplyIsInProgress(message, {
@@ -3458,7 +3465,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
   if (!hasReviewComment) {
     return (
       <SelectableMarkdownText
-        markdown={text}
+        markdown={withLiteralBareMarkers(text)}
         userMessage
         contextClipboardFragment={contextClipboardFragment}
         skills={props.skills}
@@ -3492,7 +3499,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
         return (
           <SelectableMarkdownText
             key={segment.id}
-            markdown={text}
+            markdown={withLiteralBareMarkers(text)}
             userMessage
             contextClipboardFragment={contextClipboardFragment}
             skills={props.skills}
@@ -3564,6 +3571,7 @@ function useThreadFeedPresentation(
       {
         hasSubagents: props.onOpenAgents !== undefined,
         activeAgentCount: props.activeAgentCount,
+        workflowAgents: props.workflowAgents,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
@@ -4221,6 +4229,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const { detailRef } = props;
   const markdownLinkHandlers: MarkdownLinkHandlers = {
+    threadRef: detailRef,
     appLinkContext: { environmentId: props.environmentId, cwd: props.workspaceRoot ?? null },
     fileEmbedLabel: (href, standalone) =>
       markdownFileEmbedLabel(
@@ -4488,32 +4497,20 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     storedSize,
     availableWidth = contentWidth,
   ) => {
-    const viewedImage = resolveViewedImageAsset(path, {
+    const viewedImage = viewedImageSource(path, {
+      environmentId: props.environmentId,
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
     });
-    const media = viewedImage
-      ? resolveMarkdownMediaPreview(viewedImageMarkdownSource(path), {
-          environmentId: props.environmentId,
-          threadId: props.threadId,
-          workspaceRoot: props.workspaceRoot,
-          imageEmbed: true,
-        })
-      : null;
-    const actionsSource = media?.source.actionsSource;
     return viewedImage ? (
       <MarkdownImageAvailableWidthContext value={availableWidth}>
         <ThreadMarkdownImage
           environmentId={props.environmentId}
           resource={viewedImage.resource}
-          alt={viewedImage.alt}
+          alt={viewedImage.name}
           storedSize={storedSize}
           srcFragment={viewedImage.srcFragment}
-          actionsSource={
-            actionsSource && "resource" in actionsSource
-              ? { ...actionsSource, resource: viewedImage.resource }
-              : undefined
-          }
+          actionsSource={viewedImage.actionsSource}
           onPressPreview={onPressPreview}
         />
       </MarkdownImageAvailableWidthContext>
@@ -5339,7 +5336,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               );
         }
         return entry.activities.some(
-          (activity) => activity.prominent || expandedWorkRows[activity.id],
+          (activity) =>
+            activity.prominent || expandedWorkRows[activity.id] || workRowWraps(activity),
         )
           ? undefined
           : collapsedWorkLogHeight(entry.activities, entry.continuesWorkLog);
@@ -5793,6 +5791,36 @@ function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
   );
 }
 
+/** The thumbnail and its gallery page share this source, so a tap finds its own page. */
+function viewedImageSource(
+  path: string,
+  context: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly workspaceRoot?: string | null | undefined;
+  },
+) {
+  const { environmentId, threadId, workspaceRoot } = context;
+  const asset = resolveViewedImageAsset(path, { threadId, workspaceRoot });
+  if (!asset) return null;
+  const { resource, alt: name, srcFragment } = asset;
+  const actionsSource = resolveMarkdownMediaPreview(viewedImageMarkdownSource(path), {
+    environmentId,
+    threadId,
+    workspaceRoot,
+    imageEmbed: true,
+  })?.source.actionsSource;
+  return {
+    kind: "image" as const,
+    name,
+    environmentId,
+    resource,
+    srcFragment,
+    actionsSource:
+      actionsSource && "resource" in actionsSource ? { ...actionsSource, resource } : undefined,
+  };
+}
+
 function MessageImageGalleryScope(props: {
   entry: ThreadFeedRow;
   environmentId: EnvironmentId;
@@ -5807,6 +5835,12 @@ function MessageImageGalleryScope(props: {
           ...messageImageGallery(entry.message, { environmentId, threadId, workspaceRoot }),
           ...composerImageGallery(entry.pendingMessage?.attachments ?? [], environmentId),
         ]
-      : [];
+      : entry.type === "viewed-images"
+        ? entry.images.flatMap(({ path, pending }) =>
+            pending
+              ? []
+              : (viewedImageSource(path, { environmentId, threadId, workspaceRoot }) ?? []),
+          )
+        : [];
   return <FilePreviewGallery value={images}>{props.children}</FilePreviewGallery>;
 }

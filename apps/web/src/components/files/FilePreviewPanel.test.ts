@@ -360,6 +360,39 @@ describe("document preview contents", () => {
     );
   });
 
+  it("leaves Symbol glyphs as written in RTF all-caps and small-caps text", () => {
+    const html = (body: string) => {
+      const result = openRtf(
+        bytes(
+          String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset0 Symbol;}{\f2\fcharset2 Symbol;}}${body}}`,
+        ),
+      );
+      if (result.type !== "document") throw new Error("Expected document");
+      return result.pages[0]!.html.slice("<p data-rtf-whitespace>".length, -"</p>".length);
+    };
+    const symbol = (text: string) => `<span data-rtf-symbol>${text}</span>`;
+    // Symbol bytes and a SYMBOL field, next to letters that are capitalized.
+    expect(
+      html(
+        String.raw`\caps a{\f2 m}{\scaps b{\field{\*\fldinst SYMBOL 109 \\f "Symbol"}{\fldrslt}}}`,
+      ),
+    ).toBe(
+      "<span data-rtf-caps>a</span>\u03bc" +
+        "<span data-rtf-small-caps><span data-rtf-caps>b</span></span>\u03bc",
+    );
+    // A letter the Symbol font does not map is still capitalized.
+    expect(html(String.raw`\caps\b\f2 m\u97?`)).toBe(
+      `<span data-rtf-caps><strong>${symbol("\u03bc")}a</strong></span>`,
+    );
+    // Text that has no capital does not split the glyphs around it, or need any markup.
+    expect(html(String.raw`\f1\caps\b \u-3987?\'b1\u-3987?1`)).toBe(
+      "<strong>\u03bc\u00b1\u03bc1</strong>",
+    );
+    expect(html(String.raw`\f1\caps \u-3987?\'b1\u-3987?&x`)).toBe(
+      `<span data-rtf-caps>${symbol("\u03bc\u00b1\u03bc")}&amp;x</span>`,
+    );
+  });
+
   it("shows ruby text saved as an RTF EQ field with an empty result", () => {
     const eq = (code: string, result = "{}") =>
       String.raw`{\field{\*\fldinst { EQ ${code}}}{\fldrslt ${result}}}`;
@@ -565,7 +598,22 @@ describe("document preview contents", () => {
                 { data: { "text/html": [""] } },
                 { data: { "text/html": [], "text/plain": "array fallback" } },
                 { data: { "text/html": "", "text/plain": "\u001b[1mstring fallback\u001b[0m" } },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "text/html": [],
+                    "text/plain": ["<IPython.core.display.HTML object>"],
+                  },
+                },
                 { data: { "text/html": "  ", "text/plain": "space fallback" } },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "text/html": "",
+                    "text/plain": "<IPython.core.display.HTML object>",
+                    "application/vnd.plotly.v1+json": { data: [] },
+                  },
+                },
                 { output_type: "stream", text: ["\u001b[", "32m42\u001b[0m\n"] },
                 {
                   output_type: "stream",
@@ -699,6 +747,7 @@ describe("document preview contents", () => {
             { kind: "text", text: "array fallback" },
             { kind: "text", text: "string fallback" },
             { kind: "text", text: "space fallback" },
+            { kind: "text", text: "<IPython.core.display.HTML object>" },
             { kind: "text", text: "42\n" },
             { kind: "text", text: "100%|##########|\ndone\nX ready\n" },
             { kind: "html", text: "<b>Results</b>" },
@@ -766,6 +815,50 @@ describe("document preview contents", () => {
         openNotebook(bytes(JSON.stringify({ nbformat: 4, metadata, cells: [] }))),
       ).toMatchObject({ language });
     }
+    // .NET notebooks mix languages, so each cell saves its own; language_info can name none of them.
+    const savedLanguages = (metadata: object) =>
+      openNotebook(
+        bytes(
+          JSON.stringify({
+            nbformat: 4,
+            metadata,
+            cells: [
+              {
+                cell_type: "markdown",
+                metadata: { polyglot_notebook: { kernelName: "markdown" } },
+              },
+              ...[
+                { dotnet_interactive: { language: "fsharp" } },
+                {
+                  dotnet_interactive: { language: "csharp" },
+                  polyglot_notebook: { kernelName: "pwsh" },
+                },
+                { polyglot_notebook: { kernelName: "sql-sales" } },
+                {},
+              ].map((metadata) => ({ cell_type: "code", metadata, source: "x" })),
+            ],
+          }),
+        ),
+      );
+    const cells = [undefined, "F#", "PowerShell", "sql", undefined].map((language) => ({
+      language,
+    }));
+    expect(
+      savedLanguages({
+        kernelspec: { name: ".net-csharp", language: "C#" },
+        language_info: { name: "polyglot-notebook" },
+      }),
+    ).toMatchObject({ language: "C#", cells });
+    // VS Code can leave out the kernelspec and save "python".
+    expect(savedLanguages({ language_info: { name: "python" } })).toMatchObject({
+      language: "F#",
+      cells,
+    });
+    // A notebook moved to Python can keep stale .NET languages.
+    expect(savedLanguages({ kernelspec })).toMatchObject({
+      language: "python",
+      cells: cells.map(() => ({ language: undefined })),
+    });
     // IPython traceback frames can omit trailing newlines or place ANSI resets after them.
     const failed = openNotebook(
       bytes(
@@ -1121,17 +1214,18 @@ describe("document preview contents", () => {
     expect(result.pages[0]!.html).toBe("<p>Total end.</p><p><br></p><p>Below</p>");
   });
 
-  it("keeps the prefix and suffix of ODT list numbers, as in 1) and (i)", async () => {
+  it("keeps the prefix, suffix and repeated letters of ODT list numbers, as in 1), (i) and bb)", async () => {
     // LibreOffice saves a Word list numbered "1)" or "(i)" with the brackets as the level's prefix and suffix.
+    // Word itself saves lettered levels with style:num-letter-sync: z is followed by aa, bb, cc.
     const archive = new JSZip().file(
       "content.xml",
-      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="1"/></text:list-style><text:list-style style:name="L2"><text:list-level-style-number text:level="1" style:num-prefix="(" style:num-suffix=")" style:num-format="i"/></text:list-style><text:list-style style:name="L3"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="a"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="L1"><text:list-item><text:p>One</text:p></text:list-item></text:list><text:list text:style-name="L2"><text:list-item><text:p>Two</text:p></text:list-item></text:list><text:list text:style-name="L3"><text:list-item><text:p>Three</text:p></text:list-item></text:list></office:text></office:body></office:document-content>',
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="1"/></text:list-style><text:list-style style:name="L2"><text:list-level-style-number text:level="1" style:num-prefix="(" style:num-suffix=")" style:num-format="i"/></text:list-style><text:list-style style:name="L3"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="a"/></text:list-style><text:list-style style:name="L4"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="a" style:num-letter-sync="true"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="L1"><text:list-item><text:p>One</text:p></text:list-item></text:list><text:list text:style-name="L2"><text:list-item><text:p>Two</text:p></text:list-item></text:list><text:list text:style-name="L3"><text:list-item><text:p>Three</text:p></text:list-item></text:list><text:list text:style-name="L4"><text:list-item text:start-value="28"><text:p>Four</text:p></text:list-item></text:list></office:text></office:body></office:document-content>',
     );
     const result = await openDocument(archive, "odt");
     if (result.type !== "document") throw new Error("Expected document");
     // The browser's own markers always end in "."; a level that ends in "." keeps them.
     expect(result.pages[0]!.html).toBe(
-      '<ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>One</p></li></ol><ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Two</p></li></ol><ol type="a"><li><p>Three</p></li></ol>',
+      '<ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>One</p></li></ol><ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Two</p></li></ol><ol type="a"><li><p>Three</p></li></ol><ol type="a" data-odf-format="aa"><li value="28" data-odf-prefix="" data-odf-suffix=")" data-odf-format="a"><p>Four</p></li></ol>',
     );
   });
 

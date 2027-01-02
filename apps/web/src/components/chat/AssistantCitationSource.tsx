@@ -19,7 +19,7 @@ const CITATION_HIGHLIGHT_TOTAL_MS =
 const CITATION_HIGHLIGHT_OPACITY = "--assistant-citation-highlight-opacity";
 const CITATION_HIGHLIGHT_PEAK = 1;
 const COMMENT_HIGHLIGHT_NAME = "t3-assistant-citation-comment";
-/** The body belongs to this window. A pop-out mirrors the main window's root attributes. */
+/** On the quoted message, not an ancestor: its `::highlight` rule restyles everything under it. */
 const COMMENT_HIGHLIGHT_MARKER = "data-citation-comment-highlights";
 
 export function observeAssistantCitationCommentSource({
@@ -37,7 +37,6 @@ export function observeAssistantCitationCommentSource({
   const range = "frame" in anchor.range ? null : anchor.range;
   const view = source.ownerDocument.defaultView;
   const registry = view?.CSS?.highlights;
-  const body = source.ownerDocument.body;
   let highlight: Highlight | null = null;
   let stopped = false;
   const observer = new MutationObserver((records) => {
@@ -55,9 +54,12 @@ export function observeAssistantCitationCommentSource({
     }
     if (!highlight || !range) return;
     highlight.delete(range);
+    // Another comment box can still be open on this message.
+    if (![...highlight].some((other) => source.contains(other.startContainer))) {
+      source.removeAttribute(COMMENT_HIGHLIGHT_MARKER);
+    }
     if (highlight.size === 0 && registry?.get(COMMENT_HIGHLIGHT_NAME) === highlight) {
       registry.delete(COMMENT_HIGHLIGHT_NAME);
-      body.removeAttribute(COMMENT_HIGHLIGHT_MARKER);
     }
   };
   const unavailable = () => {
@@ -84,6 +86,8 @@ export function observeAssistantCitationCommentSource({
       }
       range.setStart(repaired.startContainer, repaired.startOffset);
       range.setEnd(repaired.endContainer, repaired.endOffset);
+      // Closing another comment while this range was out of place can have removed it.
+      if (highlight) source.toggleAttribute(COMMENT_HIGHLIGHT_MARKER, true);
     }
     return true;
   };
@@ -94,10 +98,8 @@ export function observeAssistantCitationCommentSource({
     const existing = registry.get(COMMENT_HIGHLIGHT_NAME);
     highlight = existing ?? new view.Highlight();
     highlight.add(range);
-    if (!existing) {
-      registry.set(COMMENT_HIGHLIGHT_NAME, highlight);
-      body.setAttribute(COMMENT_HIGHLIGHT_MARKER, "");
-    }
+    if (!existing) registry.set(COMMENT_HIGHLIGHT_NAME, highlight);
+    source.setAttribute(COMMENT_HIGHLIGHT_MARKER, "");
   }
   observer.observe(viewport, { childList: true, subtree: true, characterData: true });
   return dispose;
