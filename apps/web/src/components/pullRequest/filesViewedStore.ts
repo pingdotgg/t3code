@@ -142,6 +142,8 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
     });
 
     // Keep successes pending through intervening reads until the whole range can be refreshed.
+    // The next read then wins whatever it says: a push landing before it comes back as
+    // `dismissed`, and the press must not stand over that.
     void Promise.all(writes).then(() => {
       for (const { path } of files) {
         if (scope.sentBy.get(path) !== request) continue;
