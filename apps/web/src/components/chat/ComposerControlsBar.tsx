@@ -69,6 +69,7 @@ export function ComposerControlsBar(props: {
   onOpenProviderSetup: ChatComposerProps["onOpenProviderSetup"];
   onAddProvider: (() => void) | undefined;
   providerCatalogPending: boolean;
+  isMobileViewport: boolean;
   isSendBusy: boolean;
   multipleModelsEnabled: boolean;
   multipleModelSelections: ChatComposerProps["multipleModelSelections"];
@@ -194,6 +195,8 @@ export function ComposerControlsBar(props: {
       workspaceCwd={props.workspaceCwd}
       compact={false}
       isComposerOwned
+      // As on mobile; wider composers have room for the whole name.
+      raisesVersion={props.isMobileViewport && !composerControlsCollapsed}
       // The trigger grows away from this edge when its model or effort label changes.
       popupAlign={composerControlsCollapsed ? "start" : "end"}
       disabled={providerCatalogPending || isSendBusy}

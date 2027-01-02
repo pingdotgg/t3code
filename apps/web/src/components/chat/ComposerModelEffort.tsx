@@ -82,6 +82,24 @@ function columnControls(
 }
 
 /**
+ * Shows its icons whole or not at all. When they no longer fit they wrap below the clipped first
+ * line, which the empty item before them holds open.
+ */
+function WholeIcons(props: { className?: string | undefined; children: ReactNode }) {
+  return (
+    <span
+      data-composer-effort-icons
+      className={cn(
+        "flex h-4 min-w-0 flex-wrap gap-x-1.5 overflow-hidden before:-me-1.5 before:h-4 before:content-['']",
+        props.className,
+      )}
+    >
+      <span className="flex h-4 shrink-0 items-center gap-1.5">{props.children}</span>
+    </span>
+  );
+}
+
+/**
  * What the model trigger shows after the model name: the effort word (or bars, per the
  * Appearance setting), a bolt for Fast, a workflow icon for Ultracode, and other traits such as a
  * context window.
@@ -154,29 +172,41 @@ export function describeComposerEffort(
     detail: display.label,
     suffix: (
       <span
+        // Measured for the gaps it clips.
+        data-composer-effort-suffix
         className={cn(
-          "flex shrink-0 items-center gap-1.5 text-muted-foreground group-hover/model-trigger:text-foreground group-data-pressed/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground",
+          "flex items-center gap-1.5 text-muted-foreground group-hover/model-trigger:text-foreground group-data-pressed/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground",
           // A word space after the model name: the regular trigger's gap is wider than one.
           size === "sm" && "-ms-0.5",
+          // The effort gives way before the model name; a smaller ratio still costs the name a
+          // fraction of a pixel, and its version with it. Compacted rows keep the bars whole.
+          word || size === "sm" ? "shrink-[99999] overflow-hidden" : "shrink-0",
         )}
       >
         {word ? (
-          <span data-composer-control-label className="max-w-24 truncate">
+          <span data-composer-control-label className="max-w-24 shrink-[99999] truncate">
             {word}
           </span>
         ) : glyph ? (
-          <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
+          <WholeIcons>
+            <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
+          </WholeIcons>
         ) : null}
-        {display.speedIcon ? <FastBolt ultra={display.speedIcon === "ultrafast"} /> : null}
-        {display.ultracode ? (
-          <WorkflowIcon aria-hidden="true" data-composer-control-icon className="size-3" />
+        {display.speedIcon || display.ultracode ? (
+          // These give way before the bars, but after a word, which can truncate.
+          <WholeIcons className={word ? undefined : "shrink-[99999]"}>
+            {display.speedIcon ? <FastBolt ultra={display.speedIcon === "ultrafast"} /> : null}
+            {display.ultracode ? (
+              <WorkflowIcon aria-hidden="true" data-composer-control-icon className="size-3" />
+            ) : null}
+          </WholeIcons>
         ) : null}
         {contextWindow ? (
           <span
             // A label, so icon-only footers drop it; compacted rows drop it before the model.
             data-composer-control-label
             data-composer-secondary-trait
-            className="max-w-24 truncate text-xs"
+            className="max-w-24 shrink-[99999] truncate text-xs"
           >
             {contextWindow}
           </span>

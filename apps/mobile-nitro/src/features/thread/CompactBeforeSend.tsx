@@ -91,6 +91,8 @@ export function CompactBeforeSendControl(props: {
   readonly tokens: number;
   readonly keepFullHistory: boolean;
   readonly enabled: boolean;
+  /** Tuck the count, small, into the empty top right corner of the icon. */
+  readonly labelInIconCorner: boolean;
 }) {
   const theme = useTheme();
   const label = formatTokens(props.tokens);
@@ -117,7 +119,14 @@ export function CompactBeforeSendControl(props: {
         size={14}
         color={compacts ? theme.foreground : theme.iconSubtle}
       />
-      <Text fontSize={13} fontWeight="medium" color={color} numberOfLines={1} iosRenderer="label">
+      <Text
+        fontSize={props.labelInIconCorner ? 10 : 13}
+        fontWeight="medium"
+        color={color}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={props.labelInIconCorner ? { marginLeft: -7, marginTop: -12 } : {}}
+      >
         {label}
       </Text>
     </Pressable>

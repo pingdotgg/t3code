@@ -989,6 +989,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         size={usesLargeControls ? "large" : "regular"}
         icon="arrow.down.right.and.arrow.up.left"
         label={compactTokens}
+        labelInIconCorner={compactEditor.isExpanded}
         selected={!compactBeforeSend.keepFullHistory}
         showChevron={false}
         disabled={!props.canOperateThread}

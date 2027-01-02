@@ -5,10 +5,11 @@ import {
   buildTraitsTriggerDisplay,
   getPromptControlledTraits,
 } from "@t3tools/client-runtime/model-traits";
+import { splitModelVersion } from "@t3tools/client-runtime/provider-clients";
 import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { AppText as Text } from "./ui/AppText";
-import { ComposerInlineControl } from "./ComposerToolbar";
+import { COMPOSER_LABEL_MAX_FONT_SCALE, ComposerInlineControl } from "./ComposerToolbar";
 import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
 
 export function ComposerModelControl(props: {
@@ -53,6 +54,11 @@ export function ComposerModelControl(props: {
       })
     : null;
   const shortLabel = props.modelOption?.shortName ?? label;
+  // Local ACP agents can share an icon and initials, so their name leads and the model follows it.
+  const primary = providerNameLabel
+    ? { name: providerNameLabel, version: null }
+    : splitModelVersion(shortLabel);
+  const detail = [providerNameLabel ? shortLabel : null, summary].filter(Boolean).join(" · ");
   return (
     <ComposerInlineControl
       accessibilityLabel={[
@@ -86,33 +92,24 @@ export function ComposerModelControl(props: {
           />
         )
       }
-      label={providerNameLabel ?? shortLabel}
+      label={primary.name}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
+      raisedText={primary.version}
       iconOnly={props.iconOnly}
+      keepsLabelWhole={!providerNameLabel}
       suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
-        providerNameLabel ? (
+        detail ? (
           <Text
             className={
               props.size === "large"
                 ? "text-sm text-foreground-muted"
                 : "text-xs text-foreground-muted"
             }
+            maxFontSizeMultiplier={providerNameLabel ? undefined : COMPOSER_LABEL_MAX_FONT_SCALE}
             numberOfLines={1}
           >
-            {shortLabel}
-            {summary ? ` · ${summary}` : ""}
-          </Text>
-        ) : summary ? (
-          <Text
-            className={
-              props.size === "large"
-                ? "text-sm text-foreground-muted"
-                : "text-xs text-foreground-muted"
-            }
-            numberOfLines={1}
-          >
-            {summary}
+            {detail}
           </Text>
         ) : undefined
       }

@@ -1,3 +1,4 @@
+import { splitModelVersion } from "@t3tools/client-runtime/provider-clients";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
@@ -117,6 +118,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   size?: ComposerControlSize;
   compact?: boolean;
   isComposerOwned?: boolean;
+  /** Raise the model's version, small, after its name, so only the name can truncate. */
+  raisesVersion?: boolean;
   disabled?: boolean;
   terminalOpen?: boolean;
   open?: boolean;
@@ -394,11 +397,15 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     .join(" · ");
 
   const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
+  const composerModel =
+    props.raisesVersion && triggerText === triggerTitle
+      ? splitModelVersion(triggerTitle)
+      : { name: triggerText, version: null };
   const triggerTextProps = {
     className: cn(
       "min-w-0 flex-1 overflow-hidden truncate",
       // Long names such as "Fusion (Claude Opus 5.5 Medium + SWE-2 High)" would push the composer.
-      props.isComposerOwned && "max-w-56",
+      props.isComposerOwned && "max-w-56 flex-initial",
     ),
     "data-chat-provider-model-picker-label": "true",
   } as const;
@@ -592,7 +599,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </span>
           ) : null}
           {props.isComposerOwned ? (
-            <span {...triggerTextProps}>{triggerText}</span>
+            <span className="flex min-w-0 flex-auto items-start">
+              <span {...triggerTextProps}>{composerModel.name}</span>
+              {composerModel.version ? (
+                <span className="-mt-0.5 shrink-0 text-3xs">{composerModel.version}</span>
+              ) : null}
+            </span>
           ) : (
             <SharedTooltipTrigger
               render={<span {...triggerTextProps} />}
