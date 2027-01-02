@@ -90,7 +90,7 @@ export function createBrowserPcmCapture(
       if (!captureSignal) throw translatableError(msg("Voice transcription is not prepared."));
       signal = captureSignal;
       captureSignal.throwIfAborted();
-      if (recordingUri) URL.revokeObjectURL(recordingUri);
+      // The controller deletes the last recording, or keeps it for a retry.
       recordingUri = null;
       chunks = [];
       const microphoneId = await input.getMicrophoneId();

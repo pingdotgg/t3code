@@ -230,6 +230,7 @@ export const voiceInputAtom = Atom.make((get) => {
   // A reconnect changes the route; only a new choice ends the recording.
   get.subscribe(voiceRouteAtom, () => session.controller.connectionChanged());
   get.subscribe(voiceGrantAtom, () => {
+    session.controller.discardSetAside();
     if (!session.getSnapshot().rawAudio) session.controller.cancel();
   });
   get.subscribe(rawAudioChoiceAtom, (enabled) => {

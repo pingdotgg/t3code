@@ -198,6 +198,15 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   await vi.waitFor(() => expect(microphone.stopTrack).toHaveBeenCalledTimes(2));
   expect(requests).toHaveLength(2);
   expect(platform.recorder.uri).toBeNull();
+
+  // A take kept for another draft stays readable while the next one records.
+  await controller.start();
+  microphone.feed(new Float32Array([0.5]));
+  await platform.recorder.stop();
+  const kept = platform.recorder.uri!;
+  await platform.recorder.prepareToRecordAsync();
+  expect((await fetch(kept)).ok).toBe(true);
+  platform.deleteRecording(kept);
 });
 
 it.each(["has no connection", "answers as it is cancelled"])(

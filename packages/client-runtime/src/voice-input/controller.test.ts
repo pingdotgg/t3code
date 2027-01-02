@@ -196,6 +196,73 @@ describe("environment voice input", () => {
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
+  it("keeps a failed recording while another draft dictates, and shows it again afterwards", async () => {
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockRejectedValueOnce(new Error("server error"))
+      .mockResolvedValue("spoken");
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
+    });
+    const { controller, recorder } = harness;
+    const first = draft({ ownerKey: "first" });
+    harness.setDraft(first);
+    recorder.uri = "file:///first.m4a";
+    await controller.start();
+    await controller.stop();
+
+    harness.setDraft(draft({ ownerKey: "second" }));
+    const restoreFirst = vi.fn(() => harness.setDraft(first));
+    recorder.prepareToRecordAsync.mockImplementationOnce(async () => {
+      recorder.uri = "file:///second.m4a";
+    });
+    await controller.start(restoreFirst);
+    expect(controller.currentState).toEqual({ phase: "recording", error: null, errorAction: null });
+    await controller.stop();
+    expect(harness.commits).toHaveLength(1);
+    expect(harness.deleted).toEqual(["file:///second.m4a"]);
+    expect(restoreFirst).toHaveBeenCalledOnce();
+    expect(controller.currentState).toMatchObject({ phase: "error", hasRetainedRetry: true });
+
+    await controller.start();
+    expect(transcribe.mock.calls.at(-1)?.[0]).toBe("file:///first.m4a");
+    expect(harness.commits).toHaveLength(2);
+    expect(harness.deleted).toContain("file:///first.m4a");
+    expect(controller.currentState.phase).toBe("idle");
+  });
+
+  it("deletes kept recordings past the limit, of a gone draft, and on dispose", async () => {
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({
+        prepare: async () =>
+          preparedTranscription(async () => {
+            throw new Error("server error");
+          }),
+      }),
+    });
+    const { controller, recorder } = harness;
+    const open = new Map(
+      [1, 2, 3, 4, 5, 6].map((id) => [id, draft({ ownerKey: `thread-${id}` })] as const),
+    );
+    for (const id of open.keys()) {
+      harness.setDraft(open.get(id)!);
+      recorder.uri = `${id}`;
+      await controller.start(() => harness.setDraft(open.get(id - 1) ?? null));
+      await controller.stop();
+    }
+    expect(harness.deleted).toEqual(["1"]);
+
+    open.delete(5);
+    controller.cancel();
+    expect(harness.deleted).toEqual(["1", "6", "5"]);
+    expect(controller.currentState.hasRetainedRetry).toBe(true);
+    controller.dispose();
+    expect(harness.deleted.toSorted()).toEqual(["1", "2", "3", "4", "5", "6"]);
+    expect(controller.currentState.phase).toBe("idle");
+  });
+
   it("flushes capture before finishing a stream and commits once without a file", async () => {
     const events: string[] = [];
     const harness = createHarness({

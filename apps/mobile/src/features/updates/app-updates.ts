@@ -443,8 +443,8 @@ async function defaultHasUnsavedDictation(): Promise<boolean> {
       import("../../state/atom-registry"),
       import("../voice-input/VoiceInputProvider"),
     ]);
-  const state = appAtomRegistry.get(voiceInputAtom).session.controller.currentState;
-  return voiceInputBlocksSubmission(state) || state.hasRetainedRetry === true;
+  const { controller } = appAtomRegistry.get(voiceInputAtom).session;
+  return voiceInputBlocksSubmission(controller.currentState) || controller.keepsDictation;
 }
 
 async function defaultIsSafeToRestartInBackground(): Promise<boolean> {

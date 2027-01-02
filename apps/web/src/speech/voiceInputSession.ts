@@ -407,6 +407,7 @@ export class VoiceInputSession {
       this.target?.ownerKey !== target.ownerKey;
     if (busyElsewhere) return Promise.resolve();
     this.pendingSubmission = null;
+    const previous = this.target;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.levelHistory.fill(0);
@@ -414,7 +415,10 @@ export class VoiceInputSession {
     this.publishActivity(SILENT_ACTIVITY);
     const draftHadText = (target.readDraft()?.text.trim().length ?? 0) > 0;
     this.publish({ ...this.snapshot, target, draftHadText });
-    return this.controller.start();
+    return this.controller.start(() => {
+      this.target = previous;
+      this.snapshot = { ...this.snapshot, target: previous };
+    });
   }
 
   /** A newly mounted editor for the recording's draft replaces the target that started it. */

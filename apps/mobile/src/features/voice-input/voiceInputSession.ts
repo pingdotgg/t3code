@@ -224,7 +224,9 @@ export class VoiceInputSession {
   }
 
   cancel(ownerKey: string | null): void {
-    if (ownerKey !== null && this.ownerKey === ownerKey) this.controller.cancel();
+    if (ownerKey === null) return;
+    this.controller.discardSetAside(ownerKey);
+    if (this.ownerKey === ownerKey) this.controller.cancel();
   }
 
   // The first visible note starts the deadline. Moving between the composer and pill
@@ -270,15 +272,23 @@ export class VoiceInputSession {
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
     this.pendingSend = null;
     this.transcript = null;
-    this.target = target;
-    const draft = target.readDraft();
-    this.startRevision = target.readResetGeneration?.() ?? draft?.text ?? null;
+    const previous = this.target;
+    const draft = this.aim(target);
     this.publish({
       ...this.snapshot,
       rawAudio,
       draftHadText: (draft?.text.trim().length ?? 0) > 0,
     });
-    return this.controller.start();
+    return this.controller.start(() => {
+      if (previous) this.aim(previous);
+    });
+  }
+
+  private aim(target: VoiceInputTarget): VoiceDraftSnapshot | null {
+    this.target = target;
+    const draft = target.readDraft();
+    this.startRevision = target.readResetGeneration?.() ?? draft?.text ?? null;
+    return draft;
   }
 
   dispose(): void {

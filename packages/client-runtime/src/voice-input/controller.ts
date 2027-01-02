@@ -412,6 +412,17 @@ function transcriptionFailure(error: unknown): VoiceInputFailure {
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
+type KeptDictation = {
+  uri: string | null;
+  ownerKey: string;
+  transcription: PreparedVoiceTranscription;
+  /** Already produced, cleanup included, when only the draft was unavailable. */
+  transcript?: string;
+};
+
+/** Failed dictations waiting behind the current one; recordings are large, so the oldest goes. */
+const MAX_SET_ASIDE = 4;
+
 export class VoiceInputController {
   private readonly dependencies: VoiceInputControllerDependencies;
   private state: VoiceInputState = IDLE_STATE;
@@ -429,13 +440,13 @@ export class VoiceInputController {
   private recordingConfigured = false;
   private finishing = false;
   private dropUpload: (() => void) | null = null;
-  private retryRecording: {
-    uri: string | null;
-    ownerKey: string;
-    transcription: PreparedVoiceTranscription;
-    /** Already produced, cleanup included, when only the draft was unavailable. */
-    transcript?: string;
-  } | null = null;
+  private retryRecording: KeptDictation | null = null;
+  /** Failures of other drafts, shown again once the dictation that replaced them is over. */
+  private readonly setAside: Array<{
+    readonly kept: KeptDictation;
+    readonly state: VoiceInputState;
+    readonly restoreTarget: (() => void) | undefined;
+  }> = [];
 
   constructor(dependencies: VoiceInputControllerDependencies) {
     this.dependencies = dependencies;
@@ -445,12 +456,23 @@ export class VoiceInputController {
     return this.state;
   }
 
-  async start(): Promise<void> {
+  /** True while any failed dictation could still be retried, shown or not. */
+  get keepsDictation(): boolean {
+    return this.retryRecording !== null || this.setAside.length > 0;
+  }
+
+  /** `restoreTarget` points `readDraft` back at the draft whose failure this start replaces. */
+  async start(restoreTarget?: () => void): Promise<void> {
     if (this.state.phase !== "idle" && this.state.phase !== "error") return;
     const initiatingDraft = this.dependencies.readDraft();
     if (!initiatingDraft) {
       this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
       return;
+    }
+    if (this.retryRecording && this.retryRecording.ownerKey !== initiatingDraft.ownerKey) {
+      this.setAside.push({ kept: this.retryRecording, state: this.state, restoreTarget });
+      this.retryRecording = null;
+      if (this.setAside.length > MAX_SET_ASIDE) this.deleteKept(this.setAside.shift()!.kept);
     }
     let sessionToken: VoiceInputSession | null = null;
     const operationToken = ++this.operationToken;
@@ -479,10 +501,7 @@ export class VoiceInputController {
       this.transcriptionAbortController = abortController;
 
       this.recordingHandler = this.dependencies.getRecordingHandler?.() ?? null;
-      if (
-        this.retryRecording &&
-        (this.recordingHandler || this.retryRecording.ownerKey !== initiatingDraft.ownerKey)
-      ) {
+      if (this.retryRecording && this.recordingHandler) {
         this.retryRecording = null;
         this.deleteOwnedRecordings();
       }
@@ -575,6 +594,7 @@ export class VoiceInputController {
           await this.releaseResources();
         }
       }
+      if (!sessionToken) this.showSetAside();
     }
   }
 
@@ -597,6 +617,7 @@ export class VoiceInputController {
         this.retryRecording = null;
         this.deleteOwnedRecordings();
         this.setState(IDLE_STATE);
+        this.showSetAside();
         return;
       case "preparing":
         this.invalidateOperation();
@@ -667,7 +688,16 @@ export class VoiceInputController {
     this.cancel();
   }
 
+  /** Drops failures waiting behind the current one: one draft's, or all when their destination is revoked. */
+  discardSetAside(ownerKey?: string): void {
+    for (const entry of this.setAside.splice(0)) {
+      if (ownerKey === undefined || entry.kept.ownerKey === ownerKey) this.deleteKept(entry.kept);
+      else this.setAside.push(entry);
+    }
+  }
+
   dispose(): void {
+    this.discardSetAside();
     switch (this.state.phase) {
       case "idle":
         return;
@@ -903,11 +933,36 @@ export class VoiceInputController {
     this.transcriptionAbortController = null;
     this.postProcessingAbortController = null;
     this.skipPostProcessingRequested = false;
+    this.showSetAside();
+  }
+
+  private showSetAside(): void {
+    while (this.state.phase === "idle") {
+      const next = this.setAside.pop();
+      if (!next) return;
+      next.restoreTarget?.();
+      if (this.dependencies.readDraft()?.ownerKey !== next.kept.ownerKey) {
+        this.deleteKept(next.kept);
+        continue;
+      }
+      this.retryRecording = next.kept;
+      this.rememberRecordingUri(next.kept.uri);
+      this.setState(next.state);
+    }
+  }
+
+  private deleteKept({ uri }: KeptDictation): void {
+    if (uri === null) return;
+    try {
+      this.dependencies.deleteRecording(uri);
+    } catch {}
   }
 
   private deleteOwnedRecordings(): void {
     for (const uri of this.ownedRecordingUris) {
       if (uri === this.retryRecording?.uri) continue;
+      // The recorder still names its last file until it prepares another.
+      if (this.setAside.some(({ kept }) => kept.uri === uri)) continue;
       try {
         this.dependencies.deleteRecording(uri);
       } catch {}
