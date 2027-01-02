@@ -244,7 +244,7 @@ private fun uprightImageSize(file: File): Pair<Int, Int> = try {
   0 to 0
 }
 
-internal class T3CameraPreviewView(context: Context, appContext: AppContext) : ExpoView(
+class T3CameraPreviewView(context: Context, appContext: AppContext) : ExpoView(
   context,
   appContext
 ) {

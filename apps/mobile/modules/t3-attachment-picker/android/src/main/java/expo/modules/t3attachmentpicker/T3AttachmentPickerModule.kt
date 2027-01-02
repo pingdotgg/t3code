@@ -34,10 +34,12 @@ class T3AttachmentPickerModule : Module() {
       T3AttachmentDocumentScanner.cancelPending()
     }
 
-    AsyncFunction(
-      "getAccessAsync"
-    ) Coroutine { mapOf("photos" to "unavailable", "camera" to cameraAccess(ask = false)) }
-    AsyncFunction("requestCameraAccessAsync") Coroutine { cameraAccess(ask = true) }
+    AsyncFunction("getAccessAsync").Coroutine<Map<String, String>> {
+      mapOf("photos" to "unavailable", "camera" to cameraAccess(ask = false))
+    }
+    AsyncFunction("requestCameraAccessAsync").Coroutine<String> {
+      cameraAccess(ask = true)
+    }
 
     Function("startCamera") { position: String ->
       T3AttachmentCamera.start(context, position) { appContext.currentActivity }
@@ -45,7 +47,9 @@ class T3AttachmentPickerModule : Module() {
     Function("stopCamera") {
       T3AttachmentCamera.stop()
     }
-    AsyncFunction("takePhotoAsync") Coroutine { T3AttachmentCamera.takePhoto(context) }
+    AsyncFunction("takePhotoAsync").Coroutine<Map<String, Any>> {
+      T3AttachmentCamera.takePhoto(context)
+    }
 
     Function("isDocumentScannerSupported") {
       T3AttachmentDocumentScanner.isSupported(context)
