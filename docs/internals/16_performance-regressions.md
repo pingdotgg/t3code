@@ -30,6 +30,12 @@ vp run report:wire compare /tmp/before.json /tmp/after.json
 - Seek indexes for cursors and recovery. Serialize log writes asynchronously.
   Coalesce background work per thread and ignore output deltas.
 
+## Mobile launches and reconnects
+
+To find out if a change makes mobile launches or reconnects faster, run
+[`vp run mobile:experiment`](../../scripts/mobile-experiment) on a real phone. It alternates both
+versions in pairs and reports the difference with a 95% interval.
+
 ## Mobile switch metrics
 
 Use [`vp run mobile:metrics`](../../scripts/metrics/mobile) on one device model with matching native

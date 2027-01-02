@@ -42,6 +42,7 @@
     "mobile:install": "node scripts/mobile-native-client.ts ensure",
     "mobile:audit": "node scripts/mobile-audit.ts",
     "mobile:behavior": "node scripts/mobile-behavior.ts",
+    "mobile:experiment": "node scripts/mobile-experiment.ts",
     "mobile:metrics": "node scripts/metrics/mobile/mobile-metrics.ts",
     "mobile:e2e": "node scripts/mobile-e2e.ts",
     "scenarios": "vp run --filter @t3tools/scripts scenarios",
