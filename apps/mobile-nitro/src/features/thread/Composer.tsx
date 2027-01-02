@@ -1618,11 +1618,16 @@ export const Composer = memo(function Composer(props: {
       settle(m(msg("This thread is still loading.")), reviewComments.restore);
       return;
     }
-    const { pick: _pick, dispatchMode, ...settings } = resolved;
+    const { pick, dispatchMode, ...settings } = resolved;
+    // A message waiting ahead can switch the thread's model, so this one names its own.
+    const waitsInLine = appAtomRegistry
+      .get(threadPendingRepliesAtom(scopedThreadKey(props.threadRef)))
+      .some(({ waiting }) => waiting);
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const saved = await enqueueReply({
       ...props.threadRef,
       ...settings,
+      ...(waitsInLine && pick ? { modelSelection: pick } : {}),
       messageId: MessageId.make(randomUUID()),
       commandId: CommandId.make(randomUUID()),
       text: reviewComments.text,

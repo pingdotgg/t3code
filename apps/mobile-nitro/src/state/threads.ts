@@ -433,12 +433,13 @@ interface ThreadSend extends ThreadRef {
  */
 export function resolveThreadSend(input: ThreadSend) {
   const projection = appAtomRegistry.get(environmentThreadDetails.threadAtom(input))?.projection;
-  const thread =
-    projection?.thread ?? appAtomRegistry.get(environmentThreadShells.threadShellAtom(input));
+  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(input));
+  const thread = projection?.thread ?? shell;
   if (!thread) return null;
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
-  const running = projection?.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status)) === true;
+  const runs = projection?.runs ?? (shell?.latestRun ? [shell.latestRun] : []);
+  const running = runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   return {
     pick,
     ...(pick && !modelSelectionsEqual(pick, thread.modelSelection) ? { modelSelection: pick } : {}),
