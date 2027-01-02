@@ -115,6 +115,7 @@ import {
   captainMoveMenu,
   captainOfMenu,
   captainRowLine,
+  captainRowNeeds,
   captainRowStatus,
   captainsFor,
   linkedCaptainOf,
@@ -561,6 +562,11 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListStatus, StatusEntry>> = {
     color: (theme) => theme.warningForeground,
   },
 };
+/** The look of what a captain's threads need, as its chat shows it. */
+const CAPTAIN_NEEDS_STATUS = {
+  icon: "questionmark.circle.fill",
+  color: (theme: Theme) => theme.warningForeground,
+};
 const GOAL_STATUS: StatusEntry = {
   label: msg({ context: "thread status, working toward a goal" })`Goal`,
   icon: "circle.dashed",
@@ -580,11 +586,13 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
   preloadedTones.add(tone);
   const attention = tone.status ?? theme.warningForeground;
   preloadIcons([
-    ...[...Object.values(STATUS_BY_STATUS), GOAL_STATUS, DONE_STATUS].map((entry) => ({
-      name: entry.icon,
-      size: 13,
-      color: tone.status ?? entry.color(theme),
-    })),
+    ...[...Object.values(STATUS_BY_STATUS), CAPTAIN_NEEDS_STATUS, GOAL_STATUS, DONE_STATUS].map(
+      (entry) => ({
+        name: entry.icon,
+        size: 13,
+        color: tone.status ?? entry.color(theme),
+      }),
+    ),
     { name: "alarm.fill", size: 13, color: tone.status ?? theme.working },
     { name: "alarm", size: 12, color: tone.status === null ? theme.working : tone.muted },
     { name: "exclamationmark.triangle", size: 11, color: attention },
@@ -611,7 +619,13 @@ const NO_CAPTAIN_WORKERS_ATOM = Atom.make(NO_CAPTAIN_WORKERS);
 type StatusThread = Parameters<typeof resolveThreadListRowStatus>[0] &
   Pick<
     EnvironmentThreadShell,
-    "captain" | "goal" | "latestUserMessageAt" | "runtime" | "titleRegeneration"
+    | "captain"
+    | "goal"
+    | "id"
+    | "latestUserMessageAt"
+    | "runningSubagentCount"
+    | "runtime"
+    | "titleRegeneration"
   >;
 
 /** What a card shows of its thread's state; the list row and the Thread rows preview share it. */
@@ -625,11 +639,13 @@ function threadCardStatus(
     captainNeeds = NO_THREADS,
     captainWorkers = NO_CAPTAIN_WORKERS,
   }: CardContext,
+  m: MessageResolver,
 ) {
   const ownStatus = resolveThreadListRowStatus(withCaptainRequests(thread, captainNeeds));
   const { status, workingSince } = thread.captain
     ? captainRowStatus(ownStatus, thread, captainWork(captainWorkers, captainNeeds))
     : { status: ownStatus, workingSince: null };
+  const needs = thread.captain ? captainRowNeeds(thread, captainNeeds, status, m) : null;
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && wokeAt !== null;
   const busy = status === "preparing" || status === "working" || status === "waiting";
@@ -646,11 +662,14 @@ function threadCardStatus(
   return {
     status,
     showsWoke,
+    saysNeeds: needs !== null,
     entry:
-      status === "working" && thread.goal?.status === "active"
-        ? GOAL_STATUS
-        : // A completion read from rows that are still checking in can be old news.
-          (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
+      needs !== null
+        ? { ...CAPTAIN_NEEDS_STATUS, label: needs.label }
+        : status === "working" && thread.goal?.status === "active"
+          ? GOAL_STATUS
+          : // A completion read from rows that are still checking in can be old news.
+            (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
     /** When the timer after the label started, or null for no timer. */
     timerStartedAt: !busy
       ? null
@@ -850,9 +869,10 @@ function renderCaptainLine(
   { thread, context }: Pick<ThreadCardProps, "thread" | "context">,
   layout: typeof CAPTAIN_FLUSH_LAYOUT | typeof CAPTAIN_INSET_LAYOUT,
   tone: ThreadRowTone,
+  card: ReturnType<typeof threadCardStatus>,
   m: MessageResolver,
 ) {
-  const line = captainRowLine(thread, context.captainNeeds ?? NO_THREADS, m);
+  const line = captainRowLine(thread, context.captainNeeds ?? NO_THREADS, card.saysNeeds, m);
   if (line === null) return null;
   return (
     <View layout={layout}>
@@ -929,7 +949,7 @@ function threadCardError(
  */
 export function threadCardLines(props: ThreadCardProps, theme: Theme, m: MessageResolver) {
   const { thread, context, live } = props;
-  const card = threadCardStatus(thread, props.wokeAt, context);
+  const card = threadCardStatus(thread, props.wokeAt, context, m);
   const pr = threadPrBadge(thread);
   const outline = props.outline;
   const provider = threadCardProvider(thread, context);
@@ -1046,7 +1066,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
       error={threadCardError(thread, card.status, theme, tone)}
       belowTitle={
         context.searchMatch === undefined ? (
-          renderCaptainLine(props, CAPTAIN_FLUSH_LAYOUT, tone, m)
+          renderCaptainLine(props, CAPTAIN_FLUSH_LAYOUT, tone, card, m)
         ) : (
           <View layout={SEARCH_FLUSH_LAYOUT}>
             <SearchMatchExcerpt
@@ -1129,7 +1149,7 @@ function defaultThreadCard(
   m: MessageResolver,
 ) {
   const { thread, context, live } = props;
-  const card = threadCardStatus(thread, props.wokeAt, context);
+  const card = threadCardStatus(thread, props.wokeAt, context, m);
   const cardTitleParts = searchTitleParts(thread.title, context.titleQuery);
   const pr = threadPrBadge(thread);
   const provider = threadCardProvider(thread, context);
@@ -1215,6 +1235,7 @@ function defaultThreadCard(
           props,
           project === null ? CAPTAIN_FLUSH_LAYOUT : CAPTAIN_INSET_LAYOUT,
           tone,
+          card,
           m,
         )
       ) : (
@@ -1822,7 +1843,7 @@ function ThreadListRowView(props: ThreadRowData) {
       : rowStyles.sidebarTone;
   preloadRowIcons(theme, tone);
   const inFolder = variant === "folder";
-  const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context) : null;
+  const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context, m) : null;
   const syncDimmed =
     context.syncing === true &&
     (folderCard?.syncDimmed ?? resolveThreadListRowStatus(thread) === "ready");

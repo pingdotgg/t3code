@@ -8777,6 +8777,7 @@
   "4f1819c14a3f6d80": "Braucht dich",
   "665b9889b01ecdbf": "Vom Captain zurücknehmen",
   "0a6db18e8078b3ff": [["count", "plural", { "one": [["count"], " Thread in Arbeit"], "other": [["count"], " Threads in Arbeit"] }]],
+  "55d6aa32ef532cab": [["count", "plural", { "one": "Braucht dich", "other": [["count"], " brauchen dich"] }]],
   "ff51aeec265dfb4d": [["source"], " mit ", ["target"], " verknüpfen?"],
   "20faa5a7b9fb8c6b": [
     "Dieser Captain läuft auf ",

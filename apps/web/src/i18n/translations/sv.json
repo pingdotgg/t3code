@@ -13065,6 +13065,7 @@
   "12b67c94ee91927f": "Kollar en tråd",
   "1e62ea68cb8cf5e3": "Stoppar en tråd",
   "0a6db18e8078b3ff": [["count", "plural", { "one": [["count"], " tråd arbetar"], "other": [["count"], " trådar arbetar"] }]],
+  "55d6aa32ef532cab": [["count", "plural", { "one": "Behöver dig", "other": [["count"], " behöver dig"] }]],
   "ff51aeec265dfb4d": ["Länka ", ["source"], " till ", ["target"], "?"],
   "20faa5a7b9fb8c6b": ["Den här kaptenen körs på ", ["source"], " och tråden finns på ", ["target"], ". För att köra trådar där behöver ", ["source"], " en länk med full åtkomst: alla agenter på ", ["source"], " kan då arbeta på ", ["target"], " som du. Du kan återkalla den i Inställningar på ", ["target"], "."],
   "5876a5055aedbd50": "Länka och flytta",

@@ -13573,6 +13573,7 @@
   "12b67c94ee91927f": "Sieht nach einem Thread",
   "1e62ea68cb8cf5e3": "Stoppt einen Thread",
   "0a6db18e8078b3ff": [["count", "plural", { "one": [["count"], " Thread in Arbeit"], "other": [["count"], " Threads in Arbeit"] }]],
+  "55d6aa32ef532cab": [["count", "plural", { "one": "Braucht dich", "other": [["count"], " brauchen dich"] }]],
   "ff51aeec265dfb4d": [["source"], " mit ", ["target"], " verknüpfen?"],
   "20faa5a7b9fb8c6b": [
     "Dieser Captain läuft auf ",

@@ -12791,6 +12791,7 @@
   "12b67c94ee91927f": "Checking on a thread",
   "1e62ea68cb8cf5e3": "Stopping a thread",
   "0a6db18e8078b3ff": [["count", "plural", { "one": [["count"], " thread working"], "other": [["count"], " threads working"] }]],
+  "55d6aa32ef532cab": [["count", "plural", { "one": "Needs you", "other": [["count"], " need you"] }]],
   "ff51aeec265dfb4d": ["Link ", ["source"], " to ", ["target"], "?"],
   "20faa5a7b9fb8c6b": ["This captain runs on ", ["source"], " and the thread is on ", ["target"], ". To run threads there, ", ["source"], " needs a link with full access: every agent on ", ["source"], " can then work on ", ["target"], " as you. You can revoke it in Settings on ", ["target"], "."],
   "5876a5055aedbd50": "Link and move",
