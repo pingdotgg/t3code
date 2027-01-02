@@ -1681,11 +1681,6 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   readonly asyncMessageIds: Set<string>;
   readonly finalAnswerItemIds: Set<string>;
   readonly completedFinalAnswerTexts: Set<string>;
-  readonly completedFinalAnswers: Array<{
-    readonly id: string;
-    readonly text: string;
-    readonly completedAt: DateTime.Utc;
-  }>;
   readonly itemPositions: Map<
     string,
     { readonly ordinal: number; readonly startedAt: DateTime.Utc }
@@ -3756,7 +3751,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             asyncMessageIds: new Set(),
             finalAnswerItemIds: new Set(),
             completedFinalAnswerTexts: new Set(),
-            completedFinalAnswers: [],
             compactionStartUsage: new Map(),
             runningWebSearchItems: new Map(),
             runningFileChangeItems: new Map(),
@@ -4575,7 +4569,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               asyncMessageIds: new Set(),
               finalAnswerItemIds: new Set(),
               completedFinalAnswerTexts: new Set(),
-              completedFinalAnswers: [],
               compactionStartUsage: new Map(),
               runningWebSearchItems: new Map(),
               runningFileChangeItems: new Map(),
@@ -5556,13 +5549,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (finalAnswerItem && update.completed && !update.discarded && !update.interrupted) {
                 imageTurn(update.turnId).answer = message;
                 context.completedFinalAnswerTexts.add(update.text);
-                if (!context.asyncMessageIds.has(update.itemId)) {
-                  context.completedFinalAnswers.push({
-                    id: update.itemId,
-                    text: update.text,
-                    completedAt: artifacts.turnItem.completedAt ?? artifacts.turnItem.updatedAt,
-                  });
-                }
               }
             }),
         });
@@ -5582,7 +5568,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             delete context.latestAgentMessageId;
             context.finalAnswerItemIds.clear();
             context.completedFinalAnswerTexts.clear();
-            context.completedFinalAnswers.length = 0;
           }
           yield* Effect.forEach(updates, emitProviderEvent, { discard: true });
         });
@@ -6903,25 +6888,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* emitSystemNotice(context, nativeItemId, hookLabel, warning);
             }
             const eventName = payload.run.eventName.toLowerCase();
-            const isStopHook =
-              eventName === "stop" || (eventName === "subagentstop" && context.subagent !== null);
-            if (payload.run.status === "blocked" && isStopHook) {
-              // The model revises its reply in the same native turn. Demote the rejected one so only
-              // the accepted reply stays outside the fold and the correction is not a duplicate.
-              yield* Effect.gen(function* () {
-                // The turn can settle while this waits for the permit.
-                if ((yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context) return;
-                for (const item of context.completedFinalAnswers.splice(0)) {
-                  context.messagePhases.set(item.id, "commentary");
-                  context.completedFinalAnswerTexts.delete(item.text);
-                  const { turnItem } = yield* buildAgentMessageArtifacts(context, item, true);
-                  yield* emitProviderEvent({
-                    type: "turn_item.updated",
-                    driver: CODEX_PROVIDER,
-                    turnItem: { ...turnItem, completedAt: item.completedAt },
-                  });
-                }
-              }).pipe(turnTerminalizationPermit.withPermits(1));
+            if (
+              payload.run.status === "blocked" &&
+              (eventName === "stop" || (eventName === "subagentstop" && context.subagent !== null))
+            ) {
+              // The model replies again in this turn, and may repeat the same text on purpose.
+              context.completedFinalAnswerTexts.clear();
               return;
             }
             if (payload.run.status !== "stopped") return;
@@ -9579,7 +9551,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             asyncMessageIds: new Set(),
             finalAnswerItemIds: new Set(),
             completedFinalAnswerTexts: new Set(),
-            completedFinalAnswers: [],
             compactionStartUsage: new Map(),
             runningWebSearchItems: new Map(),
             runningFileChangeItems: new Map(),

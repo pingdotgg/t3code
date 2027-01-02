@@ -3524,12 +3524,12 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #70962 a final_answer rejected by a blocked Stop hook stayed phase final_answer
-  // beside the accepted correction, and kept later final_answer deltas suppressed.
-  it.effect("demotes a final_answer rejected by a blocked Stop hook to commentary", () =>
+  // regression: #70962 the reply before a blocked Stop hook kept the next one from streaming, and
+  // dropped it when the text was the same.
+  it.effect("streams and keeps a repeated final_answer after a blocked Stop hook", () =>
     Effect.gen(function* () {
-      const correctionDeltaSent = yield* Deferred.make<void>();
-      const releaseCorrection = yield* Deferred.make<void>();
+      const repeatDeltaSent = yield* Deferred.make<void>();
+      const releaseRepeat = yield* Deferred.make<void>();
       const finalItem = (id: string, text: string) => ({
         type: "agentMessage" as const,
         id,
@@ -3538,7 +3538,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         memoryCitation: null,
       });
       const { harness, thread } = yield* openCodexHarness({
-        scenario: "codex-stop-hook-rejected-final",
+        scenario: "codex-stop-hook-repeated-final",
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
@@ -3546,7 +3546,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
                 phase: "completed",
                 threadId,
                 turnId,
-                item: finalItem("rejected-final", "First attempt."),
+                item: finalItem("first-final", "The answer."),
               });
               yield* controller.emitNotification("hook/completed", {
                 threadId,
@@ -3565,45 +3565,45 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
                   startedAt: 1_782_622_440,
                   completedAt: 1_782_622_441,
                   durationMs: 12,
-                  entries: [{ kind: "feedback", text: "Revise the answer before finishing." }],
+                  entries: [{ kind: "feedback", text: "Run the formatter before finishing." }],
                 },
               });
               yield* controller.emitItem({
                 phase: "started",
                 threadId,
                 turnId,
-                item: finalItem("accepted-final", ""),
+                item: finalItem("repeated-final", ""),
               });
               yield* controller.emitNotification("item/agentMessage/delta", {
                 threadId,
                 turnId,
-                itemId: "accepted-final",
-                delta: "Corrected",
+                itemId: "repeated-final",
+                delta: "The",
               });
-              yield* Deferred.succeed(correctionDeltaSent, undefined);
-              yield* Deferred.await(releaseCorrection);
+              yield* Deferred.succeed(repeatDeltaSent, undefined);
+              yield* Deferred.await(releaseRepeat);
               yield* controller.emitItem({
                 phase: "completed",
                 threadId,
                 turnId,
-                item: finalItem("accepted-final", "Corrected answer."),
+                item: finalItem("repeated-final", "The answer."),
               });
               yield* controller.completeTurn({
                 threadId,
                 turnId,
                 status: "completed",
                 items: [
-                  finalItem("rejected-final", "First attempt."),
-                  finalItem("accepted-final", "Corrected answer."),
+                  finalItem("first-final", "The answer."),
+                  finalItem("repeated-final", "The answer."),
                 ],
               });
             }),
         },
       });
       const turn = yield* thread.startTurn("Reply.");
-      yield* Deferred.await(correctionDeltaSent);
+      yield* Deferred.await(repeatDeltaSent);
       yield* TestClock.adjust("50 millis");
-      yield* Deferred.succeed(releaseCorrection, undefined);
+      yield* Deferred.succeed(releaseRepeat, undefined);
       yield* turn.awaitTerminal();
       assert.deepEqual(
         harness
@@ -3614,8 +3614,8 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
               : [],
           ),
         [
-          ["rejected-final", "commentary", "completed", "First attempt."],
-          ["accepted-final", "final_answer", "completed", "Corrected answer."],
+          ["first-final", "final_answer", "completed", "The answer."],
+          ["repeated-final", "final_answer", "completed", "The answer."],
         ],
       );
       assert.isTrue(
@@ -3625,9 +3625,9 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
             (event) =>
               event.type === "turn_item.updated" &&
               event.turnItem.type === "assistant_message" &&
-              event.turnItem.nativeItemRef?.nativeId === "accepted-final" &&
+              event.turnItem.nativeItemRef?.nativeId === "repeated-final" &&
               event.turnItem.streaming &&
-              event.turnItem.text === "Corrected",
+              event.turnItem.text === "The",
           ),
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
