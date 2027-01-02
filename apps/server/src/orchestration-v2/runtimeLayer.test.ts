@@ -4385,6 +4385,239 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect(
+    "waits for an older-ordinal queued PR failure notice updated in place before applying an agent's settle",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const key = "runtime-layer-settle-waits-older-pr-notice";
+        const threadId = ThreadId.make(key);
+        const now = yield* DateTime.now;
+        const thread = yield* queueTestThread(threadId);
+        const prKey = { host: "github.com", repository: "pingdotgg/t3code", number: 42 };
+        const headSha = "abcdef1234567890abcdef1234567890abcdef12";
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${key}:watch`),
+          threadId,
+          ...prKey,
+          watching: true,
+          link: {
+            url: "https://github.com/pingdotgg/t3code/pull/42",
+            repositoryWebUrl: "https://github.com/pingdotgg/t3code/pull/42",
+            source: "manual",
+          },
+        });
+        const initialShell = yield* orchestrator.getThreadShell(threadId);
+        const initialWatch = initialShell?.pullRequests?.[0]?.watch;
+        assert.isDefined(initialWatch);
+        const watchStartedAt = initialWatch!.startedAt;
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`${key}:watch-sync`),
+          threadId,
+          ...prKey,
+          startedAt: watchStartedAt,
+          watch: { ...initialWatch!, headSha, checksPending: true },
+        });
+        const projectId = initialShell!.projectId;
+
+        const dispatchFailureNotice = (suffix: string, summary: string, text: string) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "agent",
+            creationSource: "server",
+            commandId: CommandId.make(`${key}:notice:${suffix}`),
+            threadId,
+            messageId: MessageId.make(`${key}:notice:${suffix}`),
+            text,
+            attachments: [],
+            modelSelection,
+            notification: {
+              source: {
+                kind: "monitor",
+                pullRequest: { ...prKey, watchStartedAt, headSha },
+                failureBatch: true,
+              },
+              outcome: "failed",
+              summary,
+            },
+            dispatchMode: { type: "queue_after_active" },
+          });
+
+        yield* thread.send("busy", "user", true);
+        yield* dispatchFailureNotice("first", "#42: checks failed", "PR #42: lint failed");
+        yield* thread.send("user-followup", "user", false);
+
+        const queuedBeforePromotion = yield* orchestrator.getThreadProjection(threadId);
+        const noticeRunInitial = queuedBeforePromotion.runs.find((candidate) =>
+          queuedBeforePromotion.messages.some(
+            (message) =>
+              message.id === candidate.userMessageId &&
+              message.notification?.source.kind === "monitor",
+          ),
+        )!;
+        const userFollowupRun = yield* thread.runFor("user-followup");
+        assert.isBelow(noticeRunInitial.ordinal, userFollowupRun.ordinal);
+        assert.equal(noticeRunInitial.status, "queued");
+        assert.equal(userFollowupRun.status, "queued");
+
+        // Ending the busy turn runs the user message first because PR notices sit in the last lane.
+        yield* thread.end("busy", "completed");
+        assert.equal(yield* Queue.take(thread.startedRunIds), userFollowupRun.id);
+        yield* eventSink.write({
+          events: [
+            runEvent(`${key}-user-followup-running`, "run.updated", {
+              ...(yield* thread.runFor("user-followup")),
+              status: "running",
+              startedAt: now,
+            }),
+          ],
+        });
+
+        // Advance past watchStartedAt so closeAfterRun does not treat the existing watch as new.
+        yield* TestClock.adjust("1 millis");
+        const close = yield* threadManagement
+          .closeAfterRun({
+            action: "settle",
+            projectId,
+            threadId,
+            runId: userFollowupRun.id,
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+
+        // A second failed check on the same head updates the existing queued notice in place.
+        yield* dispatchFailureNotice(
+          "second",
+          "#42: checks failed (2)",
+          "PR #42: lint failed, build failed",
+        );
+        const afterSecondNotice = yield* orchestrator.getThreadProjection(threadId);
+        const noticeRunAfterUpdate = afterSecondNotice.runs.find(
+          (candidate) => candidate.id === noticeRunInitial.id,
+        )!;
+        const noticeMessageAfterUpdate = afterSecondNotice.messages.find(
+          (message) => message.id === noticeRunInitial.userMessageId,
+        )!;
+        assert.equal(noticeRunAfterUpdate.status, "queued");
+        assert.isBelow(noticeRunAfterUpdate.ordinal, userFollowupRun.ordinal);
+        assert.include(noticeMessageAfterUpdate.text, "build failed");
+        assert.equal(
+          afterSecondNotice.runs.filter((candidate) => candidate.status === "queued").length,
+          1,
+        );
+
+        // Hold the notice while the user turn ends so closeAfterRun deterministically checks it
+        // before queue promotion runs.
+        yield* eventSink.write({
+          events: [
+            runEvent(`${key}-notice-held`, "run.updated", {
+              ...noticeRunAfterUpdate,
+              queueHeld: true,
+            }),
+            turnItemUpdatedEvent(
+              `${key}-stop-marker`,
+              makeTurnItem(threadId, TurnItemId.make(`${key}-stop-marker`), now, {
+                type: "run_interrupt_request",
+                runId: userFollowupRun.id,
+                status: "completed",
+                message: "Stopped",
+              }),
+            ),
+          ],
+        });
+
+        const queuedRead = yield* Deferred.make<void>();
+        const getRecords = orchestrator.getThreadRecords;
+        using _records = vi
+          .spyOn(orchestrator, "getThreadRecords")
+          .mockImplementation((targetThreadId, fields, filter) =>
+            getRecords(targetThreadId, fields, filter).pipe(
+              Effect.tap((result) =>
+                targetThreadId === threadId &&
+                fields.includes("messages") &&
+                result.messages.some((message) => message.id === noticeRunInitial.userMessageId)
+                  ? Deferred.succeed(queuedRead, undefined).pipe(Effect.asVoid)
+                  : Effect.void,
+              ),
+            ),
+          );
+        const attempts = yield* Queue.unbounded<RunId>();
+        const closeIfUnchanged = orchestrator.closeThreadIfUnchanged;
+        using _close = vi
+          .spyOn(orchestrator, "closeThreadIfUnchanged")
+          .mockImplementation((input) =>
+            closeIfUnchanged(input).pipe(
+              Effect.ensuring(Queue.offer(attempts, input.expectedLatestRunId)),
+            ),
+          );
+
+        yield* thread.end("user-followup", "completed");
+        const checked = yield* Deferred.await(queuedRead).pipe(
+          Effect.as(true),
+          Effect.raceFirst(Queue.take(attempts).pipe(Effect.as(false))),
+        );
+        assert.isTrue(
+          checked,
+          "closeThreadIfUnchanged ran before the older-ordinal queued PR notice was checked",
+        );
+        yield* Effect.yieldNow;
+
+        const whileQueued = yield* orchestrator.getThreadProjection(threadId);
+        assert.notEqual(whileQueued.thread.settledOverride, "settled");
+        assert.equal(
+          whileQueued.runs.find((candidate) => candidate.id === noticeRunInitial.id)?.status,
+          "queued",
+        );
+        assert.include(
+          whileQueued.messages.find((message) => message.id === noticeRunInitial.userMessageId)
+            ?.text ?? "",
+          "build failed",
+        );
+        assert.isUndefined(close.pollUnsafe());
+        assert.equal(yield* Queue.size(attempts), 0);
+
+        // Resuming the queue promotes the notice behind the user turn with a newer ordinal.
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(`${key}:resume`),
+          threadId,
+        });
+        const afterResume = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.id === noticeRunInitial.id,
+        )!;
+        assert.notEqual(afterResume.status, "cancelled", JSON.stringify(afterResume));
+        assert.notEqual(afterResume.status, "queued", JSON.stringify(afterResume));
+        assert.isAbove(afterResume.ordinal, userFollowupRun.ordinal);
+        yield* eventSink.write({
+          events: [
+            runEvent(`${key}-notice-completed`, "run.updated", {
+              ...afterResume,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            }),
+          ],
+        });
+
+        yield* Fiber.join(close);
+        assert.equal(yield* Queue.take(attempts), noticeRunInitial.id);
+        const settled = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(settled.thread.settledOverride, "settled");
+        assert.equal(
+          settled.runs.find((candidate) => candidate.id === noticeRunInitial.id)?.status,
+          "completed",
+        );
+        assert.include(
+          settled.messages.find((message) => message.id === noticeRunInitial.userMessageId)?.text ??
+            "",
+          "build failed",
+        );
+      }),
+  );
+
   it.effect.each([
     { action: "archive", work: "subagent", ending: "Stop" },
     { action: "settle", work: "subagent", ending: "Stop" },

@@ -2242,8 +2242,11 @@ const make = Effect.gen(function* () {
         return true;
       // A message removed from the queue, or moved into this turn by Send now, leaves a run that
       // never started. It did nothing, so it does not supersede the request.
+      // Queued PR notices keep an older ordinal while later messages run ahead of them.
       const following = records.runs.filter(
-        (candidate) => candidate.ordinal > run.ordinal && !cancelledBeforeStart(candidate),
+        (candidate) =>
+          (candidate.ordinal > run.ordinal || candidate.status === "queued") &&
+          !cancelledBeforeStart(candidate),
       );
       if (following.length > 0) {
         const { messages } = yield* getProjectThreadRecords(input, ["messages"], {
