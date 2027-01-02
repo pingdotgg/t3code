@@ -1779,7 +1779,7 @@ const WorkRow = memo(function WorkRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { copyWorkRow, toggleRow, threadRef } = useActions();
+  const { copyWorkRow, toggleRow, threadRef, workspaceRoot } = useActions();
   const { row, expanded } = props;
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
   const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1830,7 +1830,9 @@ const WorkRow = memo(function WorkRow(props: {
   const answerPreview = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
     : null;
-  const label = readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, m));
+  const label =
+    readTitle ||
+    (row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, m, workspaceRoot));
   const commandNotice =
     !expanded && item.type === "notification" && item.summary === label
       ? commandNotificationLabel(item)

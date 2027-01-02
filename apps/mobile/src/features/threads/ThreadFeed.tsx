@@ -3578,6 +3578,7 @@ function useThreadFeedPresentation(
         foldBackgroundUpdates: props.foldBackgroundUpdates ?? false,
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
+        workspaceRoot: props.workspaceRoot,
         cutOffRun: props.cutOffRun,
       },
       messages,

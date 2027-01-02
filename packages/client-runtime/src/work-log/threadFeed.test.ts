@@ -1084,6 +1084,63 @@ describe("buildThreadFeed", () => {
     expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Changed 3 files");
   });
 
+  it("names workspace files by their path from the workspace root", () => {
+    const root = "/Users/me/code/shop";
+    const read: OrchestrationV2TurnItem = {
+      ...base("absolute-read", "2026-06-20T00:00:02.000Z", 1),
+      runId: null,
+      type: "dynamic_tool",
+      toolName: "Read",
+      input: { file_path: `${root}/apps/web/src/Cart.tsx` },
+    };
+    const edit: OrchestrationV2TurnItem = {
+      ...base("absolute-edit", "2026-06-20T00:00:03.000Z", 2),
+      runId: null,
+      type: "file_change",
+      fileName: `${root}/apps/web/src/Cart.tsx`,
+    };
+    const outside: OrchestrationV2TurnItem = { ...edit, fileName: "/etc/hosts" };
+    const command: OrchestrationV2TurnItem = {
+      ...base("absolute-command", "2026-06-20T00:00:04.000Z", 3),
+      runId: null,
+      type: "command_execution",
+      input: `cat ${root}/apps/web/src/Cart.tsx`,
+    };
+    const labels = (item: OrchestrationV2TurnItem) => {
+      const cache = createThreadFeedCache();
+      const feed = buildThreadFeed(
+        [projected({ ...userMessage(), runId: null }, 0), projected(item, 1)],
+        { cache },
+      );
+      const entry = feed.flatMap((row) => (row.type === "activity-group" ? row.activities : []))[0]!
+        .workEntry;
+      const standIn = (workspaceRoot: string | null) =>
+        deriveThreadFeedPresentation(
+          feed,
+          null,
+          new Set(),
+          new Set(),
+          "2026-06-20T00:00:01.000Z",
+          true,
+          cache,
+          {
+            toolCallVisibility: "showAll",
+            revealedMessageId: null,
+            workspaceRoot,
+          },
+        ).flatMap((row) => (row.type === "activity-group" ? row.activities : []))[0]?.groupStandIn
+          ?.label;
+      return [workEntryRowLabel(entry, false, undefined, root), standIn(null), standIn(root)];
+    };
+
+    const full = `${root}/apps/web/src/Cart.tsx`;
+    const short = "apps/web/src/Cart.tsx";
+    expect(labels(read)).toEqual([`Read ${short}`, `Read ${full}`, `Read ${short}`]);
+    expect(labels(edit)).toEqual([short, full, short]);
+    expect(labels(outside)).toEqual(["/etc/hosts", "/etc/hosts", "/etc/hosts"]);
+    expect(labels(command)).toEqual([`cat ${full}`, "Ran cat", "Ran cat"]);
+  });
+
   it("labels a running command without command text by its status", () => {
     const item: OrchestrationV2TurnItem = {
       ...base("commandless", "2026-06-20T00:00:02.000Z", 1),

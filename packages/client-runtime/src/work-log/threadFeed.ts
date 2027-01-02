@@ -103,6 +103,7 @@ import {
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { truncate } from "@t3tools/shared/String";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
@@ -379,10 +380,42 @@ export function formatLiveThoughtPreview(markdown: string): string {
   );
 }
 
+/** `label` with the path it names, if that file is in the workspace, written from its root. */
+function workspaceRelativeLabel(
+  label: string,
+  entry: WorkLogPresentationEntry,
+  workspaceRoot: string | null | undefined,
+): string {
+  if (!workspaceRoot || entry.command) return label;
+  const item = entry.structuredPayload;
+  const paths = [
+    ...(entry.changedFiles ?? []),
+    ...collectToolFilePaths(item?.type === "dynamic_tool" ? { input: item.input } : entry.toolData),
+  ];
+  const path = paths.find((candidate) => candidate !== "" && label.includes(candidate));
+  const relative = path === undefined ? null : workspaceRelativeFilePath(path, workspaceRoot);
+  return path === undefined || relative === null || relative === "."
+    ? label
+    : label.replace(path, () => relative);
+}
+
 export function workEntryRowLabel(
   entry: WorkLogPresentationEntry,
   expanded = false,
   resolve: M = mSource,
+  workspaceRoot?: string | null,
+): string {
+  return workspaceRelativeLabel(
+    fullWorkEntryRowLabel(entry, expanded, resolve),
+    entry,
+    workspaceRoot,
+  );
+}
+
+function fullWorkEntryRowLabel(
+  entry: WorkLogPresentationEntry,
+  expanded: boolean,
+  resolve: M,
 ): string {
   if (entry.itemType === "fork") return entry.label;
   // A retry's message outlives its outcome, so the collapsed row shows its lifecycle instead.
@@ -473,6 +506,7 @@ const presentedActivityGroupsCache = new WeakMap<
     readonly activeTail: boolean;
     readonly failedRun: boolean;
     readonly windowsHost: boolean;
+    readonly workspaceRoot: string | null;
     readonly locale: string | undefined;
     readonly rows: ReadonlyArray<ThreadFeedEntry>;
   }
@@ -2182,6 +2216,7 @@ function presentationRestart(
     previous.display.foldBackgroundUpdates !== display.foldBackgroundUpdates ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
+    previous.display.workspaceRoot !== display.workspaceRoot ||
     previous.display.cutOffRun !== display.cutOffRun ||
     previous.display.hasSubagents !== display.hasSubagents ||
     previous.display.environmentId !== display.environmentId ||
@@ -2470,6 +2505,8 @@ export interface ThreadFeedDisplay {
   readonly revealedMessageId: MessageId | null;
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
+  /** Rows name the files under it by their path from here. */
+  readonly workspaceRoot?: string | null | undefined;
   readonly cutOffRun?: CutOffRun | undefined;
 }
 
@@ -2595,6 +2632,7 @@ export function deriveThreadFeedPresentation(
   const retainedFeedIndices: number[] = [];
   const { toolCallVisibility, revealedMessageId } = display;
   const windowsHost = display.windowsHost ?? false;
+  const workspaceRoot = display.workspaceRoot ?? null;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
   const failedRunIds = failedFeedRunIds(feed, latestRun);
@@ -2936,6 +2974,7 @@ export function deriveThreadFeedPresentation(
           visibleEntry.runId !== activeRunId &&
           failedRunIds.has(visibleEntry.runId),
         windowsHost,
+        workspaceRoot,
         resolve,
         locale,
       );
@@ -3229,6 +3268,7 @@ function appendPresentedFeedEntry(
   activeTail: boolean,
   failedRun: boolean,
   windowsHost: boolean,
+  workspaceRoot: string | null,
   resolve: M,
   locale: string | undefined,
 ): void {
@@ -3273,6 +3313,7 @@ function appendPresentedFeedEntry(
     cached.activeTail !== activeTail ||
     cached.failedRun !== failedRun ||
     cached.windowsHost !== windowsHost ||
+    cached.workspaceRoot !== workspaceRoot ||
     cached.locale !== locale ||
     cached.rows.some(
       (row) => row.type === "work-toggle" && expandedWorkGroupIds.has(row.groupId) !== row.expanded,
@@ -3288,10 +3329,20 @@ function appendPresentedFeedEntry(
       activeTail,
       failedRun,
       windowsHost,
+      workspaceRoot,
       resolve,
       locale,
     );
-    cached = { activeRunId, isWorking, activeTail, failedRun, windowsHost, locale, rows };
+    cached = {
+      activeRunId,
+      isWorking,
+      activeTail,
+      failedRun,
+      windowsHost,
+      workspaceRoot,
+      locale,
+      rows,
+    };
     presentedActivityGroupsCache.set(entry, cached);
   }
   for (const row of cached.rows) {
@@ -3308,6 +3359,7 @@ function appendActivityGroupRows(
   activeTail: boolean,
   failedRun: boolean,
   windowsHost: boolean,
+  workspaceRoot: string | null,
   resolve: M,
   locale: string | undefined,
 ): void {
@@ -3347,6 +3399,7 @@ function appendActivityGroupRows(
       isWorking,
       activeTail && isTrailingRun,
       windowsHost,
+      workspaceRoot,
       resolve,
       locale,
     );
@@ -3391,6 +3444,7 @@ function appendToolGroupRows(
   isWorking: boolean,
   activeTail: boolean,
   windowsHost: boolean,
+  workspaceRoot: string | null,
   resolve: M,
   locale: string | undefined,
 ): void {
@@ -3434,7 +3488,7 @@ function appendToolGroupRows(
       break;
     }
   }
-  const summary = live
+  const fullSummary = live
     ? (expanded || thought || streamingThoughtItemId !== undefined) &&
       latestActivity.workEntry.itemType === "reasoning"
       ? latestActivity.lifecycleStatus === "inProgress"
@@ -3449,6 +3503,7 @@ function appendToolGroupRows(
       : singleActivity !== null && !singleActivity.toolLike
         ? singleActivity.workEntry.label
         : groupSummary.summary;
+  const summary = workspaceRelativeLabel(fullSummary, latestActivity.workEntry, workspaceRoot);
   const id = shimmer ? LIVE_ACTIVITY_ROW_ID : `${live ? "work-live" : "work-toggle"}:${groupId}`;
   // Lone calls replace the header and disclose directly; lone thoughts retain the header to show text on expansion.
   if (singleActivity !== null && singleActivity.workEntry.itemType !== "reasoning") {

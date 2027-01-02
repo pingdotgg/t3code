@@ -1905,6 +1905,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         foldBackgroundUpdates,
         revealedMessageId,
         windowsHost,
+        workspaceRoot: cwd,
         cutOffRun: cutOffRun(hasMoreHistory ? items[0]?.item : undefined, projection?.runs ?? []),
         // The captain's status row opens its threads.
         hasSubagents: hasSubagents && captain === null,
@@ -2243,6 +2244,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     threadsNeedingYou,
     captainAsks,
     catchingUp,
+    cwd,
     embedWidth,
     environmentId,
     expandedGroups,

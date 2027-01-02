@@ -588,6 +588,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       detailRef={props.detailRef}
       expanded={props.expandedRows[row.id] ?? false}
       environmentId={props.environmentId}
+      workspaceRoot={props.workspaceRoot}
       iconSubtleColor={props.iconSubtleColor}
       onCopyRow={handleCopyRow}
       onToggleRow={props.onToggleRow}
@@ -1452,13 +1453,17 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const toolPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, messages);
   const answer = workEntry.questionAnswer;
   const previewText =
-    readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntry, false, messages);
+    readTitle ??
+    row.groupStandIn?.label ??
+    workEntryRowLabel(workEntry, false, messages, props.workspaceRoot);
   const history = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(row.projectedItem.item), messages)
     : null;
   const answerPreview = history?.preview;
   const displayText =
-    readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, messages);
+    readTitle ??
+    row.groupStandIn?.label ??
+    workEntryRowLabel(workEntry, expanded, messages, props.workspaceRoot);
   const expandedRetry = expanded && notice.type === "error" && notice.retry !== undefined;
   const accessiblePreview = [previewText, expandedRetry ? displayText : answerPreview]
     .filter(Boolean)
