@@ -1313,9 +1313,8 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const sample = Effect.fn("HostResources.sample")(function* () {
     const cgroup = yield* serverCgroup;
-    const root = yield* cgroupRoot;
     const agents = cgroup === null ? undefined : yield* agentScope.controlGroups;
-    const agentsPath = agents && `${root}${agents.slice}/`;
+    const agentsPath = agents && `${yield* cgroupRoot}${agents.slice}/`;
     const lastCpu = yield* Ref.get(lastSnapshotCpu);
     let cpu = yield* readServerCpu(cgroup, agentsPath);
     let previousCpu = lastCpu ?? cpu;
@@ -1370,7 +1369,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     }
     if (cgroup !== null) {
       yield* Effect.forEach(
-        cgroupPaths(cgroup, root),
+        cgroupPaths(cgroup, yield* cgroupRoot),
         Effect.fnUntraced(function* (path) {
           // A separate agents slice shares only the limits above both groups.
           if (agentsPath && !agentsPath.startsWith(`${path}/`)) return;
