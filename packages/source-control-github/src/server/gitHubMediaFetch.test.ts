@@ -6,6 +6,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { definition } from "../shared/definition.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubMediaFetch from "./gitHubMediaFetch.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -88,6 +89,113 @@ const makeSsoFixture = (uploadUrl: string) => {
 };
 
 describe("GitHubMediaFetch", () => {
+  it.effect(
+    "loads Enterprise files and uploads without a raw subdomain or credentials on signed storage",
+    () => {
+      const host = "ghe.example.com";
+      const origin = `https://${host}`;
+      const sha = "0123456789abcdef0123456789abcdef01234567";
+      const upload = `${origin}/user-attachments/assets/abc-123`;
+      const signed = `${origin}/storage/abc-123?token=signed`;
+      const contents = `${origin}/api/v3/repos/owner/repo/contents`;
+      const publicHostImage = "https://raw.githubusercontent.com/owner/repo/main/demo.gif";
+      const requests: Array<[string, string | undefined]> = [];
+      const client = HttpClient.make((request) => {
+        const { url, headers } = request;
+        requests.push([url, headers.authorization]);
+        // GHES 3.21.4 redirects an upload to same-host storage and rejects the token there.
+        if (url === upload) {
+          return Effect.succeed(HttpClientResponse.fromWeb(request, Response.redirect(signed)));
+        }
+        if (url.startsWith(contents)) expect(headers.accept).toBe("application/vnd.github.raw");
+        const found =
+          url === signed ||
+          url === publicHostImage ||
+          url === `${contents}/docs/demo.gif?ref=${sha}` ||
+          url === `${contents}/docs/demo.gif?ref=test%2Fpr-images`;
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, new Response(null, { status: found ? 200 : 404 })),
+        );
+      });
+      return Effect.gen(function* () {
+        const fetchMedia = yield* GitHubMediaFetch.make;
+        for (const url of [
+          publicHostImage,
+          upload,
+          `${origin}/owner/repo/blob/${sha}/docs/demo.gif?raw=true`,
+          `${origin}/owner/repo/blob/test/pr-images/docs/demo.gif`,
+        ]) {
+          const media = definition.mediaUrl(new URL(url), host);
+          expect(media, url).not.toBeNull();
+          const response = yield* fetchMedia({
+            url: media!.fetchUrl,
+            host,
+            headers: {},
+            repository: PR_REPOSITORY,
+          });
+          expect(response?.status, url).toBe(200);
+        }
+        expect(requests).toEqual([
+          [publicHostImage, "Bearer github.com"],
+          [upload, `Bearer ${PR_REPOSITORY}`],
+          [signed, undefined],
+          [`${contents}/docs/demo.gif?ref=${sha}`, "Bearer owner/repo"],
+          [`${contents}/pr-images/docs/demo.gif?ref=test`, "Bearer owner/repo"],
+          [`${contents}/docs/demo.gif?ref=test%2Fpr-images`, "Bearer owner/repo"],
+        ]);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            Layer.mock(GitHubRest.GitHubRest)({}),
+            Layer.mock(GitHubCredentials.GitHubCredentials)({
+              get: (accountHost, repository) => {
+                return Effect.succeed({
+                  host: accountHost,
+                  token: Redacted.make(
+                    accountHost === host ? (repository ?? "default") : accountHost,
+                  ),
+                  source: "gh" as const,
+                  fingerprint: accountHost,
+                });
+              },
+            }),
+          ),
+        ),
+        Effect.provideService(HttpClient.HttpClient, client),
+      );
+    },
+  );
+
+  it.effect("fetches nothing for an Enterprise host the user has not signed in to", () => {
+    const requests: Array<string> = [];
+    return Effect.gen(function* () {
+      const fetchMedia = yield* GitHubMediaFetch.make;
+      const response = yield* fetchMedia({
+        url: "https://raw.unknown.example/owner/repo/main/a.png",
+        headers: {},
+        host: "unknown.example",
+      });
+      expect(response).toBeNull();
+      expect(requests).toEqual([]);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          Layer.mock(GitHubRest.GitHubRest)({}),
+          Layer.mock(GitHubCredentials.GitHubCredentials)({
+            get: (host) => Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
+          }),
+        ),
+      ),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          requests.push(request.url);
+          return Effect.die("unexpected request");
+        }),
+      ),
+    );
+  });
+
   it.effect("loads private media immediately after login with the GitHub credential", () => {
     let lookups = 0;
     const authorizations: Array<string | undefined> = [];

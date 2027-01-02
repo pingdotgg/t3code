@@ -44,6 +44,7 @@ export type VisibleThreadListThread = Pick<
 > & {
   readonly projectId: string;
   readonly handoff?: EnvironmentThreadShell["handoff"];
+  readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
 };
 
 export interface FilterVisibleThreadListOptions {
@@ -56,13 +57,22 @@ const EMPTY_KEYS: ReadonlySet<string> = new Set();
 const NO_MESSAGE_MATCHES: ThreadListMessageMatches = new Map();
 const EMPTY_THREADS: ReadonlyArray<never> = [];
 
-function sortSnoozedThreads<T extends { readonly snoozedUntil?: string | null | undefined }>(
-  threads: readonly T[],
-): T[] {
+// Indefinite snoozes share one wake time, so ties list the latest snooze first.
+// Threads with no known snooze time keep input order after the dated ones.
+function sortSnoozedThreads<
+  T extends {
+    readonly snoozedUntil?: string | null | undefined;
+    readonly snoozedAt?: string | null | undefined;
+  },
+>(threads: readonly T[]): T[] {
   if (threads.length < 2) return [...threads];
   return threads
-    .map((thread) => ({ thread, wake: Date.parse(thread.snoozedUntil ?? "") || 0 }))
-    .sort((left, right) => left.wake - right.wake)
+    .map((thread) => ({
+      thread,
+      wake: Date.parse(thread.snoozedUntil ?? "") || 0,
+      snoozed: Date.parse(thread.snoozedAt ?? "") || 0,
+    }))
+    .sort((left, right) => left.wake - right.wake || right.snoozed - left.snoozed)
     .map(({ thread }) => thread);
 }
 
@@ -172,6 +182,7 @@ export type PartitionableThread = Pick<
   | "environmentId"
   | "handoff"
   | "group"
+  | "captain"
   | "hasActionableProposedPlan"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
@@ -181,6 +192,7 @@ export type PartitionableThread = Pick<
   | "latestUserAuthoredMessageAt"
   | "latestUserMessageAt"
   | "lineage"
+  | "movedFrom"
   | "pendingGuestMessageCount"
   | "pendingSubagentRequest"
   | "pendingUserInputAt"
@@ -221,6 +233,11 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
         threadKey: string,
       ) => { readonly section: ThreadListSection; readonly thread: T } | null)
     | undefined;
+  /** A row being edited in place: it stays in this section whatever its thread does. */
+  readonly heldRow?:
+    | { readonly key: string; readonly section: ThreadListSection }
+    | null
+    | undefined;
 }
 
 export interface ThreadListPartition<T> {
@@ -233,6 +250,19 @@ export interface ThreadListPartition<T> {
   readonly searchableThreads: readonly T[];
   readonly nextSnoozeWakeAt: string | null;
 }
+
+/** A captain in a group brings the group along, so its members stay under their heading. */
+const captainsFirst = <T extends PartitionableThread>(
+  threads: readonly T[],
+  showsGroups: boolean,
+): readonly T[] => {
+  const captains = threads.filter((thread) => thread.captain);
+  if (captains.length === 0) return threads;
+  const groupIds = new Set(showsGroups ? captains.flatMap(({ group }) => group?.id ?? []) : []);
+  const leads = (thread: T) =>
+    Boolean(thread.captain) || (thread.group != null && groupIds.has(thread.group.id));
+  return [...threads.filter(leads), ...threads.filter((thread) => !leads(thread))];
+};
 
 export function partitionThreadList<T extends PartitionableThread>(
   input: PartitionThreadListInput<T>,
@@ -254,10 +284,11 @@ export function partitionThreadList<T extends PartitionableThread>(
   for (const thread of visibleThreads) {
     const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     const overridden = input.overrideThread?.(thread, key) ?? null;
-    if (overridden !== null) {
+    const section = input.heldRow?.key === key ? input.heldRow.section : overridden?.section;
+    if (section !== undefined) {
       pushToSection(
-        overridden.section,
-        overridden.thread,
+        section,
+        overridden?.thread ?? thread,
         pinned,
         active,
         working,
@@ -269,7 +300,7 @@ export function partitionThreadList<T extends PartitionableThread>(
     const isSnoozed = effectiveSnoozed(thread, { now: input.now });
     const isSettled = thread.settledOverride === "settled" && queuedThreadKeys?.has(key) !== true;
     const isPinned = thread.pinnedAt != null;
-    const section = resolveThreadListSection({
+    const ownSection = resolveThreadListSection({
       snoozed: isSnoozed,
       settled: isSettled,
       pinned: isPinned,
@@ -280,9 +311,11 @@ export function partitionThreadList<T extends PartitionableThread>(
         !isPinned &&
         workingShelfEnabled &&
         !thread.group &&
+        // A captain is always at work, and its row is where the user finds everything it runs.
+        !thread.captain &&
         checkWorking(thread),
     });
-    pushToSection(section, thread, pinned, active, working, snoozed, settled);
+    pushToSection(ownSection, thread, pinned, active, working, snoozed, settled);
   }
 
   placePinnedGroups(pinned, active);
@@ -290,7 +323,7 @@ export function partitionThreadList<T extends PartitionableThread>(
     input.sortSections?.pinned(pinned) ?? sortPinnedThreadsByOrderKey(pinned),
   );
   // Project folders show flat rows, so hidden groups must not change send order.
-  const activeThreads = input.sortActiveBySend
+  const sortedActiveThreads = input.sortActiveBySend
     ? sortWorkingThreadsBySend(active)
     : adjacentGroupMembers(
         workingShelfEnabled
@@ -299,6 +332,7 @@ export function partitionThreadList<T extends PartitionableThread>(
               sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
         true,
       );
+  const activeThreads = captainsFirst(sortedActiveThreads, !input.sortActiveBySend);
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
   const snoozedByWake = sortSnoozedThreads(snoozed);
   const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);

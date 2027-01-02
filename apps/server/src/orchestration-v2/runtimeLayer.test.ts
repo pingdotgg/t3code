@@ -51,8 +51,11 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
 import type {
+  OrchestrationV2DomainEvent,
   OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts/orchestrationV2";
@@ -422,7 +425,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(layerProjectServiceTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provideMerge(ServerSettings.layerTest()),
@@ -1039,6 +1042,160 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           }),
         ),
       );
+    }),
+  );
+
+  it.effect("a task in another project starts clean there and goes with its parent's project", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const [home, away, third, closing] = ["home", "away", "third", "closing"].map((name) =>
+        ProjectId.make(`cross-${name}`),
+      ) as [ProjectId, ProjectId, ProjectId, ProjectId];
+      for (const projectId of [home, away, third, closing])
+        yield* projects.create({
+          commandId: CommandId.make(projectId),
+          projectId,
+          title: projectId,
+          workspaceRoot: `/work/${projectId}`,
+        });
+      const parentId = ThreadId.make("cross-parent");
+      const bystanderId = ThreadId.make("cross-bystander");
+      for (const [threadId, projectId] of [
+        [parentId, home],
+        [bystanderId, away],
+      ] as const)
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(threadId),
+          threadId,
+          projectId,
+          title: threadId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: "feature/parent",
+          worktreePath: "/work/parent-worktree",
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("cross-parent-pr"),
+            type: "thread.metadata-updated",
+            threadId: parentId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...parent,
+              branchPullRequest: {
+                projectId: home,
+                repository: "acme/app",
+                number: 1,
+                url: "https://github.com/acme/app/pull/1",
+              },
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cross-start"),
+        threadId: parentId,
+        messageId: MessageId.make("cross-start"),
+        text: "Delegate.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const delegate = Effect.fnUntraced(function* (
+        parentThreadId: ThreadId,
+        projectId: ProjectId,
+        key: string,
+      ) {
+        const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+        const { storedEvents } = yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(key),
+          parentThreadId,
+          projectId,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "Work there.",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const created = storedEvents.find(({ event }) => event.type === "thread.created")!.event;
+        return (yield* orchestrator.getThreadProjection(created.threadId)).thread;
+      });
+
+      yield* Effect.flip(delegate(parentId, ProjectId.make("cross-missing"), "cross-missing"));
+      const child = yield* delegate(parentId, away, "cross-child");
+      assert.deepInclude(child, {
+        projectId: away,
+        branch: null,
+        worktreePath: null,
+        branchPullRequest: null,
+      });
+      assert.equal(child.lineage.parentThreadId, parentId);
+      assert.isTrue(child.lineage.ownProject);
+      const grandchild = yield* delegate(child.id, third, "cross-grandchild");
+      const deletedAt = (threadId: ThreadId) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), ({ thread }) => thread.deletedAt);
+
+      // Removing the destination waits for a child that was admitted but not yet committed.
+      const admitted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const removalQueued = yield* Deferred.make<void>();
+      const { commitCommand } = eventSink;
+      const { withProjectLock } = executor;
+      const commitSpy = vi
+        .spyOn(eventSink, "commitCommand")
+        .mockImplementation((input) =>
+          input.commandId === "cross-late"
+            ? Deferred.succeed(admitted, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(commitCommand(input)),
+              )
+            : commitCommand(input),
+        );
+      const late = yield* Effect.gen(function* () {
+        const delegating = yield* delegate(parentId, closing, "cross-late").pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.await(admitted);
+        const observe: typeof withProjectLock = (key, effect) =>
+          Effect.andThen(Deferred.succeed(removalQueued, undefined), withProjectLock(key, effect));
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.spyOn(executor, "withProjectLock").mockImplementation(observe)),
+          (spy) => Effect.sync(() => spy.mockRestore()),
+        );
+        const removing = yield* projects
+          .delete({ commandId: CommandId.make("cross-close"), projectId: closing, force: true })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.raceFirst(Deferred.await(removalQueued), Fiber.await(removing));
+        yield* Deferred.succeed(release, undefined);
+        const late = yield* Fiber.join(delegating);
+        yield* Fiber.join(removing);
+        return late;
+      }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => commitSpy.mockRestore())));
+      assert.isNotNull(yield* deletedAt(late.id));
+
+      yield* projects.delete({
+        commandId: CommandId.make("cross-remove"),
+        projectId: home,
+        force: true,
+      });
+      assert.isNotNull(yield* deletedAt(child.id));
+      assert.isNotNull(yield* deletedAt(grandchild.id));
+      assert.isNull(yield* deletedAt(bystanderId));
     }),
   );
 
@@ -3534,6 +3691,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           snoozedUntil: `2099-07-${day}T09:00:00.000Z`,
         });
       }
+      // So does a worker that a member launches, and its first message does not wake it.
+      const launchWorker = (id: string) =>
+        orchestrator
+          .dispatch({
+            ...create,
+            createdBy: "agent",
+            creationSource: "mcp",
+            commandId: CommandId.make(`${id}-c`),
+            threadId: ThreadId.make(id),
+            launchedFrom: { threadId: ThreadId.make("lifecycle-sleeper-20") },
+            initialMessage: {
+              messageId: MessageId.make(`${id}-message`),
+              text: "Start the work.",
+              attachments: [],
+              workspaceStrategy: { type: "root" },
+            },
+          })
+          .pipe(Effect.andThen(orchestrator.getThreadProjection(ThreadId.make(id))));
+      const worker = yield* launchWorker("lifecycle-sleeper-worker");
+      assert.lengthOf(worker.runs, 1);
+      assert.deepEqual(worker.thread.group, sleepers);
+      assert.equal(DateTime.formatIso(worker.thread.snoozedUntil!), "2099-07-25T09:00:00.000Z");
       // A subagent saved while subagents still inherited their parent's group never wakes it.
       const sleeperParent = (yield* orchestrator.getThreadProjection(
         ThreadId.make("lifecycle-sleeper-20"),
@@ -3613,6 +3792,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(DateTime.formatIso(joiner.snoozedUntil!), "2099-07-25T09:00:00.000Z");
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
+      const workerWhileOff = yield* launchWorker("lifecycle-worker-while-off");
+      assert.isNull(workerWhileOff.thread.group ?? null);
 
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
       const staleAutoSettle = yield* orchestrator
@@ -4639,64 +4820,153 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       return { send, runFor, end, startedRunIds, releasedAfter, awaitHeld };
     });
 
-  it.effect("keeps held agent messages while the thread's worktree setup is unresolved", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const dispatcherId = ThreadId.make("runtime-layer-held-queue-worktree");
-      const dispatcher = yield* queueTestThread(dispatcherId);
-      const witness = yield* queueTestThread(ThreadId.make("runtime-layer-held-queue-witness"));
-      yield* dispatcher.send("setup", "agent", true);
-      yield* dispatcher.send("/compact", "agent", false);
-      yield* dispatcher.end("setup", "failed", "", {
-        workspacePreparation: { type: "worktree", baseRef: "main" },
-        startedAt: null,
-      });
-      yield* dispatcher.awaitHeld("/compact");
-      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
-      yield* dispatcher.send("tick", "agent", true);
-      assert.equal((yield* dispatcher.runFor("tick")).status, "starting");
-      yield* witness.send("active", "agent", true);
-      yield* witness.send("queued", "agent", false);
-      // The failed setup never produced the thread's worktree.
-      const { thread } = yield* orchestrator.getThreadProjection(dispatcherId);
-      yield* eventSink.write({
-        events: [
-          {
-            id: EventId.make(`${dispatcherId}:worktree-missing`),
-            type: "thread.metadata-updated",
-            threadId: dispatcherId,
-            occurredAt: yield* DateTime.now,
-            payload: { ...thread, worktreePath: null },
-          },
-        ],
-      });
-      yield* dispatcher.end("tick", "completed");
-      // One listener handles every thread's completions in order, so the witness starting
-      // means the tick's completion was handled too.
-      yield* witness.end("active", "completed");
-      assert.equal(yield* Queue.take(witness.startedRunIds), (yield* witness.runFor("queued")).id);
-      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
-      const resume = yield* orchestrator
-        .dispatch({
+  it.effect.each([
+    { issue: 70620, status: "failed", compacting: false },
+    { issue: 70692, status: "completed", compacting: true },
+  ] as const)(
+    "[#$issue] answering a delegated task's question keeps its parent $status",
+    ({ status, compacting }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
+        const threadId = ThreadId.make(`answered-question-${status}-parent`);
+        const parent = yield* queueTestThread(threadId);
+        yield* parent.send("work", "user", true);
+        const run = yield* parent.runFor("work");
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make(`${threadId}:delegate`),
+          parentThreadId: threadId,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "Research the sources.",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+        });
+        const childThreadId = (yield* orchestrator.getThreadProjection(threadId)).subagents[0]!
+          .childThreadId!;
+        const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+        const requestId = RuntimeRequestId.make(`${childThreadId}:question`);
+        const updateQuestion = Effect.fnUntraced(function* (status: "pending" | "resolved") {
+          const now = yield* DateTime.now;
+          const event = {
+            id: EventId.make(`${requestId}:${status}`),
+            type: "runtime-request.updated",
+            threadId: childThreadId,
+            runId: childRun.id,
+            occurredAt: now,
+            payload: {
+              id: requestId,
+              nodeId: childRun.rootNodeId!,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status,
+              responseCapability: { type: "message" },
+              createdAt: now,
+              resolvedAt: status === "resolved" ? now : null,
+            },
+          } satisfies OrchestrationV2DomainEvent;
+          yield* eventSink.write({ events: [event] });
+          yield* reactor.handle(event);
+        });
+        const wakeStatus = Effect.map(
+          orchestrator.getThreadProjection(threadId),
+          ({ runs }) =>
+            runs.find(
+              ({ userMessageId }) =>
+                userMessageId === `message:delegated-task-question:${threadId}:${requestId}`,
+            )?.status,
+        );
+
+        if (compacting) {
+          yield* parent.end("work", status);
+          yield* parent.send("/compact", "agent", true);
+          yield* updateQuestion("pending");
+        } else {
+          yield* updateQuestion("pending");
+          yield* parent.end("work", status);
+        }
+        assert.equal(yield* wakeStatus, "queued");
+        if (!compacting)
+          assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, status);
+
+        yield* TestClock.adjust("1 second");
+        yield* updateQuestion("resolved");
+        assert.equal(yield* wakeStatus, "cancelled");
+        if (compacting) {
+          yield* TestClock.adjust("1 second");
+          yield* parent.end("/compact", "completed");
+        }
+        assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, status);
+      }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer)),
+  );
+
+  it.effect.each(["unresolved", "completion", "resume"] as const)(
+    "keeps a worktree queue hold only while setup is unresolved: %s",
+    (release) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make(`runtime-layer-held-queue-worktree-${release}`);
+        yield* seedProject({
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Queue recovery",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+        });
+        const dispatcher = yield* queueTestThread(threadId);
+        yield* dispatcher.send("setup", "agent", true);
+        yield* dispatcher.send("held", release === "completion" ? "agent" : "user", false);
+        yield* dispatcher.end("setup", "failed", "", {
+          workspacePreparation: { type: "worktree", baseRef: "main" },
+          startedAt: null,
+        });
+        yield* dispatcher.awaitHeld("held");
+        if (release !== "unresolved") yield* dispatcher.send("later", "agent", true);
+        // The failed setup never produced the thread's worktree.
+        const { thread } = yield* orchestrator.getThreadProjection(threadId);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:worktree-missing`),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...thread, worktreePath: null },
+            },
+          ],
+        });
+        const held = yield* dispatcher.runFor("held");
+        const resume = orchestrator.dispatch({
           type: "queue.resume",
-          commandId: CommandId.make(`${dispatcherId}:resume`),
-          threadId: dispatcherId,
-        })
-        .pipe(Effect.flip);
-      assert.include(String(resume.cause), "Retry worktree setup");
-      const sendNow = yield* orchestrator
-        .dispatch({
-          type: "queued-message.promote-to-steer",
-          commandId: CommandId.make(`${dispatcherId}:send-now`),
-          threadId: dispatcherId,
-          queuedRunId: (yield* dispatcher.runFor("/compact")).id,
-          targetRunId: (yield* dispatcher.runFor("tick")).id,
-        })
-        .pipe(Effect.flip);
-      assert.include(String(sendNow.cause), "Retry worktree setup");
-      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
-    }),
+          commandId: CommandId.make(`${threadId}:resume`),
+          threadId,
+        });
+        if (release === "unresolved") {
+          const sendNow = orchestrator.dispatch({
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make(`${threadId}:send-now`),
+            threadId,
+            queuedRunId: held.id,
+            targetRunId: (yield* dispatcher.runFor("setup")).id,
+          });
+          assert.include(String((yield* Effect.flip(resume)).cause), "Retry worktree setup");
+          assert.include(String((yield* Effect.flip(sendNow)).cause), "Retry worktree setup");
+          assert.isTrue((yield* dispatcher.runFor("held")).queueHeld);
+          return;
+        }
+        yield* dispatcher.end("later", "completed");
+        if (release === "resume") yield* resume;
+        assert.equal(yield* Queue.take(dispatcher.startedRunIds), held.id);
+        assert.isFalse((yield* dispatcher.runFor("held")).queueHeld);
+      }),
   );
 
   it.effect("a restart during worktree setup holds the next scheduled message until Retry", () =>
@@ -4767,6 +5037,111 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const retried = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(retried.runs[0]?.status, "preparing");
       assert.include(retried.runs[1], { status: "queued", queueHeld: false });
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect.each([
+    { read: "throws", failure: Effect.die(new Error("database is locked")) },
+    {
+      read: "returns an error",
+      failure: Effect.fail(
+        new ProjectionStore.ProjectionStoreReadError({
+          threadId: ThreadId.make("failed-setup-queue"),
+        }),
+      ),
+    },
+  ])("messages wait after a failed worktree setup when a queue read $read", ({ failure }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("failed-setup-queue");
+      const projectId = ProjectId.make("failed-setup-queue-project");
+      yield* seedProject({
+        projectId,
+        title: "Project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("first"),
+        threadId,
+        projectId,
+        title: "Work",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        initialMessage: {
+          messageId: MessageId.make("first"),
+          text: "First",
+          attachments: [],
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        },
+      });
+      const send = (key: string, type: "queue_after_active" | "start_immediately") =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(key),
+          threadId,
+          messageId: MessageId.make(key),
+          text: key,
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type },
+          deliveryIntent: "auto",
+        });
+      yield* send("second", "queue_after_active");
+      yield* send("third", "queue_after_active");
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      // One read fails as the queue should be held.
+      const readAttempted = yield* Deferred.make<void>();
+      vi.spyOn(projections, "canStartQueuedRun").mockImplementationOnce(() =>
+        Deferred.succeed(readAttempted, undefined).pipe(Effect.andThen(failure)),
+      );
+      yield* orchestrator.dispatch({
+        type: "prepared-run.fail",
+        commandId: CommandId.make("setup-failed"),
+        threadId,
+        runId: runs[0]!.id,
+        failure: {
+          class: "provider_error",
+          message: "git worktree add failed",
+          code: null,
+          retryable: null,
+        },
+      });
+      yield* Deferred.await(readAttempted);
+      const eventSink = yield* EventSink.EventSinkV2;
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("remove-second"),
+        threadId,
+        runId: runs[1]!.id,
+      });
+      // The removal reaction either holds the last waiting message or starts it.
+      yield* eventSink.stream({ threadId, afterSequence: 0, eventType: "run.updated" }).pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "run.updated" &&
+            stored.event.payload.id === runs[2]!.id &&
+            (stored.event.payload.queueHeld === true || stored.event.payload.status !== "queued"),
+        ),
+        Stream.runHead,
+      );
+      yield* send("fourth", "start_immediately");
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(after.thread.worktreePath);
+      assert.isTrue(after.runs.slice(2).every(({ queueHeld }) => queueHeld === true));
+      assert.deepEqual(
+        after.runs.map(({ status }) => status),
+        ["failed", "cancelled", "queued", "queued"],
+      );
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
@@ -5018,6 +5393,114 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("[#69369] stops resuming a limited thread whose resume keeps crashing the server", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("crashing-resume");
+      const thread = yield* queueTestThread(threadId);
+      yield* thread.send("prompt", "user", true);
+      const run = yield* thread.runFor("prompt");
+      const claim = outbox.claimNext({ workerId: "worker", lane: "turns" });
+      const first = Option.getOrThrow(yield* claim);
+      yield* outbox.succeed({ effectId: first.id, workerId: "worker" });
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("crashing-resume:run"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+          },
+          {
+            id: EventId.make("crashing-resume:error"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("crashing-resume:error"),
+              type: "error",
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Usage limit reached",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "usage_limit",
+                message: "Plan limit reached.",
+                code: "usageLimitExceeded",
+                retryable: null,
+                resetAt,
+              },
+            },
+          },
+        ],
+      });
+      const nextCommand = Effect.gen(function* () {
+        const at = yield* DateTime.now;
+        const candidates = yield* projections.getLimitRecoveryCandidates({
+          now: at,
+          autoResume: true,
+          snooze: false,
+        });
+        const candidate = candidates.find((row) => row.id === threadId);
+        return candidate === undefined
+          ? null
+          : limitRecoveryCommand(candidate, true, DateTime.toEpochMillis(at));
+      });
+      const arm = yield* nextCommand;
+      assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
+      yield* orchestrator.autoArmLimitRecovery({
+        commandId: arm.commandId,
+        threadId,
+        limitRecovery: arm.limitRecovery,
+      });
+      yield* TestClock.adjust("1 minute");
+      const sendResume = Effect.gen(function* () {
+        const resume = yield* nextCommand;
+        if (resume === null) return false;
+        assert.equal(resume.type, "message.dispatch");
+        yield* orchestrator.dispatch(resume);
+        const start = Option.getOrThrow(yield* claim);
+        assert.equal(start.request.type, "provider-turn.start");
+        return true;
+      });
+      for (let restarts = 0; restarts < 4; restarts++) {
+        assert.isTrue(yield* sendResume, "planned restarts used up the crash limit");
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust("8 seconds");
+        yield* recovery.recover;
+      }
+      let crashes = 0;
+      for (; crashes < 10; crashes++) {
+        if (!(yield* sendResume)) break;
+        // The process dies here: no shutdown pass runs before the next startup.
+        yield* TestClock.adjust("8 seconds");
+        yield* recovery.recover;
+      }
+      assert.isBelow(crashes, 10, "every restart sent the crashing resume again");
+      const { visibleTurnItems } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        visibleTurnItems.flatMap(({ item }) => (item.type === "system_notice" ? [item.title] : [])),
+        ["Auto-resume stopped"],
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect.each(["startup"] as const)(
     "sends a delegated task's prompt again after a %s cut it before the provider accepted it",
     (trigger) =>
@@ -5177,6 +5660,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
     { name: "unrecorded", outcome: "starting", cancelled: false, recorded: false },
     { name: "cancelled", outcome: "cancelled", cancelled: true, recorded: true },
     { name: "cancelled-unrecorded", outcome: "cancelled", cancelled: true, recorded: false },
+    { name: "preparing", outcome: "preparing", cancelled: false, recorded: true },
+    { name: "queued", outcome: "cancelled", cancelled: false, recorded: true },
   ] as const)(
     "leaves a workflow step's unstarted prompt $outcome after a restart: $name",
     ({ name: kind, outcome, cancelled, recorded }) =>
@@ -5197,7 +5682,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           title: "Workflow resend",
           workspaceRoot: `/tmp/${projectId}`,
         });
-        if (kind !== "new") {
+        const launched = kind === "new" || kind === "preparing";
+        if (!launched) {
           yield* orchestrator.dispatch({
             type: "thread.create",
             createdBy: "user",
@@ -5220,9 +5706,9 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           prompt: "Do the step.",
           outputSchema: undefined,
           model: modelSelection,
-          project: kind === "new" ? projectId : undefined,
+          project: launched ? projectId : undefined,
           environment: undefined,
-          thread: kind !== "new" ? continuedThreadId : undefined,
+          thread: launched ? undefined : continuedThreadId,
         };
         yield* store.runStarted({
           runId,
@@ -5247,21 +5733,33 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           Stream.runHead,
         );
 
+        const stepRun = Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) =>
+          runs.find((run) => run.id === turn.turnId)!,
+        );
+        if (kind === "preparing" || kind === "queued") {
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:${kind}`),
+                type: "run.updated",
+                threadId,
+                runId: RunId.make(turn.turnId),
+                occurredAt: yield* DateTime.now,
+                payload: { ...(yield* stepRun), status: kind },
+              },
+            ],
+          });
+        }
+
         yield* recovery.recover;
 
-        assert.deepEqual(
-          (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => [
-            run.id,
-            run.status,
-          ]),
-          [[turn.turnId, outcome]],
-        );
+        assert.equal((yield* stepRun).status, outcome);
         const resends = yield* outbox.listByCommandId(
           CommandId.make(`command:restart-resend:${turn.turnId}`),
         );
         assert.deepEqual(
           resends.map((effect) => [effect.status, effect.request]),
-          cancelled
+          outcome === "cancelled"
             ? []
             : [["pending", { type: "provider-turn.start", runId: RunId.make(turn.turnId) }]],
         );
@@ -5270,6 +5768,16 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           assert.deepEqual(yield* store.runningThreads(runId), [
             { name: "step", turn: { threadId, turnId: turn.turnId } },
           ]);
+        }
+        if (kind === "preparing") {
+          const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+          yield* Effect.forkScoped(agents.result(turn));
+          yield* eventSink.stream({ threadId, afterSequence }).pipe(
+            Stream.filter(
+              ({ event }) => event.type === "run.updated" && event.payload.status === "starting",
+            ),
+            Stream.runHead,
+          );
         }
         assert.deepEqual(yield* agents.start(step), turn);
       }).pipe(
@@ -5282,15 +5790,18 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
       ),
   );
 
-  it.effect("starts a step without a model on a visible one when the default is hidden", () =>
+  it.effect.each([
+    { name: "hidden", savedDefault: "hidden" },
+    { name: "missing", savedDefault: undefined },
+  ])("starts a step without a model on a visible one when the default is $name", (scenario) =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projectId = ProjectId.make("workflow-hidden-default");
+      const projectId = ProjectId.make(`workflow-${scenario.name}-default`);
       yield* projects.create({
         commandId: CommandId.make(`${projectId}:project`),
         projectId,
-        title: "Workflow hidden default",
+        title: `Workflow ${scenario.name} default`,
         workspaceRoot: `/tmp/${projectId}`,
       });
       const { instanceId } = modelSelection;
@@ -5315,8 +5826,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
       const turn = yield* Effect.gen(function* () {
         const agents = yield* WorkflowAgents;
         return yield* agents.start({
-          key: "workflow-hidden-default/step/0",
-          origin: { runId: "workflow-hidden-default", workflow: "hidden", step: "step" },
+          key: `workflow-${scenario.name}-default/step/0`,
+          origin: { runId: `workflow-${scenario.name}-default`, workflow: "hidden", step: "step" },
           title: "Step",
           prompt: "Do the step.",
           outputSchema: undefined,
@@ -5340,7 +5851,9 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
                   })),
                 ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
                 ServerSettings.layerTest({
-                  defaultModelSelection: { instanceId, model: "hidden" },
+                  ...(scenario.savedDefault === undefined
+                    ? {}
+                    : { defaultModelSelection: { instanceId, model: scenario.savedDefault } }),
                   providerModelPreferences: {
                     [instanceId]: { hiddenModels: ["hidden"], modelOrder: [] },
                   },
@@ -5352,6 +5865,99 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
       );
       const { thread } = yield* orchestrator.getThreadProjection(ThreadId.make(turn.threadId));
       assert.deepEqual(thread.modelSelection, { instanceId, model: "shown" });
+    }),
+  );
+
+  it.effect("starts a step that names the default model with the options saved for it", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("workflow-named-default");
+      yield* projects.create({
+        commandId: CommandId.make(`${projectId}:project`),
+        projectId,
+        title: "Workflow named default",
+        workspaceRoot: `/tmp/${projectId}`,
+      });
+      const { instanceId } = modelSelection;
+      const high = [{ id: "reasoningEffort", value: "high" }];
+      const low = [{ id: "reasoningEffort", value: "low" }];
+      const provider: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00Z",
+        models: [
+          {
+            slug: "default",
+            name: "default",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "reasoningEffort",
+                  label: "Reasoning",
+                  type: "select",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "medium", label: "Medium", isDefault: true },
+                    { id: "high", label: "High" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      };
+      const turns = yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        return yield* Effect.forEach([undefined, low, []], (options, index) =>
+          agents.start({
+            key: `workflow-named-default/step/${index}`,
+            origin: { runId: "workflow-named-default", workflow: "named", step: `step-${index}` },
+            title: "Step",
+            prompt: "Do the step.",
+            outputSchema: undefined,
+            model: { instanceId, model: "default", ...(options === undefined ? {} : { options }) },
+            project: projectId,
+            environment: undefined,
+            thread: undefined,
+          }),
+        );
+      }).pipe(
+        Effect.provide(
+          WorkflowAgentThreads.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                layerWorkflowAgentThreadsDependencies,
+                Layer.succeed(WorkflowForge, unavailableForge),
+                Layer.effect(
+                  ProviderRegistry.ProviderRegistry,
+                  Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+                    ...registry,
+                    getProviders: Effect.succeed([provider]),
+                  })),
+                ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+                ServerSettings.layerTest({
+                  defaultModelSelection: { instanceId, model: "default", options: high },
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const options = yield* Effect.forEach(turns, (turn) =>
+        orchestrator
+          .getThreadProjection(ThreadId.make(turn.threadId))
+          .pipe(Effect.map(({ thread }) => thread.modelSelection.options ?? [])),
+      );
+      assert.deepEqual(options, [high, low, []]);
     }),
   );
 
@@ -5789,16 +6395,25 @@ const SCRATCH_ROOT = "/tmp/runtime-layer-promotion-scratch";
 const SCRATCH_PROJECT_ID = ProjectId.make("runtime-layer-promotion-scratch");
 const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
-    Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-      scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
-      settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
-      relocateScratchProject: Effect.void,
-      ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
-      isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
-      folderForThread: () => Effect.succeedNone,
-      namedProjectsRoot: "/projects",
-      createNamedProject: () => Effect.die("unused createNamedProject"),
-    }),
+    Layer.effect(
+      ManagedProjectFolders.ManagedProjectFolders,
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const recoveryFolder = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-scratch-recovery-",
+        });
+        return ManagedProjectFolders.ManagedProjectFolders.of({
+          scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
+          settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
+          relocateScratchProject: Effect.void,
+          ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
+          isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
+          folderForThread: () => Effect.succeedSome(recoveryFolder),
+          namedProjectsRoot: "/projects",
+          createNamedProject: () => Effect.die("unused createNamedProject"),
+        });
+      }),
+    ),
   ),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(layerProjectDeletionTest),
@@ -5889,6 +6504,94 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }),
   );
 
+  it.effect("lets a side chat continue in No project only when its folder is missing", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const fs = yield* FileSystem.FileSystem;
+      const { folder, createThread } = yield* setup("side-recovery");
+      const parentId = yield* createThread("parent", folder);
+      const { projectId } = yield* workspace.promote({ threadId: parentId });
+      const worktree = yield* fs.makeTempDirectoryScoped({ prefix: "t3-side-worktree-" });
+      yield* workspace.moveWorkspace({
+        threadId: parentId,
+        target: { type: "directory", path: worktree },
+      });
+      const threadId = ThreadId.make("side-recovery");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("side-recovery"),
+        sourceThreadId: parentId,
+        targetThreadId: threadId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const recover = workspace.moveWorkspace({ threadId, target: { type: "scratch" } });
+      assert.match((yield* Effect.flip(recover)).message, /Side chats cannot change projects/);
+      yield* fs.remove(worktree, { recursive: true });
+      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+      const moveTasks = vi
+        .spyOn(tasks, "moveThreadTasks")
+        .mockReturnValueOnce(
+          Effect.fail(new ScheduledTaskError({ message: "Task update failed." })),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => moveTasks.mockRestore()));
+      assert.match((yield* Effect.flip(recover)).message, /Retry the move/);
+      const recoveryFolder = (yield* shellOf(threadId))?.worktreePath;
+      const moved = yield* recover;
+      const side = yield* shellOf(threadId);
+      assert.equal(moveTasks.mock.calls.length, 2);
+      assert.equal(moved.cwd, recoveryFolder);
+      assert.equal(side?.projectId, SCRATCH_PROJECT_ID);
+      assert.equal(side?.worktreePath, moved.cwd);
+      assert.equal(side?.lineage.parentThreadId, parentId);
+      assert.isTrue(side?.lineage.sideChat);
+      assert.equal((yield* shellOf(parentId))?.projectId, projectId);
+
+      // Repairing the parent's folder stays in its project, so the recovered chat is left alone,
+      // busy or not.
+      const { task } = yield* tasks.upsert({
+        id: ScheduledTaskId.make("side-recovery-bound"),
+        title: "Bound",
+        prompt: "Check in",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: SCRATCH_PROJECT_ID,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const release = yield* tracker.holdWorkspace(threadId);
+      const replacement = yield* fs.makeTempDirectoryScoped({ prefix: "t3-side-replacement-" });
+      const repaired = yield* workspace.moveWorkspace({
+        threadId: parentId,
+        target: { type: "directory", path: replacement },
+      });
+      yield* release;
+      assert.equal(repaired.projectId, projectId);
+      const kept = yield* shellOf(threadId);
+      assert.equal(kept?.projectId, SCRATCH_PROJECT_ID);
+      assert.equal(kept?.worktreePath, moved.cwd);
+      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.equal(saved?.projectId, SCRATCH_PROJECT_ID);
+
+      yield* (yield* ProjectService.ProjectService).delete({
+        commandId: CommandId.make("side-recovery-remove"),
+        projectId,
+        force: true,
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.deletedAt);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("moves a thread and its schedule and starts the next run in the destination", () =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
@@ -5957,8 +6660,24 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
       yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
       yield* release;
+      // Opened before the parent's folder changed, so its stored folder is no longer the parent's.
+      const side = (yield* orchestrator.getThreadProjection(sideId)).thread;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("workspace-move-side-stale"),
+            type: "thread.metadata-updated",
+            threadId: sideId,
+            occurredAt: yield* DateTime.now,
+            payload: { ...side, worktreePath: `${folder}-earlier` },
+          },
+        ],
+      });
       const moved = yield* workspace.moveWorkspace({ threadId, target });
-      assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
+      const movedSide = yield* shellOf(sideId);
+      assert.equal(movedSide?.projectId, newProjectId);
+      assert.isNull(movedSide?.worktreePath);
+      assert.equal(movedSide?.lineage.parentThreadId, threadId);
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
       const shell = yield* shellOf(threadId);
       assert.equal(shell?.id, threadId);
@@ -5985,6 +6704,221 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
 
       const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
       assert.match(error.message, /Finish or stop/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("moves a captain without the threads it runs", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const destination = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-captain-move-" });
+      const newProjectId = ProjectId.make("move-captain-destination");
+      yield* projects.create({
+        commandId: CommandId.make("move-captain-project"),
+        projectId: newProjectId,
+        title: "Destination",
+        workspaceRoot: destination,
+      });
+      const { folder, createThread } = yield* setup("captain-move");
+      const captainId = yield* createThread("captain", folder);
+      const captain = (yield* orchestrator.getThreadProjection(captainId)).thread;
+      const now = yield* DateTime.now;
+      const workerId = ThreadId.make("move-captain-worker");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("move-captain-promoted"),
+            type: "thread.metadata-updated",
+            threadId: captainId,
+            occurredAt: now,
+            payload: { ...captain, captain: { promotedAt: DateTime.formatIso(now) } },
+          },
+          {
+            id: EventId.make("move-captain-worker-created"),
+            type: "thread.created",
+            threadId: workerId,
+            occurredAt: now,
+            payload: {
+              ...captain,
+              id: workerId,
+              lineage: {
+                parentThreadId: captainId,
+                rootThreadId: captainId,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+        ],
+      });
+      yield* workspace.moveWorkspace({
+        threadId: captainId,
+        target: { type: "project", projectId: newProjectId },
+      });
+      assert.equal((yield* shellOf(captainId))?.projectId, newProjectId);
+      assert.equal((yield* shellOf(workerId))?.projectId, SCRATCH_PROJECT_ID);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("moves subagents with their parent, or refuses before splitting them", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const destination = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-family-move-" });
+      const newProjectId = ProjectId.make("move-family-destination");
+      yield* projects.create({
+        commandId: CommandId.make("move-family-project"),
+        projectId: newProjectId,
+        title: "Destination",
+        workspaceRoot: destination,
+      });
+      const { folder, createThread } = yield* setup("family-move");
+      const threadId = yield* createThread("main", folder);
+      const parent = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      const now = yield* DateTime.now;
+      const subagentOf = (name: string, parentThreadId: ThreadId, archived: boolean) => {
+        const id = ThreadId.make(`move-family-${name}`);
+        return {
+          id: EventId.make(`${id}-created`),
+          type: "thread.created" as const,
+          threadId: id,
+          occurredAt: now,
+          payload: {
+            ...parent,
+            id,
+            title: name,
+            creationSource: "provider" as const,
+            archivedAt: archived ? now : null,
+            lineage: {
+              parentThreadId,
+              rootThreadId: threadId,
+              relationshipToParent: "subagent" as const,
+            },
+          },
+        };
+      };
+      const child = subagentOf("child", threadId, true);
+      const grandchild = subagentOf("grandchild", child.threadId, false);
+      const isolated = subagentOf("isolated", threadId, false);
+      const isolatedRunId = RunId.make("move-family-isolated-run");
+      const isolatedFolder = `${folder}-isolated`;
+      // Delegated into a project of its own, so it and its subagents stay there.
+      const awayProjectId = ProjectId.make("move-family-away");
+      const away = subagentOf("away", threadId, false);
+      const awayChild = subagentOf("away-child", away.threadId, false);
+      yield* eventSink.write({
+        events: [
+          child,
+          grandchild,
+          {
+            ...away,
+            payload: {
+              ...away.payload,
+              projectId: awayProjectId,
+              lineage: { ...away.payload.lineage, ownProject: true },
+            },
+          },
+          { ...awayChild, payload: { ...awayChild.payload, projectId: awayProjectId } },
+        ],
+      });
+      const { task } = yield* tasks.upsert({
+        id: ScheduledTaskId.make("move-family-bound"),
+        title: "Bound",
+        prompt: "Check in",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: SCRATCH_PROJECT_ID,
+        threadId: grandchild.threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const target = { type: "project", projectId: newProjectId } as const;
+      const family = [threadId, child.threadId, grandchild.threadId];
+      const assertStayed = Effect.fn(function* (pattern: RegExp) {
+        const refused = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
+        assert.match(refused.message, pattern);
+        for (const id of family) {
+          const shell = yield* shellOf(id);
+          assert.equal(shell?.projectId, SCRATCH_PROJECT_ID);
+          assert.equal(shell?.worktreePath, folder);
+        }
+      });
+
+      yield* eventSink.write({
+        events: [
+          { ...isolated, payload: { ...isolated.payload, worktreePath: isolatedFolder } },
+          {
+            id: EventId.make("move-family-isolated-run"),
+            type: "run.created",
+            threadId: isolated.threadId,
+            runId: isolatedRunId,
+            occurredAt: now,
+            payload: {
+              id: isolatedRunId,
+              threadId: isolated.threadId,
+              ordinal: 1,
+              providerInstanceId: modelSelection.instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("move-family-isolated-message"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+              workspacePreparation: { type: "worktree", baseRef: "main" },
+            },
+          },
+        ],
+      });
+      yield* assertStayed(/"isolated" is a subagent with its own checkout/);
+      assert.equal((yield* shellOf(isolated.threadId))?.worktreePath, isolatedFolder);
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("move-family-isolated-delete"),
+        threadId: isolated.threadId,
+      });
+
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const release = yield* tracker.holdWorkspace(grandchild.threadId);
+      yield* assertStayed(/"grandchild" is still working/);
+      yield* release;
+      const releaseAway = yield* tracker.holdWorkspace(awayChild.threadId);
+
+      // The threads commit before their schedules, so a retry has to find the ones that followed.
+      const moveTasks = vi
+        .spyOn(tasks, "moveThreadTasks")
+        .mockReturnValueOnce(
+          Effect.fail(new ScheduledTaskError({ message: "Task update failed." })),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => moveTasks.mockRestore()));
+      const move = workspace.moveWorkspace({ threadId, target });
+      assert.match((yield* Effect.flip(move)).message, /Retry the move/);
+      yield* move;
+      for (const id of family) {
+        const shell = yield* shellOf(id);
+        assert.equal(shell?.projectId, newProjectId);
+        assert.isNull(shell?.worktreePath);
+      }
+      yield* releaseAway;
+      for (const id of [away.threadId, awayChild.threadId])
+        assert.equal((yield* shellOf(id))?.projectId, awayProjectId);
+      assert.equal((yield* shellOf(grandchild.threadId))?.lineage.parentThreadId, child.threadId);
+      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.equal(saved?.projectId, newProjectId);
     }).pipe(Effect.scoped),
   );
 
@@ -6496,13 +7430,93 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 });
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
+  // Older servers stored a recovery without `explicitResume`.
+  const writeLegacyRecovery = Effect.fn("runtimeLayerTest.writeLegacyRecovery")(function* (
+    threadId: ThreadId,
+    lineage?: OrchestrationV2ThreadProjection["thread"]["lineage"],
+  ) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const events = yield* EventSink.EventSinkV2;
+    const { thread } = yield* orchestrator.getThreadProjection(threadId);
+    const { explicitResume: _, ...limitRecovery } = thread.limitRecovery!;
+    assert.match(limitRecovery.requestId!, /^limit-arm:/);
+    yield* events.write({
+      events: [
+        {
+          id: EventId.make(`usage-limit:legacy:${threadId}`),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: yield* DateTime.now,
+          payload: { ...thread, limitRecovery, ...(lineage && { lineage }) },
+        },
+      ],
+    });
+  });
+
+  const failRun = Effect.fn("runtimeLayerTest.failRun")(function* (
+    run: OrchestrationV2Run,
+    resetAt: string | null,
+  ) {
+    const { threadId } = run;
+    const events = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    yield* events.write({
+      events: [
+        {
+          id: EventId.make(`usage-limit:run:${run.id}`),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+        },
+        {
+          id: EventId.make(`usage-limit:error:${run.id}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`usage-limit:error:${run.id}`),
+            type: "error",
+            threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "failed",
+            title: "Usage limit reached",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            failure: {
+              class: "usage_limit",
+              message: "Plan limit reached.",
+              code: "usageLimitExceeded",
+              retryable: null,
+              resetAt,
+            },
+          },
+        },
+      ],
+    });
+  });
+
   it.effect.each([
     "resume",
+    "failed-read",
     "archive",
     "stop",
     "manual-snooze",
     "auto-settle",
     "auto-settle-disabled",
+    "parent-settled",
+    "parent-archived",
+    "parent-reopened",
+    "parent-settled-explicit-resume",
+    "workflow-step",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -6545,56 +7559,11 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       const run = projection.runs[0]!;
       const now = yield* DateTime.now;
       const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
-      yield* events.write({
-        commandId: CommandId.make(`recovery:failure:${scenario}`),
-        events: [
-          {
-            id: EventId.make(`recovery:run:${scenario}`),
-            type: "run.updated",
-            threadId,
-            occurredAt: now,
-            payload: { ...run, status: "failed", completedAt: now },
-          },
-          {
-            id: EventId.make(`recovery:error:${scenario}`),
-            type: "turn-item.updated",
-            threadId,
-            occurredAt: now,
-            payload: {
-              id: TurnItemId.make(`recovery:error:${scenario}`),
-              type: "error",
-              threadId,
-              runId: run.id,
-              nodeId: run.rootNodeId,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 2,
-              status: "failed",
-              title: "Usage limit reached",
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-              failure: {
-                class: "usage_limit",
-                message: "Plan limit reached.",
-                code: "usageLimitExceeded",
-                retryable: null,
-                resetAt,
-              },
-            },
-          },
-        ],
-      });
-      const delegated = scenario === "auto-settle" || scenario === "auto-settle-disabled";
-      if (delegated) {
-        const settings = yield* ServerSettings.ServerSettingsService;
-        yield* settings.updateSettings({ autoResumeLimitedThreads: scenario === "auto-settle" });
-        yield* Effect.addFinalizer(() =>
-          settings.updateSettings({ autoResumeLimitedThreads: false }).pipe(Effect.ignore),
-        );
-        const parentThreadId = ThreadId.make(`recovery:parent:${scenario}`);
+      yield* failRun(run, resetAt);
+      const parentThreadId = ThreadId.make(`recovery:parent:${scenario}`);
+      const checkAutoSettle = scenario === "auto-settle" || scenario === "auto-settle-disabled";
+      const changeParent = scenario.startsWith("parent-");
+      if (checkAutoSettle || changeParent) {
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make(`recovery:create-parent:${scenario}`),
@@ -6627,6 +7596,13 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             },
           ],
         });
+      }
+      if (checkAutoSettle) {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({ autoResumeLimitedThreads: scenario === "auto-settle" });
+        yield* Effect.addFinalizer(() =>
+          settings.updateSettings({ autoResumeLimitedThreads: false }).pipe(Effect.ignore),
+        );
         const result = yield* orchestrator
           .dispatch({
             type: "thread.auto-settle",
@@ -6640,6 +7616,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.equal(current.settledOverride, scenario === "auto-settle" ? null : "settled");
         if (scenario === "auto-settle-disabled") return;
       }
+      const explicitResume = scenario === "parent-settled-explicit-resume";
       const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
       )!;
@@ -6650,11 +7627,133 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         threadId,
         limitRecovery: arm.limitRecovery,
       };
+      if (scenario === "workflow-step") {
+        const current = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("recovery:lineage:workflow-step"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...current, lineage: { ...current.lineage, workflowStep: true } },
+            },
+          ],
+        });
+        yield* orchestrator.autoArmLimitRecovery(automaticArm);
+        assert.isTrue(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery == null,
+        );
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sweep = (at: DateTime.Utc) =>
+          Effect.gen(function* () {
+            const [candidate] = yield* projections.getLimitRecoveryCandidates({
+              threadId,
+              now: at,
+              autoResume: true,
+              snooze: true,
+            });
+            const command =
+              candidate && limitRecoveryCommand(candidate, true, DateTime.toEpochMillis(at), true);
+            if (command?.type === "thread.metadata.update" && command.limitRecovery) {
+              yield* orchestrator.autoArmLimitRecovery({
+                ...command,
+                limitRecovery: command.limitRecovery,
+              });
+            }
+            return command?.type;
+          });
+        // An older server armed the step by itself; clients must stop promising that resume.
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("recovery:legacy-arm:workflow-step"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...(yield* orchestrator.getThreadProjection(threadId)).thread,
+                limitRecovery: {
+                  runId: run.id,
+                  resetAt,
+                  autoResume: true,
+                  snooze: false,
+                  requestId: arm.commandId,
+                },
+              },
+            },
+          ],
+        });
+        assert.equal(yield* sweep(now), "thread.metadata.update");
+        const retired = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.isFalse(retired.limitRecovery?.autoResume);
+        assert.isUndefined(yield* sweep(now));
+        // Snooze until limits reset still applies, and the reset starts nothing.
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("recovery:clear-arm:workflow-step"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...retired, limitRecovery: null },
+            },
+          ],
+        });
+        assert.equal(yield* sweep(now), "thread.metadata.update");
+        const snoozed = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.equal(snoozed.snoozedUntil && DateTime.formatIso(snoozed.snoozedUntil), resetAt);
+        assert.isFalse(snoozed.limitRecovery?.autoResume);
+        assert.isUndefined(yield* sweep(DateTime.add(now, { minutes: 2 })));
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("recovery:explicit:workflow-step"),
+          threadId,
+          limitRecovery: automaticArm.limitRecovery,
+        });
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.explicitResume,
+          true,
+        );
+        return;
+      }
       yield* orchestrator.autoArmLimitRecovery(automaticArm);
+      if (changeParent) {
+        if (scenario === "parent-settled") yield* writeLegacyRecovery(threadId);
+        if (explicitResume) {
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`recovery:explicit:${scenario}`),
+            threadId,
+            limitRecovery: { runId: run.id, resetAt, autoResume: true },
+          });
+        }
+        if (scenario === "parent-archived") {
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`recovery:snooze:${scenario}`),
+            threadId,
+            limitRecovery: { runId: run.id, resetAt, snooze: true },
+          });
+        }
+        yield* orchestrator.dispatch({
+          type: scenario === "parent-archived" ? "thread.archive" : "thread.settle",
+          commandId: CommandId.make(`recovery:settle-parent:${scenario}`),
+          threadId: parentThreadId,
+        });
+        if (scenario === "parent-reopened") {
+          yield* orchestrator.dispatch({
+            type: "thread.unsettle",
+            commandId: CommandId.make(`recovery:reopen-parent:${scenario}`),
+            threadId: parentThreadId,
+            reason: "user",
+          });
+        }
+      }
       let armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
       )!;
-      if (delegated) {
+      if (checkAutoSettle) {
         assert.equal(DateTime.toEpochMillis(armedShell.updatedAt), DateTime.toEpochMillis(now));
         const error = yield* orchestrator
           .dispatch({
@@ -6729,14 +7828,49 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
         });
       }
+      if (scenario === "failed-read") {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE projection_projects SET scripts_json = '{}' WHERE project_id = ${projectId}`;
+        yield* orchestrator.dispatch(resume!).pipe(Effect.flip);
+        yield* sql`UPDATE projection_projects SET scripts_json = '[]' WHERE project_id = ${projectId}`;
+      }
       const before = yield* orchestrator.getThreadProjection(threadId);
       yield* orchestrator.dispatch(resume!);
       yield* orchestrator.dispatch(resume!);
       const after = yield* orchestrator.getThreadProjection(threadId);
-      const resumes = scenario === "resume" || scenario === "auto-settle";
+      const resumes =
+        scenario === "resume" ||
+        scenario === "failed-read" ||
+        scenario === "auto-settle" ||
+        scenario === "parent-reopened" ||
+        explicitResume;
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
+      if (changeParent && !resumes) {
+        assert.isFalse(after.thread.limitRecovery?.autoResume);
+      }
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");
+      }
+      if (explicitResume) {
+        // The choice covers one limit: with the defaults off, a new reset waits for the user.
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make(`recovery:reopen-parent:${scenario}`),
+          threadId: parentThreadId,
+          reason: "user",
+        });
+        const limitedAt = yield* DateTime.now;
+        const nextReset = DateTime.formatIso(DateTime.add(limitedAt, { hours: 5 }));
+        yield* failRun(after.runs.at(-1)!, nextReset);
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        assert.isEmpty(
+          yield* projections.getLimitRecoveryCandidates({
+            threadId,
+            now: limitedAt,
+            autoResume: false,
+            snooze: false,
+          }),
+        );
       }
     }),
   );
@@ -6758,6 +7892,28 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       autoResume: false,
       manualSnooze: false,
     },
+    {
+      name: "no-reset under an explicit workflow step resume",
+      key: "workflow",
+      reset: "none",
+      autoResume: false,
+      manualSnooze: false,
+    },
+    // An older server armed these by itself, so the parent and the workflow decide.
+    {
+      name: "no-reset under an older automatic delegate resume",
+      key: "automatic-delegate",
+      reset: "none",
+      autoResume: true,
+      manualSnooze: false,
+    },
+    {
+      name: "no-reset under an older automatic workflow resume",
+      key: "automatic-workflow",
+      reset: "none",
+      autoResume: true,
+      manualSnooze: false,
+    },
     // Snooze-on-limit on, and the user snoozes longer after the sweep picked the thread.
     {
       name: "expired-reset past a later manual snooze",
@@ -6770,7 +7926,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     Effect.gen(function* () {
       const scenario = row.key;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const events = yield* EventSink.EventSinkV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const threadId = ThreadId.make(`refused-resume:${scenario}`);
       const projectId = ProjectId.make(`refused-resume:project:${scenario}`);
@@ -6806,52 +7961,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         createdBy: "user",
         creationSource: "web",
       });
-      const failRun = (run: OrchestrationV2Run, resetAt: string | null) =>
-        Effect.gen(function* () {
-          const now = yield* DateTime.now;
-          yield* events.write({
-            events: [
-              {
-                id: EventId.make(`refused-resume:run:${run.id}`),
-                type: "run.updated",
-                threadId,
-                runId: run.id,
-                occurredAt: now,
-                payload: { ...run, status: "failed", startedAt: now, completedAt: now },
-              },
-              {
-                id: EventId.make(`refused-resume:error:${run.id}`),
-                type: "turn-item.updated",
-                threadId,
-                occurredAt: now,
-                payload: {
-                  id: TurnItemId.make(`refused-resume:error:${run.id}`),
-                  type: "error",
-                  threadId,
-                  runId: run.id,
-                  nodeId: run.rootNodeId,
-                  providerThreadId: null,
-                  providerTurnId: null,
-                  nativeItemRef: null,
-                  parentItemId: null,
-                  ordinal: 2,
-                  status: "failed",
-                  title: "Usage limit reached",
-                  startedAt: now,
-                  completedAt: now,
-                  updatedAt: now,
-                  failure: {
-                    class: "usage_limit",
-                    message: "Plan limit reached.",
-                    code: "usageLimitExceeded",
-                    retryable: null,
-                    resetAt,
-                  },
-                },
-              },
-            ],
-          });
-        });
       const candidate = (autoResume: boolean) =>
         Effect.gen(function* () {
           return (yield* projections.getLimitRecoveryCandidates({
@@ -6907,7 +8016,25 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           return continuation!;
         });
 
-      const source = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      if (scenario === "workflow") {
+        const events = yield* EventSink.EventSinkV2;
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("refused-resume:workflow-lineage"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                ...projection.thread,
+                lineage: { ...projection.thread.lineage, workflowStep: true },
+              },
+            },
+          ],
+        });
+      }
+      const source = projection.runs[0]!;
       const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 }));
       yield* failRun(source, resetAt);
       if (!row.autoResume) {
@@ -6960,7 +8087,77 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           yield* sweep();
           assert.isUndefined(yield* continuationOf(refused.id));
         } else {
+          const recovery = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
+          assert.equal(recovery?.explicitResume, !row.autoResume);
+          if (scenario === "workflow" && minutes === 2) {
+            yield* writeLegacyRecovery(threadId);
+            assert.equal(yield* projections.getLimitRecoveryWakeAt(yield* DateTime.now), retryAt);
+          }
+          const automaticDelegate = scenario === "automatic-delegate";
+          const legacy =
+            automaticDelegate || (scenario !== "workflow" && !row.autoResume && minutes === 2);
+          if (scenario === "automatic-workflow") {
+            const { lineage } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+            yield* writeLegacyRecovery(threadId, { ...lineage, workflowStep: true });
+            yield* sweep();
+          }
+          const parentThreadId = ThreadId.make(`refused-resume:parent:${scenario}`);
+          if (legacy) {
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`refused-resume:create-parent:${scenario}`),
+              threadId: parentThreadId,
+              projectId,
+              title: "Delegating parent",
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* writeLegacyRecovery(threadId, {
+              parentThreadId,
+              rootThreadId: parentThreadId,
+              relationshipToParent: "subagent",
+            });
+            yield* orchestrator.dispatch({
+              type: "thread.settle",
+              commandId: CommandId.make(`refused-resume:settle-parent:${scenario}`),
+              threadId: parentThreadId,
+            });
+          }
+          if (automaticDelegate || scenario === "automatic-workflow") {
+            yield* advanceTo(retryAt);
+            yield* sweep();
+            const after = yield* orchestrator.getThreadProjection(threadId);
+            assert.isFalse(after.thread.limitRecovery?.autoResume);
+            assert.isUndefined(yield* continuationOf(refused.id));
+            return;
+          }
           refused = yield* continuesAt(refused.id, retryAt);
+          if (scenario === "workflow" && minutes === 2) {
+            // The legacy explicit retry is still unsent when the server restarts.
+            const runtime = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+            yield* runtime.reconcile("startup");
+            yield* sweep();
+            const after = yield* orchestrator.getThreadProjection(threadId);
+            assert.equal(
+              after.runs.at(-1)?.usageLimitContinuationOfRunId,
+              refused.usageLimitContinuationOfRunId,
+            );
+            assert.notEqual(after.runs.at(-1)?.id, refused.id);
+            refused = after.runs.at(-1)!;
+          }
+          if (legacy) {
+            yield* orchestrator.dispatch({
+              type: "thread.unsettle",
+              commandId: CommandId.make(`refused-resume:reopen-parent:${scenario}`),
+              threadId: parentThreadId,
+              reason: "user",
+            });
+          }
         }
       }
     }),

@@ -662,9 +662,10 @@ function CleanupModelRow() {
                   instanceEntries={instanceEntries}
                   modelOptionsByInstance={modelOptionsByInstance}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                  settingLabel={gt`Cleanup model`}
                   getModelDisabledReason={modelDisabledReason}
                   onInstanceModelChange={(instanceId, model) =>
-                    setModel(pickModelSelection(selection, instanceId, model))
+                    setModel(pickModelSelection(selection, instanceId, model, instanceEntries))
                   }
                 />
                 <TraitsPicker
@@ -1353,7 +1354,7 @@ function TranscriptionTest(props: {
                 onSkipPostProcessing={() => speech.skipPostProcessing()}
               />
             )}
-            {speech.available ? (
+            {speech.available && !speech.destinationDisconnected ? (
               speech.state.phase === "idle" ? (
                 <Button
                   size="sm"
@@ -1361,6 +1362,9 @@ function TranscriptionTest(props: {
                   onPointerEnter={speech.prewarm}
                   onFocus={speech.prewarm}
                   onClick={() => {
+                    // Dictation appends to the draft and reads it before the next render.
+                    draftRef.current = "";
+                    setTranscript(null);
                     setShowTranscript(true);
                     void speech.start();
                   }}
@@ -1562,6 +1566,7 @@ export function VoiceSettingsPanel() {
     "transcription-test",
     "voice-dictionary",
     "speech-project-dictionary",
+    "speech-cleanup-instructions",
     "speech-post-processing-model",
     "speech-correction-word",
   ];
@@ -1570,7 +1575,7 @@ export function VoiceSettingsPanel() {
     <SettingsPageContainer
       searchTargetFallbacks={{
         "speech-language":
-          model || destination.cloudProvider || destination.device
+          catalog.loading || model || destination.cloudProvider || destination.device
             ? undefined
             : "voice-transcription-destination",
         "speech-translate-to-english":
@@ -1578,13 +1583,16 @@ export function VoiceSettingsPanel() {
             ? undefined
             : "voice-transcription-destination",
         "speech-models": prepared ? undefined : "voice-transcription-destination",
-        "speech-hardware": prepared && model ? undefined : "voice-transcription-destination",
-        "speech-streaming": prepared && model ? undefined : "voice-transcription-destination",
+        "speech-hardware":
+          prepared && (catalog.loading || model) ? undefined : "voice-transcription-destination",
+        "speech-streaming":
+          prepared && (catalog.loading || model) ? undefined : "voice-transcription-destination",
         "transcription-test": !prepared
           ? "voice-transcription-destination"
           : !model || model.state === "missing-model"
             ? "speech-models"
             : undefined,
+        "speech-cleanup-instructions": cleanupEnabled ? undefined : "speech-post-processing",
         "speech-post-processing-model":
           cleanupEnabled && settingsScope ? undefined : "speech-post-processing",
         "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
@@ -2032,6 +2040,8 @@ export function VoiceSettingsPanel() {
           {cleanupEnabled ? (
             <AdvancedGroup title={gt`Cleanup`}>
               <SettingsRow
+                // The model list above can push Cleanup off screen after the initial scroll.
+                id={catalog.loading ? undefined : setting("speech-cleanup-instructions").id}
                 title={gt`Instructions`}
                 devicePreference
                 description={
@@ -2096,7 +2106,7 @@ export function VoiceSettingsPanel() {
               </SettingsRow>
               {settingsScope !== null ? <CleanupModelRow /> : null}
               <SettingsRow
-                {...setting("speech-correction-word")}
+                id={catalog.loading ? undefined : setting("speech-correction-word").id}
                 title={gt`Correction cue`}
                 devicePreference
                 description={gt`The phrase you say to fix a mistake, like “scratch that”.`}
