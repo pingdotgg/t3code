@@ -5473,32 +5473,30 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([
-    { task: "recurring", limit: "active", schedule: "interval", resends: 0, status: "cancelled" },
-    { task: "one-time", limit: "active", schedule: "once", resends: 0, status: "queued" },
-    {
-      task: "one-time",
-      limit: "reset while down",
-      schedule: "once",
-      resends: 1,
-      status: "starting",
-    },
+    { fire: "recurring", limit: "active", resends: 0, status: "cancelled" },
+    { fire: "one-time", limit: "active", resends: 0, status: "queued" },
+    { fire: "one-time", limit: "reset while down", resends: 1, status: "starting" },
+    { fire: "Run now", limit: "active", resends: 1, status: "starting" },
   ] as const)(
-    "[#44755] a restart leaves a $task scheduled prompt $status when the usage limit is $limit",
-    ({ task, limit, schedule, resends, status }) =>
+    "[#44755] a restart leaves a $fire scheduled prompt $status when the usage limit is $limit",
+    ({ fire, limit, resends, status }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
         const sql = yield* SqlClient.SqlClient;
-        const threadId = ThreadId.make(`restart-limited-${task}-${status}`);
+        const threadId = ThreadId.make(`restart-limited-${fire}-${status}`);
         const taskId = ScheduledTaskId.make(`${threadId}:task`);
+        const messageId = MessageId.make(
+          `scheduled-task-message:${taskId}:0:${fire === "Run now" ? "manual" : "scheduled"}`,
+        );
         const now = DateTime.formatIso(yield* DateTime.now);
         yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
           task_id: taskId,
           title: "task",
           prompt: "scheduled",
           enabled: 1,
-          schedule_json: JSON.stringify({ type: schedule }),
+          schedule_json: JSON.stringify({ type: fire === "one-time" ? "once" : "interval" }),
           project_id: `${threadId}:project`,
           thread_id: threadId,
           workspace_strategy_json: '{"type":"root"}',
@@ -5522,7 +5520,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           creationSource: "server",
           commandId: CommandId.make(`${threadId}:scheduled`),
           threadId,
-          messageId: MessageId.make(`${threadId}:message:scheduled`),
+          messageId,
           scheduledTaskId: taskId,
           text: "scheduled",
           attachments: [],
@@ -5533,7 +5531,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* recovery.reconcile("shutdown");
         yield* TestClock.adjust(limit === "active" ? "1 second" : "2 hours");
         yield* recovery.recover;
-        const run = yield* thread.runFor("scheduled");
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        const run = runs.find((candidate) => candidate.userMessageId === messageId)!;
         assert.equal(run.status, status);
         assert.equal(run.queueHeld === true, status === "queued");
         const sent = yield* outbox.listByCommandId(

@@ -719,12 +719,13 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (systemMessageIds.has(run.userMessageId) && !(yield* belongsToStep(run))) continue;
-        const scheduledTaskId = queuedMessages.find(
-          (message) => message.id === run.userMessageId,
-        )?.scheduledTaskId;
-        // The limit can reset while the server is down, so only startup decides.
+        // The limit can reset while the server is down, so only startup decides. ScheduledTaskService
+        // ends a Run now message ID in ":manual"; that explicit request is always sent again.
+        const scheduledTaskId =
+          trigger === "startup" && !run.userMessageId.endsWith(":manual")
+            ? queuedMessages.find((message) => message.id === run.userMessageId)?.scheduledTaskId
+            : undefined;
         if (
-          trigger === "startup" &&
           scheduledTaskId !== undefined &&
           (yield* scheduledResendLimited(run).pipe(Effect.mapError(readFailed)))
         ) {
