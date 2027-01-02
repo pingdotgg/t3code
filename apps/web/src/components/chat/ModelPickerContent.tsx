@@ -57,10 +57,7 @@ import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
 } from "../../keybindings";
-import {
-  useEnvironmentModelPreferences,
-  useToggleEnvironmentModelFavorite,
-} from "~/hooks/useSettings";
+import { useEnvironmentModelFavorites } from "~/hooks/useSettings";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
@@ -143,12 +140,16 @@ const searchModels = createModelPickerSearch((model: ModelPickerItem) => ({
 // Keep the compiler's catalog cache independent of the query that consumes it.
 function useModelPickerCatalog(
   environmentId: EnvironmentId | null,
+  preparing: boolean | undefined,
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, readonly ModelEsque[]>,
   instanceEntries: readonly ProviderInstanceEntry[],
   activeInstanceId: ProviderInstanceId,
   selectedModel: string,
 ) {
-  const { favorites } = useEnvironmentModelPreferences(environmentId);
+  const { favorites, toggle: toggleFavorite } = useEnvironmentModelFavorites(
+    environmentId,
+    preparing,
+  );
   const favoritesSet = favorites.length
     ? new Set(favorites.map((favorite) => providerModelKey(favorite.provider, favorite.model)))
     : EMPTY_FAVORITE_KEYS;
@@ -209,6 +210,7 @@ function useModelPickerCatalog(
     entryByInstanceId,
     favorites,
     favoritesSet,
+    toggleFavorite,
   };
 }
 
@@ -521,8 +523,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     entryByInstanceId,
     favorites,
     favoritesSet,
+    toggleFavorite,
   } = useModelPickerCatalog(
     props.environmentId,
+    props.preparing,
     modelOptionsByInstance,
     instanceEntries,
     activeInstanceId,
@@ -616,7 +620,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const serverKeybindings = useAtomValue(primaryServerKeybindingsAtom);
   const keybindings = providedKeybindings ?? serverKeybindings;
   const [searchHeight, setSearchHeight] = useState(0);
-  const toggleFavorite = useToggleEnvironmentModelFavorite(props.environmentId);
 
   const focusSearchInput = () => {
     searchInputRef.current?.focus({ preventScroll: true });
@@ -1068,6 +1071,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               ? {
                   disabledInstanceIds: lockedDisabledInstanceIds,
                   getDisabledInstanceTooltip: (entry: ProviderInstanceEntry) =>
+                    getModelDisabledReason?.(entry.instanceId, "") ??
                     gt`${{ provider: entry.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
                 }
               : {})}

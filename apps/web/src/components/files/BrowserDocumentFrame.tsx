@@ -558,7 +558,7 @@ export function HtmlRenderDocument(props: {
     if (active !== frame) return;
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
-    if (key?.key === "Escape") {
+    if (key?.key === "Escape" && !key.metaKey && !key.ctrlKey && !key.altKey && !key.shiftKey) {
       if (expandedImage === null) props.onUnhandledEscape?.();
       return;
     }
