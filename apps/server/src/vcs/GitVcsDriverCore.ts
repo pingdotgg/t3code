@@ -182,7 +182,7 @@ const REVIEW_TRACKED_PREVIEW_CAPACITY = 16;
 const REVIEW_INDEX_COPY_CAPACITY = 8;
 // Linux statfs magic numbers for ext, XFS, Btrfs and tmpfs. The refresh guard needs
 // local ctime. FAT derives it from mtime and a network server can have a different clock.
-const REVIEW_LOCAL_FILESYSTEMS = new Set([0xef53, 0x58465342, 0x9123683e, 0x01021994]);
+export const REVIEW_LOCAL_FILESYSTEMS = new Set([0xef53, 0x58465342, 0x9123683e, 0x01021994]);
 const REVIEW_TRACKED_PREVIEW_TTL_MS = 30_000;
 // git diff reads every untracked byte (~5 ms/MB), so larger untracked input stays out of the review index.
 const REVIEW_UNTRACKED_MAX_BYTES = 256 * 1024 * 1024;
