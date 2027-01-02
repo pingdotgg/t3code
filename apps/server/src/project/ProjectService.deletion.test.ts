@@ -639,3 +639,51 @@ it.effect("force-delete refuses threads that changed after the confirm's snapsho
     }).pipe(Effect.provide(layerServices));
   }).pipe(Effect.provide(layerDatabase)),
 );
+
+it.effect("force-delete refuses another project's task that started after the confirm", () =>
+  Effect.gen(function* () {
+    const home = ProjectId.make("project:delegating");
+    const away = ProjectId.make("project:delegated-to");
+    const parent = ThreadId.make("thread:delegating-parent");
+    const task = ThreadId.make("thread:delegated-task");
+    yield* seedProject(home);
+    yield* seedProject(away);
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const service = yield* ProjectService.make;
+      yield* eventSink.write({ events: [nativeThreadCreated(home, parent)] });
+      const confirmedAt = yield* eventSink.latestSequence();
+      const started = nativeThreadCreated(away, task);
+      yield* eventSink.write({
+        events: [
+          {
+            ...started,
+            payload: {
+              ...started.payload,
+              lineage: {
+                rootThreadId: parent,
+                parentThreadId: parent,
+                relationshipToParent: "subagent",
+                ownProject: true,
+              },
+            },
+          },
+        ],
+      });
+
+      const removal = yield* service
+        .delete({
+          commandId: CommandId.make("command:delegated-to:stale"),
+          projectId: away,
+          force: true,
+          expectedThreadIds: [],
+          snapshotSequence: confirmedAt,
+        })
+        .pipe(Effect.option);
+      assert.isTrue(Option.isNone(removal), "the removal went ahead");
+      assert.isNull((yield* projections.getThread(task)).deletedAt);
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
+);

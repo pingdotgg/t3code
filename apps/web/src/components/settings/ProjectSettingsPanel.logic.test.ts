@@ -112,6 +112,26 @@ describe("project removal", () => {
   const listed = { rootThreadId: parentId, parentThreadId: null, relationshipToParent: null };
   const child = { rootThreadId: parentId, parentThreadId: parentId };
 
+  it("says so when another project's task is in the project", () => {
+    const confirmation = (threads: Parameters<typeof planProjectRemoval>[0]["threads"]) =>
+      planProjectRemoval({
+        members: [local],
+        groupMemberCount: 1,
+        hasOtherMembers: false,
+        checkouts: [local],
+        displayName: "Repo",
+        threads,
+      }).confirmationMessage;
+    const task = {
+      id: ThreadId.make("delegated-task"),
+      environmentId: local.environmentId,
+      projectId: local.id,
+      lineage: { ...child, relationshipToParent: "subagent" as const, ownProject: true },
+    };
+
+    expect(confirmation([task])).not.toBe(confirmation([]));
+  });
+
   it("limits a checkout's thread count to its listed threads in that environment and project", () => {
     const plan = planProjectRemoval({
       members: [local],
