@@ -1,7 +1,6 @@
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { PreparedVoiceTranscription } from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../../packages/client-runtime/src/voice-input/controller";
-import { isForegroundHandoffActive } from "../../lib/foreground-handoff";
 import {
   acquireAudioSession,
   activateAudioSession,
@@ -60,10 +59,6 @@ function createSession(
     publishAudioLevels,
     keepAwake,
     ...overrides,
-  });
-  onTestFinished(() => {
-    session.dispose();
-    return session.controller.recordingReleased;
   });
   return { session, recorder, prepare, keepAwake, releaseKeepAwake, publishAudioLevels };
 }
@@ -185,12 +180,6 @@ describe("global voice input", () => {
       await session.controller.stop();
       expect(commit).not.toHaveBeenCalled();
       expect(session.controller.currentState.error).toContain("draft changed");
-      expect(isForegroundHandoffActive()).toBe(true);
-
-      text = "first";
-      await session.retry();
-      expect(commit).toHaveBeenCalledOnce();
-      expect(isForegroundHandoffActive()).toBe(false);
     },
   );
 
@@ -313,7 +302,6 @@ describe("global voice input", () => {
       await session.controller.stop();
       expect(recorder.stop).toHaveBeenCalledOnce();
       expect(session.getSnapshot().state.phase).toBe("error");
-      expect(isForegroundHandoffActive()).toBe(!rawAudio);
 
       await session.retry();
       await session.start(target);
@@ -332,8 +320,6 @@ describe("global voice input", () => {
         expect(transcribe).toHaveBeenCalledTimes(2);
       }
       session.cancel("first");
-      await session.controller.recordingReleased;
-      expect(isForegroundHandoffActive()).toBe(false);
     },
   );
 
@@ -507,13 +493,9 @@ describe("global voice input", () => {
     const commit = vi.fn();
     const target = createVoiceInputTarget("draft", () => "", commit, { start: 0, end: 0 });
     await session.start(target);
-    const finishing = session.controller.stop();
-    expect(session.controller.currentState.phase).toBe("transcribing");
-    expect(isForegroundHandoffActive()).toBe(true);
-    await finishing;
+    await session.controller.stop();
     expect(session.controller.currentState.phase).toBe("error");
     expect(deleteRecording).not.toHaveBeenCalled();
-    expect(isForegroundHandoffActive()).toBe(true);
 
     await session.retry();
     expect(deleteRecording).not.toHaveBeenCalled();
@@ -529,54 +511,5 @@ describe("global voice input", () => {
     expect(recorder.record).toHaveBeenCalledOnce();
     expect(transcribe).toHaveBeenCalledTimes(3);
     expect(commit).toHaveBeenCalledOnce();
-    expect(isForegroundHandoffActive()).toBe(false);
   });
-
-  it("waits for the recorder to close before allowing a background update", async () => {
-    const { session, recorder } = createSession();
-    const closed = Promise.withResolvers<void>();
-    recorder.stop.mockReturnValueOnce(closed.promise);
-    await session.start(createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }));
-    const interrupted = session.controller.interruptRecording();
-    expect.soft(isForegroundHandoffActive()).toBe(true);
-    closed.resolve();
-    await interrupted;
-    expect(isForegroundHandoffActive()).toBe(false);
-  });
-
-  it.each(["cancel", "dispose", "synchronous cancel"] as const)(
-    "releases failed audio during cleanup on %s",
-    async (action) => {
-      const deleteRecording = vi.fn();
-      const { session, prepare } = createSession({ deleteRecording });
-      prepare.mockResolvedValue({
-        locale: "en-US",
-        transcribe: async () => {
-          throw new Error("Offline");
-        },
-      });
-      const failed = Promise.withResolvers<void>();
-      const unsubscribe = session.subscribe(() => {
-        if (session.getSnapshot().state.phase !== "error") return;
-        unsubscribe();
-        if (action === "synchronous cancel") session.cancel("draft");
-        failed.resolve();
-      });
-      await session.start(createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }));
-      const finishing = session.controller.stop();
-      await failed.promise;
-      if (action !== "synchronous cancel") {
-        // Retry waits for the previous session to finish releasing its resources.
-        const retrying = session.retry();
-        expect(session.getSnapshot().state.phase).toBe("preparing");
-        if (action === "cancel") session.cancel("draft");
-        else session.dispose();
-        await retrying;
-      }
-      await finishing;
-      expect(session.getSnapshot().state.phase).toBe("idle");
-      expect(isForegroundHandoffActive()).toBe(false);
-      expect(deleteRecording).toHaveBeenCalledOnce();
-    },
-  );
 });

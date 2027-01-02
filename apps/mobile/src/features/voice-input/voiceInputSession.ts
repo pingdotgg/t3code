@@ -9,7 +9,6 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 
-import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { resolvePendingDictationSend } from "./voiceInputPresentation";
 
@@ -122,7 +121,6 @@ export class VoiceInputSession {
   private readonly listeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
-  private endHandoff: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -292,13 +290,6 @@ export class VoiceInputSession {
   }
 
   private handleStateChange(state: VoiceInputState): void {
-    // A background update would lose unfinished dictation or a take kept for Retry.
-    if (voiceInputBlocksSubmission(state) || state.hasRetainedRetry) {
-      this.endHandoff ??= beginForegroundHandoff();
-    } else if (this.endHandoff) {
-      void this.controller.recordingReleased.then(this.endHandoff);
-      this.endHandoff = null;
-    }
     if (this.silenceTimer !== undefined && this.snapshot.state !== state) {
       clearTimeout(this.silenceTimer);
       this.silenceTimer = undefined;

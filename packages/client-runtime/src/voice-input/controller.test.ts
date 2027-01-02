@@ -139,11 +139,13 @@ describe("environment voice input", () => {
     expect(releaseRecording).toHaveBeenCalledOnce();
     expect(deleted).toEqual([]);
     expect(controller.currentState.phase).toBe("idle");
+    expect(controller.holdsRecorder).toBe(true);
     const next = createHarness();
     const restarting = next.controller.start();
     expect(next.controller.currentState.phase).toBe("preparing");
     releasing.resolve();
     await stopped;
+    expect(controller.holdsRecorder).toBe(false);
     expect(deleted).toEqual(["file:///voice.m4a"]);
     await restarting;
     expect(next.controller.currentState.phase).toBe("recording");
@@ -194,6 +196,39 @@ describe("environment voice input", () => {
     await harness.controller.stop();
     harness.controller.cancel();
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+  });
+
+  it("records afresh after a retry is cancelled while the last recorder is closing", async () => {
+    const failed = deferred<void>();
+    const closing = deferred<undefined>();
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockRejectedValueOnce(new Error("failed"))
+      .mockResolvedValue("new take");
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
+      onStateChange: (state) => {
+        if (state.phase === "error") failed.resolve();
+      },
+    });
+    harness.recorder.stop
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => closing.promise);
+    await harness.controller.start();
+    const stopping = harness.controller.stop();
+    await failed.promise;
+    const retrying = harness.controller.start();
+    expect(harness.controller.currentState.phase).toBe("preparing");
+    harness.controller.cancel();
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+    closing.resolve(undefined);
+    await Promise.all([stopping, retrying]);
+
+    await harness.controller.start();
+    expect(harness.controller.currentState.phase).toBe("recording");
+    await harness.controller.stop();
+    expect(harness.commits[0]?.text).toBe("hello new take");
   });
 
   it("flushes capture before finishing a stream and commits once without a file", async () => {
