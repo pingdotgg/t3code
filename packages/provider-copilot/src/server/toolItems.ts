@@ -238,11 +238,13 @@ export function copilotToolItem(
     };
   }
   const readPath = start.toolName === "view" ? nonBlank(args.path) : undefined;
+  // Clients name the skill from the input only under Claude's spelling of the tool.
+  const toolName = start.toolName === "skill" ? "Skill" : start.toolName;
   return {
     ...base,
     title: readPath === undefined ? (start.toolTitle ?? null) : formatReadToolLabel(readPath),
     type: "dynamic_tool",
-    toolName: readPath === undefined ? start.toolName : "Read",
+    toolName: readPath === undefined ? toolName : "Read",
     input: start.arguments ?? {},
     ...(complete === undefined ? {} : { output: text }),
   };
