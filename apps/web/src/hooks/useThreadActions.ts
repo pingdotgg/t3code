@@ -1029,7 +1029,7 @@ export function useThreadActions() {
 
   const settleThread = async (
     target: ScopedThreadRef,
-    confirmation?: ReturnType<typeof requestUnpinConfirmation>,
+    batch?: ReturnType<typeof requestSettleConfirmation>,
   ) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
@@ -1041,13 +1041,22 @@ export function useThreadActions() {
         ),
       );
     }
-    const pending = confirmation ?? requestSettleConfirmation([target]);
-    if (pending) {
-      const result = await pending;
+    if (batch) {
+      const result = await batch.response;
       if (result._tag === "Failure") return result;
       if (!result.value) return AsyncResult.failure(Cause.interrupt());
     }
-    const resolved = resolveThreadTarget(target);
+    let resolved = resolveThreadTarget(target);
+    if (
+      confirmThreadUnpin &&
+      resolved?.thread.pinnedAt != null &&
+      resolved.thread.pinnedAt !== batch?.pinnedAt.get(scopedThreadKey(target))
+    ) {
+      const result = await requestSingleThreadUnpinConfirmation(resolved.thread.title);
+      if (result._tag === "Failure") return result;
+      if (!result.value) return AsyncResult.failure(Cause.interrupt());
+      resolved = resolveThreadTarget(target);
+    }
     const nowIso = new Date().toISOString();
     const wokeAt = resolved ? threadWokeAt(resolved.thread, { now: nowIso }) : null;
     const undoPlan = ThreadUndo.planThreadUndo("settle", resolved?.thread);
@@ -1119,11 +1128,22 @@ export function useThreadActions() {
 
   const requestSettleConfirmation = (targets: readonly ScopedThreadRef[]) => {
     if (!confirmThreadUnpin) return;
-    const pinned = targets.map(readThreadShell).filter((thread) => thread?.pinnedAt != null);
-    if (pinned.length === 0) return;
-    return pinned.length === 1
-      ? requestSingleThreadUnpinConfirmation(pinned[0]?.title)
-      : requestThreadsUnpinConfirmation(pinned.length);
+    const pinnedAt = new Map<string, string>();
+    let title: string | undefined;
+    for (const target of targets) {
+      const thread = readThreadShell(target);
+      if (thread?.pinnedAt == null) continue;
+      pinnedAt.set(scopedThreadKey(target), thread.pinnedAt);
+      title = thread.title;
+    }
+    if (pinnedAt.size === 0) return;
+    return {
+      pinnedAt,
+      response:
+        pinnedAt.size === 1
+          ? requestSingleThreadUnpinConfirmation(title)
+          : requestThreadsUnpinConfirmation(pinnedAt.size),
+    };
   };
 
   const confirmAndUnpinThread = async (
