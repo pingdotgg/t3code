@@ -124,10 +124,12 @@ private constructor(
     if (!styleDirty) return
     styleDirty = false
     input.hint = placeholder
-    input.setTextColor(parseCssColor(textColor) ?: Color.BLACK)
-    input.setHintTextColor(parseCssColor(placeholderColor) ?: Color.GRAY)
+    input.setTextColor(parseColor(textColor, Color.BLACK))
+    input.setHintTextColor(parseColor(placeholderColor, Color.GRAY))
     input.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (fontSize > 0) fontSize.toFloat() else 17f)
   }
+
+  private fun parseColor(value: String, fallback: Int): Int = parseCssColor(value) ?: fallback
 
   companion object : HybridSecureTextFieldViewSpec.Companion {
     // Single-line mode and input type each replace the transformation, so the mask is set last.

@@ -658,21 +658,10 @@ internal fun parseCssColor(raw: String?): Int? {
       text.startsWith("#") -> Color.parseColor(text)
       text.startsWith("rgb", ignoreCase = true) -> {
         val inner = CSS_RGB_REGEX.matchEntire(text)?.groupValues?.get(1)?.split(",") ?: return null
-        if (inner.size != 3 && inner.size != 4) return null
-        val r = inner[0].trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
-        val g = inner[1].trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
-        val b = inner[2].trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
-        val a = if (inner.size == 4) {
-          inner[3].trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
-        } else {
-          1.0
-        }
-        Color.argb(
-          (a.coerceIn(0.0, 1.0) * 255.0).roundToInt(),
-          r.roundToInt().coerceIn(0, 255),
-          g.roundToInt().coerceIn(0, 255),
-          b.roundToInt().coerceIn(0, 255),
-        )
+        if (inner.size !in 3..4) return null
+        val v = inner.map { it.trim().toDoubleOrNull()?.takeIf { n -> n.isFinite() } ?: return null }
+        val a = (v.getOrElse(3) { 1.0 }.coerceIn(0.0, 1.0) * 255.0).roundToInt()
+        Color.argb(a, v[0].roundToInt().coerceIn(0, 255), v[1].roundToInt().coerceIn(0, 255), v[2].roundToInt().coerceIn(0, 255))
       }
       else -> Color.parseColor(text)
     }

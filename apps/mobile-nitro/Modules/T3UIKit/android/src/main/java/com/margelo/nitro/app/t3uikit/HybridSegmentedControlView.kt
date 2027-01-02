@@ -123,6 +123,8 @@ private constructor(
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, container.resources.displayMetrics)
       .roundToInt()
 
+  private fun parseColor(value: String, fallback: Int): Int = parseCssColor(value) ?: fallback
+
   private fun rebuildSegments() {
     container.removeAllViews()
     val horizontalPadding = dp(if (apportionsSegmentWidthsByContent) 10f else 6f)
@@ -146,16 +148,19 @@ private constructor(
 
   private fun updateSegmentStyles() {
     val dark = appearance == "dark"
-    val track =
-      parseCssColor(trackColor)
-        ?: if (dark) Color.parseColor("#24FFFFFF") else Color.parseColor("#14000000")
-    val selectedBg =
-      parseCssColor(selectedColor)
-        ?: if (dark) Color.parseColor("#33FFFFFF") else Color.WHITE
-    val selectedFg = parseCssColor(textColor) ?: if (dark) Color.WHITE else Color.BLACK
-    val normalFg =
-      parseCssColor(mutedColor)
-        ?: if (dark) Color.parseColor("#B8FFFFFF") else Color.parseColor("#9E000000")
+    val track = parseColor(
+      trackColor,
+      if (dark) Color.parseColor("#24FFFFFF") else Color.parseColor("#14000000"),
+    )
+    val selectedBg = parseColor(
+      selectedColor,
+      if (dark) Color.parseColor("#33FFFFFF") else Color.WHITE,
+    )
+    val selectedFg = parseColor(textColor, if (dark) Color.WHITE else Color.BLACK)
+    val normalFg = parseColor(
+      mutedColor,
+      if (dark) Color.parseColor("#B8FFFFFF") else Color.parseColor("#9E000000"),
+    )
     val trackRadius = dp(19f).toFloat()
     val thumbRadius = dp(16f).toFloat()
     val inset = dp(3f)
