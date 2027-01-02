@@ -150,7 +150,7 @@ export function WorkLogRow({
   children,
   ...rowProps
 }: RowContent & RowProps) {
-  const className = useRowClassName(rowProps.onClick !== undefined, false);
+  const className = useRowClassName(toggle !== undefined, false);
   const detailsId = useId();
   return (
     <div {...rowProps} className={className}>

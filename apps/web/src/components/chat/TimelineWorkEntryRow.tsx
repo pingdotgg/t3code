@@ -406,6 +406,10 @@ export function ViewedImagesTimelineRow({
   );
 }
 
+function isLabelClipped(label: HTMLSpanElement | null) {
+  return label !== null && label.scrollWidth > label.clientWidth;
+}
+
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
   const ctx = use(TimelineRowCtx);
@@ -465,15 +469,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
   const opensFileName = expanded && item?.type === "file_change";
+  const shouldMeasureLabel = labelOnly ? !expanded : opensFileName && !labelCutOff;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the label fits on one line
   useLayoutEffect(() => {
     const label = labelRef.current;
-    const measures = labelOnly ? !expanded : opensFileName && !labelCutOff;
-    if (!label || !measures || !previewText) return;
-    const measure = () => setLabelCutOff(label.scrollWidth > label.clientWidth);
-    measure();
+    if (!label || !shouldMeasureLabel || !previewText) return;
+    const measure = () => setLabelCutOff(isLabelClipped(label));
+    // Wrapping a file name makes its row taller, which the list must see in this commit. A notice
+    // keeps its height, so it waits for the observer instead of forcing a layout on every mount.
+    if (opensFileName) measure();
     return observeResize(label, measure);
-  }, [labelOnly, expanded, opensFileName, labelCutOff, previewText]);
+  }, [shouldMeasureLabel, opensFileName, previewText]);
   const labelUncut = expanded && (labelOnly || (opensFileName && labelCutOff));
   // Only a notice's summary names its threads; a question can repeat a thread's title by chance.
   const threadNames =
@@ -725,6 +731,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       onOpenThread={ctx.onOpenThread}
     />
   );
+  const handleRowToggle = () => {
+    // Input can beat the first resize notification or the next one after a text or width change.
+    if (labelOnly && !expanded) {
+      const clipped = isLabelClipped(labelRef.current);
+      setLabelCutOff(clipped);
+      if (!clipped) return;
+    }
+    toggleExpanded();
+  };
   const rowToggleProps = canExpandProjectedItem
     ? {
         role: "button" as const,
@@ -734,7 +749,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
           if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault();
-            toggleExpanded();
+            handleRowToggle();
           }
         },
       }
@@ -746,7 +761,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       data-v2-item-type={workEntry.projectedItem?.item.type}
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
       onClick={
-        canExpandProjectedItem
+        canExpandProjectedItem || labelOnly
           ? (event) => {
               const selection = selectableLabel
                 ? event.currentTarget.ownerDocument.defaultView?.getSelection()
@@ -760,7 +775,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 event.stopPropagation();
                 return;
               }
-              toggleExpanded();
+              handleRowToggle();
             }
           : undefined
       }
