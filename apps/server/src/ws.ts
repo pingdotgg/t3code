@@ -4562,7 +4562,10 @@ const layerWsRpc = (
               ),
             ),
           [WS_METHODS.pullRequestsDetail]: (input) =>
-            withPullRequestViewer(input, openedPullRequestRead(pullRequests.detail(input))),
+            withPullRequestViewer(
+              input,
+              openedPullRequestRead(pullRequests.detail(input, { reuseWatched: true })),
+            ),
           [WS_METHODS.pullRequestsPreview]: (input) =>
             withPullRequestViewer(input, pullRequests.preview(input)),
           [WS_METHODS.pullRequestsChecks]: (input) =>

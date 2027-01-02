@@ -135,6 +135,7 @@ export function pullRequestServiceTestLayer(
     refreshAfterTurn: () => Effect.void,
     withSharedProjectReads: (effect) => effect,
     detail: unused("PullRequestService.detail"),
+    confirmWatched: unused("PullRequestService.confirmWatched"),
     preview: unused("PullRequestService.preview"),
     checks: unused("PullRequestService.checks"),
     pollsChecks: () => false,

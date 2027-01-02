@@ -293,6 +293,7 @@ export class PullRequestWatchSource extends Context.Service<
     | "pollsChecks"
     | "watchFingerprint"
     | "invalidate"
+    | "confirmWatched"
     | "changes"
     | "withSharedProjectReads"
   >
@@ -705,6 +706,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const readGroup = Effect.fn("PullRequestWatchReactor.readGroup")(function* (
     group: WatchGroup,
     fingerprint: ProviderChangeRequestWatchFingerprint | null,
+    notifyReaders = false,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const last = lastReads.get(group.key);
@@ -719,8 +721,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       threadTails.delete(group.key);
     }
     const reference = referenceOf(group);
-    // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
-    if (fingerprint !== null || restart) yield* pullRequests.invalidate({ reference });
+    // Invalidate cached reads before using the newer fingerprint. Open views told here join the
+    // detail read below; told any earlier, their refetch would be a second host request.
+    if (fingerprint !== null || restart) {
+      yield* pullRequests.invalidate({ reference }, { notifyReaders });
+    }
     const [detailRead, activityRead] = yield* Effect.all(
       [
         Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
@@ -1061,29 +1066,29 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           : pullRequests.invalidate({ reference: referenceOf(group) })
         ).pipe(
           Effect.andThen(fingerprintOf(group)),
-          Effect.tap((fingerprint) => {
+          Effect.flatMap((fingerprint) => {
+            if (fingerprint === "paused") return endMergedSnapshots(group).pipe(Effect.asVoid);
             const last = lastReads.get(group.key);
-            // Open pull request views refresh only when the host state moved.
-            return trigger !== "sweep" &&
+            // Open pull request views refresh only when the host state moved. A sweep's first read
+            // knows no earlier state, and telling views about every watch at startup would flood them.
+            const moved =
               fingerprint !== null &&
-              fingerprint !== "paused" &&
-              (last === undefined ||
-                last.status !== fingerprint.status ||
-                last.remarks !== fingerprint.remarks)
-              ? pullRequests.invalidate({ reference: referenceOf(group) }, { notifyReaders: true })
-              : Effect.void;
-          }),
-          Effect.flatMap((fingerprint) =>
-            fingerprint === "paused"
-              ? endMergedSnapshots(group).pipe(Effect.asVoid)
-              : reads.withPermit(
-                  readGroup(group, fingerprint).pipe(
-                    Effect.catchCause(
-                      logFailure("pull request watch check failed", { pullRequest: group.key }),
-                    ),
-                  ),
+              (last === undefined
+                ? trigger !== "sweep"
+                : last.status !== fingerprint.status || last.remarks !== fingerprint.remarks);
+            return reads.withPermit(
+              readGroup(group, fingerprint, moved).pipe(
+                Effect.andThen(
+                  fingerprint === null
+                    ? Effect.void
+                    : pullRequests.confirmWatched(referenceOf(group)),
                 ),
-          ),
+                Effect.catchCause(
+                  logFailure("pull request watch check failed", { pullRequest: group.key }),
+                ),
+              ),
+            );
+          }),
           Effect.andThen(groupRead(group)),
         ),
       { concurrency: "unbounded", discard: true },
