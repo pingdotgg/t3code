@@ -89,9 +89,11 @@ export function closeThreadDevTools(threadRef: ScopedThreadRef): void {
   }
 }
 
-async function reportRecordingFailure(error: unknown): Promise<void> {
+async function reportRecordingFailure(tabId: string, error: unknown): Promise<void> {
   const m = await getMessages();
   toastManager.add({
+    // The Stop button's toast has this id too, so a close during its save shows one toast.
+    id: `stop-recording:${tabId}`,
     type: "error",
     title: m(msg("Unable to stop recording")),
     description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
@@ -138,7 +140,9 @@ export function acquireDesktopTab(
         leases.delete(tabId);
         forgetDevTools(tabId);
         void enqueueDesktopTabOperation(tabId, async () => {
-          await stopBrowserRecording(tabId).catch((error) => void reportRecordingFailure(error));
+          await stopBrowserRecording(tabId).catch(
+            (error) => void reportRecordingFailure(tabId, error),
+          );
           await previewBridge?.closeTab(tabId);
         }).catch(() => undefined);
       }, 0);

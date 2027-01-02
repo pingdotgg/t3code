@@ -810,6 +810,7 @@ export function PreviewView({
         },
         (error) => {
           toastManager.add({
+            id: `stop-recording:${recordingRuntimeTabId}`,
             type: "error",
             title: gt`Unable to stop recording`,
             description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,

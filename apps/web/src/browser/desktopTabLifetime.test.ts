@@ -83,7 +83,9 @@ describe("desktopTabLifetime", () => {
   it("reports a recording that could not be saved when its tab closes", async () => {
     const addToast = vi.spyOn(toastManager, "add").mockReturnValue("toast");
     createTab.mockResolvedValue(undefined);
-    stopBrowserRecording.mockRejectedValueOnce(new Error("No space left on device"));
+    stopBrowserRecording.mockRejectedValueOnce(
+      new Error("Browser recording operation save-artifact failed for tab tab_recording."),
+    );
 
     const tab = acquireDesktopTab("tab_recording");
     await tab.ready;
@@ -92,9 +94,10 @@ describe("desktopTabLifetime", () => {
     await vi.waitFor(() => expect(closeTab).toHaveBeenCalledWith("tab_recording"));
     await vi.waitFor(() =>
       expect(addToast).toHaveBeenCalledExactlyOnceWith({
+        id: "stop-recording:tab_recording",
         type: "error",
         title: "Unable to stop recording",
-        description: "No space left on device",
+        description: "Browser recording operation save-artifact failed for tab tab_recording.",
       }),
     );
   });
