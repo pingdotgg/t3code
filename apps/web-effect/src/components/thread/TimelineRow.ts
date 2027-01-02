@@ -1888,6 +1888,8 @@ function renderUserMessage(
               .attr("hidden", folded && !foldOpen ? "" : undefined)
               // apps/web: Space scrolls a focused folded body instead of typing into the prompt.
               .attr("aria-keyshortcuts", folded ? "Space Shift+Space" : undefined)
+              // Find scrolls this body to a match rather than lifting its height limit.
+              .attr("data-thread-find-scroll", folded ? "" : undefined)
               .class(folded ? "max-h-96 overflow-auto px-3 pb-3" : "")
               .children(
                 !mediaAboveText && mediaBlock,
