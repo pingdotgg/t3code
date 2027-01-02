@@ -1,8 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import {
   createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
   createMergedIssueListAtoms,
+  linkedIssueSummaryTrackers,
+  type SidebarIssueSummary,
 } from "@t3tools/client-runtime/state/issues";
 import {
   createPullRequestEnvironmentAtoms,
@@ -19,6 +22,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
 import type {
   PullRequestListEntry,
   PullRequestListInput,
@@ -271,6 +275,28 @@ export function findCachedPullRequestSummary(
 }
 
 export const issues = createIssueEnvironmentAtoms(connectionAtomRuntime);
+
+const emptySidebarIssueSummary = Atom.make<SidebarIssueSummary>({
+  state: null,
+  openIndices: null,
+});
+
+export function useSidebarLinkedIssueSummary(
+  environmentId: EnvironmentId,
+  links: ReadonlyArray<ThreadIssueLink> | undefined,
+) {
+  const trackers = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) => {
+    const capabilities = links?.length
+      ? configs.get(environmentId)?.environment.capabilities
+      : undefined;
+    return capabilities?.issues === true ? linkedIssueSummaryTrackers(capabilities) : null;
+  });
+  const aggregate =
+    links?.length && trackers
+      ? issues.sidebarSummary(environmentId, links, trackers)
+      : emptySidebarIssueSummary;
+  return useAtomValue(aggregate);
+}
 
 /** Components resolving this during render pass their `useMessages()` m. */
 export function formatQueryError(

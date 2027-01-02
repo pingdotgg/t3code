@@ -5,6 +5,8 @@ import {
   type IssueCommentsPage,
   type IssueListEntry,
   type IssueListResult,
+  type IssueState,
+  type ThreadIssueLink,
 } from "@t3tools/contracts/issue";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -18,9 +20,12 @@ import {
   createMergedIssueListAtoms,
   issueListPersistence,
   mergeIssueListPage,
+  summarizeSidebarIssueStates,
+  visibleLinkedIssues,
   type IssueListTarget,
 } from "./issues.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
+import type { AtomCommandResult } from "./runtime.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
@@ -118,6 +123,63 @@ describe("createIssueCommentPager", () => {
       await pager.loadOlder(registry, read);
       expect(cursors).toEqual(["first-page", "first-page"]);
       expect(ids()).toEqual(["older", "newest"]);
+    } finally {
+      unmount();
+      registry.dispose();
+    }
+  });
+
+  it("drops older pages when the detail refreshes in the background", async () => {
+    const detail = Atom.make(
+      AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
+    );
+    const pager = createIssueCommentPager(detail);
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(pager.view);
+    const ids = () => registry.get(pager.view).comments.map(({ id }) => id);
+    const page = AsyncResult.success<IssueCommentsPage>({
+      comments: [comment("older"), comment("newest")],
+      nextCursor: "second-page",
+    });
+    try {
+      await pager.loadOlder(registry, async () => page);
+      expect(ids()).toEqual(["older", "newest"]);
+
+      registry.set(
+        detail,
+        AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
+      );
+      expect(ids()).toEqual(["newest"]);
+      expect(registry.get(pager.view).nextCursor).toBe("first-page");
+    } finally {
+      unmount();
+      registry.dispose();
+    }
+  });
+
+  it("discards an older page that finishes after the detail snapshot changed", async () => {
+    const detail = Atom.make(
+      AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
+    );
+    const pager = createIssueCommentPager(detail);
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(pager.view);
+    const ids = () => registry.get(pager.view).comments.map(({ id }) => id);
+    const pending = Promise.withResolvers<AtomCommandResult<IssueCommentsPage, unknown>>();
+    try {
+      const loading = pager.loadOlder(registry, () => pending.promise);
+      registry.set(
+        detail,
+        AsyncResult.success({ comments: [comment("reloaded")], commentsCursor: "first-page" }),
+      );
+      pending.resolve(
+        AsyncResult.success({
+          comments: [comment("older"), comment("newest")],
+          nextCursor: "second-page",
+        }),
+      );
+      await loading;
+      expect(ids()).toEqual(["reloaded"]);
     } finally {
       unmount();
       registry.dispose();
@@ -223,5 +285,54 @@ describe("issueListPersistence", () => {
         save: (_, key, payload) => Effect.sync(() => void records.set(key, payload)),
       }),
     );
+  });
+});
+
+describe("summarizeSidebarIssueStates", () => {
+  const open: IssueState = { category: "open", name: "Open" };
+  const closed: IssueState = { category: "closed", name: "Closed", closeReason: "completed" };
+
+  it("counts only the linked issues that are still open", () => {
+    expect(summarizeSidebarIssueStates([closed, open, closed, open])).toEqual({
+      state: open,
+      openIndices: [1, 3],
+    });
+  });
+
+  it("does not claim a count while a linked issue is still loading", () => {
+    expect(summarizeSidebarIssueStates([closed, null, open])).toEqual({
+      state: open,
+      openIndices: null,
+    });
+    expect(summarizeSidebarIssueStates([closed, null])).toEqual({
+      state: null,
+      openIndices: null,
+    });
+  });
+});
+
+describe("visibleLinkedIssues", () => {
+  const linkedIssue = (key: string): ThreadIssueLink => ({
+    tracker: "github" as ThreadIssueLink["tracker"],
+    host: "github.com",
+    scope: "acme/app",
+    key,
+    projectId: "project-1" as ThreadIssueLink["projectId"],
+    url: `https://github.com/acme/app/issues/${key}`,
+    source: "manual",
+    linkedAt: "2026-10-01T00:00:00.000Z",
+    displayKey: `#${key}`,
+    title: `Issue ${key}`,
+  });
+
+  it("keeps only the issues that are still open once their state is known", () => {
+    const issues = [linkedIssue("1"), linkedIssue("2"), linkedIssue("3")];
+    expect(visibleLinkedIssues(issues, [2])).toEqual([issues[2]]);
+    expect(visibleLinkedIssues(issues, [])).toEqual([]);
+  });
+
+  it("keeps every linked issue while the live states are still loading", () => {
+    const issues = [linkedIssue("1"), linkedIssue("2")];
+    expect(visibleLinkedIssues(issues, null)).toBe(issues);
   });
 });
