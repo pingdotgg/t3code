@@ -119,7 +119,7 @@ export function repositoryPathFromRemoteUrl(url: string | null): string | null {
   const remote = decodeGitRemotePathSeparators(url?.trim() ?? "");
   const trimmed = /^(?:ssh|git):\/\//iu.test(remote)
     ? remote.split("?", 1)[0]!
-    : /^https?:\/\//iu.test(remote)
+    : /^(?:https?|entire):\/\//iu.test(remote)
       ? remote.split(/[?#]/u, 1)[0]!
       : remote;
   if (trimmed.length === 0) {
@@ -128,7 +128,7 @@ export function repositoryPathFromRemoteUrl(url: string | null): string | null {
 
   // Split the host first so a short path cannot backtrack into an IPv6 address.
   const prefix =
-    /^(?:(?:ssh|https?|git):\/\/[^/\s]+\/|(?:[^/:\s]+@)?\[[^/\s[\]]+\]:\/?|[^@/:\s]+@[^:/\s]+:\/?|[^@:/\\\s]{2,}:(?!:)\/?)/iu.exec(
+    /^(?:(?:ssh|https?|git|entire):\/\/[^/\s]+\/|(?:[^/:\s]+@)?\[[^/\s[\]]+\]:\/?|[^@/:\s]+@[^:/\s]+:\/?|[^@:/\\\s]{2,}:(?!:)\/?)/iu.exec(
       trimmed,
     );
   if (!prefix) return null;

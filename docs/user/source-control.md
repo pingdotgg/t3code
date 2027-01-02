@@ -13,6 +13,7 @@ Install Git and sign in on the machine running your agents. Enable the host in *
 | Azure DevOps    | `az extension add --name azure-devops` then `az login`                                                                                                           |
 | GitCafe         | Saved token, `CAFE_TOKEN` and `CAFE_HOST`, or `cafe auth login --host https://git.cafe/api`                                                                      |
 | Cursor Origin   | `origin auth login` then `origin auth setup-git` if push prompts                                                                                                 |
+| Entire          | [`entire login`](https://entire.com), see [Entire](#entire)                                                                                                      |
 | TanStack Source | Saved token, `SRC_TOKEN` or `src auth login --web`                                                                                                               |
 
 ### Several GitHub accounts
@@ -30,6 +31,10 @@ For account-wide access, clear **Access token** first and use your Atlassian ema
 ### Bitbucket Data Center
 
 For version 8+, save the server's web URL including any subpath and a repository-write token from **Manage account → HTTP access tokens**. Use `PROJECT/repository` or `~user/repository`. Creating repositories needs project admin access.
+
+### Entire
+
+Repositories with an `entire://` remote are Entire projects (`github.com` clones stay GitHub); create them with `entire repo create`. A trail can span repositories; T3 Code reviews its change in your repository, fetching it from the `entire://` remote without moving your branches, and entire.com change links open in T3 Code. Line comments are Entire findings, repository gates show as `Entire:` checks, and editing a change edits its trail's description (formatting Entire can't keep, such as strikethrough or nested lists, is edited on entire.com).
 
 ## Show Git actions
 

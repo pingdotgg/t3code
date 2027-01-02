@@ -632,7 +632,9 @@ function toPullRequestErrorWith(
     return new PullRequestOperationError({
       operation,
       detail: error.detail,
-      ...(error.reason === "not-found" ? { reason: "not-found" as const } : {}),
+      ...(error.reason === "not-found" || error.reason === "conflict"
+        ? { reason: error.reason }
+        : {}),
       cause: error,
     });
   };
@@ -1952,7 +1954,9 @@ const make = Effect.gen(function* () {
                     projectId: project.project.id,
                     projectTitle: project.project.title,
                     message: repositoryReadError(project.repository, error),
-                    ...(error.reason === "failed" ? {} : { reason: error.reason }),
+                    ...(error.reason === "failed" || error.reason === "conflict"
+                      ? {}
+                      : { reason: error.reason }),
                   },
                 ],
                 // A continuation keeps its cursor so the next load retries the slice that failed.
@@ -3072,6 +3076,7 @@ const make = Effect.gen(function* () {
           );
         }
         return rewrite({
+          expectedBody: input.expectedBody,
           cwd: project.project.workspaceRoot,
           repository: project.repository,
           host: project.host,

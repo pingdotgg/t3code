@@ -110,9 +110,7 @@ export function PullRequestReviewScreen() {
                 ...(reviewedHeadSha ? { expectedHeadSha: reviewedHeadSha } : {}),
                 verdict: verdict.value,
                 body: submitted.summary,
-                comments: submitted.comments.map(
-                  ({ id: _id, headSha: _sha, code: _code, ...comment }) => comment,
-                ),
+                comments: submitted.comments.map(({ id: _id, code: _code, ...comment }) => comment),
               },
             },
             { reportFailure: false },
