@@ -321,6 +321,7 @@ export function makeCursorAgentOptions(input: {
         : { dirs: [...input.runtimePolicy.workspace.extraRoots] }),
       autoReview: policy.autoReview,
       // A captain loads only enterprise hooks. Other sources add MCP servers, hooks and skills.
+      // The user's own rules come through the request context.
       settingSources:
         input.captain === true
           ? ["mdm"]
@@ -3764,8 +3765,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               const durable = agent.session.editsRequestContext === true;
               const durableInstructions = durable ? told.durable(access, captain) : undefined;
               // Restricted agents open without project settings, so their rules come separately.
-              const projectRules =
-                !captain && !cursorLoadsProjectConfig(turnInput.runtimePolicy, platform);
+              const projectRules = captain
+                ? ("user" as const)
+                : !cursorLoadsProjectConfig(turnInput.runtimePolicy, platform);
               // A replay resends the stopped request as written, with any instructions it carried.
               const { message, prompt, instructions, runtimeInstructions } =
                 resume === "native"

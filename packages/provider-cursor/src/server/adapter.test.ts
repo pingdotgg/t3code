@@ -2612,10 +2612,14 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
-  it.live.each(["full-access", "auto"] as const)(
+  it.live.each(["full-access", "auto", "captain"] as const)(
     "loads Cursor rules in %s mode and excludes symlinks to unrelated files",
-    (runtimeMode) =>
+    (mode) =>
       Effect.gen(function* () {
+        const captain = mode === "captain";
+        const runtimeMode = captain ? "full-access" : mode;
+        const threadId = ThreadId.make("cursor-ancestor-rules-thread");
+        if (captain) yield* seedMcpSession(threadId, { capabilities: ["captain"] });
         const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-ancestor-rules-");
         const workspace = path.join(home, "repo");
         const rules = path.join(home, ".cursor", "rules");
@@ -2651,6 +2655,7 @@ describe("CursorAdapter", () => {
           Effect.provide(CursorSdk.layer),
         );
         const { thread } = yield* openCursorHarness({
+          threadId,
           model: "composer-2",
           cwd: workspace,
           environment: { CURSOR_API_KEY: "synthetic-cursor-api-key" },
@@ -2658,22 +2663,28 @@ describe("CursorAdapter", () => {
           open: (openInput) => {
             // No sandbox choice: skips the prewarm store and needs no sandbox support.
             const { sandboxOptions: _, ...local } = openInput.options.local ?? {};
-            return runner.open({ ...openInput, options: { ...openInput.options, local } });
+            return runner.open({ ...openInput, options: { ...openInput.options, local } }).pipe(
+              Effect.map((session) => ({
+                ...session,
+                // The seeded MCP endpoint is not served.
+                send: ({ options: _options, ...input }) => session.send(input),
+              })),
+            );
           },
         });
         yield* thread.startTurn("What is 17 + 25?");
 
         const context = yield* Deferred.await(backend.requestContext);
-        assert.isTrue(context.includes("Project fixture."));
+        assert.equal(context.includes("Project fixture."), !captain);
         assert.isTrue(context.includes("Ancestor markdown fixture."));
         assert.isTrue(context.includes("Ancestor Cursor fixture."));
         assert.isFalse(context.includes("Unrelated fixture."));
         // The SDK's own discovery skips the .cursorignore check for regular .mdc files.
-        if (runtimeMode === "auto") assert.isFalse(context.includes("Ignored fixture."));
+        if (mode !== "full-access") assert.isFalse(context.includes("Ignored fixture."));
         // hooksConfig (28) names the project's configured hook steps.
         assert.equal(
           protoGet(context, 28)?.includes("beforeSubmitPrompt") === true,
-          runtimeMode === "full-access",
+          mode === "full-access",
         );
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
