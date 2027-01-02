@@ -84,6 +84,7 @@ vi.mock("electron", () => ({
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as BrowserSession from "./BrowserSession.ts";
+import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
 const { showMessageBox, showErrorBox } = vi.hoisted(() => ({
   showMessageBox: vi.fn<
@@ -107,7 +108,13 @@ const layerDialog = Layer.succeed(ElectronDialog.ElectronDialog, {
 });
 const layer = BrowserSession.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerDialog, ElectronApp.layer),
+    Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      layerDialog,
+      ElectronApp.layer,
+      DesktopBrowserHost.layer,
+    ),
   ),
 );
 
@@ -118,6 +125,7 @@ const layerDarwin = BrowserSession.layer.pipe(
       NodeCrypto.layer,
       layerDialog,
       ElectronApp.layer,
+      DesktopBrowserHost.layer,
       Layer.succeed(HostProcess.Platform, "darwin"),
     ),
   ),
