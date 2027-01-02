@@ -20,6 +20,20 @@ vi.mock(import("../localApi"), async (original) => ({
 }));
 
 const SIDE_CHAT_TITLE = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة (v2)";
+const browserProfiles = vi.hoisted(() => [
+  { id: "default", name: "Default", kind: "persistent" as const },
+  { id: "focus", name: "Focus", kind: "persistent" as const },
+]);
+vi.mock(import("~/browser/browserDefaults"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useBrowserDefaults: () => ({
+      ...actual.useBrowserDefaults(),
+      profiles: browserProfiles,
+    }),
+  };
+});
 vi.mock(import("../state/threads"), async (original) => {
   const { Atom: EffectAtom } = await import("effect/reactivity");
   const sideChatShellAtom = EffectAtom.make(() => ({
@@ -215,6 +229,63 @@ describe("add surface launcher", () => {
       expect(onAddFiles).toHaveBeenCalledTimes(1);
     });
     await expect.element(menu).not.toBeInTheDocument();
+  });
+
+  it("does not fire root surface shortcuts when typing in the Browser profile submenu", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const onAddFiles = vi.fn();
+    await using _screen = await render(
+      <RightPanelTabs
+        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        open
+        surfaces={[]}
+        activeSurfaceId={null}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        onAddFiles={onAddFiles}
+      >
+        {null}
+      </RightPanelTabs>,
+    );
+
+    expect(await pressModT()).toBe(true);
+    const rootMenu = page.getByRole("menu");
+    await expect.element(rootMenu).toBeVisible();
+    const rootMenuEl = rootMenu.element();
+
+    const browserTrigger = rootMenu.getByRole("menuitem", { name: /^Browser/ });
+    await expect.element(browserTrigger).toBeVisible();
+    browserTrigger.element().focus();
+    await userEvent.keyboard("{ArrowRight}");
+
+    const focusProfile = page.getByRole("menuitem", { name: "Focus" });
+    await expect.element(focusProfile).toBeVisible();
+    await vi.waitFor(() => {
+      const active = document.activeElement;
+      expect(active).not.toBeNull();
+      expect(rootMenuEl.contains(active)).toBe(false);
+      expect(active?.closest('[role="menu"]')?.contains(focusProfile.element())).toBe(true);
+    });
+
+    await userEvent.keyboard("f");
+    expect(onAddFiles).not.toHaveBeenCalled();
+    await expect.element(focusProfile).toBeVisible();
+    await vi.waitFor(() => {
+      expect(
+        focusProfile.element().hasAttribute("data-highlighted") ||
+          document.activeElement === focusProfile.element(),
+      ).toBe(true);
+    });
+
+    await userEvent.keyboard("{ArrowLeft}");
+    await vi.waitFor(() => {
+      expect(rootMenuEl.contains(document.activeElement)).toBe(true);
+    });
+
+    await userEvent.keyboard("f");
+    await vi.waitFor(() => {
+      expect(onAddFiles).toHaveBeenCalledTimes(1);
+    });
+    expect(rootMenuEl.isConnected).toBe(false);
   });
 });
 

@@ -1518,6 +1518,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   }, [props.open, canAddSurface, view]);
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    // Portaled submenus remain React descendants of this popup, so their key events still capture here.
+    if (!isElementOfAnyWindow(event.target) || !event.currentTarget.contains(event.target)) return;
     const action = surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent);
     if (!action) return;
     event.preventDefault();
