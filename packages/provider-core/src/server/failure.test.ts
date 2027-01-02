@@ -60,6 +60,39 @@ it("redacts credentials whose key names end in a credential word", () => {
   );
 });
 
+it("redacts cookie headers in every shape a provider error carries them", () => {
+  const redacted = (message: string) => makeProviderFailure({ message }).message;
+
+  assert.equal(
+    redacted(
+      'fork failed\nCookie: session="quoted-value"; csrf=second-value\nSet-Cookie: sid=first; Expires=Wed, 09 Jun 2027 10:18:14 GMT, tok=after-date\nstatus 401',
+    ),
+    "fork failed\nCookie: [REDACTED]\nSet-Cookie: [REDACTED]\nstatus 401",
+  );
+  assert.equal(
+    redacted(
+      '{"cookie":"session=\\"escaped-value\\"; csrf=x","set-cookie":["sid=abc]def; Path=/","tok=array-second"],"message":"unauthorized"}',
+    ),
+    '{"cookie":[REDACTED],"set-cookie":[REDACTED],"message":"unauthorized"}',
+  );
+  assert.equal(
+    redacted(
+      'body: {\\"cookie\\":\\"session=\\\\\\"nested-value\\\\\\"; csrf=second-value\\",\\"message\\":\\"unauthorized\\"}\nstatus 401',
+    ),
+    'body: {\\"cookie\\":[REDACTED]\nstatus 401',
+  );
+  assert.equal(redacted('{"set-cookie":["sid=cut-off'), '{"set-cookie":[REDACTED]');
+  assert.equal(redacted('Cookie: "bare-value"; csrf=second\nnext'), "Cookie: [REDACTED]\nnext");
+  assert.equal(
+    redacted('{"cookie":"next=\\"https://example.test/path\\"; csrf=after-url","message":"no"}'),
+    '{"cookie":[REDACTED],"message":"no"}',
+  );
+  assert.equal(
+    redacted('{"password":"secret-prefix cookie=x","message":"no"}'),
+    '{"password":"[REDACTED]","message":"no"}',
+  );
+});
+
 it("reports an oversized provider request as not retryable instead of the gateway's error page", () => {
   for (const message of [
     "413 <html>\n<head><title>413 Request Entity Too Large</title></head>\n<body>\n<center><h1>413 Request Entity Too Large</h1></center>\n<hr><center>nginx</center>\n</body>\n</html>",

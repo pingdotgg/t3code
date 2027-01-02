@@ -10084,6 +10084,7 @@ describe("ClaudeAdapter rollback", () => {
         assert.equal(side.claude.forkCalls()[1]?.options.upToMessageId, cursor);
         const finishedError = yield* forkAfterTwoWakes("completed").pipe(Effect.flip);
         assert.instanceOf(finishedError, ProviderAdapter.ProviderAdapterForkThreadError);
+        assert.include(String(finishedError.cause), "no SDK assistant message cursor");
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
