@@ -178,6 +178,8 @@ export function wslImagePasteReader(data: DataTransfer, trusted: boolean) {
 export function shouldPasteToFocusComposer(event: ClipboardEvent): boolean {
   const clipboardData = event.clipboardData;
   if (!clipboardData) return false;
+  // A focused device screen takes the paste, even with other text selected.
+  if (eventDocument(event).activeElement?.closest('[role="application"]')) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
   if (
     clipboardData.getData("text/plain").length > 0 ||

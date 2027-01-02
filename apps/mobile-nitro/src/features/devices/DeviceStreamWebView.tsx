@@ -6,9 +6,11 @@ import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { t3Platform } from "../../platform/native.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { type RunScript, WebView } from "../../ui/WebView.tsx";
 import deviceStreamScript from "./deviceStream.generated.ts";
 import {
@@ -174,6 +176,20 @@ function DeviceStreamDocumentView(
     run.current?.(`window.T3DeviceStream?.command(${JSON.stringify(button)});`);
   };
 
+  const paste = () => {
+    const answer = (text: string | null) =>
+      run.current?.(`window.T3DeviceStream?.paste(${JSON.stringify(text)});`);
+    void t3Platform()
+      .pastedText()
+      .then(
+        (text) => answer(text ?? null),
+        () => {
+          answer(null);
+          void showAlert(m(msg("Could not read the clipboard")), "");
+        },
+      );
+  };
+
   useImperativeHandle(ref, () => ({
     home: () => command("home"),
     back: () => command("back"),
@@ -214,6 +230,7 @@ function DeviceStreamDocumentView(
           if (message?.type === "unauthorized") handlers.current.onUnauthorized();
           else if (message?.type === "input") handlers.current.onInputConnected(message.connected);
           else if (message?.type === "retry") onRetry();
+          else if (message?.type === "paste") paste();
           else if (message?.type === "status") {
             clearBootstrapTimer();
             if (message.status === "error") {

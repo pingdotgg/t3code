@@ -1,5 +1,6 @@
 import { Button } from "../../components/ui/Button";
 import deviceStreamScript from "@t3tools/mobile-device-stream";
+import * as Clipboard from "expo-clipboard";
 import {
   useEffectEvent,
   useImperativeHandle,
@@ -16,6 +17,7 @@ import type { DeviceStreamStatus } from "@t3tools/client-runtime/device/stream";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { type MessageResolver } from "../../i18n/messages";
 
 import {
@@ -170,6 +172,16 @@ function DeviceStreamDocumentView({
       `window.T3DeviceStream?.command(${JSON.stringify(button)}); true;`,
     );
   };
+  const paste = () => {
+    const answer = (text: string | null) =>
+      webView.current?.injectJavaScript(
+        `window.T3DeviceStream?.paste(${JSON.stringify(text)}); true;`,
+      );
+    void Clipboard.getStringAsync().then(answer, () => {
+      answer(null);
+      Dialog.alert(m(msg("Could not read the clipboard")));
+    });
+  };
   useImperativeHandle(ref, () => ({
     home: () => command("home"),
     back: () => command("back"),
@@ -207,6 +219,7 @@ function DeviceStreamDocumentView({
           if (message?.type === "unauthorized") void onUnauthorized();
           else if (message?.type === "input") void onInputConnected(message.connected);
           else if (message?.type === "retry") onRetry();
+          else if (message?.type === "paste") paste();
           else if (message?.type === "status") {
             clearBootstrapTimer();
             if (message.status === "error")

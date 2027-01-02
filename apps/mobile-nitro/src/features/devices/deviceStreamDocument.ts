@@ -52,7 +52,7 @@ export function deviceStreamMessage(data: string) {
   try {
     const message: unknown = JSON.parse(data);
     if (typeof message !== "object" || message === null || !("type" in message)) return null;
-    if (message.type === "unauthorized" || message.type === "retry") {
+    if (message.type === "unauthorized" || message.type === "retry" || message.type === "paste") {
       return { type: message.type } as const;
     }
     if (

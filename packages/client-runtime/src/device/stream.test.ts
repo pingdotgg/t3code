@@ -145,6 +145,68 @@ describe("native device stream transport", () => {
       expect(vi.getTimerCount()).toBe(0);
     },
   );
+
+  it("holds iOS input typed right after a paste until the simulator has pasted", async () => {
+    const { client, opened } = setup("ios");
+    client.start();
+    try {
+      const socket = await opened;
+      socket.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+      const sentTags = () => socket.send.mock.calls.map(([packet]) => packet[0]);
+
+      client.sendText("first");
+      client.sendTouch("begin", 0.5, 0.5);
+      client.sendTouch("end", 0.5, 0.5);
+      client.sendKey({ code: "Enter" } as KeyboardEvent, "down");
+      client.sendTouch("begin", 0.5, 0.5);
+      client.sendText("second");
+      client.sendKey({ code: "Enter" } as KeyboardEvent, "down");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sentTags()).toEqual([0x12, 0x03, 0x03]);
+
+      socket.onmessage?.({ data: Uint8Array.of(0x92).buffer });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sentTags()).toEqual([0x12, 0x03, 0x03, 0x06, 0x03, 0x12]);
+
+      socket.onmessage?.({ data: Uint8Array.of(0x92).buffer });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sentTags()).toEqual([0x12, 0x03, 0x03, 0x06, 0x03, 0x12, 0x06]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("drops only the key presses behind a paste the iOS simulator rejects", async () => {
+    const { client, opened } = setup("ios");
+    client.start();
+    try {
+      const socket = await opened;
+      socket.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+      client.sendText("text");
+      socket.send.mockClear();
+      client.sendKey({ code: "ControlLeft" } as KeyboardEvent, "up");
+
+      const reply = new TextEncoder().encode(JSON.stringify({ ok: false, error: "busy" }));
+      socket.onmessage?.({ data: Uint8Array.of(0x92, ...reply).buffer });
+      client.sendKey({ code: "Enter" } as KeyboardEvent, "down");
+      client.sendKey({ code: "Enter" } as KeyboardEvent, "up");
+      client.pressButton("home");
+      client.sendText("retry");
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      const sent = socket.send.mock.calls.map(([packet]) =>
+        JSON.parse(new TextDecoder().decode(packet.subarray(1))),
+      );
+      expect(sent).toEqual([
+        { type: "up", usage: 0xe0 },
+        { type: "up", usage: 0x28 },
+        { button: "home" },
+        { requestId: 1, text: "retry" },
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
 });
 
 describe("iOS keypad protocol", () => {

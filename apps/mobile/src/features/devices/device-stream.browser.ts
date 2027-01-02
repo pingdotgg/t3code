@@ -1,5 +1,6 @@
 import {
   createDeviceStreamClient,
+  isDevicePasteChord,
   type DeviceScreenSize,
 } from "@t3tools/client-runtime/device/stream";
 
@@ -12,6 +13,7 @@ declare global {
 }
 
 let activeClient: ReturnType<typeof createDeviceStreamClient> | null = null;
+let finishPaste: ((text: string | null) => void) | null = null;
 
 // The WebView has no catalogs: status details leave marked, and React Native resolves them.
 const keepMarked = ((message: string) => message) as NonNullable<
@@ -21,6 +23,12 @@ const keepMarked = ((message: string) => message) as NonNullable<
 export function stop() {
   activeClient?.stop();
   activeClient = null;
+  finishPaste = null;
+}
+
+/** The app's answer to a `paste` message: the clipboard text, or null without any. */
+export function paste(text: string | null) {
+  finishPaste?.(text);
 }
 
 export function command(button: "home" | "back" | "appSwitcher" | "rotate") {
@@ -184,12 +192,43 @@ export function start(configuration: DeviceStreamConfiguration) {
   frame.addEventListener("pointerup", endTouch);
   frame.addEventListener("pointercancel", endTouch);
   frame.addEventListener("lostpointercapture", endTouch);
+  let heldKeys: Array<[event: KeyboardEvent, phase: "down" | "up"]> | null = null;
+  const sendKey = (event: KeyboardEvent, phase: "down" | "up") => {
+    if (heldKeys) heldKeys.push([event, phase]);
+    else client.sendKey(event, phase);
+  };
+  finishPaste = (text) => {
+    const held = heldKeys ?? [];
+    heldKeys = null;
+    if (text) {
+      client.sendText(text);
+      // The text replaces the chord. Without text, the simulator pastes its own clipboard.
+      held.shift();
+    }
+    for (const [event, phase] of held) client.sendKey(event, phase);
+  };
+  // A copy inside the simulator stays there, so the next paste does too, until the user leaves the
+  // screen, where they could copy something newer.
+  let simulatorCopied = false;
+  const forgetSimulatorCopy = () => {
+    simulatorCopied = false;
+  };
+  frame.addEventListener("blur", forgetSimulatorCopy);
+  window.addEventListener("blur", forgetSimulatorCopy);
   frame.addEventListener("keydown", (event) => {
     if (!inputConnected) return;
     event.preventDefault();
-    client.sendKey(event, "down");
+    if (platform === "ios" && event.metaKey && ["c", "x"].includes(event.key.toLowerCase()))
+      simulatorCopied = true;
+    // Simlock's input socket takes keys but no text.
+    if (!isDevicePasteChord(event) || simulatorCopied || configuration.serveSimOnly)
+      return sendKey(event, "down");
+    if (heldKeys) return;
+    // WebKit on iOS fires no paste event outside editable content, so the app reads the clipboard.
+    heldKeys = [[event, "down"]];
+    post({ type: "paste" });
   });
-  frame.addEventListener("keyup", (event) => client.sendKey(event, "up"));
+  frame.addEventListener("keyup", (event) => sendKey(event, "up"));
   window.addEventListener("pagehide", stop, { once: true });
   post({ type: "input", connected: false });
   client.start();

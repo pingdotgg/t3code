@@ -26,7 +26,12 @@ import {
   type DeviceStreamSession,
   IDLE_DEVICE_STREAM_STATE,
 } from "./deviceStreamSession";
-import type { DeviceHardwareButton, DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
+import {
+  isDevicePasteChord,
+  type DeviceHardwareButton,
+  type DeviceScreenSize,
+} from "@t3tools/client-runtime/device/stream";
+import { browserClientOs } from "~/connection/clientMetadata";
 import { observeResize } from "~/lib/observeResize";
 import { isPressMove } from "~/lib/pressPointer";
 
@@ -154,6 +159,13 @@ export function DeviceStreamView(props: {
     return () => canvas.remove();
   };
 
+  const pasteCaret = useRef<HTMLDivElement | null>(null);
+  const parkPasteCaret = (screenElement: HTMLElement) => {
+    if (!pasteCaret.current) return;
+    pasteCaret.current.focus({ preventScroll: true });
+    screenElement.focus({ preventScroll: true });
+  };
+
   const aspect = screenAspect(props.platform, screen);
 
   const retainingFrame =
@@ -184,7 +196,22 @@ export function DeviceStreamView(props: {
       );
     };
     update();
-    return observeResize(element, update);
+    const stopResize = observeResize(element, update);
+    const { ownerDocument } = element;
+    const onPaste = (event: ClipboardEvent) => {
+      if (ownerDocument.activeElement !== element) return;
+      const text = event.clipboardData?.getData("text/plain");
+      if (!text) return;
+      event.preventDefault();
+      event.stopPropagation();
+      client?.sendText(text);
+    };
+    // Chromium fires a paste at the selected text, which can be in the composer.
+    ownerDocument.addEventListener("paste", onPaste, true);
+    return () => {
+      stopResize();
+      ownerDocument.removeEventListener("paste", onPaste, true);
+    };
   };
   const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset);
 
@@ -341,29 +368,41 @@ export function DeviceStreamView(props: {
         aria-label={
           props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`
         }
+        onFocus={(event) => {
+          if (event.target === event.currentTarget && event.relatedTarget !== pasteCaret.current)
+            parkPasteCaret(event.currentTarget);
+        }}
+        // A tap moves the caret after it moves focus.
+        onClick={(event) => {
+          if (event.currentTarget.ownerDocument.activeElement === event.currentTarget)
+            parkPasteCaret(event.currentTarget);
+        }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget || !client || !inputState.connected) return;
           if (event.metaKey && !["r", "R"].includes(event.key)) return;
           // Let browser paste chords fire the paste event.
-          if (
-            (event.ctrlKey && (event.key === "v" || event.key === "V")) ||
-            (event.shiftKey && event.key === "Insert")
-          ) {
-            return;
-          }
+          if (isDevicePasteChord(event)) return;
           event.preventDefault();
           client.sendKey(event.nativeEvent, "down");
-        }}
-        onPaste={(event) => {
-          if (event.target !== event.currentTarget) return;
-          event.preventDefault();
-          client?.sendText(event.clipboardData.getData("text/plain"));
         }}
         onKeyUp={(event) => {
           if (event.target !== event.currentTarget) return;
           client?.sendKey(event.nativeEvent, "up");
         }}
       >
+        {browserClientOs(navigator) === "iOS" ? (
+          // Safari on iOS fires paste only while the caret is in editable content. Focusing the
+          // screen leaves the caret here, and keys still go to the screen.
+          <div
+            ref={pasteCaret}
+            contentEditable
+            suppressContentEditableWarning
+            inputMode="none"
+            tabIndex={-1}
+            aria-hidden
+            className="pointer-events-none absolute top-0 left-0 size-px overflow-hidden opacity-0"
+          />
+        ) : null}
         <div
           className={cn("relative select-none", showPhone && "invisible pointer-events-none")}
           style={{ width: frame.width, height: frame.height }}

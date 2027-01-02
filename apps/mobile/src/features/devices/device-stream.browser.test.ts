@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { start, stop } from "./device-stream.browser";
+import { paste, start, stop } from "./device-stream.browser";
 
 const envelope = (tag: number, payload: number[]) => {
   const length = 1 + payload.length;
@@ -17,6 +17,9 @@ const envelope = (tag: number, payload: number[]) => {
 function viewerFixture(supported: boolean) {
   vi.useFakeTimers();
   const configured: string[] = [];
+  const sockets: Array<{ onmessage: ((event: { data: ArrayBuffer }) => void) | null }> = [];
+  const sent: Array<[tag: number, payload: unknown]> = [];
+  const posted: string[] = [];
   vi.stubGlobal(
     "VideoDecoder",
     class {
@@ -38,8 +41,15 @@ function viewerFixture(supported: boolean) {
     "WebSocket",
     class {
       static OPEN = 1;
-      readyState = 0;
-      send() {}
+      readyState = 1;
+      binaryType = "";
+      onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
+      constructor() {
+        sockets.push(this);
+      }
+      send(packet: Uint8Array) {
+        sent.push([packet[0]!, JSON.parse(new TextDecoder().decode(packet.subarray(1)))]);
+      }
       close() {}
     },
   );
@@ -59,7 +69,9 @@ function viewerFixture(supported: boolean) {
       ),
     );
   });
-  vi.stubGlobal("ReactNativeWebView", { postMessage() {} });
+  vi.stubGlobal("ReactNativeWebView", {
+    postMessage: (message: string) => posted.push(JSON.parse(message).type),
+  });
   start({
     platform: "ios",
     deviceId: "sim",
@@ -82,7 +94,7 @@ function viewerFixture(supported: boolean) {
       reconnectingControls: "Reconnecting device controls...",
     },
   });
-  return { configured, requested, videoBodies };
+  return { configured, requested, videoBodies, sockets, sent, posted };
 }
 
 describe("native iOS simulator viewer", () => {
@@ -117,6 +129,52 @@ describe("native iOS simulator viewer", () => {
         screen.dispatchEvent(tab);
         expect(tab.defaultPrevented).toBe(false);
       }
+    } finally {
+      stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  const key = (type: "down" | "up", usage: number) => [0x06, { type, usage }];
+  it.each([
+    {
+      name: "pastes this device's clipboard before Enter",
+      copyFirst: false,
+      clipboard: "https://t3.codes",
+      expected: [[0x12, { requestId: 1, text: "https://t3.codes" }], key("down", 0x28)],
+    },
+    {
+      name: "lets the simulator paste its own clipboard when this device has no text",
+      copyFirst: false,
+      clipboard: null,
+      expected: [key("down", 0x19), key("down", 0x28)],
+    },
+    {
+      name: "lets the simulator paste what was just copied in it",
+      copyFirst: true,
+      clipboard: "https://t3.codes",
+      expected: [key("down", 0x06), key("down", 0x19), key("down", 0x28)],
+    },
+  ])("$name", async ({ copyFirst, clipboard, expected }) => {
+    try {
+      const { sockets, sent, posted } = viewerFixture(true);
+      await vi.advanceTimersByTimeAsync(0);
+      const receive = (tag: number) => sockets[0]!.onmessage?.({ data: Uint8Array.of(tag).buffer });
+      receive(0x83);
+      const screen = document.querySelector<HTMLElement>('[role="application"]')!;
+      const press = (init: KeyboardEventInit) =>
+        screen.dispatchEvent(new KeyboardEvent("keydown", { ...init, cancelable: true }));
+      if (copyFirst) press({ key: "c", code: "KeyC", metaKey: true });
+      press({ key: "v", code: "KeyV", metaKey: true });
+      press({ key: "Enter", code: "Enter" });
+      if (posted.includes("paste")) {
+        expect(sent).toEqual([]);
+        paste(clipboard);
+        receive(0x92);
+      }
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sent).toEqual(expected);
     } finally {
       stop();
       vi.useRealTimers();
