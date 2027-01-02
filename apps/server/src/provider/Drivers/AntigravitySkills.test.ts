@@ -302,6 +302,32 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     }),
   );
 
+  it.effect("lists ~/.agents/skills beside a skills.json an earlier T3 generated", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const configSkills = path.join(input.userHome, ".gemini", "config", "skills");
+      yield* writeSkill(path.join(configSkills, "other"), "---\nname: other\n---\n");
+      yield* writeSkill(
+        path.join(input.userHome, ".agents", "skills", "shared"),
+        "---\nname: shared\n---\n",
+      );
+      const profileConfig = path.join(input.profileDirectory, "config");
+      yield* fileSystem.makeDirectory(profileConfig, { recursive: true });
+      // Written before T3 referenced ~/.agents/skills; the next launch adds the manifest.
+      yield* fileSystem.writeFileString(
+        path.join(profileConfig, "skills.json"),
+        `${JSON.stringify({ entries: [{ path: configSkills }] })}\n`,
+      );
+
+      assert.deepEqual(
+        (yield* discoverAntigravitySkills(input)).map(({ name }) => name),
+        ["other", "shared"],
+      );
+    }),
+  );
+
   it.effect("leaves ~/.agents/skills to the filter of the user's own skills.json", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -391,7 +417,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
 
   // Root reads any file, and Windows ignores the mode, so neither can make a skill unreadable.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
-    "keeps the other skills when a built-in skill cannot be read",
+    "keeps the other skills when a built-in or ~/.agents/skills skill cannot be read",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -406,6 +432,11 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           "---\nname: guide\n---\n",
         );
         yield* fileSystem.chmod(guidePath, 0o000);
+        const privatePath = yield* writeSkill(
+          path.join(input.userHome, ".agents", "skills", "private"),
+          "---\nname: private\n---\n",
+        );
+        yield* fileSystem.chmod(privatePath, 0o000);
 
         assert.deepEqual(yield* discoverAntigravitySkills(input), [
           { name: "review", path: reviewPath, scope: "project", enabled: true },

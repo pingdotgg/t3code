@@ -25,7 +25,10 @@ import {
   antigravityHomeAgentsSkillsConfig,
   antigravityHomeAgentsSkillsDirectory,
   antigravityUserSkillDirectories,
+  decodeAntigravityProfileSkillsConfig,
+  encodeAntigravityProfileSkillsConfig,
   findShadowedAntigravityHomeAgentsSkills,
+  isGeneratedAntigravityProfileSkillsConfig,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
 
@@ -390,15 +393,6 @@ const isSymlink = (fs: FileSystem.FileSystem, filePath: string) =>
     Effect.orElseSucceed(() => false),
   );
 
-const ProfileSkillsConfigPath = Schema.Struct({ path: Schema.String });
-const ProfileSkillsConfigJson = Schema.fromJsonString(
-  Schema.Struct({
-    inherits: Schema.optional(Schema.Array(ProfileSkillsConfigPath)),
-    entries: Schema.optional(Schema.Array(ProfileSkillsConfigPath)),
-  }),
-);
-const decodeProfileSkillsConfig = Schema.decodeUnknownOption(ProfileSkillsConfigJson);
-const encodeProfileSkillsConfig = Schema.encodeSync(ProfileSkillsConfigJson);
 // agy reads ~/.agents/skills only next to ~/.gemini. T3's entry for it excludes folders, so it has
 // a manifest of its own that skills.json inherits: a skills.json with such an entry is the user's.
 const encodeHomeAgentsSkillsConfig = Schema.encodeSync(
@@ -463,32 +457,9 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
       const references =
         current === undefined
           ? undefined
-          : Option.getOrUndefined(decodeProfileSkillsConfig(current));
+          : Option.getOrUndefined(decodeAntigravityProfileSkillsConfig(current));
       if (current !== undefined && current !== "") {
-        const inheritPaths = references?.inherits?.map((inherited) => inherited.path);
-        // Inherits must be the user's skills.json and T3's ~/.agents/skills manifest, in our order.
-        const hasInherits =
-          inheritPaths !== undefined &&
-          inheritPaths.length > 0 &&
-          inheritPaths.join("\0") ===
-            [userSkillsJson, homeAgentsJson]
-              .filter((config) => inheritPaths.includes(config))
-              .join("\0");
-        const entryPaths = references?.entries?.map((entry) => entry.path);
-        // Entries must be our global roots in our order, with no extras or duplicates.
-        const hasEntries =
-          entryPaths !== undefined &&
-          entryPaths.length > 0 &&
-          entryPaths.join("\0") ===
-            userSkillDirectories.filter((directory) => entryPaths.includes(directory)).join("\0");
-        // Decoding drops unknown keys such as include_only, so only an exact re-encode is ours.
-        const isGenerated =
-          references !== undefined &&
-          `${encodeProfileSkillsConfig(references)}\n` === current &&
-          (references.inherits === undefined || hasInherits) &&
-          (references.entries === undefined || hasEntries) &&
-          (hasInherits || hasEntries);
-        if (!isGenerated) {
+        if (!isGeneratedAntigravityProfileSkillsConfig(path, input, current)) {
           const legacyCopy = yield* fs
             .readFileString(path.join(input.profileDirectory, ".t3-rule-copies.json"))
             .pipe(
@@ -532,7 +503,7 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
       const desired =
         entries.length === 0 && inherits.length === 0
           ? undefined
-          : `${encodeProfileSkillsConfig({
+          : `${encodeAntigravityProfileSkillsConfig({
               ...(inherits.length > 0 ? { inherits } : {}),
               ...(entries.length > 0 ? { entries } : {}),
             })}\n`;

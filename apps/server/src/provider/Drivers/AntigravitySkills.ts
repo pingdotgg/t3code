@@ -2,6 +2,7 @@ import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { compareEntryNames, resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -46,6 +47,56 @@ export const antigravityHomeAgentsSkillsDirectory = (path: Path.Path, userHome: 
 /** T3's own manifest for ~/.agents/skills, inherited by the profile's generated skills.json. */
 export const antigravityHomeAgentsSkillsConfig = (path: Path.Path, profileDirectory: string) =>
   path.join(profileDirectory, "config", "t3-agents-skills.json");
+
+const ProfileSkillsConfigPath = Schema.Struct({ path: Schema.String });
+const ProfileSkillsConfigJson = Schema.fromJsonString(
+  Schema.Struct({
+    inherits: Schema.optional(Schema.Array(ProfileSkillsConfigPath)),
+    entries: Schema.optional(Schema.Array(ProfileSkillsConfigPath)),
+  }),
+);
+export const decodeAntigravityProfileSkillsConfig =
+  Schema.decodeUnknownOption(ProfileSkillsConfigJson);
+export const encodeAntigravityProfileSkillsConfig = Schema.encodeSync(ProfileSkillsConfigJson);
+
+/** Whether T3 wrote this profile skills.json, by this or an earlier version: a launch rewrites it. */
+export function isGeneratedAntigravityProfileSkillsConfig(
+  path: Path.Path,
+  input: { readonly userHome: string; readonly profileDirectory: string },
+  contents: string,
+): boolean {
+  const references = Option.getOrUndefined(decodeAntigravityProfileSkillsConfig(contents));
+  if (references === undefined) return false;
+  const userGemini = path.join(input.userHome, ".gemini");
+  const inheritPaths = references.inherits?.map((inherited) => inherited.path);
+  // Inherits must be the user's skills.json and T3's ~/.agents/skills manifest, in our order.
+  const hasInherits =
+    inheritPaths !== undefined &&
+    inheritPaths.length > 0 &&
+    inheritPaths.join("\0") ===
+      [
+        path.join(userGemini, "config", "skills.json"),
+        antigravityHomeAgentsSkillsConfig(path, input.profileDirectory),
+      ]
+        .filter((config) => inheritPaths.includes(config))
+        .join("\0");
+  const entryPaths = references.entries?.map((entry) => entry.path);
+  // Entries must be our global roots in our order, with no extras or duplicates.
+  const hasEntries =
+    entryPaths !== undefined &&
+    entryPaths.length > 0 &&
+    entryPaths.join("\0") ===
+      antigravityUserSkillDirectories(path, userGemini)
+        .filter((directory) => entryPaths.includes(directory))
+        .join("\0");
+  // Decoding drops unknown keys such as include_only, so only an exact re-encode is ours.
+  return (
+    `${encodeAntigravityProfileSkillsConfig(references)}\n` === contents &&
+    (references.inherits === undefined || hasInherits) &&
+    (references.entries === undefined || hasEntries) &&
+    (hasInherits || hasEntries)
+  );
+}
 
 /** Scope of the skills agy bundles. agy activates only some of them, and lists those as commands. */
 export const ANTIGRAVITY_BUILTIN_SKILL_SCOPE = "system";
@@ -369,7 +420,7 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
   let budget = newScanBudget();
   const skillsByName = new Map<string, ServerProviderSkill>();
   // T3's ~/.agents/skills entry, scanned after the plugins. Undefined when the profile has a
-  // skills.json that does not inherit T3's manifest: agy then loads nothing through it.
+  // skills.json of the user's own: T3 adds no manifest to it, so agy loads nothing through one.
   let homeAgentsFilter: SkillEntryFilter | undefined = EMPTY_SKILL_FILTER;
   // The user's own reference and its filters decide what loads from the folder; T3 adds nothing.
   let userReferencesHomeAgents = false;
@@ -496,7 +547,6 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
     // bytes from the user's skills.
     const isHomeAgentsConfig = resolvedConfigPath === homeAgentsConfig;
     const isGeneratedConfig = isHomeAgentsConfig || resolvedConfigPath === profileSkillsConfig;
-    if (resolvedConfigPath === profileSkillsConfig) homeAgentsFilter = undefined;
     const byteLimit = isGeneratedConfig
       ? MAX_SKILL_BYTES
       : Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
@@ -511,6 +561,13 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
       resolvedConfigPath,
     );
     if (raw === undefined) return;
+    if (
+      resolvedConfigPath === profileSkillsConfig &&
+      raw !== "" &&
+      !isGeneratedAntigravityProfileSkillsConfig(path, input, raw)
+    ) {
+      homeAgentsFilter = undefined;
+    }
     if (!isGeneratedConfig) budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
     const parsed = decodeSkillsConfig(raw);
     if (parsed._tag === "None") return;
@@ -689,12 +746,9 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
     }
   }
   if (homeAgentsFilter !== undefined && !userReferencesHomeAgents) {
-    // Like the bundled skills below, the ones that do not fit the budget are left out.
+    // Optional like the bundled skills below: what cannot be read or does not fit is left out.
     yield* scanHomeAgentsSkills(homeAgentsFilter).pipe(
-      Effect.catchIf(
-        (error) => error.reason === "scan-budget-exhausted",
-        () => Effect.void,
-      ),
+      Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.void }),
     );
   }
   // agy unpacks its bundled skills into GEMINI_HOME. Scanned last so a user's skill of the same name
