@@ -384,6 +384,8 @@ export async function connect(names: ReadonlyArray<string>): Promise<Phone[]> {
   }
   const [first] = phones;
   if (first === undefined) throw new Error("Name a phone with --device.");
+  if (new Set(phones.map((phone) => phone.id)).size < phones.length)
+    throw new Error("The same phone is named twice.");
   if (phones.some((phone) => phone.platform !== first.platform))
     throw new Error("All phones of one experiment must use the same platform.");
   return phones;

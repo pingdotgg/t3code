@@ -215,10 +215,6 @@ export async function runExperiment(options: RunOptions) {
       }
     };
 
-    const release = await acquireLock(
-      `phone-${phone.id}`,
-      `pid ${NodeProcess.pid}, ${plan.scenario}, since ${new Date().toISOString()}`,
-    );
     let before: string | null = null;
     let touched = false;
     let had = false;
@@ -347,7 +343,7 @@ export async function runExperiment(options: RunOptions) {
         }
       }
       await undo("restore the screen settings", phone.restore);
-      release();
+      locks.get(phone.id)!();
     }
   };
 
@@ -362,6 +358,13 @@ export async function runExperiment(options: RunOptions) {
     }
     return paired.promise;
   };
+
+  // All of them first, and in one order, so two runs can never wait for each other.
+  const locks = new Map<string, () => void>();
+  for (const { id } of phones.toSorted((left, right) => left.id.localeCompare(right.id))) {
+    const owner = `pid ${NodeProcess.pid}, ${plan.scenario}, since ${new Date().toISOString()}`;
+    locks.set(id, await acquireLock(`phone-${id}`, owner));
+  }
 
   const results = await Promise.allSettled(
     phones.map((phone, place) =>
