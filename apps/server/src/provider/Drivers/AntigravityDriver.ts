@@ -66,6 +66,7 @@ import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
+  ANTIGRAVITY_CAPTAIN_AGENT_NAME,
   ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
   AntigravityHelperResourceError,
   antigravityAuthConfigIssue,
@@ -132,6 +133,7 @@ const sharedProcessKey = (
   executable: AntigravityInstallation.AntigravityExecutable,
   { process, session }: ReturnType<typeof splitSessionEnvironment>,
   mcpServers: ReadonlyArray<McpServer>,
+  agent?: string,
 ) =>
   JSON.stringify([
     executable.executablePath,
@@ -143,6 +145,7 @@ const sharedProcessKey = (
         return url.startsWith(`${session.T3_ACP_MCP_ENDPOINT}/`) ? String(server.name) : url;
       })
       .toSorted(),
+    ...(agent === undefined ? [] : [agent]),
   ]);
 
 const RememberedRuntimeModes = Schema.fromJsonString(
@@ -664,6 +667,7 @@ export const AntigravityDriver: ProviderDriver<
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      agent?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -680,6 +684,7 @@ export const AntigravityDriver: ProviderDriver<
           detail: authConfigIssue,
         });
       }
+      const captain = agent === ANTIGRAVITY_CAPTAIN_AGENT_NAME;
       // Thread variables affect the child environment, while health and startup select the same provider executable.
       const executable = yield* installation.acquire(settings.binaryPath, processEnvironment).pipe(
         Effect.mapError(
@@ -697,6 +702,7 @@ export const AntigravityDriver: ProviderDriver<
         baseEnv: processEnvironment,
         auth,
         userHome,
+        ...(captain ? { captain: true } : {}),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -720,12 +726,15 @@ export const AntigravityDriver: ProviderDriver<
         ),
       );
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
+      // Captain agents disable profile MCP inheritance (`inheritMcp: false`), so none are loaded.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
-      const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
-      );
+      const profileMcpNames = captain
+        ? []
+        : yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          );
       const logFile =
         profileMcpLogFile === undefined
           ? undefined
@@ -745,6 +754,7 @@ export const AntigravityDriver: ProviderDriver<
           baseEnv,
           auth,
           logFile,
+          agent,
         }),
       };
     });
@@ -848,14 +858,17 @@ export const AntigravityDriver: ProviderDriver<
         processEnvironment: threadEnvironment,
         profileMcpLogFile,
         profileMcpCsrfToken,
+        captain,
         ...runtimeInput
       } = input;
+      const agent = captain === true ? ANTIGRAVITY_CAPTAIN_AGENT_NAME : undefined;
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
+        agent,
       );
       // Kept out of `spawn`: a token of its own in the shared process key would stop all sharing.
       const csrfEnvironment =
@@ -891,7 +904,7 @@ export const AntigravityDriver: ProviderDriver<
               threadId: shared.session.T3CODE_THREAD_ID,
               connect: sharedProcesses
                 .connect({
-                  key: sharedProcessKey(executable, shared, mcpServers),
+                  key: sharedProcessKey(executable, shared, mcpServers, agent),
                   start: startSharedProcess(
                     spawnAcpAgent,
                     // The process outlives this thread, so it must not hold on to its worktree.
@@ -1390,11 +1403,12 @@ export const AntigravityDriver: ProviderDriver<
             provider
               .onSessionStarted(started, cwd, session)
               .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
-          onSessionEvent: (event, cwd) => {
+          onSessionEvent: (event, cwd, session) => {
             if (event._tag === "ConfigOptionsUpdated") {
               return provider.onConfigOptionsUpdated(event.configOptions);
             }
-            return event._tag === "AvailableCommandsUpdated"
+            // Captain sessions run a restricted agent whose slash commands omit commands like /goal.
+            return event._tag === "AvailableCommandsUpdated" && session?.captain !== true
               ? provider.onAvailableCommands(event.availableCommands, cwd)
               : Effect.void;
           },

@@ -31,6 +31,22 @@ export const ANTIGRAVITY_AUTH_STDOUT_PREFIX =
 export const ANTIGRAVITY_AUTH_BROWSER_MARKER = "__T3_ANTIGRAVITY_AUTH_URL__";
 export const ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE =
   "Sign in to Antigravity in Settings before you continue.";
+/**
+ * Custom agy agent used for captain sessions: strips built-in tools and profile MCP servers
+ * (`inheritMcp: false`) while keeping session-attached T3 Code MCP tools and rules, and stays
+ * hidden from normal sessions' subagent lists (`subagent: false`).
+ */
+export const ANTIGRAVITY_CAPTAIN_AGENT_NAME = "t3-code-captain";
+const ANTIGRAVITY_CAPTAIN_AGENT_CONTENT = [
+  "---",
+  `name: ${ANTIGRAVITY_CAPTAIN_AGENT_NAME}`,
+  "description: T3 Code captain session limited to T3 Code MCP tools.",
+  "tools: []",
+  "inheritMcp: false",
+  "subagent: false",
+  "---",
+  "",
+].join("\n");
 
 const maxAuthorizationUrlLength = 16_384;
 const maxBrowserHelperLineLength =
@@ -661,6 +677,48 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   },
 );
 
+/**
+ * Writes the private captain agent definition beneath `<profile>/config/agents/`. Fails closed
+ * so a captain never falls back to agy's default full-tool agent.
+ */
+const ensureAntigravityCaptainAgent = Effect.fn("ensureAntigravityCaptainAgent")(function* (
+  profileDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const configDirectory = path.join(profileDirectory, "config");
+  const agentsDirectory = path.join(configDirectory, "agents");
+  const agentPath = path.join(agentsDirectory, `${ANTIGRAVITY_CAPTAIN_AGENT_NAME}.md`);
+  if (
+    (yield* isSymlink(fs, configDirectory)) ||
+    (yield* isSymlink(fs, agentsDirectory)) ||
+    (yield* isSymlink(fs, agentPath))
+  ) {
+    return yield* authSupportError(
+      "The Antigravity captain agent configuration could not be written.",
+    );
+  }
+  const current = yield* fs.readFileString(agentPath).pipe(
+    Effect.map((text): string | undefined => text),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+    Effect.mapError((cause) =>
+      authSupportError("The Antigravity captain agent configuration could not be read.", cause),
+    ),
+  );
+  if (current === ANTIGRAVITY_CAPTAIN_AGENT_CONTENT) return;
+  yield* fs.makeDirectory(agentsDirectory, { recursive: true }).pipe(
+    Effect.andThen(
+      writeFileStringAtomically({
+        filePath: agentPath,
+        contents: ANTIGRAVITY_CAPTAIN_AGENT_CONTENT,
+      }),
+    ),
+    Effect.mapError((cause) =>
+      authSupportError("The Antigravity captain agent configuration could not be written.", cause),
+    ),
+  );
+});
+
 export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (input: {
   readonly profileDirectory: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
@@ -668,6 +726,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
+  readonly captain?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -811,6 +870,9 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
       clearLegacySkillsCopy: skillsSync !== "failed",
     });
   }
+  if (input.captain === true) {
+    yield* ensureAntigravityCaptainAgent(geminiHome);
+  }
   return profile;
 });
 
@@ -821,6 +883,7 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
   readonly logFile?: string | undefined;
+  readonly agent?: string | undefined;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
@@ -831,6 +894,7 @@ export function buildAntigravityAcpSpawnInput(input: {
       "--app-data-dir",
       // The CLI joins this beneath gemini-dir, including when the value is absolute.
       "antigravity-acp",
+      ...(input.agent === undefined ? [] : ["--agent", input.agent]),
       ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
     ],
     cwd: input.cwd,

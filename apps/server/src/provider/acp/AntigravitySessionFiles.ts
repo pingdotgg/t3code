@@ -17,25 +17,38 @@ const decodeSessionMetadata = Schema.decodeEffect(
 // Field numbers from the runtime's TrajectoryMetadata proto in trajectory_metadata_blob.
 const TRAJECTORY_WORKSPACES = 1;
 const WORKSPACE_URI = 1;
+const TRAJECTORY_AGENT = 4;
+const AGENT_NAME = 1;
 const TRAJECTORY_SESSION_ID = 6;
 const TRAJECTORY_WORKSPACE_URIS = 7;
 const MAX_METADATA_BLOB_BYTES = 1024 * 1024;
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
-function decodeTrajectoryOwnership(blob: Uint8Array):
-  | {
-      readonly sessionId: string | undefined;
-      readonly workspaceUris: ReadonlyArray<string>;
-    }
-  | undefined {
+interface DecodedTrajectoryMetadata {
+  readonly sessionId: string | undefined;
+  readonly workspaceUris: ReadonlyArray<string>;
+  readonly agentName: string | null;
+}
+
+function decodeTrajectoryMetadata(blob: Uint8Array): DecodedTrajectoryMetadata | undefined {
   try {
     let sessionId: string | undefined;
+    let agentName: string | null = null;
     const workspaceUris: Array<string> = [];
     for (const [field, value] of protoFields(blob)) {
       if (field === TRAJECTORY_SESSION_ID && sessionId === undefined) {
         const decoded = utf8Decoder.decode(value).trim();
         if (decoded.length > 0) sessionId = decoded;
+      } else if (field === TRAJECTORY_AGENT && agentName === null) {
+        for (const [nestedField, nestedValue] of protoFields(value)) {
+          if (nestedField !== AGENT_NAME) continue;
+          const decoded = utf8Decoder.decode(nestedValue).trim();
+          if (decoded.length > 0) {
+            agentName = decoded;
+            break;
+          }
+        }
       } else if (field === TRAJECTORY_WORKSPACES) {
         for (const [nestedField, nestedValue] of protoFields(value)) {
           if (nestedField !== WORKSPACE_URI) continue;
@@ -47,18 +60,23 @@ function decodeTrajectoryOwnership(blob: Uint8Array):
         if (uri.length > 0) workspaceUris.push(uri);
       }
     }
-    return { sessionId, workspaceUris };
+    return { sessionId, workspaceUris, agentName };
   } catch {
     return undefined;
   }
 }
 
-async function readDatabaseWorkspacePaths(
+type ReadDatabaseMetadataResult =
+  | { readonly status: "missing" }
+  | { readonly status: "unreadable" }
+  | { readonly status: "found"; readonly metadata: DecodedTrajectoryMetadata };
+
+async function readDatabaseMetadata(
   profileDirectory: string,
   sessionId: string,
-): Promise<ReadonlyArray<string> | undefined> {
+): Promise<ReadDatabaseMetadataResult> {
   const profileRoot = await antigravityProfileRoot(profileDirectory);
-  if (profileRoot === undefined) return undefined;
+  if (profileRoot === undefined) return { status: "missing" };
   const databasePath = (
     await antigravityManagedPath(
       profileRoot,
@@ -66,7 +84,7 @@ async function readDatabaseWorkspacePaths(
       "file",
     )
   )?.path;
-  if (databasePath === undefined) return undefined;
+  if (databasePath === undefined) return { status: "missing" };
 
   let database: NodeSqlite.DatabaseSync | undefined;
   try {
@@ -75,7 +93,7 @@ async function readDatabaseWorkspacePaths(
     const rows = database
       .prepare("SELECT data FROM trajectory_metadata_blob WHERE length(data) <= ? LIMIT 2")
       .all(MAX_METADATA_BLOB_BYTES);
-    if (rows.length !== 1) return undefined;
+    if (rows.length !== 1) return { status: "unreadable" };
     const row = rows[0];
     if (
       row === null ||
@@ -83,23 +101,71 @@ async function readDatabaseWorkspacePaths(
       !("data" in row) ||
       !(row.data instanceof Uint8Array)
     ) {
-      return undefined;
+      return { status: "unreadable" };
     }
-    const metadata = decodeTrajectoryOwnership(row.data);
+    const metadata = decodeTrajectoryMetadata(row.data);
     if (
       metadata === undefined ||
-      metadata.workspaceUris.length === 0 ||
       (metadata.sessionId !== undefined && metadata.sessionId !== sessionId)
     ) {
-      return undefined;
+      return { status: "unreadable" };
     }
-    return metadata.workspaceUris.map((uri) => NodeURL.fileURLToPath(uri));
+    return { status: "found", metadata };
   } catch {
-    return undefined;
+    return { status: "unreadable" };
   } finally {
     database?.close();
   }
 }
+
+async function readDatabaseWorkspacePaths(
+  profileDirectory: string,
+  sessionId: string,
+): Promise<ReadonlyArray<string> | undefined> {
+  const result = await readDatabaseMetadata(profileDirectory, sessionId);
+  if (result.status !== "found" || result.metadata.workspaceUris.length === 0) return undefined;
+  try {
+    return result.metadata.workspaceUris.map((uri) => NodeURL.fileURLToPath(uri));
+  } catch {
+    return undefined;
+  }
+}
+
+export type AntigravitySessionAgentRecord =
+  | { readonly status: "found"; readonly agentName: string | null }
+  | { readonly status: "unreadable" }
+  | { readonly status: "missing" };
+
+/**
+ * Reads the custom agent bound to a stored Antigravity session (`null` when the session uses
+ * agy's default agent). `session/resume` ignores `--agent`, so role changes need this check.
+ */
+export const readAntigravitySessionAgent = Effect.fn("readAntigravitySessionAgent")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+  }): Effect.fn.Return<AntigravitySessionAgentRecord, never, FileSystem.FileSystem | Path.Path> {
+    if (!isNativeSessionId(input.sessionId)) return { status: "missing" };
+    const result = yield* Effect.promise(() =>
+      readDatabaseMetadata(input.profileDirectory, input.sessionId),
+    );
+    if (result.status === "found") {
+      return { status: "found", agentName: result.metadata.agentName };
+    }
+    if (result.status === "unreadable") return { status: "unreadable" };
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const legacyMeta = path.join(
+      input.profileDirectory,
+      "antigravity-acp",
+      "conversations",
+      `${input.sessionId}.meta`,
+    );
+    return (yield* fs.exists(legacyMeta).pipe(Effect.orElseSucceed(() => false)))
+      ? { status: "found", agentName: null }
+      : { status: "missing" };
+  },
+);
 
 // The runtime may store the resolved path (macOS `/var` -> `/private/var`) or another drive-letter case.
 const pathKey = Effect.fnUntraced(function* (

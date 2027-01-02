@@ -16,6 +16,7 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import {
   ANTIGRAVITY_AUTH_BROWSER_MARKER,
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
+  ANTIGRAVITY_CAPTAIN_AGENT_NAME,
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   type AntigravityAuthConfig,
   type AntigravityProfile,
@@ -835,5 +836,73 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         auth: { type: "oauth-personal" },
       });
     }),
+  );
+
+  it.effect(
+    "writes the captain agent config only for captains, fails closed on symlinks, and passes --agent",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const profileDir = path.join(root, "profile");
+        const agentFile = path.join(
+          profileDir,
+          "config",
+          "agents",
+          `${ANTIGRAVITY_CAPTAIN_AGENT_NAME}.md`,
+        );
+
+        const normalProfile = yield* prepareAntigravityProfile({ profileDirectory: profileDir });
+        expect(yield* fs.exists(agentFile)).toBe(false);
+        expect(
+          buildAntigravityAcpSpawnInput({
+            installation: { executablePath: "/usr/bin/agy" },
+            profile: normalProfile,
+            cwd: "/project",
+          }).args,
+        ).not.toContain("--agent");
+
+        const captainProfile = yield* prepareAntigravityProfile({
+          profileDirectory: profileDir,
+          captain: true,
+        });
+        const content = yield* fs.readFileString(agentFile);
+        expect(content).toContain(`name: ${ANTIGRAVITY_CAPTAIN_AGENT_NAME}`);
+        expect(content).toContain("tools: []");
+        expect(content).toContain("inheritMcp: false");
+        expect(content).toContain("subagent: false");
+        expect(
+          buildAntigravityAcpSpawnInput({
+            installation: { executablePath: "/usr/bin/agy" },
+            profile: captainProfile,
+            cwd: "/project",
+            agent: ANTIGRAVITY_CAPTAIN_AGENT_NAME,
+          }).args,
+        ).toEqual([
+          "acp",
+          "--gemini-dir",
+          captainProfile.geminiHome,
+          "--app-data-dir",
+          "antigravity-acp",
+          "--agent",
+          ANTIGRAVITY_CAPTAIN_AGENT_NAME,
+        ]);
+
+        if (symlinksSupported) {
+          const outside = path.join(root, "outside");
+          yield* fs.makeDirectory(outside, { recursive: true });
+          const symlinkProfile = path.join(root, "symlink-profile");
+          yield* fs.makeDirectory(path.join(symlinkProfile, "config"), { recursive: true });
+          yield* fs.symlink(outside, path.join(symlinkProfile, "config", "agents"));
+          const result = yield* Effect.result(
+            prepareAntigravityProfile({ profileDirectory: symlinkProfile, captain: true }),
+          );
+          expect(Result.isFailure(result)).toBe(true);
+          expect(yield* fs.exists(path.join(outside, `${ANTIGRAVITY_CAPTAIN_AGENT_NAME}.md`))).toBe(
+            false,
+          );
+        }
+      }),
   );
 });

@@ -66,7 +66,10 @@ import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
-import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
+import {
+  ANTIGRAVITY_CAPTAIN_AGENT_NAME,
+  ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+} from "../../provider/antigravityAuthSupport.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as EventSink from "../EventSink.ts";
@@ -5010,6 +5013,274 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
             : [],
         );
         assert.deepEqual(rootReadStatuses, ["running", "completed"]);
+      }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapter captain tool limits", () => {
+  const varint = (value: number): number[] => {
+    const bytes: number[] = [];
+    while (value >= 0x80) {
+      bytes.push((value & 0x7f) | 0x80);
+      value = Math.floor(value / 0x80);
+    }
+    return [...bytes, value];
+  };
+  const protoField = (number: number, value: string | Uint8Array) => {
+    const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+    return [...varint(number * 8 + 2), ...varint(bytes.length), ...bytes];
+  };
+  const writeSessionMetadataDb = (
+    profileDir: string,
+    sessionId: string,
+    cwd: string,
+    agentName?: string,
+  ) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dbPath = path.join(profileDir, "antigravity-acp", "conversations", `${sessionId}.db`);
+      const workspaceUri = (yield* path.toFileUrl(cwd)).href;
+      const blob = Uint8Array.from(
+        [
+          protoField(1, Uint8Array.from(protoField(1, workspaceUri))),
+          ...(agentName === undefined
+            ? []
+            : [protoField(4, Uint8Array.from(protoField(1, agentName)))]),
+          protoField(6, sessionId),
+          protoField(7, workspaceUri),
+        ].flat(),
+      );
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        db.exec(
+          "CREATE TABLE IF NOT EXISTS trajectory_metadata_blob (id TEXT PRIMARY KEY, data BLOB)",
+        );
+        db.prepare("INSERT OR REPLACE INTO trajectory_metadata_blob (id, data) VALUES (?, ?)").run(
+          "main",
+          blob,
+        );
+      } finally {
+        db.close();
+      }
+    });
+
+  const seedMcp = (threadId: ThreadId, captain: boolean) =>
+    Effect.flatMap(McpProviderSessions.McpProviderSessions, (sessions) =>
+      sessions.set({
+        environmentId: EnvironmentId.make("environment-agy-captain"),
+        threadId,
+        providerSessionId: `mcp-${threadId}-${captain ? "captain" : "normal"}`,
+        providerInstanceId: ProviderInstanceId.make("antigravity-test"),
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorizationHeader: "Bearer test-token",
+        browserToolsAvailable: false,
+        ...(captain ? { capabilities: new Set(["captain" as const]) } : {}),
+      }),
+    );
+
+  it.effect(
+    "configures captain runtimes without native file reads or PR instructions, tags captain events, and restarts on role switch",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread-agy-captain-runtime");
+        yield* seedMcp(threadId, true);
+        const runtimeInputs: Array<AntigravityAdapterRuntimeInput> = [];
+        const commandEvents: Array<{
+          readonly captain: boolean | undefined;
+          readonly names: ReadonlyArray<string>;
+        }> = [];
+        const agy = yield* openAgyHarness({
+          threadId,
+          onSessionEvent: (event, _cwd, session) =>
+            Effect.sync(() => {
+              if (event._tag === "AvailableCommandsUpdated") {
+                commandEvents.push({
+                  captain: session?.captain,
+                  names: event.availableCommands.map((cmd) => cmd.name),
+                });
+              }
+            }),
+          runtime: (_index, runtimeInput) => {
+            runtimeInputs.push(runtimeInput);
+            return {
+              onPrompt: Effect.fn("captainRuntime.onPrompt")(function* (_payload, _opts, ctrl) {
+                yield* ctrl.emitAvailableCommands(
+                  runtimeInput.captain
+                    ? [{ name: "compact", description: "Compact" }]
+                    : [
+                        { name: "goal", description: "Goal" },
+                        { name: "compact", description: "Compact" },
+                      ],
+                );
+                yield* ctrl.emitText("ok");
+                return END_TURN;
+              }),
+            };
+          },
+        });
+
+        yield* agy.thread.turn("Coordinate.");
+        assert.equal(runtimeInputs.length, 1);
+        assert.equal(runtimeInputs[0]?.captain, true);
+        assert.equal(runtimeInputs[0]?.clientFileReads, false);
+        assert.isUndefined(runtimeInputs[0]?.sessionSystemPromptAppend);
+        assert.deepEqual(commandEvents, [{ captain: true, names: ["compact"] }]);
+
+        // Demoting the thread restarts the runtime without the captain flag.
+        yield* seedMcp(threadId, false);
+        yield* agy.thread.turn("Do it yourself.");
+        assert.equal(runtimeInputs.length, 2);
+        assert.isUndefined(runtimeInputs[1]?.captain);
+        assert.equal(runtimeInputs[1]?.clientFileReads, true);
+        assert.isDefined(runtimeInputs[1]?.sessionSystemPromptAppend);
+        assert.deepEqual(commandEvents.at(-1), { captain: false, names: ["goal", "compact"] });
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "forks a promoted normal session on captain start, resumes an existing captain session, and rejects demoting or natively forking a captain session into a normal thread",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-captain-ws-" });
+        const profile = yield* makeAgyProfile("t3-agy-captain-");
+        const normalSessionId = "11111111-1111-4111-8111-111111111111";
+        const forkedCaptainId = "22222222-2222-4222-8222-222222222222";
+        yield* writeSessionMetadataDb(profile.dir, normalSessionId, cwd);
+        yield* writeSessionMetadataDb(
+          profile.dir,
+          forkedCaptainId,
+          cwd,
+          ANTIGRAVITY_CAPTAIN_AGENT_NAME,
+        );
+
+        const threadId = ThreadId.make("thread-agy-captain-promote");
+        yield* seedMcp(threadId, false);
+        const existingNormalProviderThread = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const normal = yield* openAgyHarness({
+              threadId,
+              cwd,
+              profileDirectory: profile.dir,
+              runtime: { sessionId: normalSessionId },
+            });
+            return normal.thread.currentProviderThread();
+          }),
+        );
+        assert.equal(existingNormalProviderThread.nativeThreadRef?.nativeId, normalSessionId);
+
+        // 1. Promoting an existing normal session forks into a captain session and updates nativeThreadRef.
+        yield* seedMcp(threadId, true);
+        const promoteInputs: Array<AntigravityAdapterRuntimeInput> = [];
+        let promoteForkCalls = 0;
+        let promoteResumeCalls = 0;
+        const promoted = yield* openAgyHarness({
+          threadId,
+          cwd,
+          profileDirectory: profile.dir,
+          initialNativeThreadId: normalSessionId,
+          ensureThread: false,
+          runtime: (_index, runtimeInput) => {
+            promoteInputs.push(runtimeInput);
+            return {
+              sessionId: forkedCaptainId,
+              initializeResult: agyInit("1.6.7", {
+                agentCapabilities: {
+                  loadSession: true,
+                  sessionCapabilities: { resume: {}, fork: {} },
+                  promptCapabilities: { image: true, audio: false, embeddedContext: true },
+                },
+              }),
+              onStart: () => {
+                promoteForkCalls += runtimeInput.resumeMethod === "fork" ? 1 : 0;
+                return Effect.succeed({
+                  ...agyStartResult(forkedCaptainId, { version: "1.6.7" }),
+                  initializeResult: agyInit("1.6.7", {
+                    agentCapabilities: {
+                      loadSession: true,
+                      sessionCapabilities: { resume: {}, fork: {} },
+                      promptCapabilities: { image: true, audio: false, embeddedContext: true },
+                    },
+                  }),
+                });
+              },
+              onResumeSession: () => {
+                promoteResumeCalls += 1;
+                return Effect.succeed(agyStartResult(normalSessionId, { version: "1.6.7" }));
+              },
+            };
+          },
+        });
+        assert.equal(promoteInputs[0]?.captain, true);
+        assert.equal(promoteInputs[0]?.resumeMethod, "fork");
+        assert.equal(promoteForkCalls, 1);
+
+        const resumedCaptain = yield* promoted.harness.session.resumeThread({
+          providerThread: existingNormalProviderThread,
+        });
+        assert.equal(resumedCaptain.nativeThreadRef?.nativeId, forkedCaptainId);
+        assert.equal(promoteResumeCalls, 0);
+
+        // Natively forking a captain session into a normal thread must be rejected.
+        const forkedNormalThreadId = ThreadId.make("thread-agy-forked-normal");
+        yield* seedMcp(forkedNormalThreadId, false);
+        const forkExit = yield* Effect.exit(
+          promoted.harness.session.forkThread!({
+            sourceProviderThread: resumedCaptain,
+            targetThreadId: forkedNormalThreadId,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(forkExit));
+
+        // 2. Resuming an already-captain session keeps resumeMethod "resume".
+        const resumeCaptainInputs: Array<AntigravityAdapterRuntimeInput> = [];
+        yield* openAgyHarness({
+          threadId,
+          cwd,
+          profileDirectory: profile.dir,
+          initialNativeThreadId: forkedCaptainId,
+          runtime: (_index, runtimeInput) => {
+            resumeCaptainInputs.push(runtimeInput);
+            return { sessionId: forkedCaptainId };
+          },
+        });
+        assert.equal(resumeCaptainInputs[0]?.captain, true);
+        assert.isUndefined(resumeCaptainInputs[0]?.resumeMethod);
+
+        // 3. Demoting a captain session to normal rejects session/resume so T3 starts fresh.
+        yield* seedMcp(threadId, false);
+        const demoteInputs: Array<AntigravityAdapterRuntimeInput> = [];
+        let demoteNativeResumeCalled = false;
+        const freshNormalId = "33333333-3333-4333-8333-333333333333";
+        const demoted = yield* openAgyHarness({
+          threadId,
+          cwd,
+          profileDirectory: profile.dir,
+          initialNativeThreadId: forkedCaptainId,
+          ensureThread: false,
+          runtime: (_index, runtimeInput) => {
+            demoteInputs.push(runtimeInput);
+            return {
+              sessionId: freshNormalId,
+              onStart: () => {
+                if (runtimeInput.resumeSessionId !== undefined) demoteNativeResumeCalled = true;
+                return Effect.succeed(agyStartResult(freshNormalId, { version: "1.6.7" }));
+              },
+            };
+          },
+        });
+        assert.isFalse(demoteNativeResumeCalled);
+        assert.equal(demoteInputs.length, 2);
+        assert.equal(demoteInputs[0]?.resumeSessionId, forkedCaptainId);
+        assert.isUndefined(demoteInputs[1]?.resumeSessionId);
+        assert.isUndefined(demoteInputs[1]?.captain);
+
+        const demoteResumeExit = yield* Effect.exit(
+          demoted.harness.session.resumeThread({
+            providerThread: resumedCaptain,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(demoteResumeExit));
       }).pipe(Effect.provide(layerSession)),
   );
 });

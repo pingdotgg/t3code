@@ -99,7 +99,7 @@ export interface AcpSessionRuntimeOptions {
   readonly connect?: Effect.Effect<AcpAgentProcess, EffectAcpErrors.AcpError, Scope.Scope>;
   readonly cwd: string;
   readonly resumeSessionId?: string;
-  readonly resumeMethod?: "load" | "resume";
+  readonly resumeMethod?: "load" | "resume" | "fork";
   readonly interruptPromptOnCancel?: boolean;
   readonly cancelBehavior?: "interrupt" | "wait-for-prompt";
   readonly clientCapabilities?: EffectAcpSchema.InitializeRequest["clientCapabilities"];
@@ -1128,13 +1128,36 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     const setupSession = Effect.gen(function* () {
       let sessionId: string;
       let sessionSetupResult:
+        | EffectAcpSchema.ForkSessionResponse
         | EffectAcpSchema.LoadSessionResponse
         | EffectAcpSchema.NewSessionResponse
         | EffectAcpSchema.ResumeSessionResponse;
       const additionalDirectories = sessionSetupFields(initializeResult);
       if (options.resumeSessionId) {
         sessionId = options.resumeSessionId;
-        if (
+        if (options.resumeMethod === "fork") {
+          if (initializeResult.agentCapabilities?.sessionCapabilities?.fork != null) {
+            const forkPayload = {
+              sessionId,
+              cwd: options.cwd,
+              ...additionalDirectories,
+              mcpServers: sessionMcpServers(initializeResult),
+            } satisfies EffectAcpSchema.ForkSessionRequest;
+            const forked = yield* runLoggedRequest(
+              "session/fork",
+              forkPayload,
+              withStartupTimeout("session/fork", acp.agent.forkSession(forkPayload)),
+            );
+            sessionId = forked.sessionId;
+            sessionSetupResult = forked;
+          } else {
+            return yield* new EffectAcpErrors.AcpRequestError({
+              code: -32601,
+              method: "session/fork",
+              errorMessage: "ACP agent does not advertise session/fork support",
+            });
+          }
+        } else if (
           initializeResult.agentCapabilities?.loadSession === true &&
           options.resumeMethod !== "resume"
         ) {
