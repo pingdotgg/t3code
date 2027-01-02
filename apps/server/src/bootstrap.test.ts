@@ -1,14 +1,14 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- opens real file descriptors to hand to the bootstrap reader
+// oxlint-disable effecttsgo/node-builtin-import -- opens real file descriptors and spawns a child with an inherited pipe to hand to the bootstrap reader
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { readBootstrapEnvelope } from "./bootstrap.ts";
-import { assertSome } from "@effect/vitest/utils";
 
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 const closeIfOpen = (fd: number) => {
@@ -43,9 +43,47 @@ it.layer(NodeServices.layer)("readBootstrapEnvelope", (it) => {
       const fd = yield* openBootstrapInputFd(filePath);
 
       const payload = yield* readBootstrapEnvelope(TestEnvelopeSchema, fd, { timeoutMs: 100 });
-      assertSome(payload, {
+      assert.deepEqual(payload, {
         mode: "desktop",
       });
     }),
   );
 });
+
+// Real inherited pipe: an fs read would hold a threadpool thread and keep the process alive.
+it.live("times out and lets the process exit while the bootstrap pipe stays open", () =>
+  Effect.gen(function* () {
+    const child = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        NodeChildProcess.spawn(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            `import * as Effect from "effect/Effect";
+           import * as Schema from "effect/Schema";
+           import { readBootstrapEnvelope } from "./src/bootstrap.ts";
+           const exit = await Effect.runPromiseExit(
+             readBootstrapEnvelope(Schema.String, 3, { timeoutMs: 50 }).pipe(Effect.flip),
+           );
+           console.log(exit._tag === "Success" ? exit.value._tag : "unexpected success");`,
+          ],
+          { cwd: `${import.meta.dirname}/..`, stdio: ["ignore", "pipe", "inherit", "pipe"] },
+        ),
+      ),
+      (proc) =>
+        Effect.sync(() => {
+          proc.stdio[3]?.destroy();
+          proc.kill();
+        }),
+    );
+    let stdout = "";
+    child.stdout?.on("data", (chunk) => (stdout += chunk));
+    const code = yield* Effect.callback<number | null>((resume) => {
+      child.once("exit", (exitCode) => resume(Effect.succeed(exitCode)));
+    });
+
+    assert.equal(stdout.trim(), "BootstrapEnvelopeTimeoutError");
+    assert.equal(code, 0);
+  }),
+);
