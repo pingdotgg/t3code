@@ -314,9 +314,10 @@ export function AddEnvironmentDialog({
       setIsAddingSavedBackend(false);
       return;
     }
-    if (target.port !== null) resolved = { ...resolved, port: target.port };
+    // The saved target must not pin the port ssh -G resolved, so the alias follows its config.
+    resolved = { ...resolved, port: target.port };
     setSavedBackendSshUsername(resolved.username ?? "");
-    setSavedBackendSshPort(resolved.port === null ? "" : String(resolved.port));
+    setSavedBackendSshPort(target.port === null ? "" : String(target.port));
     await connectSavedBackendSshTarget(resolved);
   };
 
