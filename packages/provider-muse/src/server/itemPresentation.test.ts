@@ -1,7 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import type { MuseItem } from "./protocol.ts";
-import { museItemStatus, museToolPresentation } from "./itemPresentation.ts";
+import {
+  museHookRunPresentation,
+  museItemStatus,
+  museToolPresentation,
+} from "./itemPresentation.ts";
 
 const item = (fields: Partial<MuseItem>): MuseItem => ({
   itemId: "native-item",
@@ -81,6 +85,56 @@ describe("Muse item presentation", () => {
     expect(museToolPresentation(native)).toMatchObject({
       status: "failed",
       output: `Muse reported ${status}.\nNative explanation`,
+    });
+  });
+
+  it("omits silent hooks, keeps output or block reasons, and uses terminal overrides on failure", () => {
+    const hook = (fields: Partial<MuseItem>) =>
+      item({ kind: "hookRun", fallbackText: "PreToolUse", ...fields });
+
+    expect(museHookRunPresentation(hook({ status: "inProgress" }))).toBeUndefined();
+    expect(
+      museHookRunPresentation(hook({ status: "completed", runStatus: "completed" })),
+    ).toBeUndefined();
+    expect(
+      museHookRunPresentation(hook({ status: "inProgress" }), "completed", "completed"),
+    ).toBeUndefined();
+
+    expect(
+      museHookRunPresentation(hook({ status: "completed", visibleOutput: "Checked" })),
+    ).toMatchObject({
+      type: "dynamic_tool",
+      status: "completed",
+      toolName: "hookRun",
+      title: "PreToolUse",
+      output: "Checked",
+    });
+
+    expect(
+      museHookRunPresentation(
+        hook({ status: "rejected", runStatus: "blocked", reason: "Denied by policy" }),
+      ),
+    ).toMatchObject({
+      status: "failed",
+      output: "Denied by policy",
+    });
+
+    expect(
+      museHookRunPresentation(hook({ status: "inProgress" }), "failed", "failed"),
+    ).toMatchObject({
+      status: "failed",
+      output: "failed",
+    });
+
+    expect(
+      museHookRunPresentation(
+        hook({ status: "inProgress", runStatus: "blocked" }),
+        "failed",
+        "failed",
+      ),
+    ).toMatchObject({
+      status: "failed",
+      output: "blocked",
     });
   });
 });
