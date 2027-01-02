@@ -22,14 +22,13 @@
   }
   const state = (globalThis.__t3PreviewFocus ??= { saved: null, presses: [] });
   const active = document.activeElement;
-  let pressed = false;
+  let activeGuest = null;
   try {
-    pressed = active?.tagName === "WEBVIEW" && state.presses.includes(active.getWebContentsId());
+    if (active?.tagName === "WEBVIEW") activeGuest = active.getWebContentsId();
   } catch {}
-  if (!pressed) {
+  if (!state.presses.includes(activeGuest)) {
     const previous = state.saved;
-    state.saved =
-      active && active !== document.body && active.tagName !== "WEBVIEW" ? active : null;
+    state.saved = active && active !== document.body && activeGuest !== guestId ? active : null;
     // The person left the field while an earlier press was still hiding its blur.
     if (state.hidden && state.saved !== previous) {
       state.hidden = false;
