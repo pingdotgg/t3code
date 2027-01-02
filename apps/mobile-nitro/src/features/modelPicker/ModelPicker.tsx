@@ -15,7 +15,6 @@ import {
   shownModelFavorites,
 } from "@t3tools/client-runtime/provider-models";
 import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
@@ -98,6 +97,7 @@ import {
   withOption,
 } from "./modelOptions.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "./ProviderIcon.tsx";
+import { saveEnvironmentSettings } from "../settings/settingsWrites.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 export type DraftModelPickerTarget = {
@@ -309,6 +309,7 @@ function RailItemView(props: RailRowMap["rail"]) {
             color={props.selected ? theme.foreground : theme.secondary}
           />
         ) : (
+          // Fading an account's badge would make its letters too faint to read.
           // Android clips a faded view to its bounds, and the badge hangs outside the icon's.
           <View
             layout={{
@@ -317,7 +318,7 @@ function RailItemView(props: RailRowMap["rail"]) {
               justifyContent: "center",
               alignItems: "center",
             }}
-            style={{ opacity: props.selected ? 1 : 0.72 }}
+            style={{ opacity: props.selected || props.badge?.showBadge ? 1 : 0.72 }}
           >
             <ProviderInstanceIcon
               driver={props.driver}
@@ -959,11 +960,7 @@ function ModelPickerContent() {
           patch,
           settings: serverEnvironment.settingsValueAtom(environmentId),
           sessions: environmentCatalog.sessionGenerationAtom(environmentId),
-          send: (patch) =>
-            runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-              environmentId,
-              input: { patch },
-            }),
+          send: (patch) => saveEnvironmentSettings(environmentId, patch),
         });
       },
       setOption: (id, value) => {

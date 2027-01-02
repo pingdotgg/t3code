@@ -1823,7 +1823,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
 
         /** Adds generated images to the last reply. Returns them when they need a reply of their own. */
         const showGeneratedImages = Effect.fnUntraced(function* (target: CursorProjectionTarget) {
-          const shown = target.images.take();
+          const shown = yield* target.images.take();
           if (shown?.reply === undefined) return shown?.text;
           shown.reply.text = shown.text;
           yield* emitAssistant(target, shown.reply, true);
@@ -2562,7 +2562,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               .join("\n");
             const unstreamedResult =
               savedResult.length > 0
-                ? subagent.images.embedIn(savedResult)
+                ? yield* subagent.images.embedIn(savedResult)
                 : ((yield* showGeneratedImages(childProjectionTarget(subagent))) ?? "");
             if (unstreamedResult.length > 0) {
               const resultNativeId = `${nativeItemId}:result`;
