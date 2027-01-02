@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -14,6 +15,11 @@ describe("createEnvironmentQueryStore", () => {
     for (const file of files.keys())
       if (file === path || file.startsWith(`${path}/`)) files.delete(file);
   };
+  const sizeOf = (files: Map<string, string>) => async (path: string) =>
+    [...files].reduce(
+      (total, [file, contents]) => total + (file.startsWith(`${path}/`) ? contents.length : 0),
+      0,
+    );
 
   it.effect("serves memory hits immediately and survives cold reloads from disk", () =>
     Effect.gen(function* () {
@@ -28,6 +34,7 @@ describe("createEnvironmentQueryStore", () => {
           files.set(path, contents);
         },
         removeFiles: removeFrom(files),
+        filesSize: sizeOf(files),
       };
 
       const first = createEnvironmentQueryStore(backend);
@@ -41,7 +48,7 @@ describe("createEnvironmentQueryStore", () => {
       const reopened = createEnvironmentQueryStore(backend);
       const diskHit = yield* reopened.store.load(envA, '["pull-requests","list"]');
       expect(diskHit).toEqual(Option.some('{"entries":[1]}'));
-      expect(reads).toBe(1);
+      expect(reads).toBe(2);
     }),
   );
 
@@ -54,12 +61,13 @@ describe("createEnvironmentQueryStore", () => {
           files.set(path, contents);
         },
         removeFiles: removeFrom(files),
+        filesSize: sizeOf(files),
       });
 
       yield* queryStore.store.save(envA, "key-1", "payload-a");
       yield* queryStore.store.save(envB, "key-1", "payload-b");
 
-      queryStore.clearEnvironment(envA);
+      yield* Effect.promise(() => queryStore.clearEnvironment(envA));
       files.clear();
 
       expect(yield* queryStore.store.load(envA, "key-1")).toEqual(Option.none());
@@ -67,19 +75,19 @@ describe("createEnvironmentQueryStore", () => {
 
       // Corrupt disk payload returns None safely.
       const key = "corrupt-key";
-      files.set(`${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`, "{bad json");
+      files.set(`${encodeURIComponent(envA)}/queries/0/${hashQueryKey(key)}.json`, "{bad json");
       expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
 
       // Mismatched envelope key returns None safely (protects against hash collisions).
       files.set(
-        `${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`,
+        `${encodeURIComponent(envA)}/queries/0/${hashQueryKey(key)}.json`,
         JSON.stringify({ key: "different-key", payload: "wrong" }),
       );
       expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
     }),
   );
 
-  it.effect("keeps the newest answers within the limits, also after an app start", () =>
+  it.effect("keeps recent answers within the limits, also after an app start", () =>
     Effect.gen(function* () {
       const thread = `${envA}/threads/thread.json`;
       // An answer an app version without limits left behind, and a file that is no answer.
@@ -96,34 +104,82 @@ describe("createEnvironmentQueryStore", () => {
             files.set(path, contents);
           },
           removeFiles: removeFrom(files),
+          filesSize: sizeOf(files),
         }).store;
-      const answers = () =>
-        [...files.keys()].filter((path) => /queries\/[0-9a-f]{16}\.json$/.test(path)).length;
-      const isStored = (key: string) => open().load(envA, key).pipe(Effect.map(Option.isSome));
+      const stored = (key: string) => open().load(envA, key);
+      const megabytes = (count: number) => "x".repeat(count * 1024 * 1024);
 
       const first = open();
-      for (let index = 0; index < 200; index++) yield* first.save(envA, `row-${index}`, "{}");
+      yield* first.save(envA, "small", "{}");
       writes = 0;
-      yield* first.save(envA, "row-199", "{}");
+      for (let index = 0; index < 80; index++) yield* first.save(envA, "small", "{}");
       expect(writes).toBe(0);
-      const second = open();
-      for (let index = 200; index < 300; index++) yield* second.save(envA, `row-${index}`, "{}");
-      expect(answers()).toBe(256);
-      expect(yield* isStored("row-43")).toBe(false);
-      expect(yield* isStored("row-44")).toBe(true);
+      expect(files.has(`${envA}/queries/0123456789abcdef.json`)).toBe(false);
 
-      const megabytes = (count: number) => "x".repeat(count * 1024 * 1024);
-      for (let index = 0; index < 9; index++)
-        yield* second.save(envA, `large-${index}`, megabytes(4));
-      expect(answers()).toBe(8);
-      yield* second.save(envA, "large-8", megabytes(5));
-      expect(yield* isStored("large-8")).toBe(false);
+      // An answer that keeps changing is counted once, so it pushes nothing out.
+      for (let index = 0; index < 20; index++)
+        yield* first.save(envA, "changing", index + megabytes(3));
+      expect(yield* stored("small")).toEqual(Option.some("{}"));
 
+      for (let index = 0; index < 20; index++)
+        yield* open().save(envA, `large-${index}`, index + megabytes(3));
+      expect(yield* Effect.promise(() => sizeOf(files)(`${envA}/queries`))).toBeLessThan(
+        32 * 1024 * 1024,
+      );
+      expect(yield* stored("small")).toEqual(Option.none());
+      expect(yield* stored("large-15")).toEqual(Option.some(15 + megabytes(3)));
+
+      const last = open();
+      yield* last.save(envA, "large-19", megabytes(5));
+      expect(yield* last.load(envA, "large-19")).toEqual(Option.none());
+      expect(yield* stored("large-19")).toEqual(Option.none());
+
+      yield* last.save(envA, "small", "{}");
       yield* TestClock.adjust("31 days");
-      expect(yield* isStored("large-7")).toBe(false);
-      yield* second.save(envA, "today", "{}");
-      expect(answers()).toBe(1);
+      expect(yield* last.load(envA, "small")).toEqual(Option.none());
+      expect(yield* stored("small")).toEqual(Option.none());
       expect(files.has(thread)).toBe(true);
+    }),
+  );
+
+  it.effect("writes the newest answer even when memory is full, and nothing after a clear", () =>
+    Effect.gen(function* () {
+      const files = new Map<string, string>();
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const open = () =>
+        createEnvironmentQueryStore({
+          readFile: async (path) => files.get(path),
+          writeFile: async (path, contents) => {
+            await gate;
+            files.set(path, contents);
+          },
+          removeFiles: removeFrom(files),
+          filesSize: sizeOf(files),
+          maxEntries: 1,
+        });
+      const queryStore = open();
+      const saves = yield* Effect.forEach(
+        [
+          [envA, "a", "old"],
+          [envA, "a", "new"],
+          [envA, "b", "{}"],
+          [envB, "c", "{}"],
+        ] as const,
+        ([environmentId, key, payload]) => queryStore.store.save(environmentId, key, payload),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      const cleared = queryStore.clearEnvironment(envB).then(() => removeFrom(files)(envB));
+      release();
+      yield* Fiber.join(saves);
+      yield* Effect.promise(() => cleared);
+
+      expect(yield* open().store.load(envA, "a")).toEqual(Option.some("new"));
+      expect(yield* open().store.load(envA, "b")).toEqual(Option.some("{}"));
+      expect([...files.keys()].filter((path) => path.startsWith(envB))).toEqual([]);
     }),
   );
 });
