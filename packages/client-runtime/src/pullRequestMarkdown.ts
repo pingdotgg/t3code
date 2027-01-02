@@ -92,7 +92,7 @@ const VIDEO_EXTENSION_PATTERN = /\.(?:mp4|webm|mov|m4v|ogv)$/iu;
 // Consume comments as a unit so a disabled <source> cannot win over a live one.
 // An unclosed comment consumes the rest of the bounded video block in one pass.
 const VIDEO_SOURCE_TAG_PATTERN =
-  /<!--.*?(?:-->|$)|<(?:video|source)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/gisu;
+  /<!--.*?(?:-->|$)|<\/video>|<(?:video|source)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/gisu;
 const HTML_ATTRIBUTE_PATTERN = /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/gu;
 const HTML_AMPERSAND_REFERENCE_PATTERN = /&(?:amp|AMP|#0*38|#[xX]0*26);/gu;
 
@@ -699,11 +699,24 @@ function splitBodyAt(
     while (cursor < lastCandidate && !VIDEO_TAG_CLOSE_PATTERN.test(lines[cursor]!)) {
       cursor += 1;
     }
-    const source = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
-      ? videoTagSource(lines.slice(index, cursor + 1).join("\n"))
-      : undefined;
-    if (source !== undefined && webUrl(source) !== null) {
+    const html = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
+      ? lines.slice(index, cursor + 1).join("\n")
+      : "";
+    // Only text after the first clip can be a caption. Mask code without shifting its offsets.
+    const tags = html.includes("`") ? html.replace(/<\/video>.+/iu, blankMarkdownCode) : html;
+    let previousEnd = 0;
+    let videoStart: number | undefined;
+    for (const tag of tags.matchAll(VIDEO_SOURCE_TAG_PATTERN)) {
+      if (STANDALONE_VIDEO_TAG_PATTERN.test(tag[0])) videoStart ??= tag.index;
+      if (videoStart === undefined || !tag[0].startsWith("</")) continue;
+      const source = videoTagSource(html.slice(videoStart, tag.index));
+      const caption = html.slice(previousEnd, videoStart);
+      videoStart = undefined;
+      if (source === undefined || webUrl(source) === null) continue;
+      if (markdown.length === 0) markdownStart = lineStart + previousEnd;
+      markdown.push(caption);
       flushMarkdown();
+      previousEnd = tag.index + tag[0].length;
       segments.push({
         id: `attachment:${segments.length}`,
         kind: "attachment",
@@ -711,6 +724,12 @@ function splitBodyAt(
 
         media: "video",
       });
+    }
+    if (previousEnd > 0) {
+      if (html.slice(previousEnd).trim()) {
+        markdownStart = lineStart + previousEnd;
+        markdown.push(html.slice(previousEnd));
+      }
       for (; index < cursor; index += 1) lineStart += lines[index]!.length + 1;
     } else {
       // Unclosed, or nothing linkable in it: prose. Only this line is consumed, so the
