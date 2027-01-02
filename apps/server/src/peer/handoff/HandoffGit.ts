@@ -2099,7 +2099,17 @@ const make = Effect.gen(function* () {
       return Effect.forEach(undo.toReversed(), (step) => step, { discard: true });
     });
     return yield* Effect.gen(function* () {
-      const repoRoot = yield* outPath(input.repoRoot, ["rev-parse", "--show-toplevel"]);
+      const repoRoot = yield* outPath(input.repoRoot, ["rev-parse", "--show-toplevel"]).pipe(
+        Effect.mapError(
+          (cause) =>
+            new HandoffGitStepError({
+              step: cause.step,
+              detail:
+                "Could not open the destination project as a Git checkout. Check that Git is installed on the other machine and can read the checkout.",
+              cause,
+            }),
+        ),
+      );
       const resolvedCommonDir = yield* outPath(repoRoot, [
         "rev-parse",
         "--path-format=absolute",
