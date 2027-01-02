@@ -4122,7 +4122,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       let mark = candidate.mark;
       const previous = quietSessions.get(session);
       quietSessions.delete(session);
+      // The inspector's foreground-group lookup spawns a ps query; sample it with the
+      // polling parent instead of leaving an orphan record per poll.
       const inspectResult = yield* subprocessInspector(terminalPid, session.shell).pipe(
+        Effect.updateService(References.TracerSpanAnnotations, (annotations) => ({
+          ...annotations,
+          ...routineSpan,
+        })),
         Effect.asSome,
         Effect.catch((reason) =>
           Effect.logWarning("failed to check terminal subprocess activity", {
