@@ -7217,7 +7217,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : restoredUnsettledAt === undefined
                 ? now
                 : restoredUnsettledAt,
-            updatedAt: alreadyPinnedActive ? thread.updatedAt : now,
+            // A finished pull request settles a snoozed thread, so a kept snooze would undo this hold.
+            snoozedUntil: null,
+            limitRecovery: thread.limitRecovery ? { ...thread.limitRecovery, snooze: false } : null,
+            snoozedAt: null,
+            lastSnoozeWakeAt: thread.snoozedUntil == null ? thread.lastSnoozeWakeAt : now,
+            updatedAt: alreadyPinnedActive && thread.snoozedUntil == null ? thread.updatedAt : now,
           };
         }
         case "thread.snooze": {

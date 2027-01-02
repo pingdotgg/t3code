@@ -68,6 +68,8 @@ export const unsettle =
           : input.restoreUnsettledAt === null
             ? null
             : DateTime.makeUnsafe(input.restoreUnsettledAt),
+    snoozedUntil: null,
+    snoozedAt: null,
   });
 
 export const snooze =
