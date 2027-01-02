@@ -23,6 +23,9 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
+  CaptainLinkedThreadError,
+  CaptainLinkedThreadInput,
+  CaptainLinkedThreadResult,
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -673,6 +676,7 @@ export const WS_METHODS = {
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
+  captainsMoveLinkedThread: "captains.moveLinkedThread",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -1073,6 +1077,9 @@ const ThreadHandoffProjectChoice = Schema.Struct({
 });
 export type ThreadHandoffProjectChoice = typeof ThreadHandoffProjectChoice.Type;
 
+/** The `reason` of a machine whose probe got no answer; the move card lets the user ask again. */
+export const THREAD_HANDOFF_NOT_ANSWERING = "Not answering right now.";
+
 const ThreadHandoffOption = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
@@ -1124,6 +1131,12 @@ const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: Schema.Struct({}),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsCaptainsMoveLinkedThreadRpc = Rpc.make(WS_METHODS.captainsMoveLinkedThread, {
+  payload: CaptainLinkedThreadInput,
+  success: CaptainLinkedThreadResult,
+  error: Schema.Union([CaptainLinkedThreadError, EnvironmentAuthorizationError]),
 });
 
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
@@ -2611,7 +2624,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     /** Send checkedAt-only provider and usage-limit polls as `checkStampsUpdated`; older clients reject the event type. */
     checkStampDeltas: Schema.optional(Schema.Boolean),
     /**
-     * Digest from `serverConfigSnapshotDigest` of the `ServerConfig` this client already holds.
+     * Digest from `serverConfigSnapshotDigest` of the `ServerConfig` this client already holds,
+     * or the `configDigest` that came with it.
      * When it matches, the server replies with `snapshotUnchanged` instead of resending the
      * snapshot; older servers ignore it and send the full snapshot.
      */
@@ -2867,6 +2881,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,
   WsThreadHandoffStartRpc,
+  WsCaptainsMoveLinkedThreadRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
   WsPeerLinksLinkRpc,

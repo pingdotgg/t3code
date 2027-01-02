@@ -64,6 +64,7 @@ export const sourceControlMediaResponse = Effect.fn(
     readonly url: string;
     readonly cwd: string;
     readonly repository?: string;
+    readonly host?: string;
     readonly expiresAt: number;
   },
   requestHeaders: Record<string, string | undefined>,
@@ -73,7 +74,7 @@ export const sourceControlMediaResponse = Effect.fn(
     "cache-control": NO_STORE,
     "x-content-type-options": "nosniff",
   };
-  const media = sourceControlDefinitions.mediaUrl(asset.url);
+  const media = sourceControlDefinitions.mediaUrl(asset.url, asset.host);
   if (media === null) return HttpServerResponse.empty({ status: 404, headers });
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
   const fetchMedia = (yield* drivers.get(media.definition.kind))?.fetchMedia;
@@ -98,6 +99,7 @@ export const sourceControlMediaResponse = Effect.fn(
     url: asset.url,
     headers: forwarded,
     ...(repository === undefined ? {} : { repository }),
+    ...(asset.host === undefined ? {} : { host: asset.host }),
   });
   // Where the server holds no credential for it, the client loads the URL as it would unproxied.
   if (response === null) return HttpServerResponse.redirect(asset.url, { status: 302, headers });
