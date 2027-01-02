@@ -204,6 +204,53 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
 }
 
 describe("IssuesPage selection", () => {
+  it("clears the selected view and restores the default filters while keeping the issue open", async () => {
+    using setupState = setup();
+    state.search = {
+      ...selectedIssue,
+      who: "assigned",
+      status: "closed",
+      q: "bug",
+      order: "created",
+    };
+    const storageKey = "t3.issues.savedViews";
+    const savedViews = JSON.stringify([
+      {
+        id: "assigned",
+        name: "Assigned bugs",
+        preferences: { who: "assigned", status: "closed", q: "bug", order: "created" },
+      },
+      { id: "default", name: "Open issues", preferences: { who: "all", status: "open" } },
+    ]);
+    localStorage.setItem(storageKey, savedViews);
+    const page = (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    try {
+      await using screen = await render(page);
+      const views = screen.getByRole("button", { name: "Saved issue views" });
+      await expect.element(views).toHaveTextContent("Assigned bugs");
+      await views.click();
+      await screen.getByRole("menuitem", { name: "Clear view" }).click();
+      expect(state.navigate).toHaveBeenLastCalledWith({
+        search: { ...selectedIssue, q: undefined },
+      });
+      state.search = selectedIssue;
+      await screen.rerender(
+        <RegistryContext value={setupState.registry}>
+          <IssuesPage />
+        </RegistryContext>,
+      );
+      await expect.element(views).toHaveTextContent("Views");
+      expect(localStorage.getItem(storageKey)).toBe(savedViews);
+    } finally {
+      localStorage.removeItem(storageKey);
+      localStorage.removeItem("t3.issues.preferences");
+    }
+  });
+
   it("names issues, not pull requests, when the issue list cannot load", async () => {
     using setupState = setup();
     state.search = { who: "all", status: "open" };

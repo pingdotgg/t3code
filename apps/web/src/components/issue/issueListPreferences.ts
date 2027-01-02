@@ -27,7 +27,7 @@ export interface IssueListPreferences {
   readonly order?: "created" | undefined;
 }
 
-const DEFAULT_ISSUE_LIST_PREFERENCES = {
+export const DEFAULT_ISSUE_LIST_PREFERENCES = {
   who: "all",
   status: "open",
 } as const satisfies IssueListPreferences;
