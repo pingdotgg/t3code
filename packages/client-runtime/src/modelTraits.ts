@@ -1,9 +1,10 @@
-import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  getReportedOptionValue,
   isClaudeUltrathinkPrompt,
   serviceTierSpeed,
   settleProviderOptionConflicts,
@@ -77,6 +78,22 @@ export function getPromptControlledTraits(
   const ultrathinkInBodyText =
     ultrathinkPromptControlled && isClaudeUltrathinkPrompt(prompt.replace(/^Ultrathink:\s*/i, ""));
   return { primarySelectDescriptor, ultrathinkPromptControlled, ultrathinkInBodyText };
+}
+
+/**
+ * A pick saves every option at its catalog value. Options the user never set but the session
+ * reports are left out, or the pick would also move them off what the session runs with.
+ */
+export function withoutReportedOptions(
+  options: ReadonlyArray<ProviderOptionSelection>,
+  pickedId: string,
+  selection?: ModelSelection | null,
+  reportedSelection?: ModelSelection | null,
+): ReadonlyArray<ProviderOptionSelection> {
+  return options.filter(
+    ({ id }) =>
+      id === pickedId || getReportedOptionValue(id, selection, reportedSelection) === undefined,
+  );
 }
 
 export function getTraitSelectChange(

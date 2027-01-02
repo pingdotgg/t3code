@@ -420,6 +420,17 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             return runtimeCoordinator
               .publishLiveConfiguration(options.instanceId, {
                 ...normalized,
+                // These values are one thread's picks, while every thread shows the published
+                // ones. Keep only what `unsetOptionDefaults` gives new Copilot sessions.
+                configOptions: normalized.configOptions.map((descriptor) => {
+                  if (descriptor.type === "boolean") {
+                    const { currentValue: _threadValue, ...option } = descriptor;
+                    return option;
+                  }
+                  if (isCopilot && descriptor.role === "reasoning") return descriptor;
+                  const { currentValue: _threadValue, ...option } = descriptor;
+                  return option;
+                }),
                 ...(includeCatalog ? {} : { models: [], modelsFromModelSelect: false }),
                 supportsAudioInput: updateOptions?.supportsAudioInput === true,
               })

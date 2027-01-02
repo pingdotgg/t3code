@@ -66,6 +66,7 @@ import {
   acpRegistryModelsToDiscover,
   makeAcpRegistryLearnedModelOptionsStore,
   withAcpRegistryLearnedModelOptions,
+  withKnownOptionValues,
 } from "./learnedModelOptions.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
@@ -190,23 +191,27 @@ function modelsFromDiscovery(
   previousModels: ReadonlyArray<ServerProviderModel> = [],
 ): ReadonlyArray<ServerProviderModel> {
   const discovered = discovery?.models ?? [];
-  const capabilities =
-    discovery === undefined || discovery.configOptions.length === 0
-      ? EMPTY_CAPABILITIES
-      : createModelCapabilities({ optionDescriptors: discovery.configOptions });
+  const previousOptions = (slug: string | null | undefined) =>
+    previousModels.find((model) => model.slug === slug)?.capabilities?.optionDescriptors ?? [];
   // Model-specific options describe only the session's current model; other
   // models keep the shared ones plus what an earlier session reported for them.
   const modelOptionIds = new Set(discovery?.modelOptionIds ?? []);
-  const shared = (discovery?.configOptions ?? []).filter(
-    (descriptor) => !modelOptionIds.has(descriptor.id),
+  const configOptions = withKnownOptionValues(discovery?.configOptions ?? [], (id) =>
+    [
+      ...previousOptions(discovery?.currentModelId),
+      ...(modelOptionIds.has(id) ? [] : previousOptions(previousModels[0]?.slug)),
+    ].find((option) => option.id === id),
   );
+  const capabilities =
+    configOptions.length === 0
+      ? EMPTY_CAPABILITIES
+      : createModelCapabilities({ optionDescriptors: configOptions });
+  const shared = configOptions.filter((descriptor) => !modelOptionIds.has(descriptor.id));
   const sharedIds = new Set(shared.map((descriptor) => descriptor.id));
   const capabilitiesFor = ({ id: slug, reasoningEffort }: AcpRegistryProbeModel) => {
     if (slug === discovery?.currentModelId) return capabilities;
     // The levels a model advertises replace the ones an earlier session reported.
-    const own = (
-      previousModels.find((model) => model.slug === slug)?.capabilities?.optionDescriptors ?? []
-    ).filter(
+    const own = previousOptions(slug).filter(
       (descriptor) =>
         !sharedIds.has(descriptor.id) &&
         (reasoningEffort === undefined ||

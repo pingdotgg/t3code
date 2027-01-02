@@ -1,6 +1,7 @@
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
+  withoutReportedOptions,
 } from "@t3tools/client-runtime/model-traits";
 import { Menu } from "../../components/ui/Menu";
 import { T, msg, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
@@ -555,7 +556,11 @@ function ThreadSettingsSessionProvider(
     const next = change
       ? (change.modelOptions ?? [])
       : applyProviderOptionSelection(displayedDescriptors, { id, value });
-    if (next) props.onUpdateOptionSelections(next);
+    if (next) {
+      props.onUpdateOptionSelections(
+        withoutReportedOptions(next, id, props.selectedModel, props.reportedModelSelection),
+      );
+    }
   };
 
   const toggleProvider = (providerKey: string) => {

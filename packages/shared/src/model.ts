@@ -382,7 +382,8 @@ export function compatibleProviderOptionSelections(
   ];
 }
 
-function getReportedOptionValue(
+/** The value a session reports for an option the selection does not set. */
+export function getReportedOptionValue(
   id: string,
   selection?: ModelSelection | null,
   reportedSelection?: ModelSelection | null,

@@ -6,10 +6,15 @@ import type { ProviderUserInputAnswers, RuntimeMode } from "@t3tools/contracts/p
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import { AcpRegistryAdapterDriver } from "@t3tools/provider-acp-registry/server";
-import { AcpRegistryDriver } from "@t3tools/provider-acp-registry/server/driver";
+import {
+  AcpRegistryDriver,
+  applyAcpRegistryLiveConfiguration,
+  buildCheckedAcpRegistrySnapshot,
+} from "@t3tools/provider-acp-registry/server/driver";
 import {
   ACP_REGISTRY_PROVIDER,
   makeAcpRegistryAdapter,
+  normalizeAcpRegistryLiveConfiguration,
   type AcpRegistryLiveConfiguration,
 } from "@t3tools/provider-acp-registry/testing";
 import { ACP_SESSION_MODE_OPTION_ID } from "@t3tools/provider-acp/server/sessionConfig";
@@ -30,6 +35,7 @@ import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Deferred from "effect/Deferred";
@@ -782,6 +788,108 @@ describe("AcpRegistryAdapter", () => {
               [["hermes", "auto", "default"], "default"],
               [[], "hermes"],
             ],
+          );
+        }).pipe(Effect.provide(layerTest)),
+    );
+
+    // regression: #71137 an untouched thread showed the autonomy another thread picked
+    it.effect(
+      "keeps one thread's options out of another thread and out of the shown defaults",
+      () =>
+        Effect.gen(function* () {
+          const instanceId = ProviderInstanceId.make("acp-registry-test");
+          const levels = ["low", "medium", "high"];
+          const agentOptions = (autonomy: string, effort = "medium") => [
+            modelOpt("model", "hermes", false, ["hermes"]),
+            selectOpt("autonomy", "_autonomy", autonomy, levels),
+            selectOpt("effort", "thought_level", effort, levels),
+          ];
+          const openThread = (
+            name: string,
+            storedOptions?: ReadonlyArray<{ readonly id: string; readonly value: string }>,
+          ) =>
+            openRegistryHarness({
+              settings: { agentId: "fixture-agent", authMethodId: "test" },
+              threadId: ThreadId.make(name),
+              instanceId,
+              storedModel: "hermes",
+              ...(storedOptions === undefined ? {} : { storedOptions }),
+              runtime: {
+                initializeResult: defaultAcpInitializeResult({
+                  protocolVersion: 1,
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [{ id: "test", name: "Test" }],
+                }),
+                configOptions: agentOptions("high"),
+                onSetConfigOption: (id, value) =>
+                  Effect.succeed({
+                    configOptions: agentOptions(id === "autonomy" ? String(value) : "high"),
+                  }),
+                onPrompt: () => Effect.succeed(END_TURN),
+              },
+            });
+          const a = yield* openThread("thread-a");
+          yield* a.thread.turn("test prompt");
+          const b = yield* openThread("thread-b", [{ id: "autonomy", value: "low" }]);
+          yield* b.thread.turn("test prompt");
+          const autonomyWrites = (reg: typeof a) =>
+            reg
+              .controller()
+              .configWrites()
+              .filter(({ configId }) => configId === "autonomy");
+          assert.deepEqual(autonomyWrites(a), []);
+          assert.deepEqual(autonomyWrites(b), [{ configId: "autonomy", value: "low" }]);
+
+          const probed = applyAcpRegistryLiveConfiguration(
+            buildCheckedAcpRegistrySnapshot({
+              instanceId,
+              displayName: undefined,
+              accentColor: undefined,
+              continuationKey: "test",
+              settings: yield* decodeRegistrySettings({ agentId: "fixture-agent" }),
+              checkedAt: "2027-01-01T00:00:00.000Z",
+              inspection: {
+                status: "ready",
+                agentId: "fixture-agent",
+                version: "1.0.0",
+                distribution: "npx",
+              },
+            }),
+            normalizeAcpRegistryLiveConfiguration(agentOptions("high")),
+            [],
+          );
+          const afterB = applyAcpRegistryLiveConfiguration(probed, b.latestPublished()!, []);
+          const autonomy = afterB.models
+            .find((model) => model.slug === "hermes")
+            ?.capabilities?.optionDescriptors?.find((option) => option.id === "autonomy");
+          const shown = (reg: typeof a) =>
+            getProviderOptionCurrentValue(
+              autonomy,
+              reg.modelSelection,
+              reg.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.nativeMetadata
+                ?.modelSelection,
+            );
+          assert.equal(getProviderOptionCurrentValue(autonomy), "high");
+          assert.equal(shown(a), "high");
+
+          // The agent changes its own autonomy while idle; only that thread follows.
+          yield* a.controller().emitSessionUpdate({
+            sessionUpdate: "config_option_update",
+            configOptions: agentOptions("medium"),
+          });
+          yield* a.awaitMarker("after autonomy change");
+          assert.equal(shown(a), "medium");
+          assert.deepEqual(
+            b.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.nativeMetadata
+              ?.modelSelection,
+            {
+              instanceId,
+              model: "hermes",
+              options: [
+                { id: "autonomy", value: "low" },
+                { id: "effort", value: "medium" },
+              ],
+            },
           );
         }).pipe(Effect.provide(layerTest)),
     );

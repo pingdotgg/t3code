@@ -3,6 +3,7 @@ import {
   getDescriptorStringValue,
   getTraitSelectChange,
   replaceDescriptorCurrentValue,
+  withoutReportedOptions,
   selectableProviderOptionChoices,
   isReasoningSelect,
 } from "@t3tools/client-runtime/model-traits";
@@ -270,14 +271,15 @@ export function getReasoningTraitStep(
   const choices = descriptor ? selectableProviderOptionChoices(descriptor) : [];
   if (!descriptor || choices.length < 2) return null;
   const isPrimary = descriptor.id === selected.primarySelectDescriptor?.id;
+  const modelSelection = {
+    instanceId: input.instanceId,
+    model: input.model,
+    options: input.modelOptions ?? [],
+  };
   const current =
     isPrimary && selected.ultrathinkPromptControlled
       ? "ultrathink"
-      : getDescriptorStringValue(
-          descriptor,
-          { instanceId: input.instanceId, model: input.model, options: input.modelOptions ?? [] },
-          input.reportedModelSelection,
-        );
+      : getDescriptorStringValue(descriptor, modelSelection, input.reportedModelSelection);
   // Walk the full catalog order so a typed Ultrathink keeps its place, then land on a pickable level.
   const ordered = input.direction > 0 ? descriptor.options : descriptor.options.toReversed();
   const position =
@@ -288,7 +290,17 @@ export function getReasoningTraitStep(
     (option) => choices.includes(option),
   );
   const change = next && getTraitSelectChange(selected, descriptor, input.prompt, next.id);
-  return change?.modelOptions ? { prompt: change.prompt, modelOptions: change.modelOptions } : null;
+  return change?.modelOptions
+    ? {
+        prompt: change.prompt,
+        modelOptions: withoutReportedOptions(
+          change.modelOptions,
+          descriptor.id,
+          modelSelection,
+          input.reportedModelSelection,
+        ),
+      }
+    : null;
 }
 
 export interface TraitsMenuContentProps {
@@ -327,7 +339,9 @@ export function useTraitsSelection({
     instanceId && model ? { instanceId, model, options: modelOptions ?? [] } : null;
   const setProviderModelOptions = useComposerDraftStore((store) => store.setProviderModelOptions);
   const resolve = useMessages();
-  const updateModelOptions = (nextOptions: ProviderOptions | undefined) => {
+  const updateModelOptions = (pickedId: string, options: ProviderOptions | undefined) => {
+    const nextOptions =
+      options && withoutReportedOptions(options, pickedId, modelSelection, reportedModelSelection);
     if ("onModelOptionsChange" in persistence) {
       persistence.onModelOptionsChange(nextOptions);
       return;
@@ -372,10 +386,11 @@ export function useTraitsSelection({
       onPromptEdit?.(
         (prompt) => getTraitSelectChange(selected, descriptor, prompt, value)?.prompt ?? prompt,
       );
-      updateModelOptions(change.modelOptions);
+      updateModelOptions(descriptor.id, change.modelOptions);
     },
     changeBoolean: (descriptorId: string, value: boolean) => {
       updateModelOptions(
+        descriptorId,
         buildProviderOptionSelectionsFromDescriptors(
           replaceDescriptorCurrentValue(selected.descriptors, descriptorId, value),
         ),
