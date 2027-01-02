@@ -2,7 +2,7 @@ import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
 import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
 import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { useRoute } from "nitro-ui-navigation";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
@@ -133,6 +133,7 @@ function VideoActionBar(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation();
   const [busy, setBusy] = useState<"save" | "share" | null>(null);
   const [saved, setSaved] = useState(false);
   const mountedRef = useRef(true);
@@ -172,7 +173,7 @@ function VideoActionBar(props: {
   const handleShare = () => {
     if (busy !== null) return;
     setBusy("share");
-    void shareMediaUrl(props.url, props.media, m).finally(() => {
+    void shareMediaUrl(props.url, props.media, m, navigation).finally(() => {
       if (mountedRef.current) setBusy(null);
     });
   };

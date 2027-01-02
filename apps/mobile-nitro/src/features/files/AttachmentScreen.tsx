@@ -22,7 +22,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
-import { useRoute } from "nitro-ui-navigation";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
@@ -195,6 +195,7 @@ function AttachmentContent(props: {
   const [player, setPlayer] = useState<NativeVideoPlayerView | null>(null);
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation();
   const locale = useFormattingLocale();
   const { attachment } = props;
   const { state: asset } = useShownAssetUrl(
@@ -260,6 +261,7 @@ function AttachmentContent(props: {
               items: urlMenuItems(
                 url,
                 m,
+                navigation,
                 {
                   name: attachment.name,
                   mimeType: attachment.mimeType,
@@ -305,6 +307,7 @@ function AttachmentText(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation();
   const insets = useSafeArea("left", "right");
   const markdownBottomPadding = useListBottomPadding(32);
   const [rendered, setRendered] = useState(true);
@@ -367,7 +370,7 @@ function AttachmentText(props: {
             onPress: () => copyText(content.text),
           },
         ]),
-    ...urlMenuItems(props.url, m),
+    ...urlMenuItems(props.url, m, navigation),
   ];
 
   return (

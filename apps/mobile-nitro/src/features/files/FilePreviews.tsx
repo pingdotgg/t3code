@@ -6,7 +6,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
-import { useRoute } from "nitro-ui-navigation";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -222,6 +222,11 @@ export interface UrlMediaInfo {
   readonly mimeType?: string | undefined;
 }
 
+/** The screen a share starts on, which cancels it by losing focus. */
+interface ShareScreen {
+  addListener(type: "blur", callback: () => void): () => void;
+}
+
 const SHARE_FILE_MAX_BYTES = 50 * 1024 * 1024;
 const SAVED_TOAST_MS = 2_500;
 let androidShareSequence = 0;
@@ -375,6 +380,7 @@ export async function shareMediaUrl(
   url: string,
   media: UrlMediaInfo | undefined,
   resolve: MessageResolver,
+  screen: ShareScreen,
 ): Promise<void> {
   if (media === undefined) {
     shareUrl(url);
@@ -383,8 +389,14 @@ export async function shareMediaUrl(
   const mimeType = inferMediaMimeType(media.name, url, media.mimeType);
   const fileName = fileNameWithExtension(media.name, mimeType);
   const controller = new AbortController();
+  let left = false;
+  const stopListening = screen.addListener("blur", () => {
+    left = true;
+    controller.abort();
+  });
   try {
     const response = await platformFetch(url, { signal: controller.signal });
+    if (left) return;
     if (!response.ok)
       throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));
     const contentLength = Number(response.headers.get("content-length") ?? "0");
@@ -397,6 +409,7 @@ export async function shareMediaUrl(
     const bytes = await readBoundedResponseBytes(response, SHARE_FILE_MAX_BYTES, () =>
       controller.abort(),
     );
+    if (left) return;
     if (bytes === null) {
       await confirmShareLinkForLargeVideo(url, resolve);
       return;
@@ -407,10 +420,13 @@ export async function shareMediaUrl(
       throw new Error(resolve(msg("Try again.")));
     }
   } catch (error: unknown) {
+    if (left) return;
     alert(
       resolve(msg("Could not share file")),
       error instanceof Error ? error.message : resolve(msg("Try again.")),
     );
+  } finally {
+    stopListening();
   }
 }
 
@@ -436,6 +452,7 @@ async function copyVideoFrame(player: NativeVideoPlayerView, resolve: MessageRes
 export function urlMenuItems(
   url: string | null,
   resolve: MessageResolver,
+  screen: ShareScreen,
   media?: UrlMediaInfo,
   player?: NativeVideoPlayerView | null,
 ) {
@@ -479,7 +496,7 @@ export function urlMenuItems(
           : resolve(msg("Save or share")),
       icon: "square.and.arrow.up",
       onPress: () => {
-        if (isVideo && media !== undefined) void shareMediaUrl(url, media, resolve);
+        if (isVideo && media !== undefined) void shareMediaUrl(url, media, resolve, screen);
         else shareUrl(url);
       },
     },
@@ -547,7 +564,8 @@ export function MediaMenu(props: {
   readonly fill?: boolean;
 }) {
   const m = useMessages();
-  const actions = () => urlMenuItems(props.url, m, props.media, props.player);
+  const navigation = useNavigation();
+  const actions = () => urlMenuItems(props.url, m, navigation, props.media, props.player);
   return (
     <ContextMenu
       layout={props.fill ? { flex: 1 } : undefined}
@@ -572,6 +590,7 @@ export function MediaMenu(props: {
 function ImagePreview(params: { readonly title: string; readonly url: string | null }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation();
   const { url } = params;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -579,7 +598,7 @@ function ImagePreview(params: { readonly title: string; readonly url: string | n
         title={{ text: params.title }}
         menu={{
           title: m(msg("Image")),
-          items: urlMenuItems(url, m, {
+          items: urlMenuItems(url, m, navigation, {
             name: params.title,
             mimeType: inferredImageMimeType(params.title, url),
           }),
@@ -611,6 +630,7 @@ function GalleryPreview(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation();
   const insets = useSafeArea("left", "right", "top");
   const bottomInset = useBottomInset();
   const clampedInitial = Math.max(0, Math.min(props.items.length - 1, props.initialIndex));
@@ -654,6 +674,7 @@ function GalleryPreview(props: {
           items: urlMenuItems(
             currentUrl,
             m,
+            navigation,
             currentItem
               ? {
                   name: currentItem.title,

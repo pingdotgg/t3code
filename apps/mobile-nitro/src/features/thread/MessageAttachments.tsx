@@ -294,6 +294,7 @@ export function AttachmentFileCard(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const { attachment } = props;
+  const navigation = useNavigation();
   const open = useOpenAttachment(props.threadRef);
   const url = useAssetUrlState(
     props.download ? props.threadRef.environmentId : null,
@@ -316,7 +317,10 @@ export function AttachmentFileCard(props: {
   const share = () => {
     if (url._tag !== "Success") return;
     if (attachment.sizeBytes > SHARE_FILE_MAX_BYTES) shareUrl(url.url);
-    else void shareMediaUrl(url.url, { name: attachment.name, mimeType: attachment.mimeType }, m);
+    else {
+      const media = { name: attachment.name, mimeType: attachment.mimeType };
+      void shareMediaUrl(url.url, media, m, navigation);
+    }
   };
   return (
     <View

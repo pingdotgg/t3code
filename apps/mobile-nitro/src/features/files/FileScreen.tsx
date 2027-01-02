@@ -306,6 +306,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const [player, setPlayer] = useState<NativeVideoPlayerView | null>(null);
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation();
   const url = useAssetUrl(
     props.threadRef.environmentId,
     workspaceAssetResource(props.threadRef, props.cwd, props.path),
@@ -334,6 +335,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
             ...urlMenuItems(
               url,
               m,
+              navigation,
               props.view === "image" || props.view === "video" ? { name: props.title } : undefined,
               player,
             ),
@@ -533,7 +535,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
       icon: "doc.on.doc",
       onPress: () => copyText(path),
     },
-    ...(previewsHtml ? urlMenuItems(htmlUrl, m) : []),
+    ...(previewsHtml ? urlMenuItems(htmlUrl, m, navigation) : []),
     ...(file === null
       ? []
       : [
