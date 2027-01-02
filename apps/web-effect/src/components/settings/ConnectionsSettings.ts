@@ -119,7 +119,7 @@ import {
   SetEnvironmentPinned,
   setEnvironmentPinned,
 } from "./connections/environmentPin.ts";
-import { desktopBridge, isElectron } from "../../lib/desktop.ts";
+import { desktopBridge, DesktopWindow, isElectron } from "../../lib/desktop.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { type FoldTargets, foldsHoldingTarget, openFoldsOnSearchJump } from "./searchFallbacks.ts";
 import {
@@ -771,6 +771,8 @@ const AddEnvironmentDialog = (
   },
   /** The primary's keybindings, whose thread-jump shortcuts pick a listed host. */
   keybindings: typeof DEFAULT_RESOLVED_KEYBINDINGS,
+  /** Whether this window is the desktop app, which alone reaches SSH hosts. */
+  desktop: boolean,
   m: M,
 ) => {
   const modeCard = (
@@ -1067,7 +1069,7 @@ const AddEnvironmentDialog = (
                       m(msg("Enter a backend host and pairing code.")),
                       ChevronsLeftRightEllipsis,
                     ),
-                    isElectron
+                    desktop
                       ? modeCard(
                           "ssh",
                           SSH_PROTOCOL_NAME,
@@ -1752,7 +1754,7 @@ export const ConnectionsSettings = Html.component({
     ),
   }),
   message: ConnectionsSettingsMessage,
-  reads: { now: AppClock, i18n: I18n },
+  reads: { now: AppClock, i18n: I18n, desktop: DesktopWindow },
   queries: {
     peerLinks: {
       query: GetAgentsPeerLinks,
@@ -3421,6 +3423,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 error: model.sshHostsError,
               },
               primaryKeybindings,
+              h.reads.desktop,
               m,
             )
           : null,

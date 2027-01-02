@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { desktopBridge } from "../../../lib/desktop.ts";
+import { DesktopBridgeRef } from "../../../lib/desktop.ts";
 import { MarkedTextSchema } from "../../cloud/t3ConnectCommands.ts";
 
 // apps/web's AddEnvironmentDialog SSH mode, ConnectionsSettings.logic's SSH parsing and
@@ -136,17 +136,19 @@ export class DiscoverSshHosts extends Command.Service<DiscoverSshHosts>()("t3/Di
   success: SshHostsResult,
 }) {
   static readonly layer = this.toLayer(
-    Effect.succeed(() =>
-      Effect.tryPromise({
-        try: async () => {
-          if (desktopBridge === undefined) throw new Error("unavailable");
-          return desktopBridge.discoverSshHosts();
-        },
-        catch: () => ({ hosts: [], error: [msg("Failed to discover SSH hosts.")] }),
-      }).pipe(
-        Effect.map((hosts) => ({ hosts: [...hosts], error: null })),
-        Effect.catch(Effect.succeed),
-      ),
+    Effect.map(
+      Effect.service(DesktopBridgeRef),
+      (desktopBridge) => () =>
+        Effect.tryPromise({
+          try: async () => {
+            if (desktopBridge === undefined) throw new Error("unavailable");
+            return desktopBridge.discoverSshHosts();
+          },
+          catch: () => ({ hosts: [], error: [msg("Failed to discover SSH hosts.")] }),
+        }).pipe(
+          Effect.map((hosts) => ({ hosts: [...hosts], error: null })),
+          Effect.catch(Effect.succeed),
+        ),
     ),
   );
 }
@@ -177,6 +179,7 @@ export class ConnectSshEnvironment extends Command.Service<ConnectSshEnvironment
     Effect.gen(function* () {
       // The app's connection layer provides it; memory test layers don't.
       const onboarding = yield* Effect.serviceOption(ConnectionOnboarding.ConnectionOnboarding);
+      const desktopBridge = yield* DesktopBridgeRef;
       return ({ target, resolveAlias, expectedEnvironmentId }) =>
         Effect.gen(function* () {
           if (Option.isNone(onboarding) || desktopBridge === undefined) {

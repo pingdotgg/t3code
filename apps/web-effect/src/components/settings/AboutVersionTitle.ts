@@ -57,7 +57,7 @@ export const copyVersionFailedToast = (m: M, failure: "unavailable" | "failed") 
 
 // apps/web's RELEASE_CHANNEL: PR previews can't mark themselves in APP_VERSION without breaking
 // the version-skew check against the server.
-const RELEASE_CHANNEL =
+const releaseChannel = () =>
   import.meta.env.DEV || import.meta.env.VITE_RELEASE_CHANNEL === "dev"
     ? "dev"
     : import.meta.env.VITE_RELEASE_CHANNEL === "preview"
@@ -65,13 +65,15 @@ const RELEASE_CHANNEL =
       : releaseChannelOf(import.meta.env.APP_VERSION || "0.0.0");
 
 /** Dev and unversioned builds have no release, and preview releases stay drafts that 404 for users. */
-const releaseLinkOf = (version: string) =>
-  RELEASE_CHANNEL === "dev" ||
-  RELEASE_CHANNEL === "preview" ||
-  releaseChannelOf(version) === "preview" ||
-  version === "0.0.0"
+const releaseLinkOf = (version: string) => {
+  const channel = releaseChannel();
+  return channel === "dev" ||
+    channel === "preview" ||
+    releaseChannelOf(version) === "preview" ||
+    version === "0.0.0"
     ? null
     : releaseUrlOf(version);
+};
 
 /**
  * The row title: "Version" and the version. A released version links to its GitHub release, with

@@ -72,6 +72,14 @@ it.effect("the checkout dialog asks for a reference it can read before it resolv
     yield* play
       .expect(Locator.inside(HtmlLocator.role("dialog"), HtmlLocator.role("alert")))
       .toHaveCount(0);
+    // The field names the message as its description, so it is read again on focus.
+    yield* play.expect(field).toHaveAttribute("aria-invalid", "true");
+    yield* play
+      .expect(field)
+      .toHaveAttribute("aria-describedby", "pull-request-reference-validation");
+    yield* play
+      .expect(Locator.attr("id", "pull-request-reference-validation"))
+      .toHaveText("Use a pull request URL, checkout command, 123, or #123.");
     yield* play.expect(HtmlLocator.role("button", { name: "Local" })).toBeDisabled();
     yield* play.expect(HtmlLocator.role("button", { name: "Worktree" })).toBeDisabled();
     assert.lengthOf((yield* PlayServers).primary.pullRequests.checkouts, 0);

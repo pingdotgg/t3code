@@ -18,6 +18,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -762,4 +763,41 @@ it.effect(
       ),
     );
   },
+);
+
+// A release build: dev builds have no release to link to.
+const releaseBuild = Effect.acquireRelease(
+  Effect.sync(() => {
+    vi.stubEnv("DEV", false);
+    vi.stubEnv("VITE_RELEASE_CHANNEL", "");
+  }),
+  () => Effect.sync(() => vi.unstubAllEnvs()),
+);
+
+const aboutOnDesktop = (currentVersion: string) =>
+  desktopApp(
+    "/settings/about",
+    updater([], { ...IDLE_UPDATE_STATE, status: "up-to-date", currentVersion }),
+  );
+
+it.effect("About's released version links to its GitHub release, as apps/web (#63733)", () =>
+  Effect.gen(function* () {
+    yield* releaseBuild;
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play
+      .expect(HtmlLocator.role("link", { name: "0.1.18, View release on GitHub" }))
+      .toHaveAttribute("href", "https://github.com/pingdotgg/t3code/releases/tag/v0.1.18");
+    // The version still copies, from the button beside it.
+    yield* play.expect(HtmlLocator.role("button", { name: "Copy version 0.1.18" })).toExist();
+  }).pipe(Effect.provide(aboutOnDesktop("0.1.18"))),
+);
+
+it.effect("About's preview version, a draft release, only copies, as apps/web (#63733)", () =>
+  Effect.gen(function* () {
+    yield* releaseBuild;
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const preview = "0.1.18-pr.63733.1";
+    yield* play.expect(HtmlLocator.role("button", { name: `Copy version ${preview}` })).toExist();
+    yield* play.expect(HtmlLocator.role("link", { name: /View release on GitHub/ })).toHaveCount(0);
+  }).pipe(Effect.provide(aboutOnDesktop("0.1.18-pr.63733.1"))),
 );
