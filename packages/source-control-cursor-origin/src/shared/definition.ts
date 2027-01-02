@@ -72,6 +72,7 @@ export const definition = defineSourceControl({
   changeRequestActions: new Set(["merge", "ready", "draft", "close", "reopen"] as const),
   checkoutCommand: ({ number }) => `origin pr checkout ${number}`,
   changeRequestCloseCommand: /\borigin\s+pr\s+(?:merge|close)\b/u,
+  changeRequestEditCommand: /\borigin\s+pr\s+(?:edit|ready|review|comment|reopen)(?![\w-])/u,
   authorProfileUrl: () => null,
   reviewSummaryRequired: () => false,
   checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,

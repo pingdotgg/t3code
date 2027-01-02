@@ -3476,6 +3476,7 @@ it.effect(
       const legacyFiber = yield* startRefreshCollector(service.subscribeRefreshes, 5);
 
       const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      yield* service.refreshAfterTurn("p1" as ProjectId, { notifyReaders: false });
       yield* service.refreshAfterTurn("p1" as ProjectId);
       yield* service.refreshAfterTurn("p2" as ProjectId, { pushed: true });
       yield* service.invalidate({ reference: ref }, { notifyReaders: true });

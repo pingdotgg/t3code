@@ -135,6 +135,7 @@ function makeSummary(
 
 interface HarnessOptions {
   readonly invalidate?: PullRequestService.PullRequestService["Service"]["invalidate"];
+  readonly refreshAfterTurn?: PullRequestService.PullRequestService["Service"]["refreshAfterTurn"];
   readonly batchesReads?: (input: PullRequestRef) => boolean;
   readonly threads: ReadonlyArray<OrchestrationV2AppThread>;
   readonly summary?: (
@@ -270,6 +271,7 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
       summary,
       stack,
       invalidate: options.invalidate ?? (() => Effect.void),
+      refreshAfterTurn: options.refreshAfterTurn ?? (() => Effect.void),
       subscribeStateChanges: Effect.succeed(Stream.fromQueue(stateChanges)),
     }),
     gitManagerTestLayer(),
@@ -1018,6 +1020,41 @@ describe("PullRequestSyncReactor", () => {
             command.snapshot.state,
           ]),
           [[7, "merged"]],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("drops a project's reads once when a thread's edit command ends", () =>
+    Effect.gen(function* () {
+      const refreshed = yield* Ref.make<ReadonlyArray<string>>([]);
+      const fixture = yield* makeHarness({
+        threads: mergingThreads(),
+        refreshAfterTurn: (projectId) => Ref.update(refreshed, (ids) => [...ids, projectId]),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        const edit = commandRan(MERGING_THREAD, "gh pr edit 7 --body-file body.md", "", "edit");
+        // The merge reaction runs after the thread's earlier ones, so its read marks their end.
+        yield* linksFrom(fixture, reactor, [
+          commandRan(MERGING_THREAD, `git commit -m "gh pr edit 7"`, "", "commit"),
+          edit,
+          // A repeated settlement of the same command.
+          edit,
+          commandRan(MERGING_THREAD, `out="$(gh pr comment 7 --body done)"`, "", "comment"),
+          commandRan(
+            MERGING_THREAD,
+            String.raw`"C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -Command 'gh pr edit 7 --title x'`,
+            "",
+            "pwsh",
+          ),
+          commandRan(MERGING_THREAD, 'cmd.exe /c "gh pr edit 7 --title x"', "", "cmd"),
+        ]);
+
+        assert.deepStrictEqual(
+          yield* Ref.get(refreshed),
+          Array.from({ length: 4 }, () => PROJECT_ID),
         );
       }).pipe(Effect.provide(fixture.layer));
     }),

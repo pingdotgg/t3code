@@ -21,6 +21,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import {
   isChangeRequestCloseCommand,
+  isChangeRequestEditCommand,
   sourceControlDefinitions,
 } from "../sourceControl/sourceControlDefinitions.ts";
 import * as Cause from "effect/Cause";
@@ -85,9 +86,17 @@ const PUSH_COMMAND = new RegExp(
   "u",
 );
 
+const WINDOWS_PATH = String.raw`(?:"[^"]*[\\/]|'[^']*[\\/]|[^\s"']*[\\/])?`;
 // Codex runs each command as `/bin/zsh -lc <script>`, quoting the script in pieces such as
-// `"a "'`b`'" c"`.
-const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
+// `"a "'`b`'" c"`. On Windows it runs `"C:\...\pwsh.exe" -Command <script>` or `cmd.exe /c <script>`.
+const SHELL_WRAPPER = new RegExp(
+  `^\\s*(?:${[
+    String.raw`(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+`,
+    String.raw`${WINDOWS_PATH}(?:powershell|pwsh)(?:\.exe)?["']?(?:\s+-\w+(?:\s+[^\s"'-]\S*)?)*?\s+-c(?:ommand)?\s+`,
+    String.raw`${WINDOWS_PATH}cmd(?:\.exe)?["']?(?:\s+\/[a-z])*?\s+\/c\s*`,
+  ].join("|")})(?=["'])([\\s\\S]*)$`,
+  "iu",
+);
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
 const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
@@ -102,7 +111,7 @@ const ACCOUNT_LOOKUP =
   /\bgh[ \t]+api[ \t]+\/?user(?:[ \t]+(?:-q|--jq)(?:[ \t]+|=)(["']?)\.login\1(?:[ \t]+2>(?:&1|\/dev\/null))?[ \t]*(?=$|[\n;&|)])|(?<=^\s*(?:[^\s=;&|(){}`'"<>]*\/)?gh[ \t]+api[ \t]+\/?user)(?:[ \t]+2>(?:&1|\/dev\/null))?[ \t]*(?=\n|;|&&|\|\|))/gu;
 const URL_LINE = /^[ \t]*(https?:\/\/\S+)[ \t]*$/gmu;
 
-/** The script a shell input runs, unwrapped from Codex's `sh -lc`. */
+/** The script a shell input runs, unwrapped from the shell Codex starts for it. */
 function shellScript(input: string): string {
   const [, wrapped] = SHELL_WRAPPER.exec(input) ?? [];
   return wrapped === undefined
@@ -282,6 +291,13 @@ function shellSegments(script: string): ReadonlyArray<string> {
 }
 
 const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript(input)));
+// shellCode drops a command substitution with the quotes around it, so a script that has one is
+// read whole: a refresh too many costs less than a read left old.
+const isEditCommand = (input: string) => {
+  if (!isChangeRequestEditCommand(input)) return false;
+  const script = shellScript(input);
+  return isChangeRequestEditCommand(/\$\(|`/u.test(script) ? script : shellCode(script));
+};
 
 type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
 
@@ -910,6 +926,20 @@ export const make = Effect.gen(function* () {
 
   // Threads that ran a close command this run, with the commands already read for.
   const closeCommands = new Map<ThreadId, Set<string>>();
+  // The same for commands that edited a pull request.
+  const editCommands = new Map<ThreadId, Set<string>>();
+  // Whether `item` ended and no reaction has run for it yet. A running one still marks the thread.
+  const endedOnce = (
+    commands: Map<ThreadId, Set<string>>,
+    threadId: ThreadId,
+    item: CommandExecution,
+  ) => {
+    const ended = commands.get(threadId) ?? new Set<string>();
+    commands.set(threadId, ended);
+    if (isOrchestrationV2WorkActive(item.status) || ended.has(item.id)) return false;
+    ended.add(item.id);
+    return true;
+  };
   const refreshUnmergedLinks = (threadId: ThreadId) =>
     projections.getThreadsWithPullRequests(threadId).pipe(
       Effect.flatMap((threads) =>
@@ -974,6 +1004,21 @@ export const make = Effect.gen(function* () {
       );
     },
   );
+
+  // A host CLI edit from a shell clears no cache, so a read held from before it keeps the old
+  // title, description and conversation until the project's reads are dropped.
+  const refreshEditedChangeRequests = (threadId: ThreadId) =>
+    engine.getThreadShell(threadId).pipe(
+      Effect.flatMap((thread) =>
+        thread === null
+          ? Effect.void
+          : // Open clients re-read at turn end; only the agent reads again before that.
+            pullRequests.refreshAfterTurn(thread.projectId, { notifyReaders: false }),
+      ),
+      Effect.catchCause(
+        logSkipped("pull request refresh after an edit command skipped", { threadId }),
+      ),
+    );
 
   // A push can start new checks, so the thread's watches forget whether checks were running and
   // hold the thread until they read the pull request again. The run is still going, so the
@@ -1050,23 +1095,33 @@ export const make = Effect.gen(function* () {
               linkCreatedChangeRequests(event.threadId, item),
               reopenWatchedChecks(event.threadId, item),
             );
-            const active = isOrchestrationV2WorkActive(item.status);
-            if (isChangeRequestCloseCommand(item.input)) {
-              const ended = closeCommands.get(event.threadId) ?? new Set<string>();
-              closeCommands.set(event.threadId, ended);
-              if (!active && !ended.has(item.id)) {
-                ended.add(item.id);
-                reaction = Effect.andThen(reaction, refreshUnmergedLinks(event.threadId));
-              }
+            if (
+              isChangeRequestCloseCommand(item.input) &&
+              endedOnce(closeCommands, event.threadId, item)
+            ) {
+              reaction = Effect.andThen(reaction, refreshUnmergedLinks(event.threadId));
+            }
+            // A running command updates with every piece of output, so its script is not parsed yet.
+            if (
+              !isOrchestrationV2WorkActive(item.status) &&
+              isEditCommand(item.input) &&
+              endedOnce(editCommands, event.threadId, item)
+            ) {
+              // Before the reactions above, which can wait on the host.
+              reaction = Effect.andThen(refreshEditedChangeRequests(event.threadId), reaction);
             }
             // Every reaction skips a running command, so only an ended one forks.
-            return active ? Effect.void : inThreadOrder(event.threadId, reaction);
+            return isOrchestrationV2WorkActive(item.status)
+              ? Effect.void
+              : inThreadOrder(event.threadId, reaction);
           }
           // Settled threads are not swept, so read their links once to settle with fresh status.
           case "thread.settled":
             return inThreadOrder(event.threadId, refreshUnmergedLinks(event.threadId));
           case "run.updated":
-            return isTerminalRunStatus(event.payload.status) && closeCommands.delete(event.threadId)
+            if (!isTerminalRunStatus(event.payload.status)) return Effect.void;
+            editCommands.delete(event.threadId);
+            return closeCommands.delete(event.threadId)
               ? inThreadOrder(event.threadId, refreshUnmergedLinks(event.threadId))
               : Effect.void;
           default:

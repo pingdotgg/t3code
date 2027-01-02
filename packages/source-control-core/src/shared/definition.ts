@@ -361,6 +361,11 @@ export interface SourceControlDefinition {
    * on a line of its own. Absent for a host with no such CLI.
    */
   readonly changeRequestCreateCommand?: RegExp;
+  /**
+   * Matches a shell command that changes an open change request with this host's CLI: its
+   * title, description, draft state, reviews or conversation. Absent for a host with no such CLI.
+   */
+  readonly changeRequestEditCommand?: RegExp;
   readonly authorProfileUrl: (
     author: Pick<PullRequestActor, "login" | "isBot">,
     repositoryUrl: string,

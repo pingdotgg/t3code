@@ -160,6 +160,8 @@ export const definition = defineSourceControl({
   // Completing or abandoning is a status change, the same `update` this package runs.
   changeRequestCloseCommand:
     /\baz\s+repos\s+pr\s+update\b[^;&|]*--status[\s=]+["']?(?:completed|abandoned)\b/u,
+  changeRequestEditCommand:
+    /\baz\s+repos\s+pr\s+(?:update|set-vote|reviewer\s+(?:add|remove))(?![\w-])/u,
   authorProfileUrl: () => null,
   hardLineBreaks: true,
   reviewSummaryRequired: () => false,

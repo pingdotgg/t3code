@@ -1,6 +1,10 @@
 import { expect, it } from "@effect/vitest";
 
-import { changeRequestsClosedBy, sourceControlDefinitions } from "./sourceControlDefinitions.ts";
+import {
+  changeRequestsClosedBy,
+  isChangeRequestEditCommand,
+  sourceControlDefinitions,
+} from "./sourceControlDefinitions.ts";
 
 it.each([
   ["https://github.com/Acme/Web/issues/42", "github", "github.com", "acme/web", "42"],
@@ -51,4 +55,25 @@ it.each([
   "code.acme.test/acme/projects/core/repos/web",
 ])("keeps the GitLab repository %s below a group named projects", (key) => {
   expect(sourceControlDefinitions.canonicalRepositoryKey(key)).toBe(key);
+});
+
+it.each([
+  ["gh pr edit 19 --body-file body.md", true],
+  ["glab mr update 7 --title Fix", true],
+  ["az repos pr update --id 19 --description Fix", true],
+  ["tea pr edit 3 --title Fix", true],
+  ["tea comment 3 done", true],
+  ["fj pr comment 3 done", true],
+  ["gt pr edit 3 --title Fix", true],
+  ["cafe pr comment-edit 8 --body Fix", true],
+  ["origin pr edit 13 -t Fix", true],
+  ["src pr ready 5", true],
+  ["gh pr view 19 --json body", false],
+  ["glab mr note list 7", false],
+  ["tea pr review-comments 3", false],
+  ["tea comments list 3", false],
+  ["cafe pr review-view 8", false],
+  ["origin pr reviewer list", false],
+] as const)("reads %s as a change request edit: %s", (command, edits) => {
+  expect(isChangeRequestEditCommand(command)).toBe(edits);
 });
