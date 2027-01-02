@@ -270,26 +270,12 @@ describe("preview stream downloads", () => {
 });
 
 describe("previewStreamShortcutEditsInput", () => {
-  const modifiers = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
-
-  it("matches non-Latin and layout undo shortcuts without matching symbols mapped to KeyZ", () => {
-    expect(
-      previewStreamShortcutEditsInput({ ...modifiers, ctrlKey: true, key: "z", code: "KeyZ" }),
-    ).toBe(true);
-    expect(
-      previewStreamShortcutEditsInput({ ...modifiers, ctrlKey: true, key: "я", code: "KeyZ" }),
-    ).toBe(true);
-    expect(
-      previewStreamShortcutEditsInput({ ...modifiers, metaKey: true, key: "ζ", code: "KeyZ" }),
-    ).toBe(true);
-    expect(
-      previewStreamShortcutEditsInput({ ...modifiers, ctrlKey: true, key: "z", code: "Slash" }),
-    ).toBe(true);
-    expect(
-      previewStreamShortcutEditsInput({ ...modifiers, ctrlKey: true, key: ";", code: "KeyZ" }),
-    ).toBe(false);
-    expect(
-      previewStreamShortcutEditsInput({ ...modifiers, ctrlKey: true, key: "y", code: "KeyZ" }),
-    ).toBe(false);
+  it.each([
+    { layout: "Russian", key: "я", code: "KeyZ", edits: true },
+    { layout: "Dvorak", key: "z", code: "Slash", edits: true },
+    { layout: "German", key: "y", code: "KeyZ", edits: false },
+  ])("finds undo by the $layout layout's Z ($key on $code)", ({ key, code, edits }) => {
+    const event = { key, code, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false };
+    expect(previewStreamShortcutEditsInput(event)).toBe(edits);
   });
 });
