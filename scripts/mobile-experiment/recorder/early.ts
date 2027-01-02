@@ -9,7 +9,9 @@ export type Data = Readonly<Record<string, unknown>>;
 
 export const request = ((): RecorderRequest | null => {
   try {
-    return JSON.parse(new File(Paths.document, FOLDER, "request.json").textSync());
+    const found = JSON.parse(new File(Paths.document, FOLDER, "request.json").textSync());
+    // A finished experiment can leave an empty request behind.
+    return found.run === undefined ? null : found;
   } catch {
     return null;
   }

@@ -83,7 +83,8 @@ export async function checkout(commit: string): Promise<string> {
   try {
     if (!NodeFS.existsSync(ready)) {
       log(`checkout ${commit.slice(0, 12)}: installing`);
-      if (NodeFS.existsSync(directory)) await git("worktree", "remove", "--force", directory);
+      // Left by an install that failed or was stopped.
+      NodeFS.rmSync(directory, { recursive: true, force: true });
       await git("worktree", "prune");
       await git("worktree", "add", "--detach", directory, commit);
       await exec("vp", ["i", "--frozen-lockfile", "--", "--yes"], {
