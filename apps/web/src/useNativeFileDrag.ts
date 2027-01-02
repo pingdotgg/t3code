@@ -25,9 +25,13 @@ export function useNativeFileDrag(
   environmentId: EnvironmentId | null | undefined,
   resolvePath: () => string | Promise<string>,
   shownPath: string,
-  /** Off in the composer itself, whose message already names the file. */
-  droppable = true,
+  options?: {
+    /** Off in the composer itself, whose message already names the file. */
+    readonly droppable?: boolean;
+    readonly mayEndInPosition?: boolean;
+  },
 ) {
+  const droppable = options?.droppable ?? true;
   const m = useMessages();
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const canOperate = useEnvironmentScope(environmentId ?? null, AuthOrchestrationOperateScope);
@@ -44,18 +48,30 @@ export function useNativeFileDrag(
     view.addEventListener("pointerup", release, { signal: listening.signal });
     view.addEventListener("pointercancel", release, { signal: listening.signal });
     void (async () => {
-      const { path } = splitFilePathPosition(await resolvePath());
+      const startDrag = async (targetPath: string) => {
+        // On some platforms startDrag returns only once the system drag has already ended.
+        const forget = droppable ? rememberDraggedFile(environmentId, targetPath) : undefined;
+        const started = await window.desktopBridge
+          ?.startFileDrag({ environmentId, path: targetPath })
+          .catch((error: unknown) => {
+            forget?.();
+            throw error;
+          });
+        if (!started) forget?.();
+        return started;
+      };
+      const path = await resolvePath();
       if (listening.signal.aborted) return;
-      // On some platforms startDrag returns only once the system drag has already ended.
-      const forget = droppable ? rememberDraggedFile(environmentId, path) : undefined;
-      const started = await window.desktopBridge
-        ?.startFileDrag({ environmentId, path })
-        .catch((error: unknown) => {
-          forget?.();
-          throw error;
-        });
+      let started = await startDrag(path);
+      if (!started && options?.mayEndInPosition) {
+        // `@file.ts:12` can name a line or a file, so the position goes only when no such file exists.
+        const filePath = splitFilePathPosition(path).path;
+        if (listening.signal.aborted) return;
+        if (filePath !== path) {
+          started = await startDrag(filePath);
+        }
+      }
       if (!started) {
-        forget?.();
         throw new Error(m(msg("The file is unavailable on this computer.")));
       }
     })()

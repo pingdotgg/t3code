@@ -414,7 +414,15 @@ describe("DesktopServerExposure", () => {
       proxyPort: 9000,
       removed: false,
     },
-  ])("retires the launch's Serve route: $name", ({ changes, proxyPort, removed }) => {
+    {
+      name: "local environment turned off",
+      changes: [],
+      localEnvironmentEnabled: false,
+      proxyPort: 4173,
+      removed: true,
+    },
+  ])("retires the launch's Serve route: $name", (testCase) => {
+    const { changes, localEnvironmentEnabled = true, proxyPort, removed } = testCase;
     const offCommands: Array<ReadonlyArray<string>> = [];
     // One reply answers both `tailscale status` and `tailscale serve status`.
     const status = JSON.stringify({
@@ -433,6 +441,7 @@ describe("DesktopServerExposure", () => {
         yield* settings.setTailscaleServe({ enabled: true, port: Option.some(443) });
         yield* serverExposure.configureFromSettings({ port: 4173 });
         yield* Effect.forEach(changes, (change) => serverExposure.setTailscaleServeEnabled(change));
+        yield* settings.setLocalEnvironmentEnabled(localEnvironmentEnabled);
 
         yield* serverExposure.disableRetiredTailscaleServe;
 

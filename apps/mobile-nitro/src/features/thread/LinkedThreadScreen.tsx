@@ -302,7 +302,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           resolve: m,
           locale,
         });
-  const working = projection !== null && isLinkedThreadWorking(projection);
+  const working = isLinkedThreadWorking(projection, failure);
   const showHistoryError =
     view !== null && view.thread.historyCursor !== null && view.history.failed;
 

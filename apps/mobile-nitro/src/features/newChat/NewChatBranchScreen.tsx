@@ -34,10 +34,11 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
   const worktree = workspaceMode === "worktree";
   const canSwitch = useEnvironmentScope(context.environmentId, AuthSourceControlWriteScope);
   const [query, setQuery] = useState("");
+  const sanitizedQuery = sanitizeNewRefName(query);
   const pages = useBranchPages({
     environmentId: project?.environmentId ?? null,
     cwd: project?.workspaceRoot ?? null,
-    query: sanitizeNewRefName(query.trim()),
+    query: sanitizedQuery,
   });
   const [switching, setSwitching] = useState<string | null>(null);
   const selected = worktree
@@ -166,7 +167,9 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
           key={`footer:${pages.nextCursor}`}
           pages={pages}
           emptyLabel={
-            query.trim() ? m(msg("No matching branches")) : m(msg("No branches available"))
+            sanitizedQuery.length > 0
+              ? m(msg("No matching branches"))
+              : m(msg("No branches available"))
           }
         />
       </ScrollPage>

@@ -177,6 +177,7 @@ describe("decodePreferences", () => {
       resizeImageAttachments: false,
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
+      usageLimitsShowOtherModels: true,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

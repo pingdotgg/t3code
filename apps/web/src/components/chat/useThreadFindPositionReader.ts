@@ -75,7 +75,12 @@ export function useThreadFindPositionReader({
           for (const row of rows.slice(Math.max(0, rowIndex))) {
             if (row.kind !== "turn-fold" && row.kind !== "attempt-fold") {
               const entry = entryById.get(row.id);
-              if (entry && (entry.kind === "message" || entry.kind === "proposed-plan"))
+              if (
+                entry &&
+                (entry.kind === "message" ||
+                  entry.kind === "sent-message" ||
+                  entry.kind === "proposed-plan")
+              )
                 return earlier(folded, entry).id;
               continue;
             }

@@ -1167,7 +1167,15 @@ const make = Effect.gen(function* () {
     const { topLevel, tip, indexPath } = input;
     const forceAddedPathsFile = `${indexPath}-force-added`;
     return yield* Effect.gen(function* () {
-      const env = { ...input.env, GIT_INDEX_FILE: indexPath, ...IDENTITY };
+      // Split-index writes to the private index can expire the shared index the real one still needs.
+      const env = withGitConfigs(
+        { ...input.env, GIT_INDEX_FILE: indexPath, ...IDENTITY },
+        [
+          ["core.splitIndex", "false"],
+          ["splitIndex.sharedIndexExpire", "never"],
+        ],
+        hostPlatform,
+      );
       const tipTree = yield* out(topLevel, ["rev-parse", `${tip}^{tree}`]);
       const userIndex = yield* outPath(topLevel, [
         "rev-parse",
@@ -1312,12 +1320,17 @@ const make = Effect.gen(function* () {
         ),
       );
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
-      // A directory now at a force-added path would pull in every ignored file beneath it.
       const onDisk = yield* Effect.filter(forceAdded, (entry) =>
-        fileSystem.stat(path.join(topLevel, entry)).pipe(
-          Effect.map((info) => info.type !== "Directory"),
-          Effect.orElseSucceed(() => false),
-        ),
+        Effect.gen(function* () {
+          // Git accepts a symlink as the leaf but rejects paths through one.
+          let parent = topLevel;
+          for (const segment of entry.split("/").slice(0, -1)) {
+            parent = path.join(parent, segment);
+            if ((yield* fileSystem.lstat(parent)).type !== "Directory") return false;
+          }
+          // A directory now at a force-added path would pull in every ignored file beneath it.
+          return (yield* fileSystem.lstat(path.join(topLevel, entry))).type !== "Directory";
+        }).pipe(Effect.orElseSucceed(() => false)),
       );
       if (onDisk.length > 0) {
         yield* fileSystem

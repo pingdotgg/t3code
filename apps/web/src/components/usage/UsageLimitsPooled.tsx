@@ -4,6 +4,7 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
+  limitPageWindows,
   type LimitPool,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -14,10 +15,12 @@ import {
   formatResetsIn,
 } from "@t3tools/shared/usageLimitsCopy";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
+import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
-import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon } from "lucide-react";
+import { AlertTriangleIcon, EllipsisIcon, ExternalLinkIcon, InfoIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { useLocalStorage, writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
@@ -26,6 +29,7 @@ import { UsageMeter } from "../chat/UsageMeter";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
+import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   ActiveSegmentPopover,
@@ -34,6 +38,7 @@ import {
   type SegmentPayload,
 } from "./UsageLimitAccount";
 import { LIMIT_VIEW_BACK_MS, evenPaceMark } from "@t3tools/client-runtime/state/limitHistory";
+import { providerClients } from "../settings/providerDriverMeta";
 import { SimpleLimitPool, UsageLimitPool } from "./UsageLimitPool";
 import { DEFAULT_LIMITS_VIEW, type UsageLimitsView } from "./usagePagePreferences";
 import type { LimitUsage } from "./useLimitUsage";
@@ -98,6 +103,14 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
 
 const NO_USAGE: LimitUsage = new Map();
 
+const SHOW_OTHER_MODELS_KEY = "t3code:usage-limits:show-other-models";
+
+// A choice storage rejects still applies for this session.
+const saveShowOtherModels = (show: boolean) =>
+  writeLocalStorageValue(SHOW_OTHER_MODELS_KEY, show, false, Schema.Boolean, {
+    keepRejected: true,
+  });
+
 export function UsageLimitsPooled({
   presentations,
   now,
@@ -115,6 +128,7 @@ export function UsageLimitsPooled({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
+  const [showOtherModels] = useLocalStorage(SHOW_OTHER_MODELS_KEY, false, Schema.Boolean);
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
@@ -132,10 +146,44 @@ export function UsageLimitsPooled({
   const unplacedLinks = externalLinks.filter(
     (link) => !pools.some((pool) => pool.driver === link.driver),
   );
-  const asideOf = (pool: LimitPool) =>
-    externalLinks
-      .filter((link) => link.driver === pool.driver)
-      .map((link) => <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />);
+  const asideOf = (pool: LimitPool) => {
+    const { hasOtherModels } = limitPageWindows(pool, showOtherModels);
+    const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+    return (
+      <>
+        {externalLinks
+          .filter((link) => link.driver === pool.driver)
+          .map((link) => (
+            <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
+          ))}
+        {hasOtherModels ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  className="-my-0.5 ms-auto"
+                  aria-label={gt`More actions for ${{ label }}`}
+                />
+              }
+            >
+              <EllipsisIcon className="size-3.5" />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuCheckboxItem
+                variant="switch"
+                checked={showOtherModels}
+                onCheckedChange={saveShowOtherModels}
+              >
+                {gt`Other models`}
+              </MenuCheckboxItem>
+            </MenuPopup>
+          </Menu>
+        ) : null}
+      </>
+    );
+  };
   return (
     <div className={cn("flex flex-col", simple ? "gap-6" : "gap-10")}>
       {pools.length === 0 &&
@@ -157,6 +205,7 @@ export function UsageLimitsPooled({
                   historyOf={historyOf}
                   usage={usage.get(pool.driver) ?? []}
                   now={now}
+                  showOtherModels={showOtherModels}
                   aside={asideOf(pool)}
                 />
               ))}
@@ -173,6 +222,7 @@ export function UsageLimitsPooled({
                   historyOf={historyOf}
                   usage={usage.get(pool.driver) ?? []}
                   now={now}
+                  showOtherModels={showOtherModels}
                   aside={asideOf(pool)}
                 />
               ))}
@@ -196,6 +246,7 @@ export function UsageLimitsPooled({
               actions={segmentPopoverActions}
               payload={payload}
               pools={pools}
+              showOtherModels={showOtherModels}
               presentations={presentations}
               now={now}
             />

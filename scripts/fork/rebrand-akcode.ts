@@ -69,10 +69,14 @@ const TEXT_RULES: ReadonlyArray<TextReplacementRule> = [
     file,
     apply: (c: string) => replaceAllExact(c, [[T3_WORDMARK_PATH_REGEX, AK_WORDMARK_PATH]]),
   })),
-  {
-    file: "apps/mobile-nitro/android/app/src/main/res/drawable/ic_t3_wordmark.xml",
-    apply: (c) => replaceAllExact(c, [[T3_WORDMARK_PATH_REGEX, ANDROID_AK_WORDMARK_PATH]]),
-  },
+  ...[
+    "apps/mobile-nitro/android/app/src/main/res/drawable/ic_t3_wordmark.xml",
+    "apps/mobile-nitro/android/app/src/main/res/drawable/ic_launcher_foreground.xml",
+    "apps/mobile-nitro/android/app/src/main/res/drawable/ic_launcher_monochrome.xml",
+  ].map((file) => ({
+    file,
+    apply: (c: string) => replaceAllExact(c, [[T3_WORDMARK_PATH_REGEX, ANDROID_AK_WORDMARK_PATH]]),
+  })),
   ...[
     "apps/mobile/modules/t3-agent-notifications/android/src/main/res/drawable/agent_activity_mark.xml",
     "apps/mobile-nitro/android/app/src/main/res/drawable/agent_activity_mark.xml",
@@ -261,6 +265,7 @@ const TEXT_RULES: ReadonlyArray<TextReplacementRule> = [
     apply: (c: string) =>
       c
         .replaceAll("T3 Code", "AK Code")
+        .replaceAll(">T3Nitro<", ">AK Code<")
         .replaceAll('app: "T3"', 'app: "AK Code"')
         .replace(/\b(Open|in) T3(?= to |["`])/g, "$1 AK Code"),
   })),
@@ -673,10 +678,6 @@ function buildIconTargets(): ReadonlyArray<BinaryTarget> {
     {
       file: "apps/mobile/assets/android-notification-icon.png",
       render: () => renderPng(androidForegroundSvg(96, 0.72), 96),
-    },
-    {
-      file: "apps/mobile-nitro/android/app/src/main/res/drawable-nodpi/ic_launcher_foreground.png",
-      render: () => renderPng(androidForegroundSvg(432, 0.48), 432),
     },
   );
 

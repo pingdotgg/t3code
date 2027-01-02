@@ -42,7 +42,7 @@ The line on each meter marks where you would be if you spent the allowance evenl
 
 On web and desktop, **Detailed** shows a chart where each account contributes 100%. The pooled percentage accounts for plan sizes when known. Use the view menu to change the forecast window, adjust future usage, or switch to **Simple**.
 
-Use `/usage-limits` for the current model. Pure API keys rarely report quotas. Antigravity can count the same Google account once per environment. **Use reset** spends banked Codex or Claude reset credits where supported.
+Use `/usage-limits` for the current model. Pure API keys rarely report quotas. Antigravity can count the same Google account once per environment. It hides Claude and GPT limits until you use some of them. To always see them, turn on **Other models** in the **…** menu next to Antigravity. **Use reset** spends banked Codex or Claude reset credits where supported.
 
 ## Connect a CLIProxyAPI hub
 

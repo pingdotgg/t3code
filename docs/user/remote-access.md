@@ -41,6 +41,7 @@ On a trusted network, allow T3 Code through Windows Firewall if prompted. In **S
 Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) enabled (on Linux, grant [operator permission](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)).
 
 - **Desktop**: Enable **Settings → Sharing & access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
+  It stays with the tailnet you turned it on for: on another one it pauses, and it comes back when you switch back. If you turned it on before T3 Code remembered the tailnet, the one in use when you first start the updated app counts. To use it on the other tailnet instead, turn it off and on there. The route on the first tailnet stays until you switch back and remove it with the command below.
 - **On a CLI host** running T3 Code, run `t3 pair --tailscale`. Scan the QR code with your phone. This can set up a persistent Tailscale Serve route. To choose another HTTPS port, add `--tailscale-serve-port 8443`. To remove the route, run `tailscale serve --https=443 --set-path=/ off` with the port you used. You can also start T3 Code with `t3 serve --tailscale-serve`.
 
 Ask a coding agent on the host to run `t3 pair --tailscale --check --json` first. This checks the running server, Tailscale and the HTTPS route without changing settings or creating a link. Read `ready`, `reason` and `next` to see what to do. If `willConfigureServe` is true, pairing will set up or update the route.
@@ -113,7 +114,7 @@ The original becomes read-only. Recent messages travel with the thread. Recreate
 - **Git** needs a commit. A new worktree receives unpushed commits, edits and new files. Ignored files stay behind. Push first for transfers over 50 MB. An already checked-out branch gives you a detached checkout. A divergent destination branch can block the move.
 - Commit and push submodule edits and changed Git LFS content first. Commit parent gitlink changes or avoid **Skip** on the destination. Stage LFS renames, copies and deletions. LFS files arrive as pointers and need Git LFS and a trusted endpoint. LFS inside submodules can't move.
 - **No project** allows 10,000 entries and 50 MiB. Ignored files, `.env` variants and `node_modules` stay behind. Links, nested repositories, special files and incompatible names can block transfer.
-- Subagent threads stay behind. Check the report for leftover work and `t3code/moved/…` branches. If limited by the link, open the destination and choose **Make it a normal thread** to lift those restrictions.
+- Subagent threads stay behind. If one resumes after a usage limit, its result goes to the moved thread. When that machine is off, T3 Code keeps trying for about a week and then says so in the copy left behind. Check the report for leftover work and `t3code/moved/…` branches. If limited by the link, open the destination and choose **Make it a normal thread** to lift those restrictions.
 
 ## Manage or revoke access
 

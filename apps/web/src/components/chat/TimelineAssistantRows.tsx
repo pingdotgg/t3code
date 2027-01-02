@@ -41,7 +41,11 @@ import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../times
 import { readEnvironmentThreadsWithFamily, readThreadTurnItems } from "../../state/entities";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
-import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
+import {
+  MESSAGE_HEADING_LEVEL,
+  MessageAuthorHeading,
+  CaptainTimelineContext,
+} from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
@@ -177,13 +181,14 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const isReply = use(CaptainTimelineContext);
 
   return (
-    <Message>
+    <Message className={cn(isReply && "group/assistant mb-2.5")}>
       <MessageContent>
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
         <Bubble variant="ghost">
-          <BubbleContent inset={false}>
+          <BubbleContent inset={false} data-thread-find-text="true">
             {/* Sent messages have no message id; citations name their turn item instead. */}
             <AssistantCitationSource
               messageId={MessageId.make(row.id)}
@@ -207,6 +212,22 @@ export function SentMessageTimelineRow({
             </AssistantCitationSource>
           </BubbleContent>
         </Bubble>
+        {isReply ? (
+          <AssistantMessageMeta
+            className="mt-1.5"
+            message={{
+              id: MessageId.make(row.id),
+              role: "assistant",
+              text: row.text,
+              runId: null,
+              streaming: false,
+              createdAt: row.createdAt,
+              updatedAt: row.createdAt,
+            }}
+            showCopyButton
+            copyStreaming={false}
+          />
+        ) : null}
       </MessageContent>
     </Message>
   );

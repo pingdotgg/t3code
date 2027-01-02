@@ -1460,6 +1460,7 @@ function ThreadRouteContent(
           branch: null,
           worktreePath: null,
           startFromOrigin: false,
+          ...(selectedThread.captain ? { captain: true } : {}),
         },
         m,
       ),

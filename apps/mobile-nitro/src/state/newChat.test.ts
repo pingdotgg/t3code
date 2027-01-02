@@ -86,7 +86,7 @@ vi.mock("./threadOutbox.ts", () => ({
   threadPendingMessageAtom: (key: string) => (key === "env:queued" ? queued : Atom.make(null)),
 }));
 vi.mock("./threads.ts", () => ({
-  projectHasThreadsAtom: () => () => projectHasThreads,
+  projectHasThreadsAtom: () => projectHasThreads,
   environmentThreadShells: {
     threadShellAtom: ({ threadId }: { threadId: string }) =>
       Atom.make(threadId === "sent" ? {} : null),
@@ -246,6 +246,23 @@ it("keeps the pull request across workspace switches until a base branch is pick
   await send();
   expect(enqueueNewChat.mock.calls[1]?.[0]).toMatchObject({ branch: "release" });
   expect(enqueueNewChat.mock.calls[1]?.[0].pullRequestReference).toBeUndefined();
+});
+
+it("keeps worktree picks only when reselecting the same project on the same environment", async () => {
+  const projectId = ProjectId.make("project");
+  updateNewChat({ baseBranch: "release", repositories: ["api"], pullRequestReference: undefined });
+  selectNewChatProject(EnvironmentId.make("env"), projectId);
+  await send();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    branch: "release",
+    repositories: ["api"],
+  });
+
+  selectNewChatProject(EnvironmentId.make("other"), projectId);
+  expect(appAtomRegistry.get(newChatDraftAtom)).toMatchObject({
+    baseBranch: null,
+    repositories: null,
+  });
 });
 
 it("drops the pull request when the project cannot take a worktree", async () => {

@@ -4,7 +4,10 @@ import {
   summarizeHostResources,
 } from "@t3tools/client-runtime/host-storage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { HostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
+import type {
+  HostPressureLevel,
+  HostResourcesSnapshot,
+} from "@t3tools/contracts/resourceTelemetry";
 import { useNavigate } from "@tanstack/react-router";
 import { ActivityIcon } from "lucide-react";
 import { useGT, plural, part } from "gt-react";
@@ -138,7 +141,7 @@ export function ThreadDetailsMachineLoad({
   const gt = useGT();
   const navigate = useNavigate();
   const hiddenThread = use(HiddenThreadContext);
-  const { data: sample } = useLiveHostResources(environmentId, !hiddenThread);
+  const query = useLiveHostResources(environmentId, !hiddenThread);
   const pressure = useAtomValue(environmentHostPressureAtom, (pressures) =>
     pressures.get(environmentId),
   );
@@ -146,6 +149,11 @@ export function ThreadDetailsMachineLoad({
     environmentPresentations.presentationsAtom,
     (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
   );
+  // Out of view nothing polls, so a return starts a new read. The last sample stays up until that
+  // read answers, or the card would collapse and reappear on every return. A failed read drops it.
+  const [lastSample, setLastSample] = useState<HostResourcesSnapshot | null>(null);
+  const sample = query.isSuccess ? query.data : query.error !== null ? null : lastSample;
+  if (sample !== lastSample) setLastSample(sample);
   // A reconnecting query keeps its last sample, also briefly after it reconnects. Live gauges
   // stay hidden until a sample newer than the one held when the connection dropped arrives.
   const [staleSample, setStaleSample] = useState<typeof sample>(null);

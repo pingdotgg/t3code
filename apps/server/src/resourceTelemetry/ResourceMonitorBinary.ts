@@ -132,6 +132,11 @@ const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function*
   const directory = standalone
     ? path.dirname(yield* HostProcess.ExecutablePath)
     : import.meta.dirname;
+  // Desktop builds ship the monitor beside the archive the server runs from: app.asar, or
+  // server.asar on Windows. The t3 CLI shim starts that server without config.resourceMonitorPath.
+  const desktopResourcesDir = standalone
+    ? undefined
+    : /^(.*)[\\/](?:app|server)\.asar[\\/]/.exec(path.resolve(directory))?.[1];
   const bundledCandidates: string[] = [];
   if (platformKey !== undefined) {
     bundledCandidates.push(
@@ -140,6 +145,9 @@ const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function*
     );
     if (!standalone) {
       bundledCandidates.push(path.resolve(directory, "../resource-monitor", executableName));
+      if (desktopResourcesDir !== undefined) {
+        bundledCandidates.push(path.join(desktopResourcesDir, "resource-monitor", executableName));
+      }
       for (const crate of [
         "../../../../native/resource-monitor",
         "../../../native/resource-monitor",

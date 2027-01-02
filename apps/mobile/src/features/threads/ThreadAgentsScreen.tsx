@@ -1,7 +1,21 @@
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
+import {
+  captainRequestsByThread,
+  captainRequestText,
+  captainRowThreadKey,
+  captainRowRemoval,
+  captainCounts,
+  captainCountsText,
+  captainThreadModel,
+  orderCaptainRows,
+  pickCaptainRequest,
+  sharedCaptainModel,
+  type CaptainRequest,
+} from "@t3tools/client-runtime/state/captain";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   groupThreadAgents,
@@ -39,7 +53,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { use, useRef, useState } from "react";
-import { Keyboard, StyleSheet, type TextInputInstance, View } from "react-native";
+import { Keyboard, Pressable, StyleSheet, type TextInputInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -53,10 +67,17 @@ import type { TreeRowStop } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
+import { useNavigateToPullRequest } from "../../native/useOpenPullRequest";
+import {
+  presentThreadLinkedPullRequests,
+  resolveThreadPrBadgeAction,
+} from "../../state/thread-pr-presentation";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
-import { useEnvironmentScope } from "../../state/session";
+import { appAtomRegistry } from "../../state/atom-registry";
 import {
+  captainRequestsAtom,
+  captainRequestThreadsAtom,
   environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
@@ -73,6 +94,8 @@ import {
 } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
+import { CaptainUndoToast } from "./CaptainUndoToast";
+import { moveThreadToCaptain } from "./threadCaptainActions";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 import { MetaSeparator, ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
@@ -100,6 +123,8 @@ const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2T
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("mobile-thread-running-subagents:empty"),
 );
+const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const NO_CAPTAIN_REQUESTS_ATOM = Atom.make<ReadonlyArray<CaptainRequest>>([]);
 const NO_EXCLUDED_CHILDREN = Atom.make(null);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null).pipe(
   Atom.withLabel("mobile-thread-family-mount:empty"),
@@ -156,6 +181,7 @@ export function ThreadAgentsScreen(props: ThreadAgentsScreenProps) {
   const openInspector = useOpenThreadInspector();
   const openLinkedRead = useOpenLinkedThreadRead();
   const closeInspectorSheet = use(InspectorSheetContext);
+  const openPullRequest = useNavigateToPullRequest({ replace: !isInspector });
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const messages = useMessages();
@@ -169,7 +195,9 @@ export function ThreadAgentsScreen(props: ThreadAgentsScreenProps) {
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
-  const parentShell = useQuietThreadShell(target)?.source ?? null;
+  const parent = useQuietThreadShell(target);
+  const parentShell = parent?.source ?? null;
+  const captain = parent?.captain ? parent : null;
   const serverConfig = useEnvironmentServerConfig(target.environmentId);
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const allProjects = useProjects();
@@ -187,6 +215,11 @@ export function ThreadAgentsScreen(props: ThreadAgentsScreenProps) {
     shellsById.set(shell.id, shell);
   }
 
+  const requests = useAtomValue(captain ? captainRequestsAtom(target) : NO_CAPTAIN_REQUESTS_ATOM);
+  const requestThreads = useAtomValue(
+    captain ? captainRequestThreadsAtom(target) : NO_REQUEST_THREADS_ATOM,
+  );
+  const requestByThread = captainRequestsByThread(requests);
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: target.threadId,
     projection: subagentsSource,
@@ -231,6 +264,18 @@ export function ThreadAgentsScreen(props: ThreadAgentsScreenProps) {
     Readonly<Record<string, { query: string; phase: string | null }>>
   >({});
 
+  const canMoveThreads = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const sharedModel = captain
+    ? sharedCaptainModel(
+        overview.rows.map((row) =>
+          captainThreadModel(
+            row,
+            (remote) => (remote === undefined ? [...providerLookup.values()] : undefined),
+            messages,
+          ),
+        ),
+      )
+    : null;
   const tree: AgentTreeContext = {
     environmentId: target.environmentId,
     canOperate,
@@ -240,11 +285,37 @@ export function ThreadAgentsScreen(props: ThreadAgentsScreenProps) {
     parentShell,
     shellsById,
     projectsById,
+    requestByThread,
+    canMoveThreads,
+    modelNamedOnce: sharedModel !== null,
     onOpen: openChildThread,
+    onOpenPullRequest: (url, projectId) => {
+      const open = () =>
+        void openPullRequest(url, {
+          environmentId: String(target.environmentId),
+          projectId: String(projectId),
+        });
+      if (closeInspectorSheet !== null) closeInspectorSheet(open);
+      else open();
+    },
+    onShowRequest: (request) => {
+      void Haptics.selectionAsync();
+      pickCaptainRequest(appAtomRegistry, target, request.key);
+      if (closeInspectorSheet !== null) closeInspectorSheet(() => {});
+      else if (!isInspector) navigation.goBack();
+    },
     onDelete: (child) => confirmDeleteThread(scopeThreadShell(target.environmentId, child)),
   };
 
-  const grouped = groupThreadAgents(overview, query);
+  const grouped = groupThreadAgents(
+    captain
+      ? {
+          ...overview,
+          rows: orderCaptainRows(overview.rows, requestThreads, target.environmentId),
+        }
+      : overview,
+    query,
+  );
 
   const content = (
     <LegendList
@@ -272,6 +343,8 @@ export function ThreadAgentsScreen(props: ThreadAgentsScreenProps) {
             gt`No results`
           ) : familyReadState === "pending" ? (
             gt`Loading…`
+          ) : captain ? (
+            gt`No threads yet`
           ) : (
             <T>No agents yet</T>
           )}
@@ -344,18 +417,24 @@ export function ThreadAgentsScreen(props: ThreadAgentsScreenProps) {
     />
   );
 
-  const subtitle = threadAgentStatus(grouped, messages) || undefined;
+  const title = captain ? gt`Threads` : gt`Agents`;
+  const subtitle = captain
+    ? [captainCountsText(captainCounts(captain, requestThreads), messages), sharedModel?.label]
+        .filter((text) => text != null)
+        .join(" · ") || undefined
+    : threadAgentStatus(grouped, messages) || undefined;
 
   return (
     <SheetPane surface="screen">
       <AppBar
-        title={gt`Agents`}
+        title={title}
         subtitle={subtitle}
         onBack={isInspector ? undefined : () => navigation.goBack()}
       />
       <ScreenContent avoidsKeyboard insetHorizontal={isInspector || undefined}>
         {content}
       </ScreenContent>
+      {isInspector ? null : <CaptainUndoToast bottom={insets.bottom + 12} />}
     </SheetPane>
   );
 }
@@ -369,7 +448,13 @@ type AgentTreeContext = {
   readonly parentShell: OrchestrationV2ThreadShell | null;
   readonly shellsById: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
+  /** What a captain's threads need from the user. */
+  readonly requestByThread: ReadonlyMap<string, CaptainRequest>;
   readonly onOpen: (child: SubagentThreadTarget, title: string | null) => void;
+  readonly onShowRequest: (request: CaptainRequest) => void;
+  readonly onOpenPullRequest: (url: string, projectId: ProjectId) => void;
+  readonly canMoveThreads: boolean;
+  readonly modelNamedOnce: boolean;
   readonly onDelete: (child: OrchestrationV2ThreadShell) => void;
 };
 
@@ -436,11 +521,32 @@ function AgentRowBody(props: {
       : row.childThreadId !== null
         ? { environmentId: tree.environmentId, threadId: row.childThreadId }
         : null;
-  const presentation = resolveSubagentRowPresentation(
+  const captainRef = tree.parentShell?.captain
+    ? { environmentId: tree.environmentId, threadId: tree.parentShell.id }
+    : null;
+  const removable =
+    tree.canMoveThreads && captainRef !== null ? captainRowRemoval(row, captainRef) : null;
+  const request = tree.requestByThread.get(captainRowThreadKey(row, tree.environmentId) ?? "");
+  const pr = tree.parentShell?.captain
+    ? presentThreadLinkedPullRequests(row.childShell?.pullRequests ?? [], messages)
+    : null;
+  const own = resolveSubagentRowPresentation(
     { ...displaySubagent, status: row.displayStatus },
     target !== null,
     messages,
   );
+  const presentation =
+    request === undefined
+      ? tree.parentShell?.captain && own.tone !== "failed"
+        ? // The user follows a captain's threads by their state; the captain reads their words.
+          { ...own, detail: null }
+        : own
+      : {
+          ...own,
+          tone: "needsYou" as const,
+          statusLabel: gt({ context: "agent status" })`Needs you`,
+          detail: captainRequestText(request, messages),
+        };
   const continuableRunId =
     tree.canOperate && target !== null && target.linked === undefined && !row.active
       ? continuableT3SubagentRunId(childShell)
@@ -477,7 +583,7 @@ function AgentRowBody(props: {
                 </Text>
               </>
             ) : null}
-            <MetaSeparator />
+            {tree.modelNamedOnce ? null : <MetaSeparator />}
             <SubagentMetadataSegments
               environmentId={tree.environmentId}
               subagent={displaySubagent}
@@ -486,41 +592,87 @@ function AgentRowBody(props: {
                 parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
                 childShell: row.childShell,
                 projectsById: tree.projectsById,
+                modelNamedOnce: tree.modelNamedOnce,
               }}
             />
           </>
         }
         footer={
-          presentation.detail ? (
-            <Text
-              textRole="label"
-              numberOfLines={3}
-              className={cn(
-                "text-foreground-muted",
-                presentation.tone === "failed" && SUBAGENT_TONE_TEXT_CLASS.failed,
+          presentation.detail || pr !== null ? (
+            <>
+              {presentation.detail ? (
+                <Text
+                  textRole="label"
+                  numberOfLines={3}
+                  className={cn(
+                    "text-foreground-muted",
+                    presentation.tone === "failed" && SUBAGENT_TONE_TEXT_CLASS.failed,
+                  )}
+                >
+                  {presentation.detail}
+                </Text>
+              ) : null}
+              {pr === null || row.childShell === null ? null : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={resolveThreadPrBadgeAction(pr, messages).accessibilityLabel}
+                  hitSlop={8}
+                  className="mt-1 self-start active:opacity-60"
+                  onPress={() => tree.onOpenPullRequest(pr.url, row.childShell!.projectId)}
+                >
+                  <Text textRole="label" className={cn("font-mono", pr.textClassName)}>
+                    #{pr.number}
+                  </Text>
+                </Pressable>
               )}
-            >
-              {presentation.detail}
-            </Text>
+            </>
           ) : null
         }
-        onPress={target === null ? undefined : () => tree.onOpen(target, displaySubagent.title)}
+        onPress={
+          request !== undefined
+            ? () => tree.onShowRequest(request)
+            : target === null
+              ? undefined
+              : () => tree.onOpen(target, displaySubagent.title)
+        }
         accessibilityHint={
-          target === null
-            ? gt`Provider-managed agent. Its work appears in the transcript.`
-            : target.linked === undefined
-              ? gt`Opens this agent's thread`
-              : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
+          request !== undefined
+            ? gt`Shows its request in the captain's chat`
+            : target === null
+              ? gt`Provider-managed agent. Its work appears in the transcript.`
+              : target.linked === undefined
+                ? gt`Opens this agent's thread`
+                : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
         }
         stop={props.stop}
-        onDelete={
-          childShell === null || row.subtreeActive
-            ? null
-            : {
-                label: gt({ context: "verb, thread action" })`Delete`,
-                onPress: () => tree.onDelete(childShell),
-              }
-        }
+        menuActions={[
+          ...(removable !== null
+            ? [
+                {
+                  id: "remove-from-captain",
+                  label: gt`Remove from captain`,
+                  image: "square.stack.3d.up",
+                  onPress: () =>
+                    void moveThreadToCaptain(
+                      { environmentId: removable.environmentId, id: removable.threadId },
+                      { from: captainRef! },
+                      messages,
+                    ),
+                },
+              ]
+            : []),
+          ...(childShell === null || row.subtreeActive
+            ? []
+            : [
+                {
+                  id: "delete",
+                  label: gt({ context: "verb, thread action" })`Delete`,
+                  image: "trash",
+                  destructive: true,
+                  onPress: () => tree.onDelete(childShell),
+                },
+              ]),
+        ]}
       />
       {continuableRunId !== null && childShell !== null ? (
         <ContinueSubagentAction

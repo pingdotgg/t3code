@@ -52,6 +52,8 @@ export interface ThreadContextDragGhost {
   readonly kind?: DragKind;
   /** The window the pointer is in, when it is a pop-out. */
   readonly view?: Document;
+  /** What a drop here does, when that is not adding the threads to a message. */
+  readonly action?: string;
 }
 
 export type ThreadContextDragLabel = Omit<ThreadContextDragGhost, "x" | "y">;

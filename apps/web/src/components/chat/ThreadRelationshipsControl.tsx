@@ -82,10 +82,12 @@ import {
   useEnvironmentConnected,
   useEnvironmentLabel,
   useEnvironmentProvidersIgnoringCheckedAt,
+  useEnvironmentsWithInstanceBadge,
 } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import {
   applyProviderInstanceSettings,
+  deriveProviderEntriesByEnvironment,
   deriveProviderInstanceEntries,
   hasInstanceBadge,
 } from "../../providerInstances";
@@ -337,12 +339,23 @@ function RemoteSubagentRow(props: {
   readonly agent: RemoteSubagent;
   /** The thread that delegated the task; its environment holds the link and its panel shows the read. */
   readonly parentRef: ScopedThreadRef;
-  readonly provider: ServerProvider | undefined;
+  /** The providers of the environment the task runs in, which its provider instance belongs to. */
+  readonly providers: ReadonlyArray<ServerProvider> | undefined;
   readonly anyInstanceBadge: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   const { remoteChild } = props.agent;
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(remoteChild.environmentId));
+  const provider = props.providers?.find(
+    (entry) => entry.instanceId === props.agent.providerInstanceId,
+  );
+  const environmentId = remoteChild.environmentId;
+  const providers = props.providers ?? [];
+  const entriesByInstanceId = deriveProviderEntriesByEnvironment([
+    settings ? [environmentId, providers, settings] : [environmentId, providers],
+  ]).get(environmentId);
+  const providerEntries = [...(entriesByInstanceId?.values() ?? [])];
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const childTitle = useQuietThreadShellSelector(childRef, selectShellTitle);
   const connected = useEnvironmentConnected(remoteChild.environmentId);
@@ -393,8 +406,9 @@ function RemoteSubagentRow(props: {
         >
           <ThreadRelationshipIcon
             // The task's own driver here is only a "remote" label.
-            driver={props.provider?.driver}
-            provider={props.provider}
+            driver={provider?.driver}
+            provider={provider}
+            providerEntries={providerEntries}
             anyInstanceBadge={props.anyInstanceBadge}
             fallbackIcon={BotIcon}
             status={status}
@@ -570,6 +584,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const ref = scopeThreadRef(props.environmentId, props.threadId);
   const projection = useThreadOutline(ref)?.projection ?? null;
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const badgedEnvironments = useEnvironmentsWithInstanceBadge();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
   const threadHasSubagents = useThreadHasSubagents(ref);
@@ -807,6 +822,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       remoteByChild.set(key, remote);
     }
   }
+  // Local and remote rows share one list, so a tag on either moves every status dot.
+  const anyInstanceBadge =
+    hasInstanceBadge(providerEntries) ||
+    [...remoteByChild.values()].some(({ remoteChild }) =>
+      badgedEnvironments.has(remoteChild.environmentId),
+    );
   const { remoteActive = [], remotePrevious = [] } = Arr.groupBy(
     [...remoteByChild.values()].map((remote) => ({ remote })),
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
@@ -1071,6 +1092,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           driver={isSubagent && !isParent ? providerDriver : undefined}
           provider={provider}
           providerEntries={providerEntries}
+          anyInstanceBadge={anyInstanceBadge}
           fallbackIcon={RelationshipIcon}
           status={rowStatus}
         />
@@ -1135,6 +1157,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           provider={provider}
           providers={providers}
           providerEntries={providerEntries}
+          anyInstanceBadge={anyInstanceBadge}
           driver={providerDriver}
           onOpenThread={(memberThreadId, intent) =>
             openSideThreadRow(memberThreadId as ThreadId, intent)
@@ -1319,7 +1342,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                 childRef={ref}
                 delegatedFrom={delegatedFrom}
                 fallbackLabel={currentThread?.linkOrigin?.label}
-                anyInstanceBadge={hasInstanceBadge(providerEntries)}
+                anyInstanceBadge={anyInstanceBadge}
               />
             </ThreadLineageRowList>
           )}
@@ -1340,11 +1363,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                       key={row.remote.id}
                       agent={row.remote}
                       parentRef={ref}
-                      // Its provider instance belongs to the environment it runs in.
-                      provider={providersByEnvironment
-                        .get(row.remote.remoteChild.environmentId)
-                        ?.find((entry) => entry.instanceId === row.remote.providerInstanceId)}
-                      anyInstanceBadge={hasInstanceBadge(providerEntries)}
+                      providers={providersByEnvironment.get(row.remote.remoteChild.environmentId)}
+                      anyInstanceBadge={anyInstanceBadge}
                     />
                   ) : (
                     renderRelationshipRow(row)

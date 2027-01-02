@@ -1,8 +1,9 @@
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { msg, T, useGT, useMessages } from "gt-react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { MessageResolver } from "~/i18n/messages";
 import { useNativeFileDrag } from "../../useNativeFileDrag";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveLiteralFilePath } from "@t3tools/shared/fileLinks";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
@@ -146,8 +147,9 @@ function UserMessageMentionChip(props: {
   const ctx = use(TimelineRowCtx);
   const nativeDrag = useNativeFileDrag(
     ctx.activeThreadEnvironmentId,
-    () => resolvePathLinkTarget(props.record.path, ctx.workspaceRoot ?? ""),
+    () => resolveLiteralFilePath(props.record.path, ctx.workspaceRoot ?? ""),
     props.record.path,
+    { mayEndInPosition: true },
   );
   return (
     <SharedTooltipTrigger
@@ -372,6 +374,7 @@ function UserMessageElementDetails({
 }
 
 interface UserMessageContextRenderContext {
+  threadRef: ScopedThreadRef | null;
   reference: ChatMarkdownContextReference;
   annotationImage: ChatImageAttachment | null;
   attachment: ChatImageAttachment | ChatFileAttachment | null;
@@ -437,6 +440,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
         record.kind === "response" ? (
           <ResponseReplyCard
             record={record}
+            threadRef={context.threadRef}
             copyMarkdown={context.copyMarkdown}
             leading={context.reference.leading ?? false}
             trailing={context.reference.trailing ?? false}
@@ -640,6 +644,8 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
 });
 
 export function UserMessageContextReferenceChip(props: {
+  /** The thread the message shows in. */
+  threadRef: ScopedThreadRef | null;
   reference: ChatMarkdownContextReference;
   record: KnownComposerContextRecord | undefined;
   annotationImage: ChatImageAttachment | null;
@@ -656,6 +662,7 @@ export function UserMessageContextReferenceChip(props: {
     label: props.reference.label,
   });
   return userMessageContextPresentationRegistry.render(props.reference.kind, props.record, {
+    threadRef: props.threadRef,
     reference: props.reference,
     annotationImage: props.annotationImage,
     attachment: props.attachment,

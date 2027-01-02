@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/limitHistory";
 import type { LimitForecast, UsageSpan } from "@t3tools/shared/limitForecast";
 import {
-  displayLimitWindows,
+  limitPageWindows,
   type LimitPool,
   type LimitPoolWindow,
   remainingPercent,
@@ -98,18 +98,20 @@ function AccountMeters({
   pool,
   row,
   now,
+  showOtherModels = false,
   plain = false,
 }: {
   readonly pool: LimitPool;
   readonly row: number;
   readonly now: number;
+  readonly showOtherModels?: boolean;
   /** Says what each figure is, for readers who do not know the page. */
   readonly plain?: boolean;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
-  const windows = displayLimitWindows(pool);
+  const { windows } = limitPageWindows(pool, showOtherModels);
   const labelFor = (window: LimitPoolWindow) =>
     pool.driver === "cursor"
       ? (cursorUsageWindowDetails(window.id, pool, m)?.label ?? window.label)
@@ -195,10 +197,12 @@ function AccountRows({
   pool,
   name,
   now,
+  showOtherModels = false,
 }: {
   readonly pool: LimitPool;
   readonly name: string;
   readonly now: number;
+  readonly showOtherModels?: boolean;
 }) {
   const gt = useGT();
   return (
@@ -215,7 +219,7 @@ function AccountRows({
             )}
             <CreditCount account={account} />
           </span>
-          <AccountMeters pool={pool} row={row} now={now} />
+          <AccountMeters pool={pool} row={row} now={now} showOtherModels={showOtherModels} />
         </div>
       ))}
     </div>
@@ -271,12 +275,14 @@ export function SimpleLimitPool({
   usage,
   historyOf,
   now,
+  showOtherModels = false,
   aside,
 }: {
   readonly pool: LimitPool;
   readonly usage: readonly UsageSpan[];
   readonly historyOf: ReturnType<typeof historyReader>;
   readonly now: number;
+  readonly showOtherModels?: boolean;
   readonly aside?: ReactNode;
 }) {
   const name = providerClients.get(pool.driver)?.label ?? String(pool.driver);
@@ -312,7 +318,13 @@ export function SimpleLimitPool({
                 <CreditCount account={account} />
               </span>
             )}
-            <AccountMeters pool={pool} row={row} now={now} plain />
+            <AccountMeters
+              pool={pool}
+              row={row}
+              now={now}
+              showOtherModels={showOtherModels}
+              plain
+            />
           </div>
         ))}
       </div>
@@ -326,6 +338,7 @@ export function UsageLimitPool({
   usage,
   historyOf,
   now,
+  showOtherModels = false,
   aside,
 }: {
   readonly pool: LimitPool;
@@ -334,6 +347,7 @@ export function UsageLimitPool({
   readonly usage: readonly UsageSpan[];
   readonly historyOf: ReturnType<typeof historyReader>;
   readonly now: number;
+  readonly showOtherModels?: boolean;
   readonly aside?: ReactNode;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
@@ -414,7 +428,7 @@ export function UsageLimitPool({
           until={until}
         />
       </div>
-      <AccountRows pool={pool} name={name} now={now} />
+      <AccountRows pool={pool} name={name} now={now} showOtherModels={showOtherModels} />
     </section>
   );
 }

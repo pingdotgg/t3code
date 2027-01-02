@@ -253,9 +253,7 @@ function SubagentRowTrailing(props: {
       ) : null}
       {hasElapsed ? (
         <>
-          {props.active || failed || interrupted || props.attention ? (
-            <span aria-hidden>·</span>
-          ) : null}
+          {showLabel ? <span aria-hidden>·</span> : null}
           <span className="text-muted-foreground">
             <AgentElapsed environmentId={props.environmentId} agent={props.timing} compact />
           </span>

@@ -345,6 +345,8 @@ patchedDependencies:
   electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
   # Preserve resume for runs saved before 1.5.4. Report startup phases and background
   # shells to the host. Refresh model lists on a miss and clone marketplace caches sparsely.
+  # Raise the HTTP/2 receive window from 64 KiB to 4 MiB: the backend sends each attached
+  # image back hex-encoded, and the default window limits that to 64 KiB per round trip.
   "@cursor/sdk@1.7.0": patches/@cursor__sdk@1.7.0.patch
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch

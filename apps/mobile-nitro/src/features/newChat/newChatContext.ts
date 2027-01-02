@@ -192,7 +192,7 @@ export function useNewChatContext(draft: NewChatDraft) {
   const defaultWorkspaceMode = useAtomValue(
     project === null
       ? NO_PROJECT_WORKSPACE_MODE
-      : defaultWorkspaceModeAtom(project.environmentId)(project.id),
+      : defaultWorkspaceModeAtom({ environmentId: project.environmentId, projectId: project.id }),
   );
   // A non-Git project folder can still start a worktree of each tracked repository.
   const canWorktree =
