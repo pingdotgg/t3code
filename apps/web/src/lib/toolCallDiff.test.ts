@@ -21,6 +21,45 @@ describe("toolCallDiff", () => {
     expect(getDiffLineStat(rendered.files)).toEqual({ additions: 1, deletions: 0 });
   });
 
+  it("preserves whitespace, control characters, quotes, and backslashes in snippet diff headers", () => {
+    for (const [fileName, workspaceRoot, expected] of [
+      [" trailing.ts ", undefined, " trailing.ts "],
+      [" ", undefined, " "],
+      ["/workspace/ leading.ts ", "/workspace", " leading.ts "],
+      ["\u00a0nbsp.ts", undefined, "\u00a0nbsp.ts"],
+      ['a"b\\c\td\u0007e.ts', undefined, 'a"b\\c\td\u0007e.ts'],
+      ["café.ts", undefined, "café.ts"],
+    ] as const) {
+      const { patch } = toolCallDiff(
+        {
+          fileName,
+          oldStr: "before\n",
+          newStr: "after\n",
+          status: "completed",
+        },
+        workspaceRoot,
+      );
+      const rendered = getRenderablePatch(patch);
+      expect(rendered?.kind).toBe("files");
+      if (rendered?.kind !== "files") throw new Error(`Expected a file diff for ${fileName}`);
+      expect(rendered.files).toHaveLength(1);
+      expect(resolveFileDiffPath(rendered.files[0]!)).toBe(expected);
+    }
+    const renamed = getRenderablePatch(
+      toolCallDiff({
+        fileName: " new.ts ",
+        changes: [{ operation: "move", oldPath: " old.ts ", path: " new.ts " }],
+        oldStr: "before\n",
+        newStr: "after\n",
+        status: "completed",
+      }).patch,
+    );
+    expect(renamed?.kind).toBe("files");
+    if (renamed?.kind !== "files") throw new Error("Expected a renamed file diff");
+    expect(renamed.files[0]?.prevName).toBe(" old.ts ");
+    expect(resolveFileDiffPath(renamed.files[0]!)).toBe(" new.ts ");
+  });
+
   it("renders recorded hunks without reading a repository, including renamed paths", () => {
     for (const changes of [
       undefined,
