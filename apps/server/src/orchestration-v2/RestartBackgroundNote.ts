@@ -22,6 +22,8 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
+import { originalTaskId } from "./captain.ts";
+
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
 
@@ -485,12 +487,12 @@ export function cancelledBeforeStart(
  */
 export function isQuietFollowup(
   task: Pick<OrchestrationV2Subagent, "id" | "completionWake">,
-  child: Pick<OrchestrationV2AppThread, "forkedFrom">,
+  child: Pick<OrchestrationV2AppThread, "forkedFrom" | "takenOver">,
 ): boolean {
   return (
     task.completionWake === undefined &&
-    child.forkedFrom?.type === "node" &&
-    task.id !== child.forkedFrom.nodeId
+    (child.takenOver != null || child.forkedFrom?.type === "node") &&
+    task.id !== originalTaskId(child)
   );
 }
 
@@ -774,7 +776,7 @@ export function restartContinuationBlockReason(
   projection: {
     readonly thread: Pick<
       OrchestrationV2AppThread,
-      "archivedAt" | "deletedAt" | "settledOverride" | "snoozedUntil"
+      "archivedAt" | "deletedAt" | "settledOverride" | "snoozedUntil" | "captain"
     >;
     readonly runtimeRequests: ReadonlyArray<
       Pick<
@@ -797,7 +799,8 @@ export function restartContinuationBlockReason(
   const { thread } = projection;
   if (thread.archivedAt !== null) return "archived";
   if (thread.deletedAt !== null) return "deleted";
-  if (thread.settledOverride === "settled") return "settled";
+  // A captain works on while settled.
+  if (thread.settledOverride === "settled" && thread.captain == null) return "settled";
   if (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now))
     return "snoozed";
   const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);

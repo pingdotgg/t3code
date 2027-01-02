@@ -175,9 +175,13 @@ export function matrixRowLabel(
   environments: ReadonlyArray<MatrixEnvironment>,
   resolve: M,
 ): string {
+  // A shorter grid name splits the full name across both lines.
+  const { grid } = row;
+  const detail =
+    row.detail ?? (grid?.name === row.name && grid.detail !== row.name ? grid.detail : undefined);
   return [
     row.name,
-    ...(row.detail === undefined ? [] : [row.detail]),
+    ...(detail === undefined ? [] : [detail]),
     ...environments.map((environment) => {
       const state = resolve(matrixStateLabel(matrixState(row, environment)));
       return environments.length === 1 ? state : `${environment.label}: ${state}`;
