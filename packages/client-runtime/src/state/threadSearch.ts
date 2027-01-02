@@ -178,6 +178,18 @@ export function threadTitleMatchesQuery(title: string, query: string): boolean {
   return words.every((word) => folded.includes(word));
 }
 
+export function isFoundUnderParent(thread: {
+  readonly [Key in "delegatedFrom" | "parentMoved" | "settledOverride" | "pinnedAt"]?:
+    | EnvironmentThreadShell[Key]
+    | undefined;
+}): boolean {
+  return (
+    thread.delegatedFrom != null &&
+    thread.pinnedAt == null &&
+    (thread.parentMoved !== true || thread.settledOverride === "settled")
+  );
+}
+
 type MovableThread = Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
   readonly handoff?: EnvironmentThreadShell["handoff"] | undefined;
   readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
@@ -205,22 +217,24 @@ export function filterWithoutMovedCopies<T extends MovableThread>(
 
 /**
  * Filters a thread list to top-level searchable conversations: excludes archived
- * threads, subagents, unpinned remote delegates (`delegatedFrom`), side chats,
- * workflow steps, and departed handoff copies. A pinned delegate has its own row,
- * so search finds it too.
+ * threads, subagents, side chats, workflow steps, and departed handoff copies.
+ * Search lists a delegated task if it is pinned or if its parent moved away
+ * while the task remains unsettled.
  */
 export function filterSearchableThreads<
   T extends MovableThread &
     Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
       readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
       readonly pinnedAt?: EnvironmentThreadShell["pinnedAt"] | undefined;
+      readonly parentMoved?: EnvironmentThreadShell["parentMoved"];
+      readonly settledOverride?: EnvironmentThreadShell["settledOverride"] | undefined;
     },
 >(threads: ReadonlyArray<T>): T[] {
   return filterWithoutMovedCopies(
     threads,
     (thread) =>
       thread.archivedAt === null &&
-      (thread.delegatedFrom == null || thread.pinnedAt != null) &&
+      !isFoundUnderParent(thread) &&
       isListedThreadLineage(thread.lineage),
   );
 }
@@ -478,10 +492,11 @@ export interface ShownOrder {
 const LATE_ROOM = 3;
 
 /**
- * How long multi-environment message results may freely re-rank after the first
- * environment responds (until the user navigates/hovers into results).
+ * How long multi-environment message results may freely re-rank after the first environment
+ * responds, unless the user touches the results first. A server with a large history takes about
+ * a second to answer.
  */
-export const THREAD_SEARCH_SETTLE_MS = 250;
+export const THREAD_SEARCH_SETTLE_MS = 2_000;
 
 /**
  * The message match to list above threads matched only by project or environment name, or null

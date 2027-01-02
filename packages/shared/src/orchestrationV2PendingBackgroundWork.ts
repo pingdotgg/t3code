@@ -3,6 +3,8 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2SubagentWorkflow,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   isOrchestrationV2WorkActive,
@@ -173,7 +175,7 @@ type PendingBackgroundWorkTurnItem = {
 };
 
 /** Follow-ups sent to one child thread, here or on a linked environment, are one agent. */
-function subagentChildKey(item: PendingBackgroundWorkTurnItem): string | null {
+export function subagentChildKey(item: PendingBackgroundWorkTurnItem): string | null {
   if (item.childThreadId != null) return item.childThreadId;
   const remote = item.remoteChild;
   return remote === undefined ? null : `${remote.environmentId}:${remote.threadId}`;
@@ -389,6 +391,30 @@ export function derivePendingBackgroundWork(input: {
   });
 }
 
+/** The agents inside each workflow, by the workflow's subagent id. */
+export type WorkflowAgentCounts = ReadonlyMap<
+  string,
+  { readonly live: number; readonly total: number }
+>;
+
+/** `live` applies while the workflow runs; between phases the workflow itself is the one agent. */
+function countWorkflowAgents(workflow: Pick<OrchestrationV2SubagentWorkflow, "agents">) {
+  const unfinished = workflow.agents.filter(
+    (agent) => agent.state === "queued" || (agent.state === "running" && agent.stopped !== true),
+  );
+  return { live: Math.max(1, unfinished.length), total: Math.max(1, workflow.agents.length) };
+}
+
+export function deriveWorkflowAgentCounts(
+  subagents: ReadonlyArray<Pick<OrchestrationV2Subagent, "id" | "workflow">>,
+): WorkflowAgentCounts {
+  const counts = new Map<string, ReturnType<typeof countWorkflowAgents>>();
+  for (const { id, workflow } of subagents) {
+    if (workflow !== undefined) counts.set(id, countWorkflowAgents(workflow));
+  }
+  return counts;
+}
+
 /** Active subagents currently running on a thread, whether or not the parent run is still active. */
 export function deriveRunningSubagentCount(input: {
   readonly latestRun?: PendingBackgroundWorkRun | null | undefined;
@@ -397,12 +423,15 @@ export function deriveRunningSubagentCount(input: {
   readonly activeProviderThreadId?: string | null;
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
+  /** A running workflow counts as its unfinished agents. */
+  readonly workflowAgents?: ReadonlyMap<string, { readonly live: number }>;
 }): number {
   if (rollbackEndedBackgroundWork(input)) {
     return 0;
   }
 
   const byTaskId = new Map<string, string | null>();
+  const liveByTaskId = new Map<string, number>();
   const providerThreads =
     input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
       ? input.providerThreads
@@ -429,20 +458,20 @@ export function deriveRunningSubagentCount(input: {
     const taskId = nativeTaskIdFromTurnItem(item);
     const existing = byTaskId.get(taskId);
     const childKey = subagentChildKey(item);
+    const live = item.subagentId && input.workflowAgents?.get(item.subagentId)?.live;
+    if (live) liveByTaskId.set(taskId, live);
     if (existing === undefined || (existing === null && childKey !== null)) {
       byTaskId.set(taskId, childKey);
     }
   }
 
-  const childKeys = new Set<string>();
-  let count = 0;
-  for (const childKey of byTaskId.values()) {
-    if (childKey !== null) {
-      if (childKeys.has(childKey)) continue;
-      childKeys.add(childKey);
-    }
-    count += 1;
+  const liveByAgent = new Map<string, number>();
+  for (const [taskId, childKey] of byTaskId) {
+    const agent = childKey === null ? `task:${taskId}` : `child:${childKey}`;
+    liveByAgent.set(agent, Math.max(liveByAgent.get(agent) ?? 1, liveByTaskId.get(taskId) ?? 1));
   }
+  let count = 0;
+  for (const live of liveByAgent.values()) count += live;
   return count;
 }
 
@@ -451,6 +480,11 @@ export function pullRequestWatchTaskId(
 ) {
   return `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`;
 }
+
+/** Whether a pull request watch still holds its thread. */
+export const awaitsPullRequest = (
+  pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
+): boolean => pullRequestWatchTasks(pullRequests).some((task) => task.awaited === true);
 
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,

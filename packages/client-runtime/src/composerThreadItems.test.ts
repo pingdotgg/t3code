@@ -79,7 +79,7 @@ function shell(
   };
 }
 
-it("ranks thread mentions like the palette and only offers remote delegates when pinned", () => {
+it("ranks thread mentions like the palette and includes pinned delegates and tasks left by a move", () => {
   const delegatedFrom = {
     environmentId: EnvironmentId.make("env-parent"),
     threadId: ThreadId.make("parent"),
@@ -99,10 +99,16 @@ it("ranks thread mentions like the palette and only offers remote delegates when
           relationshipToParent: "subagent",
         },
       }),
-      shell("remote-delegate", "Model task", { delegatedFrom, pinnedAt: null }),
+      shell("remote-delegate", "Model task", { delegatedFrom }),
       shell("pinned-delegate", "Model judge", {
         delegatedFrom,
         pinnedAt: "2026-10-02T00:00:00.000Z",
+      }),
+      shell("left-by-parent", "Remodel the kitchen", { delegatedFrom, parentMoved: true }),
+      shell("settled-left-by-parent", "Model kitchen", {
+        delegatedFrom,
+        parentMoved: true,
+        settledOverride: "settled",
       }),
       shell("departed", "Model handoff", {
         handoff: {
@@ -125,6 +131,7 @@ it("ranks thread mentions like the palette and only offers remote delegates when
     "pinned-delegate",
     "word",
     "newer-mid-word",
+    "left-by-parent",
   ]);
 });
 

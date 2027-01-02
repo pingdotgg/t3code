@@ -1,3 +1,4 @@
+import { updateNewChat } from "../../state/newChat.ts";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -74,6 +75,7 @@ import {
   isClearComposerCommand,
   isForkComposerCommand,
   isTriggerAtPromptStart,
+  parseCaptainCommand,
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
@@ -105,6 +107,7 @@ import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { Button } from "../../ui/Button.tsx";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -191,6 +194,7 @@ import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
 import {
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
+  removePastedSecrets,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import {
@@ -498,6 +502,7 @@ function ComposerNotice(props: {
   readonly text: string;
   readonly detail?: string;
   readonly tone?: "danger";
+  readonly onRetry?: (() => void) | undefined;
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
@@ -524,6 +529,11 @@ function ComposerNotice(props: {
           </Text>
         ) : null}
       </View>
+      {props.onRetry ? (
+        <View>
+          <Button label={m(msg("Retry"))} compact onPress={props.onRetry} />
+        </View>
+      ) : null}
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
@@ -915,12 +925,14 @@ export const Composer = memo(function Composer(props: {
     replaceDraft(readComposerDraft(draftKey).text);
   };
 
+  const loadingPasteRef = useRef(false);
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => false);
   useLayoutEffect(() => {
     latestMenuEdit.current = (menuTrigger, replacement, expectedDraftKey) => {
       if (
         expectedDraftKey !== undefined &&
         (draftKey !== expectedDraftKey ||
+          loadingPasteRef.current ||
           !navigation.isFocused() ||
           menuTrigger !== trigger ||
           !sameComposerTrigger(
@@ -992,7 +1004,6 @@ export const Composer = memo(function Composer(props: {
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
-  const loadingPasteRef = useRef(false);
   const importsPending = useDraftImportsPending(draftKey) || loadingPaste;
   // A keyboard submit can arrive before React sees an import start or the new attachments.
   const attachmentsCurrent = () =>
@@ -1045,6 +1056,19 @@ export const Composer = memo(function Composer(props: {
     const paste = pastedSecretsInEdit(previous, next);
     if (paste === null) return;
     const key = draftKey;
+    const takePasteOut = () => {
+      // A transcript can land while the alert is up, or another draft can open.
+      const taken =
+        latestDraftKey.current === key ? removePastedSecrets(draftRef.current, next, paste) : null;
+      if (taken !== null) latestReplaceDraft.current(taken.text, taken.caret);
+      else {
+        void showAlert(
+          m(msg("Could not save the secret. Try again.")),
+          m(msg("Your edit is still in the composer.")),
+        );
+      }
+      return taken;
+    };
     const [only] = paste.secrets;
     // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
     if (
@@ -1052,11 +1076,12 @@ export const Composer = memo(function Composer(props: {
       only !== undefined &&
       paste.secrets.length === 1 &&
       paste.text === "" &&
-      fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value, () => {
-        // Taken only once the request is confirmed; a cancelled one leaves the paste as typed.
-        if (latestDraftKey.current !== key || draftRef.current !== next) return;
-        latestReplaceDraft.current(next.slice(0, paste.start) + next.slice(paste.end), paste.start);
-      })
+      fillPendingSecretRequest(
+        environmentId,
+        props.threadRef.threadId,
+        only.value,
+        () => takePasteOut() !== null,
+      )
     ) {
       return;
     }
@@ -1064,11 +1089,9 @@ export const Composer = memo(function Composer(props: {
     securingPaste.current = true;
     void confirmSecurePaste(paste)
       .then(async (confirmed) => {
-        // An edit made while the alert was up leaves the paste as typed.
-        if (!confirmed || latestDraftKey.current !== key || draftRef.current !== next) return;
-        const removed = next.slice(0, paste.start) + paste.text + next.slice(paste.end);
-        const caret = paste.start + paste.text.length;
-        latestReplaceDraft.current(removed, caret);
+        const taken = confirmed ? takePasteOut() : null;
+        if (taken === null) return;
+        const { text: removed, caret } = taken;
         setSavingPaste(true);
         const references = await storePastedKeys({
           environmentId,
@@ -1097,7 +1120,7 @@ export const Composer = memo(function Composer(props: {
     dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
-    disabled: !canEdit,
+    disabled: !canEdit || savingPaste,
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
@@ -1256,6 +1279,7 @@ export const Composer = memo(function Composer(props: {
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
     uploadStatuses,
+    m,
   );
   const reviewCommentCount = useAtomValue(pendingReviewCommentsAtom(props.threadRef), (comments) =>
     props.run === undefined ? 0 : comments.length,
@@ -1284,6 +1308,7 @@ export const Composer = memo(function Composer(props: {
     codexFeedback: local.codexFeedback && !redirectsApproval,
     fork: local.handlesFork,
     freshSession: local.offersFreshSession && !redirectsApproval,
+    captain: local.becomeCaptain !== undefined,
   });
   const presentation = resolveComposerSendPresentation(
     {
@@ -1610,8 +1635,8 @@ export const Composer = memo(function Composer(props: {
   const send = async (followUp?: ActiveTurnComposerAction) => {
     if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
     const sending = attachments;
-    const typed = draftRef.current;
-    const text = trimMessageText(typed);
+    let typed = draftRef.current;
+    let text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
     const sendingReviewCommentIds = new Set(
       appAtomRegistry
@@ -1630,6 +1655,23 @@ export const Composer = memo(function Composer(props: {
     setSendInFlight(true);
     let handOffSucceeded = false;
     try {
+      const captainCommand = local.becomeCaptain ? parseCaptainCommand(text) : null;
+      if (captainCommand && local.becomeCaptain) {
+        const became = await local.becomeCaptain();
+        if (!became || draftRef.current !== typed || !attachmentsCurrent()) return;
+        // The role is set, so only the words after the command are left to send, now or on a retry.
+        typed = captainCommand.prompt;
+        text = captainCommand.prompt;
+        replaceDraft(text);
+        if (
+          text === "" &&
+          sending.length === 0 &&
+          records.length === 0 &&
+          sendingReviewCommentIds.size === 0
+        ) {
+          return;
+        }
+      }
       handOffSucceeded =
         (await performSend(followUp, sending, typed, text, records, sendingReviewCommentIds)) ===
         true;
@@ -1932,7 +1974,9 @@ export const Composer = memo(function Composer(props: {
               ? m(msg("Preparing voice input"))
               : phase === "recording"
                 ? m(msg("Stop voice input"))
-                : m(msg("Start dictation"))
+                : dictation.state.hasRetainedRetry
+                  ? m(msg("Retry dictation"))
+                  : m(msg("Start dictation"))
           }
           onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
@@ -2130,6 +2174,17 @@ export const Composer = memo(function Composer(props: {
           onDismiss={() => setFreshSessionPending(composerKey, false)}
         />
       ) : null}
+      {local.startsAsCaptain ? (
+        <ComposerNotice
+          icon="square.stack.3d.up"
+          text={m(
+            msg(
+              "This thread starts as a captain. It runs other threads for you and messages you when it matters.",
+            ),
+          )}
+          onDismiss={() => updateNewChat({ captain: false })}
+        />
+      ) : null}
       {usageOpenedAt === null ? null : (
         <ComposerUsageLimits
           threadRef={props.threadRef}
@@ -2147,6 +2202,7 @@ export const Composer = memo(function Composer(props: {
             icon="exclamationmark.circle"
             text={dictation.state.error}
             tone="danger"
+            onRetry={dictation.canRetry ? dictation.start : undefined}
             onDismiss={dictation.cancel}
           />
         )
@@ -2234,10 +2290,7 @@ export const Composer = memo(function Composer(props: {
                     offeredPromptSuggestion !== null &&
                     (state.text === " " || state.text === "\u3000")
                   ) {
-                    const end = offeredPromptSuggestion.length;
                     replaceDraft(offeredPromptSuggestion);
-                    // UIKit places its caret after the typed space once this edit returns.
-                    requestAnimationFrame(() => editor.current?.setSelection(end, end));
                     return;
                   }
                   const previous = draftRef.current;
