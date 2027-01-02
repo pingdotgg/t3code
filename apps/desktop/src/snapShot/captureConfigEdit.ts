@@ -1,4 +1,4 @@
-import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+import { isCaptureConfigShortcut, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { readKdlNodes, type KdlNode } from "./captureConfigKdl.ts";
 import { niriCaptureBinding } from "./linuxCaptureSession.ts";
 
@@ -6,12 +6,7 @@ export type CaptureConfigFormat = "niri" | "hyprland" | "hyprland-lua";
 
 export function captureConfigKeys(input = "Ctrl+Shift+2") {
   const keys = parseKeybindingShortcut(input.replace(/super/gi, "meta"));
-  if (
-    !keys ||
-    keys.modKey ||
-    !/^(?:[a-z0-9]|f(?:[1-9]|1[0-9]|2[0-4]))$/.test(keys.key) ||
-    !(keys.ctrlKey || keys.altKey || keys.metaKey)
-  )
+  if (!keys || !isCaptureConfigShortcut(keys))
     throw new Error("Choose a letter, number, or function key with Ctrl, Alt, or Super.");
   const modifiers = [
     keys.ctrlKey && "Ctrl",

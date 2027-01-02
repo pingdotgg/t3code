@@ -16,6 +16,7 @@ import {
   settleProviderInstanceSave,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { planEnvironmentPatches } from "@t3tools/client-runtime/state/scoped-server-settings";
 import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -32,6 +33,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { alert } from "../../ui/uikit.ts";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
+import { saveSettings } from "./settingsWrites.ts";
 
 const NO_PROVIDERS: readonly ServerProvider[] = [];
 const COMMAND_OPTIONS = { reportFailure: false, reportDefect: false };
@@ -50,7 +52,7 @@ export function useProviderInstanceEditor(
 ) {
   const m = useMessages();
   const { environmentId } = environment;
-  const { settings } = environment.serverConfig;
+  const { settings, managedPolicy } = environment.serverConfig;
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? NO_PROVIDERS;
   const mutate = (input: Parameters<typeof serverEnvironment.mutateProviderInstance.run>[1]) =>
@@ -101,6 +103,7 @@ export function useProviderInstanceEditor(
       async () => {
         const { patch, providerInstanceMutation } = planProviderInstanceUpdate({
           settings,
+          managedPolicy,
           providers,
           instanceId,
           previous: row.explicitInstance ?? { driver: row.driver },
@@ -179,30 +182,24 @@ export function useProviderInstanceEditor(
   /** Undefined drops the project's choice, so it follows the device again. */
   function setProjectEnabled(enabled: boolean | undefined) {
     if (projectIds === null || !canSetProjectEnabled) return;
-    void run(async () => {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        {
-          environmentId,
-          input: {
-            patch: {
+    void run(
+      () =>
+        saveSettings([environment], (current) =>
+          planEnvironmentPatches(
+            current,
+            (_environmentId, latest) => ({
               projectSettingsOverrides: buildProviderInstanceOverridePatch(
-                settings,
+                latest,
                 projectIds,
                 instanceId,
                 enabled,
               ),
-            },
-          },
-        },
-        COMMAND_OPTIONS,
-      );
-      if (result._tag === "Success") return true;
-      const error = providerInstanceFailureText(result, m);
-      if (error !== null) alert(m(msg("Could not save settings")), error);
-      return false;
-    }, false);
+            }),
+            m,
+          ),
+        ),
+      false,
+    );
   }
 
   return {
