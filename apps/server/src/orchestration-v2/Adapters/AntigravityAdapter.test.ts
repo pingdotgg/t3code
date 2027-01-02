@@ -441,6 +441,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const promptCallbacks = yield* Queue.unbounded<void>();
+  const promptBlockingWaits = yield* Queue.unbounded<void>();
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
   const parkedPollerAsleep = yield* Latch.make(false);
   const transcriptFollowerAsleep = yield* Latch.make(false);
@@ -529,6 +530,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           : {}),
         testHooks: {
           afterPromptCallback: () => Queue.offer(promptCallbacks, undefined),
+          onPromptBlockingWait: () => Queue.offer(promptBlockingWaits, undefined),
           onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledFinalizes, debounce),
           afterPromptSettledWithBackgroundWork: () =>
             Queue.offer(promptSettledWithBackgroundWork, undefined),
@@ -578,6 +580,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     scheduledFinalizes,
     promptSettledWithBackgroundWork,
     promptCallbacks,
+    promptBlockingWaits,
     inactivityChecks,
     /** Await this before a change only the follower's next read should see, then advance the clock. */
     transcriptFollowerAsleep: transcriptFollowerAsleep.await,
@@ -2884,6 +2887,192 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           [steerId, "completed", false],
         ]);
       }).pipe(Effect.provide(layerSession)),
+    );
+  });
+
+  describe("detached prompt-blocking request races", () => {
+    const questionRequest = {
+      sessionId: SESSION_ID,
+      message: "Choose an option",
+      mode: "form" as const,
+      requestedSchema: {
+        type: "object" as const,
+        properties: {
+          q1: { type: "string" as const, enum: ["Yes", "No"] },
+        },
+        required: ["q1"],
+      },
+    };
+    const waitingForRequestError = new EffectAcpErrors.AcpRequestError({
+      code: -32603,
+      method: "session/prompt",
+      errorMessage:
+        "Can't add this prompt to session: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again",
+    });
+
+    it.effect(
+      "holds a new turn prompt until a detached wake question is answered instead of hitting -32603",
+      () =>
+        Effect.gen(function* () {
+          const agy = yield* openRunningCommand(
+            { IsDaemon: true, WaitMsBeforeAsync: 500 },
+            {
+              agentVersion: "1.5.11",
+              onFollowUpPrompt: () => Effect.succeed(END_TURN),
+            },
+          );
+          assert.equal((yield* agy.thread.turn("chart")).terminal.status, "completed");
+
+          yield* agy.send(u.cmdDone(agy.command));
+          assert.lengthOf(agy.offers, 1);
+
+          const elicFiber = yield* agy
+            .controller()
+            .requestElicitation(questionRequest)
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+
+          // User sends a normal new turn before the offered continuation runs.
+          const turn2 = yield* agy.thread.startTurn("check status");
+          const questionEvent = yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "user_input_request",
+          );
+          assert.equal(questionEvent.turnItem.type, "user_input_request");
+          assert.lengthOf(agy.prompts, 1);
+
+          if (questionEvent.turnItem.type !== "user_input_request") {
+            throw new Error("Expected user_input_request item");
+          }
+          yield* turn2.respond({
+            requestId: questionEvent.turnItem.requestId,
+            answers: { q1: "Yes" },
+          });
+          const elicResponse = yield* Fiber.join(elicFiber);
+          assert.equal(elicResponse.action, "accept");
+
+          assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+          assert.lengthOf(agy.prompts, 2);
+          assert.deepEqual(agy.prompts[1]!.prompt, [{ type: "text", text: "check status" }]);
+          assert.equal(agy.controller().cancels(), 0);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "stops cleanly when Stop interrupts a new turn waiting on a detached wake question",
+      () =>
+        Effect.gen(function* () {
+          const agy = yield* openRunningCommand(
+            { IsDaemon: true, WaitMsBeforeAsync: 500 },
+            { agentVersion: "1.5.11" },
+          );
+          assert.equal((yield* agy.thread.turn("chart")).terminal.status, "completed");
+
+          yield* agy.send(u.cmdDone(agy.command));
+          const elicFiber = yield* agy
+            .controller()
+            .requestElicitation(questionRequest)
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+
+          const turn2 = yield* agy.thread.startTurn("check status");
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "user_input_request",
+          );
+          assert.lengthOf(agy.prompts, 1);
+
+          yield* turn2.interrupt({ requestRuntimeRestart: true });
+          const elicResponse = yield* Fiber.join(elicFiber);
+          assert.equal(elicResponse.action, "cancel");
+          assert.equal((yield* turn2.awaitTerminal()).status, "interrupted");
+          assert.lengthOf(agy.prompts, 1);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect.each([
+      { mode: "still open", flushBeforeError: false },
+      { mode: "already flushed before error arrived", flushBeforeError: true },
+    ])(
+      "retries a new turn prompt when a detached request races it on the wire ($mode)",
+      ({ flushBeforeError }) =>
+        Effect.gen(function* () {
+          let turn2Attempts = 0;
+          let attachedInput: ReturnType<FakeAcpRuntimeController["attachedInput"]> | undefined;
+          const agy = yield* openRunningCommand(
+            { IsDaemon: true, WaitMsBeforeAsync: 500 },
+            {
+              agentVersion: "1.5.11",
+              onFollowUpPrompt: () =>
+                Effect.gen(function* () {
+                  turn2Attempts += 1;
+                  if (turn2Attempts === 1) {
+                    yield* attachedInput!.onIncomingRequest!(
+                      "wire-race-elic",
+                      "elicitation/create",
+                      {},
+                    );
+                    if (flushBeforeError) {
+                      yield* attachedInput!.onOutgoingResponse!("wire-race-elic");
+                    }
+                    return yield* waitingForRequestError;
+                  }
+                  return END_TURN;
+                }),
+            },
+          );
+          attachedInput = agy.controller().attachedInput();
+          assert.equal((yield* agy.thread.turn("chart")).terminal.status, "completed");
+
+          const turn2 = yield* agy.thread.startTurn("after race");
+          if (!flushBeforeError) {
+            yield* Queue.take(agy.promptBlockingWaits);
+            yield* attachedInput.onOutgoingResponse!("wire-race-elic");
+          }
+          assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+          assert.equal(turn2Attempts, 2);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "does not replay a prompt on an unrelated RPC error after an answered permission",
+      () =>
+        Effect.gen(function* () {
+          let turn2Attempts = 0;
+          let controller: FakeAcpRuntimeController | undefined;
+          const agy = yield* openRunningCommand(
+            { IsDaemon: true, WaitMsBeforeAsync: 500 },
+            {
+              agentVersion: "1.5.11",
+              onFollowUpPrompt: () =>
+                Effect.gen(function* () {
+                  turn2Attempts += 1;
+                  yield* controller!.requestPermission({
+                    sessionId: SESSION_ID,
+                    toolCall: {
+                      toolCallId: "call_unrelated_err",
+                      kind: "read",
+                      title: "Read a.ts",
+                      status: "pending",
+                    },
+                    options: [
+                      { optionId: "allow", name: "Allow", kind: "allow_once" },
+                      { optionId: "deny", name: "Deny", kind: "reject_once" },
+                    ],
+                  });
+                  return yield* new EffectAcpErrors.AcpRequestError({
+                    code: -32602,
+                    method: "session/prompt",
+                    errorMessage: "Invalid params",
+                  });
+                }),
+            },
+          );
+          controller = agy.controller();
+          assert.equal((yield* agy.thread.turn("chart")).terminal.status, "completed");
+
+          const turn2 = yield* agy.thread.startTurn("unrelated rpc failure");
+          assert.equal((yield* turn2.awaitTerminal()).status, "failed");
+          assert.equal(turn2Attempts, 1);
+        }).pipe(Effect.provide(layerSession)),
     );
   });
 
