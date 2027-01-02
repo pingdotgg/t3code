@@ -33,12 +33,16 @@ import {
   isRestartNoteSource,
   neverStarted,
   restartCancelledBackgroundWorkNote,
+  restartClosedApproval,
   restartContinuationBlockReason,
   restartContinuationNote,
 } from "./RestartBackgroundNote.ts";
 
 const CONTINUE_PROMPT =
   "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
+
+const UNANSWERED_APPROVAL_PROMPT =
+  "Continue where you left off. The T3 server restarted while an action of your last turn waited for approval. That action did not run, and nobody approved or declined it, even if it reads as declined, rejected or aborted. If you still need it, make the same tool call again now: that is how the user gets asked. Do not ask in text or work around the approval. Before you repeat any other action that changes state, confirm it did not take effect and is not still running.";
 
 const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
@@ -317,12 +321,16 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       note.work.length === 0
         ? undefined
         : restartCancelledBackgroundWorkNote(note.work, input.cause);
-    const text =
-      noteText === undefined
-        ? CONTINUE_PROMPT
+    const text = [
+      noteText,
+      restartClosedApproval(projection, source)
+        ? UNANSWERED_APPROVAL_PROMPT
         : note.settled
-          ? noteText
-          : `${noteText}\n\n${CONTINUE_PROMPT}`;
+          ? undefined
+          : CONTINUE_PROMPT,
+    ]
+      .filter((part) => part !== undefined)
+      .join("\n\n");
     yield* threads
       .dispatch({
         type: "message.dispatch",
@@ -340,7 +348,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
                 input.cause === "provider_exit"
                   ? "The agent runtime exited and stopped background work"
                   : note.settled
-                    ? "T3 Code restarted and stopped background work"
+                    ? "T3 Code restarted and lost track of background work"
                     : "T3 Code restarted and resumed this turn",
               detail: text,
             },

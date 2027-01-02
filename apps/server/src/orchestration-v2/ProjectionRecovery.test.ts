@@ -48,6 +48,7 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+import { restartClosedApproval, restartContinuationBlockReason } from "./RestartBackgroundNote.ts";
 import { restartContinuationRun } from "./RestartContinuation.ts";
 import { makeStepRetention } from "./StepRetention.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -1590,6 +1591,130 @@ it.effect.each([
     assert.deepEqual(projection.runs[0]?.restartCancelledBackgroundWork, [
       { kind: "subagent", label: "sleep 150 (subagent agent)", id: "agent" },
     ]);
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect("continues a turn cut while its approval was open, so the agent can ask again", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = yield* createThread("open-approval");
+    const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
+    const providerSessionId = ProviderSessionId.make(`session:${threadId}`);
+    const providerTurnId = ProviderTurnId.make(`provider-turn:${threadId}`);
+    const activeAttemptId = RunAttemptId.make(`attempt:${threadId}`);
+    const rootNodeId = NodeId.make(`node:${threadId}:root`);
+    const runId = yield* createRun(threadId, "running", {
+      providerThreadId,
+      activeAttemptId,
+      rootNodeId,
+    });
+    const common = { threadId, driver, providerInstanceId, occurredAt: now };
+    yield* projections.apply({
+      ...common,
+      id: EventId.make(`event:${threadId}:session`),
+      type: "provider-session.attached",
+      payload: {
+        id: providerSessionId,
+        driver,
+        providerInstanceId,
+        status: "ready",
+        cwd: "/workspace",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilities,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    yield* projections.apply({
+      ...common,
+      id: EventId.make(`event:${threadId}:provider-thread`),
+      type: "provider-thread.updated",
+      payload: {
+        id: providerThreadId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        driver,
+        providerInstanceId,
+        providerSessionId,
+        nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      ...common,
+      id: EventId.make(`event:${threadId}:attempt`),
+      type: "run-attempt.created",
+      runId,
+      payload: {
+        id: activeAttemptId,
+        runId,
+        attemptOrdinal: 1,
+        rootNodeId,
+        providerInstanceId,
+        providerThreadId,
+        providerTurnId,
+        reason: "initial",
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    yield* projections.apply({
+      ...common,
+      id: EventId.make(`event:${threadId}:turn`),
+      type: "provider-turn.updated",
+      runId,
+      payload: {
+        id: providerTurnId,
+        providerThreadId,
+        nodeId: rootNodeId,
+        runAttemptId: activeAttemptId,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    yield* projections.apply({
+      ...common,
+      id: EventId.make(`event:${threadId}:approval`),
+      type: "runtime-request.updated",
+      payload: {
+        id: RuntimeRequestId.make(`request:${threadId}`),
+        nodeId: NodeId.make(`node:${threadId}:approval`),
+        providerTurnId,
+        nativeRequestRef: null,
+        kind: "command",
+        status: "pending",
+        responseCapability: { type: "live", providerSessionId },
+        createdAt: now,
+        resolvedAt: null,
+      },
+    });
+
+    yield* recovery.reconcile("startup");
+
+    const effects = yield* sql<{ readonly effect_id: string }>`
+      SELECT effect_id FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}
+    `;
+    assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${runId}` }]);
+    // Delivery checks again, after recovery closed the request.
+    const recovered = yield* projections.getThreadProjection(threadId);
+    const source = recovered.runs[0]!;
+    assert.isUndefined(restartContinuationBlockReason(recovered, source, now, false));
+    assert.isTrue(restartClosedApproval(recovered, source));
   }).pipe(Effect.provide(layerRecoveryTest)),
 );
 

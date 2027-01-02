@@ -4905,9 +4905,13 @@ describe("AcpAdapter", () => {
   it.effect("does not answer an open approval when the session closes without a Stop", () =>
     Effect.gen(function* () {
       const sessionScope = yield* Scope.make();
+      let closes = 0;
       const acp = yield* openAcpHarness({
         runtimeMode: "approval-required",
-        runtime: { onPrompt: () => Effect.never },
+        runtime: {
+          onPrompt: () => Effect.never,
+          onCloseSession: () => Effect.sync(() => ((closes += 1), {})),
+        },
       }).pipe(Effect.provideService(Scope.Scope, sessionScope));
       const turn = yield* acp.thread.startTurn("run a command");
       const answers: Array<unknown> = [];
@@ -4925,6 +4929,7 @@ describe("AcpAdapter", () => {
       yield* turn.awaitRequest();
       yield* Scope.close(sessionScope, Exit.void);
       assert.deepEqual(answers, []);
+      assert.equal(closes, 1);
     }).pipe(Effect.provide(layerTest)),
   );
 

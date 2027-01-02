@@ -14042,15 +14042,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               openTurn.interrupted = true;
               yield* finalizeTurn(openTurn, "interrupted");
             }
+            // Stop answers open requests before it closes the session. Here nobody has decided,
+            // so they get no response, and the close below must not wait for one.
             const requests = [...(yield* Ref.get(pendingRuntimeRequests)).values()];
-            yield* Effect.forEach(
-              requests,
-              (request) =>
-                request.type === "approval"
-                  ? Deferred.succeed(request.decision, "cancel").pipe(Effect.ignore)
-                  : Deferred.succeed(request.answers, null).pipe(Effect.ignore),
-              { discard: true },
-            );
+            yield* Ref.update(nativeResponseAcknowledgements, (current) => {
+              const updated = new Map(current);
+              for (const request of requests) updated.delete(request.transportRequestId);
+              return updated;
+            });
             const closingError = new EffectAcpErrors.AcpTransportError({
               detail: "The ACP session closed before its admitted response reached the transport",
               cause: "ACP session transport closed",

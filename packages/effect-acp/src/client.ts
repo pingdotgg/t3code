@@ -1118,13 +1118,36 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
     }),
   );
 
+  // Closing interrupts handlers that still wait, such as on an approval. An error response would
+  // read as an answer nobody gave.
+  let closing = false;
+  const serverProtocol = RpcServer.Protocol.of({
+    ...transport.serverProtocol,
+    send: Effect.fnUntraced(function* (clientId, response, transferables) {
+      if (
+        closing &&
+        response._tag === "Exit" &&
+        response.exit._tag === "Failure" &&
+        response.exit.cause.every((reason) => reason._tag === "Interrupt")
+      )
+        return;
+      yield* transport.serverProtocol.send(clientId, response, transferables);
+    }),
+  });
+
   yield* RpcServer.make(AcpRpcs.CompatClientRpcs, { disableFatalDefects: true }).pipe(
     // runHandler logs handler defects with their method. A reporter inherited
     // from the caller (a WebSocket request, say) would log them again.
     Effect.provideService(ErrorReporter.CurrentErrorReporters, new Set()),
-    Effect.provideService(RpcServer.Protocol, transport.serverProtocol),
+    Effect.provideService(RpcServer.Protocol, serverProtocol),
     Effect.provide(layerClientHandler),
     Effect.forkScoped,
+  );
+  // Finalizers run newest first, so this runs before the server above is interrupted.
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      closing = true;
+    }),
   );
 
   let nextRpcRequestId = AcpProtocol.RPC_REQUEST_ID_START;

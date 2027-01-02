@@ -176,6 +176,14 @@ const MAX_NOTE_ENTRIES = 10;
 /** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
 export type BackgroundWorkLossCause = "server_restart" | "provider_exit";
 
+// After a restart T3 cannot know: work in a process it does not own, such as an external server, goes on.
+const LOSS_NOTES: Record<BackgroundWorkLossCause, string> = {
+  server_restart:
+    "Note: the T3 server restarted and lost track of this background work. It may have stopped or may still be running, and it may not report back on its own. Check whether it is still running before you start any of it again, then resume or restart only what stopped and you still need, and wait for its result:",
+  provider_exit:
+    "Note: the agent runtime process exited, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:",
+};
+
 /** Bounds entries and labels to protect the context budget. */
 export function restartCancelledBackgroundWorkNote(
   work: ReadonlyArray<Work>,
@@ -183,7 +191,7 @@ export function restartCancelledBackgroundWorkNote(
 ): string {
   const omitted = work.length - MAX_NOTE_ENTRIES;
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
+    LOSS_NOTES[cause],
     ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
@@ -772,6 +780,36 @@ export function answeringRestartContinuation(
   return latest;
 }
 
+/** Whether the restart closed an approval of the source's turn that nobody had answered. */
+export function restartClosedApproval(
+  projection: {
+    readonly runtimeRequests: ReadonlyArray<
+      Pick<
+        OrchestrationV2RuntimeRequest,
+        "kind" | "responseCapability" | "status" | "providerTurnId"
+      >
+    >;
+    readonly providerTurns: ReadonlyArray<
+      Pick<OrchestrationV2ProviderTurn, "id" | "runAttemptId" | "ordinal" | "status">
+    >;
+  },
+  source: Pick<OrchestrationV2Run, "activeAttemptId">,
+): boolean {
+  const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
+  return (
+    turn !== undefined &&
+    projection.runtimeRequests.some(
+      (request) =>
+        request.kind !== "user_input" &&
+        request.kind !== "dynamic_tool_call" &&
+        request.kind !== "auth_refresh" &&
+        (request.status === "expired" || request.status === "cancelled") &&
+        request.responseCapability.type === "not_resumable" &&
+        request.providerTurnId === turn.id,
+    )
+  );
+}
+
 export function restartContinuationBlockReason(
   projection: {
     readonly thread: Pick<
@@ -810,10 +848,10 @@ export function restartContinuationBlockReason(
     (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")
   )
     return "provider-turn-ended";
+  // An open approval does not block: the provider asks for it again once the turn goes on.
   const waitingRequest = projection.runtimeRequests.some(
     (request) =>
-      request.kind !== "dynamic_tool_call" &&
-      request.kind !== "auth_refresh" &&
+      request.kind === "user_input" &&
       request.responseCapability.type !== "message" &&
       (request.status === "pending" ||
         ((request.status === "expired" || request.status === "cancelled") &&

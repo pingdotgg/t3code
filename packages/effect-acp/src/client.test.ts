@@ -607,6 +607,34 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
     }),
   );
 
+  it.effect("sends no response to an open permission request when the connection closes", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const scope = yield* Scope.make();
+      const acp = yield* AcpClient.make(stdio).pipe(Effect.provideService(Scope.Scope, scope));
+      const asked = yield* Deferred.make<void>();
+      yield* acp.handleRequestPermission(() =>
+        Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never)),
+      );
+      yield* Queue.offer(
+        input,
+        yield* encodeJsonl(Schema.Unknown, {
+          jsonrpc: "2.0",
+          id: 7,
+          method: "session/request_permission",
+          params: {
+            sessionId: "session-1",
+            toolCall: { toolCallId: "tool-1", title: "Run cmd" },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          },
+        }),
+      );
+      yield* Deferred.await(asked);
+      yield* Scope.close(scope, Exit.void);
+      assert.equal(yield* Queue.size(output), 0);
+    }),
+  );
+
   it.effect.each([2])("keeps legacy wire behavior with version %s", (protocolVersion) =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
