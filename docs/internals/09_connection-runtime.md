@@ -3,6 +3,8 @@
 - Only the [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) retries transport.
   Within an attempt, the [driver](../../packages/client-runtime/src/connection/driver.ts) tries a
   failed route once more, but only while silent routes are still being checked.
+  During backoff after a stable session, a matching public descriptor can start an early attempt.
+  Keep the scheduled retry because a proxy may answer HTTP before it accepts sockets.
 - Connect a better route before replacing a live one. On a network change, probe the live session
   and dial a replacement beside it at once. After suspension a socket can die silently, so a slow
   probe races a replacement too. A better route that connects beats one that is still dialing.

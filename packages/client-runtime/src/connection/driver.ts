@@ -5,10 +5,11 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -143,8 +144,10 @@ export class ConnectionDriver extends Context.Service<
       entry: ConnectionCatalogEntry,
       route: ConnectionRoute,
     ) => Effect.Effect<RoutePreflight>;
-    /** Asks the host behind a live session to answer a fresh request on the session's own origin. */
-    readonly checkHost: (prepared: PreparedConnection) => Effect.Effect<RouteCheck>;
+    /** Checks the prepared origin, including while waiting for a lost host to return. */
+    readonly checkHost: (
+      prepared: PreparedConnection,
+    ) => Effect.Effect<RouteCheck | "rate-limited">;
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
@@ -510,28 +513,31 @@ export const make = Effect.gen(function* () {
       // Probe timeout is 2.5s while hedging waits 2s; a second request would only run for 500ms.
       hedge: false,
     }).pipe(
-      Effect.option,
       Effect.tap(
         Effect.fnUntraced(function* (descriptor) {
-          if (checks === undefined || Option.isNone(descriptor)) return;
+          if (checks === undefined) return;
           checks.set(httpBaseUrl, {
-            descriptor: descriptor.value,
+            descriptor,
             network,
             atMs: yield* Clock.currentTimeMillis,
             atNanos: yield* Clock.monotonicTimeNanos,
           });
         }),
       ),
+      Effect.result,
       // The connect this check leads to skips its own read. Every answer, even a
       // failure, replaces what an older check remembered.
       Effect.tap((descriptor) =>
-        remote.rememberCheckedDescriptor(httpBaseUrl, descriptor, keepsItsHost),
+        remote.rememberCheckedDescriptor(httpBaseUrl, Result.getSuccess(descriptor), keepsItsHost),
       ),
-      Effect.map((descriptor): RouteCheck =>
-        Option.exists(descriptor, (value) => value.environmentId === environmentId)
-          ? "answered"
-          : "silent",
-      ),
+      Effect.map((descriptor): "answered" | "silent" | "rate-limited" => {
+        if (Result.isSuccess(descriptor)) {
+          return descriptor.success.environmentId === environmentId ? "answered" : "silent";
+        }
+        return "status" in descriptor.failure && descriptor.failure.status === 429
+          ? "rate-limited"
+          : "silent";
+      }),
       // A cached descriptor would answer for a host that cannot be reached.
       Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
       Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -574,6 +580,7 @@ export const make = Effect.gen(function* () {
       routeKeepsItsHost(route),
       checks,
     ).pipe(
+      Effect.map((answer): RouteCheck => (answer === "rate-limited" ? "silent" : answer)),
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
       }),
