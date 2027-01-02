@@ -16,11 +16,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as Command from "effect/cli/Command";
 import { vi } from "vite-plus/test";
 
+import { runCliWith } from "../binCli.ts";
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import {
   makePersistedServerRuntimeState,
@@ -390,15 +392,10 @@ it.effect("send answers the question a thread waits on instead of queuing behind
               : { sequence: 7 },
       });
     });
-    const send = (message: string, ...flags: ReadonlyArray<string>) =>
-      Command.runWith(threadCommand, { version: "0.0.0" })([
-        "send",
-        threadId,
-        message,
-        "--base-dir",
-        baseDir,
-        ...flags,
-      ]).pipe(withSession);
+    const send = (...args: ReadonlyArray<string>) =>
+      runCliWith(["thread", "send", threadId, ...args, "--base-dir", baseDir], {
+        version: "0.0.0",
+      }).pipe(withSession);
     const fixed = {
       id: "color",
       allowCustomAnswer: false,
@@ -471,17 +468,32 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     assert.deepStrictEqual(calls.at(-1)?.args, { action: "list", threadId });
 
     requestIds = [];
-    yield* send("Start over", "--fresh");
-    assert.deepStrictEqual(calls.at(-1), {
-      tool: "t3_thread_send",
-      args: { threadId, message: "Start over", mode: "queue", freshContext: true },
-    });
+    // A word a switch would read as its value is the message only when there is no other.
+    for (const { args, message, fresh } of [
+      { args: ["--json", "yes"], message: "yes" },
+      { args: ["--fresh", "no"], message: "no", fresh: true },
+      { args: ["--no-wait", "yes"], message: "yes" },
+      { args: ["continue", "--wait", "false"], message: "continue" },
+      { args: ["--fresh", "false", "continue"], message: "continue" },
+      { args: ["-1", "--wait", "false"], message: "-1" },
+      { args: ["- item", "--wait", "false"], message: "- item" },
+    ]) {
+      yield* send(...args);
+      assert.deepStrictEqual(calls.at(-1), {
+        tool: "t3_thread_send",
+        args: { threadId, message, mode: "queue", ...(fresh ? { freshContext: true } : {}) },
+      });
+    }
+    const sent = calls.length;
+    yield* Effect.flip(send("--wait=no"));
+    assert.lengthOf(calls, sent);
   }).pipe(
     Effect.scoped,
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
+        FetchHttpClient.layer,
         NetService.layer,
         ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
       ),
