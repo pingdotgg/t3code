@@ -1,10 +1,15 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
-import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import {
+  isListedThreadLineage,
+  threadGroupContainsId,
+  type ThreadGroup,
+} from "@t3tools/contracts/orchestrationV2";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import { fileBasename } from "@t3tools/shared/path";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
+import { canonicalThreadGroupForest, threadGroupBreadcrumb } from "./state/threadGroups.ts";
 import {
   filterWithoutMovedCopies,
   isFoundUnderParent,
@@ -15,6 +20,7 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const COMPOSER_THREAD_RESULT_LIMIT = 5;
+const COMPOSER_THREAD_GROUP_RESULT_LIMIT = 5;
 
 export type ComposerProjectCandidate = Pick<
   EnvironmentProject,
@@ -188,4 +194,99 @@ export function matchComposerEnvironmentItems(
       label: environment.label,
       description: resolve(msg({ context: "noun, search result type" })`Machine`),
     }));
+}
+
+export interface ComposerThreadGroupCandidate {
+  readonly environmentId: EnvironmentId;
+  readonly group?: ThreadGroup | null | undefined;
+  readonly archivedAt?: string | null | undefined;
+  readonly settledOverride?: "settled" | "active" | null | undefined;
+  readonly deletedAt?: string | null | undefined;
+}
+
+export interface ComposerThreadGroupItem {
+  readonly id: string;
+  readonly type: "thread-group";
+  readonly environmentId: EnvironmentId;
+  readonly group: ThreadGroup;
+  readonly breadcrumb: string;
+  readonly activeThreadCount: number;
+  readonly label: string;
+  readonly description: string;
+}
+
+/**
+ * Top-level and nested thread groups to mention from `@`, showing breadcrumb
+ * hierarchy and active (non-archived, non-settled, non-deleted) thread count.
+ * Requires a non-empty query so bare `@` stays a file picker.
+ */
+export function matchComposerThreadGroupItems(
+  input: {
+    threads: ReadonlyArray<ComposerThreadGroupCandidate>;
+    environmentId: EnvironmentId;
+    query: string;
+  },
+  resolve: M = mSource,
+): ComposerThreadGroupItem[] {
+  const query = foldSearchQuery(input.query);
+  if (query.length === 0) return [];
+  const envThreads = input.threads.filter(
+    (thread) => thread.environmentId === input.environmentId && thread.group != null,
+  );
+  if (envThreads.length === 0) return [];
+  const forest = canonicalThreadGroupForest(envThreads);
+  const activeThreads = envThreads.filter(
+    (thread) =>
+      thread.archivedAt == null && thread.settledOverride !== "settled" && thread.deletedAt == null,
+  );
+
+  const exactName: Array<{
+    readonly node: typeof forest extends ReadonlyMap<string, infer V> ? V : never;
+    readonly rank: number;
+  }> = [];
+  for (const node of forest.values()) {
+    const foldedName = foldSearchQuery(node.name);
+    const breadcrumb = threadGroupBreadcrumb(node.group);
+    const foldedBreadcrumb = foldSearchQuery(breadcrumb);
+    let rank = -1;
+    if (foldedName === query) rank = 0;
+    else if (foldedName.startsWith(query)) rank = 1;
+    else if (foldedName.includes(query)) rank = 2;
+    else if (foldedBreadcrumb.includes(query)) rank = 3;
+    if (rank >= 0) exactName.push({ node, rank });
+  }
+
+  return exactName
+    .sort((left, right) => {
+      if (left.rank !== right.rank) return left.rank - right.rank;
+      if (left.node.depth !== right.node.depth) return left.node.depth - right.node.depth;
+      return left.node.breadcrumb.localeCompare(right.node.breadcrumb);
+    })
+    .slice(0, COMPOSER_THREAD_GROUP_RESULT_LIMIT)
+    .map(({ node }) => {
+      const activeThreadCount = activeThreads.filter((thread) => {
+        if (thread.group == null) return false;
+        const canonical = forest.get(thread.group.id)?.group ?? thread.group;
+        return threadGroupContainsId(canonical, node.id);
+      }).length;
+      const breadcrumb = threadGroupBreadcrumb(node.group);
+      const countText =
+        activeThreadCount === 1
+          ? resolve(msg("1 active"))
+          : resolve(msg`${{ count: activeThreadCount }} active`);
+      const description =
+        node.parents.length > 0
+          ? `${breadcrumb} · ${countText}`
+          : `${resolve(msg({ context: "noun, search result type" })`Group`)} · ${countText}`;
+      return {
+        id: `thread-group:${input.environmentId}:${node.id}`,
+        type: "thread-group" as const,
+        environmentId: input.environmentId,
+        group: node.group,
+        breadcrumb,
+        activeThreadCount,
+        label: node.name,
+        description,
+      };
+    });
 }

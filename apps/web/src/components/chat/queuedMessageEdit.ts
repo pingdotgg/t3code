@@ -16,6 +16,7 @@ import type {
   PreviewAnnotationContextRecord,
   ResponseContextRecord,
   ThreadContextRecord,
+  ThreadGroupContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -154,6 +155,7 @@ export interface HydratedQueuedEditContext {
   readonly text: string;
   readonly reply: ResponseContextRecord | null;
   readonly threadContexts: ThreadContextRecord[];
+  readonly threadGroupContexts: ThreadGroupContextRecord[];
   readonly environmentContexts: EnvironmentContextRecord[];
   readonly terminalContexts: TerminalContextDraft[];
   readonly reviewComments: ReviewCommentContext[];
@@ -172,6 +174,7 @@ export function draftContextRecords(
     | "reviewComments"
     | "previewAnnotations"
     | "threadContexts"
+    | "threadGroupContexts"
     | "environmentContexts"
   >,
 ): ReadonlyArray<ComposerContextRecord> {
@@ -181,6 +184,7 @@ export function draftContextRecords(
       reviewComments: draft.reviewComments,
       previewAnnotations: draft.previewAnnotations,
       threadContexts: draft.threadContexts,
+      threadGroupContexts: draft.threadGroupContexts,
       environmentContexts: draft.environmentContexts,
     })?.records ?? []
   );
@@ -219,6 +223,7 @@ export function hydrateQueuedEditContext(input: {
   // Only the reply the text still points at: a removed or replaced one stays behind as a record.
   const reply = records.find(isResponseContextRecord) ?? null;
   const threadContexts: ThreadContextRecord[] = [];
+  const threadGroupContexts: ThreadGroupContextRecord[] = [];
   const environmentContexts: EnvironmentContextRecord[] = [];
   const terminalContexts: TerminalContextDraft[] = [];
   const reviewComments: ReviewCommentContext[] = [];
@@ -237,6 +242,9 @@ export function hydrateQueuedEditContext(input: {
     switch (record?.kind) {
       case "thread":
         threadContexts.push(record);
+        break;
+      case "thread-group":
+        threadGroupContexts.push(record);
         break;
       case "environment":
         environmentContexts.push(record);
@@ -303,6 +311,7 @@ export function hydrateQueuedEditContext(input: {
     ),
     reply,
     threadContexts,
+    threadGroupContexts,
     environmentContexts,
     terminalContexts,
     reviewComments,

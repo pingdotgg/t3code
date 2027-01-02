@@ -67,6 +67,11 @@ const PRESENTATIONS = {
   },
   skill: { accent: "#b261be", symbol: "cube", icon: "skill" },
   thread: { accent: "#009c96", symbol: "bubble.left.and.bubble.right", icon: "messages-square" },
+  "thread-group": {
+    accent: "#009c96",
+    symbol: "folder",
+    icon: "messages-square",
+  },
   environment: { accent: "#3f9a4f", symbol: "server.rack", icon: "server" },
   secret: { accent: "#009f6e", symbol: "lock", icon: "lock" },
   response: { accent: "#7f8793", symbol: "", icon: null },

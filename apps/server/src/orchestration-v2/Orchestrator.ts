@@ -886,6 +886,8 @@ export interface OrchestratorV2Shape {
     threadId?: ThreadId,
     archived?: boolean,
     statuses?: ReadonlyArray<OrchestrationV2ShellThreadStatus>,
+    groupId?: string,
+    includeSubgroups?: boolean,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, OrchestratorV2Error>;
   readonly listActiveThreadPage: (
     query: ActiveThreadPageQuery,
@@ -24980,9 +24982,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return projectionStore.listActiveShellIndex().pipe(Effect.mapError(shellProjectionError));
     }),
     listActiveThreads: Effect.fn("OrchestratorV2.listActiveThreads")(
-      function (projectId, liveCandidatesOnly, threadId, archived, statuses) {
+      function (
+        projectId,
+        liveCandidatesOnly,
+        threadId,
+        archived,
+        statuses,
+        groupId,
+        includeSubgroups,
+      ) {
         return projectionStore
-          .listActiveThreads(projectId, liveCandidatesOnly, threadId, archived, statuses)
+          .listActiveThreads(
+            projectId,
+            liveCandidatesOnly,
+            threadId,
+            archived,
+            statuses,
+            groupId,
+            includeSubgroups,
+          )
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),

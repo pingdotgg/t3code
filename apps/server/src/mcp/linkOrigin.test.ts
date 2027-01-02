@@ -788,6 +788,68 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         "invalid_request",
       );
 
+      // Atomic `group` on `t3_thread_launch` writes the nested group directly and rejects cycles.
+      const atomicRootGroup = { id: "atomic-root", name: "Atomic Root" };
+      const atomicSubGroup = {
+        id: "atomic-sub",
+        name: "Atomic Sub",
+        parents: [atomicRootGroup],
+      };
+      assert.equal(
+        failureCode(
+          yield* call(agent(true), "t3_thread_launch", {
+            title: "Cyclic launch",
+            group: {
+              id: "cyclic-launch",
+              name: "Cyclic",
+              parents: [{ id: "cyclic-launch", name: "Cyclic" }],
+            },
+          }),
+        ),
+        "invalid_request",
+      );
+      const launchedRoot = yield* call(agent(true), "t3_thread_launch", {
+        title: "Atomic Root Worker",
+        group: atomicRootGroup,
+      });
+      assert.equal(launchedRoot.isError, false, JSON.stringify(launchedRoot.content));
+      const launchedRootId = ThreadId.make(
+        (launchedRoot.structuredContent as { threadId: string }).threadId,
+      );
+      assert.deepEqual(yield* groupOf(launchedRootId), atomicRootGroup);
+
+      const launchedSub = yield* call(agent(true), "t3_thread_launch", {
+        title: "Atomic Sub Worker",
+        group: atomicSubGroup,
+      });
+      assert.equal(launchedSub.isError, false, JSON.stringify(launchedSub.content));
+      const launchedSubId = ThreadId.make(
+        (launchedSub.structuredContent as { threadId: string }).threadId,
+      );
+      assert.deepEqual(yield* groupOf(launchedSubId), atomicSubGroup);
+
+      // `t3_thread_list` filters by `groupId` with `includeSubgroups` (default true vs false).
+      const listedWithSubs = yield* call(agent(true), "t3_thread_list", {
+        groupId: atomicRootGroup.id,
+      });
+      assert.equal(listedWithSubs.isError, false, JSON.stringify(listedWithSubs.content));
+      const withSubIds = (
+        listedWithSubs.structuredContent as { threads: Array<{ threadId: string }> }
+      ).threads.map((t) => t.threadId);
+      assert.include(withSubIds, launchedRootId);
+      assert.include(withSubIds, launchedSubId);
+
+      const listedDirectOnly = yield* call(agent(true), "t3_thread_list", {
+        groupId: atomicRootGroup.id,
+        includeSubgroups: false,
+      });
+      assert.equal(listedDirectOnly.isError, false, JSON.stringify(listedDirectOnly.content));
+      const directOnlyIds = (
+        listedDirectOnly.structuredContent as { threads: Array<{ threadId: string }> }
+      ).threads.map((t) => t.threadId);
+      assert.include(directOnlyIds, launchedRootId);
+      assert.notInclude(directOnlyIds, launchedSubId);
+
       // An ungrouped parent joins a new group with its next launch. Earlier ones stay put.
       yield* setGroup(parent, null);
       yield* setGroup(first, group);

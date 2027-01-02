@@ -12,6 +12,11 @@ declare module "effect/Schema" {
        * It is decoded but never advertised, and a caller's value is not forwarded.
        */
       readonly linkOnly?: boolean | undefined;
+      /**
+       * On an optional top-level tool parameter: active only while Labs -> Thread groups is on.
+       * Hidden from static tool schemas so agents do not see group controls while the setting is off.
+       */
+      readonly threadGroupsOnly?: boolean | undefined;
     }
   }
 }
@@ -175,6 +180,15 @@ export const linkOnlyParameters = (tool: Tool.Any): ReadonlyArray<string> => {
   );
 };
 
+/** The top-level parameters annotated `threadGroupsOnly`. */
+export const threadGroupsOnlyParameters = (tool: Tool.Any): ReadonlyArray<string> => {
+  const encoded = SchemaAST.toEncoded(tool.parametersSchema.ast);
+  if (!SchemaAST.isObjects(encoded)) return [];
+  return encoded.propertySignatures.flatMap(({ name, type }) =>
+    type.context?.annotations?.threadGroupsOnly === true ? [String(name)] : [],
+  );
+};
+
 /**
  * The input schema T3 advertises for a tool, without JSON noise every thread pays for. Optional
  * properties lose their `null` branch unless annotated `advertiseNull`. Tagged unions become one
@@ -185,7 +199,7 @@ export const advertisedJsonSchema = (tool: Tool.Any) => {
   const schema = compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
     typeof Tool.getJsonSchema
   >;
-  const hidden = linkOnlyParameters(tool);
+  const hidden = [...linkOnlyParameters(tool), ...threadGroupsOnlyParameters(tool)];
   if (hidden.length === 0 || !Predicate.isObject(schema.properties)) return schema;
   return {
     ...schema,

@@ -2228,8 +2228,354 @@ describe("sidebar nested thread groups", () => {
             name: "Backend",
             parents: [{ id: "platform", name: "Platform" }],
           },
-          expectedGroup: backendGroup,
+          expectedGroup: { ...backendGroup, parents: [] },
         },
       });
+  });
+
+  it("toggles all descendant subgroups with the parent group's expand/collapse all button", async () => {
+    using stack = new DisposableStack();
+    const collapsedKey = "t3code:sidebar:collapsed-groups";
+    const previousCollapsed = window.localStorage.getItem(collapsedKey);
+    stack.defer(() =>
+      previousCollapsed === null
+        ? window.localStorage.removeItem(collapsedKey)
+        : window.localStorage.setItem(collapsedKey, previousCollapsed),
+    );
+    window.localStorage.removeItem(collapsedKey);
+
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+
+    const proj = project("t3code");
+    const rootRef = { id: "platform", name: "Platform" };
+    const apiGroup = { id: "api", name: "01 · API", parents: [rootRef] };
+    const workersGroup = { id: "workers", name: "02 · Workers", parents: [rootRef] };
+
+    const apiThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("api-1"),
+      title: "API Gateway Refactor",
+      activeOrderKey: "a",
+      group: apiGroup,
+    });
+    const workersThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("workers-1"),
+      title: "Background Job Queue",
+      activeOrderKey: "b",
+      group: workersGroup,
+    });
+
+    for (const scope of [vi.mocked(readEnvironmentScope), vi.mocked(useEnvironmentScope)]) {
+      scope.mockReturnValue(true);
+      stack.defer(() => scope.mockRestore());
+    }
+    vi.mocked(readEnvironmentThreadGroupsEnabled).mockReturnValue(true);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([proj.environmentId]);
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([apiThread, workersThread]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(readEnvironmentThreadGroupsEnabled).mockRestore();
+      vi.mocked(useConnectedEnvironmentIds).mockRestore();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[700px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const groupRow = (groupId: string) =>
+      screen.container.querySelector<HTMLLIElement>(`li[data-group-id="${groupId}"]`);
+    const headingBtn = (groupId: string) =>
+      screen.container.querySelector<HTMLButtonElement>(
+        `li:not([aria-hidden="true"]) > button[data-sidebar-row="group:active:${groupId}"]`,
+      );
+    const toggleSubtreeBtn = (groupId: string) =>
+      groupRow(groupId)?.querySelector<HTMLButtonElement>(
+        '[data-testid="sidebar-group-toggle-subtree"]',
+      ) ?? null;
+
+    await expect.poll(() => toggleSubtreeBtn("platform")).not.toBeNull();
+    // Leaf subgroups without child subgroups do not render a subtree toggle button.
+    expect(toggleSubtreeBtn("api")).toBeNull();
+    expect(toggleSubtreeBtn("workers")).toBeNull();
+    expect(toggleSubtreeBtn("platform")?.getAttribute("aria-label")).toBe("Collapse all subgroups");
+
+    // Collapse all subgroups while keeping Platform expanded.
+    await act(async () => {
+      toggleSubtreeBtn("platform")!.click();
+    });
+    await expect.poll(() => headingBtn("platform")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.poll(() => headingBtn("api")?.getAttribute("aria-expanded")).toBe("false");
+    await expect.poll(() => headingBtn("workers")?.getAttribute("aria-expanded")).toBe("false");
+    await expect
+      .poll(() => toggleSubtreeBtn("platform")?.getAttribute("aria-label"))
+      .toBe("Expand all subgroups");
+    await expect.element(screen.getByText("API Gateway Refactor")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Background Job Queue")).not.toBeInTheDocument();
+
+    // Expand all subgroups back out.
+    await act(async () => {
+      toggleSubtreeBtn("platform")!.click();
+    });
+    await expect.poll(() => headingBtn("api")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.poll(() => headingBtn("workers")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.element(screen.getByText("API Gateway Refactor")).toBeVisible();
+    await expect.element(screen.getByText("Background Job Queue")).toBeVisible();
+
+    // Collapse all subgroups, then collapse Platform itself; clicking Expand all re-opens everything.
+    await act(async () => {
+      toggleSubtreeBtn("platform")!.click();
+    });
+    await expect.poll(() => headingBtn("api")?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => {
+      headingBtn("platform")!.click();
+    });
+    await expect.poll(() => headingBtn("platform")?.getAttribute("aria-expanded")).toBe("false");
+    await expect
+      .poll(() => toggleSubtreeBtn("platform")?.getAttribute("aria-label"))
+      .toBe("Expand all");
+
+    await act(async () => {
+      toggleSubtreeBtn("platform")!.click();
+    });
+    await expect.poll(() => headingBtn("platform")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.poll(() => headingBtn("api")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.poll(() => headingBtn("workers")?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("collapses and expands all sidebar groups from the header toggle button", async () => {
+    using stack = new DisposableStack();
+    const collapsedKey = "t3code:sidebar:collapsed-groups";
+    const previousCollapsed = window.localStorage.getItem(collapsedKey);
+    stack.defer(() =>
+      previousCollapsed === null
+        ? window.localStorage.removeItem(collapsedKey)
+        : window.localStorage.setItem(collapsedKey, previousCollapsed),
+    );
+    window.localStorage.removeItem(collapsedKey);
+
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+
+    const proj = project("t3code");
+    const subA = { id: "sub-a", name: "Sub A", parents: [{ id: "grp-a", name: "Group A" }] };
+    const groupB = { id: "grp-b", name: "Group B" };
+
+    const tSubA = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("t-sub-a"),
+      title: "Nested Task Alpha",
+      activeOrderKey: "a",
+      group: subA,
+    });
+    const tB = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("t-b"),
+      title: "Top Task Beta",
+      activeOrderKey: "b",
+      group: groupB,
+    });
+
+    for (const scope of [vi.mocked(readEnvironmentScope), vi.mocked(useEnvironmentScope)]) {
+      scope.mockReturnValue(true);
+      stack.defer(() => scope.mockRestore());
+    }
+    vi.mocked(readEnvironmentThreadGroupsEnabled).mockReturnValue(true);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([proj.environmentId]);
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([tSubA, tB]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(readEnvironmentThreadGroupsEnabled).mockRestore();
+      vi.mocked(useConnectedEnvironmentIds).mockRestore();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[700px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const toggleAllBtn = () =>
+      screen.container.querySelector<HTMLButtonElement>(
+        '[data-testid="sidebar-toggle-all-groups"]',
+      );
+    const headingBtn = (groupId: string) =>
+      screen.container.querySelector<HTMLButtonElement>(
+        `li:not([aria-hidden="true"]) > button[data-sidebar-row="group:active:${groupId}"]`,
+      );
+
+    await expect.poll(() => toggleAllBtn()?.getAttribute("aria-label")).toBe("Collapse all groups");
+    await expect.element(screen.getByText("Nested Task Alpha")).toBeVisible();
+    await expect.element(screen.getByText("Top Task Beta")).toBeVisible();
+
+    // Collapse all groups (including nested subgroups) in one click.
+    await act(async () => {
+      toggleAllBtn()!.click();
+    });
+    await expect.poll(() => toggleAllBtn()?.getAttribute("aria-label")).toBe("Expand all groups");
+    await expect.poll(() => headingBtn("grp-a")?.getAttribute("aria-expanded")).toBe("false");
+    await expect.poll(() => headingBtn("grp-b")?.getAttribute("aria-expanded")).toBe("false");
+    await expect.element(screen.getByText("Nested Task Alpha")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Top Task Beta")).not.toBeInTheDocument();
+
+    // Expand all groups (including nested subgroups) back out in one click.
+    await act(async () => {
+      toggleAllBtn()!.click();
+    });
+    await expect.poll(() => toggleAllBtn()?.getAttribute("aria-label")).toBe("Collapse all groups");
+    await expect.poll(() => headingBtn("grp-a")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.poll(() => headingBtn("sub-a")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.poll(() => headingBtn("grp-b")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.element(screen.getByText("Nested Task Alpha")).toBeVisible();
+    await expect.element(screen.getByText("Top Task Beta")).toBeVisible();
+
+    // Manually collapsing both top-level groups also flips the header button to Expand all groups
+    // even though sub-a itself was not individually toggled.
+    await act(async () => {
+      headingBtn("grp-a")!.click();
+      headingBtn("grp-b")!.click();
+    });
+    await expect.poll(() => toggleAllBtn()?.getAttribute("aria-label")).toBe("Expand all groups");
+  });
+
+  it("renders two-line Mission Card live counts on depth-0 groups and active/total on nested subgroups", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarWorkingShelfEnabled: false,
+    });
+    const collapsedKey = "t3code:sidebar:collapsed-groups";
+    const previousCollapsed = window.localStorage.getItem(collapsedKey);
+    stack.defer(() =>
+      previousCollapsed === null
+        ? window.localStorage.removeItem(collapsedKey)
+        : window.localStorage.setItem(collapsedKey, previousCollapsed),
+    );
+    window.localStorage.removeItem(collapsedKey);
+
+    const proj = project("t3code");
+    const rootGroup = { id: "mission-root", name: "Launch" };
+    const subGroup = {
+      id: "mission-sub",
+      name: "UI",
+      parents: [{ id: "mission-root", name: "Launch" }],
+    };
+    const workingThread: EnvironmentThreadShell = {
+      ...makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make("mission-working"),
+        projectId: proj.id,
+        title: "Working task",
+        group: subGroup,
+        runningSubagentCount: 2,
+      }),
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-mission-working"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: null,
+        lastError: null,
+        updatedAt: "2026-01-01T00:05:00.000Z",
+      },
+    };
+    const inputThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("mission-input"),
+      projectId: proj.id,
+      title: "Input task",
+      group: rootGroup,
+      hasPendingUserInput: true,
+    });
+    const idleThread = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("mission-idle"),
+      projectId: proj.id,
+      title: "Idle task",
+      group: subGroup,
+    });
+
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([workingThread, inputThread, idleThread]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[700px] w-72 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const rootHeading = screen.container.querySelector<HTMLLIElement>(
+      'li[data-group-id="mission-root"]',
+    )!;
+    const subHeading = screen.container.querySelector<HTMLLIElement>(
+      'li[data-group-id="mission-sub"]',
+    )!;
+
+    await expect
+      .poll(
+        () =>
+          rootHeading.querySelector('[data-testid="sidebar-group-mission-counts"]')?.textContent,
+      )
+      .toContain("1 needs you");
+    const countsText =
+      rootHeading.querySelector('[data-testid="sidebar-group-mission-counts"]')?.textContent ?? "";
+    expect(countsText).toContain("1 working");
+    expect(countsText).toContain("2 agents");
+    expect(countsText).toContain("3 threads");
+    expect(subHeading.textContent).toContain("1/2");
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-workload-summary"]')?.textContent,
+    ).toContain("1 needs you");
+
+    // Collapsing the Mission Card must keep live counts visible rather than hiding behind a spinner.
+    const rootBtn = rootHeading.querySelector<HTMLButtonElement>(
+      'button[data-sidebar-row="group:active:mission-root"]',
+    )!;
+    await act(async () => {
+      rootBtn.click();
+    });
+    await expect.poll(() => rootBtn.getAttribute("aria-expanded")).toBe("false");
+    const collapsedCounts =
+      rootHeading.querySelector('[data-testid="sidebar-group-mission-counts"]')?.textContent ?? "";
+    expect(collapsedCounts).toContain("1 needs you");
+    expect(collapsedCounts).toContain("1 working");
+    expect(collapsedCounts).toContain("2 agents");
+    expect(collapsedCounts).toContain("3 threads");
   });
 });

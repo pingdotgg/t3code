@@ -11,6 +11,7 @@ import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import {
   threadGroupContainsId,
   threadGroupPath,
+  withExplicitThreadGroupParents,
   type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -302,6 +303,7 @@ import {
 import {
   outlineGroupId,
   outlineSection,
+  resolveHeadingSummary,
   SidebarThreadGroup,
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
@@ -1616,8 +1618,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     groupOutlines,
     groupOutlinesByGroup,
     threadAncestorOutlines,
+    hasVisibleExpandedGroup,
     toggleGroup,
     expandGroup,
+    setGroupsCollapsed,
+    setAllGroupsCollapsed,
     orderedThreadKeys,
   } = useSidebarOutlines({
     sections: [
@@ -1632,6 +1637,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledThreads,
     loadedThreads: threads,
   });
+  const sidebarWorkloadCounts =
+    groupOutlines.size > 0
+      ? resolveHeadingSummary([...pinnedThreads, ...activeThreads], {}).counts
+      : null;
   // An archived, deleted or filtered row takes its editor along without a blur. End the rename, or
   // the editor would take focus when the row returns.
   if (renamingThreadKey !== null && !orderedThreadKeys.includes(renamingThreadKey)) {
@@ -3289,8 +3298,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             environmentId: activeThread.environmentId,
             input: {
               threadId: activeThread.id,
-              group: group.to,
-              expectedGroup: activeThread.group ?? null,
+              group: group.to ? withExplicitThreadGroupParents(group.to) : null,
+              expectedGroup: activeThread.group
+                ? withExplicitThreadGroupParents(activeThread.group)
+                : null,
             },
           }),
           gt`Failed to update the thread group`,
@@ -3307,8 +3318,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 environmentId: thread.environmentId,
                 input: {
                   threadId: thread.id,
-                  group: nextGroup,
-                  expectedGroup: thread.group ?? null,
+                  group: withExplicitThreadGroupParents(nextGroup),
+                  expectedGroup: thread.group ? withExplicitThreadGroupParents(thread.group) : null,
                 },
               }),
               gt`Failed to move the thread group`,
@@ -4256,6 +4267,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onOpenAddProject={openAddProjectCommandPalette}
                 />
               }
+              groupCollapseToggle={
+                groupOutlines.size > 0
+                  ? {
+                      allCollapsed: !hasVisibleExpandedGroup,
+                      disabled: isSearchingThreads,
+                      onToggle: () => setAllGroupsCollapsed(hasVisibleExpandedGroup),
+                    }
+                  : undefined
+              }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
@@ -4273,6 +4293,49 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
+            {sidebarWorkloadCounts &&
+            (sidebarWorkloadCounts.attention > 0 ||
+              sidebarWorkloadCounts.working > 0 ||
+              sidebarWorkloadCounts.failed > 0 ||
+              sidebarWorkloadCounts.limited > 0 ||
+              sidebarWorkloadCounts.subagents > 0) ? (
+              <div
+                data-testid="sidebar-workload-summary"
+                className="mt-1 flex flex-wrap items-center gap-1 px-2 text-2xs font-medium tabular-nums"
+              >
+                {sidebarWorkloadCounts.attention > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-warning/18 px-2 py-0.5 text-warning-foreground ring-1 ring-inset ring-warning/35">
+                    <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+                    {gt`${{ count: sidebarWorkloadCounts.attention }} needs you`}
+                  </span>
+                ) : null}
+                {sidebarWorkloadCounts.working > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-info/18 px-2 py-0.5 text-info-foreground ring-1 ring-inset ring-info/35">
+                    <span aria-hidden className="size-1.5 rounded-full bg-info" />
+                    {gt`${{ count: sidebarWorkloadCounts.working }} working`}
+                  </span>
+                ) : null}
+                {sidebarWorkloadCounts.failed > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-destructive/18 px-2 py-0.5 text-destructive-foreground ring-1 ring-inset ring-destructive/35">
+                    <span aria-hidden className="size-1.5 rounded-full bg-destructive" />
+                    {gt`${{ count: sidebarWorkloadCounts.failed }} failed`}
+                  </span>
+                ) : null}
+                {sidebarWorkloadCounts.limited > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-warning-foreground ring-1 ring-inset ring-warning/30">
+                    <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+                    {gt`${{ count: sidebarWorkloadCounts.limited }} limited`}
+                  </span>
+                ) : null}
+                {sidebarWorkloadCounts.subagents > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-info/12 px-2 py-0.5 text-info-foreground ring-1 ring-inset ring-info/25">
+                    {sidebarWorkloadCounts.subagents === 1
+                      ? gt`1 agent`
+                      : gt`${{ count: sidebarWorkloadCounts.subagents }} agents`}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2">
                 <SharedTooltipTrigger
@@ -4794,6 +4857,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                             }}
                             onToggle={() => toggleGroup(outline.section, outline.group.id)}
+                            onToggleSubtree={
+                              outline.descendantGroupIds.length > 0
+                                ? () => {
+                                    const shouldExpand =
+                                      outline.collapsed || outline.allDescendantsCollapsed;
+                                    setGroupsCollapsed(
+                                      outline.section,
+                                      shouldExpand
+                                        ? [outline.group.id, ...outline.descendantGroupIds]
+                                        : outline.descendantGroupIds,
+                                      !shouldExpand,
+                                    );
+                                  }
+                                : undefined
+                            }
                             onSettle={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
                               if (outline.section === "settled") {

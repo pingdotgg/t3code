@@ -112,6 +112,16 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     threadId: "thread-1",
     title: "Fix login flow",
   },
+  "thread-group": {
+    ...base,
+    kind: "thread-group",
+    label: "Backend / Auth",
+    environmentId: "environment-1",
+    groupId: "group-auth",
+    name: "Auth",
+    breadcrumb: "Backend / Auth",
+    parents: [{ id: "group-backend", name: "Backend" }],
+  },
   environment: {
     ...base,
     kind: "environment",

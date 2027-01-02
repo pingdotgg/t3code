@@ -75,7 +75,11 @@ import {
   MAX_REPORTED_DEPTH,
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
-import { advertisedJsonSchema, linkOnlyParameters } from "./advertisedJsonSchema.ts";
+import {
+  advertisedJsonSchema,
+  linkOnlyParameters,
+  threadGroupsOnlyParameters,
+} from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import { CAPTAIN_TOOL_REFUSAL, CAPTAIN_TOOLS } from "./captainTools.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -867,7 +871,11 @@ const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.U
 const advertisedArgumentsOnly = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
   const advertised = Predicate.isObject(properties) ? Object.keys(properties) : [];
-  const accepted = new Set([...advertised, ...linkOnlyParameters(tool)]);
+  const accepted = new Set([
+    ...advertised,
+    ...linkOnlyParameters(tool),
+    ...threadGroupsOnlyParameters(tool),
+  ]);
   const acceptedText = advertised.join(", ") || "none";
   const targetSchema =
     tool.name === "delegate_task" && Predicate.isObject(properties) ? properties.target : undefined;

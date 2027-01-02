@@ -33,6 +33,8 @@ import { threadGroupPath, type ThreadGroup } from "@t3tools/contracts/orchestrat
 import { T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
   ClockIcon,
   ChevronDownIcon,
   CircleCheckIcon,
@@ -87,6 +89,8 @@ export interface Outline {
   readonly depth: number;
   readonly parentOutlineId: string | null;
   readonly ancestorGroupIds: readonly string[];
+  readonly descendantGroupIds: readonly string[];
+  readonly allDescendantsCollapsed: boolean;
   readonly members: readonly Thread[];
   readonly directMembers: readonly Thread[];
   /** The Settled page lists only some of the group's loaded settled threads. */
@@ -112,14 +116,43 @@ const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
 };
 const UNREAD_DONE_RANK = 6;
 
-/** The status of the member whose row status is most urgent, or null when none has one. */
-function resolveHeadingStatus(
+export interface HeadingCounts {
+  readonly working: number;
+  readonly subagents: number;
+  readonly attention: number;
+  readonly failed: number;
+  readonly limited: number;
+  readonly unreadDone: number;
+  readonly total: number;
+  readonly active: number;
+}
+
+export interface HeadingSummary {
+  readonly urgent: {
+    readonly status: ThreadListStatus;
+    readonly unread: boolean;
+    readonly goal: boolean;
+    readonly rank: number;
+  } | null;
+  readonly counts: HeadingCounts;
+}
+
+/** Aggregates live workload counts and the highest-urgency row status across a group's members. */
+export function resolveHeadingSummary(
   members: readonly Thread[],
   localLastVisitedAtById: Readonly<Record<string, string>>,
-) {
-  let best: { status: ThreadListStatus; unread: boolean; goal: boolean; rank: number } | null =
+): HeadingSummary {
+  let urgent: { status: ThreadListStatus; unread: boolean; goal: boolean; rank: number } | null =
     null;
+  let working = 0;
+  let subagents = 0;
+  let attention = 0;
+  let failed = 0;
+  let limited = 0;
+  let unreadDone = 0;
+
   for (const thread of members) {
+    subagents += Math.max(0, thread.runningSubagentCount ?? 0);
     const lastVisitedAt = resolveThreadLastVisitedAt(
       thread.lastVisitedAt,
       localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
@@ -127,13 +160,44 @@ function resolveHeadingStatus(
     const row = { ...thread, lastVisitedAt };
     const status = resolveThreadListRowStatus(row);
     const unread = status === "ready" && hasUnseenCompletion(row);
+
+    if (
+      status === "input" ||
+      status === "approval" ||
+      status === "action" ||
+      status === "request"
+    ) {
+      attention += 1;
+    } else if (status === "preparing" || status === "working" || status === "waiting") {
+      working += 1;
+    } else if (status === "limited") {
+      limited += 1;
+    } else if (status === "failed") {
+      failed += 1;
+    } else if (unread) {
+      unreadDone += 1;
+    }
+
     const rank =
       status === "ready" ? (unread ? UNREAD_DONE_RANK : undefined) : HEADING_STATUS_RANK[status];
-    if (rank !== undefined && (best === null || rank < best.rank)) {
-      best = { status, unread, goal: thread.goal?.status === "active", rank };
+    if (rank !== undefined && (urgent === null || rank < urgent.rank)) {
+      urgent = { status, unread, goal: thread.goal?.status === "active", rank };
     }
   }
-  return best;
+
+  return {
+    urgent,
+    counts: {
+      working,
+      subagents,
+      attention,
+      failed,
+      limited,
+      unreadDone,
+      total: members.length,
+      active: working + attention + failed + limited,
+    },
+  };
 }
 
 /** The group of a heading's row id. Undefined for a thread row. */
@@ -206,11 +270,18 @@ function sidebarOutlines(
     }
 
     const collapsedByGroup = new Map<string, boolean>();
-    for (const groupId of sectionForest.keys()) {
+    const descendantsByGroup = new Map<string, string[]>();
+    for (const [groupId, node] of sectionForest) {
       collapsedByGroup.set(
         groupId,
         toggled.has(collapseKey(section, groupId)) !== startsCollapsed(section),
       );
+      if (!membersByGroup.has(groupId)) continue;
+      for (const ancestor of node.parents) {
+        const list = descendantsByGroup.get(ancestor.id);
+        if (list) list.push(groupId);
+        else descendantsByGroup.set(ancestor.id, [groupId]);
+      }
     }
 
     const sectionOutlines = new Map<string, Outline>();
@@ -240,6 +311,10 @@ function sidebarOutlines(
       const id = `group:${section}:${groupId}`;
       const memberKeys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
       const collapsed = collapsedByGroup.get(groupId) ?? false;
+      const descendantGroupIds = descendantsByGroup.get(groupId) ?? [];
+      const allDescendantsCollapsed =
+        descendantGroupIds.length > 0 &&
+        descendantGroupIds.every((descendantId) => collapsedByGroup.get(descendantId) === true);
       const hiddenByAncestor = ancestorGroupIds.some(
         (ancestorId) => collapsedByGroup.get(ancestorId) === true,
       );
@@ -249,6 +324,8 @@ function sidebarOutlines(
         depth: ancestorGroupIds.length,
         parentOutlineId: parentId === null ? null : `group:${section}:${parentId}`,
         ancestorGroupIds,
+        descendantGroupIds,
+        allDescendantsCollapsed,
         members,
         directMembers,
         partial: section === "settled" && (settledCountsByGroup.get(groupId) ?? 0) > members.length,
@@ -320,17 +397,26 @@ export function useSidebarOutlines(input: {
         : [...ids, key].slice(-MAX_COLLAPSED_GROUPS),
     );
   };
+  const setGroupsCollapsed = (
+    section: SidebarSection,
+    groupIds: readonly string[],
+    collapsed: boolean,
+  ) => {
+    if (groupIds.length === 0) return;
+    const keys = [...new Set(groupIds.map((groupId) => collapseKey(section, groupId)))];
+    const wantToggled = collapsed !== startsCollapsed(section);
+    setStored((ids) => {
+      if (wantToggled) {
+        const missing = keys.filter((key) => !ids.includes(key));
+        return missing.length === 0 ? ids : [...ids, ...missing].slice(-MAX_COLLAPSED_GROUPS);
+      }
+      const keySet = new Set(keys);
+      const next = ids.filter((id) => !keySet.has(id));
+      return next.length === ids.length ? ids : next;
+    });
+  };
   const expandGroup = (section: SidebarSection, groupId: string) => {
-    const key = collapseKey(section, groupId);
-    setStored((ids) =>
-      startsCollapsed(section)
-        ? ids.includes(key)
-          ? ids
-          : [...ids, key].slice(-MAX_COLLAPSED_GROUPS)
-        : ids.includes(key)
-          ? ids.filter((id) => id !== key)
-          : ids,
-    );
+    setGroupsCollapsed(section, [groupId], false);
   };
   const { outlines, groupOutlines, groupOutlinesByGroup, threadAncestorOutlines } = sidebarOutlines(
     input.sections,
@@ -339,6 +425,37 @@ export function useSidebarOutlines(input: {
     input.settledThreads,
     input.loadedThreads,
   );
+  const hasVisibleExpandedGroup = [...groupOutlines.values()].some(
+    (outline) => !outline.hiddenByAncestor && !outline.collapsed,
+  );
+  const setAllGroupsCollapsed = (collapsed: boolean) => {
+    if (groupOutlines.size === 0) return;
+    const toAdd = new Set<string>();
+    const toRemove = new Set<string>();
+    for (const outline of groupOutlines.values()) {
+      const key = collapseKey(outline.section, outline.group.id);
+      if (collapsed !== startsCollapsed(outline.section)) {
+        toAdd.add(key);
+      } else {
+        toRemove.add(key);
+      }
+    }
+    setStored((ids) => {
+      let next = ids;
+      if (toRemove.size > 0) {
+        const filtered = ids.filter((id) => !toRemove.has(id));
+        if (filtered.length !== ids.length) next = filtered;
+      }
+      if (toAdd.size > 0) {
+        const existing = new Set(next);
+        const missing = [...toAdd].filter((key) => !existing.has(key));
+        if (missing.length > 0) {
+          next = [...next, ...missing].slice(-MAX_COLLAPSED_GROUPS);
+        }
+      }
+      return next;
+    });
+  };
   return {
     /** By thread key (direct group outline). */
     outlines,
@@ -348,8 +465,11 @@ export function useSidebarOutlines(input: {
     groupOutlinesByGroup,
     /** By thread key: `[...ancestorOutlines, directOutline]` in root -> leaf order. */
     threadAncestorOutlines,
+    hasVisibleExpandedGroup,
     toggleGroup,
     expandGroup,
+    setGroupsCollapsed,
+    setAllGroupsCollapsed,
     // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
     orderedThreadKeys: threadKeys.filter((key) => {
       if (key === routeKey) return true;
@@ -379,6 +499,8 @@ export function SidebarThreadGroup(props: {
   /** For nested headings: whether each ancestor level `0..visualDepth-1` contains the active thread. */
   ancestorActiveRails?: readonly boolean[] | undefined;
   onToggle: () => void;
+  /** Expands or collapses every nested subgroup inside this group. */
+  onToggleSubtree?: (() => void) | undefined;
   onSettle: () => void;
   timestampFormat: TimestampFormat;
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
@@ -391,6 +513,13 @@ export function SidebarThreadGroup(props: {
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section, depth, ancestorGroupIds } = props.outline;
+  const hasSubtreeToggle = props.onToggleSubtree !== undefined;
+  const willExpandSubtree = collapsed || props.outline.allDescendantsCollapsed;
+  const subtreeToggleLabel = willExpandSubtree
+    ? collapsed
+      ? gt`Expand all`
+      : gt`Expand all subgroups`
+    : gt`Collapse all subgroups`;
   const visualDepth = Math.min(depth, MAX_VISUAL_GROUP_DEPTH);
   const breadcrumb = depth > 0 ? threadGroupBreadcrumb(group) : group.name;
   const settled = section === "settled";
@@ -438,15 +567,70 @@ export function SidebarThreadGroup(props: {
     if (!snoozed) setPresets(resolveSnoozePresets(now, props.timestampFormat, environmentId, m));
   };
   const sharedWake = props.outline.sharedWakeAt;
-  const localLastVisitedAtById = useUiStateStore((state) =>
-    collapsed ? state.threadLastVisitedAtById : null,
-  );
-  const headingStatus = localLastVisitedAtById
-    ? resolveHeadingStatus(members, localLastVisitedAtById)
-    : null;
+  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const { urgent: headingStatus, counts } = resolveHeadingSummary(members, localLastVisitedAtById);
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
     : null;
+  const totalLabel = `${counts.total}${props.outline.partial ? "+" : ""}`;
+  const isMissionCard = depth === 0;
+  const countPills: Array<{
+    readonly key: string;
+    readonly label: string;
+    readonly dotClassName: string;
+    readonly pillClassName: string;
+  }> = [];
+  if (isMissionCard) {
+    if (counts.attention > 0) {
+      countPills.push({
+        key: "attention",
+        label: gt`${{ count: counts.attention }} needs you`,
+        dotClassName: "bg-warning",
+        pillClassName: "bg-warning/18 text-warning-foreground ring-1 ring-inset ring-warning/35",
+      });
+    }
+    if (counts.failed > 0) {
+      countPills.push({
+        key: "failed",
+        label: gt`${{ count: counts.failed }} failed`,
+        dotClassName: "bg-destructive",
+        pillClassName:
+          "bg-destructive/18 text-destructive-foreground ring-1 ring-inset ring-destructive/35",
+      });
+    }
+    if (counts.limited > 0) {
+      countPills.push({
+        key: "limited",
+        label: gt`${{ count: counts.limited }} limited`,
+        dotClassName: "bg-warning",
+        pillClassName: "bg-warning/15 text-warning-foreground ring-1 ring-inset ring-warning/30",
+      });
+    }
+    if (counts.working > 0) {
+      countPills.push({
+        key: "working",
+        label: gt`${{ count: counts.working }} working`,
+        dotClassName: "bg-info",
+        pillClassName: "bg-info/18 text-info-foreground ring-1 ring-inset ring-info/35",
+      });
+    }
+    if (counts.subagents > 0) {
+      countPills.push({
+        key: "subagents",
+        label: counts.subagents === 1 ? gt`1 agent` : gt`${{ count: counts.subagents }} agents`,
+        dotClassName: "bg-info/80",
+        pillClassName: "bg-info/12 text-info-foreground ring-1 ring-inset ring-info/25",
+      });
+    }
+    if (counts.unreadDone > 0) {
+      countPills.push({
+        key: "unread",
+        label: gt`${{ count: counts.unreadDone }} unread`,
+        dotClassName: "bg-success",
+        pillClassName: "bg-success/18 text-success-foreground ring-1 ring-inset ring-success/35",
+      });
+    }
+  }
   const pullRequestCount = threadGroupPullRequestCount(members);
   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -486,8 +670,8 @@ export function SidebarThreadGroup(props: {
       data-nest-drop-target={props.isNestDropTarget ? "true" : undefined}
       // The gap above depth-0 headings is padding: the drag preview sums row heights and ignores margins.
       className={cn(
-        "group/thread-group relative flex shrink-0 list-none items-center",
-        depth === 0 ? "h-9 pt-1" : "h-8",
+        "group/thread-group relative flex shrink-0 list-none",
+        isMissionCard ? "items-stretch pt-1 pb-0.5" : "h-8 items-center",
         dragging && "z-20 rounded-md bg-sidebar shadow-lg",
         props.followsGroupDrag && "z-20 bg-sidebar",
       )}
@@ -564,9 +748,18 @@ export function SidebarThreadGroup(props: {
         aria-expanded={!collapsed}
         onClick={props.onToggle}
         className={cn(
-          // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
-          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          depth === 0 ? "ps-1.5" : "ps-1",
+          // The count ends where the rows' status icons end. A touch screen shows the action buttons beside it.
+          "min-w-0 flex-1 cursor-pointer rounded-md pe-2.5 text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          isMissionCard
+            ? "flex flex-col justify-center gap-0.5 py-1.5 ps-1.5"
+            : "flex h-full items-center gap-2 ps-1 text-sm font-medium",
+          !isMissionCard &&
+            (hasSubtreeToggle
+              ? cn(
+                  "any-pointer-coarse:pe-15 not-any-pointer-coarse:group-any-hover/thread-group:pe-14 not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:pe-14",
+                  menuOpen && "not-any-pointer-coarse:pe-14",
+                )
+              : "any-pointer-coarse:pe-9"),
           props.isNestDropTarget
             ? "bg-primary/10 text-sidebar-foreground ring-1 ring-inset ring-primary/60"
             : active
@@ -574,76 +767,195 @@ export function SidebarThreadGroup(props: {
               : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
         )}
       >
-        <ChevronDownIcon
-          className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
-        />
-        {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
-        <SharedTooltipTrigger
-          render={
+        {isMissionCard ? (
+          <>
             <span
-              ref={(name) => {
-                if (name === null) return;
-                return observeResize(name, () =>
-                  setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
-                );
-              }}
-              className="min-w-0 flex-1 truncate"
-              dir={textDirection(group.name)}
-            />
-          }
-          label={breadcrumb}
-          align="start"
-          disabled={(depth === 0 && cutOffName !== group.name) || isDragging || menuOpen}
-        >
-          {group.name}
-        </SharedTooltipTrigger>
-        {depth > MAX_VISUAL_GROUP_DEPTH ? (
-          <span
-            data-testid="sidebar-group-depth-pill"
-            className="shrink-0 rounded-sm bg-sidebar-row-hover px-1 py-px text-2xs font-normal text-secondary-label tabular-nums"
-          >
-            {`L${depth}`}
-          </span>
-        ) : null}
-        {sharedWake ? (
-          <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
-            <ClockIcon className="size-3" />
-            <SnoozeWakeLabel snoozedUntil={sharedWake} />
-          </span>
-        ) : null}
-        {pullRequestCount > 0 ? (
-          <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
-            <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
-            <span aria-hidden>{pullRequestLabel}</span>
-            <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
-          </span>
-        ) : null}
-        {props.isNestDropTarget ? (
-          <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-3xs font-medium text-primary">
-            <T>Nest</T>
-          </span>
-        ) : null}
-        <span
-          className={cn(
-            "flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
-            menuOpen && "not-any-pointer-coarse:opacity-0",
-          )}
-        >
-          {status ? (
-            <>
-              <TopStatusIcon
-                icon={status.icon}
-                className={status.icon === "waiting" ? "text-info-foreground" : status.className}
+              className={cn(
+                "flex min-w-0 items-center gap-1.5 text-sm font-medium",
+                hasSubtreeToggle
+                  ? cn(
+                      "any-pointer-coarse:pe-15 not-any-pointer-coarse:group-any-hover/thread-group:pe-14 not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:pe-14",
+                      menuOpen && "not-any-pointer-coarse:pe-14",
+                    )
+                  : "any-pointer-coarse:pe-9 not-any-pointer-coarse:group-any-hover/thread-group:pe-7 not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:pe-7",
+                menuOpen && !hasSubtreeToggle && "not-any-pointer-coarse:pe-7",
+              )}
+            >
+              <ChevronDownIcon
+                className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
               />
-              <span className="sr-only">{status.label}</span>
-            </>
-          ) : (
-            <>
-              {members.length}
-              {props.outline.partial ? "+" : null}
-            </>
-          )}
-        </span>
+              {group.icon ? (
+                <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" />
+              ) : null}
+              <SharedTooltipTrigger
+                render={
+                  <span
+                    ref={(name) => {
+                      if (name === null) return;
+                      return observeResize(name, () =>
+                        setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
+                      );
+                    }}
+                    className="min-w-0 flex-1 truncate"
+                    dir={textDirection(group.name)}
+                  />
+                }
+                label={breadcrumb}
+                align="start"
+                disabled={cutOffName !== group.name || isDragging || menuOpen}
+              >
+                {group.name}
+              </SharedTooltipTrigger>
+              {counts.attention > 0 || counts.failed > 0 || counts.working > 0 ? (
+                <span
+                  aria-hidden
+                  className={cn(
+                    "flex shrink-0 items-center gap-1 text-3xs font-semibold tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
+                    menuOpen && "not-any-pointer-coarse:opacity-0",
+                  )}
+                >
+                  {counts.attention > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-warning/20 px-1.5 py-px text-warning-foreground ring-1 ring-inset ring-warning/40">
+                      <span className="size-1.5 rounded-full bg-warning" />
+                      {counts.attention}
+                    </span>
+                  ) : null}
+                  {counts.failed > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-destructive/20 px-1.5 py-px text-destructive-foreground ring-1 ring-inset ring-destructive/40">
+                      <span className="size-1.5 rounded-full bg-destructive" />
+                      {counts.failed}
+                    </span>
+                  ) : null}
+                  {counts.working > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-info/20 px-1.5 py-px text-info-foreground ring-1 ring-inset ring-info/40">
+                      <span className="size-1.5 rounded-full bg-info" />
+                      {counts.working}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
+              {sharedWake ? (
+                <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
+                  <ClockIcon className="size-3" />
+                  <SnoozeWakeLabel snoozedUntil={sharedWake} />
+                </span>
+              ) : null}
+              {pullRequestCount > 0 ? (
+                <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
+                  <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
+                  <span aria-hidden>{pullRequestLabel}</span>
+                  <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
+                </span>
+              ) : null}
+              {props.isNestDropTarget ? (
+                <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-3xs font-medium text-primary">
+                  <T>Nest</T>
+                </span>
+              ) : null}
+              {status ? <span className="sr-only">{status.label}</span> : null}
+            </span>
+            <span
+              data-testid="sidebar-group-mission-counts"
+              className="flex min-w-0 flex-wrap items-center gap-1 ps-4.5 pt-0.5 text-2xs font-normal text-secondary-label tabular-nums"
+            >
+              {countPills.map((pill) => (
+                <span
+                  key={pill.key}
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px font-medium leading-tight",
+                    pill.pillClassName,
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className={cn("size-1.5 shrink-0 rounded-full", pill.dotClassName)}
+                  />
+                  <span>{pill.label}</span>
+                </span>
+              ))}
+              <span className="shrink-0 truncate text-secondary-label/80">
+                {counts.total === 1
+                  ? gt`${{ count: totalLabel }} thread`
+                  : gt`${{ count: totalLabel }} threads`}
+              </span>
+            </span>
+          </>
+        ) : (
+          <>
+            <ChevronDownIcon
+              className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
+            />
+            {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
+            <SharedTooltipTrigger
+              render={
+                <span
+                  ref={(name) => {
+                    if (name === null) return;
+                    return observeResize(name, () =>
+                      setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
+                    );
+                  }}
+                  className="min-w-0 flex-1 truncate"
+                  dir={textDirection(group.name)}
+                />
+              }
+              label={breadcrumb}
+              align="start"
+              disabled={isDragging || menuOpen}
+            >
+              {group.name}
+            </SharedTooltipTrigger>
+            {depth > MAX_VISUAL_GROUP_DEPTH ? (
+              <span
+                data-testid="sidebar-group-depth-pill"
+                className="shrink-0 rounded-sm bg-sidebar-row-hover px-1 py-px text-2xs font-normal text-secondary-label tabular-nums"
+              >
+                {`L${depth}`}
+              </span>
+            ) : null}
+            {sharedWake ? (
+              <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
+                <ClockIcon className="size-3" />
+                <SnoozeWakeLabel snoozedUntil={sharedWake} />
+              </span>
+            ) : null}
+            {pullRequestCount > 0 ? (
+              <span className="flex shrink-0 items-center gap-0.5 text-xs font-normal text-secondary-label tabular-nums">
+                <PullRequestGlyph.pullRequest aria-hidden className="size-3" />
+                <span aria-hidden>{pullRequestLabel}</span>
+                <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
+              </span>
+            ) : null}
+            {props.isNestDropTarget ? (
+              <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-3xs font-medium text-primary">
+                <T>Nest</T>
+              </span>
+            ) : null}
+            <span
+              className={cn(
+                "flex min-w-3 items-center justify-end gap-1 text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
+                menuOpen && "not-any-pointer-coarse:opacity-0",
+              )}
+            >
+              {status && counts.active > 0 ? (
+                <>
+                  <TopStatusIcon
+                    icon={status.icon}
+                    className={
+                      status.icon === "waiting" ? "text-info-foreground" : status.className
+                    }
+                  />
+                  <span>
+                    {counts.active}/{totalLabel}
+                  </span>
+                  <span className="sr-only">{status.label}</span>
+                </>
+              ) : (
+                totalLabel
+              )}
+            </span>
+          </>
+        )}
       </button>
       <Menu
         open={menuOpen}
@@ -658,11 +970,28 @@ export function SidebarThreadGroup(props: {
         {/* Sits over the count, which hides while this shows. The open menu takes the hover. */}
         <span
           className={cn(
-            "absolute right-0.5 bottom-0 flex items-center opacity-0 group-any-hover/thread-group:opacity-100 has-[:focus-visible]:opacity-100 any-pointer-coarse:opacity-100 sm:right-1",
-            depth === 0 ? "top-1" : "top-0",
+            "absolute right-0.5 flex items-center gap-0.5 opacity-0 group-any-hover/thread-group:opacity-100 has-[:focus-visible]:opacity-100 any-pointer-coarse:opacity-100 sm:right-1",
+            isMissionCard ? "top-2" : "inset-y-0",
             menuOpen && "opacity-100",
           )}
         >
+          {props.onToggleSubtree ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  data-sidebar-action-for={id}
+                  data-testid="sidebar-group-toggle-subtree"
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={subtreeToggleLabel}
+                  onClick={props.onToggleSubtree}
+                />
+              }
+              label={subtreeToggleLabel}
+            >
+              {willExpandSubtree ? <ChevronsUpDownIcon /> : <ChevronsDownUpIcon />}
+            </SharedTooltipTrigger>
+          ) : null}
           <MenuTrigger
             render={
               <Button
@@ -722,6 +1051,12 @@ export function SidebarThreadGroup(props: {
             <MenuItem disabled={!props.canEdit} onClick={props.onNewSubgroup}>
               <FolderPlusIcon />
               <T>New subgroup…</T>
+            </MenuItem>
+          ) : null}
+          {props.onToggleSubtree ? (
+            <MenuItem onClick={props.onToggleSubtree}>
+              {willExpandSubtree ? <ChevronsUpDownIcon /> : <ChevronsDownUpIcon />}
+              {subtreeToggleLabel}
             </MenuItem>
           ) : null}
           <MenuSeparator />

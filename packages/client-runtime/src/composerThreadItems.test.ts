@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   matchComposerEnvironmentItems,
   matchComposerProjectItems,
+  matchComposerThreadGroupItems,
   matchComposerThreadItems,
   type ComposerProjectCandidate,
   type ComposerThreadCandidate,
@@ -251,5 +252,88 @@ describe("matchComposerEnvironmentItems", () => {
       }).map((item) => item.label);
     expect(labelsFor("Ada’s MacBook Pro", "ada's")).toEqual(["Ada’s MacBook Pro"]);
     expect(labelsFor("Café Mac", "cafe")).toEqual(["Café Mac"]);
+  });
+});
+
+describe("matchComposerThreadGroupItems", () => {
+  const workGroup = { id: "grp-work", name: "Work" };
+  const frontendSubgroup = {
+    id: "grp-frontend",
+    name: "Frontend",
+    parents: [{ id: "grp-work", name: "Work" }],
+  };
+  const billingSubgroup = {
+    id: "grp-billing",
+    name: "Billing",
+    parents: [{ id: "grp-work", name: "Work" }],
+  };
+
+  const threads = [
+    { environmentId, group: workGroup, archivedAt: null, settledOverride: null },
+    { environmentId, group: frontendSubgroup, archivedAt: null, settledOverride: null },
+    {
+      environmentId,
+      group: frontendSubgroup,
+      archivedAt: null,
+      settledOverride: "settled" as const,
+    },
+    {
+      environmentId,
+      group: billingSubgroup,
+      archivedAt: "2026-10-01T00:00:00.000Z",
+      settledOverride: null,
+    },
+    {
+      environmentId: EnvironmentId.make("env-other"),
+      group: { id: "grp-other", name: "Work Other" },
+      archivedAt: null,
+      settledOverride: null,
+    },
+  ];
+
+  it("matches top-level and nested groups with breadcrumb and active counts excluding settled/archived", () => {
+    expect(matchComposerThreadGroupItems({ threads, environmentId, query: "" })).toEqual([]);
+    const results = matchComposerThreadGroupItems({ threads, environmentId, query: "work" });
+    expect(
+      results.map((item) => ({
+        id: item.id,
+        type: item.type,
+        label: item.label,
+        breadcrumb: item.breadcrumb,
+        activeThreadCount: item.activeThreadCount,
+        description: item.description,
+      })),
+    ).toEqual([
+      {
+        id: "thread-group:env-composer:grp-work",
+        type: "thread-group",
+        label: "Work",
+        breadcrumb: "Work",
+        activeThreadCount: 2,
+        description: "Group · 2 active",
+      },
+      {
+        id: "thread-group:env-composer:grp-billing",
+        type: "thread-group",
+        label: "Billing",
+        breadcrumb: "Work / Billing",
+        activeThreadCount: 0,
+        description: "Work / Billing · 0 active",
+      },
+      {
+        id: "thread-group:env-composer:grp-frontend",
+        type: "thread-group",
+        label: "Frontend",
+        breadcrumb: "Work / Frontend",
+        activeThreadCount: 1,
+        description: "Work / Frontend · 1 active",
+      },
+    ]);
+  });
+
+  it("matches nested subgroups directly by name", () => {
+    const results = matchComposerThreadGroupItems({ threads, environmentId, query: "front" });
+    expect(results.map((item) => item.id)).toEqual(["thread-group:env-composer:grp-frontend"]);
+    expect(results[0]?.description).toBe("Work / Frontend · 1 active");
   });
 });

@@ -9,6 +9,7 @@ import { fileDisplayName } from "@t3tools/shared/path";
 import {
   CircleDashedIcon,
   ImageIcon,
+  LayersIcon,
   MessageCircleIcon,
   MessagesSquareIcon,
   MonitorIcon,
@@ -43,6 +44,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   "preview-annotation": () => <MousePointerClickIcon />,
   "review-comment": () => <MessageCircleIcon />,
   thread: () => <MessagesSquareIcon />,
+  "thread-group": () => <LayersIcon />,
   environment: () => <MonitorIcon />,
 };
 

@@ -884,6 +884,8 @@ export interface ShellSnapshotOptions {
   readonly worktreePath?: string;
   readonly threadIds?: ReadonlyArray<ThreadId>;
   readonly groupId?: string;
+  /** Matches nested `$.group.parents` when true; defaults to exact `$.group.id` index lookup. */
+  readonly includeSubgroups?: boolean;
 }
 
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
@@ -929,6 +931,9 @@ export interface ActiveThreadPageQuery {
   readonly cursor: number;
   readonly limit: number;
   readonly excludeLocalSubagents?: boolean;
+  readonly groupId?: string;
+  /** Matches nested `$.group.parents` when true or omitted alongside `groupId`. */
+  readonly includeSubgroups?: boolean;
 }
 
 export interface ActiveThreadPage {
@@ -1124,6 +1129,8 @@ export interface ProjectionStoreV2Shape {
     threadId?: ThreadId,
     archived?: boolean,
     statuses?: ReadonlyArray<OrchestrationV2ShellThreadStatus>,
+    groupId?: string,
+    includeSubgroups?: boolean,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ProjectionStoreV2Error>;
   readonly listActiveThreadPage: (
     query: ActiveThreadPageQuery,
@@ -14141,6 +14148,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         `CASE WHEN json_valid(t.payload_json) THEN ${read}(t.payload_json, '${path}') END`,
       );
 
+    const groupFilterSql = (groupId?: string, includeSubgroups = true) =>
+      groupId === undefined
+        ? sql``
+        : includeSubgroups === false
+          ? sql` AND ${indexedField("$.group.id")} = ${groupId}`
+          : sql` AND (
+              ${indexedField("$.group.id")} = ${groupId}
+              OR EXISTS (
+                SELECT 1
+                FROM json_each(
+                  CASE
+                    WHEN json_valid(t.payload_json)
+                      AND json_type(t.payload_json, '$.group.parents') = 'array'
+                    THEN json_extract(t.payload_json, '$.group.parents')
+                  END
+                )
+                WHERE json_extract(value, '$.id') = ${groupId}
+              )
+            )`;
+
     // Mirrors threadShellFromProjection: a provider-native subagent's live runless root turn.
     const runlessWorkShellColumn = (column: "status" | "started_at") => {
       const value = sql.literal(`n.${column}`);
@@ -14212,6 +14239,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         worktreePath,
         threadIds,
         groupId,
+        includeSubgroups = false,
         listedOnly = false,
         awarenessOnly = false,
       }: ShellSnapshotOptions & {
@@ -14414,9 +14442,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   sql` AND CASE WHEN json_valid(t.payload_json)
                     THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
                   END = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))`
-            }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}${
-              groupId === undefined ? sql`` : sql` AND ${indexedField("$.group.id")} = ${groupId}`
-            }
+            }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}${groupFilterSql(
+              groupId,
+              includeSubgroups,
+            )}
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
 
@@ -16019,7 +16048,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const listActiveThreadPage: ProjectionStoreV2Shape["listActiveThreadPage"] = Effect.fn(
       "ProjectionStore.listActiveThreadPage",
-    )(function* ({ projectId, archived, cursor, limit, excludeLocalSubagents }) {
+    )(function* ({
+      projectId,
+      archived,
+      cursor,
+      limit,
+      excludeLocalSubagents,
+      groupId,
+      includeSubgroups = true,
+    }) {
       // The project index stores archive and lineage fields but lacks updated_at.
       // Materialize the candidates so the count and page share the timestamp lookups.
       const source = archived
@@ -16041,7 +16078,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? sql`AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'`
               : sql``
           }
-          ${projectId === null ? sql`` : sql`AND t.project_id = ${projectId}`}`;
+          ${projectId === null ? sql`` : sql`AND t.project_id = ${projectId}`}
+          ${groupFilterSql(groupId, includeSubgroups)}`;
       const candidates = sql`
         SELECT t.thread_id, t.updated_at FROM orchestration_v2_projection_threads t
         ${source} ${filters} ${projectRange}`;
@@ -16123,6 +16161,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId?: ThreadId,
       archived?: boolean,
       statuses?: ReadonlyArray<OrchestrationV2ShellThreadStatus>,
+      groupId?: string,
+      includeSubgroups = true,
     ) {
       // After ANALYZE SQLite can scan the table and parse every payload for PR links.
       // The active shell index stores whether a thread has links.
@@ -16182,6 +16222,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR (last_executed_status = 'failed' AND presented_status IS NOT 'failed')
                 )`
           }
+          ${groupFilterSql(groupId, includeSubgroups)}
       `;
       return rows.map((row): ActiveThreadListEntry => ({
         id: ThreadId.make(row.thread_id),

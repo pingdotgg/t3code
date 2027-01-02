@@ -10,11 +10,14 @@ import {
   GuestShareId,
   NonNegativeInt,
   PositiveInt,
+  ThreadGroupId,
+  ThreadGroupName,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
+import { ProjectIconOverride } from "./project.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -28,6 +31,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "mention",
   "skill",
   "thread",
+  "thread-group",
   "environment",
   "response",
 ] as const;
@@ -234,6 +238,23 @@ export const ThreadContextRecord = Schema.Struct({
 });
 export type ThreadContextRecord = typeof ThreadContextRecord.Type;
 
+const ContextThreadGroupRef = Schema.Struct({
+  id: ThreadGroupId,
+  name: ThreadGroupName,
+  icon: Schema.optional(ProjectIconOverride),
+});
+
+export const ThreadGroupContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("thread-group"),
+  environmentId: EnvironmentId,
+  groupId: ThreadGroupId,
+  name: ThreadGroupName,
+  breadcrumb: ShortString,
+  parents: Schema.optional(Schema.Array(ContextThreadGroupRef)),
+});
+export type ThreadGroupContextRecord = typeof ThreadGroupContextRecord.Type;
+
 /**
  * One of the user's machines (a T3 Code environment), mentioned so the agent
  * links it or works there. Only identity travels: the agent links it by id,
@@ -300,6 +321,7 @@ export const KnownComposerContextRecord = Schema.Union([
   MentionContextRecord,
   SkillContextRecord,
   ThreadContextRecord,
+  ThreadGroupContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
 ]);

@@ -13,6 +13,7 @@ import type {
   ComposerContextId,
   EnvironmentContextRecord,
   ThreadContextRecord,
+  ThreadGroupContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -20,7 +21,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { videoMimeType } from "@t3tools/shared/video";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
-import { MessageCircleIcon, MousePointerClickIcon, QuoteIcon } from "lucide-react";
+import { LayersIcon, MessageCircleIcon, MousePointerClickIcon, QuoteIcon } from "lucide-react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -55,6 +56,7 @@ import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMe
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
 import { ThreadContextChip } from "./ThreadContextChip";
+import { ContextChip as InlineContextChip, ContextChipLabel } from "./ContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import {
   createContextPresentationRegistry,
@@ -98,6 +100,7 @@ export type ComposerDraftContextRecord =
       contextId?: ComposerContextId | undefined;
     }
   | { kind: "thread"; record: ThreadContextRecord }
+  | { kind: "thread-group"; record: ThreadGroupContextRecord }
   | { kind: "environment"; record: EnvironmentContextRecord };
 
 export {
@@ -123,6 +126,7 @@ export function composerContextRecordsFromDraft(input: {
   reviewComments?: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations?: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
+  threadGroupContexts?: ReadonlyArray<ThreadGroupContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
@@ -194,6 +198,9 @@ export function composerContextRecordsFromDraft(input: {
   }
   for (const record of input.threadContexts ?? []) {
     records.set(record.contextId, { kind: "thread", record });
+  }
+  for (const record of input.threadGroupContexts ?? []) {
+    records.set(record.contextId, { kind: "thread-group", record });
   }
   for (const record of input.environmentContexts ?? []) {
     records.set(record.contextId, { kind: "environment", record });
@@ -580,6 +587,35 @@ function ComposerThreadContextChip(props: { record: ThreadContextRecord }) {
   );
 }
 
+/**
+ * Inline chip for a mentioned thread group (or nested subgroup), used in both
+ * the composer and sent messages.
+ */
+export function ThreadGroupContextChip(props: {
+  record: Pick<ThreadGroupContextRecord, "groupId" | "name" | "breadcrumb" | "label">;
+  copyMarkdown?: string;
+}) {
+  const gt = useGT();
+  const label = props.record.name.trim() || props.record.label;
+  const breadcrumb = props.record.breadcrumb.trim() || label;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <InlineContextChip
+          kind="thread"
+          tabIndex={0}
+          aria-label={gt`Thread group, ${{ breadcrumb }}`}
+          data-markdown-copy={props.copyMarkdown}
+        >
+          <LayersIcon aria-hidden="true" />
+          <ContextChipLabel>{label}</ContextChipLabel>
+        </InlineContextChip>
+      }
+      label={breadcrumb !== label ? gt`Group: ${{ breadcrumb }}` : gt`Thread group`}
+    />
+  );
+}
+
 function UnresolvedContextChip(props: { label: string }) {
   const gt = useGT();
   return (
@@ -607,6 +643,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
     "review-comment",
     "preview-annotation",
     "thread",
+    "thread-group",
     "environment",
   ],
   handlers: [
@@ -694,6 +731,16 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       render: (entry, context) =>
         entry.kind === "thread" ? (
           <ComposerThreadContextChip record={entry.record} />
+        ) : (
+          <UnresolvedContextChip label={context.label} />
+        ),
+    },
+    {
+      kind: "thread-group",
+      canRender: (entry) => entry.kind === "thread-group",
+      render: (entry, context) =>
+        entry.kind === "thread-group" ? (
+          <ThreadGroupContextChip record={entry.record} />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

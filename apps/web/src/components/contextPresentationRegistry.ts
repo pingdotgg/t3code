@@ -14,52 +14,27 @@ export interface ContextPresentationDefinition {
   capabilities: ContextPresentationCapability;
 }
 
-const DEFINITIONS = [
-  {
-    kind: "image",
-    capabilities: { details: "tooltip", expanded: "modal", defaultDraftView: "compact" },
-  },
-  {
-    kind: "file",
-    capabilities: { details: "tooltip", expanded: "modal", defaultDraftView: "compact" },
-  },
-  {
-    kind: "terminal",
-    capabilities: { details: "popover", expanded: "none", defaultDraftView: "compact" },
-  },
-  {
-    kind: "element",
-    capabilities: { details: "popover", expanded: "none", defaultDraftView: "compact" },
-  },
-  {
-    kind: "preview-annotation",
-    capabilities: { details: "popover", expanded: "modal", defaultDraftView: "compact" },
-  },
-  {
-    kind: "review-comment",
-    capabilities: { details: "popover", expanded: "none", defaultDraftView: "compact" },
-  },
-  {
-    kind: "mention",
-    capabilities: { details: "none", expanded: "none", defaultDraftView: "compact" },
-  },
-  {
-    kind: "skill",
-    capabilities: { details: "tooltip", expanded: "none", defaultDraftView: "compact" },
-  },
-  {
-    kind: "thread",
-    capabilities: { details: "tooltip", expanded: "none", defaultDraftView: "compact" },
-  },
-  {
-    kind: "environment",
-    capabilities: { details: "tooltip", expanded: "none", defaultDraftView: "compact" },
-  },
-  {
-    kind: "response",
-    capabilities: { details: "none", expanded: "inline-block", defaultDraftView: "compact" },
-  },
-] as const satisfies ReadonlyArray<ContextPresentationDefinition>;
+const DEFINITION_CAPABILITIES: Record<KnownComposerContextKind, ContextPresentationCapability> = {
+  image: { details: "tooltip", expanded: "modal", defaultDraftView: "compact" },
+  file: { details: "tooltip", expanded: "modal", defaultDraftView: "compact" },
+  terminal: { details: "popover", expanded: "none", defaultDraftView: "compact" },
+  element: { details: "popover", expanded: "none", defaultDraftView: "compact" },
+  "preview-annotation": { details: "popover", expanded: "modal", defaultDraftView: "compact" },
+  "review-comment": { details: "popover", expanded: "none", defaultDraftView: "compact" },
+  mention: { details: "none", expanded: "none", defaultDraftView: "compact" },
+  skill: { details: "tooltip", expanded: "none", defaultDraftView: "compact" },
+  thread: { details: "tooltip", expanded: "none", defaultDraftView: "compact" },
+  "thread-group": { details: "tooltip", expanded: "none", defaultDraftView: "compact" },
+  environment: { details: "tooltip", expanded: "none", defaultDraftView: "compact" },
+  response: { details: "none", expanded: "inline-block", defaultDraftView: "compact" },
+};
+
+const DEFINITIONS: ReadonlyArray<ContextPresentationDefinition> = COMPOSER_CONTEXT_KINDS.map(
+  (kind) => ({
+    kind,
+    capabilities: DEFINITION_CAPABILITIES[kind],
+  }),
+);
 
 function buildDefinitionRegistry(
   definitions: ReadonlyArray<ContextPresentationDefinition>,

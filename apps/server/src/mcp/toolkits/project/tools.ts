@@ -13,6 +13,7 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2WorkflowOrigin,
   OrchestrationV2RunStatus,
+  ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   clampedPositiveInt,
@@ -252,6 +253,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ).annotateKey({ linkOnly: true }),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin).annotateKey({ linkOnly: true }),
+    group: Schema.optional(ThreadGroup).annotateKey({ threadGroupsOnly: true }),
   }),
   success: Schema.Struct({
     threadId: ThreadId,
