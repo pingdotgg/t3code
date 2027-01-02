@@ -204,10 +204,38 @@ const EXPANDED_CITATIONS = /\n\n<assistant_citations>\n[^<[]*(\[[^<]*)<\/assista
 const decodeCitationComments = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Array(
-      Schema.Struct({ citation: Schema.Struct({ comment: Schema.optional(Schema.String) }) }),
+      Schema.Struct({
+        id: Schema.String,
+        citation: Schema.Struct({ comment: Schema.optional(Schema.String) }),
+      }),
     ),
   ),
 );
+
+/**
+ * The quote blocks of an expanded prompt, with the comments the user wrote on them. The block lists
+ * a repeated citation once, so comments are ordered by where the text above last cites them.
+ */
+export function expandedCitationBlocks(prompt: string) {
+  return [...prompt.matchAll(EXPANDED_CITATIONS)].flatMap((match) =>
+    Option.match(decodeCitationComments(match[1]!), {
+      onNone: () => [],
+      onSome: (citations) => [
+        {
+          start: match.index,
+          end: match.index + match[0].length,
+          comments: citations
+            .map(({ id, citation }) => ({
+              comment: citation.comment ?? "",
+              citedAt: prompt.lastIndexOf(`[${id}]`, match.index),
+            }))
+            .sort((left, right) => left.citedAt - right.citedAt)
+            .map(({ comment }) => comment),
+        },
+      ],
+    }),
+  );
+}
 
 /** What the user wrote in an expanded prompt: its citations keep their comments, not their quotes. */
 export function userTextOfExpandedCitations(prompt: string): string {
