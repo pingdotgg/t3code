@@ -22,6 +22,7 @@ import {
   type MarkedText,
 } from "@t3tools/client-runtime/errors";
 import { ipcErrorMessage } from "../lib/ipcError";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentAtomList } from "./environmentAtomList";
 import { environmentSession } from "./session";
 
@@ -132,6 +133,10 @@ const NO_LOCALITY = Atom.make<ForwardLocality>("unknown").pipe(
 /** Pass `null` for an environment the desktop doesn't tunnel to; that one never probes. */
 export function useForwardLocality(environmentId: EnvironmentId | null): ForwardLocality {
   return useAtomValue(environmentId === null ? NO_LOCALITY : localityAtom(environmentId));
+}
+
+export function readForwardLocality(environmentId: EnvironmentId | null): ForwardLocality {
+  return appAtomRegistry.get(environmentId === null ? NO_LOCALITY : localityAtom(environmentId));
 }
 
 export const forwardLocalitiesAtom = environmentAtomList(
