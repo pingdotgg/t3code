@@ -791,7 +791,7 @@ const SETTINGS_ROWS = [
     id: "speech-post-processing-model",
     title: msg("Cleanup model"),
     to: "/settings/voice",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [msg("speech voice transcript cleanup provider model post-processing")],
   },
   {
