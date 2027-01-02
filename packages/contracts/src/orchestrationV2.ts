@@ -402,6 +402,8 @@ export const OrchestrationV2ThreadCapabilities = Schema.Struct({
   canForkFromTurn: Schema.Boolean,
   // Fork from a completed turn while a later turn in the source is still running.
   canForkWhileSourceRunning: Schema.optional(Schema.Boolean),
+  // Fork the live conversation mid-turn, keeping the running turn's finished items.
+  canForkRunningTurn: Schema.optional(Schema.Boolean),
   canForkFromSubagentThread: Schema.Boolean,
   exposesNativeThreadId: Schema.Boolean,
 });
@@ -1584,6 +1586,8 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
       providerThreadId: ProviderThreadId,
       providerTurnId: Schema.optional(ProviderTurnId),
       checkpointId: Schema.optional(CheckpointId),
+      /** Set until the first start: the attempt a live fork may copy, and no other. */
+      runAttemptId: Schema.optional(RunAttemptId),
     }),
   ),
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(

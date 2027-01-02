@@ -1007,6 +1007,37 @@ export const ProviderEvents = {
       }),
     ),
 
+  /** The provider moved the running conversation to a new native session, as Claude's `/clear` does. */
+  nativeSessionReplaced: (threadId: ThreadId, nativeId: string) =>
+    builder(
+      threadId,
+      `native session replaced (${nativeId})`,
+      Effect.fn("Story.Provider.nativeSessionReplaced")(function* (turn, ctx) {
+        const { providerThreads } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const providerThread = providerThreads.find((pt) => pt.id === turn.providerThreadId);
+        if (!providerThread?.nativeThreadRef) {
+          return yield* new StepFailed({
+            message: `Provider.nativeSessionReplaced: no native session on ${turn.providerThreadId}`,
+          });
+        }
+        const nativeThreadRef = { ...providerThread.nativeThreadRef, nativeId };
+        const now = yield* DateTime.now;
+        return {
+          events: [
+            {
+              type: "provider_thread.updated",
+              driver: turn.driver,
+              providerThread: { ...providerThread, nativeThreadRef, updatedAt: now },
+            },
+          ],
+          ingested: (event) =>
+            event.type === "provider-thread.updated" &&
+            event.payload.id === turn.providerThreadId &&
+            event.payload.nativeThreadRef?.nativeId === nativeId,
+        };
+      }),
+    ),
+
   /** The provider thread's background task roster, as a snapshot after each change. */
   backgroundTasks: (
     threadId: ThreadId,

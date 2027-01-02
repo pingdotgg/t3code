@@ -66,7 +66,7 @@ import * as Effect from "effect/Effect";
 import * as Types from "effect/Types";
 import {
   createModelSelection,
-  draftModelPickMatchesThread,
+  modelSelectionsEquivalent,
   normalizeCustomModelSlug,
   normalizeModelSlug,
 } from "@t3tools/shared/model";
@@ -5044,7 +5044,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
       const pick = draft.modelSelectionByProvider[draft.activeProvider];
       if (!ref || !pick || !threadKeys.has(key)) continue;
       const thread = get(input.threadShellAtom(ref));
-      if (!thread || !draftModelPickMatchesThread(pick, thread.modelSelection)) continue;
+      if (!thread || !modelSelectionsEquivalent(pick, thread.modelSelection)) continue;
       // The pick can match an old model while an earlier pick in flight still replaces it.
       if (get(input.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)) continue;
       // Status and selection must come from the same emission; derived atoms can update apart.
@@ -5055,7 +5055,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
       );
       if (
         authoritativeThread &&
-        draftModelPickMatchesThread(pick, authoritativeThread.modelSelection)
+        modelSelectionsEquivalent(pick, authoritativeThread.modelSelection)
       ) {
         matches.push([key, draft]);
       }

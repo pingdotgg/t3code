@@ -4,6 +4,7 @@ import * as NodeVM from "node:vm";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -110,6 +111,8 @@ describe("Spec: Provider turn startup", () => {
       Story.when(Thread.fork(parent, side, { sideChat: true })),
 
       Story.when(Thread.send(side, "First question")),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.succeed(Provider.forkThread),
       Story.call(Provider.startTurn, {
         threadId: side,
         text: /SIDE_CHAT_FINDING[\s\S]*First question/,
@@ -136,6 +139,127 @@ describe("Spec: Provider turn startup", () => {
       Story.turnStarts(side, "Follow-up without copied context"),
     );
   });
+
+  const sideQuestion = "What did the parent find?";
+  const parentWorks = (parent: ThreadId) => [
+    Story.runningTurn(parent, "Old request"),
+    Story.emit(Provider.assistantMessage(parent, "SHARED_FINDING")),
+  ];
+  const askSide = (parent: ThreadId, side: ThreadId, modelSelection?: ModelSelection) => [
+    Story.when(Thread.fork(parent, side, { sideChat: true })),
+    Story.when(
+      Thread.send(side, sideQuestion, modelSelection === undefined ? {} : { modelSelection }),
+    ),
+  ];
+  // The saved summary goes out either way, so losing the native fork loses only tool output,
+  // which the side chat says once.
+  const sideStarts = (side: ThreadId, forkedLive: boolean) => [
+    Story.turnStarts(side, /SHARED_FINDING[\s\S]*What did the parent find\?$/),
+    Story.projection(side, ({ providerThreads, turnItems }) => {
+      const forkedFrom = providerThreads.at(-1)?.forkedFrom;
+      assert.equal(forkedFrom != null, forkedLive);
+      assert.isUndefined(forkedFrom?.runAttemptId);
+      assert.lengthOf(
+        turnItems.filter((item) => item.type === "system_notice"),
+        forkedLive ? 0 : 1,
+      );
+    }),
+  ];
+  it.effect.each(["succeeds", "fails", "never answers"])(
+    "[#55369] forks the parent's running first turn for a side chat (fork %s)",
+    (outcome) => {
+      const parent = Thread.ref("first-turn-parent");
+      const side = Thread.ref("first-turn-side");
+      return story(
+        ...parentWorks(parent),
+        // Web spells out a fast mode that is off; the parent's client left it out.
+        ...askSide(parent, side, {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "test-model",
+          options: [{ id: "fastMode", value: false }],
+        }),
+        Story.call(Provider.forkThread, { threadId: side, sourceTurnOrdinal: undefined }),
+        outcome === "succeeds"
+          ? Story.succeed(Provider.forkThread)
+          : outcome === "fails"
+            ? Story.fail(Provider.forkThread, Provider.forkError("native session expired"))
+            : Story.advance("121 seconds"),
+        ...sideStarts(side, outcome === "succeeds"),
+        Story.runs(parent, ["running"]),
+      );
+    },
+  );
+
+  it.effect.each(["continued", "moved to a new session"])(
+    "[#55369] drops a side chat's fork when the parent was %s before it finished",
+    (change) => {
+      const parent = Thread.ref("changed-parent");
+      const side = Thread.ref("changed-side");
+      return story(
+        ...parentWorks(parent),
+        ...askSide(parent, side),
+        Story.call(Provider.forkThread, { threadId: side }),
+        ...(change === "continued"
+          ? [
+              Story.emit(Provider.turnCompleted(parent)),
+              Story.when(Thread.send(parent, "New request")),
+              Story.turnStarts(parent, "New request"),
+              Story.succeed(Provider.forkThread),
+            ]
+          : [
+              // A slow copy outlives the start that made it, and the next start picks it up.
+              Story.advance("6 seconds"),
+              Story.emit(Provider.nativeSessionReplaced(parent, "native:replaced")),
+              Story.succeed(Provider.forkThread),
+              Story.advance("1 second"),
+            ]),
+        ...sideStarts(side, false),
+      );
+    },
+  );
+
+  it.effect.each(["uses another model", "failed", "was cleared", "was rewound"])(
+    "[#55369] starts a side chat from the summary when the parent %s",
+    (reason) => {
+      const parent = Thread.ref("ineligible-parent");
+      const side = Thread.ref("ineligible-side");
+      return story(
+        ...(reason === "was cleared" || reason === "was rewound"
+          ? [
+              Story.runningTurn(parent, "Older request"),
+              ...(reason === "was cleared"
+                ? [Story.emit(Provider.turnInterrupted(parent))]
+                : [
+                    Story.emit(Provider.turnCompleted(parent)),
+                    Story.when(Thread.rollback(parent, 0, { restoreFiles: false })),
+                    Story.call(Provider.rollbackThread, { threadId: parent }),
+                    Story.succeed(Provider.rollbackThread),
+                  ]),
+              Story.when(
+                Thread.send(parent, "Old request", { freshContext: reason === "was cleared" }),
+              ),
+              Story.turnStarts(parent, "Old request"),
+              Story.emit(Provider.assistantMessage(parent, "SHARED_FINDING")),
+            ]
+          : parentWorks(parent)),
+        ...(reason === "failed"
+          ? [Story.emit(Provider.turnFailed(parent, { message: "Rejected history" }))]
+          : []),
+        ...askSide(
+          parent,
+          side,
+          reason === "uses another model"
+            ? {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: "test-model",
+                options: [{ id: "contextWindow", value: "200k" }],
+              }
+            : undefined,
+        ),
+        ...sideStarts(side, false),
+      );
+    },
+  );
 
   it.effect.each([true, false])(
     "uses the last kept fork boundary while the parent is busy (native capability = %s)",

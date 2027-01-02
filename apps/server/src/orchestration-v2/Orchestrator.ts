@@ -124,7 +124,7 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { modelSelectionsEqual, modelSelectionsEquivalent } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -11968,7 +11968,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           sourceProjection.attempts.find((candidate) => candidate.id === sourceRun.activeAttemptId)
             ?.providerTurnId ??
           undefined);
-    // Opened during the parent's first turn: the digest is the whole context.
+    // Opened during the parent's first turn: the digest is its context, and a live fork may add to it.
     const sideChatWithoutSource =
       sideChatFork && pendingForkTransfer.sourcePoint.runId === undefined;
     if (pendingForkTransfer !== undefined) {
@@ -12103,6 +12103,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
+    // The start checks the rest against the parent's state right before it copies.
+    const startedParentRuns =
+      sideChatWithoutSource &&
+      sourceProjection !== null &&
+      forkCapabilities.threads.canForkRunningTurn === true &&
+      modelSelectionsEquivalent(sourceProjection.thread.modelSelection, modelSelection)
+        ? sourceProjection.runs.filter(
+            (run) => run.status !== "queued" && !cancelledBeforeStart(run),
+          )
+        : [];
+    const liveRun = startedParentRuns.some(
+      (run) => run.freshContext === true || run.status === "rolled_back",
+    )
+      ? undefined
+      : startedParentRuns.at(-1);
+    const liveForkSource =
+      liveRun?.activeAttemptId && liveRun.providerThreadId
+        ? { providerThreadId: liveRun.providerThreadId, runAttemptId: liveRun.activeAttemptId }
+        : null;
+
     const ensuredProviderThread: OrchestrationV2ProviderThread =
       targetProviderThread === undefined
         ? {
@@ -12126,7 +12146,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       ? {}
                       : { providerTurnId: sourceProviderTurnId }),
                   }
-                : null,
+                : liveForkSource,
             createdAt: now,
             updatedAt: now,
           }
