@@ -117,11 +117,16 @@ import {
   captainRowLine,
   captainRowStatus,
   captainsFor,
+  linkedCaptainOf,
   captainWork,
   type CaptainWorker,
   withCaptainRequests,
 } from "@t3tools/client-runtime/state/captain";
-import { moveThreadToCaptain, setThreadCaptain } from "../thread/threadCaptainActions.ts";
+import {
+  moveThreadToCaptain,
+  readCaptainClaims,
+  setThreadCaptain,
+} from "../thread/threadCaptainActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
@@ -1573,8 +1578,18 @@ function ThreadListRowView(props: ThreadRowData) {
     if (captain) {
       void moveThreadToCaptain(
         { environmentId: thread.environmentId, threadId: thread.id },
-        { to: captain.id },
+        { to: { environmentId: captain.environmentId, threadId: captain.id } },
       );
+      return;
+    }
+    if (id === "leave-captain") {
+      const from = linkedCaptainOf(thread);
+      if (from) {
+        void moveThreadToCaptain(
+          { environmentId: thread.environmentId, threadId: thread.id },
+          { from },
+        );
+      }
       return;
     }
     if (id.startsWith("group:join:")) {
@@ -1657,6 +1672,7 @@ function ThreadListRowView(props: ThreadRowData) {
               captainsFor(
                 [thread],
                 appAtomRegistry.get(environmentThreadShells.listedCaptainsAtom),
+                readCaptainClaims(),
               ),
               m,
             )
@@ -2248,6 +2264,16 @@ function threadRowMenu(input: {
             ...(input.captainMove.choices.length === 0
               ? {}
               : { subactions: input.captainMove.choices }),
+          },
+        ]),
+    // Listed here only when its captain on another machine is gone.
+    ...(linkedCaptainOf(thread) === null
+      ? []
+      : [
+          {
+            id: "leave-captain",
+            title: m(msg("Remove from captain")),
+            image: "square.stack.3d.up",
           },
         ]),
     ...(input.captain === undefined

@@ -723,7 +723,13 @@ export function createEnvironmentThreadShellAtoms(input: {
     const parent = thread.delegatedFrom;
     if (parent == null) return undefined;
     const index = get(environmentThreadIndexAtom(parent.environmentId));
-    return leftByMove(parent, index, get(continuedKeysAtom)) ? undefined : parent;
+    if (leftByMove(parent, index, get(continuedKeysAtom))) return undefined;
+    // A captain that ends while its machine cannot reach this one leaves the claim behind. Its
+    // list is gone by then, so the thread shows on its own, where the user can remove it.
+    const shell = index.get(parent.threadId);
+    return parent.claimId !== undefined && shell !== undefined && shell.captain == null
+      ? undefined
+      : parent;
   };
 
   // Parents with a task at work on another connected environment.
