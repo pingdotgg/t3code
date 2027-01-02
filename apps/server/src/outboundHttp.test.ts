@@ -12,6 +12,7 @@ import {
   builtinFetchUsesHttp2,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
+  loadUndici,
   trustSystemCertificates,
 } from "./outboundHttp.ts";
 
@@ -79,6 +80,16 @@ describe("installHttp1FetchDispatcher", () => {
 
     Undici.setGlobalDispatcher(new Undici.EnvHttpProxyAgent());
     installHttp1FetchDispatcher();
+    expect(Undici.getGlobalDispatcher()).toBeInstanceOf(Undici.EnvHttpProxyAgent);
+  });
+
+  // The state undici 8 leaves on Node 24: its own plain agent beside the proxy agent Node installed.
+  it("restores the env proxy agent that loading undici replaced", () => {
+    Undici.setGlobalDispatcher(new Undici.Agent());
+    const builtin = { constructor: { name: "EnvHttpProxyAgent" } };
+    Reflect.set(globalThis, Symbol.for("undici.globalDispatcher.1"), builtin);
+
+    loadUndici();
     expect(Undici.getGlobalDispatcher()).toBeInstanceOf(Undici.EnvHttpProxyAgent);
   });
 
