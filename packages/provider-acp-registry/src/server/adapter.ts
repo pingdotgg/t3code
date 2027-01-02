@@ -136,13 +136,26 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterExtensionCon
   );
 }
 
+const ACP_INTERNAL_ERROR = -32603;
+const MAX_ERROR_DETAIL_LENGTH = 500;
+const hasErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
+
+/** The ACP SDKs answer every unexpected failure "Internal error" and put the reason in `data`. */
+function internalErrorMessage(cause: EffectAcpErrors.AcpRequestError) {
+  const data = hasErrorDetails(cause.data) ? cause.data.details : cause.data;
+  const detail = typeof data === "string" ? data.trim().slice(0, MAX_ERROR_DETAIL_LENGTH) : "";
+  return detail === "" || cause.errorMessage.includes(detail)
+    ? cause.errorMessage
+    : `${cause.errorMessage}: ${detail}`;
+}
+
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   if (!isAcpRequestError(cause)) return makeProviderFailure({ cause, class: "provider_error" });
 
   const quotaExceeded = cause.code === ACP_QUOTA_EXCEEDED;
   return makeProviderFailure({
     cause,
-    message: cause.errorMessage,
+    message: cause.code === ACP_INTERNAL_ERROR ? internalErrorMessage(cause) : cause.errorMessage,
     code: String(cause.code),
     class:
       quotaExceeded || (agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED)

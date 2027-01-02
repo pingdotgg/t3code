@@ -2665,6 +2665,30 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    { format: "a string", data: "upstream connect error" },
+    { format: "a details field", data: { details: "upstream connect error" } },
+  ])("keeps the ACP internal error reason supplied as $format", ({ data }) =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: "test-agent",
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({ protocolVersion: 1 }),
+          onPrompt: () =>
+            Effect.fail(acpRequestError({ code: -32603, message: "Internal error", data })),
+        },
+      });
+      const { terminal } = yield* reg.thread.turn("test prompt");
+      assert.equal(terminal.status, "failed");
+      assert.deepEqual(terminal.failure, {
+        class: "provider_error",
+        code: "-32603",
+        message: "Internal error: upstream connect error",
+        retryable: null,
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps the reset time when an ACP agent rejects a prompt for exceeding quota", () =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({
