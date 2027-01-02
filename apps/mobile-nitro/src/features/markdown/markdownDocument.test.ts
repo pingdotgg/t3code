@@ -665,6 +665,20 @@ describe("markdownLinksJson", () => {
   });
 });
 
+it.each([
+  [
+    "Results:\n| a | b |\n| --- | --- |\n| 1 | 2 |",
+    "Results:\n\n| a | b |\n| --- | --- |\n| 1 | 2 |",
+  ],
+  ["> Results:\n> | a |\n> | - |", "> Results:\n>\n> | a |\n> | - |"],
+  ["```\nResults:\n| a |\n| - |\n```", "```\nResults:\n| a |\n| - |\n```"],
+])("separates a table from the line of text above it: %j", (markdown, expected) => {
+  for (const nativeAutolinks of [true, false]) {
+    expect(preparedMarkdown(markdown, nativeAutolinks)).toBe(expected);
+    expect(markdownWithoutFileLinks(markdown, nativeAutolinks)).toBe(expected);
+  }
+});
+
 describe("a streaming reply", () => {
   it("keeps Android formula offsets in the full reply as a math fence closes", () => {
     const prefix = "🧮 $x^2$ costs $5 and $10.\n\nCode: `$y$`.\n\n";
@@ -695,6 +709,8 @@ describe("a streaming reply", () => {
     ].join("\n\n"),
     "links the app cannot open":
       "Open [Notes](obsidian://open) and [`src/a.ts`]().\n\nSee [docs](https://example.com/a).",
+    "a table right under text":
+      "Results:\n| a | b |\n| --- | --- |\n| `src/a.ts` | 2 |\n\nThen:\n\n| a |\n| - |\n\nDone.",
     "an HTML image": 'See <img src="/tmp/shot.png"> and `src/c.ts`.\n\nDone https://example.com/b.',
     "numeric superscripts, subscripts, and an HTML comment": [
       "Cache holds 10<sup>6</sup> entries and H<sub>2</sub>O.",

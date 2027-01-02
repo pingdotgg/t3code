@@ -180,6 +180,7 @@
     "./markdownStreamBlocks": "./src/markdownStreamBlocks.ts",
     "./markdownHast": "./src/markdownHast.ts",
     "./markdownFrontmatter": "./src/markdownFrontmatter.ts",
+    "./markdownTableBreaks": "./src/markdownTableBreaks.ts",
     "./markdownTaskList": "./src/markdownTaskList.ts",
     "./markdownListIndentation": "./src/markdownListIndentation.ts",
     "./proposedPlanText": "./src/proposedPlanText.ts",

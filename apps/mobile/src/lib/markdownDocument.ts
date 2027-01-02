@@ -1,3 +1,4 @@
+import { lastTableUnderTextEnd, tableBreakEdit } from "@t3tools/shared/markdownTableBreaks";
 import type { Root, RootContent } from "mdast";
 import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
@@ -1154,7 +1155,7 @@ function transformNativeMarkdown(
   const ownAutolinkParse = autolinks && needsOwnAutolinkParse(input);
   const markdown = ownAutolinkParse ? markdownWithNativeAutolinks(input) : input;
   const linkUrls = autolinks && !ownAutolinkParse && /https?:\/\//i.test(markdown);
-  const breakTables = tableBreaks && mayHaveTableUnderText(markdown);
+  const breakTables = tableBreaks && lastTableUnderTextEnd(markdown) > 0;
   const checks = fileLink ? fileLinkChecks(markdown, fileLink) : undefined;
   const linkFiles =
     checks !== undefined && (checks.inlineCode || documentChecks?.inlineCode === true);
@@ -1220,25 +1221,8 @@ function transformNativeMarkdown(
       const inMath = math || (linkUrls && mayHoldNativeMath(node, source));
       node.children.forEach((child, index) => {
         const previous = node.children[index - 1];
-        const start = child.position?.start;
-        if (
-          breakTables &&
-          child.type === "table" &&
-          previous?.type === "paragraph" &&
-          start?.offset !== undefined &&
-          previous.position?.end.line === start.line - 1
-        ) {
-          let lineStart = start.offset;
-          while (lineStart > 0 && !/[\r\n]/.test(source[lineStart - 1]!)) lineStart -= 1;
-          // Replace only the container prefix, leaving cell edits disjoint from the table break.
-          const [, header = "", , ending = "\n", markers = ""] =
-            /^([ \t>]*)([^\r\n]*)(\r\n|\r|\n)([ \t>]*)/.exec(source.slice(lineStart)) ?? [];
-          edits.push({
-            start: lineStart,
-            end: lineStart + header.length,
-            content: `${markers.trimEnd()}${ending}${markers}`,
-          });
-        }
+        const tableBreak = breakTables ? tableBreakEdit(previous, child, source) : null;
+        if (tableBreak) edits.push(tableBreak);
         const urlEdit =
           linkUrls && !inMath && child.type === "link"
             ? nativeAutolinkEdit(child, node.children[index + 1], source)
@@ -1256,25 +1240,6 @@ function transformNativeMarkdown(
   if (breakTables && rewritesPipe)
     return markdownWithTableBreaks(applyMarkdownEdits(markdown, fileEdits));
   return applyMarkdownEdits(markdown, edits);
-}
-
-// A delimiter row such as `|---|:--:|`, possibly inside a blockquote or list item.
-function isTableDelimiterRow(line: string): boolean {
-  if (!line.includes("-")) return false;
-  const row = line.replace(/^[ \t>]+/, "").trim();
-  return row
-    .replace(/^\||\|$/g, "")
-    .split("|")
-    .every((cell) => /^:?-+:?$/.test(cell.trim()));
-}
-
-function mayHaveTableUnderText(markdown: string): boolean {
-  if (!markdown.includes("|")) return false;
-  const lines = markdown.split(/\r\n|\r|\n/);
-  for (let index = 2; index < lines.length; index += 1) {
-    if (isTableDelimiterRow(lines[index]!) && /[^\s>]/.test(lines[index - 2]!)) return true;
-  }
-  return false;
 }
 
 /** md4c starts tables only at paragraph starts; insert breaks to match GFM. */

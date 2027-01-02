@@ -27,6 +27,7 @@ import {
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
+import { markdownWithTableBreaks } from "@t3tools/shared/markdownTableBreaks";
 
 import { messageLinkTarget } from "../thread/messageLinks.ts";
 
@@ -1566,7 +1567,9 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 const HTML_IMAGE = /<img\b/i;
 
 const withInertLinkLabels = (markdown: string) =>
-  markdownWithInertLinkLabels(markdown, (href) => messageLinkTarget(href).kind !== "none");
+  markdownWithTableBreaks(
+    markdownWithInertLinkLabels(markdown, (href) => messageLinkTarget(href).kind !== "none"),
+  );
 const wholeWithInertLinkLabels = cached(withInertLinkLabels);
 
 /** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
