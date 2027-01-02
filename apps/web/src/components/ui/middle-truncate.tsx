@@ -146,7 +146,7 @@ function collapseSegments(split: { head: string; tail: string }) {
 const DEFAULT_TAIL = 10;
 const MAX_SEGMENT_TAIL = 16;
 const MIN_WORD_TAIL = 4;
-const WORD_BREAK = /[-_./]/;
+const WORD_BREAK = /[-_./\\]/;
 
 export function splitForMiddleTruncate(
   value: string,
@@ -156,10 +156,12 @@ export function splitForMiddleTruncate(
   const chars = Array.from(value);
   let keep = tail ?? DEFAULT_TAIL;
   if (tail === undefined) {
-    const slash = chars.lastIndexOf("/");
+    const slash = Math.max(chars.lastIndexOf("/"), chars.lastIndexOf("\\"));
     if (slash > 0 && slash < chars.length - 1) {
       const segment = chars.length - slash - 1;
-      keep = segment <= MAX_SEGMENT_TAIL ? segment : DEFAULT_TAIL;
+      // After a bare drive ("C:\") the whole segment leaves too little head to cut in the middle.
+      const fits = chars[slash] === "/" || chars.length > segment + 4;
+      keep = fits && segment <= MAX_SEGMENT_TAIL ? segment : DEFAULT_TAIL;
     }
   }
   if (keep <= 0 || chars.length <= keep + 4) return null;
