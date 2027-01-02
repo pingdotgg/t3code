@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
 import {
+  computeThreadMoveAvailability,
   createPendingThreadOrder,
   createThreadMovePlanner,
   threadOrderAfterMove,
@@ -1089,6 +1090,62 @@ describe("thread drag destinations", () => {
       ).toBeNull();
     },
   );
+});
+
+describe("the line between groups and ungrouped threads in Active", () => {
+  const thread = (id: string, groupId: string | null, activeOrderKey: string) =>
+    makeThread({
+      id: ThreadId.make(id),
+      title: id,
+      activeOrderKey,
+      ...(groupId ? { group: { id: groupId, name: groupId } } : {}),
+    });
+  const rows = [
+    thread("a", "g1", "b"),
+    thread("b", "g2", "d"),
+    thread("c", null, "f"),
+    thread("d", null, "h"),
+  ];
+  const pinned = { ...thread("pinned", null, "j"), pinnedAt: NOW };
+  const input = {
+    ordered: getThreadListOrderedSection({ threads: rows, section: "active", now: NOW }),
+    allThreads: [...rows, pinned],
+    section: "active" as const,
+    reorderableEnvironmentIds: new Set([environmentId]),
+  };
+  const key = (id: string) => `${environmentId}:${id}`;
+
+  it.each([
+    // regression: #69912 the card said Reorder above and between groups, then the thread went back
+    ["d", "a", "before", false],
+    ["d", "b", "before", false],
+    ["d", null, "before", false],
+    ["d", "b", "after", true],
+    ["d", "c", "before", true],
+    ["a", "c", "after", false],
+    ["a", "c", "before", true],
+    ["b", "a", "before", true],
+    ["pinned", null, "before", true],
+  ] as const)("drops %s on %s (%s): %s", (id, target, placement, accepted) => {
+    const targetId = target === null ? null : key(target);
+    const plan = createThreadMovePlanner(input)(key(id), {
+      section: "active",
+      targetId,
+      placement,
+    });
+    expect(plan !== null).toBe(accepted);
+  });
+
+  it("offers Move up and Move down only on the row's own side", () => {
+    const availability = computeThreadMoveAvailability(input);
+    const planner = createThreadMovePlanner(input);
+    const expected = { a: [false, true], b: [true, false], c: [false, true], d: [true, false] };
+    for (const [id, [up, down]] of Object.entries(expected)) {
+      expect(availability.get(key(id))).toEqual({ canMoveUp: up, canMoveDown: down });
+      expect(planner(key(id), "up") !== null).toBe(up);
+      expect(planner(key(id), "down") !== null).toBe(down);
+    }
+  });
 });
 
 describe("cross-section thread drops", () => {

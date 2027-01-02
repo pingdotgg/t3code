@@ -67,6 +67,23 @@ export type OrderRow = Pick<
   Partial<Pick<EnvironmentThreadShell, "activeOrderAt">> &
   Partial<Pick<EnvironmentThreadShell, "group">>;
 
+/** Active lists groups before ungrouped threads, so a row dropped past that line would go back. */
+function crossesGroupLine(
+  ordered: readonly OrderRow[],
+  index: number,
+  { targetId, placement }: Exclude<ThreadMoveDestination, string>,
+) {
+  const line = ordered.filter((row) => row.group).length;
+  const target =
+    targetId === null
+      ? placement === "before"
+        ? 0
+        : ordered.length - 1
+      : ordered.findIndex((row) => rowId(row) === targetId);
+  const slot = target + (placement === "after" ? 1 : 0);
+  return ordered[index]!.group ? slot > line : slot < line;
+}
+
 /**
  * The list keeps a group's members together at its first member's place, so
  * Move up and Move down step over a whole group instead of one of its rows.
@@ -75,10 +92,16 @@ function resolveStep(
   ordered: readonly OrderRow[],
   movedId: string,
   direction: ThreadMoveDestination,
+  section: PendingThreadOrder["section"],
   index = ordered.findIndex((row) => rowId(row) === movedId),
 ): { readonly movedId: string; readonly destination: ThreadMoveDestination } | null {
-  if (typeof direction !== "string") return { movedId, destination: direction };
+  if (typeof direction !== "string")
+    return section === "active" && index >= 0 && crossesGroupLine(ordered, index, direction)
+      ? null
+      : { movedId, destination: direction };
   if (index < 0) return null;
+  const neighbor = ordered[index + (direction === "up" ? -1 : 1)];
+  if (section === "active" && neighbor && !neighbor.group !== !ordered[index]!.group) return null;
   const groupAt = (at: number) => ordered[at]?.group?.id;
   const lead = (at: number) => {
     let start = at;
@@ -174,7 +197,7 @@ export function createThreadMovePlanner(input: {
   );
   return (movedId: string, direction: ThreadMoveDestination) => {
     if (!writableIds.has(movedId)) return null;
-    const step = resolveStep(input.ordered, movedId, direction);
+    const step = resolveStep(input.ordered, movedId, direction, input.section);
     if (step === null) return null;
     const nextIds = threadOrderAfterMove(orderedIds, step.movedId, step.destination);
     if (nextIds === null) return null;
@@ -285,7 +308,7 @@ export function computeThreadMoveAvailability(input: {
       continue;
     }
     const available = (direction: "up" | "down"): boolean => {
-      const step = resolveStep(rows, movedId, direction, index);
+      const step = resolveStep(rows, movedId, direction, input.section, index);
       if (!step) return false;
       const from = indexById.get(step.movedId)!;
       const to =
@@ -407,7 +430,7 @@ export function createPendingThreadOrder(input: {
   readonly direction: ThreadMoveDestination;
   readonly assignments: readonly { readonly id: string; readonly orderKey: string }[];
 }): PendingThreadOrder {
-  const step = resolveStep(input.ordered, input.movedId, input.direction);
+  const step = resolveStep(input.ordered, input.movedId, input.direction, input.section);
   const orderedIds =
     step && threadOrderAfterMove(input.ordered.map(rowId), step.movedId, step.destination);
   if (!orderedIds) throw new Error("Cannot begin an invalid thread move");
