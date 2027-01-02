@@ -6114,15 +6114,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         fields?: ReadonlyArray<ProjectionRecordField>,
         filter?: ProjectionRecordFilter,
         ancestorRunIds?: ReadonlyArray<RunId>,
-        onThreadSequence?: (sequence: number) => void,
       ) {
         const threadRows = yield* sql<
-          ThreadPayloadRow & {
-            readonly last_sequence: number;
-            readonly fork_source_run_id?: RunId | null;
-          }
+          ThreadPayloadRow & { readonly fork_source_run_id?: RunId | null }
         >`
-          SELECT payload_json, updated_at, last_sequence${
+          SELECT payload_json, updated_at${
             filter?.forkSource === undefined
               ? sql``
               : sql`, (${forkSourceRunId(threadId, filter.forkSource.point)}) AS fork_source_run_id`
@@ -6135,7 +6131,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         if (!threadRow) {
           return yield* new ProjectionStoreThreadNotFoundError({ threadId });
         }
-        onThreadSequence?.(threadRow.last_sequence ?? 0);
         const recentRuns =
           window === undefined && filter?.recentCommandRuns !== undefined
             ? yield* recentCommandRunIds(threadId, filter.recentCommandRuns)
@@ -7480,22 +7475,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             contextTransferRows,
             extraNodes,
           ],
-        ] =
-          window === undefined
-            ? yield* Effect.all(
-                [
-                  unboundedTurnItemsEffect.pipe(Effect.flatMap(decodeTurnItemRows), Effect.exit),
-                  Effect.exit(childQueries),
-                ],
-                { concurrency: "unbounded" },
-              ).pipe(
-                Effect.flatMap(([turnItemsExit, childRowsExit]) =>
-                  Effect.flatMap(turnItemsExit, (items) =>
-                    Effect.map(childRowsExit, (rows) => [items, rows] as const),
-                  ),
-                ),
-              )
-            : ([windowedStoredTurnItems, yield* childQueries] as const);
+        ] = yield* Effect.all(
+          [
+            window === undefined
+              ? unboundedTurnItemsEffect.pipe(Effect.flatMap(decodeTurnItemRows))
+              : Effect.succeed(windowedStoredTurnItems),
+            childQueries,
+          ],
+          { concurrency: "unbounded" },
+        );
         const [
           runs,
           attempts,
@@ -7742,7 +7730,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         } satisfies OrchestrationV2ThreadProjection;
         return projection;
       },
-      (effect, threadId, _window?, _fields?, _filter?, _ancestorRunIds?, _onThreadSequence?) =>
+      (effect, threadId, _window?, _fields?, _filter?, _ancestorRunIds?) =>
         effect.pipe(
           Effect.mapError((cause) =>
             isProjectionStoreThreadNotFoundError(cause)
@@ -7760,7 +7748,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       seenThreadIds: ReadonlySet<ThreadId>,
       window?: ProjectionWindow,
       ancestorRunIds?: ReadonlyArray<RunId>,
-      onThreadSequence?: (sequence: number) => void,
     ) => Effect.Effect<OrchestrationV2ThreadProjection, ProjectionStoreV2Error> = Effect.fn(
       "ProjectionStore.readProjection",
     )(
@@ -7769,7 +7756,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         seenThreadIds: ReadonlySet<ThreadId>,
         window?: ProjectionWindow,
         ancestorRunIds?: ReadonlyArray<RunId>,
-        onThreadSequence?: (sequence: number) => void,
       ) {
         const localWindow =
           window?.suppressLocal === true ||
@@ -7783,7 +7769,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           seenThreadIds.size > 0 ? ["runs", "attempts", "turnItems"] : undefined,
           undefined,
           ancestorRunIds,
-          seenThreadIds.size === 0 ? onThreadSequence : undefined,
         );
         const forkedFrom = inheritedRunFork(projection.thread);
         if (forkedFrom === null || seenThreadIds.has(forkedFrom.threadId)) {
@@ -9949,24 +9934,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const rows = yield* selectThreadExists(threadId);
       if (rows.length === 0) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
     });
+    /** Reads on one snapshot, failing when the thread is missing. */
     const atomicThreadBatch = <const Statements extends ReadonlyArray<Statement.Statement<any>>>(
       threadId: ThreadId,
       statements: Statements,
     ) =>
-      NodeSqliteClient.atomicReadBatch(sql, [selectThreadExists(threadId), ...statements], {
-        stopIfFirstEmpty: true,
-      }).pipe(
-        Effect.flatMap(([threadRows, ...rest]) =>
+      NodeSqliteClient.atomicReadBatch(sql, [selectThreadExists(threadId), ...statements]).pipe(
+        Effect.flatMap(([threadRows, ...rows]) =>
           threadRows.length === 0
             ? Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId }))
             : Effect.succeed(
-                rest as {
-                  readonly [K in keyof Statements]: Statements[K] extends Statement.Statement<
-                    infer A
-                  >
-                    ? ReadonlyArray<A>
-                    : ReadonlyArray<any>;
-                },
+                rows as { readonly [K in keyof Statements]: Effect.Success<Statements[K]> },
               ),
         ),
       );
@@ -10127,91 +10105,54 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId,
       target,
     ) => {
-      const providerThreadQuery = sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
-            WHERE provider_thread_id = ${target.providerThreadId} AND (
-              thread_id = ${threadId}
-              OR owner_node_id IN (${nodesOwningProviderThreads(threadId)})
-              OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId})
-            )`;
-      const providerTurnQuery = sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
-            WHERE thread_id = ${threadId} AND provider_turn_id = ${target.providerTurnId}`;
-      const attemptQuery =
-        target.attemptId === undefined
-          ? undefined
-          : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_run_attempts
-              WHERE thread_id = ${threadId} AND attempt_id = ${target.attemptId}`;
-      if (target.messageId === undefined) {
-        return Effect.gen(function* () {
-          const [threadRows, turnRows, attemptRows] =
-            attemptQuery === undefined
-              ? [
-                  ...(yield* atomicThreadBatch(threadId, [providerThreadQuery, providerTurnQuery])),
-                  [] as ReadonlyArray<PayloadRow>,
-                ]
-              : yield* atomicThreadBatch(threadId, [
-                  providerThreadQuery,
-                  providerTurnQuery,
-                  attemptQuery,
-                ]);
-          const providerThread =
-            threadRows[0] === undefined
-              ? undefined
-              : yield* decodeProviderThreadPayload(threadRows[0].payload_json);
-          const providerTurn =
-            turnRows[0] === undefined
-              ? undefined
-              : yield* decodeProviderTurnPayload(turnRows[0].payload_json);
-          const attempt =
-            attemptRows[0] === undefined
-              ? undefined
-              : yield* decodeRunAttemptPayload(attemptRows[0].payload_json);
-          return { providerThread, providerTurn, attempt, message: undefined, run: undefined };
-        }).pipe(Effect.mapError(controlReadError(threadId)));
-      }
-      return sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const [, threadRows, turnRows, attemptRows, messageRows] = yield* Effect.all(
-              [
-                requireThread(threadId),
-                providerThreadQuery,
-                providerTurnQuery,
-                attemptQuery ?? Effect.succeed([] as ReadonlyArray<PayloadRow>),
-                sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_messages
-              WHERE thread_id = ${threadId} AND message_id = ${target.messageId}`,
-              ],
-              { concurrency: "unbounded" },
-            );
-            const providerThread =
-              threadRows[0] === undefined
-                ? undefined
-                : yield* decodeProviderThreadPayload(threadRows[0].payload_json);
-            const providerTurn =
-              turnRows[0] === undefined
-                ? undefined
-                : yield* decodeProviderTurnPayload(turnRows[0].payload_json);
-            const attempt =
-              attemptRows[0] === undefined
-                ? undefined
-                : yield* decodeRunAttemptPayload(attemptRows[0].payload_json);
-            const message =
-              messageRows[0] === undefined
-                ? undefined
-                : yield* decodeMessagePayload(messageRows[0].payload_json);
-            let run: OrchestrationV2Run | undefined;
-            if (providerTurn !== undefined && providerTurn.runAttemptId !== null) {
-              const rows = yield* sql<PayloadRow>`SELECT run.payload_json
-            FROM orchestration_v2_projection_run_attempts AS attempt
-            JOIN orchestration_v2_projection_runs AS run ON run.run_id = attempt.run_id
-            WHERE attempt.attempt_id = ${providerTurn.runAttemptId}
-              AND run.thread_id = ${threadId}
-              AND json_extract(run.payload_json, '$.activeAttemptId') = attempt.attempt_id`;
-              if (rows[0] !== undefined) run = yield* decodeRunPayload(rows[0].payload_json);
-            }
-            return { providerThread, providerTurn, attempt, message, run };
+      const messageId = target.messageId ?? null;
+      return atomicThreadBatch(threadId, [
+        sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
+          WHERE provider_thread_id = ${target.providerThreadId} AND (
+            thread_id = ${threadId}
+            OR owner_node_id IN (${nodesOwningProviderThreads(threadId)})
+            OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId})
+          )`,
+        sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
+          WHERE thread_id = ${threadId} AND provider_turn_id = ${target.providerTurnId}`,
+        sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_run_attempts
+          WHERE thread_id = ${threadId} AND attempt_id = ${target.attemptId ?? null}`,
+        sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_messages
+          WHERE thread_id = ${threadId} AND message_id = ${messageId}`,
+        // Only a message target needs the run.
+        sql<PayloadRow>`SELECT run.payload_json
+          FROM orchestration_v2_projection_run_attempts AS attempt
+          JOIN orchestration_v2_projection_runs AS run ON run.run_id = attempt.run_id
+          WHERE ${messageId} IS NOT NULL
+            AND attempt.attempt_id = (
+              SELECT json_extract(payload_json, '$.runAttemptId')
+              FROM orchestration_v2_projection_provider_turns
+              WHERE thread_id = ${threadId} AND provider_turn_id = ${target.providerTurnId}
+            )
+            AND run.thread_id = ${threadId}
+            AND json_extract(run.payload_json, '$.activeAttemptId') = attempt.attempt_id`,
+      ]).pipe(
+        Effect.flatMap(
+          Effect.fnUntraced(function* ([
+            [providerThread],
+            [providerTurn],
+            [attempt],
+            [message],
+            [run],
+          ]) {
+            return {
+              providerThread:
+                providerThread && (yield* decodeProviderThreadPayload(providerThread.payload_json)),
+              providerTurn:
+                providerTurn && (yield* decodeProviderTurnPayload(providerTurn.payload_json)),
+              attempt: attempt && (yield* decodeRunAttemptPayload(attempt.payload_json)),
+              message: message && (yield* decodeMessagePayload(message.payload_json)),
+              run: run && (yield* decodeRunPayload(run.payload_json)),
+            };
           }),
-        )
-        .pipe(Effect.mapError(controlReadError(threadId)));
+        ),
+        Effect.mapError(controlReadError(threadId)),
+      );
     };
 
     const getRunningTurnContext: ProjectionStoreV2Shape["getRunningTurnContext"] = (threadId) =>
@@ -11560,19 +11501,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
     );
 
+    const readThreadSequence = (threadId: ThreadId) =>
+      sql<{ readonly last_sequence: number | null }>`
+        SELECT last_sequence FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+      `.pipe(Effect.map(([row]) => row?.last_sequence ?? 0));
+
     const getThreadSnapshot: ProjectionStoreV2Shape["getThreadSnapshot"] = (threadId) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
-            let snapshotSequence = 0;
-            const projection = yield* readProjection(
-              threadId,
-              new Set(),
-              undefined,
-              undefined,
-              (sequence) => {
-                snapshotSequence = sequence;
-              },
+            const [projection, snapshotSequence] = yield* Effect.all(
+              [readProjection(threadId, new Set()), readThreadSequence(threadId)],
+              { concurrency: "unbounded" },
             );
             // Deletion keeps the rows for surviving forks; a client reads the thread as gone.
             if (projection.thread.deletedAt !== null)
@@ -12212,7 +12152,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const thread = yield* decodeThreadRow(threadRow);
       const inheritsHistory = inheritedRunFork(thread) !== null;
       if (inheritsHistory && !allowInherited) return null;
-      const records = { thread };
       // Only these runs and attempts can hide rows, and their columns are all visibility reads.
       const [hidingRuns, superseded] = yield* Effect.all(
         [
@@ -12345,7 +12284,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         return (rows[0]?.count ?? 0) - hiddenBefore.length;
       });
       return {
-        records,
+        records: { thread },
         inheritsHistory,
         isVisible,
         hidden,
@@ -13918,24 +13857,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       `).map((row) => ThreadId.make(row.thread_id))[0] ??
                       threadId,
                   };
-            let snapshotSequence = 0;
-            const projection = yield* readProjection(
-              threadId,
-              new Set(),
-              {
-                rowLimit: options.rowLimit,
-                userTurnLimit: options.userTurnLimit,
-                deferWork: options.deferWork,
-                pruneOffWindowMessages: options.pruneOffWindowMessages,
-                ...(historyAnchor?.threadId === threadId
-                  ? { anchorItemId: historyAnchor.itemId }
-                  : {}),
-                ...(historyAnchor === undefined ? {} : { historyAnchor }),
-              },
-              undefined,
-              (sequence) => {
-                snapshotSequence = sequence;
-              },
+            const [projection, snapshotSequence] = yield* Effect.all(
+              [
+                readProjection(threadId, new Set(), {
+                  rowLimit: options.rowLimit,
+                  userTurnLimit: options.userTurnLimit,
+                  deferWork: options.deferWork,
+                  pruneOffWindowMessages: options.pruneOffWindowMessages,
+                  ...(historyAnchor?.threadId === threadId
+                    ? { anchorItemId: historyAnchor.itemId }
+                    : {}),
+                  ...(historyAnchor === undefined ? {} : { historyAnchor }),
+                }),
+                readThreadSequence(threadId),
+              ],
+              { concurrency: "unbounded" },
             );
             if (projection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
@@ -14067,6 +14003,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         AND NOT ${isSilentShellRun("candidate")}
       ORDER BY candidate.ordinal DESC, candidate.run_id DESC
+      LIMIT 1
+    )`;
+
+    const activeShellRunId = (threadId: Statement.Fragment) => sql`(
+      SELECT r.run_id
+      FROM orchestration_v2_projection_runs r
+        INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+      WHERE r.thread_id = ${threadId}
+        AND r.status IN ('preparing', 'starting', 'running')
+        AND NOT ${isSilentShellRun("r")}
+      ORDER BY r.ordinal DESC, r.run_id DESC
       LIMIT 1
     )`;
 
@@ -14378,16 +14325,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan
             FROM orchestration_v2_projection_threads t
-            LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
-              SELECT r.run_id
-              FROM orchestration_v2_projection_runs r
-                INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-              WHERE r.thread_id = t.thread_id
-                AND r.status IN ('preparing', 'starting', 'running')
-                AND NOT ${isSilentShellRun("r")}
-              ORDER BY r.ordinal DESC, r.run_id DESC
-              LIMIT 1
-            )
+            LEFT JOIN orchestration_v2_projection_runs active
+              ON active.run_id = ${activeShellRunId(sql.literal("t.thread_id"))}
             LEFT JOIN ${readableRuns} activity ON activity.rowid = (
               SELECT r.rowid
               FROM orchestration_v2_projection_runs r
@@ -14446,16 +14385,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // A retained fork includes even a deleted source. UNION visits shared ancestors once
     // and stops cycles without loading the source's current work or later history.
+    const shellForkAncestry = (forkIds: ReadonlyArray<ThreadId>) => sql`ancestry(thread_id) AS (
+      SELECT value FROM json_each(${encodeIdList(forkIds)})
+      UNION
+      SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
+      FROM ancestry
+      CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = ancestry.thread_id
+      WHERE ${inheritsShellHistory}
+    )`;
     const selectShellForkRows = (forkIds: ReadonlyArray<ThreadId>) =>
       sql<ShellForkRow>`
-        WITH RECURSIVE ancestry(thread_id) AS (
-          SELECT value FROM json_each(${encodeIdList(forkIds)})
-          UNION
-          SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
-          FROM ancestry
-          CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = ancestry.thread_id
-          WHERE ${inheritsShellHistory}
-        )
+        WITH RECURSIVE ${shellForkAncestry(forkIds)}
         SELECT t.thread_id, t.fork_run_ids_json,
           json_extract(t.payload_json, '$.createdAt') AS created_at,
           source.thread_id AS source_thread_id, cut.ordinal AS source_ordinal,
@@ -14491,31 +14431,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
     )`;
 
-    const selectShellForkRunsForThreads = (forkIds: ReadonlyArray<ThreadId>) =>
+    // Siblings share one range read, through the last run any of them inherits.
+    const selectShellForkRuns = (forkIds: ReadonlyArray<ThreadId>) =>
       sql<ShellForkRunRow>`
-        WITH RECURSIVE ancestry(thread_id) AS (
-          SELECT value FROM json_each(${encodeIdList(forkIds)})
-          UNION
-          SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
-          FROM ancestry
-          CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = ancestry.thread_id
-          WHERE ${inheritsShellHistory}
-        ), limits AS (
+        WITH RECURSIVE ${shellForkAncestry(forkIds)}, limits AS (
           SELECT source.thread_id AS key, MAX(cut.ordinal) AS value
           FROM ancestry
           CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = ancestry.thread_id
           CROSS JOIN orchestration_v2_projection_threads source
             ON source.thread_id = json_extract(t.payload_json, '$.forkedFrom.threadId')
-          JOIN orchestration_v2_projection_runs cut
+          CROSS JOIN orchestration_v2_projection_runs cut
             ON cut.thread_id = source.thread_id
             AND cut.run_id = json_extract(t.payload_json, '$.forkedFrom.runId')
           WHERE ${inheritsShellHistory}
-            AND cut.ordinal IS NOT NULL
           GROUP BY source.thread_id
         )
         SELECT r.thread_id, r.run_id, r.ordinal,
           CASE WHEN r.status = 'rolled_back' THEN r.completed_at END AS rolled_back_at,
           counts.item_count - CASE
+            -- A cancelled run can still hold queued input after rollback.
             WHEN r.status IN ('queued', 'cancelled') OR (
               r.status = 'rolled_back' AND EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_run_attempts attempt
@@ -14563,7 +14497,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const selectShellPendingTurnItemRows = (
       threadIds?: ReadonlyArray<ThreadId>,
-      activeRunIds: ReadonlyArray<string> | ThreadId = [],
+      activeRunIds?: Statement.Fragment,
     ) => sql<ShellPendingTurnItemRow>`
       SELECT i.thread_id, i.payload_json, p.provider_instance_id AS owning_provider_instance_id,
         0 AS owed_delivery,
@@ -14617,40 +14551,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND json_extract(${readableRunPayload("r")}, '$.delegatedCompletion.disposition') = 'open'
         AND json_extract(${readableRunPayload("r")}, '$.delegatedCompletion.delivery.messageId') IS NOT NULL
       ${
-        typeof activeRunIds === "string"
-          ? sql`
-        UNION ALL
-        SELECT i.thread_id, i.payload_json, NULL AS owning_provider_instance_id,
-          0 AS owed_delivery, NULL AS live_workflow_agents
-        FROM (
-          SELECT r.run_id, r.thread_id, r.status
-          FROM orchestration_v2_projection_runs r
-            INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-          WHERE r.thread_id = ${activeRunIds}
-            AND r.status IN ('preparing', 'starting', 'running')
-            AND NOT ${isSilentShellRun("r")}
-          ORDER BY r.ordinal DESC, r.run_id DESC
-          LIMIT 1
-        ) active_run
-        CROSS JOIN orchestration_v2_projection_turn_items i
-          INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
-          ON i.thread_id = active_run.thread_id AND i.run_id = active_run.run_id
-        WHERE active_run.status = 'running'
-          AND i.status IN ('pending', 'running', 'waiting')
-          AND i.type IN ('file_change', 'file_search', 'web_search', 'compaction')
-          AND i.status IN ('running', 'waiting')
-      `
-          : activeRunIds.length === 0
-            ? sql``
-            : sql`
+        activeRunIds === undefined
+          ? sql``
+          : sql`
         -- Preserve the pending-item partial index; read other work only from running runs.
         -- The run lookup supplies thread_id so live items seek active_ordinal_idx instead of
         -- walking every settled item of the run. Its status IN term must match the index exactly.
         UNION ALL
         SELECT i.thread_id, i.payload_json, NULL AS owning_provider_instance_id,
           0 AS owed_delivery, NULL AS live_workflow_agents
-        FROM (SELECT DISTINCT value FROM json_each(${encodeIdList(activeRunIds)})) active
-        CROSS JOIN orchestration_v2_projection_runs active_run ON active_run.run_id = active.value
+        FROM (${activeRunIds}) active
+        CROSS JOIN orchestration_v2_projection_runs active_run ON active_run.run_id = active.run_id
         CROSS JOIN orchestration_v2_projection_turn_items i
           INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
           ON i.thread_id = active_run.thread_id AND i.run_id = active_run.run_id
@@ -15421,6 +15332,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return updated;
     };
 
+    const selectRunIds = (ids: ReadonlyArray<string>) =>
+      sql`SELECT DISTINCT value AS run_id FROM json_each(${encodeIdList(ids)})`;
+    const selectStoredTurnItems = (ids: ReadonlyArray<string>) =>
+      sql<{ readonly turn_item_id: string }>`
+        SELECT turn_item_id FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id IN (SELECT value FROM json_each(${encodeIdList(ids)}))`;
+
     const readShellRows = Effect.fn("ProjectionStore.readShellRows")(function* (
       threadRows: ReadonlyArray<ShellThreadRow>,
     ) {
@@ -15440,36 +15358,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const ids = overlay.flatMap(({ event }) =>
         event.type === "turn-item.updated" ? [event.payload.id] : [],
       );
-      const statements: Array<Statement.Statement<any>> = [
+      const [
+        shellItemCountRows,
+        providerThreadRows,
+        pendingTurnItemRows,
+        stored,
+        forkRows,
+        runRows,
+      ] = yield* sql.batch([
         selectShellItemCounts(threadIds),
         selectShellProviderThreadRows(threadIds),
-        selectShellPendingTurnItemRows(threadIds, activeRunIds),
-      ];
-      const storedIndex =
-        ids.length === 0
-          ? -1
-          : statements.push(sql<{ turn_item_id: string }>`
-              SELECT turn_item_id FROM orchestration_v2_projection_turn_items
-              WHERE turn_item_id IN (SELECT value FROM json_each(${encodeIdList(ids)}))`) - 1;
-      const forkIndex =
-        forkIds.length === 0 ? -1 : statements.push(selectShellForkRows(forkIds)) - 1;
-      const forkRunsIndex =
-        forkIds.length === 0 ? -1 : statements.push(selectShellForkRunsForThreads(forkIds)) - 1;
-      const results = yield* sql.batch(statements);
-      const shellItemCountRows = results[0] as ReadonlyArray<ShellItemCountRow>;
-      const providerThreadRows = results[1] as ReadonlyArray<
-        PayloadRow & { readonly thread_id: string }
-      >;
-      const pendingTurnItemRows = results[2] as ReadonlyArray<ShellPendingTurnItemRow>;
-      const stored =
-        storedIndex === -1
-          ? []
-          : (results[storedIndex] as ReadonlyArray<{ readonly turn_item_id: string }>);
-      const forkRows = forkIndex === -1 ? [] : (results[forkIndex] as ReadonlyArray<ShellForkRow>);
-      const runRows =
-        forkRunsIndex === -1 || forkRows.length === 0
-          ? []
-          : (results[forkRunsIndex] as ReadonlyArray<ShellForkRunRow>);
+        selectShellPendingTurnItemRows(threadIds, selectRunIds(activeRunIds)),
+        selectStoredTurnItems(ids),
+        selectShellForkRows(forkIds),
+        selectShellForkRuns(forkIds),
+      ]);
       return {
         threadRows,
         overlay,
@@ -15520,36 +15423,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return shells;
     });
 
-    const selectLatestThreadSequence = () => sql<{ readonly sequence: number | null }>`
+    const selectLatestThreadSequence = sql<{ readonly sequence: number | null }>`
       SELECT MAX(sequence) AS sequence FROM orchestration_events
         INDEXED BY idx_orchestration_events_application_sequence
       WHERE application_event_version = 2 AND aggregate_kind = 'thread'
     `;
+    /** Pairs rows with the thread event sequence of their own snapshot. */
+    const readWithThreadSequence = <A extends object>(query: Statement.Statement<A>) =>
+      Effect.flatMap(ProgressBuffer.publishedHead, (head) =>
+        head !== undefined
+          ? Effect.map(query, (rows) => ({ rows, snapshotSequence: head }))
+          : Effect.map(
+              NodeSqliteClient.atomicReadBatch(sql, [query, selectLatestThreadSequence]),
+              ([rows, [latest]]) => ({ rows, snapshotSequence: latest?.sequence ?? 0 }),
+            ),
+      );
     const readShellSnapshotRows = Effect.fn("ProjectionStore.readShellSnapshotRows")(function* (
       options: ShellSnapshotOptions | undefined,
     ) {
       const worktreePath = options?.worktreePath;
       const worktreeKey =
         worktreePath === undefined ? undefined : normalizeProjectPathForComparison(worktreePath);
-      const publishedHead = yield* ProgressBuffer.publishedHead;
-      const [allThreadRows, seqRows] =
-        publishedHead === undefined
-          ? ((yield* sql.batch([
-              selectShellThreadRows(undefined, options),
-              selectLatestThreadSequence(),
-            ])) as [
-              ReadonlyArray<ShellThreadRow>,
-              ReadonlyArray<{ readonly sequence: number | null }>,
-            ])
-          : [yield* selectShellThreadRows(undefined, options), []];
-      const targetThreadRows = allThreadRows.filter(
+      const { rows: threadRows, snapshotSequence } = yield* readWithThreadSequence(
+        selectShellThreadRows(undefined, options),
+      );
+      const targetThreadRows = threadRows.filter(
         (row) =>
           worktreePath === undefined ||
           (row.worktree_path !== null &&
             normalizeProjectPathForComparison(row.worktree_path) === worktreeKey),
       );
       const rows = yield* readShellRows(targetThreadRows);
-      return { rows, snapshotSequence: publishedHead ?? seqRows[0]?.sequence ?? 0 };
+      return { rows, snapshotSequence };
     });
 
     const decodeShellSnapshot = Effect.fn("ProjectionStore.decodeShellSnapshot")(function* ({
@@ -15596,20 +15501,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY t.updated_at DESC, t.thread_id ASC LIMIT ${settled.recent}
           )`
             : sql` OR t.thread_id IN (SELECT value FROM json_each(${encodeIdList(settled.threadIds)}))`;
-      const publishedHead = yield* ProgressBuffer.publishedHead;
-      const pullRequestRowsQuery = sql<ThreadPayloadRow>`
+      const { rows, snapshotSequence } = yield* readWithThreadSequence(sql<ThreadPayloadRow>`
         SELECT t.payload_json, t.updated_at FROM orchestration_v2_projection_threads t
         WHERE ${visible}${settled === undefined ? sql`` : sql` AND (${unsettled}${backfill})`}
         ORDER BY t.updated_at ASC, t.thread_id ASC
-      `;
-      const [rows, seqRows] =
-        publishedHead === undefined
-          ? yield* NodeSqliteClient.atomicReadBatch(sql, [
-              pullRequestRowsQuery,
-              selectLatestThreadSequence(),
-            ])
-          : [yield* pullRequestRowsQuery, []];
-      const snapshotSequence = publishedHead ?? seqRows[0]?.sequence ?? 0;
+      `);
       // Decode after releasing the reader, keeping rows and sequence from the same transaction.
       const threads = yield* Effect.forEach(rows, (row) =>
         decodePullRequestThreadRow(row).pipe(
@@ -15847,20 +15743,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (ids.length === 0) {
               return { threadRows, providerThreadRows: [], pendingTurnItemRows: [] };
             }
-            const [providerThreadRows, pendingTurnItemRows] = (yield* sql.batch([
+            const [providerThreadRows, pendingTurnItemRows] = yield* sql.batch([
               selectShellProviderThreadRows(ids),
               selectShellPendingTurnItemRows(
                 ids,
-                threadRows.flatMap((row) =>
-                  row.active_run_id !== null && row.active_run_status === "running"
-                    ? [row.active_run_id]
-                    : [],
+                selectRunIds(
+                  threadRows.flatMap((row) =>
+                    row.active_run_id !== null && row.active_run_status === "running"
+                      ? [row.active_run_id]
+                      : [],
+                  ),
                 ),
               ),
-            ])) as [
-              ReadonlyArray<PayloadRow & { readonly thread_id: string }>,
-              ReadonlyArray<ShellPendingTurnItemRow>,
-            ];
+            ]);
             return { threadRows, providerThreadRows, pendingTurnItemRows };
           }),
         );
@@ -15961,9 +15856,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getPendingGuestSnapshot = Effect.fn("ProjectionStore.getPendingGuestSnapshot")(
       function* () {
-        const publishedHead = yield* ProgressBuffer.publishedHead;
         // An expired link stops new submissions, but its owner can still answer pending ones.
-        const query = sql<{
+        const { rows, snapshotSequence } = yield* readWithThreadSequence(sql<{
           readonly thread_id: string;
           readonly share_id: string;
           readonly message_id: string;
@@ -15976,11 +15870,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE ${indexedField("$.guestShare.id")} IS NOT NULL
             AND t.deleted_at IS NULL AND t.archived_at IS NULL
             AND json_extract(message.value, '$.status') = 'pending'
-        `;
-        const [rows, seqRows] =
-          publishedHead === undefined
-            ? yield* NodeSqliteClient.atomicReadBatch(sql, [query, selectLatestThreadSequence()])
-            : [yield* query, []];
+        `);
         const pending = new Map<ThreadId, Map<GuestMessageId, GuestShareId>>();
         for (const row of rows) {
           const threadId = ThreadId.make(row.thread_id);
@@ -15988,29 +15878,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           messages.set(GuestMessageId.make(row.message_id), GuestShareId.make(row.share_id));
           pending.set(threadId, messages);
         }
-        return { pending, snapshotSequence: publishedHead ?? seqRows[0]?.sequence ?? 0 };
+        return { pending, snapshotSequence };
       },
       Effect.mapError(shellSnapshotReadError),
     );
 
     const getPendingHandoffSnapshot = Effect.fn("ProjectionStore.getPendingHandoffSnapshot")(
       function* () {
-        const publishedHead = yield* ProgressBuffer.publishedHead;
-        const query = sql<{ readonly thread_id: string }>`
+        const { rows, snapshotSequence } = yield* readWithThreadSequence(sql<{
+          readonly thread_id: string;
+        }>`
           SELECT t.thread_id FROM orchestration_v2_projection_threads t
             INDEXED BY orchestration_v2_projection_threads_pending_handoff_idx
           WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
             AND ${indexedField("$.handoff.state")} IN ('pending', 'departing')
           ORDER BY t.updated_at, t.thread_id
-        `;
-        const [rows, seqRows] =
-          publishedHead === undefined
-            ? yield* NodeSqliteClient.atomicReadBatch(sql, [query, selectLatestThreadSequence()])
-            : [yield* query, []];
+        `);
         // Replay from the same snapshot, including turns that end while recovery is running.
         return {
           threadIds: rows.map((row) => ThreadId.make(row.thread_id)),
-          snapshotSequence: publishedHead ?? seqRows[0]?.sequence ?? 0,
+          snapshotSequence,
         };
       },
       Effect.mapError(shellSnapshotReadError),
@@ -16510,88 +16397,44 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     )(
       function* (threadId) {
         const pending = yield* ProgressBuffer.view;
-        const candidateOverlay = pending?.filter(({ event }) => event.threadId === threadId) ?? [];
-        const candidateIds = candidateOverlay.flatMap(({ event }) =>
-          event.type === "turn-item.updated" ? [event.payload.id] : [],
+        const pendingItemIds = (pending ?? []).flatMap(({ event }) =>
+          event.threadId === threadId && event.type === "turn-item.updated"
+            ? [event.payload.id]
+            : [],
         );
-        const baseStatements = [
+        const [
+          threadRows,
+          shellItemCountRows,
+          providerThreadRows,
+          pendingTurnItemRows,
+          stored,
+          forkRows,
+          runRows,
+        ] = yield* NodeSqliteClient.atomicReadBatch(sql, [
           selectShellThreadRows(threadId),
           selectShellItemCounts([threadId]),
           selectShellProviderThreadRows([threadId]),
-          selectShellPendingTurnItemRows([threadId], threadId),
+          selectShellPendingTurnItemRows(
+            [threadId],
+            sql`SELECT run_id FROM orchestration_v2_projection_runs
+              WHERE run_id = ${activeShellRunId(sql`${threadId}`)} AND status = 'running'`,
+          ),
+          selectStoredTurnItems(pendingItemIds),
           selectShellForkRows([threadId]),
-          selectShellForkRunsForThreads([threadId]),
-        ] as const;
-        const batchResult = yield* candidateIds.length === 0
-          ? NodeSqliteClient.atomicReadBatch(sql, baseStatements, {
-              stopIfFirstEmpty: true,
-            }).pipe(
-              Effect.map(
-                ([
-                  threadRows,
-                  shellItemCountRows,
-                  providerThreadRows,
-                  pendingTurnItemRows,
-                  forkRows,
-                  runRows,
-                ]) => ({
-                  threadRows,
-                  shellItemCountRows,
-                  providerThreadRows,
-                  pendingTurnItemRows,
-                  forkRows,
-                  runRows,
-                  stored: [] as ReadonlyArray<{ readonly turn_item_id: string }>,
-                }),
-              ),
-            )
-          : NodeSqliteClient.atomicReadBatch(
-              sql,
-              [
-                ...baseStatements,
-                sql<{ readonly turn_item_id: string }>`
-                    SELECT turn_item_id FROM orchestration_v2_projection_turn_items
-                    WHERE turn_item_id IN (SELECT value FROM json_each(${encodeIdList(candidateIds)}))`,
-              ],
-              { stopIfFirstEmpty: true },
-            ).pipe(
-              Effect.map(
-                ([
-                  threadRows,
-                  shellItemCountRows,
-                  providerThreadRows,
-                  pendingTurnItemRows,
-                  forkRows,
-                  runRows,
-                  stored,
-                ]) => ({
-                  threadRows,
-                  shellItemCountRows,
-                  providerThreadRows,
-                  pendingTurnItemRows,
-                  forkRows,
-                  runRows,
-                  stored,
-                }),
-              ),
-            );
-        if (batchResult.threadRows.length === 0) return null;
-        const headSequence = batchResult.threadRows[0]!.last_sequence;
-        const overlay = candidateOverlay
-          .filter(({ sequence }) => sequence > headSequence)
-          .sort((a, b) => a.sequence - b.sequence);
-        const isFork = batchResult.threadRows[0]!.inherits_history === 1;
-        const shells = yield* decodeShells({
-          threadRows: batchResult.threadRows,
-          overlay,
-          existing: new Set(batchResult.stored.map((row) => row.turn_item_id)),
-          forkRows: isFork ? batchResult.forkRows : [],
-          runRows: isFork && batchResult.forkRows.length > 0 ? batchResult.runRows : [],
-          shellItemCountRows: batchResult.shellItemCountRows,
-          providerThreadRows: batchResult.providerThreadRows,
-          pendingTurnItemRows: batchResult.pendingTurnItemRows,
+          selectShellForkRuns([threadId]),
+        ]);
+        if (threadRows.length === 0) return null;
+        const [shell] = yield* decodeShells({
+          threadRows,
+          overlay: yield* shellOverlay(threadRows),
+          existing: new Set(stored.map((row) => row.turn_item_id)),
+          forkRows,
+          runRows,
+          shellItemCountRows,
+          providerThreadRows,
+          pendingTurnItemRows,
         });
-        return shells[0] ?? null;
+        return shell ?? null;
       },
       (effect, threadId) =>
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
