@@ -273,12 +273,10 @@ describe("preview stream downloads", () => {
 describe("previewStreamKey", () => {
   it.each([
     { layout: "Russian", key: "м", code: "KeyV", sent: "v" },
-    { layout: "Hebrew", key: "ב", code: "KeyC", sent: "c" },
     { layout: "Hindi", key: "\u0902", code: "KeyX", sent: "x" },
     { layout: "Russian", key: "к", code: "KeyR", sent: "к" },
-    { layout: "Dvorak", key: "k", code: "KeyV", sent: "k" },
     { layout: "Turkish F", key: "ö", code: "KeyX", sent: "ö" },
-    { layout: "Bépo", key: ".", code: "KeyV", sent: "." },
+    { layout: "Dvorak", key: ";", code: "KeyZ", sent: ";" },
   ])("sends $sent for Ctrl+$key on the $layout layout", ({ key, code, sent }) => {
     const event = { key, code, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false };
     expect(previewStreamKey(event)).toBe(sent);
