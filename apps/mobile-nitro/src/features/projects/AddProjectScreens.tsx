@@ -49,7 +49,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type Ref, useCallback, useRef, useState } from "react";
+import { type Ref, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
@@ -310,12 +310,16 @@ export function AddProjectRepositoryScreen() {
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pendingLookup = useRef<object | null>(null);
+  const pendingLookup = useRef<AbortController | null>(null);
   const trimmed = input.trim();
+
+  // Cancels the lookup when its screen closes.
+  useEffect(() => () => pendingLookup.current?.abort(), []);
 
   const changeInput = (next: string) => {
     setInput(next);
     if (next === input) return;
+    pendingLookup.current?.abort();
     pendingLookup.current = null;
     setSubmitting(false);
   };
@@ -346,7 +350,7 @@ export function AddProjectRepositoryScreen() {
       return;
     }
     setSubmitting(true);
-    const pending = {};
+    const pending = new AbortController();
     pendingLookup.current = pending;
     const result = await executeAtomQuery(
       appAtomRegistry,
@@ -354,10 +358,9 @@ export function AddProjectRepositoryScreen() {
         environmentId: environment.environmentId,
         input: { provider, repository: trimmed },
       }),
-      { reportFailure: false },
+      { reportFailure: false, signal: pending.signal },
     );
-    // The repository was edited while it was looked up, so the answer is for the old one.
-    if (pendingLookup.current !== pending) return;
+    if (pending.signal.aborted) return;
     pendingLookup.current = null;
     setSubmitting(false);
     if (!navigation.isFocused()) return;
