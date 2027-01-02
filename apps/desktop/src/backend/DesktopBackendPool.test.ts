@@ -525,6 +525,56 @@ describe("DesktopBackendPool", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect.each([
+    { locked: true, outcome: "started again" },
+    { locked: false, outcome: "This T3 home is unavailable" },
+  ])(
+    "a refused start with no recorded owner (lock held: $locked) ends in $outcome",
+    ({ locked, outcome }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homeDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-pool-" });
+        const stateDir = path.join(homeDirectory, "userdata");
+        yield* fs.makeDirectory(stateDir);
+        const lock = new NodeSqlite.DatabaseSync(path.join(stateDir, "server-owner.sqlite"));
+        yield* Effect.addFinalizer(() => Effect.sync(() => lock.close()));
+        if (locked) lock.exec("BEGIN EXCLUSIVE;");
+
+        const ownerRead = yield* Deferred.make<void>();
+        const ended = yield* Deferred.make<string>();
+        let spawns = 0;
+        yield* Effect.gen(function* () {
+          const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+          yield* primary.start;
+          yield* Deferred.await(ownerRead);
+          if (locked) lock.exec("COMMIT;");
+          yield* TestClock.adjust(Duration.seconds(1));
+          assert.equal(yield* Deferred.await(ended), outcome);
+        }).pipe(
+          Effect.provide(
+            layerPool(Ref.makeUnsafe("Local"), {
+              homeDirectory,
+              config: runningConfig,
+              fileSystem: {
+                exists: () => Effect.succeed(true),
+                readFileString: (file) =>
+                  fs
+                    .readFileString(file)
+                    .pipe(Effect.ensuring(Deferred.succeed(ownerRead, undefined))),
+              },
+              spawner: ChildProcessSpawner.make((command) =>
+                ++spawns === 1
+                  ? exitsWithStateDirOwned.spawn(command)
+                  : Deferred.succeed(ended, "started again").pipe(Effect.andThen(Effect.never)),
+              ),
+              onErrorBox: (title) => Deferred.succeed(ended, title).pipe(Effect.asVoid),
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("unregister stops the registered instance", () =>
     Effect.gen(function* () {
       const id = DesktopBackendPool.BackendInstanceId("wsl:Ubuntu");
