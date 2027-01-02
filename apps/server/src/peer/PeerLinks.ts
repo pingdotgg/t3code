@@ -124,8 +124,9 @@ export class PeerLinks extends Context.Service<
     /** Every link and whether its peer answers. Each peer gets the full wait, so a choice can rest on it. */
     readonly list: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
     /**
-     * `list` for showing only: a peer that did not answer last time gets a short wait,
-     * so one that is just back but slow can still read as unreachable.
+     * `list` for an agent looking around: a peer that did not answer last time gets a short
+     * wait, so one that is just back but slow can still read as unreachable. The clients pick
+     * linking routes and move destinations by status, so they need `list`.
      */
     readonly listBriefly: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
     /** One link as `list` shows it, asking only that peer. */
@@ -361,7 +362,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.HttpClient, peerHttpClient),
     );
 
-  /** Links that did not answer a full listing probe, and have not answered anything since. */
+  /** Links that did not answer `listBriefly`'s full wait, and have not answered anything since. */
   const silent = new Set<EnvironmentId>();
   const probes = yield* Effect.scope;
 
@@ -793,6 +794,25 @@ const make = Effect.gen(function* () {
           WHERE environment_id = ${link.environmentId}
         `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
 
+  /** What `probing` finds, waiting only briefly when the link did not answer `listBriefly` last time. */
+  const answerSoon = <A>(
+    environmentId: EnvironmentId,
+    probing: Effect.Effect<Option.Option<A>>,
+  ): Effect.Effect<Option.Option<A>> =>
+    silent.has(environmentId)
+      ? Effect.forkIn(probing, probes).pipe(
+          Effect.flatMap(Fiber.join),
+          Effect.timeoutOption(SILENT_PROBE_WAIT),
+          Effect.map(Option.flatten),
+        )
+      : probing.pipe(
+          Effect.tap((answered) =>
+            Effect.sync(() => {
+              if (Option.isNone(answered)) silent.add(environmentId);
+            }),
+          ),
+        );
+
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
     link: PeerLink,
     now: DateTime.Utc,
@@ -812,32 +832,20 @@ const make = Effect.gen(function* () {
         ),
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
-    const brief = waitBriefly && silent.has(link.environmentId);
-    const answered = brief
-      ? yield* Effect.forkIn(probing, probes).pipe(
-          Effect.flatMap(Fiber.join),
-          Effect.timeoutOption(SILENT_PROBE_WAIT),
-          Effect.map(Option.flatten),
-        )
-      : yield* probing;
-    if (Option.isNone(answered)) {
-      if (!brief) silent.add(link.environmentId);
-      return { ...link, status: "unreachable" };
-    }
+    const answered = yield* waitBriefly ? answerSoon(link.environmentId, probing) : probing;
+    if (Option.isNone(answered)) return { ...link, status: "unreachable" };
     return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
   });
 
   const listWith = Effect.fn("PeerLinks.list")(function* (waitBriefly: boolean) {
     const links = yield* Effect.forEach(yield* readRows, toLink);
     const now = yield* DateTime.now;
-    // Only links that are still probed can answer and clear their own mark.
-    const probed = new Set(
-      links.flatMap((link) =>
-        DateTime.isGreaterThan(link.expiresAt, now) ? [link.environmentId] : [],
-      ),
-    );
-    for (const environmentId of silent) {
-      if (!probed.has(environmentId)) silent.delete(environmentId);
+    if (waitBriefly) {
+      // An unlinked or expired link is not probed again, so nothing else would clear its mark.
+      for (const id of silent) {
+        const link = links.find((link) => link.environmentId === id);
+        if (!link || DateTime.isLessThanOrEqualTo(link.expiresAt, now)) silent.delete(id);
+      }
     }
     return yield* Effect.forEach(links, (link) => statusOf(link, now, waitBriefly), {
       concurrency: "unbounded",
