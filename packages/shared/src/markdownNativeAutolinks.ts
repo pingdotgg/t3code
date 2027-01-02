@@ -140,12 +140,24 @@ function withEdits(source: string, edits: readonly NativeAutolinkEdit[], end = s
   return parts.join("") + source.slice(cursor, end);
 }
 
-// `*` or `~` with punctuation on one side and a Chinese, Japanese or Korean letter on the other.
-const CJK_LETTER = String.raw`[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]`;
-const CJK_DELIMITER = new RegExp(
-  String.raw`[\p{P}\p{S}](?:\*+|~+)(?=${CJK_LETTER})|${CJK_LETTER}(?:\*+|~+)(?=[\p{P}\p{S}])`,
-  "u",
-);
+// `*` or `~` between punctuation and a letter, one of them Chinese, Japanese or Korean.
+const CJK_DELIMITER = (() => {
+  const cjk = String.raw`[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\uFF01-\uFF65]`;
+  const mark = String.raw`(?:\*+|~+)`;
+  // Never a delimiter itself, or a long row of them is scanned again from each one.
+  const punctuation = String.raw`(?![*~])[\p{P}\p{S}]`;
+  const letter = String.raw`[\p{L}\p{N}]`;
+  const wide = `(?=${cjk})${punctuation}`;
+  return new RegExp(
+    [
+      `${punctuation}${mark}(?=${cjk})`,
+      `${cjk}${mark}(?=${punctuation})`,
+      `${wide}${mark}(?=${letter})`,
+      `${letter}${mark}(?=${wide})`,
+    ].join("|"),
+    "u",
+  );
+})();
 const PUNCTUATION_BEFORE = /(?<=[\p{P}\p{S}])/uy;
 const PUNCTUATION_AFTER = /(?=[\p{P}\p{S}])/uy;
 const LETTER_BEFORE = /(?<=[^\s\p{P}\p{S}])/uy;
@@ -166,10 +178,22 @@ function markdownWithCjkDelimiters(markdown: string): string {
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
   const offsets = new Set<number>();
+  // Math in a block lies between its first and last `$`, and takes no edit.
+  let mathFrom = -1;
+  let mathTo = -1;
+  const add = (offset: number) => {
+    if (offset <= mathFrom || offset > mathTo) offsets.add(offset);
+  };
   const visit = (node: Root | RootContent) => {
-    if (mayHoldNativeMath(node, source)) return;
+    // `[text]` and `[text][]` find their address by that text.
+    if (node.type === "linkReference" && node.referenceType !== "full") return;
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
+    if (from !== undefined && to !== undefined && mayHoldNativeMath(node, source)) {
+      if (/\\[([]/.test(source.slice(from, to))) return;
+      mathFrom = source.indexOf("$", from);
+      mathTo = source.lastIndexOf("$", to - 1);
+    }
     const marked = node.type === "strong" || node.type === "emphasis" || node.type === "delete";
     if (marked && from !== undefined && to !== undefined && source[from] !== "_") {
       // md4c judges a whole run such as `***` at once.
@@ -186,12 +210,12 @@ function markdownWithCjkDelimiters(markdown: string): string {
         atBoundary(LETTER_BEFORE, source, opening) &&
         atBoundary(PUNCTUATION_AFTER, source, opened)
       )
-        offsets.add(opened);
+        add(opened);
       if (
         atBoundary(PUNCTUATION_BEFORE, source, closing) &&
         atBoundary(LETTER_AFTER, source, closed)
       )
-        offsets.add(closing);
+        add(closing);
     }
     if ("children" in node) node.children.forEach(visit);
   };

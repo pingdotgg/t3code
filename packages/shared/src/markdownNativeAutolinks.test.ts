@@ -64,6 +64,10 @@ it.each([
   "*（参考）*说明 https://example.com/a，然后继续",
   "- 第一项**（必填）**说明\n\n> 引用**“文字”**结束",
   "| 列 |\n| --- |\n| 值**（甲）**乙 |",
+  "a**（注意）**b",
+  "$x$ **注意。**请看",
+  "**注意。**请看 `$x$`",
+  "[**注意。**请][1]\n\n[1]: https://example.com",
 ])("lets a CommonMark parser find the emphasis web finds in %s", (markdown) => {
   const styled = (source: string, plugins: PluggableList) => {
     const found: string[] = [];
@@ -83,9 +87,16 @@ it.each([
   expect(styled(markdownWithNativeAutolinks(markdown), [])).toEqual(web);
 });
 
-it.each(["**注意** 请", "`**注意。**请`", "```\n**注意。**请\n```", "3 * 4。*中", "**Note:**next"])(
-  "leaves %s as written",
-  (markdown) => {
-    expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
-  },
-);
+it.each([
+  "**注意** 请",
+  "`**注意。**请`",
+  "```\n**注意。**请\n```",
+  "3 * 4。*中",
+  "**Note:**next",
+  "$a**注意。**请$",
+  "\\(a**注意。**请\\)",
+  "[**注意。**请]\n\n[**注意。**请]: /a",
+  "*".repeat(200_000),
+])("leaves %s as written", (markdown) => {
+  expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
+});
