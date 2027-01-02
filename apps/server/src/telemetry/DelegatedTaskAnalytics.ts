@@ -4,6 +4,7 @@
  * @module DelegatedTaskAnalytics
  */
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { sendingTelemetryTier } from "@t3tools/contracts/server";
 import { scrubModelId } from "@t3tools/shared/telemetryScrub";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -75,9 +76,9 @@ const make = Effect.gen(function* () {
         ...(task.completionWake === undefined ? {} : { completionWake: task.completionWake }),
         ...(durationSeconds === undefined ? {} : { durationSeconds }),
       });
-      // Only a queued report counts: a failed lookup or a refused record leaves the next final
-      // update to report it.
-      if (!queued) return;
+      // A report refused while sending (the tier dropped mid-record, a full buffer) is retried on
+      // the next final update. One refused while telemetry is Off is not: raising never backfills.
+      if (!queued && sendingTelemetryTier(yield* analytics.status) !== "off") return;
       reported.add(task.id);
       if (reported.size > MAX_REPORTED_TASKS) reported.delete(reported.values().next().value!);
     },

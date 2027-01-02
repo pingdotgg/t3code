@@ -106,4 +106,55 @@ describe("delegated task reporting", () => {
       expect(later.at(-1)).toBe(0);
     }).pipe(Effect.scoped),
   );
+
+  it.effect("does not report a task refused while telemetry was Off once it is turned on", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const recorded = yield* Queue.unbounded<number>();
+      let off = true;
+      const analytics = {
+        ...makeTestAnalytics((_event, properties) =>
+          Effect.gen(function* () {
+            yield* Queue.offer(recorded, Number(properties?.durationSeconds));
+            return !off;
+          }),
+        ),
+        status: Effect.sync(() => ({
+          effectiveTier: off ? ("off" as const) : ("minimal" as const),
+          configuredTier: off ? ("off" as const) : ("minimal" as const),
+        })),
+      };
+      const orchestrator = {
+        getThreadShell: () => Effect.succeed(null),
+        streamReactorEvents: () => Stream.fromQueue(events),
+      } as unknown as Orchestrator.OrchestratorV2["Service"];
+      yield* Layer.build(
+        layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(AnalyticsService.AnalyticsService, analytics),
+              Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
+              ProviderRegistry.layerEmpty,
+            ),
+          ),
+        ),
+      );
+      // Each drain needs its own sentinel: one refused while Off is remembered like any task.
+      const drain = (sentinel: number) =>
+        Effect.gen(function* () {
+          const seen: Array<number> = [];
+          while (true) {
+            const index = yield* Queue.take(recorded);
+            if (index === sentinel) return seen;
+            seen.push(index);
+          }
+        });
+
+      yield* Queue.offerAll(events, [finished(7, 1), finished(SENTINEL, 1)]);
+      expect(yield* drain(SENTINEL)).toEqual([7]);
+      off = false;
+      yield* Queue.offerAll(events, [finished(7, 2), finished(SENTINEL + 1, 1)]);
+      expect(yield* drain(SENTINEL + 1)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
 });
