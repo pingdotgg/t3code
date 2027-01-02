@@ -10422,6 +10422,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runWithoutStop = dispatchMode.targetRunId;
       }
     }
+    // The provider can be running before its startup messages drain. Join that batch
+    // in order. A message waiting for its own turn still blocks its sender below.
+    const captainTurn =
+      captainMessage && dispatchMode.type === "steer_active" ? dispatchMode.targetRunId : undefined;
+    const joinsCaptainTurn = (run: OrchestrationV2Run) =>
+      captainTurn !== undefined &&
+      run.status === "queued" &&
+      run.steerWhenReadyRunId === captainTurn;
+    if (captainTurn !== undefined && projection.runs.some(joinsCaptainTurn)) {
+      deferCaptainMessage = true;
+    }
     // An agent's automatic send must not overtake its own earlier message still queued
     // (e.g. behind /compact), or the agent receives them out of send order. A message it
     // explicitly queued as a later turn is no such barrier until it has waited too long:
@@ -10435,7 +10446,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (run) => run.status === "queued" && run.queueHeld !== true,
       );
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const queuedRuns = pendingRuns.filter((run) => run.explicitQueue !== true);
+      const queuedRuns = pendingRuns.filter(
+        (run) => run.explicitQueue !== true && !joinsCaptainTurn(run),
+      );
       if (
         pendingRuns.some(
           (run) =>
@@ -10451,35 +10464,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             queuedRuns.map((run) => run.userMessageId),
           )
           .pipe(mapDispatchError(command));
-        for (const run of queuedRuns) {
-          const message = queuedMessages.get(run.userMessageId);
-          if (
-            message?.createdBy !== "agent" ||
-            // Automatic wakes and completions are not messages the agent sent.
-            message.notification !== undefined ||
-            message.delegatedCompletion !== undefined
-          ) {
-            continue;
-          }
-          const sameSender =
-            command.linkedSender !== undefined
-              ? message.linkedSender?.environmentId === command.linkedSender.environmentId &&
+        if (
+          [...queuedMessages.values()].some((message) => {
+            if (
+              message.createdBy !== "agent" ||
+              // Automatic wakes and completions are not messages the agent sent.
+              message.notification !== undefined ||
+              message.delegatedCompletion !== undefined
+            ) {
+              return false;
+            }
+            if (command.linkedSender !== undefined) {
+              return (
+                message.linkedSender?.environmentId === command.linkedSender.environmentId &&
                 message.linkedSender.threadId === command.linkedSender.threadId
-              : message.linkedSender === undefined &&
-                message.senderThreadId === command.senderThreadId;
-          if (!sameSender) continue;
-          // The provider can be running before startup reports have drained. Join those
-          // in order, but any earlier message waiting for its own turn still blocks us.
-          if (
-            captainMessage &&
-            dispatchMode.type === "steer_active" &&
-            run.steerWhenReadyRunId === dispatchMode.targetRunId
-          ) {
-            deferCaptainMessage = true;
-            continue;
-          }
+              );
+            }
+            return (
+              message.linkedSender === undefined &&
+              message.senderThreadId === command.senderThreadId
+            );
+          })
+        ) {
           dispatchMode = { type: "queue_after_active" };
-          break;
         }
       }
     }
