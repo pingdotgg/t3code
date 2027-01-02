@@ -108,6 +108,33 @@ fragment SummaryChecks on StatusCheckRollup {
 }
 
 # github.com only: Enterprise Server has no pull request stacks.
+fragment LinkedPullRequest on PullRequest {
+  ...PullRequestSummaryFields
+  headRefOid
+  baseRef {
+    ...PullRequestRefUpdateRule
+    rules(first: 100) {
+      ...PullRequestMergeRules
+    }
+  }
+  statusCheckRollup {
+    ...SummaryChecks
+  }
+  potentialMergeCommit {
+    statusCheckRollup {
+      ...SummaryChecks
+    }
+  }
+  stack {
+    number
+    size
+    baseRefName
+  }
+  stackEntry {
+    position
+  }
+}
+
 query PullRequestSummaryWithStacks(
   $owner: String!
   $name: String!
@@ -116,30 +143,7 @@ query PullRequestSummaryWithStacks(
 ) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      ...PullRequestSummaryFields
-      headRefOid
-      baseRef {
-        ...PullRequestRefUpdateRule
-        rules(first: 100) {
-          ...PullRequestMergeRules
-        }
-      }
-      statusCheckRollup {
-        ...SummaryChecks
-      }
-      potentialMergeCommit {
-        statusCheckRollup {
-          ...SummaryChecks
-        }
-      }
-      stack {
-        number
-        size
-        baseRefName
-      }
-      stackEntry {
-        position
-      }
+      ...LinkedPullRequest
     }
   }
 }
@@ -201,6 +205,26 @@ query PullRequestWatchFingerprint(
         @include(if: $mergeQueue) {
         filteredCount
       }
+    }
+  }
+}
+
+# github.com only, like the stacks: `$summary` adds what the link sync would otherwise read on its own.
+query PullRequestWatchFingerprintWithSummary(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $checkIds: Boolean!
+  $summary: Boolean!
+  $detailedChecks: Boolean!
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      ...WatchFields
+      mergeQueueRemovals: timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+        filteredCount
+      }
+      ...LinkedPullRequest @include(if: $summary)
     }
   }
 }

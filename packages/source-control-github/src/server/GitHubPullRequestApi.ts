@@ -70,6 +70,7 @@ import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import * as GitHubPullRequestLists from "./gitHubPullRequestLists.ts";
 import {
+  LinkedPullRequest,
   PullRequestBatchesGraphQLGroup,
   type NodesPullRequest,
 } from "./pullRequestBatches.graphql.ts";
@@ -501,6 +502,7 @@ const tolerating =
 const toleratingMissingPullRef = tolerating(isMissingPullRef);
 const toleratingRefusedCheckSuites = tolerating(isRefusedCheckSuites);
 const decodePullRequestCore = Schema.decodeUnknownEffect(PullRequestCore.result);
+const isLinkedPullRequest = Schema.is(LinkedPullRequest);
 const decodePullRequestOverview = Schema.decodeUnknownEffect(PullRequestOverview.result);
 const decodePullRequestChecks = Schema.decodeUnknownEffect(PullRequestChecks.result);
 const decodePullRequestCheckContexts = Schema.decodeUnknownEffect(PullRequestCheckContexts.result);
@@ -736,6 +738,7 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly repository: string;
       readonly host: string;
       readonly number: number;
+      readonly withSummary?: boolean;
     }) => Effect.Effect<GitHubPullRequestWatchFingerprint | null, GitHubPullRequestApiError>;
     readonly pullRequestEvents: Effect.Success<typeof GitHubPullRequestEvents.make>;
 
@@ -2164,6 +2167,12 @@ export const make = Effect.gen(function* () {
     lookup: (_key: string) => Effect.void,
   });
 
+  const refusedWatchSummaries = yield* Cache.make({
+    capacity: 512,
+    timeToLive: "10 minutes",
+    lookup: (_key: string) => Effect.void,
+  });
+
   const readHeadChecks = (subject: {
     readonly owner: string;
     readonly name: string;
@@ -2699,6 +2708,13 @@ export const make = Effect.gen(function* () {
     RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
     RequestResolver.batchN(STAT_ALIASES_PER_REQUEST),
   );
+  const summarizedWatchFingerprintResolver = GraphQLResolver.aliased(
+    client.PullRequestWatchFingerprintWithSummary,
+    { batchKey: GitHubGraphQlClient.batchKey },
+  ).pipe(
+    RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
+    RequestResolver.batchN(STAT_ALIASES_PER_REQUEST),
+  );
   const legacyWatchFingerprintResolver = GraphQLResolver.aliased(
     client.PullRequestWatchFingerprintLegacy,
     {
@@ -2715,15 +2731,43 @@ export const make = Effect.gen(function* () {
       return Effect.gen(function* () {
         const legacy = yield* isLegacy(input.host);
         const key = yield* refusalKey(input);
-        const read = (checkIds: boolean) =>
-          legacy
+        const githubDotCom = input.host.toLowerCase() === "github.com";
+        const read = (checkIds: boolean, summary = false) =>
+          (legacy
             ? GraphQLResolver.request({ ...lookup, checkIds }, legacyWatchFingerprintResolver)
-            : GraphQLResolver.request(
-                { ...lookup, checkIds, mergeQueue: isCloud(input.host) },
-                watchFingerprintResolver,
-              );
+            : githubDotCom
+              ? GraphQLResolver.request(
+                  { ...lookup, checkIds, summary, detailedChecks: summary },
+                  summarizedWatchFingerprintResolver,
+                )
+              : GraphQLResolver.request(
+                  { ...lookup, checkIds, mergeQueue: isCloud(input.host) },
+                  watchFingerprintResolver,
+                )
+          ).pipe(Effect.map((result) => result.repository?.pullRequest));
         if (yield* Cache.has(refusedChecks, key)) return yield* read(false);
-        return yield* read(true).pipe(
+        const withSummary =
+          input.withSummary === true &&
+          githubDotCom &&
+          !(yield* Cache.has(refusedWatchSummaries, key));
+        return yield* read(true, withSummary).pipe(
+          // A refused summary field must not cost the watch its fingerprint.
+          Effect.catchIf(
+            (error) =>
+              withSummary &&
+              isGraphQlClientError(error) &&
+              error.reason._tag === "ResponseError" &&
+              !isRefusedCheckContexts(error) &&
+              error.reason.errors.some(({ type }) => type === "FORBIDDEN"),
+            (error) =>
+              // As below, an aliased path does not say which repository refused.
+              (isGraphQlClientError(error) &&
+              error.reason._tag === "ResponseError" &&
+              error.reason.errors.every(({ path }) => path?.[0] === "repository")
+                ? Cache.set(refusedWatchSummaries, key, undefined)
+                : Effect.void
+              ).pipe(Effect.andThen(read(true))),
+          ),
           Effect.catch((error) => {
             // Without data the resolver gives every lookup the same aliased error. A 403
             // also fails siblings without a GraphQL error. Neither identifies a refused repo.
@@ -2742,9 +2786,15 @@ export const make = Effect.gen(function* () {
           }),
         );
       }).pipe(
-        Effect.map((result) => {
-          const pullRequest = result.repository?.pullRequest;
-          return pullRequest == null ? null : toPullRequestWatchFingerprint(pullRequest);
+        Effect.map((pullRequest) => {
+          if (pullRequest == null) return null;
+          const fingerprint = toPullRequestWatchFingerprint(pullRequest);
+          if (!isLinkedPullRequest(pullRequest)) return fingerprint;
+          const summary = toPullRequestSummary(pullRequest);
+          // Unknown checks need the summary read, which looks at their other pages.
+          return summary.checksState === undefined
+            ? fingerprint
+            : { ...fingerprint, summary: { ...summary, headSha: pullRequest.headRefOid } };
         }),
         Effect.catchIf(isNotFoundOnly, () => Effect.succeed(null)),
         (effect) => batchedRead({ ...input, operation: "getPullRequestWatchFingerprint" }, effect),

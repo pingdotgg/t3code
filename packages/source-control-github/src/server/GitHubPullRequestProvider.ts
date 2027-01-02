@@ -603,9 +603,20 @@ export const make = Effect.gen(function* () {
       cli.linkPullRequestStack(input).pipe(Effect.mapError(fail("linkChangeRequestStack"))),
 
     getChangeRequestWatchFingerprint: (input) =>
-      cli
-        .getPullRequestWatchFingerprint(input)
-        .pipe(Effect.mapError(fail("getChangeRequestWatchFingerprint"))),
+      cli.getPullRequestWatchFingerprint(input).pipe(
+        Effect.map((read) =>
+          read?.summary === undefined
+            ? read
+            : {
+                ...read,
+                summary: {
+                  ...read.summary,
+                  author: withAvatar(read.summary.author, new Map(), input.host),
+                },
+              },
+        ),
+        Effect.mapError(fail("getChangeRequestWatchFingerprint")),
+      ),
 
     changeRequestEvents: (input) => cli.pullRequestEvents(input),
 

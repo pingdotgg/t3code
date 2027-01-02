@@ -50,7 +50,7 @@ import type {
   TreeEntry,
   PullRequestCommitRollup,
   PullRequestSummaryFieldsBase,
-  PullRequestSummaryWithStacksRepositoryPullRequestPullRequest as LinkedPullRequest,
+  LinkedPullRequest,
   PullRequestWatchFingerprintRepositoryPullRequestPullRequest as WatchedPullRequest,
 } from "./pullRequestBatches.graphql.ts";
 import {
@@ -1218,7 +1218,7 @@ export function toPullRequestSummary(
     | (PullRequestSummaryFieldsBase & VerdictReviewFields & PullRequestCommitRollup),
 ): GitHubPullRequestSummary {
   const checksState =
-    "commits" in pr ? rollupChecksState(commitRollupStates(pr.commits)) : linkedChecksState(pr);
+    "baseRef" in pr ? linkedChecksState(pr) : rollupChecksState(commitRollupStates(pr.commits));
   return {
     number: pr.number,
     title: pr.title,
@@ -1245,6 +1245,7 @@ export interface GitHubPullRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
   readonly checksTruncated: boolean;
+  readonly summary?: GitHubPullRequestSummary & { readonly headSha: string };
 }
 
 type EditedConnection = WatchedPullRequest["comments"] | WatchedPullRequest["reviews"];

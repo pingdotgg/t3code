@@ -193,6 +193,11 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
+const watchRead = Symbol("pullRequestWatchRead");
+// Only the read that fills the fingerprint cache sees this, so the cache keeps one entry per reference.
+const fingerprintWithSummary = Context.Reference("t3/PullRequestService/fingerprintWithSummary", {
+  defaultValue: () => false,
+});
 const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
@@ -295,6 +300,10 @@ export class PullRequestService extends Context.Service<
     readonly pollsChecks: (kind: SourceControlProviderKind) => boolean;
     readonly watchFingerprint: (
       input: PullRequestRef,
+      options?: {
+        /** Also holds the pull request's summary for a minute, for the link sync to reuse. */
+        readonly withSummary?: boolean;
+      },
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;
     readonly activity: (
       input: PullRequestRef,
@@ -385,7 +394,11 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<void, PullRequestError>;
     readonly invalidate: (
       input: PullRequestInvalidateInput,
-      options?: { readonly notifyReaders?: boolean },
+      options?: {
+        readonly notifyReaders?: boolean;
+        /** Keeps the summary `watchFingerprint` just read, which is newer than what this drops. */
+        readonly keepWatchSummary?: boolean;
+      },
     ) => Effect.Effect<void>;
   }
 >()("t3/pullRequest/PullRequestService") {}
@@ -3670,7 +3683,14 @@ const make = Effect.gen(function* () {
     };
     return { peek: (key: string) => held.get(key)?.value, read, record, serveHeld };
   };
-  const lastGoodSummary = makeLastGoodRead<PullRequestSummary>(DETAIL_CACHE_CAPACITY);
+  // `watchRead` marks a summary a watch read whole. A later detail read of the same revision keeps it.
+  type HeldSummary = PullRequestSummary & {
+    readonly [watchRead]?: { readonly at: number; readonly headSha: string } | undefined;
+  };
+  const lastGoodSummary = makeLastGoodRead<HeldSummary>(DETAIL_CACHE_CAPACITY);
+  const isRecentWatchRead = (held: HeldSummary) =>
+    clock.currentTimeMillisUnsafe() - (held[watchRead]?.at ?? -Infinity) <
+    Duration.toMillis(DETAIL_CACHE_TTL);
   const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(DETAIL_CACHE_CAPACITY);
 
   // A shared monotonic counter prevents evicted scopes reusing epochs held by old entries.
@@ -3945,7 +3965,9 @@ const make = Effect.gen(function* () {
     return options?.bypassCache !== true &&
       held !== undefined &&
       input.allowStale !== false &&
-      (options?.recoverTransientFailure !== false || held.state === "merged")
+      (options?.recoverTransientFailure !== false ||
+        held.state === "merged" ||
+        isRecentWatchRead(held))
       ? Effect.succeed(held)
       : read.pipe(
           Effect.tap((value) =>
@@ -4158,8 +4180,8 @@ const make = Effect.gen(function* () {
   const watchFingerprintCache = yield* Cache.makeWith(
     (key: string) => {
       const input = refOfCacheKey(key);
-      return requireProject(input).pipe(
-        Effect.flatMap((project) =>
+      return Effect.all([requireProject(input), fingerprintWithSummary]).pipe(
+        Effect.flatMap(([project, withSummary]) =>
           project.api.getChangeRequestWatchFingerprint === undefined
             ? Effect.succeed(null)
             : project.api
@@ -4168,8 +4190,24 @@ const make = Effect.gen(function* () {
                   repository: project.repository,
                   host: project.host,
                   number: input.number,
+                  withSummary,
                 })
-                .pipe(Effect.mapError(toPullRequestError("watchFingerprint"))),
+                .pipe(
+                  Effect.mapError(toPullRequestError("watchFingerprint")),
+                  observeRead,
+                  Effect.tap(({ value, observedAt }) => {
+                    if (value?.summary === undefined) return Effect.void;
+                    const { headSha, ...fields } = value.summary;
+                    const summary: HeldSummary = {
+                      ...toSummary(project, fields, observedAt),
+                      [watchRead]: { at: observedAt, headSha },
+                    };
+                    return shouldReplaceHeldSummary(key, summary)
+                      ? lastGoodSummary.record(key, summary)
+                      : Effect.void;
+                  }),
+                  Effect.map(({ value }) => value),
+                ),
         ),
       );
     },
@@ -4227,10 +4265,17 @@ const make = Effect.gen(function* () {
   );
   const summaryFromDetail = (
     detail: PullRequestDetail,
-    previous: PullRequestSummary | undefined,
-  ): PullRequestSummary => ({
+    previous: HeldSummary | undefined,
+  ): HeldSummary => ({
     // Detail does not carry review/check summaries. Keep the last summary observation.
     ...previous,
+    // Those belong to the revision the watch read, so a strict read must not reuse them for another.
+    [watchRead]:
+      previous?.[watchRead]?.headSha === detail.headSha &&
+      previous?.baseBranch === detail.baseBranch &&
+      previous.updatedAt === detail.updatedAt
+        ? previous[watchRead]
+        : undefined,
     provider: detail.provider,
     projectId: detail.projectId,
     repository: detail.repository,
@@ -4738,6 +4783,7 @@ const make = Effect.gen(function* () {
       readonly emit?: boolean;
       readonly project?: SupportedProject;
       readonly inputRef?: PullRequestRef;
+      readonly keepWatchSummaryOf?: PullRequestRef;
     },
   ) {
     const project = options?.project;
@@ -4785,7 +4831,14 @@ const make = Effect.gen(function* () {
       addRepository(ref.host, ref.repository);
     }
     yield* invalidateRefCache(ref);
+    // Read, bump and take the new key with no wait between: a summary from before any other
+    // invalidation must stay behind under its old key.
+    const reader = options?.keepWatchSummaryOf;
+    const kept = reader === undefined ? undefined : lastGoodSummary.peek(refCacheKey(reader));
     const epoch = bumpRefEpoch(ref);
+    if (reader !== undefined && kept !== undefined && isRecentWatchRead(kept)) {
+      yield* lastGoodSummary.record(refCacheKey(reader), kept);
+    }
     const invalidatedRepoRefScopes = new Set<string>();
     const primaryRepoRefScope = repoRefScope(ref);
     if (primaryRepoRefScope !== null) {
@@ -4849,6 +4902,12 @@ const make = Effect.gen(function* () {
     });
   };
 
+  const credentialRef = <Ref extends PullRequestRef>(ref: Ref, project: SupportedProject) =>
+    Effect.map(routingCredential, (credential) => {
+      const fingerprint = credential?.credentialFingerprint ?? project.credentialScope;
+      return fingerprint === "" ? ref : { ...ref, [credentialNamespace]: fingerprint };
+    });
+
   const invalidate: PullRequestService["Service"]["invalidate"] = Effect.fn(
     "PullRequestService.invalidate",
   )(function* (input, options) {
@@ -4864,15 +4923,17 @@ const make = Effect.gen(function* () {
     if (reference !== undefined) {
       yield* resolveCanonicalRef(reference).pipe(
         Effect.flatMap(({ project, ref }) =>
-          forgetProviderReads({ repository: ref.repository, number: ref.number }).pipe(
-            Effect.andThen(
-              invalidateRefAndEmit(ref, "invalidate", {
-                emit: options?.notifyReaders === true,
-                project,
-                inputRef: reference,
-              }),
-            ),
-          ),
+          Effect.gen(function* () {
+            yield* forgetProviderReads({ repository: ref.repository, number: ref.number });
+            yield* invalidateRefAndEmit(ref, "invalidate", {
+              emit: options?.notifyReaders === true,
+              project,
+              inputRef: reference,
+              ...(options?.keepWatchSummary === true
+                ? { keepWatchSummaryOf: yield* credentialRef(ref, project) }
+                : {}),
+            });
+          }),
         ),
         Effect.catch(() =>
           options?.notifyReaders === true
@@ -5213,12 +5274,7 @@ const make = Effect.gen(function* () {
     (input: I, ...args: Args) =>
       Effect.gen(function* () {
         const { ref, project } = yield* resolveCanonicalRef(input);
-        const credential = yield* routingCredential;
-        const fingerprint = credential?.credentialFingerprint ?? project.credentialScope;
-        return yield* read(
-          fingerprint === "" ? ref : { ...ref, [credentialNamespace]: fingerprint },
-          ...args,
-        );
+        return yield* read(yield* credentialRef(ref, project), ...args);
       }).pipe(withSharedProjectReads);
 
   // Cache small filename lists even when patches exceed limits, avoiding diff refetches on file expansion.
@@ -5392,8 +5448,11 @@ const make = Effect.gen(function* () {
             api.changeRequestEvents === undefined &&
             api.getChangeRequestChecks !== undefined,
         ),
-    watchFingerprint: credentialCached((input) =>
-      Cache.get(watchFingerprintCache, refCacheKey(input)),
+    watchFingerprint: credentialCached(
+      (input: PullRequestRef, options?: { readonly withSummary?: boolean }) =>
+        Cache.get(watchFingerprintCache, refCacheKey(input)).pipe(
+          Effect.provideService(fingerprintWithSummary, options?.withSummary === true),
+        ),
     ),
     activity: credentialCached(activity),
     artifacts: credentialCached((input: PullRequestArtifactsInput) =>

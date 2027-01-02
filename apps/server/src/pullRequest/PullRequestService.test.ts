@@ -35,6 +35,7 @@ import {
 import {
   PullRequestProviderError,
   type ProviderChangeRequest,
+  type ProviderChangeRequestDetail,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
@@ -207,6 +208,113 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
     body = "New description";
     yield* TestClock.adjust("61 seconds");
     assert.strictEqual((yield* service.detail(ref)).body, "New description");
+  }),
+);
+
+it.effect("link sync reuses a watch's read until it expires or is invalidated", () =>
+  Effect.gen(function* () {
+    let summaryReads = 0;
+    let whileInvalidating: Effect.Effect<void> = Effect.void;
+    let detail: ProviderChangeRequestDetail = { ...hostedChangeRequest(""), headSha: "abc123" };
+    const summary = {
+      ...changeRequest(1, "2026-07-02T00:00:00Z"),
+      headSha: "abc123",
+      reviewDecision: "approved",
+      checksState: "passing",
+      stack: null,
+    } as const;
+    const service = yield* makeService({
+      onReadCacheInvalidate: () =>
+        Effect.suspend(() => {
+          const other = whileInvalidating;
+          whileInvalidating = Effect.void;
+          return other;
+        }),
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestWatchFingerprint: ({ withSummary }) =>
+            Effect.succeed({
+              status: "OPEN",
+              remarks: "",
+              ...(withSummary === true ? { summary } : {}),
+            }),
+          getChangeRequest: () => Effect.sync(() => detail),
+          getChangeRequestSummary: () =>
+            Effect.sync(() => {
+              summaryReads += 1;
+              return { ...summary, checksState: "failing" as const };
+            }),
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+    };
+    const sync = Effect.map(
+      service.summary(ref, { recoverTransientFailure: false }),
+      ({ reviewDecision, checksState, stack }) => [reviewDecision, checksState, stack] as const,
+    );
+    const watch = service.watchFingerprint(ref, { withSummary: true });
+    const fromWatch = ["approved", "passing", null] as const;
+    const fromHost = ["approved", "failing", null] as const;
+
+    yield* watch;
+    yield* TestClock.adjust("59 seconds");
+    assert.deepStrictEqual(yield* sync, fromWatch);
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(yield* sync, fromHost);
+
+    // A changed pull request: the watch drops older reads, then reads the detail.
+    yield* watch;
+    yield* service.invalidate({ reference: ref }, { keepWatchSummary: true });
+    yield* TestClock.adjust("1 second");
+    yield* service.detail({ ...ref, allowStale: false });
+    assert.deepStrictEqual(yield* sync, fromWatch);
+    assert.strictEqual(summaryReads, 1);
+
+    yield* service.invalidate({ reference: ref });
+    assert.deepStrictEqual(yield* sync, fromHost);
+
+    // Another invalidation, as after a merge, lands while the watch's own one is running.
+    yield* TestClock.adjust("1 minute");
+    yield* watch;
+    whileInvalidating = service.invalidate({ reference: ref });
+    yield* service.invalidate({ reference: ref }, { keepWatchSummary: true });
+    assert.deepStrictEqual(yield* sync, fromHost);
+
+    // Retargeted or pushed to between the two reads: the watch's verdicts are for another revision.
+    const unchanged = detail;
+    for (const change of [
+      { baseBranch: "release" },
+      { headSha: "def456" },
+      { updatedAt: "2026-07-02T00:01:00Z" },
+    ]) {
+      yield* TestClock.adjust("1 minute");
+      detail = { ...unchanged, ...change };
+      yield* watch;
+      yield* service.invalidate({ reference: ref }, { keepWatchSummary: true });
+      yield* service.detail({ ...ref, allowStale: false });
+      assert.deepStrictEqual(yield* sync, fromHost);
+    }
+    detail = unchanged;
+
+    // A read that did not ask for the summary leaves the sync to its own.
+    yield* TestClock.adjust("1 minute");
+    yield* service.watchFingerprint(ref);
+    assert.deepStrictEqual(yield* sync, fromHost);
+    assert.strictEqual(summaryReads, 7);
+
+    yield* TestClock.adjust("1 minute");
+    yield* watch;
+    yield* service.refreshAfterTurn("web" as ProjectId);
+    assert.deepStrictEqual(yield* sync, fromHost);
+    assert.strictEqual(summaryReads, 8);
   }),
 );
 

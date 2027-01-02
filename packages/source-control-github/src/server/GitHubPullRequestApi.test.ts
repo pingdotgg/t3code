@@ -1216,6 +1216,100 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+  const linkedFields = {
+    latestReviews: { nodes: [] },
+    latestOpinionatedReviews: { nodes: [] },
+    statusCheckRollup: null,
+    potentialMergeCommit: null,
+    stackEntry: null,
+  };
+  const watchedFields = {
+    comments: { totalCount: 0, nodes: [] },
+    reviews: { totalCount: 0, nodes: [] },
+    reviewThreads: { totalCount: 0 },
+    mergeQueueRemovals: { filteredCount: 0 },
+    commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+  };
+
+  it.effect.each([
+    { rollup: "SUCCESS", required: "build", checksState: "passing" },
+    { rollup: "SUCCESS", required: "deploy", checksState: "pending" },
+    { rollup: "FAILURE", required: "build", checksState: "failing" },
+  ])(
+    "a watch fingerprint carries the summary GitHub would answer ($rollup, requires $required)",
+    ({ rollup, required, checksState }) =>
+      Effect.gen(function* () {
+        const { repository } = coreResponse({
+          ...watchedFields,
+          ...linkedFields,
+          reviewDecision: "REVIEW_REQUIRED",
+          latestReviews: {
+            nodes: [{ state: "CHANGES_REQUESTED", isMinimized: false, author: null }],
+          },
+          stack: { number: 3, size: 2, baseRefName: "main" },
+          stackEntry: { position: 1 },
+          baseRef: { refUpdateRule: null, rules: branchRules([requiredChecksRule(required)]) },
+          statusCheckRollup: {
+            state: rollup,
+            contexts: { nodes: [checkRun({ name: "build" })], pageInfo: lastPage },
+          },
+        }).data;
+        mockedExecute.mockReturnValue(
+          Effect.succeed(output(encodeJson({ data: { _0_repository: repository } }))),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const reads = yield* Effect.all(
+          [
+            cli.getPullRequestWatchFingerprint({ ...pullRequestInput, withSummary: true }),
+            cli.getPullRequestSummary(pullRequestInput),
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkChild);
+        yield* TestClock.adjust("10 millis");
+        const [fingerprint, summary] = yield* Fiber.join(reads);
+        expect(fingerprint?.summary).toEqual({ ...summary, headSha: "abc123" });
+        expect(summary).toMatchObject({
+          checksState,
+          reviewDecision: "changes-requested",
+          stack: { number: 3, size: 2, base: "main", position: 1 },
+        });
+      }),
+  );
+
+  it.effect("a refused summary field leaves the watch its fingerprint and is remembered", () =>
+    Effect.gen(function* () {
+      const { repository } = coreResponse(watchedFields).data;
+      const refusal = {
+        type: "FORBIDDEN",
+        message: "Resource not accessible by integration",
+        path: ["_0_repository", "pullRequest", "baseRef", "rules"],
+      };
+      mockedExecute
+        .mockReturnValueOnce(
+          Effect.succeed(output(encodeJson({ data: { _0_repository: null }, errors: [refusal] }))),
+        )
+        .mockReturnValue(
+          Effect.succeed(output(encodeJson({ data: { _0_repository: repository } }))),
+        );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const input = { ...pullRequestInput, repository: "acme/no-rules", withSummary: true };
+      const reads = yield* Effect.all([
+        cli.getPullRequestWatchFingerprint(input),
+        cli.getPullRequestWatchFingerprint(input),
+      ]).pipe(Effect.forkChild);
+      yield* TestClock.adjust("40 millis");
+      for (const fingerprint of yield* Fiber.join(reads)) {
+        expect(fingerprint?.status).toContain("OPEN");
+        expect(fingerprint?.summary).toBeUndefined();
+      }
+      expect(variablesOf("PullRequestWatchFingerprint").map((v) => v["_0_summary"])).toEqual([
+        true,
+        false,
+        false,
+      ]);
+    }),
+  );
+
   it.effect("keeps other merge verdicts when a node is inaccessible", () =>
     Effect.gen(function* () {
       const node = {
@@ -4013,6 +4107,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           reviewThreads: { totalCount: 0 },
           mergeQueueRemovals: { filteredCount: 0 },
           commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },
+          ...linkedFields,
         }).data.repository;
         const refused = {
           data: mode === "no-data" ? null : { _0_repository: null, _1_repository: repository },
@@ -4034,7 +4129,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
         );
         const reads = yield* Effect.all([batch, batch]).pipe(Effect.forkChild);
         yield* TestClock.adjust("30 millis");
-        const [first, again] = yield* Fiber.join(reads);
+        const [first, again] = (yield* Fiber.join(reads)).map((batch) =>
+          batch.map((read) => ({ status: read?.status, remarks: read?.remarks })),
+        );
+        assert(first !== undefined);
         expect(first[0]?.status).toContain("FAILURE:1");
         expect(first[1]).toEqual(first[0]);
         expect(again).toEqual(first);

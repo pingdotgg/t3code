@@ -50,6 +50,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { QUIET_AFTER_MS } from "./PullRequestSyncReactor.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
@@ -61,6 +62,9 @@ import {
 
 /** Full sweeps spend the account's shared host quota on reviews as well as CI. */
 const SWEEP_MINUTES = 2;
+// The link sync sweeps every minute from the same start and reuses what a sweep read for a minute.
+// Ten seconds ahead of it, its next sweep finds this one's read; in step, it always just misses it.
+const SECOND_SWEEP_AFTER = "110 seconds";
 const CHECKS_INTERVAL = "30 seconds";
 /** A push can target another branch, so an unchanged head cannot hold the thread forever. */
 const PUSH_GRACE_MS = 30_000;
@@ -199,6 +203,13 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .map(({ name, status, required }) => JSON.stringify([name, status, required]))
     .sort()
     .join("\n");
+
+/** Whether the link sync is due within the minute it can reuse a sweep's read. */
+const syncsEachMinute = (group: WatchGroup, now: number) =>
+  group.targets.some(
+    ({ link: { snapshot } }) =>
+      snapshot?.updatedAt == null || now - Date.parse(snapshot.updatedAt) < QUIET_AFTER_MS,
+  );
 
 function planRead(
   group: WatchGroup,
@@ -687,8 +698,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     return { projectId: first.thread.projectId, ...identityOf(first.link) };
   };
 
-  const fingerprintOf = (group: WatchGroup) =>
-    pullRequests.watchFingerprint(referenceOf(group)).pipe(
+  const fingerprintOf = (group: WatchGroup, options?: { readonly withSummary?: boolean }) =>
+    pullRequests.watchFingerprint(referenceOf(group), options).pipe(
       Effect.catchCause(
         (cause): Effect.Effect<ProviderChangeRequestWatchFingerprint | null | "paused"> =>
           Cause.hasInterruptsOnly(cause)
@@ -720,7 +731,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     }
     const reference = referenceOf(group);
     // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
-    if (fingerprint !== null || restart) yield* pullRequests.invalidate({ reference });
+    if (fingerprint !== null || restart)
+      yield* pullRequests.invalidate({ reference }, { keepWatchSummary: true });
     const [detailRead, activityRead] = yield* Effect.all(
       [
         Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
@@ -1060,7 +1072,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           ? Effect.void
           : pullRequests.invalidate({ reference: referenceOf(group) })
         ).pipe(
-          Effect.andThen(fingerprintOf(group)),
+          Effect.andThen(Clock.currentTimeMillis),
+          Effect.flatMap((now) =>
+            fingerprintOf(group, {
+              withSummary: trigger === "sweep" && syncsEachMinute(group, now),
+            }),
+          ),
           Effect.tap((fingerprint) => {
             const last = lastReads.get(group.key);
             // Open pull request views refresh only when the host state moved.
@@ -1266,11 +1283,16 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           Effect.forever,
         ),
     );
+    // Feeds resolve their projects inside the sweep's shared reads, before they fork.
+    const sweepAndFollow = pullRequests.withSharedProjectReads(Effect.andThen(sweepPass, follow));
     yield* forkParked(
-      // Feeds resolve their projects inside the sweep's shared reads, before they fork.
-      pullRequests
-        .withSharedProjectReads(Effect.andThen(sweepPass, follow))
-        .pipe(Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)), Effect.asVoid),
+      sweepAndFollow.pipe(
+        Effect.andThen(Effect.sleep(SECOND_SWEEP_AFTER)),
+        Effect.andThen(
+          sweepAndFollow.pipe(Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`))),
+        ),
+        Effect.asVoid,
+      ),
     );
   });
 
