@@ -34,13 +34,17 @@ const isRelayRequestError = Schema.is(RelayRequestError);
 
 export function relayRequestError(cause: unknown, mode?: RuntimeMode): RelayRequestError {
   if (isRelayRequestError(cause)) return cause;
-  const description =
+  // Electron's renderer follows the system proxy; the server process it starts does not.
+  const proxyHint =
     mode === "desktop" &&
     HttpClientError.isHttpClientError(cause) &&
     cause.reason._tag === "TransportError"
-      ? "The desktop server could not reach T3 Connect (TransportError). Check the server's network connection. If sign-in uses a system proxy, make sure it also routes the server's traffic."
-      : `Could not complete the T3 Connect relay request. ${relayFailureReason(cause)} Check this machine's network connection and relay availability, then retry.`;
-  return new RelayRequestError({ rejection: "unavailable", description });
+      ? " If sign-in uses a system proxy, make sure it also routes the desktop server's traffic."
+      : "";
+  return new RelayRequestError({
+    rejection: "unavailable",
+    description: `Could not complete the T3 Connect relay request. ${relayFailureReason(cause)} Check this machine's network connection and relay availability, then retry.${proxyHint}`,
+  });
 }
 
 function relayFailureReason(cause: unknown): string {
