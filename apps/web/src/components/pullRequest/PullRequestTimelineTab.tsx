@@ -923,7 +923,7 @@ function ReviewVerdictEvent({
 // A row, not a pixel offset: rows above it mount at an estimated height, so an offset lands elsewhere.
 const timelinePositionByScopeKey = new Map<
   string,
-  { readonly rowId: string; readonly offset: number }
+  { readonly rowId: string; readonly index: number; readonly offset: number }
 >();
 // Opened and closed conversations, by row key: their height decides where a scroll position lands.
 const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
@@ -1045,7 +1045,10 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
     const position = timelinePositionByScopeKey.get(viewKey);
     if (!position || revealUrl !== undefined) return undefined;
     const index = rows.findIndex((row) => timelineRowId(row) === position.rowId);
-    return index < 0 ? undefined : { index, viewOffset: -position.offset };
+    // A force-push can remove the saved commit; its old index is the nearest place left.
+    return index < 0
+      ? { index: Math.min(position.index, Math.max(rows.length - 1, 0)), viewOffset: 0 }
+      : { index, viewOffset: -position.offset };
   });
   const [restoringPosition, setRestoringPosition] = useState(initialScrollIndex !== undefined);
   // Measure the restored row even when its estimated bounds end before the saved offset into it.
@@ -1055,12 +1058,21 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
       : editingIndices;
   const savePosition = useEffectEvent(() => {
     const list = listRef.current;
+    const scroller = list?.getScrollableNode();
     // A hidden panel reads as scrolled to the top.
-    if (!list?.getScrollableNode()?.clientHeight) return;
+    if (!list || !scroller?.clientHeight) return;
     const top = list.anchorVisibleContent({ hold: false });
-    const row = top && rows[list.getState().indexByKey(top.key) ?? -1];
-    if (!row) return;
-    timelinePositionByScopeKey.set(viewKey, { rowId: timelineRowId(row), offset: top.offset });
+    const index = top && list.getState().indexByKey(top.key);
+    const row = index === undefined ? undefined : rows[index];
+    if (!top || index === undefined || !row) return;
+    // Left at the top, it reopens at the top, where newer activity arrives.
+    if (scroller.scrollTop <= 0) timelinePositionByScopeKey.delete(viewKey);
+    else
+      timelinePositionByScopeKey.set(viewKey, {
+        rowId: timelineRowId(row),
+        index,
+        offset: top.offset,
+      });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rows measured after the last scroll event move without another, so the place is read once more on the way out
   useLayoutEffect(() => savePosition, []);

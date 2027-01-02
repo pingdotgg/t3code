@@ -282,6 +282,28 @@ it("comes back at the review it left when rows above it are taller than their es
   await vi.waitFor(() => expect(Math.abs(top(screen) - left)).toBeLessThanOrEqual(1));
 });
 
+it("shows a commit that arrived while away when it was left at the top", async () => {
+  const timeline = (commits: PullRequestDetailView["commits"]) => (
+    <div style={{ height: 600 }}>
+      <PullRequestTimelineTab
+        scrollerRef={() => {}}
+        detail={{ ...detail, commits }}
+        environmentId={EnvironmentId.make("top-remount-environment")}
+        reference={detail}
+        order="newest"
+        onOpenCommit={() => {}}
+        onRefresh={() => {}}
+      />
+    </div>
+  );
+  {
+    await using screen = await render(timeline(detail.commits.slice(0, 50)));
+    await expect.element(screen.getByText("Commit number 49")).toBeInViewport({ ratio: 1 });
+  }
+  await using screen = await render(timeline(detail.commits.slice(0, 51)));
+  await expect.element(screen.getByText("Commit number 50")).toBeInViewport({ ratio: 1 });
+});
+
 it("comes back with an opened conversation still open when remounted, as after a thread switch", async () => {
   const comments = Array.from({ length: 15 }, (_, index) => ({
     id: `${index}`,
