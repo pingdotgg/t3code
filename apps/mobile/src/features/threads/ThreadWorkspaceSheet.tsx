@@ -2,7 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  threadCanRecoverToScratch,
+  threadCanStartHandoff,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { isMoveThreadTarget } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -22,6 +25,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
 import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
@@ -43,6 +47,9 @@ export function MissingWorkspaceCard({
   const gt = useGT();
   const navigation = useNavigation();
   const permitted = useCanMoveThreadWorkspace(thread.environmentId);
+  const canLeaveProject = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    threadCanRecoverToScratch(thread, configs.get(thread.environmentId)),
+  );
   const canMove =
     permitted &&
     thread.archivedAt === null &&
@@ -75,7 +82,9 @@ export function MissingWorkspaceCard({
               )
             }
           />
-          <Button label={gt`Continue without project`} onPress={() => open("scratch")} />
+          {canLeaveProject ? (
+            <Button label={gt`Continue without project`} onPress={() => open("scratch")} />
+          ) : null}
         </View>
       ) : null}
       <Button

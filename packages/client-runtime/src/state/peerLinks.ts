@@ -305,6 +305,14 @@ export const threadCanChangeProject = (
   thread.lineage.relationshipToParent !== "subagent" &&
   threadCanStartHandoff(thread.handoff);
 
+/** Whether the host accepts moving a thread whose folder is missing to No project. */
+export const threadCanRecoverToScratch = (
+  thread: Pick<EnvironmentThreadShell, "lineage">,
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+): boolean =>
+  thread.lineage.sideChat !== true ||
+  config?.environment.capabilities.sideChatScratchRecovery === true;
+
 /** Whether the host's thread shells say when a move is blocked, so `threadCanMoveNow` can be trusted. */
 export const hostReportsMoveBlockers = (
   config: Pick<ServerConfig, "environment"> | null | undefined,

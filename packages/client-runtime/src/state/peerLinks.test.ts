@@ -9,6 +9,7 @@ import {
   type PeerLinkSummary,
 } from "@t3tools/contracts/peerLink";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -27,7 +28,11 @@ import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  linkThroughRoutes,
+  threadCanRecoverToScratch,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -201,4 +206,18 @@ describe("linkThroughRoutes", () => {
       },
     ]);
   });
+});
+
+// regression: #71690 servers before sideChatScratchRecovery refuse the move for every side chat
+it("offers a side chat the move to No project only where the server accepts it", () => {
+  const config = (capabilities: ServerConfig["environment"]["capabilities"]) => ({
+    environment: { capabilities } as ServerConfig["environment"],
+  });
+  const older = config({ repositoryIdentity: true, threadWorkspaceMoves: true });
+  const current = config({ ...older.environment.capabilities, sideChatScratchRecovery: true });
+  const thread = { lineage: v2Projection.thread.lineage };
+  const sideChat = { lineage: { ...thread.lineage, sideChat: true as const } };
+  expect(threadCanRecoverToScratch(sideChat, older)).toBe(false);
+  expect(threadCanRecoverToScratch(sideChat, current)).toBe(true);
+  expect(threadCanRecoverToScratch(thread, older)).toBe(true);
 });

@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  threadCanRecoverToScratch,
+  threadCanStartHandoff,
+} from "@t3tools/client-runtime/state/peerLinks";
 import {
   isMoveThreadTarget,
   sortProjectsByGroupOrder,
@@ -21,6 +24,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadShells,
@@ -46,6 +50,10 @@ export function MissingWorkspaceCard(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const permitted = useCanMoveThreadWorkspace(thread.environmentId);
+  const canLeaveProject = useAtomValue(
+    serverEnvironment.configValueAtom(thread.environmentId),
+    (config) => threadCanRecoverToScratch(thread, config),
+  );
   const canMove =
     permitted &&
     thread.archivedAt === null &&
@@ -82,17 +90,19 @@ export function MissingWorkspaceCard(props: {
               })
             }
           />
-          <Button
-            label={m(msg("Continue without project"))}
-            fullWidth
-            onPress={() =>
-              navigation.push("ThreadWorkspace", {
-                environmentId: thread.environmentId,
-                threadId: thread.id,
-                mode: "scratch",
-              })
-            }
-          />
+          {canLeaveProject ? (
+            <Button
+              label={m(msg("Continue without project"))}
+              fullWidth
+              onPress={() =>
+                navigation.push("ThreadWorkspace", {
+                  environmentId: thread.environmentId,
+                  threadId: thread.id,
+                  mode: "scratch",
+                })
+              }
+            />
+          ) : null}
         </View>
       ) : null}
       <Button
