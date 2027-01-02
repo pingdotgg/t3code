@@ -12861,18 +12861,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     "GitVcsDriver.removeKeepingHead",
   )(function* (input, removal) {
     const operation = "GitVcsDriver.removeKeepingHead";
-    const locate = ["rev-parse", "--absolute-git-dir"];
-    const adminDir = (yield* runGitStdout(operation, input.path, locate)).replace(/\r?\n$/, "");
-    // Read before what is saved, so a move in between shows too.
-    const headState = yield* Effect.try({
-      try: () => readHeadState(adminDir),
-      catch: (cause) =>
-        new GitCommandError({
-          ...gitCommandContext({ operation, cwd: input.path, args: locate }),
-          detail: "Could not read what the worktree has checked out.",
-          cause,
-        }),
-    });
     const args = ["symbolic-ref", "--quiet", "HEAD"];
     const head = yield* executeGit(operation, input.path, args, { allowNonZeroExit: true });
     // Exit 1 is a detached HEAD.
@@ -12883,6 +12871,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ...(head.exitCode === null ? {} : { exitCode: head.exitCode }),
       });
     const headRef = head.exitCode === 0 ? trimAsciiWhitespace(head.stdout) : null;
+    // Read before what is saved, so a move in between shows too.
+    const headState =
+      headRef === null
+        ? yield* linkedAdminDir(input.path).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.flatMap(Effect.fromOption),
+            Effect.flatMap((adminDir) =>
+              Effect.try({
+                try: () => readHeadState(adminDir),
+                catch: (cause) => new Cause.UnknownError(cause),
+              }),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new GitCommandError({
+                  ...gitCommandContext({ operation, cwd: input.path, args }),
+                  detail: "Could not read what the worktree has checked out.",
+                  cause,
+                }),
+            ),
+          )
+        : undefined;
     // Removed first: Git refuses `heads/a/b` while a saved `heads/a` exists.
     yield* dropSavedHead(input.path);
     const saveHead = Effect.gen(function* () {

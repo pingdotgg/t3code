@@ -672,11 +672,12 @@ export class GitVcsDriver extends Context.Service<
     /**
      * Records what the worktree at `path` has checked out, then runs `removal`, for a thread that
      * can resume there. `branch` is the one it would come back on, so that needs no record.
-     * `removal` passes `headState` on, so that a worktree whose HEAD moved after this stays.
+     * `removal` passes `headState` on, so that a worktree whose detached HEAD moved after this
+     * stays. A branch outlasts its worktree, so on one it is undefined.
      */
     readonly removeKeepingHead: <A, E, R>(
       input: { readonly path: string; readonly branch: string | null },
-      removal: (headState: string) => Effect.Effect<A, E, R>,
+      removal: (headState: string | undefined) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | GitCommandError, R>;
     readonly findSavedWorktreeHead: (input: {
       readonly cwd: string;

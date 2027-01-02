@@ -74,11 +74,13 @@ function deleteTree(target: string) {
   if (fs.existsSync(target)) throw new Error(`'${target}' is still there after deleting it`);
 }
 
-/** Differs once a worktree's HEAD has moved. Reftable keeps HEAD in tables instead of its file. */
+/** Reftable keeps HEAD in tables instead of its file. Git locks either as `<file>.lock`. */
+export const HEAD_FILES = ["HEAD", "reftable/tables.list"] as const;
+
+/** Differs once a worktree's HEAD has moved. */
 export function readHeadState(adminDir: string) {
   const fs = unpatchedFs();
-  return ["HEAD", "reftable/tables.list"]
-    .map((name) => NodePath.join(adminDir, name))
+  return HEAD_FILES.map((name) => NodePath.join(adminDir, name))
     .map((file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : ""))
     .join(" ");
 }
@@ -104,9 +106,31 @@ export function removeWorktreeContents(
       process.exit(1);
     }
   };
-  // A commit made on a detached HEAD since it was saved would go with the worktree.
-  const refuseMovedHead = () => {
-    if (headState !== undefined && readHeadState(NodePath.dirname(mark)) !== headState)
+  // A commit made on a detached HEAD since it was saved would go with the worktree. Git's own lock
+  // keeps one from landing after the check, and goes with the worktree's metadata.
+  let headLock: string | undefined;
+  const lockHead = () => {
+    if (headState === undefined) return;
+    const adminDir = NodePath.dirname(mark);
+    const [head, tables] = HEAD_FILES;
+    const reftable = fs.existsSync(NodePath.join(adminDir, tables));
+    const file = NodePath.join(adminDir, reftable ? tables : head);
+    const lock = `${file}.lock`;
+    try {
+      try {
+        // As a link, `undoStoppedRemoval` can tell it from a lock Git holds.
+        fs.linkSync(file, lock);
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code === "EEXIST") throw cause;
+        // Not every filesystem has hard links.
+        fs.closeSync(fs.openSync(lock, "wx"));
+      }
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
+      throw new Error(`'${worktreePath}' is in use by a Git command`, { cause });
+    }
+    headLock = lock;
+    if (readHeadState(adminDir) !== headState)
       throw new Error(`'${worktreePath}' is on another commit or branch now`);
   };
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
@@ -142,7 +166,7 @@ export function removeWorktreeContents(
     if (created) fs.chmodSync(to, mode);
     // `.git` is gone, so no new Git command can start here. The folder itself is still there, so
     // what moves back finds it with the mode it had.
-    if (from === worktreePath) refuseMovedHead();
+    if (from === worktreePath) lockHead();
     if (leftAside === leftAsideBefore) fs.rmdirSync(from);
   };
   // Deleting what moved as one piece must not stop partway, so whatever would have refused to
@@ -168,9 +192,9 @@ export function removeWorktreeContents(
       }
     };
     inspect(from);
-    // Last, as inspecting a large worktree takes time.
-    if (from === worktreePath) refuseMovedHead();
     stopWithServer();
+    // Last, as inspecting a large worktree takes time.
+    if (from === worktreePath) lockHead();
     fs.renameSync(from, to);
     for (const link of links) movedLinks.push(link);
   };
@@ -191,6 +215,7 @@ export function removeWorktreeContents(
       asides.push(rest);
     }
   } catch (cause) {
+    if (headLock !== undefined) fs.rmSync(headLock, { force: true });
     const aside = asides[0];
     if (aside === undefined) throw cause;
     movingBack = true;
