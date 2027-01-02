@@ -139,6 +139,7 @@ import {
   type OfferedSourceControlProviders,
 } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { resolveGitActionResultDescription } from "@t3tools/client-runtime/state/vcs";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
@@ -384,7 +385,7 @@ function GitActionProgressButtonContent({
             render={
               <p
                 dir="ltr"
-                className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground"
+                className="pointer-events-auto truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground"
               />
             }
             label={<bdi dir="ltr">{progress.output}</bdi>}
@@ -423,7 +424,7 @@ function GitActionSuccessButtonContent({ success }: { success: InlineGitActionSu
             render={
               <p
                 dir="auto"
-                className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground"
+                className="pointer-events-auto truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground"
               />
             }
             label={success.description}
@@ -1408,7 +1409,7 @@ function CheckoutGitActionsControl({
             },
           )}`
         : actionResult.toast.title,
-      description: createdPullRequest ? null : (actionResult.toast.description ?? null),
+      description: createdPullRequest ? null : resolveGitActionResultDescription(actionResult),
       expiresAtMs: inlineSuccessExpiresAt(),
     });
     return true;

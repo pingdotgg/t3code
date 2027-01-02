@@ -38,7 +38,7 @@ export function GitActionProgressOverlay(props: {
       onAccessibilityEscape={onDismiss}
     >
       <Toast
-        singleLine
+        singleLine={progress.phase !== "success"}
         message={progress.label ?? gt`Source control`}
         description={progress.description ?? undefined}
         tone={

@@ -6,6 +6,7 @@ import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import {
   createVcsStatusRevalidationAtomFamily,
   type GitActionRequestInput,
+  resolveGitActionResultDescription,
   type RunVcsStackedActionInput,
   type VcsActionOperation,
   type VcsRef,
@@ -447,7 +448,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
         reportGitActionResult({
           type: "success",
           title: result.value.toast.title,
-          description: result.value.toast.description,
+          description: resolveGitActionResultDescription(result.value) ?? undefined,
           prUrl: result.value.toast.cta.kind === "open_pr" ? result.value.toast.cta.url : undefined,
         });
         return result;

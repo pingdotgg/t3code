@@ -1,5 +1,6 @@
 import type {
   GitRunStackedActionInput,
+  GitRunStackedActionResult,
   GitStackedAction,
   VcsStatusResult,
 } from "@t3tools/contracts/git";
@@ -44,6 +45,18 @@ export type GitActionRequestInput = Pick<
   GitRunStackedActionInput,
   "action" | "commitMessage" | "featureBranch" | "expectedBranch" | "filePaths"
 >;
+
+/** Swaps a commit subject the server shortened for the whole one. Any other description, such as a warning, stays. */
+export function resolveGitActionResultDescription(
+  result: Pick<GitRunStackedActionResult, "commit" | "pr" | "toast">,
+): string | null {
+  const description = result.toast.description ?? null;
+  const { subject } = result.commit;
+  const describesPullRequest =
+    result.pr.status === "created" || result.pr.status === "opened_existing";
+  if (describesPullRequest || !subject || !description?.endsWith("...")) return description;
+  return subject.startsWith(description.slice(0, -3)) ? subject : description;
+}
 
 export function changeRequestTerminologyFor(
   gitStatus: VcsStatusResult | null,

@@ -1,6 +1,11 @@
 import type { VcsStatusResult } from "@t3tools/contracts/git";
 import { describe, expect, it } from "vite-plus/test";
-import { buildMenuItems, getGitActionDisabledReason, resolveQuickAction } from "./gitActions.ts";
+import {
+  buildMenuItems,
+  getGitActionDisabledReason,
+  resolveGitActionResultDescription,
+  resolveQuickAction,
+} from "./gitActions.ts";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {
@@ -44,6 +49,19 @@ describe("git action copy", () => {
       kind: "run_action",
       action: "push",
     });
+  });
+
+  it("shows the whole commit subject without hiding the server's index warning", () => {
+    const subject = `fix(web): ${"keep the whole subject readable ".repeat(4).trim()}`;
+    const descriptionFor = (description: string) =>
+      resolveGitActionResultDescription({
+        commit: { status: "created", subject },
+        pr: { status: "skipped_not_requested" },
+        toast: { title: "Committed abc1234", description, cta: { kind: "none" } },
+      });
+    const warning = "Git could not update its index after the commit.";
+    expect(descriptionFor(`${subject.slice(0, 69)}...`)).toBe(subject);
+    expect(descriptionFor(warning)).toBe(warning);
   });
 
   it("disables push and PR actions when tracking a local branch with no remote", () => {
