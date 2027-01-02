@@ -201,6 +201,18 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
   const { project, workspaceMode } = context;
   const worktree = workspaceMode === "worktree";
   const canSwitch = useEnvironmentScope(context.environmentId, AuthSourceControlWriteScope);
+  const environmentId = project?.environmentId ?? null;
+  const cwd = project?.workspaceRoot || null;
+  // Like the thread's branch picker, a quick local status read so the list has current worktrees.
+  useEffect(() => {
+    if (environmentId === null || cwd === null) return;
+    void runAtomCommand(
+      appAtomRegistry,
+      vcsEnvironment.refreshLocalStatusForPicker,
+      { environmentId, input: { cwd } },
+      { reportFailure: false },
+    );
+  }, [cwd, environmentId]);
   const [query, setQuery] = useState("");
   const sanitizedQuery = sanitizeNewRefName(query);
   const pages = useBranchPages(project, sanitizedQuery, m);
