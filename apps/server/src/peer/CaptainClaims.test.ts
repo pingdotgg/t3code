@@ -520,6 +520,25 @@ live(
 );
 
 live(
+  "a machine that is asleep keeps its thread listed under the captain, to give back later",
+  Effect.gen(function* () {
+    const { here, there } = yield* setup();
+    yield* move(here, "take");
+    const asleep = yield* move(here, "give_back").pipe(
+      Effect.provideService(FetchHttpClient.Fetch, () =>
+        Promise.reject(new TypeError("fetch failed")),
+      ),
+      Effect.flip,
+    );
+    assert.strictEqual(asleep.reason, "unreachable");
+    assert.lengthOf((yield* here.read(captainId)).linkedThreads!, 1);
+    assert.deepEqual(yield* move(here, "give_back"), { settled: true });
+    assert.deepEqual((yield* here.read(captainId)).linkedThreads, []);
+    assert.isUndefined((yield* there.read(loginId)).delegatedFrom);
+  }),
+);
+
+live(
   "ending the role gives its linked threads back",
   Effect.gen(function* () {
     const { here, there } = yield* setup();

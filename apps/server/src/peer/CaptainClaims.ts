@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
@@ -79,6 +80,11 @@ const moveError = (
   cause?: unknown,
 ): CaptainLinkedThreadError =>
   new CaptainLinkedThreadError({ reason, message, ...(cause === undefined ? {} : { cause }) });
+
+const remoteMoveError = (error: OrchestratorMcpFailure): CaptainLinkedThreadError =>
+  PeerMcpClient.isPeerTransportFailure(error)
+    ? moveError("unreachable", error.diagnosis, error)
+    : moveError("refused", error.message, error);
 
 const make = Effect.gen(function* () {
   const forwarding = yield* PeerForwarding.PeerForwarding;
@@ -208,13 +214,7 @@ const make = Effect.gen(function* () {
           claimId,
           captain: { environmentId: hereId, threadId: captain.id, title: captain.title },
         })
-        .pipe(
-          Effect.mapError((error) =>
-            PeerMcpClient.isPeerTransportFailure(error)
-              ? moveError("unreachable", error.diagnosis, error)
-              : moveError("refused", error.message, error),
-          ),
-        );
+        .pipe(Effect.mapError(remoteMoveError));
       if (taken === undefined) {
         return yield* moveError("refused", "The thread's machine did not hand it over.");
       }
@@ -242,8 +242,14 @@ const make = Effect.gen(function* () {
       (candidate) => candidate.environmentId === environmentId && candidate.threadId === threadId,
     );
     if (claim === undefined) return { settled: false };
+    const released = yield* Effect.result(Effect.mapError(release(claim), remoteMoveError));
+    // Its machine is asleep and still has the thread as taken. Without the row here neither
+    // machine would list it, so the row stays for another try.
+    if (Result.isFailure(released) && released.failure.reason === "unreachable") {
+      return yield* released.failure;
+    }
     yield* record(captainThreadId, { type: "remove", claimId: claim.claimId }, byCaptain);
-    return { settled: yield* Effect.isSuccess(release(claim)) };
+    return { settled: Result.isSuccess(released) };
   }, Effect.uninterruptible);
 
   const claim: CaptainClaims["Service"]["claim"] = Effect.fn("CaptainClaims.claim")(function* ({

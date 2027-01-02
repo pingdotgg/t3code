@@ -32,6 +32,7 @@ import {
 } from "../../threadAccess.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
 import * as CaptainClaims from "../../../peer/CaptainClaims.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -666,6 +667,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         });
       }
       if (input.environmentId !== undefined && input.environmentId !== scope.environmentId) {
+        // The takeover runs as this environment, past the check other calls to a link get.
+        yield* assertNotLinked({ scope, caller }, "use this environment's links");
         const claims = yield* CaptainClaims.CaptainClaims;
         const { settled } = yield* claims
           .move({
@@ -693,7 +696,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           return yield* new OrchestratorMcpFailure({
             code: "orchestration_error",
             message:
-              "The thread no longer reports to you, but its machine did not answer. The user can remove it from you in the thread itself.",
+              "The thread no longer reports to you, but its machine did not confirm it. The user can remove it from you in the thread itself.",
           });
         }
         const { threads } = yield* readCaller();
