@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { appCommitUrl, COMMIT_TAP_COUNT } from "@t3tools/client-runtime/app-commit";
 import { storeReviewUrl } from "@t3tools/client-runtime/app-store";
 import { T, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -24,9 +25,6 @@ import {
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
-
-// Fewer than the taps that check for an update, so both can be used.
-const COMMIT_TAP_COUNT = 3;
 
 export function SettingsAboutRouteScreen() {
   const gt = useGT();
@@ -171,9 +169,7 @@ function AppSettingsSection() {
           icon="git.commit"
           label={gt({ context: "a git commit" })`Commit`}
           value={commit}
-          onPress={() =>
-            void tryOpenExternalUrl(`https://github.com/pingdotgg/t3code/commit/${commit}`)
-          }
+          onPress={() => void tryOpenExternalUrl(appCommitUrl(commit))}
         />
       ) : null}
     </SettingsSection>

@@ -1,6 +1,7 @@
 import {
   detectComposerTrigger,
   isLineReferenceQuery,
+  SEPARATED_MENTION_PATTERN,
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -21,6 +22,10 @@ const PATH_CONTINUATION_BOUNDARY = /^\s|[\n\r\t\uFFFC@]/u;
 function clampCursor(text: string, cursor: number): number {
   if (!Number.isFinite(cursor)) return text.length;
   return Math.max(0, Math.min(text.length, Math.floor(cursor)));
+}
+
+export function isInlineComposerCommand(command: string): boolean {
+  return command === "model" || command === "secret" || command === "wrapped";
 }
 
 export function sameComposerTrigger(
@@ -97,6 +102,7 @@ export function continueComposerTrigger(input: {
   if (
     PATH_CONTINUATION_BOUNDARY.test(query) ||
     isLineReferenceQuery(query) ||
+    SEPARATED_MENTION_PATTERN.test(query) ||
     (input.text[active.rangeStart - 1] === "(" && query.split(")").length > query.split("(").length)
   ) {
     return null;

@@ -151,7 +151,7 @@ export function ThreadProjectPicker(props: {
               if (!isProjectPinShortcut(event, keybindings)) return;
               event.preventDefault();
               event.stopPropagation();
-              active.pin.toggle();
+              if (!event.repeat) active.pin.toggle();
             },
           }}
           items={shown.map((item) => item.value)}

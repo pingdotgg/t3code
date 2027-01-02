@@ -8,6 +8,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessageGrouping,
   resolveUserMessagePresentation,
+  withLiteralBareMarkers,
 } from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
@@ -119,5 +120,33 @@ describe("resolveUserMessageDelivery", () => {
           .continuesSteer,
       }),
     ).toEqual(label);
+  });
+});
+
+describe("withLiteralBareMarkers", () => {
+  it("keeps an exclamation mark before a context link from turning it into an image", () => {
+    const thread = "[Plan](t3-context://v1/thread/thread_1)";
+    const image = "![shot](t3-context://v1/image/image_1)";
+    expect(withLiteralBareMarkers(`!${thread}`)).toBe(`\\!${thread}`);
+    const mixed = `Look!!${thread} ${image} \\!${thread} \`!${thread}\``;
+    expect(withLiteralBareMarkers(mixed)).toBe(
+      `Look!\\!${thread} ${image} \\!${thread} \`!${thread}\``,
+    );
+    const imageLink = "[shot](t3-context://v1/image/image_1)";
+    expect(withLiteralBareMarkers(`!${imageLink}`, true)).toBe(`\\!${imageLink}`);
+  });
+
+  it.each([
+    ["1.", "1\\."],
+    ["-", "\\-"],
+    ["##", "\\##"],
+    [">", "\\>"],
+    ["1.\r\n\n2)", "1\\.\r\n\n2\\)"],
+  ])("keeps the typed marker of %j visible", (text, literal) => {
+    expect(withLiteralBareMarkers(text)).toBe(literal);
+  });
+
+  it.each(["1. a\n2.", "# Title", "---"])("leaves %j as Markdown", (text) => {
+    expect(withLiteralBareMarkers(text)).toBe(text);
   });
 });

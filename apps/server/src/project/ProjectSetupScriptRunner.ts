@@ -10,6 +10,8 @@ import {
   setupProjectScript,
 } from "@t3tools/shared/projectScripts";
 
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of one short script.
+import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -144,6 +146,8 @@ export class ProjectSetupScriptRunner extends Context.Service<
 /** @public */
 // Random per-run tokens prevent script output from spoofing completion.
 const COMPLETION_SENTINEL_PREFIX = "__T3_SETUP_DONE__";
+// Windows PowerShell 5.1 reads at most 254 characters per console line, the waiting line below too.
+const POWERSHELL_INPUT_LINE = /.{1,200}/g;
 const OUTPUT_LINE_MAX_LENGTH = 400;
 const PARTIAL_LINE_MAX_LENGTH = 4_096;
 
@@ -284,6 +288,8 @@ function wrapCommandForCompletion(
   }
 }
 
+const permissionMarker = (sentinel: string) => `${sentinel}ask`;
+
 /** @public */
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
@@ -312,6 +318,7 @@ export const make = Effect.gen(function* () {
       // A line editor's redraw also needs bracketed paste back on: zsh enables it after drawing the
       // prompt, bash before it, often in a separate write.
       const promptReturned = yield* Deferred.make<void>();
+      const asked = yield* Deferred.make<boolean>();
       let lineBuffer = "";
       let settled = false;
       let lineEditor = false;
@@ -365,6 +372,8 @@ export const make = Effect.gen(function* () {
           carry = text.slice(-(BRACKETED_PASTE_ON.length - 1));
           reading = lineEditorReading(text, reading);
           lineBuffer += event.data;
+          if (lineBuffer.includes(permissionMarker(input.sentinel)))
+            Deferred.doneUnsafe(asked, Effect.succeed(true));
           // Bare CR redraws progress in place; split redraws instead of growing one line.
           const lines = lineBuffer.split(/\r\n|\r|\n/);
           lineBuffer = lines.pop() ?? "";
@@ -386,7 +395,10 @@ export const make = Effect.gen(function* () {
           );
         }
         if (event.type === "exited" || event.type === "closed") {
-          return settle(null).pipe(Effect.andThen(Deferred.succeed(promptReturned, undefined)));
+          return settle(null).pipe(
+            Effect.andThen(Deferred.succeed(promptReturned, undefined)),
+            Effect.andThen(Deferred.succeed(asked, false)),
+          );
         }
         return Effect.void;
       });
@@ -408,7 +420,14 @@ export const make = Effect.gen(function* () {
       const expectLineEditor = Effect.sync(() => {
         lineEditor = true;
       });
-      return { completion, unsubscribe, flushPartialLine, abandon, expectLineEditor };
+      return {
+        completion,
+        unsubscribe,
+        flushPartialLine,
+        abandon,
+        expectLineEditor,
+        asked: Deferred.await(asked),
+      };
     },
   );
 
@@ -663,11 +682,14 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fnUntraced(function* (shell) {
           if (shell === "exited" || commandLine === null) return false;
-          const writeInput = {
+          const target = {
             threadId: input.threadId,
             terminalId,
             // A shell that exited before this write would otherwise drop it without an error.
             ...(shellPid === null ? {} : { expectedPid: shellPid }),
+          };
+          const writeInput = {
+            ...target,
             // A live line editor takes the whole line as one paste, so line-editor plugins
             // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
             data:
@@ -678,6 +700,35 @@ export const make = Effect.gen(function* () {
           if (input.canWriteCommand === undefined) {
             yield* terminalManager.write(writeInput);
             return true;
+          }
+          // A shell without a line editor's signal may still be starting: have it print a marker once it
+          // reads input (its echo of the split halves never matches), and only then check permission.
+          // PowerShell gets the script only as the answer to that same line: a slow prompt can follow
+          // each line, and a profile that reads input could eat one line and leave the rest to run.
+          if (trigger === "settle" && observed && completionToken) {
+            const sentinel = completionSentinel(completionToken);
+            const request =
+              completionShell === "powershell"
+                ? `$__d='${sentinel}';Write-Host($__d+'ask');$__s='';while($__l=[Console]::ReadLine()){$__s+=$__l};if(!$__s){exit};try{iex $__s}catch{'Not run: incomplete';$__d+1}`
+                : completionShell === "posix" && shell === "quiet"
+                  ? `command printf '%s\\n' '${sentinel}''ask'`
+                  : null;
+            if (request !== null) {
+              yield* terminalManager.write({
+                ...target,
+                data: projectScriptTerminalInput(request),
+              });
+              // Ask even when the terminal closed first, so a deleted thread's script leaves the queue.
+              if (!(yield* observed.asked)) return yield* Effect.as(input.canWriteCommand, false);
+              if (completionShell === "powershell") {
+                // Losing any of these lines must not run the rest: only the block that checked the
+                // hash runs the script, and without all of that block the answer does not parse.
+                const script = Buffer.from(commandLine.replaceAll("\r", "\n"));
+                const hash = NodeCrypto.createHash("sha256").update(script).digest("base64");
+                const answer = `$__t3b = [Convert]::FromBase64String('${script.toString("base64")}'); if ([Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash($__t3b)) -ceq '${hash}') { iex ([Text.Encoding]::UTF8.GetString($__t3b)) } else { throw }`;
+                writeInput.data = `${answer.replace(POWERSHELL_INPUT_LINE, "$&\r")}\r`;
+              }
+            }
           }
           const written = yield* terminalManager.writeAuthorized(writeInput, input.canWriteCommand);
           if (!written) yield* observed?.abandon(true) ?? Effect.void;
@@ -711,8 +762,9 @@ export const make = Effect.gen(function* () {
           Effect.ignore,
         ),
       ),
-      Effect.tap(({ exitCode }) => {
-        if (exitCode !== 0 || shellPid === null) return Effect.void;
+      Effect.tap(({ exitCode, skipped }) => {
+        const refusedSettle = trigger === "settle" && skipped === true;
+        if ((exitCode !== 0 && !refusedSettle) || shellPid === null) return Effect.void;
         // Nothing closes a settle shell later, so a prompt hook still running (a git prompt)
         // must not fail an idle check and leave it holding the settled worktree.
         if (trigger === "settle") {

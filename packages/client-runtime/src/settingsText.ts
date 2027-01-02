@@ -23,9 +23,11 @@ export const TEXT_SETTINGS: Readonly<
     multiline: true,
   },
   addProjectBaseDirectory: {
-    title: msg("Base folder"),
-    placeholder: "~/",
-    footer: msg`Add project starts in this folder. Leave empty to use ${{ path: "~/" }}.`,
+    title: msg("Projects folder"),
+    placeholder: msg({ context: "no projects folder is set" })`Default`,
+    footer: msg(
+      "New projects and clones go in this folder, and Add project opens it. Choose a folder that exists.",
+    ),
     multiline: false,
   },
 };
