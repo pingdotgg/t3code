@@ -30,7 +30,7 @@ import {
   readCaller,
   unavailable,
 } from "../mcp/threadAccess.ts";
-import { isCaptainHere, readRunsForCaptain } from "../orchestration-v2/captain.ts";
+import { isCaptainHere, readLastRunEnd, readRunsForCaptain } from "../orchestration-v2/captain.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
@@ -118,7 +118,13 @@ const make = Effect.gen(function* () {
       Parameters<typeof threads.dispatch>[0],
       { readonly type: "thread.linked-thread.set" }
     >["change"],
-    byCaptain?: boolean,
+    {
+      byCaptain,
+      releasedAt,
+      workedUntil,
+    }: Pick<OrchestratorMcpCaptainClaimResult, "releasedAt" | "workedUntil"> & {
+      readonly byCaptain?: boolean | undefined;
+    } = {},
   ) {
     yield* threads
       .dispatch({
@@ -127,6 +133,8 @@ const make = Effect.gen(function* () {
         threadId: captainThreadId,
         change,
         ...(byCaptain === undefined ? {} : { byCaptain }),
+        ...(workedUntil === undefined ? {} : { workedUntil }),
+        ...(releasedAt === undefined ? {} : { releasedAt }),
       })
       .pipe(
         Effect.mapError((cause) =>
@@ -208,7 +216,7 @@ const make = Effect.gen(function* () {
     const { label } = yield* checkLink(environmentId);
     const claimId = yield* random.uuidV4();
     yield* Effect.gen(function* () {
-      const { taken } = yield* forwarding
+      const { releasedAt, taken, workedUntil } = yield* forwarding
         .call(scope, RemoteCaptainClaimTool, environmentId, {
           threadId,
           claimId,
@@ -226,7 +234,7 @@ const make = Effect.gen(function* () {
           linked: { claimId, environmentId, threadId, label, title, modelSelection },
           runs,
         },
-        byCaptain,
+        { byCaptain, releasedAt, workedUntil },
       );
     }).pipe(Effect.tapError(() => Effect.ignore(release({ claimId, environmentId, threadId }))));
     return { settled: true };
@@ -251,7 +259,14 @@ const make = Effect.gen(function* () {
     ) {
       return yield* released.failure;
     }
-    yield* record(captainThreadId, { type: "remove", claimId: claim.claimId }, byCaptain);
+    yield* record(
+      captainThreadId,
+      { type: "remove", claimId: claim.claimId },
+      {
+        byCaptain,
+        workedUntil: Result.isSuccess(released) ? released.success.workedUntil : undefined,
+      },
+    );
     return { settled: Result.isSuccess(released) };
   }, Effect.uninterruptible);
 
@@ -277,7 +292,13 @@ const make = Effect.gen(function* () {
     // Also for a release: anyone who can read the thread can read its claim id.
     yield* assertSameLink({ scope: caller.scope, caller: undefined }, shell);
     yield* assertTargetWithinLimits(caller.limits, shell, caller.scope.client);
+    // Read before a release and after a takeover, so a run that ends meanwhile counts as new work.
+    const readWorkedUntil = readLastRunEnd(projections, threadId).pipe(
+      Effect.map((endedAt) => (endedAt == null ? null : DateTime.formatIso(endedAt))),
+      Effect.mapError(unavailable),
+    );
     if (captain === undefined && shell.delegatedFrom?.claimId !== claimId) return {};
+    const released = captain === undefined ? { workedUntil: yield* readWorkedUntil } : undefined;
     yield* threads
       .dispatch({
         type: "thread.captain-claim.set",
@@ -287,11 +308,16 @@ const make = Effect.gen(function* () {
         captain: captain ?? null,
       })
       .pipe(Effect.mapError(dispatchFailure));
-    if (captain === undefined) return {};
+    if (released !== undefined) return released;
     const runs = yield* readRunsForCaptain(projections, threadId).pipe(
       Effect.mapError(unavailable),
     );
+    const { thread } = yield* projections
+      .getThreadRecords(threadId, [])
+      .pipe(Effect.mapError(unavailable));
     return {
+      workedUntil: yield* readWorkedUntil,
+      ...(thread.captainReleasedAt === undefined ? {} : { releasedAt: thread.captainReleasedAt }),
       taken: {
         title: shell.title,
         modelSelection: shell.modelSelection,
