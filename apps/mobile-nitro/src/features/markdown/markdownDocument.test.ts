@@ -16,6 +16,7 @@ import {
   markdownLinkUrls,
   markdownParts,
   markdownPartsWithTemplates,
+  markdownReferenceDefinitions,
   markdownCitationRange,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
@@ -261,6 +262,38 @@ describe("markdownWithHtmlScriptNumbers", () => {
       ).toBe("[search](https://example.com/?q=<sup>6</sup>)");
     }
   });
+});
+
+it("joins link definitions that wrap onto the next line, as apps/mobile does", () => {
+  expect(
+    markdownReferenceDefinitions(
+      [
+        "[plain]: https://a.dev/1",
+        "[next]:",
+        "  https://a.dev/2",
+        "",
+        "> [quoted",
+        "> label]: https://a.dev/3",
+        "> 'Title'",
+        "",
+        "[last]: https://a.dev/4",
+        "",
+        "```",
+        "[code]:",
+        "https://a.dev/5",
+        "```",
+      ].join("\r\n"),
+    ),
+  ).toEqual([
+    "[plain]: https://a.dev/1",
+    "[next]: https://a.dev/2",
+    "[quoted label]: https://a.dev/3 'Title'",
+    "[last]: https://a.dev/4",
+  ]);
+  const separate = "[a]: https://a.dev/1\n[b]: https://a.dev/2\n\n[note]: see\nthe text";
+  expect(markdownReferenceDefinitions(separate)).toEqual(
+    separate.split("\n").filter((line) => line.startsWith("[")),
+  );
 });
 
 describe("markdownWithNativeAutolinks", () => {

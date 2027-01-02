@@ -1035,7 +1035,13 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
   if (!markdown.includes("]:")) return [];
   const definitions: string[] = [];
   let fence: string | null = null;
-  for (const line of markdown.split(/\r?\n/u)) {
+  let start = 0;
+  let skipUntil = 0;
+  for (const rawLine of markdown.split("\n")) {
+    const lineStart = start;
+    start += rawLine.length + 1;
+    if (lineStart < skipUntil) continue;
+    const line = rawLine.replace(/\r$/u, "");
     const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line);
     if (fenceMatch !== null) {
       const marker = fenceMatch[1]!;
@@ -1050,6 +1056,17 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
       continue;
     }
     if (fence !== null) continue;
+    const wrapped = refLinkDefinitionAt(markdown, lineStart, line);
+    if (wrapped !== null && wrapped.end > lineStart + line.length) {
+      skipUntil = wrapped.end;
+      definitions.push(
+        markdown
+          .slice(lineStart + CONTAINER_PREFIX.exec(line)![0].length, wrapped.end)
+          .replace(/\r?\n(?: {0,3}>[ \t]?)*[ \t]*/gu, " ")
+          .trim(),
+      );
+      continue;
+    }
     const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
     if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+/u.test(stripped)) {
       definitions.push(stripped.trim());
