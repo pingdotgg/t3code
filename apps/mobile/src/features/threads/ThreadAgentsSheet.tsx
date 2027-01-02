@@ -7,7 +7,7 @@ import {
   captainRequestText,
   captainRowThreadKey,
   captainRowRemoval,
-  captainRowsSpanProjects,
+  captainRowProjects,
   captainCounts,
   captainCountsText,
   captainThreadModel,
@@ -65,6 +65,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import {
   captainRequestsAtom,
   captainRequestThreadsAtom,
+  linkedRowThreadsAtom,
   environmentThreadDetails,
   environmentThreadShells,
   threadFamilies,
@@ -414,6 +415,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   >({});
 
   const canMoveThreads = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const linkedThreads = useAtomValue(linkedRowThreadsAtom(captain ? overview.rows : []));
   const sharedModel = captain
     ? sharedCaptainModel(
         overview.rows.map((row) =>
@@ -436,7 +438,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     requestByThread,
     canMoveThreads,
     modelNamedOnce: sharedModel !== null,
-    namesProject: captain ? captainRowsSpanProjects(overview.rows, captain) : false,
+    rowProjects: captain
+      ? captainRowProjects({ rows: overview.rows, captain, linkedThreads, projects: allProjects })
+      : null,
     onOpen: openChildThread,
     onOpenPullRequest: (url, projectId) => {
       const open = () =>
@@ -580,7 +584,8 @@ type AgentTreeContext = {
   readonly onOpenPullRequest: (url: string, projectId: ProjectId) => void;
   readonly canMoveThreads: boolean;
   readonly modelNamedOnce: boolean;
-  readonly namesProject: boolean;
+  /** The project each row names. Null outside a captain's list. */
+  readonly rowProjects: ReadonlyMap<string, OrchestrationProjectShell> | null;
   readonly onDelete: (child: OrchestrationV2ThreadShell) => void;
 };
 
@@ -718,10 +723,7 @@ function AgentRowBody(props: {
   const pr = tree.parentShell?.captain
     ? presentThreadLinkedPullRequests(row.childShell?.pullRequests ?? [], messages)
     : null;
-  const projectTitle =
-    tree.namesProject && row.childShell !== null
-      ? tree.projectsById.get(row.childShell.projectId)?.title
-      : undefined;
+  const projectTitle = tree.rowProjects?.get(row.key)?.title;
   const own = resolveSubagentRowPresentation(displaySubagent, target !== null, messages);
   const presentation =
     request === undefined
@@ -777,7 +779,7 @@ function AgentRowBody(props: {
               childShell: row.childShell,
               projectsById: tree.projectsById,
               modelNamedOnce: tree.modelNamedOnce,
-              omitsProject: tree.namesProject,
+              omitsProject: tree.rowProjects !== null,
             }}
           />
         </>

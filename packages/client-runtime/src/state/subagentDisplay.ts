@@ -99,7 +99,7 @@ export function resolveSubagentMetadata(
       | Pick<OrchestrationProjectShell, "id" | "title" | "workspaceRoot">
       | null
       | undefined;
-    /** Leaves out the child's project, and the folder that is only its root, for a caller that names it. */
+    /** Leaves out the child's project, and the folder that is only its root: the caller names it where it matters. */
     readonly omitsProject?: boolean | undefined;
   },
   resolve: M = mSource,

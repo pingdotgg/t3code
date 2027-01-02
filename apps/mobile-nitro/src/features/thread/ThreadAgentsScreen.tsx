@@ -5,7 +5,7 @@ import {
   captainRequestText,
   captainRowThreadKey,
   captainRowRemoval,
-  captainRowsSpanProjects,
+  captainRowProjects,
   captainCounts,
   captainCountsText,
   captainThreadModel,
@@ -50,6 +50,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import {
   captainRequestsAtom,
   captainRequestThreadsAtom,
+  linkedRowThreadsAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
@@ -251,7 +252,8 @@ type AgentTreeContext = {
   readonly requestByThread: ReadonlyMap<string, CaptainRequest>;
   readonly canMoveThreads: boolean;
   readonly modelNamedOnce: boolean;
-  readonly namesProject: boolean;
+  /** The project each row names. Null outside a captain's list. */
+  readonly rowProjects: ReadonlyMap<string, OrchestrationProjectShell> | null;
   readonly onOpen: (target: SubagentThreadTarget, title: string) => void;
   readonly onShowRequest: (request: CaptainRequest) => void;
   readonly onOpenPullRequest: (
@@ -387,10 +389,7 @@ function AgentRowBody(props: {
     tree.parentShell?.captain && row.childShell !== null
       ? threadPrBadge({ environmentId, pullRequests: row.childShell.pullRequests ?? [] })
       : null;
-  const projectTitle =
-    tree.namesProject && row.childShell !== null
-      ? tree.projectsById.get(row.childShell.projectId)?.title
-      : undefined;
+  const projectTitle = tree.rowProjects?.get(row.key)?.title;
   const own = resolveSubagentRowPresentation(displaySubagent, target !== null, m);
   const presentation =
     request === undefined
@@ -441,7 +440,7 @@ function AgentRowBody(props: {
               childShell: row.childShell,
               projectsById: tree.projectsById,
               modelNamedOnce: tree.modelNamedOnce,
-              omitsProject: tree.namesProject,
+              omitsProject: tree.rowProjects !== null,
             }}
           />
         </>
@@ -681,6 +680,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   };
 
   const canMoveThreads = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const linkedThreads = useAtomValue(linkedRowThreadsAtom(isCaptain ? overview.rows : []));
   const sharedModel = isCaptain
     ? sharedCaptainModel(
         overview.rows.map((row) =>
@@ -702,8 +702,14 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     requestByThread,
     canMoveThreads,
     modelNamedOnce: sharedModel !== null,
-    namesProject:
-      isCaptain && parentShell !== null && captainRowsSpanProjects(overview.rows, parentShell),
+    rowProjects: parent?.captain
+      ? captainRowProjects({
+          rows: overview.rows,
+          captain: parent,
+          linkedThreads,
+          projects: allProjects,
+        })
+      : null,
     onOpen: open,
     onOpenPullRequest: (pr, projectId) => {
       const target = {

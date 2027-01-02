@@ -7,7 +7,7 @@ import {
   captainRowThreadKey,
   captainThreadModel,
   captainRowRemoval,
-  captainRowsSpanProjects,
+  captainRowProjects,
   groupCaptainThreads,
   pickCaptainRequest,
   sharedCaptainModel,
@@ -75,6 +75,7 @@ import {
   environmentThreadShells,
   captainRequestsAtom,
   captainRequestThreadsAtom,
+  linkedRowThreadsAtom,
   threadEnvironment,
   threadFamilies,
 } from "~/state/threads";
@@ -116,7 +117,7 @@ const GROUP_ICON: Record<
   stopped: { icon: CircleSlashIcon, className: "text-muted-foreground" },
 };
 
-const selectSource = (shell: EnvironmentThreadShell | null) => shell?.source ?? null;
+const selectProjectId = (shell: EnvironmentThreadShell | null) => shell?.projectId ?? null;
 
 const rowTitle = (row: ThreadSubagentOverviewRow) =>
   formatSubagentDisplayTitle(
@@ -175,22 +176,25 @@ function ModelName({ model: { label, provider } }: { readonly model: CaptainThre
 /** The project a thread is in, where its captain's threads are in several. */
 function ProjectName({
   project,
+  name,
   iconOnly,
 }: {
   readonly project: EnvironmentProject;
+  readonly name: string;
   /** Beside a model and a pull request there is no room for the name. */
   readonly iconOnly: boolean;
 }) {
-  const projects = useProjects();
-  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const name = resolveProjectDisplayTitle(project, projects, groupingSettings);
   return (
-    <span className="inline-flex min-w-0 items-center gap-1">
+    <SharedTooltipTrigger
+      // A long name gives way before the model does.
+      render={<span className="inline-flex min-w-3 shrink-[9999] items-center gap-1" />}
+      label={name}
+    >
       <ProjectFavicon project={project} className="size-3 shrink-0" />
       <span className={iconOnly ? "sr-only" : "truncate"} dir={textDirection(name)}>
         {name}
       </span>
-    </span>
+    </SharedTooltipTrigger>
   );
 }
 
@@ -323,9 +327,19 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
       captainThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
     ]),
   );
-  const captain = useQuietThreadShellSelector(threadRef, selectSource);
-  const namesProjects = captain !== null && captainRowsSpanProjects(rows, captain);
-  const projects = useProjects().filter((project) => project.environmentId === environmentId);
+  const projectId = useQuietThreadShellSelector(threadRef, selectProjectId);
+  const projects = useProjects();
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const linkedThreads = useAtomValue(linkedRowThreadsAtom(rows));
+  const rowProjects =
+    projectId === null
+      ? null
+      : captainRowProjects({
+          rows,
+          captain: { environmentId, projectId },
+          linkedThreads,
+          projects,
+        });
   const sharedModel = sharedCaptainModel([...models.values()]);
   const folded = foldSearchQuery(query ?? "");
   const groups = groupCaptainThreads(
@@ -516,9 +530,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                   const title = rowTitle(row);
                   const { icon: Icon, className } = GROUP_ICON[group];
                   const model = sharedModel === null ? (models.get(row.key) ?? null) : null;
-                  const project = namesProjects
-                    ? projects.find(({ id }) => id === row.childShell?.projectId)
-                    : undefined;
+                  const project = rowProjects?.get(row.key);
                   const state = rowState(group, row, environmentId);
                   const link = resolveThreadCurrentPullRequestLink(
                     row.childShell?.pullRequests ?? [],
@@ -567,16 +579,25 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                               {project === undefined ? null : (
                                 <ProjectName
                                   project={project}
+                                  name={resolveProjectDisplayTitle(
+                                    project,
+                                    projects,
+                                    groupingSettings,
+                                  )}
                                   iconOnly={model !== null && link !== null}
                                 />
                               )}
                               {project === undefined || model === null ? null : (
-                                <span aria-hidden>·</span>
+                                <span aria-hidden className="shrink-0">
+                                  ·
+                                </span>
                               )}
                               {model === null ? null : <ModelName model={model} />}
                               {(project === undefined && model === null) ||
                               state === null ? null : (
-                                <span aria-hidden>·</span>
+                                <span aria-hidden className="shrink-0">
+                                  ·
+                                </span>
                               )}
                               {state === null ? null : <span className="shrink-0">{state}</span>}
                             </span>
