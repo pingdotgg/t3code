@@ -1,5 +1,6 @@
 import type { CaptainStatus } from "@t3tools/client-runtime/state/captain";
 import { useAtomValue } from "@effect/atom-react";
+import type { TimelineFastScroll } from "@t3tools/client-runtime/timeline-fast-scroll";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -169,6 +170,7 @@ export interface TimelineActions {
   readonly workspaceRoot: string | null;
   readonly canQuote: boolean;
   readonly canQuoteBase: boolean;
+  readonly fastScroll: TimelineFastScroll;
   readonly onQuote: (citation: AssistantCitation) => void;
   /** The card of a template Codex saved, which fills the composer where the thread has one. */
   readonly renderTemplate: (template: CodexArtifactTemplate) => ReactNode;
@@ -2409,10 +2411,11 @@ function ViewedImagesEntry(props: {
 function HtmlRenderEntry(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "html-render" }>;
 }) {
-  const { threadRef, canQuoteBase, canQuote } = useActions();
+  const { threadRef, canQuoteBase, canQuote, fastScroll } = useActions();
   return (
     <TimelineHtmlRender
       canQuote={canQuote}
+      fastScroll={fastScroll}
       citeItemId={canQuoteBase ? props.entry.itemId : undefined}
       key={props.entry.render.attachmentId}
       environmentId={threadRef.environmentId}

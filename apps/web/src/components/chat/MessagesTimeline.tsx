@@ -4,6 +4,7 @@ import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
 import { toastReadAloudError } from "./ReadAloudButton";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { TIMELINE_ADAPTIVE_RENDER } from "@t3tools/client-runtime/timeline-fast-scroll";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import {
@@ -253,8 +254,6 @@ function TimelineListFooter({
 }
 
 const EMPTY_TIMELINE_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
-// In px/ms: past 2 a screenful goes by in under half a second, too fast to read.
-const TIMELINE_ADAPTIVE_RENDER = { enterVelocity: 2, exitVelocity: 2, exitDelay: 150 };
 const TIMELINE_MAINTAIN_SCROLL_AT_END = {
   animated: false,
   on: {
