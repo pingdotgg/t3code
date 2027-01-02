@@ -5624,8 +5624,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? null
       : yield* findNearestGitEntry(cwd).pipe(Effect.orElseSucceed(() => null));
     const cachedPaths = gitEntry === null ? undefined : statusPathsCache.get(statusPathsKey);
+    // A nested repository with its HEAD removed is no longer a repository: fresh discovery
+    // selects the parent, so a hit on the retained config would report the nested root while
+    // status runs against the parent. Require the metadata before reuse.
+    const cachedRepositoryValid =
+      cachedPaths === undefined ||
+      (yield* fileSystem.exists(path.join(cachedPaths.gitDir, "HEAD")));
     const reuseCachedPaths =
       gitEntry !== null &&
+      cachedRepositoryValid &&
       cachedPaths !== undefined &&
       cachedPaths.gitEntry === gitEntry.key &&
       cachedPaths.expiresAt > nowMs &&
