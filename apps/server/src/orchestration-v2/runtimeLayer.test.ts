@@ -52,6 +52,7 @@ import {
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
@@ -6680,6 +6681,10 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         force: true,
       });
       assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.deletedAt);
+      // Its parent is gone, so it has to show in thread lists and search itself.
+      const stranded = yield* shellOf(threadId);
+      assert.isDefined(stranded);
+      assert.isTrue(isListedThreadLineage(stranded!.lineage));
     }).pipe(Effect.scoped),
   );
 
