@@ -52,6 +52,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
   detailBehind,
   level,
   entries,
+  step: shownStep,
   workspaceRoot,
   windowsHost = false,
 }: ThreadActivitySnapshot & {
@@ -62,6 +63,8 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
   readonly level: ScreenReaderAnnouncements;
   /** The thread's entries before any are hidden; unread at the "status" level. */
   readonly entries: ReadonlyArray<TimelineEntry>;
+  /** The step under way when `entries` leave the steps out; undefined reads it from them. */
+  readonly step?: string | null | undefined;
   readonly workspaceRoot: string | undefined;
   readonly windowsHost?: boolean;
 }) {
@@ -128,6 +131,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
         ...(level === "status"
           ? NO_TURN_DETAIL
           : turnDetail(entries, workspaceRoot, previousDetail?.tailId ?? null, windowsHost, m)),
+        ...(shownStep === undefined ? {} : { activity: shownStep }),
         level,
         status,
       },
@@ -180,6 +184,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
     detailBehind,
     level,
     entries,
+    shownStep,
     workspaceRoot,
     announce,
     clear,

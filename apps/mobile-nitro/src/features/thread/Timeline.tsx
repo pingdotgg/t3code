@@ -1,3 +1,5 @@
+import { formatShortDateAndTime } from "@t3tools/client-runtime/clock-format";
+import { preferencesAtom } from "../../state/preferences.ts";
 import type { CaptainStatus } from "@t3tools/client-runtime/state/captain";
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -10,7 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { createMessageTimeFormatter } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -118,7 +120,7 @@ import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
-import { VoiceMessage } from "./AttachmentStrip.tsx";
+import { PendingAttachments, VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
   goToCitedMessage,
@@ -154,7 +156,6 @@ import { ViewedImages } from "./ViewedImages.tsx";
 import {
   AttachmentFileCard,
   AttachmentImage,
-  FILE_CARD_WIDTH,
   isImageAttachment,
   isMediaAttachment,
   UserMessageMedia,
@@ -177,6 +178,8 @@ export interface TimelineActions {
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
     onCopied?: (rowId: string) => void,
   ) => void;
+  /** Takes a waiting message back into the composer. */
+  readonly editPending: (messageId: MessageId) => void;
   readonly toggleRow: (rowId: string, groupId?: string) => void;
   readonly toggleGroup: (groupId: string) => void;
   readonly openAgents: () => void;
@@ -208,8 +211,7 @@ function useCiteSelection(messageId: MessageId) {
 export interface TimelineRow {
   readonly entry: ThreadFeedEntry & {
     readonly pendingRecordings?: ReadonlyArray<DraftAttachment>;
-    readonly pendingMediaLabel?: string;
-    readonly pendingFileLabel?: string;
+    readonly pendingFiles?: ReadonlyArray<DraftAttachment>;
   };
   /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
@@ -221,23 +223,27 @@ export interface TimelineRow {
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
   /** The cached entry can be out of date while the thread checks in. */
   readonly dimmed?: boolean;
+  /** The user's message waits on this device to be sent. */
+  readonly waiting?: boolean;
+  /** It was certainly not sent yet and can be taken back. */
+  readonly editable?: boolean;
 }
 
-// toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
-let shortDateTime: Intl.DateTimeFormat | undefined;
-function shortDateTimeFormat(): Intl.DateTimeFormat {
-  shortDateTime ??= new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  return shortDateTime;
-}
+const messageTimeFormatters = {
+  locale: createMessageTimeFormatter(undefined),
+  "12-hour": createMessageTimeFormatter(false),
+  "24-hour": createMessageTimeFormatter(true),
+};
 
 /** apps/mobile's message timestamp: time for today, with the day and month before that. */
-export function formatMessageTime(iso: string): string {
-  return formatMessageTimestamp(iso);
+function MessageTime(props: { readonly iso: string }) {
+  const theme = useTheme();
+  const format = useAtomValue(preferencesAtom, (preferences) => preferences.timestampFormat);
+  return (
+    <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+      {messageTimeFormatters[format](props.iso)}
+    </Text>
+  );
 }
 
 // apps/mobile's workRowSymbolName.
@@ -840,9 +846,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
                 </Text>
               </Pressable>
             ) : null}
-            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-              {formatMessageTime(message.createdAt)}
-            </Text>
+            <MessageTime iso={message.createdAt} />
             {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
           </View>
         ) : null}
@@ -854,11 +858,13 @@ const AutomationMessage = memo(function AutomationMessage(props: {
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
   readonly continuesSteer: boolean;
+  readonly waiting: boolean;
+  readonly editable: boolean;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, editPending } = useActions();
   const { message } = props.entry;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
@@ -927,7 +933,6 @@ const UserMessage = memo(function UserMessage(props: {
   const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
   const voiceOnly =
     standaloneMedia &&
-    !props.entry.pendingFileLabel &&
     !body.text.trim() &&
     body.quotes.length === 0 &&
     hasAttachments &&
@@ -947,10 +952,12 @@ const UserMessage = memo(function UserMessage(props: {
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
         ) : null}
-        {props.entry.pendingMediaLabel ? (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
-            {props.entry.pendingMediaLabel}
-          </Text>
+        {props.entry.pendingFiles?.length ? (
+          <PendingAttachments
+            environmentId={threadRef.environmentId}
+            attachments={props.entry.pendingFiles}
+            maxWidth={mediaWidth}
+          />
         ) : null}
         {media.length > 0 ? (
           <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
@@ -971,16 +978,6 @@ const UserMessage = memo(function UserMessage(props: {
             style={voiceOnly ? undefined : styles.userBubble}
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-            {props.entry.pendingFileLabel ? (
-              <Text
-                layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
-                fontSize={16}
-                color={theme.userBubbleForeground}
-                numberOfLines={1}
-              >
-                {props.entry.pendingFileLabel}
-              </Text>
-            ) : null}
             {recordings.map((recording, index) => (
               <Pressable
                 key={recording.id}
@@ -1024,9 +1021,22 @@ const UserMessage = memo(function UserMessage(props: {
         ) : null}
         <View layout={USER_META_LAYOUT}>
           <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
-          </Text>
+          {props.waiting ? (
+            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+              {m(msg({ context: "message not yet sent" })`Pending`)}
+            </Text>
+          ) : (
+            <MessageTime iso={message.createdAt} />
+          )}
+          {props.editable ? (
+            <Pressable
+              onPress={() => editPending(message.id)}
+              accessibilityTitle={m(msg("Edit pending message"))}
+              layout={COPY_LAYOUT_28}
+            >
+              <Icon name="square.and.pencil" size={13} color={theme.iconSubtle} />
+            </Pressable>
+          ) : null}
           {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
         </View>
       </View>
@@ -1118,9 +1128,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           {message.projectedItem ? (
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
           ) : null}
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.updatedAt)}
-          </Text>
+          <MessageTime iso={message.updatedAt} />
         </View>
       ) : null}
     </View>
@@ -1667,6 +1675,7 @@ function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
 }
 
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
+  const timeFormat = useAtomValue(preferencesAtom, (prefs) => prefs.timestampFormat);
   const theme = useTheme();
   const m = useMessages();
   const { copyWorkRow } = useActions();
@@ -1675,7 +1684,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const warning = item.failure.class === "usage_limit";
   const resetAt = item.failure.resetAt;
   const resetTime = resetAt
-    ? `${shortDateTimeFormat().format(new Date(resetAt))} (${shortDateTimeFormat().resolvedOptions().timeZone})`
+    ? `${formatShortDateAndTime(resetAt, timeFormat)} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
     : null;
   const label = warning
     ? resetTime
@@ -1698,7 +1707,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
           {label}
         </Text>
         <Text fontSize={12} color={theme.muted}>
-          {shortDateTimeFormat().format(new Date(props.row.createdAt))}
+          {formatShortDateAndTime(props.row.createdAt, timeFormat)}
         </Text>
       </View>
       {warning ? null : (
@@ -2315,7 +2324,14 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
           />
         );
       }
-      return <UserMessage entry={entry} continuesSteer={props.row.continuesSteer === true} />;
+      return (
+        <UserMessage
+          entry={entry}
+          continuesSteer={props.row.continuesSteer === true}
+          waiting={props.row.waiting === true}
+          editable={props.row.editable === true}
+        />
+      );
     case "run-fold":
       return (
         <RunFold

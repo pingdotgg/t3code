@@ -2913,7 +2913,7 @@ const make = Effect.gen(function* () {
     const waited = yield* restore(
       waitForTask(scope, taskId, timeoutMs).pipe(
         Effect.raceFirst(
-          Effect.as(threadManagement.awaitUserSteer(scope.thread.threadId), Option.none()),
+          Effect.as(threadManagement.awaitUserSteer(scope.thread.threadId, taskId), Option.none()),
         ),
       ),
     ).pipe(
@@ -3565,7 +3565,7 @@ const make = Effect.gen(function* () {
             // Closing leaves an answered card as it is, so the loop above still reads the answer.
             Effect.raceFirst(
               threadManagement
-                .awaitUserSteer(threadId)
+                .awaitUserSteer(threadId, null)
                 .pipe(Effect.andThen(closeCard), Effect.andThen(Effect.never)),
             ),
             Effect.timeoutOption(
@@ -4385,19 +4385,43 @@ const make = Effect.gen(function* () {
                 title: request.title,
                 index,
               });
+              const messageId = stableMessageId({
+                scope,
+                requestKey: key,
+                index,
+              });
+              const dispatchCommandId = stableCommandId({
+                scope,
+                requestKey: key,
+                operation: "dispatch-thread",
+                index,
+              });
               const initialMessage =
                 request.prompt === undefined
                   ? undefined
                   : {
                       senderThreadId: scope.thread.threadId,
-                      messageId: stableMessageId({
-                        scope,
-                        requestKey: key,
-                        index,
-                      }),
+                      messageId,
                       text: request.prompt,
                       attachments: [],
                     };
+              const promptReplayConflict = () =>
+                failure(
+                  "invalid_request",
+                  `clientRequestId ${input.clientRequestId} was already used for a different prompt. Use a new clientRequestId to create other threads.`,
+                );
+              // Compare with what the first call stored, not the message a user may since have
+              // edited; with its events pruned, the replay stands.
+              const replaysOtherPrompt = (
+                result: Effect.Success<ReturnType<typeof threadManagement.dispatch>>,
+              ) =>
+                result.replayed === true &&
+                result.storedEvents.some(
+                  ({ event }) =>
+                    event.type === "message.updated" &&
+                    event.payload.id === messageId &&
+                    event.payload.text !== request.prompt,
+                );
               const created = yield* SpawnGroup.besideLinkedLaunches(
                 threadManagement,
                 scope.thread.threadId,
@@ -4436,17 +4460,19 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               );
+              if (
+                replaysOtherPrompt(created) ||
+                (created.replayed === true &&
+                  request.prompt === undefined &&
+                  (yield* threadManagement.hasAcceptedReceipt(dispatchCommandId)))
+              ) {
+                return yield* promptReplayConflict();
+              }
               // A replayed creation that carried no prompt has no run yet.
               if (
                 initialMessage !== undefined &&
                 !created.storedEvents.some(({ event }) => event.type === "run.created")
               ) {
-                const dispatchCommandId = stableCommandId({
-                  scope,
-                  requestKey: key,
-                  operation: "dispatch-thread",
-                  index,
-                });
                 // A receipt can appear after target resolution. Start only the committed selection.
                 const resolvedModelSelection = (yield* loadThreadRecords(threadId, [])).thread
                   .modelSelection;
@@ -4471,7 +4497,7 @@ const make = Effect.gen(function* () {
                 }
                 const currentParent = (yield* loadThreadRecords(scope.thread.threadId, [])).thread;
                 const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-                yield* threadManagement
+                const dispatched = yield* threadManagement
                   .dispatch({
                     ...initialMessage,
                     type: "message.dispatch",
@@ -4511,6 +4537,7 @@ const make = Effect.gen(function* () {
                       ),
                     ),
                   );
+                if (replaysOtherPrompt(dispatched)) return yield* promptReplayConflict();
               }
               // Later messages can queue other runs, or restart this one as their own.
               const projection = yield* loadThreadRecords(
@@ -5031,7 +5058,7 @@ const make = Effect.gen(function* () {
           timeoutMs,
           ...(scope.thread === undefined
             ? {}
-            : { giveUp: threadManagement.awaitUserSteer(scope.thread.threadId) }),
+            : { giveUp: threadManagement.awaitUserSteer(scope.thread.threadId, input.threadId) }),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })

@@ -117,7 +117,6 @@ function rowState(
   switch (group) {
     case "needsYou":
       return null;
-    case "failed":
     case "working":
       return (
         <AgentElapsed
@@ -132,6 +131,7 @@ function rowState(
       );
     case "waiting":
       return <T context="a thread waiting for its turn">Queued</T>;
+    case "failed":
     case "done":
     case "stopped": {
       const endedAt = row.completedAt ?? row.updatedAt;
@@ -264,14 +264,16 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
   const activityShown = useCaptainActivityStore((state) => state.shown.has(threadKey));
   const [stopping, setStopping] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
-  const [toggled, setToggled] = useState<ReadonlySet<CaptainThreadGroup>>(() => new Set());
+  const [openChoices, setOpenChoices] = useState<ReadonlyMap<CaptainThreadGroup, boolean>>(
+    () => new Map(),
+  );
   const [full, setFull] = useState<ReadonlySet<CaptainThreadGroup>>(() => new Set());
 
   const requests = useAtomValue(captainRequestsAtom(threadRef));
   const requestThreads = useAtomValue(captainRequestThreadsAtom(threadRef));
   const requestByThread = captainRequestsByThread(requests);
 
-  const { rows } = deriveThreadSubagentsOverview({
+  const overview = deriveThreadSubagentsOverview({
     currentThreadId: threadId,
     projection,
     shells,
@@ -280,34 +282,35 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
     excludedChildIds: useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef)),
     resolve: m,
   });
-  const models = new Map(
-    rows.map((row) => [
-      row.key,
-      captainThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
-    ]),
-  );
+  const listed = groupCaptainThreads(overview.rows, requestThreads, environmentId);
+  let threadCount = 0;
+  const models = new Map<string, CaptainThreadModel | null>();
+  for (const members of listed.values()) {
+    threadCount += members.length;
+    for (const row of members) {
+      models.set(
+        row.key,
+        captainThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
+      );
+    }
+  }
   const sharedModel = sharedCaptainModel([...models.values()]);
   const folded = foldSearchQuery(query ?? "");
-  const groups = groupCaptainThreads(
-    folded === "" ? rows : rows.filter((row) => foldSearchQuery(rowTitle(row)).includes(folded)),
-    requestThreads,
-    environmentId,
-  );
+  const matches = (row: ThreadSubagentOverviewRow) =>
+    foldSearchQuery(rowTitle(row)).includes(folded);
+  const groups =
+    folded === ""
+      ? listed
+      : new Map(CAPTAIN_THREAD_GROUPS.map((group) => [group, listed.get(group)!.filter(matches)]));
   const busy =
-    rows.some((row) => row.active) ||
+    overview.rows.some((row) => row.active) ||
     projection?.runs.some((run) =>
       ["preparing", "starting", "running", "waiting"].includes(run.status),
     ) === true;
 
   const anyLive = (["needsYou", "working", "waiting"] as const).some(
-    (group) => groups.get(group)!.length > 0,
+    (group) => listed.get(group)!.length > 0,
   );
-  const toggle = (setter: typeof setToggled, group: CaptainThreadGroup) =>
-    setter((current) => {
-      const next = new Set(current);
-      if (!next.delete(group)) next.add(group);
-      return next;
-    });
   const stopAll = async () => {
     setStopping(true);
     const result = await stopThread({ environmentId, input: { threadId } });
@@ -343,16 +346,16 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <h3 className="shrink-0 text-sm font-semibold text-foreground tabular-nums">
             {gt`${plural(
-              { count: rows.length },
+              { count: threadCount },
               {
-                one: part`${{ count: rows.length }} thread`,
-                other: part`${{ count: rows.length }} threads`,
+                one: part`${{ count: threadCount }} thread`,
+                other: part`${{ count: threadCount }} threads`,
               },
             )}`}
           </h3>
           {sharedModel === null ? null : <ModelName model={sharedModel} />}
         </div>
-        {rows.length >= SEARCH_FROM ? (
+        {threadCount >= SEARCH_FROM || query !== null ? (
           <SharedTooltipTrigger
             render={
               <Button
@@ -412,7 +415,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
           />
         </div>
       )}
-      {rows.length === 0 ? (
+      {threadCount === 0 ? (
         <p className="px-4.5 pt-0.5 pb-3 text-xs text-muted-foreground">
           {familyRead === "failed" ? (
             <Button
@@ -436,14 +439,15 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
         // Beside live work, what is over starts folded: the captain handles failures. A search opens all it finds.
         const isOver = group === "done" || group === "stopped";
         const startsOpen = !anyLive || !(isOver || group === "failed");
-        const isOpen = folded !== "" || startsOpen !== toggled.has(group);
+        const staysOpen = openChoices.get(group) ?? startsOpen;
+        const isOpen = folded !== "" || staysOpen;
         const shown = full.has(group) || folded !== "" ? members : members.slice(0, GROUP_PREVIEW);
         return (
           <section key={group} className="px-2 pb-1">
             <button
               type="button"
               aria-expanded={isOpen}
-              onClick={() => toggle(setToggled, group)}
+              onClick={() => setOpenChoices((current) => new Map(current).set(group, !staysOpen))}
               className="group/captain-group flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-left text-2xs font-medium text-muted-foreground outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               {group === "needsYou" ? (
@@ -539,7 +543,11 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                 })}
                 {shown.length < members.length ? (
                   <li className="px-1">
-                    <Button size="xs" variant="ghost-muted" onClick={() => toggle(setFull, group)}>
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
+                      onClick={() => setFull((current) => new Set(current).add(group))}
+                    >
                       <T>
                         Show <Var>{members.length - shown.length}</Var> more
                       </T>

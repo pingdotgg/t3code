@@ -1210,7 +1210,9 @@ export function buildFixFindingsHandoff(input: {
             `The conversation was truncated; more review comments may exist on ${sourceControlClients.hostLabelForChangeRequestUrl(input.url)}.`,
           ]
         : []),
-      ...(omitted > 0 ? [`${omitted} further findings were omitted.`] : []),
+      ...(omitted > 0
+        ? [`${omitted} further ${omitted === 1 ? "finding was" : "findings were"} omitted.`]
+        : []),
       ...(includedThreads.length === 0 &&
       includedChecks.length === 0 &&
       includedRemarks.length === 0

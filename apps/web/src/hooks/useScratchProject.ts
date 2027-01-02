@@ -80,12 +80,17 @@ export function createScratchProjectActions(input: {
     return null;
   };
 
-  const startScratchThread = async (environmentId: EnvironmentId) => {
+  /** Resolves to whether a draft is now open, which it also is when an empty one was reused. */
+  const startScratchThread = async (environmentId: EnvironmentId): Promise<boolean> => {
     const project = await openScratchProject(environmentId);
-    if (project) {
-      await input
-        .handleNewThread(scopeProjectRef(project.environmentId, project.id))
-        .catch((error: unknown) => reportScratchFailure(error));
+    if (!project) return false;
+    try {
+      return (
+        (await input.handleNewThread(scopeProjectRef(project.environmentId, project.id))) != null
+      );
+    } catch (error) {
+      await reportScratchFailure(error);
+      return false;
     }
   };
 
