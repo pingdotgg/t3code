@@ -8052,49 +8052,158 @@ describe("CodexAdapter native goals", () => {
   const providerGoals = (harness: AdapterHarness.AdapterHarness) =>
     harness.eventsOf("provider_thread.updated").map((e) => e.providerThread.goal?.status ?? null);
 
-  it.effect("keeps a /goal run open across turns Codex continues on its own", () =>
-    Effect.gen(function* () {
-      const { harness, thread } = yield* openCodexHarness({
-        scenario: "goal-continuation",
-        client: {
-          onRequest: (method, params, _ctrl, fallback) => {
-            if (method === "thread/goal/set") {
-              const p = params as { readonly threadId: string; readonly status?: string };
-              return Effect.succeed({ goal: codexGoal(p.threadId, p.status ?? "active") });
-            }
-            return fallback();
+  it.effect.each(["new goal", "usage-limit recovery"] as const)(
+    "keeps a goal run open across turns Codex continues on its own ($scenario)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const recovering = scenario === "usage-limit recovery";
+        const activated = yield* Deferred.make<void>();
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `goal-continuation-${scenario}`,
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/goal/get" && recovering) {
+                const { threadId } = params as { readonly threadId: string };
+                return Effect.succeed({ goal: codexGoal(threadId, "usageLimited") });
+              }
+              if (method === "thread/goal/set") {
+                const p = params as { readonly threadId: string; readonly status?: string };
+                return (
+                  p.status === "active" ? Deferred.succeed(activated, undefined) : Effect.void
+                ).pipe(Effect.as({ goal: codexGoal(p.threadId, p.status ?? "active") }));
+              }
+              return fallback();
+            },
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                if (recovering && turnId === "fake-codex-turn-1") {
+                  yield* controller.emitGoalUpdated({ threadId, turnId, status: "usageLimited" });
+                  yield* controller.completeTurn({
+                    threadId,
+                    turnId,
+                    status: "failed",
+                    error: { message: "Limit reached.", codexErrorInfo: "usageLimitExceeded" },
+                  });
+                  return;
+                }
+                if (recovering) yield* Deferred.await(activated);
+                const nextTurnId = "goal-follow-up";
+                yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                yield* controller.emitTurnStarted({ threadId, turnId: nextTurnId });
+                yield* controller.emitGoalUpdated({
+                  threadId,
+                  turnId: nextTurnId,
+                  status: "complete",
+                  tokensUsed: 1200,
+                });
+                yield* controller.completeTurn({
+                  threadId,
+                  turnId: nextTurnId,
+                  status: "completed",
+                });
+              }),
           },
-          onTurnStart: ({ threadId, turnId, controller }) =>
-            Effect.gen(function* () {
-              yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
-              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-              yield* controller.emitTurnStarted({ threadId, turnId: "goal-turn-2" });
-              yield* controller.emitGoalUpdated({
-                threadId,
-                turnId: "goal-turn-2",
-                status: "complete",
-                tokensUsed: 1200,
+        });
+        const limited = recovering ? yield* thread.turn("Start the goal.") : undefined;
+        if (limited !== undefined) assert.equal(limited.terminal.failure?.class, "usage_limit");
+        const { terminal } =
+          limited === undefined
+            ? yield* thread.turn(`/goal ${objective}`)
+            : yield* thread.turn("Continue where you left off.", {
+                usageLimitContinuationOfRunId: limited.turn.runId,
               });
-              yield* controller.completeTurn({
-                threadId,
-                turnId: "goal-turn-2",
-                status: "completed",
-              });
-            }),
-        },
-      });
-      const { terminal } = yield* thread.turn(`/goal ${objective}`);
-      assert.equal(terminal.status, "completed");
-      assert.equal(terminal.providerTurnId, yield* deriveCodexTurnId("goal-turn-2"));
-      assert.lengthOf(
-        harness
-          .eventsOf("provider_turn.updated")
-          .filter((e) => e.providerTurn.status === "running"),
-        2,
-      );
-      assert.notInclude(providerGoals(harness), "paused");
-      assert.equal(providerGoals(harness).at(-1), "complete");
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+        assert.equal(terminal.status, "completed");
+        assert.equal(terminal.providerTurnId, yield* deriveCodexTurnId("goal-follow-up"));
+        assert.lengthOf(
+          harness
+            .eventsOf("provider_turn.updated")
+            .filter((e) => e.providerTurn.status === "running"),
+          recovering ? 3 : 2,
+        );
+        if (recovering) {
+          const requests = controller.requests();
+          assert.lengthOf(
+            requests.filter((request) => request.method === "thread/goal/get"),
+            1,
+          );
+          assert.isTrue(
+            requests.some(
+              (request) =>
+                request.method === "thread/goal/set" &&
+                (request.params as { status?: string }).status === "active",
+            ),
+          );
+        }
+        assert.notInclude(providerGoals(harness), "paused");
+        assert.equal(providerGoals(harness).at(-1), "complete");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["while unloaded", "during turn start"] as const)(
+    "does not reactivate a cached usage-limited goal after a native change (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        let starts = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `stale-limited-goal-${scenario}`,
+          client: {
+            onRequest: (method, params, ctrl, fallback) => {
+              const threadId = (params as { readonly threadId: string } | undefined)?.threadId;
+              if (threadId === undefined) return fallback();
+              if (method === "thread/goal/get") {
+                const status = scenario === "while unloaded" ? "paused" : "usageLimited";
+                return Effect.succeed({ goal: codexGoal(threadId, status) });
+              }
+              if (method === "turn/start" && ++starts === 2 && scenario === "during turn start") {
+                return ctrl
+                  .emitGoalUpdated({ threadId, status: "paused" })
+                  .pipe(Effect.andThen(fallback()));
+              }
+              if (method === "thread/goal/set") {
+                return ctrl
+                  .schedule(ctrl.emitGoalUpdated({ threadId, status: "complete" }))
+                  .pipe(Effect.as({ goal: codexGoal(threadId, "active") }));
+              }
+              return fallback();
+            },
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                if (turnId === "fake-codex-turn-1") {
+                  yield* controller.emitGoalUpdated({ threadId, turnId, status: "usageLimited" });
+                  yield* controller.completeTurn({
+                    threadId,
+                    turnId,
+                    status: "failed",
+                    error: { message: "Limit reached.", codexErrorInfo: "usageLimitExceeded" },
+                  });
+                  return;
+                }
+                yield* controller.completeTurn({ threadId, turnId });
+              }),
+          },
+        });
+        const limited = yield* thread.turn("Start the goal");
+        assert.equal(limited.terminal.failure?.class, "usage_limit");
+        assert.equal(thread.currentProviderThread().goal?.status, "usage_limited");
+        assert.isFalse(
+          controller.requests().some((request) => request.method === "thread/goal/get"),
+        );
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        yield* thread.resume();
+
+        const resumed = yield* thread.turn("Continue where you left off.", {
+          usageLimitContinuationOfRunId: limited.turn.runId,
+        });
+        assert.equal(resumed.terminal.status, "completed");
+        assert.equal(thread.currentProviderThread().goal?.status, "paused");
+        const requests = controller.requests();
+        assert.lengthOf(
+          requests.filter((request) => request.method === "thread/goal/get"),
+          1,
+        );
+        assert.isFalse(requests.some((request) => request.method === "thread/goal/set"));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
@@ -8329,19 +8438,64 @@ describe("CodexAdapter native goals", () => {
   );
 
   it.effect.each([
-    { name: "worker wake", resumeOnWake: true, activates: true },
-    { name: "operator pause", resumeOnWake: false, activates: false },
-  ])(
-    "handles a persisted paused goal after adapter restart ($name)",
-    ({ resumeOnWake, activates }) =>
+    { name: "worker wake", status: "paused", resumeOnWake: true, activates: true },
+    { name: "operator pause", status: "paused", activates: false },
+    { name: "limit auto-resume", status: "usage_limited", autoResume: true, activates: true },
+    {
+      name: "limit auto-resume, outdated stored goal",
+      status: "usage_limited",
+      stored: "active",
+      autoResume: true,
+      activates: true,
+    },
+    {
+      name: "auto-resume refused again",
+      status: "usage_limited",
+      autoResume: true,
+      refused: "before start returns",
+      activates: false,
+      goalSets: [],
+    },
+    {
+      name: "auto-resume refused during activation",
+      status: "usage_limited",
+      autoResume: true,
+      refused: "during activation",
+      activates: false,
+      goalSets: ["active", "usageLimited"],
+    },
+    { name: "message after a limit", status: "usage_limited", activates: false },
+    { name: "auto-resume, operator pause", status: "paused", autoResume: true, activates: false },
+  ] as const)(
+    "handles a persisted stopped goal after adapter restart ($name)",
+    ({ name, status, activates, ...row }) =>
       Effect.gen(function* () {
-        const { harness, thread } = yield* openCodexHarness({
-          scenario: `durable-goal-${resumeOnWake}`,
+        let starts = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `durable-goal-${name}`,
           client: {
             onRequest: (method, params, ctrl, fallback) => {
               const p = params as { readonly threadId?: string; readonly status?: string };
               if (method === "thread/goal/get") {
-                return Effect.succeed({ goal: codexGoal(p.threadId!, "paused", 10) });
+                const native = status === "usage_limited" ? "usageLimited" : status;
+                return Effect.succeed({ goal: codexGoal(p.threadId!, native, 10) });
+              }
+              if (method === "thread/goal/set" && "refused" in row) {
+                const goal = codexGoal(p.threadId!, p.status!, 10);
+                if (p.status !== "active") return Effect.succeed({ goal });
+                return Effect.gen(function* () {
+                  const turn = { threadId: p.threadId!, turnId: "fake-codex-turn-2" };
+                  yield* ctrl.emitNotification("thread/goal/updated", {
+                    threadId: turn.threadId,
+                    goal,
+                  });
+                  yield* ctrl.completeTurn({
+                    ...turn,
+                    status: "failed",
+                    error: { message: "Provider stopped.", codexErrorInfo: "rateLimitExceeded" },
+                  });
+                  return { goal };
+                });
               }
               if (method === "thread/goal/set") {
                 return ctrl
@@ -8354,39 +8508,208 @@ describe("CodexAdapter native goals", () => {
                   )
                   .pipe(Effect.as({ goal: codexGoal(p.threadId!, p.status!, 10) }));
               }
+              if (
+                method === "turn/start" &&
+                ++starts === 2 &&
+                "refused" in row &&
+                row.refused === "before start returns"
+              ) {
+                // Only the notification carries the 429; the completion's status is null.
+                const turn = { threadId: p.threadId!, turnId: "fake-codex-turn-2" };
+                const message = "Provider stopped.";
+                return ctrl.emitTurnStarted(turn).pipe(
+                  Effect.andThen(
+                    ctrl.emitError({
+                      ...turn,
+                      message,
+                      willRetry: false,
+                      codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
+                    }),
+                  ),
+                  Effect.andThen(
+                    ctrl.completeTurn({
+                      ...turn,
+                      status: "failed",
+                      error: {
+                        message,
+                        codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: null } },
+                      },
+                    }),
+                  ),
+                  Effect.andThen(fallback()),
+                );
+              }
               return fallback();
             },
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              "refused" in row && turnId === "fake-codex-turn-2"
+                ? Effect.void
+                : controller.completeTurn({ threadId, turnId, status: "completed" }),
           },
         });
         const providerThread = {
           ...thread.currentProviderThread(),
           goal: {
             objective,
-            status: "paused" as const,
+            status: "stored" in row ? row.stored : status,
             tokensUsed: 10,
             tokenBudget: null,
             timeUsedSeconds: 3,
-            ...(resumeOnWake ? { resumeOnWake: true as const } : {}),
+            ...("resumeOnWake" in row ? { resumeOnWake: true as const } : {}),
           },
         };
-        const turnInput = (yield* thread.startTurn("Child finished")).input;
-        void turnInput;
+        const prompt = "Continue where you left off. Preserve the handoff context.";
+        const { turn } = yield* thread.turn(prompt);
+        if ("refused" in row) {
+          yield* controller.emitNotification("account/rateLimits/updated", {
+            rateLimits: {
+              limitId: "codex",
+              primary: { usedPercent: 100, resetsAt: 2_000_100_000, windowDurationMins: 300 },
+            },
+          });
+        }
         // Start directly with the persisted goal metadata on a fresh thread object.
         yield* harness.session.startTurn({
-          ...turnInput,
+          ...turn.input,
           runId: RunId.make("run-durable-goal"),
           attemptId: RunAttemptId.make("attempt-durable-goal"),
           rootNodeId: NodeId.make("node-durable-goal"),
           runOrdinal: 2,
           providerTurnOrdinal: 2,
           providerThread,
+          ...("autoResume" in row
+            ? { usageLimitContinuationOfRunId: RunId.make("run-limited-goal") }
+            : {}),
         });
-        yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2);
+        const terminal = yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2);
+        const requests = controller.requests();
+        const start = requests.findLast((request) => request.method === "turn/start");
+        assert.isDefined(start);
+        assert.deepEqual((start.params as { input: unknown }).input, [
+          { type: "text", text: prompt },
+        ]);
         if (activates) {
           assert.equal(providerGoals(harness).at(-1), "complete");
         } else {
-          assert.notInclude(providerGoals(harness), "active");
+          assert.deepEqual(
+            requests.flatMap((r) =>
+              r.method === "thread/goal/set" ? [(r.params as { status?: string }).status] : [],
+            ),
+            "goalSets" in row ? [...row.goalSets] : [],
+          );
         }
+        if ("refused" in row) {
+          assert.equal(terminal.failure?.class, "usage_limit");
+          const events = harness.events();
+          const goalsBeforeTerminal = events
+            .slice(0, events.indexOf(terminal))
+            .flatMap((event) =>
+              event.type === "provider_thread.updated" ? [event.providerThread.goal?.status] : [],
+            );
+          if (row.refused === "during activation") assert.include(goalsBeforeTerminal, "active");
+          assert.equal(goalsBeforeTerminal.at(-1), "usage_limited");
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["worker wake", "new goal", "operator pause", "Stop during wake"] as const)(
+    "recovers an early quota failure according to how the goal was paused (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const firstTurnFailed = yield* Deferred.make<void>();
+        const returnTurnStart = yield* Deferred.make<void>();
+        const newGoal = scenario === "new goal";
+        const stopped = scenario === "Stop during wake";
+        const resumesGoal = !stopped && scenario !== "operator pause";
+        let starts = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `goal-limited-before-start-${scenario}`,
+          client: {
+            onRequest: (method, params, ctrl, fallback) => {
+              const { threadId, status } = params as { threadId: string; status: string };
+              if (method === "thread/goal/get") {
+                return Effect.succeed({
+                  goal: newGoal && starts === 0 ? null : codexGoal(threadId, "paused"),
+                });
+              }
+              if (method === "thread/goal/set") {
+                return (
+                  status === "active"
+                    ? ctrl.schedule(ctrl.emitGoalUpdated({ threadId, status: "complete" }))
+                    : Effect.void
+                ).pipe(Effect.as({ goal: codexGoal(threadId, status) }));
+              }
+              if (method !== "turn/start" || ++starts !== 1) return fallback();
+              return Effect.gen(function* () {
+                const turn = { threadId, turnId: "fake-codex-turn-1" };
+                yield* ctrl.emitTurnStarted(turn);
+                yield* ctrl.completeTurn({
+                  ...turn,
+                  status: "failed",
+                  error: { message: "Limit reached.", codexErrorInfo: "usageLimitExceeded" },
+                });
+                if (stopped) {
+                  yield* Deferred.succeed(firstTurnFailed, undefined);
+                  yield* Deferred.await(returnTurnStart);
+                }
+                return yield* fallback();
+              });
+            },
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              turnId === "fake-codex-turn-1"
+                ? Effect.void
+                : controller.completeTurn({ threadId, turnId }),
+          },
+        });
+        const providerThread: OrchestrationV2ProviderThread = {
+          ...thread.currentProviderThread(),
+          ...(newGoal
+            ? {}
+            : {
+                goal: {
+                  objective,
+                  status: "paused",
+                  tokensUsed: 0,
+                  tokenBudget: null,
+                  timeUsedSeconds: 3,
+                  ...(scenario === "operator pause" ? {} : { resumeOnWake: true }),
+                },
+              }),
+        };
+        const first = yield* thread
+          .turn(newGoal ? `/goal ${objective}` : "Child finished", { providerThread })
+          .pipe(Effect.forkScoped);
+        if (stopped) {
+          yield* Deferred.await(firstTurnFailed);
+          yield* harness.session.interruptTurn({
+            providerThread,
+            providerTurnId: yield* deriveCodexTurnId("fake-codex-turn-1"),
+            requestRuntimeRestart: true,
+          });
+          yield* Deferred.succeed(returnTurnStart, undefined);
+        }
+        const { turn, terminal } = yield* Fiber.join(first);
+        assert.equal(terminal.failure?.class, "usage_limit");
+        const events = harness.events();
+        const goalAtFailure = events
+          .slice(0, events.indexOf(terminal))
+          .findLast((event) => event.type === "provider_thread.updated")?.providerThread.goal;
+        assert.equal(goalAtFailure?.status ?? providerThread.goal?.status, "paused");
+        assert.equal(goalAtFailure?.resumeOnWake === true, resumesGoal);
+
+        yield* thread.turn("Continue where you left off.", {
+          usageLimitContinuationOfRunId: turn.runId,
+        });
+        assert.deepEqual(
+          controller
+            .requests()
+            .flatMap((request) =>
+              request.method === "thread/goal/set"
+                ? [(request.params as { status: string }).status]
+                : [],
+            ),
+          newGoal ? ["paused", "active"] : resumesGoal ? ["active"] : [],
+        );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
