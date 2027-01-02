@@ -4004,8 +4004,11 @@ export function projectThreadSnapshot(
         .filter(([entry, at]) => at >= hiddenEnd || kept.has(entry))
         .map(([entry]) => entry);
       const lead = part.breaks.at(-1);
+      const own = part.entries.map(([entry]) => entry);
       let foldId: string | null = null;
-      if (partIndex === 0) {
+      // apps/web: work a steer split off folds on its own, so the part before it folds only
+      // when it hid some too.
+      if (partIndex === 0 && (parts.length === 1 || hidden.some(foldsWork))) {
         foldId = `fold:${runId}`;
         rows.push(
           ThreadRow.TurnFold({
@@ -4014,7 +4017,8 @@ export function projectThreadSnapshot(
             createdAt: boundary ?? "",
             variant: latest?.status === "interrupted" ? "stopped" : "worked",
             ...foldWork(hidden),
-            ...agentsOf(body),
+            // Each fold counts the agents it holds, as apps/web.
+            ...agentsOf(own),
           }),
         );
       } else if (lead !== undefined && hidden.some(foldsWork)) {
@@ -4031,7 +4035,7 @@ export function projectThreadSnapshot(
             createdAt: lead.at,
             variant: "continued",
             ...foldWork(hidden),
-            ...agentsOf(body),
+            ...agentsOf(own),
           }),
         );
       }
