@@ -439,6 +439,15 @@ it.effect("the stash badge sits in the banner dock and opens the stash over the 
     yield* play
       .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: Park this idea" }))
       .toExist();
+    // Type-to-focus leaves Space to a clicked list that names it, so it scrolls.
+    yield* play
+      .expect(
+        Locator.and(
+          HtmlLocator.label("Stashed prompts"),
+          Locator.attr("aria-keyshortcuts", "Space Shift+Space"),
+        ),
+      )
+      .toExist();
   }).pipe(Effect.provide(playComposer())),
 );
 
