@@ -397,6 +397,7 @@ export function CaptainRequests(props: {
             <span className="truncate font-medium text-foreground">{title}</span>
           ) : (
             <InlineButton
+              className="min-w-0 shrink"
               onClick={() =>
                 props.onOpenThread(scopeThreadRef(request.thread.environmentId, request.thread.id))
               }
