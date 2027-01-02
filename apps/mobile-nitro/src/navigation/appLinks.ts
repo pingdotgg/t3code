@@ -227,20 +227,15 @@ function decode(segment: string | undefined): string | null {
 
 function decodePathSegments(segments: ReadonlyArray<string>): string | null {
   if (segments.length === 0) return null;
+  // `files//home/a.ts` splits into an empty first segment: the leading slash of an absolute path.
+  const absolute = segments.length > 1 && segments[0] === "";
   const decoded: string[] = [];
-  for (let index = 0; index < segments.length; index += 1) {
-    const segment = segments[index];
-    // Preserve one leading empty segment so absolute paths like `/home/me/a.ts` round-trip.
-    if (index === 0 && segment === "") {
-      if (segments.length === 1) return null;
-      decoded.push("");
-      continue;
-    }
+  for (const segment of absolute ? segments.slice(1) : segments) {
     const part = decode(segment);
     if (part === null) return null;
     decoded.push(part);
   }
-  return decoded.join("/");
+  return `${absolute ? "/" : ""}${decoded.join("/")}`;
 }
 
 function withHost<A extends object>(link: A, host: string | null): A & { readonly host?: string } {

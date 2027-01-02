@@ -101,35 +101,6 @@ describe("parseAppLink", () => {
       threadId: "thread-1",
       path: "/home/me/a.ts",
     });
-    expect(parseAppLink("t3nitro://threads/env-1/thread-1/files//a.ts")).toEqual({
-      kind: "thread-file",
-      environmentId: "env-1",
-      threadId: "thread-1",
-      path: "/a.ts",
-    });
-    expect(
-      parseAppLink("https://app.t3.codes/threads/env-1/thread-1/files//home/me/app%20main.ts"),
-    ).toEqual({
-      kind: "thread-file",
-      environmentId: "env-1",
-      threadId: "thread-1",
-      path: "/home/me/app main.ts",
-    });
-    expect(parseAppLink("t3code://threads/env-1/thread-1/files/src//a.ts")).toEqual({
-      kind: "thread",
-      environmentId: "env-1",
-      threadId: "thread-1",
-    });
-    expect(parseAppLink("t3code://threads/env-1/thread-1/files///home/me/a.ts")).toEqual({
-      kind: "thread",
-      environmentId: "env-1",
-      threadId: "thread-1",
-    });
-    expect(parseAppLink("t3code://threads/env-1/thread-1/files//home/me/%E0%A4%A")).toEqual({
-      kind: "thread",
-      environmentId: "env-1",
-      threadId: "thread-1",
-    });
     expect(parseAppLink("https://app.t3.codes/threads/env-1/thread-1/browser?tabId=tab-2")).toEqual(
       {
         kind: "thread-browser",

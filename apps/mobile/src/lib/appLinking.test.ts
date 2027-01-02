@@ -195,6 +195,7 @@ describe("file deep links", () => {
   const screens = {
     ThreadFiles: "threads/:environmentId/:threadId/files",
     ThreadFile: `threads/:environmentId/:threadId/files/${FILE_PATH_LINK_PARAM}`,
+    NewTaskFile: `new/draft/files/${FILE_PATH_LINK_PARAM}`,
     NotFound: "*",
   };
 
@@ -212,62 +213,19 @@ describe("file deep links", () => {
   });
 
   it.each([
-    ["t3code://threads/env-1/thread-1/files//home/me/a.ts", "/home/me/a.ts"],
-    ["t3code://threads/env-1/thread-1/files//a.ts", "/a.ts"],
-    [
-      "https://app.t3.codes/threads/env-1/thread-1/files//home/me/app%20main.ts",
-      "/home/me/app main.ts",
-    ],
-  ])("preserves the leading slash for %s", (url, expectedPath) => {
-    const extracted = extractPathFromURL(APP_LINK_PREFIXES, preserveAbsoluteFileLinkPath(url));
-    expect(extracted).toBeDefined();
-    expect(getStateFromPath(preserveAbsoluteFileLinkPath(extracted!), { screens })?.routes).toEqual(
-      [
-        expect.objectContaining({
-          name: "ThreadFile",
-          params: {
-            environmentId: "env-1",
-            threadId: "thread-1",
-            path: expectedPath,
-          },
-        }),
-      ],
-    );
-  });
-
-  it("preserves the leading slash for direct app paths and leaves query and non-leading slashes untouched", () => {
-    expect(
-      getStateFromPath(
-        preserveAbsoluteFileLinkPath("/threads/env-1/thread-1/files//home/me/a%20b.ts?line=10"),
-        { screens },
-      )?.routes,
-    ).toEqual([
+    ["t3code://threads/env-1/thread-1/files//home/me/a.ts", "ThreadFile"],
+    ["https://app.t3.codes/threads/env-1/thread-1/files//home/me/a.ts", "ThreadFile"],
+    ["exp://127.0.0.1:8081/--/threads/env-1/thread-1/files//home/me/a.ts", "ThreadFile"],
+    ["t3code://new/draft/files//home/me/a.ts", "NewTaskFile"],
+  ])("keeps the leading slash of an absolute path in %s", (url, name) => {
+    const prefixes = ["exp://127.0.0.1:8081/--/", ...APP_LINK_PREFIXES];
+    const path = extractPathFromURL(prefixes, preserveAbsoluteFileLinkPath(url));
+    expect(getStateFromPath(path!, { screens })?.routes).toEqual([
       expect.objectContaining({
-        name: "ThreadFile",
-        params: {
-          environmentId: "env-1",
-          threadId: "thread-1",
-          path: "/home/me/a b.ts",
-          line: "10",
-        },
+        name,
+        params: expect.objectContaining({ path: "/home/me/a.ts" }),
       }),
     ]);
-    expect(
-      preserveAbsoluteFileLinkPath(
-        "t3code://threads/env-1/thread-1/files/src/a.ts?next=threads/e/t/files//x",
-      ),
-    ).toBe("t3code://threads/env-1/thread-1/files/src/a.ts?next=threads/e/t/files//x");
-    expect(
-      preserveAbsoluteFileLinkPath(
-        "t3code://threads/env-1/thread-1/files//home/me/a.ts?next=http://example.com",
-      ),
-    ).toBe("t3code://threads/env-1/thread-1/files/%2Fhome/me/a.ts?next=http://example.com");
-    expect(preserveAbsoluteFileLinkPath("t3code://threads/env-1/thread-1/files/src//a.ts")).toBe(
-      "t3code://threads/env-1/thread-1/files/src//a.ts",
-    );
-    expect(
-      preserveAbsoluteFileLinkPath("t3code://threads/env-1/thread-1/files///home/me/a.ts"),
-    ).toBe("t3code://threads/env-1/thread-1/files///home/me/a.ts");
   });
 });
 

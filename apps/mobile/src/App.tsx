@@ -193,8 +193,7 @@ async function readInitialURL(): Promise<string | null> {
     cloudConfigured: hasCloudPublicConfig(),
     isAndroid: Platform.OS === "android",
   });
-  const initial = url ?? (await launchWorkspaceURL());
-  return initial === null ? null : preserveAbsoluteFileLinkPath(initial);
+  return url === null ? launchWorkspaceURL() : preserveAbsoluteFileLinkPath(url);
 }
 
 const appLinking = {

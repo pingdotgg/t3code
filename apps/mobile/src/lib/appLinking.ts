@@ -94,24 +94,15 @@ export function takeCachedAndroidNotificationPath(
  */
 export const FILE_PATH_LINK_PARAM = ":path(.+)";
 
-const LINK_ROUTE_PREFIX = new RegExp(
-  `^(?:${DEFAULT_HOSTED_APP_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/+|[a-z][\\w+.-]*:/*(?:[^/]+/--/+)?|/+)`,
-  "i",
-);
-const ABSOLUTE_THREAD_FILE_ROUTE = /^(threads\/[^/]+\/[^/]+\/files)\/\/([^/])/;
+const ABSOLUTE_FILE_LINK =
+  /^((?:[a-z][\w+.-]*:)?\/*(?:[^/?#]+\/+(?:--\/+)?)?(?:threads\/[^/?#]+\/[^/?#]+|new\/draft)\/files)\/\/(?=[^/?#])/i;
 
 /**
- * Encodes a single leading slash in thread file deep links before React Navigation collapses `//`
- * in `extractPathFromURL` and `getStateFromPath`. Only rewrites the pathname, never query or hash.
+ * Encodes the leading slash of an absolute path in a file link (`files//home/a.ts`), because React
+ * Navigation collapses `//` both when it strips the URL prefix and when it parses the path.
  */
 export function preserveAbsoluteFileLinkPath(pathOrUrl: string): string {
-  const suffixStart = pathOrUrl.search(/[?#]/);
-  const pathname = suffixStart === -1 ? pathOrUrl : pathOrUrl.slice(0, suffixStart);
-  const suffix = suffixStart === -1 ? "" : pathOrUrl.slice(suffixStart);
-  const prefix = LINK_ROUTE_PREFIX.exec(pathname)?.[0] ?? "";
-  const route = pathname.slice(prefix.length);
-  const rewritten = route.replace(ABSOLUTE_THREAD_FILE_ROUTE, "$1/%2F$2");
-  return rewritten === route ? pathOrUrl : `${prefix}${rewritten}${suffix}`;
+  return pathOrUrl.replace(ABSOLUTE_FILE_LINK, "$1/%2F");
 }
 
 /** Keep the published draft URLs while using the root thread screen. */
