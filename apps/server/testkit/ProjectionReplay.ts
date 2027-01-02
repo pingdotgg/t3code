@@ -1,6 +1,6 @@
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
+
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -38,7 +38,6 @@ export class ProjectionReplay extends Context.Service<
 >()("t3/testkit/ProjectionReplay") {}
 
 type ProjectionMetadataRow = {
-  readonly schema_version: number;
   readonly last_sequence: number;
 };
 
@@ -75,17 +74,13 @@ export const layer: Layer.Layer<
       const unexpectedThreadIds = actualIds.filter((threadId) => !expectedSet.has(threadId));
       const unreadableThreadIds = yield* projectionStore.getUnreadableThreadIds();
       const metadata = yield* sql<ProjectionMetadataRow>`
-        SELECT schema_version, last_sequence
-        FROM orchestration_v2_projection_metadata
-        WHERE projection_name = 'thread-projections'
-        LIMIT 1
+        SELECT MAX(last_sequence) AS last_sequence FROM orchestration_v2_projection_threads
       `;
       const expectedSequence = yield* eventStore.latestSequence();
-      const schemaVersion = metadata[0]?.schema_version ?? 0;
+      const schemaVersion = ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION;
       const projectionSequence = metadata[0]?.last_sequence ?? 0;
       return {
         valid:
-          schemaVersion === ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION &&
           projectionSequence === expectedSequence &&
           missingThreadIds.length === 0 &&
           unexpectedThreadIds.length === 0 &&
@@ -120,7 +115,6 @@ export const layer: Layer.Layer<
           yield* sql`DELETE FROM orchestration_v2_projection_run_attempts`;
           yield* sql`DELETE FROM orchestration_v2_projection_runs`;
           yield* sql`DELETE FROM orchestration_v2_projection_threads`;
-          yield* sql`DELETE FROM orchestration_v2_turn_item_positions`;
 
           const pageSize = 500;
           let lastSequence = 0;
@@ -128,48 +122,11 @@ export const layer: Layer.Layer<
             const page = yield* eventStore
               .read({ afterSequence: lastSequence, throughSequence, limit: pageSize })
               .pipe(Stream.runCollect);
-            for (const stored of page) {
-              yield* projectionStore.apply(stored.event);
-              if (stored.event.type === "turn-item.updated") {
-                yield* sql`
-                INSERT INTO orchestration_v2_turn_item_positions (
-                  thread_id,
-                  turn_item_id,
-                  ordinal
-                )
-                VALUES (
-                  ${stored.event.threadId},
-                  ${stored.event.payload.id},
-                  ${stored.event.payload.ordinal}
-                )
-                ON CONFLICT(thread_id, turn_item_id) DO UPDATE SET
-                  ordinal = excluded.ordinal
-                `;
-              }
-              lastSequence = stored.sequence;
-            }
+            yield* projectionStore.applyStoredEvents(page);
+            lastSequence = page.at(-1)?.sequence ?? lastSequence;
             if (page.length < pageSize) break;
             yield* Effect.yieldNow;
           }
-          const now = DateTime.formatIso(yield* DateTime.now);
-          yield* sql`
-            INSERT INTO orchestration_v2_projection_metadata (
-              projection_name,
-              schema_version,
-              last_sequence,
-              updated_at
-            )
-            VALUES (
-              'thread-projections',
-              ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
-              ${lastSequence},
-              ${now}
-            )
-            ON CONFLICT(projection_name) DO UPDATE SET
-              schema_version = excluded.schema_version,
-              last_sequence = excluded.last_sequence,
-              updated_at = excluded.updated_at
-          `;
         }),
       );
       return yield* verify;
