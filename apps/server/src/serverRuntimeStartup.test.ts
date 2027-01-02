@@ -429,6 +429,7 @@ const layerStartupDependencies = (options: {
         childWorktreeRepositories: () => Effect.undefined,
         admitChild: () => Effect.undefined,
         resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
+        resolveCheckedClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
         retryPreparation: () =>
           Effect.fail(
             new ThreadManagement.ThreadManagementProviderInstanceDisabledError({

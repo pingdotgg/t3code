@@ -1,4 +1,4 @@
-import type { VcsBranchStatus } from "@t3tools/contracts/git";
+import type { VcsBranchStatus, VcsStatusResult } from "@t3tools/contracts/git";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 
 /**
@@ -11,6 +11,13 @@ export function resolveCheckoutBranch(
   fallbackBranch: string | null,
 ): string | null {
   return status?.isRepo ? status.refName : fallbackBranch;
+}
+
+/** Its branch is no base for a new worktree, so the server decides where the thread runs. */
+export function checkoutHasNoCommit(
+  status: Pick<VcsStatusResult, "headSha" | "isRepo"> | null | undefined,
+): boolean {
+  return status?.isRepo === true && status.headSha === undefined;
 }
 
 const BRANCH_LABEL_MAX_LENGTH = 18;
