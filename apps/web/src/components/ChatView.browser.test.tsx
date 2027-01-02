@@ -1981,8 +1981,9 @@ it("focuses a thread pop-out's composer after folding a paste at a code block en
     raf.mockRestore();
   }
   await vi.waitFor(() => expect(editor.textContent).toContain("pasted-text.txt"));
-  await new Promise<void>((resolve) => popoutWindow.requestAnimationFrame(() => resolve()));
-  expect(popout.activeElement?.getAttribute("contenteditable")).toBe("true");
+  await vi.waitFor(() =>
+    expect(popout.activeElement?.getAttribute("contenteditable")).toBe("true"),
+  );
   expect(editor.querySelector("pre")?.textContent).toBe("const a = 1;");
 });
 
