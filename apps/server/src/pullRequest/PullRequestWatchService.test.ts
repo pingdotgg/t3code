@@ -275,35 +275,59 @@ describe("PullRequestWatchService", () => {
     ),
   );
 
-  it.effect("wakes once for CI that passes before the first read when none was reported yet", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness({ readChecksState: null });
-        const result = yield* harness.setWatching(true, { number: 9 }, "merged");
-        expect(result).toMatchObject({ watching: true, wasWatching: false });
-        expect(result).not.toHaveProperty("checksState");
-        const watch = (yield* harness.getThread())!.pullRequests![0]!.watch!;
-        const green: Parameters<typeof evaluatePullRequestWatch>[1] = {
-          capabilities: {
-            diff: true,
-            comment: true,
-            actions: [],
-            mergeMethods: [],
-            search: false,
-            review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
-            reviewers: { request: false, listCandidates: false },
-          },
-          headSha: "abc1234",
-          checks: [{ name: "test", status: "success", description: null, url: null }],
-          mergeability: "mergeable",
-          viewer: "julius",
-          author: { login: "julius", name: null, avatarUrl: null },
-        };
-        const first = evaluatePullRequestWatch(watch, green, [], 0);
-        expect(first.changes).toEqual([{ kind: "checks-passed", count: 1, required: false }]);
-        expect(evaluatePullRequestWatch(first.next, green, [], 0).changes).toEqual([]);
-      }),
-    ),
+  it.effect(
+    "wakes once for CI that finishes before the first read when none was reported yet",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({ readChecksState: null });
+          const result = yield* harness.setWatching(true, { number: 9 }, "merged");
+          expect(result).toMatchObject({ watching: true, wasWatching: false });
+          expect(result).not.toHaveProperty("checksState");
+          const watch = (yield* harness.getThread())!.pullRequests![0]!.watch!;
+          const base: Parameters<typeof evaluatePullRequestWatch>[1] = {
+            capabilities: {
+              diff: true,
+              comment: true,
+              actions: [],
+              mergeMethods: [],
+              search: false,
+              review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+              reviewers: { request: false, listCandidates: false },
+            },
+            headSha: "abc1234",
+            checks: [],
+            mergeability: "mergeable",
+            viewer: "julius",
+            author: { login: "julius", name: null, avatarUrl: null },
+          };
+          const green = {
+            ...base,
+            checks: [{ name: "test", status: "success" as const, description: null, url: null }],
+          };
+          const first = evaluatePullRequestWatch(watch, green, [], 0);
+          expect(first.changes).toEqual([{ kind: "checks-passed", count: 1, required: false }]);
+          expect(evaluatePullRequestWatch(first.next, green, [], 0).changes).toEqual([]);
+
+          const red = {
+            ...base,
+            checks: [{ name: "test", status: "failure" as const, description: null, url: null }],
+          };
+          const failed = evaluatePullRequestWatch(watch, red, [], 0);
+          expect(failed.changes).toEqual([{ kind: "checks-failed", failed: red.checks }]);
+          expect(evaluatePullRequestWatch(failed.next, red, [], 0).changes).toEqual([]);
+
+          // Pre-existing failures reported at start stay baselined silently.
+          const alreadyFailing = yield* makeHarness({ readChecksState: "failing" });
+          expect(yield* alreadyFailing.setWatching(true, { number: 9 }, "merged")).toMatchObject({
+            watching: true,
+            wasWatching: false,
+            checksState: "failing",
+          });
+          const failingWatch = (yield* alreadyFailing.getThread())!.pullRequests![0]!.watch!;
+          expect(evaluatePullRequestWatch(failingWatch, red, [], 0).changes).toEqual([]);
+        }),
+      ),
   );
 
   it.effect("watches and unwatches a PR named by number alone in the project's repository", () =>
