@@ -1,20 +1,16 @@
+import { deviceStreamBaseUrl } from "@t3tools/client-runtime/device/hub-access";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  deviceStreamBaseUrl,
-  deviceStreamDocument,
-  deviceStreamMessage,
-} from "./deviceStreamDocument.ts";
+import { deviceStreamDocument, deviceStreamMessage } from "./deviceStreamDocument.ts";
 
 describe("deviceStreamDocument", () => {
-  it("picks baseUrl by viewer and device platform", () => {
-    expect(deviceStreamBaseUrl("ios", "ios", "http://10.0.0.2:3773/api/device-hub")).toBe(
-      "file:///",
-    );
-    expect(deviceStreamBaseUrl("android", "android", "http://10.0.0.2:3773/api/device-hub")).toBe(
-      "https://localhost/",
-    );
-    expect(deviceStreamBaseUrl("android", "ios", "http://10.0.0.2:3773/api/device-hub")).toBe(
-      "http://10.0.0.2:3773/",
+  it("only gives HTTP iOS streams a secure Android origin when they require WebCodecs", () => {
+    const lan = "http://10.0.0.2:3773/api/device-hub";
+    expect(deviceStreamBaseUrl("ios", "ios", lan)).toBe("file:///");
+    expect(deviceStreamBaseUrl("android", "android", lan)).toBe("https://localhost/");
+    expect(deviceStreamBaseUrl("android", "ios", lan)).toBe("http://10.0.0.2:3773/");
+    expect(deviceStreamBaseUrl("android", "ios", lan, true)).toBe("https://localhost/");
+    expect(deviceStreamBaseUrl("android", "ios", "https://relay.test/api/device-hub", true)).toBe(
+      "https://relay.test/",
     );
   });
 
