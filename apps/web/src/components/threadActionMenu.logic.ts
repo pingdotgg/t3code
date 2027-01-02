@@ -13,6 +13,7 @@ export type ThreadActionMenuId =
   | "new-thread-on-branch"
   | "turn-into-project"
   | "project-settings"
+  | "add-folder"
   | "pin"
   | "unpin"
   | "settle"
@@ -54,6 +55,7 @@ export type DraftActionMenuId =
   | "copy-path"
   | "copy-branch"
   | "project-settings"
+  | "add-folder"
   | "discard";
 
 export function buildDraftActionMenuItems(
@@ -61,6 +63,8 @@ export function buildDraftActionMenuItems(
     readonly hasPath: boolean;
     readonly hasBranch: boolean;
     readonly hasProject: boolean;
+    readonly canAddFolder?: boolean;
+    readonly addFolderDisabled?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<DraftActionMenuId>> {
@@ -97,6 +101,16 @@ export function buildDraftActionMenuItems(
             id: "project-settings" as const,
             label: resolve(msg("Project settings")),
             icon: "settings",
+          },
+        ]
+      : []),
+    ...(options.canAddFolder
+      ? [
+          {
+            id: "add-folder" as const,
+            label: resolve(msg("Add folder")),
+            icon: "folder-plus",
+            ...(options.addFolderDisabled ? { disabled: true } : {}),
           },
         ]
       : []),
@@ -157,6 +171,9 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Non-scratch projects can track additional folders on the project's machine. */
+  readonly canAddFolder?: boolean;
+  readonly addFolderDisabled?: boolean;
   /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
   readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
 }
@@ -766,6 +783,16 @@ export function buildThreadActionMenuItems(
       children: copyChildren(state.branch, resolve),
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
+    ...(state.canAddFolder
+      ? [
+          {
+            id: "add-folder" as const,
+            label: resolve(msg("Add folder")),
+            icon: "folder-plus",
+            ...(state.addFolderDisabled ? { disabled: true } : {}),
+          },
+        ]
+      : []),
     {
       id: "archive",
       label: resolve(msg("Archive thread")),

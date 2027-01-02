@@ -45,6 +45,11 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import {
+  canAddFolderToProjectNow,
+  openAddTrackedFolderDialog,
+  resolveGroupedAddFolderProjects,
+} from "../state/addTrackedFolder";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
@@ -202,6 +207,17 @@ export function useThreadActionMenu(input: {
       (thread.lastVisitedAt === undefined || canOperate);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
+    const projects = readProjects();
+    const project = projects.find(
+      (candidate) =>
+        candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
+    );
+    const addFolderMembers = resolveGroupedAddFolderProjects({
+      project,
+      projects,
+      settings: projectGroupingSettings,
+      primaryEnvironmentId,
+    });
     const items = buildThreadActionMenuItems(
       {
         canOperate,
@@ -232,6 +248,8 @@ export function useThreadActionMenu(input: {
         canContinueElsewhere:
           threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+        canAddFolder: addFolderMembers.length > 0,
+        addFolderDisabled: !addFolderMembers.some(canAddFolderToProjectNow),
         ...(shortcutLabel ? { shortcutLabel } : {}),
       },
       m,
@@ -339,6 +357,24 @@ export function useThreadActionMenu(input: {
             to: "/projects/$projectKey",
             params: { projectKey },
           });
+          return;
+        }
+        case "add-folder": {
+          const projects = readProjects();
+          const currentProject = projects.find(
+            (candidate) =>
+              candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
+          );
+          const memberProjects = resolveGroupedAddFolderProjects({
+            project: currentProject,
+            projects,
+            settings: projectGroupingSettings,
+            primaryEnvironmentId,
+          });
+          openAddTrackedFolderDialog(
+            scopeProjectRef(thread.environmentId, thread.projectId),
+            memberProjects.map((member) => scopeProjectRef(member.environmentId, member.id)),
+          );
           return;
         }
         case "new-thread-on-branch":

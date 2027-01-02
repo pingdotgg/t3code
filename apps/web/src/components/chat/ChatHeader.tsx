@@ -2,7 +2,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { contextMenuSourceOf } from "~/contextMenuSource";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   resolveProjectDisplayTitle,
@@ -31,7 +31,13 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
+import {
+  canAddFolderToProjectNow,
+  openAddTrackedFolderDialog,
+  resolveGroupedAddFolderProjects,
+} from "../../state/addTrackedFolder";
 import { useProjects } from "../../state/entities";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useProjectIconFallbacks } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
@@ -106,6 +112,7 @@ export const ChatHeader = memo(function ChatHeader({
   const gt = useGT();
   const m = useMessages();
   const projects = useProjects();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
   const activeProjectName = activeProject
@@ -271,19 +278,46 @@ export const ChatHeader = memo(function ChatHeader({
   };
   const handleHeaderContextMenu = (event: ReactMouseEvent) => {
     if (renamingTitle !== null) return;
-    if (!isServerThread && onOpenProjectSettings === undefined) return;
+    const addFolderMembers = resolveGroupedAddFolderProjects({
+      project: activeProject,
+      projects,
+      settings: projectGroupingSettings,
+      primaryEnvironmentId,
+    });
+    const canShowAddFolder = addFolderMembers.length > 0;
+    if (!isServerThread && onOpenProjectSettings === undefined && !canShowAddFolder) return;
     event.preventDefault();
     if (!isServerThread) {
       const api = readLocalApi();
       if (!api) return;
       void api.contextMenu
         .show(
-          [{ id: "project-settings", label: gt`Project settings`, icon: "settings" }],
+          [
+            ...(onOpenProjectSettings !== undefined
+              ? [{ id: "project-settings", label: gt`Project settings`, icon: "settings" }]
+              : []),
+            ...(canShowAddFolder && activeProject
+              ? [
+                  {
+                    id: "add-folder",
+                    label: gt`Add folder`,
+                    icon: "folder-plus",
+                    ...(!addFolderMembers.some(canAddFolderToProjectNow) ? { disabled: true } : {}),
+                  },
+                ]
+              : []),
+          ],
           { x: event.clientX, y: event.clientY },
           contextMenuSourceOf(event),
         )
         .then((action) => {
           if (action === "project-settings") onOpenProjectSettings?.();
+          else if (action === "add-folder" && activeProject) {
+            openAddTrackedFolderDialog(
+              scopeProjectRef(activeProject.environmentId, activeProject.id),
+              addFolderMembers.map((member) => scopeProjectRef(member.environmentId, member.id)),
+            );
+          }
         });
       return;
     }

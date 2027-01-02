@@ -95,6 +95,11 @@ import {
   UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
+import {
+  canAddFolderToProjectNow,
+  openAddTrackedFolderDialog,
+  projectSupportsAddFolder,
+} from "../state/addTrackedFolder";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -2192,6 +2197,32 @@ function OpenCommandPaletteDialog(props: {
         });
       },
     });
+    const addFolderMembers = contextualProjectGroup.memberProjects.filter(projectSupportsAddFolder);
+    if (addFolderMembers.length > 0) {
+      const preferredMember =
+        (contextualProjectRef
+          ? addFolderMembers.find(
+              (member) =>
+                member.environmentId === contextualProjectRef.environmentId &&
+                member.id === contextualProjectRef.projectId,
+            )
+          : undefined) ?? addFolderMembers[0]!;
+      actionItems.push({
+        kind: "action",
+        value: "action:add-folder",
+        searchTerms: ["project", "folder", "repository", "repo", "track", "workspace", "add"],
+        title: gt`Add folder`,
+        description: contextualProjectGroup.displayName,
+        icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
+        ...(!addFolderMembers.some(canAddFolderToProjectNow) ? { disabled: true } : {}),
+        run: async () => {
+          openAddTrackedFolderDialog(
+            scopeProjectRef(preferredMember.environmentId, preferredMember.id),
+            addFolderMembers.map((member) => scopeProjectRef(member.environmentId, member.id)),
+          );
+        },
+      });
+    }
   }
 
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
