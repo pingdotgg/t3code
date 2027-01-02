@@ -720,6 +720,77 @@ it.layer(
     }),
   );
 
+  it.effect("limits NVM for Windows updates to the npm package its proxy runs", () =>
+    Effect.gen(function* () {
+      const root = yield* makeTempDir("t3-nvm-windows");
+      const shim = NodePath.join(root, "data", ".shim");
+      const proxy = NodePath.join(root, "data", "proxy.exe");
+      const cli = NodePath.join(shim, "package-tool.exe");
+      const node = NodePath.join(shim, "node.exe");
+      const prefix = NodePath.join(root, "versions", "v26.13.1");
+      const pkg = NodePath.join(prefix, "node_modules", "@example", "package-tool");
+      const wrapper = NodePath.join(prefix, "package-tool.cmd");
+      writeExecutable(proxy);
+      writeExecutable(node);
+      NodeFS.linkSync(proxy, cli);
+      writeExecutable(NodePath.join(prefix, "node.exe"));
+      writeExecutable(NodePath.join(prefix, "npm.cmd"));
+      writeExecutable(NodePath.join(pkg, "bin", "tool.js"));
+      NodeFS.writeFileSync(
+        NodePath.join(pkg, "package.json"),
+        JSON.stringify({ name: "@example/package-tool", bin: { "package-tool": "bin/tool.js" } }),
+      );
+      const head =
+        "@ECHO off\nGOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n";
+      const target = '"%dp0%\\node_modules\\@example\\package-tool\\bin\\tool.js"';
+      const nodeWrapper = (elsePathext: string, launchPathext: string) =>
+        `${head}\nIF EXIST "%dp0%\\node.exe" (\n  SET "_prog=%dp0%\\node.exe"\n) ELSE (\n  SET "_prog=node"\n${elsePathext})\n\n` +
+        `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & ${launchPathext}"%_prog%"  ${target} %*\n`;
+      const direct = `${head}${target}   %*\n`;
+      const updateFor = (script: string) => {
+        NodeFS.writeFileSync(wrapper, script.replaceAll("\n", "\r\n"));
+        return resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: cli,
+          env: { PATH: shim },
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner((_command, args) =>
+              args[0] === "--nvm-shim-version"
+                ? "2.1.0\r\n"
+                : `${prefix}${NodePath.sep}node.exe\r\n`,
+            ),
+          ),
+          Effect.map((capabilities) => capabilities.update),
+        );
+      };
+
+      const owned = {
+        executable: NodePath.join(prefix, "npm.cmd"),
+        args: expect.arrayContaining(["--prefix", prefix, "@example/package-tool@latest"]),
+      };
+      for (const script of [
+        direct,
+        nodeWrapper("  SET PATHEXT=%PATHEXT:;.JS;=;%\n", ""),
+        nodeWrapper("", "set PATHEXT=%PATHEXT:;.JS;=;% & "),
+      ]) {
+        expect(yield* updateFor(script)).toMatchObject(owned);
+      }
+
+      writeExecutable(NodePath.join(pkg, "bin", "other.js"));
+      expect(yield* updateFor(direct.replace("tool.js", "other.js"))).toBeNull();
+      expect(yield* updateFor(`${head}other.exe\nexit /b 0\n${target}   %*\n`)).toBeNull();
+      const shadow = NodePath.join(prefix, "package-tool.exe");
+      writeExecutable(shadow);
+      expect(yield* updateFor(direct)).toBeNull();
+      NodeFS.unlinkSync(shadow);
+      NodeFS.unlinkSync(cli);
+      NodeFS.copyFileSync(proxy, cli);
+      expect(yield* updateFor(direct)).toBeNull();
+    }),
+  );
+
   it.effect.skipIf(!symlinksSupported)(
     "switches to pnpm updates when the real path lives in pnpm's global store",
     () =>

@@ -590,9 +590,10 @@ const resolveNpmGlobalLatestVersion = Effect.fn("resolveNpmGlobalLatestVersion")
   packageName: string,
   npmPrefix: string,
   env: NodeJS.ProcessEnv,
+  executable: string,
 ): Effect.fn.Return<string | null, never, ProviderMaintenanceResolverServices> {
   // Match the updater's npm and environment.
-  const npmPath = yield* resolveCommandPath("npm", {
+  const npmPath = yield* resolveCommandPath(executable, {
     env: { ...(yield* HostProcess.Environment), ...env },
   });
   if (!npmPath) return null;
@@ -628,7 +629,7 @@ const resolveNpmGlobalLatestVersion = Effect.fn("resolveNpmGlobalLatestVersion")
   if (Option.isSome(versions) && versions.value.has(packageName)) {
     return versions.value.get(packageName) ?? null;
   }
-  return yield* resolveNpmGlobalLatestVersion(packageName, npmPrefix, env);
+  return yield* resolveNpmGlobalLatestVersion(packageName, npmPrefix, env, executable);
 });
 
 // npm names the tarball `${name}-${version}.tgz`, dropping a scope's `@` and its `/`.
@@ -1111,15 +1112,21 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
   }
 
   // npm proof outranks a containing Homebrew keg; Homebrew Node globals still belong to npm.
-  const npmPrefix = yield* resolveNpmGlobalPrefix(context, packageName);
+  const nvmProxy =
+    context.platform === "win32" &&
+    /\/\.shim\/[^/]+\.exe$/.test(normalizeCommandPath(context.realCommandPath));
+  const npmPrefix = nvmProxy
+    ? yield* resolveNvmWindowsNpmPrefix(context, packageName)
+    : yield* resolveNpmGlobalPrefix(context, packageName);
   if (npmPrefix) {
     npmProviderPackageNames.add(packageName);
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
+    const npm = nvmProxy ? (yield* Path.Path).join(npmPrefix, "npm.cmd") : "npm";
     // npm 12 requires script approval to install native binaries; older npm only warns about the flag.
     const capabilities = makeProviderMaintenanceCapabilities({
       provider: definition.provider,
       packageName,
-      updateExecutable: "npm",
+      updateExecutable: npm,
       updateArgs: [
         "install",
         "-g",
@@ -1133,15 +1140,19 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
       // Inside min-release-age `@latest` installs an older release than the
       // registry's tag, so only npm's own answer is worth advertising.
       latestVersion: null,
-      lookupLatestVersion: resolveNpmGlobalLatestVersion(packageName, npmPrefix, context.env).pipe(
-        Effect.provideContext(services),
-      ),
+      lookupLatestVersion: resolveNpmGlobalLatestVersion(
+        packageName,
+        npmPrefix,
+        context.env,
+        npm,
+      ).pipe(Effect.provideContext(services)),
     });
     return {
       ...capabilities,
       latestVersionCacheKey: [
         "npm-global",
         normalizeCommandPath(npmPrefix),
+        normalizeCommandPath(npm),
         packageName,
         environmentCacheKey(context.env),
       ].join("\0"),
@@ -1331,6 +1342,84 @@ const isVoltaPackageInstall = Effect.fn("isVoltaPackageInstall")(function* (
     script === '#!/bin/bash\nvolta run "$(basename $0)" "$@"'
   );
 });
+
+const decodeNpmManifest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ name: Schema.String, bin: Schema.Record(Schema.String, Schema.String) }),
+  ),
+);
+
+// Whole-file matches of the wrappers npm's cmd-shim writes: a native binary, then a Node script.
+// cmd-shim 9.0.2 moved the PATHEXT edit from the ELSE block to the launch line.
+const NPM_CMD_SHIM_HEAD = String.raw`^@ECHO off\nGOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n`;
+const NPM_CMD_SHIM_TARGET = String.raw`"%dp0%\\(node_modules\\[^"%\n]+)" +%\*\n$`;
+const NPM_CMD_SHIMS = [
+  new RegExp(NPM_CMD_SHIM_HEAD + NPM_CMD_SHIM_TARGET),
+  new RegExp(
+    NPM_CMD_SHIM_HEAD +
+      String.raw`\nIF EXIST "%dp0%\\node\.exe" \(\n  SET "_prog=%dp0%\\node\.exe"\n\) ELSE \(\n  SET "_prog=node"\n` +
+      String.raw`(?:  SET PATHEXT=%PATHEXT:;\.JS;=;%\n)?\)\n\n` +
+      String.raw`endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & (?:set PATHEXT=%PATHEXT:;\.JS;=;% & )?"%_prog%" +` +
+      NPM_CMD_SHIM_TARGET,
+  ),
+];
+
+function parseNpmCmdShimTarget(wrapper: string): string | null {
+  const text = wrapper.replaceAll("\r\n", "\n");
+  for (const shim of NPM_CMD_SHIMS) {
+    const target = shim.exec(text)?.[1];
+    if (target) return target;
+  }
+  return null;
+}
+
+// NVM for Windows 2.x hard-links each CLI to proxy.exe. Its sibling node shim selects
+// the same version for this working directory, even with a separate install root.
+const resolveNvmWindowsNpmPrefix = Effect.fn("resolveNvmWindowsNpmPrefix")(
+  function* (context: ProviderMaintenanceResolutionContext, packageName: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { dir, base, name } = path.parse(context.realCommandPath);
+    if (path.basename(context.resolvedCommandPath).toLowerCase() !== base.toLowerCase()) {
+      return null;
+    }
+    const proxy = yield* fs.lstat(path.join(dir, "..", "proxy.exe"));
+    const cli = yield* fs.stat(context.realCommandPath);
+    const ino = Option.getOrNull(proxy.ino);
+    if (!ino || cli.dev !== proxy.dev || Option.getOrNull(cli.ino) !== ino) return null;
+
+    const node = path.join(dir, "node.exe");
+    if ((yield* fs.lstat(node)).type !== "File") return null;
+    const version = yield* runProbe(node, ["--nvm-shim-version"], context.env);
+    if (!version || !satisfiesSemverRange(version, ">=2.0.0")) return null;
+    const active = nonEmptyString(yield* runProbe(node, ["-p", "process.execPath"], context.env));
+    if (!active || !path.isAbsolute(active) || path.basename(active).toLowerCase() !== "node.exe") {
+      return null;
+    }
+    if ((yield* fs.lstat(active)).type !== "File") return null;
+    const prefix = path.dirname(active);
+    // The proxy tries .exe before .cmd. A leftover npm wrapper alone cannot prove ownership.
+    if (yield* fs.exists(path.join(prefix, base))) return null;
+    const wrapper = yield* readWrapperScript(path.join(prefix, `${name}.cmd`));
+    const target = parseNpmCmdShimTarget(wrapper);
+    if (!target) return null;
+    const pkg = path.join(prefix, "node_modules", ...packageName.split("/"));
+    const manifest = Option.getOrNull(
+      decodeNpmManifest(yield* fs.readFileString(path.join(pkg, "package.json"))),
+    );
+    if (manifest?.name !== packageName) return null;
+    const bin = manifest.bin[name];
+    if (!bin) return null;
+    const actual = normalizeCommandPath(
+      yield* fs.realPath(path.join(prefix, ...target.split("\\"))),
+    );
+    return actual.startsWith(normalizeCommandPath(pkg) + "/") &&
+      actual === normalizeCommandPath(path.join(pkg, bin))
+      ? prefix
+      : null;
+  },
+  Effect.orElseSucceed(() => null),
+);
 
 const resolveNpmGlobalPrefix = Effect.fn("resolveNpmGlobalPrefix")(function* (
   context: ProviderMaintenanceResolutionContext,
