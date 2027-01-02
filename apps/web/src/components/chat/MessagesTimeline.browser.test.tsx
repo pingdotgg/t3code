@@ -26,6 +26,7 @@ import {
   useState,
   type ComponentProps,
   type ReactElement,
+  useLayoutEffect,
 } from "react";
 import { createPortal } from "react-dom";
 import * as DateTime from "effect/DateTime";
@@ -1712,6 +1713,56 @@ describe("MessagesTimeline citations", () => {
       </div>
     );
   }
+
+  it("keeps the reader's row still when earlier turns take long to draw", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-slow-${Math.random().toString(36).slice(2)}`;
+    const turn = (name: string, lines: number) => [
+      message(`${name} question`, {}, `${name}-user`),
+      message(
+        `${name} reply\n\n${"body line\n\n".repeat(lines)}`,
+        { role: "assistant" },
+        `${name}-assistant`,
+      ),
+    ];
+    const recent = turn("recent", 20);
+    const all = [...turn("earlier", 80), ...recent];
+    let loadEarlier = () => {};
+    function SlowHistory() {
+      const [entries, setEntries] = useState(recent);
+      loadEarlier = () => setEntries(all);
+      useLayoutEffect(() => {
+        // Stands in for a long reply: time passes between the list taking the rows and measuring them.
+        if (entries === all) vi.setSystemTime(400);
+      }, [entries]);
+      return (
+        <CitationFollowTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          citationRequest={null}
+        />
+      );
+    }
+    await using screen = await renderElement(<SlowHistory />);
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const rowTop = () =>
+      screen.container
+        .querySelector('[data-timeline-row-id="entry-recent-assistant"]')
+        ?.getBoundingClientRect().top ?? Number.NaN;
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+    await userEvent.wheel(viewport, { delta: { y: -2_000 } });
+    await vi.waitFor(() => expect(viewport.scrollTop).toBe(0));
+    const before = rowTop();
+
+    using _clock = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.setSystemTime(0);
+    await act(() => loadEarlier());
+
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(1_000);
+      expect(Math.abs(rowTop() - before)).toBeLessThanOrEqual(2);
+    });
+  });
 
   it("releases follow when a diagonal wheel over the minimap scrolls the timeline up", async () => {
     setup();
