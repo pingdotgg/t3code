@@ -104,9 +104,14 @@ it("opens the picker on the first press and reacts to its own comment", async ()
 
   // The first press swaps the button for the popover's own, so focus must survive the swap.
   addReaction("first").element().focus();
+  let focusedAfterPress: Element | null = null;
+  window.addEventListener("click", () => (focusedAfterPress = document.activeElement), {
+    once: true,
+  });
   for (const key of ["{Enter}", " "]) {
     await userEvent.keyboard(key);
     await expect.element(choices.first()).toHaveFocus();
+    expect(focusedAfterPress).toBe(addReaction("first").element());
     await userEvent.keyboard("{Escape}");
     await expect.element(addReaction("first")).toHaveFocus();
   }

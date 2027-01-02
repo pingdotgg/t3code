@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/contracts/pullRequest";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { SmilePlusIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
@@ -47,6 +47,7 @@ export function ReactionBar({
   const locale = useLocale();
   const [pickerMounted, setPickerMounted] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerTriggerRef = useRef<HTMLButtonElement>(null);
   const [pending, setPending] = useState(EMPTY_PENDING_REACTIONS);
   const values = retainPendingPullRequestReactions(reactions, pending);
   if (values.size !== pending.size) setPending(values);
@@ -106,16 +107,19 @@ export function ReactionBar({
           {...pickerButtonProps}
           aria-haspopup="dialog"
           aria-expanded={false}
-          onClick={() => {
+          onClick={(event) => {
+            const hadFocus = document.activeElement === event.currentTarget;
             // Mounted closed first, because Base UI skips the opening animation of one mounted open.
             flushSync(() => setPickerMounted(true));
+            // Replacing the focused button would otherwise drop focus to the page.
+            if (hadFocus) pickerTriggerRef.current?.focus({ preventScroll: true });
             setPickerOpen(true);
           }}
         />
       ) : null}
       {canReact && pickerMounted ? (
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-          <PopoverTrigger render={<button {...pickerButtonProps} />} />
+          <PopoverTrigger ref={pickerTriggerRef} render={<button {...pickerButtonProps} />} />
           <PopoverPopup align="start" side="top" padding="compact">
             <div className="flex items-center gap-0.5">
               {PULL_REQUEST_REACTION_ORDER.map((content) => {
