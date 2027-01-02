@@ -4068,6 +4068,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       addComposerImage,
       addComposerImagesToDraft,
       addComposerFilesToDraft,
+      startPreparedImageUpload: (image) => {
+        if (!attachmentUploadsCapabilityKnown || !supportsAttachmentUploads || !canOperateThread) {
+          return;
+        }
+        startAttachmentUpload({ environmentId, image, draftTarget: attachmentDraftTarget });
+      },
       removeComposerImageFromDraft,
       insertAttachmentReferences,
       createLocalFileFallbackPathResolver,

@@ -35,6 +35,11 @@ vi.mock("../../lib/imageCompression", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/imageCompression")>()),
   prepareImageForAttachment: compression.prepare,
 }));
+const uploads = vi.hoisted(() => ({ release: vi.fn() }));
+vi.mock(import("../../lib/attachmentUploadQueue"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  releaseAttachmentUpload: uploads.release,
+}));
 vi.mock("../../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: vi.fn() }));
 
 type IntakeInput = Parameters<typeof useComposerAttachmentIntake>[0];
@@ -159,6 +164,7 @@ it.each(["available", "full", "duplicate"] as const)(
             addComposerImage: (image) => store.addImages(question, [image]),
             addComposerImagesToDraft: (images) => store.addImages(question, images),
             addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
+            startPreparedImageUpload: () => {},
             removeComposerImageFromDraft: () => {},
             insertAttachmentReferences: () => false,
           }}
@@ -258,6 +264,7 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     addComposerImage: (image) => addImages([image]),
     addComposerImagesToDraft: addImages,
     addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
+    startPreparedImageUpload: () => {},
     removeComposerImageFromDraft: () => {},
     insertAttachmentReferences: () => false,
   } satisfies IntakeInput;
@@ -291,6 +298,76 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
   expect(composerImagesRef.current).toHaveLength(2);
 });
 
+it("uploads each image once it is ready, and releases one removed before the batch joins", async () => {
+  const target = DraftId.make("intake-early-upload");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  uploads.release.mockReset();
+  const secondCompression = deferred<void>();
+  compression.prepare
+    .mockReset()
+    .mockImplementationOnce(compress)
+    .mockImplementationOnce(async (file: File) => {
+      await secondCompression.promise;
+      return compress(file);
+    });
+  const startPreparedImageUpload = vi.fn<IntakeInput["startPreparedImageUpload"]>();
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={{
+        isPasteAsTextShortcutTaken: () => false,
+        activeThreadId: ThreadId.make("thread"),
+        activePendingProgress: null,
+        activePendingIsResponding: false,
+        pendingUserInputs: [],
+        supportsQuestionAttachments: false,
+        isLiteralPendingAnswer: false,
+        projectSelectionRequired: false,
+        questionAttachmentTarget: null,
+        attachmentTargetKey: target,
+        attachmentDraftTarget: target,
+        fileStagingLimit: null,
+        indirectUploadRoute: null,
+        promptRef: { current: "" },
+        composerImagesRef: { current: [] },
+        composerFilesRef: { current: [] },
+        composerEditorRef: { current: null },
+        isRevertingCheckpointRef: { current: false },
+        setThreadError: () => {},
+        countReservedAttachments: () => 0,
+        addComposerImage: (image) => store.addImages(target, [image]),
+        addComposerImagesToDraft: (images) => store.addImages(target, images),
+        addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
+        startPreparedImageUpload,
+        removeComposerImageFromDraft: () => {},
+        insertAttachmentReferences: () => false,
+      }}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+
+  const attaching = intake.addComposerAttachments([
+    pastedImage(1),
+    new File([new Uint8Array(200).fill(2)], "other.png", { type: "image/png" }),
+  ]);
+  const [first, second] = getPreparingComposerImages(target).map(({ id }) => id);
+  await vi.waitFor(() => expect(startPreparedImageUpload).toHaveBeenCalledOnce());
+  expect(startPreparedImageUpload.mock.calls[0]![0].id).toBe(first);
+  expect(store.getComposerDraft(target)?.images ?? []).toEqual([]);
+
+  intake.removeComposerImage(first!);
+  await act(async () => {
+    secondCompression.resolve();
+    await attaching;
+  });
+  expect(startPreparedImageUpload.mock.calls.map(([image]) => image.id)).toEqual([first, second]);
+  expect(uploads.release.mock.calls).toEqual([[first]]);
+  expect(store.getComposerDraft(target)?.images.map(({ id }) => id)).toEqual([second]);
+});
+
 it("keeps a file whose bytes differ from a held file with the same name, type and size", async () => {
   const target = DraftId.make("intake-distinct-files");
   const store = useComposerDraftStore.getState();
@@ -322,6 +399,7 @@ it("keeps a file whose bytes differ from a held file with the same name, type an
         addComposerImage: (image) => [image.id],
         addComposerImagesToDraft: () => [],
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
+        startPreparedImageUpload: () => {},
         removeComposerImageFromDraft: () => {},
         insertAttachmentReferences: () => false,
       }}
@@ -384,6 +462,7 @@ it("keeps an edited copy of a file restored after reload without its bytes", asy
         addComposerImage: (image) => [image.id],
         addComposerImagesToDraft: () => [],
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
+        startPreparedImageUpload: () => {},
         removeComposerImageFromDraft: () => {},
         insertAttachmentReferences: () => false,
       }}
@@ -436,6 +515,7 @@ it("names folded pastes from the draft's current files", async () => {
       if (rejectNext) return { addedIds: [], committedIds: [] };
       return store.addFiles(target, files);
     },
+    startPreparedImageUpload: () => {},
     removeComposerImageFromDraft: () => {},
     insertAttachmentReferences: () => false,
   } satisfies IntakeInput;
@@ -541,6 +621,7 @@ it("falls back to local file paths when files exceed attachment limits", async (
     addComposerImage: (image) => [image.id],
     addComposerImagesToDraft: () => [],
     addComposerFilesToDraft,
+    startPreparedImageUpload: () => {},
     removeComposerImageFromDraft: () => {},
     insertAttachmentReferences: () => false,
     createLocalFileFallbackPathResolver: () => (file) => pathsByFile.get(file) ?? null,
@@ -677,6 +758,7 @@ it.each([
         addComposerImage: (image) => [image.id],
         addComposerImagesToDraft: () => [],
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
+        startPreparedImageUpload: () => {},
         removeComposerImageFromDraft: () => {},
         insertAttachmentReferences: (references, selection) => {
           const prompt = promptRef.current;
@@ -755,6 +837,7 @@ it("adds a pasted file whose held match was removed while a path fallback ran", 
         addComposerImage: (image) => [image.id],
         addComposerImagesToDraft: () => [],
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
+        startPreparedImageUpload: () => {},
         removeComposerImageFromDraft: () => {},
         insertAttachmentReferences: () => false,
         createLocalFileFallbackPathResolver: () => (file) =>

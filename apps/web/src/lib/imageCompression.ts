@@ -13,7 +13,7 @@ import {
   createCanvas,
   type EncodeCanvas,
   encodeCanvasOnThisThread,
-  fitImageToMaxEdge,
+  fitImageWithThumbnail,
   iccProfileIsDisplayP3,
   type ImageSize,
   MAX_IMAGE_METADATA_BYTES,
@@ -330,6 +330,9 @@ async function renderComposerImageThumbnail(file: File, resize = true): Promise<
   if (isHeicImageFile(file)) return prepareHeicImage(file, resize).thumbnail;
   // Placeholders thumbnail the uncompressed source, which can be big enough to OOM the decode.
   if (!canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return null;
+  if (resize && downscalableImageMimeType(file.type)) {
+    return (await fitImageFileToMaxEdge(file))?.thumbnail ?? null;
+  }
   try {
     const inWorker = await runInImageWorker({ kind: "thumbnail", file });
     if (inWorker) return inWorker.value;
@@ -498,26 +501,69 @@ export async function compressImageForStash(
   }
 }
 
-async function fitImageFileToMaxEdge(
-  file: File,
-): Promise<{ file: File; imageSize: ImageSize } | null> {
+/** A read that never settles gives up its turn after this, so it cannot block later images. */
+const DECODE_TURN_LIMIT_MS = 30_000;
+let decodeTurn = Promise.resolve();
+
+/** Preparing tiles ask for every image at once, so keep only one full-size bitmap alive. */
+function inDecodeTurn<T>(work: () => Promise<T>): Promise<T> {
+  const result = decodeTurn.then(work);
+  decodeTurn = decodeTurn.then(
+    () =>
+      new Promise((resolve) => {
+        const timer = setTimeout(resolve, DECODE_TURN_LIMIT_MS);
+        const finish = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        result.then(finish, finish);
+      }),
+  );
+  return result;
+}
+
+interface FittedImageFile {
+  /** `null` when the image already fits. */
+  fitted: { file: File; imageSize: ImageSize } | null;
+  thumbnail: string | null;
+}
+
+const fittedImageFiles = new WeakMap<File, Promise<FittedImageFile | null>>();
+
+/** Shared by an image's tile and its attachment. `null` when the image could not be processed. */
+function fitImageFileToMaxEdge(file: File): Promise<FittedImageFile | null> {
+  const cached = fittedImageFiles.get(file);
+  if (cached) return cached;
   const mimeType = downscalableImageMimeType(file.type);
-  if (!mimeType || !canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return null;
-  try {
-    const fitted =
-      (await runInImageWorker({ kind: "fit", file, mimeType, quality: QUALITY_STEPS[0] })) ??
-      ({ value: await fitImageToMaxEdge(file, mimeType, QUALITY_STEPS[0], encodeCanvas) } as const);
-    if (!fitted.value) return null;
-    return {
-      file: new File([fitted.value.blob], file.name, {
+  if (!mimeType || !canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
+    return Promise.resolve(null);
+  }
+  const fitting = inDecodeTurn(() => renderFittedImageFile(file, mimeType)).catch(() => null);
+  fittedImageFiles.set(file, fitting);
+  return fitting;
+}
+
+async function renderFittedImageFile(file: File, mimeType: string): Promise<FittedImageFile> {
+  const quality = QUALITY_STEPS[0];
+  let result = (await runInImageWorker({ kind: "fit", file, mimeType, quality }))?.value;
+  if (!result) {
+    const rendered = await fitImageWithThumbnail(file, mimeType, quality, encodeCanvas);
+    result = {
+      fitted: rendered.fitted,
+      thumbnail: rendered.thumbnail && (await readFileAsDataUrl(rendered.thumbnail)),
+    };
+  }
+  const { fitted, thumbnail } = result;
+  return {
+    fitted: fitted && {
+      file: new File([fitted.blob], file.name, {
         type: mimeType,
         lastModified: file.lastModified,
       }),
-      imageSize: fitted.value.imageSize,
-    };
-  } catch {
-    return null;
-  }
+      imageSize: fitted.imageSize,
+    },
+    thumbnail,
+  };
 }
 
 /** A readable header is not proof: a truncated file keeps its dimensions but fails to decode. */
@@ -540,12 +586,13 @@ export async function compressImageToByteLimit(
 ): Promise<CompressImageFileResult> {
   if (file.size === 0) return { ok: false, reason: "unreadable" };
   const resize = options?.resize ?? true;
-  const fitted = resize ? await fitImageFileToMaxEdge(file) : null;
+  const decoded = resize ? await fitImageFileToMaxEdge(file) : null;
+  const fitted = decoded?.fitted;
   if (fitted && fitted.file.size <= maxBytes) {
     return { ok: true, file: fitted.file, recompressed: true, imageSize: fitted.imageSize };
   }
   if (!fitted && file.size <= maxBytes) {
-    return (await isDecodableImage(file))
+    return decoded || (await isDecodableImage(file))
       ? { ok: true, file, recompressed: false }
       : { ok: false, reason: "unreadable" };
   }
@@ -582,8 +629,6 @@ const heicPreparations = new WeakMap<
     thumbnail: Promise<string | null>;
   }
 >();
-// Preparing tiles share full-size decodes, so keep only one HEIC bitmap alive at a time.
-let heicPreparationQueue = Promise.resolve();
 
 function prepareHeicImage(file: File, resize = true) {
   const cached = heicPreparations.get(file);
@@ -592,12 +637,8 @@ function prepareHeicImage(file: File, resize = true) {
   const thumbnail = new Promise<string | null>((resolve) => {
     resolveThumbnail = resolve;
   });
-  const image = heicPreparationQueue
-    .then(() => convertHeicImage(file, resolveThumbnail, resize))
-    .finally(() => resolveThumbnail(null));
-  heicPreparationQueue = image.then(
-    () => undefined,
-    () => undefined,
+  const image = inDecodeTurn(() => convertHeicImage(file, resolveThumbnail, resize)).finally(() =>
+    resolveThumbnail(null),
   );
   const preparation = { resize, image, thumbnail };
   heicPreparations.set(file, preparation);

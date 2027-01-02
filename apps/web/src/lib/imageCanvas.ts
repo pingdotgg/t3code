@@ -242,28 +242,33 @@ export const encodeCanvasOnThisThread: EncodeCanvas = async (
   return blob?.type === mimeType ? blob : null;
 };
 
-/** `null` when the image already fits, or the browser cannot draw or encode it. */
-export async function fitImageToMaxEdge(
+export interface FittedImage {
+  /** `null` when the image already fits, or the browser cannot draw or encode it. */
+  fitted: { blob: Blob; imageSize: ImageSize } | null;
+  thumbnail: Blob | null;
+}
+
+/** Decoding is most of the work for a full-size photo, so one decode serves both results. */
+export async function fitImageWithThumbnail(
   file: Blob,
   mimeType: string,
   quality: number,
   encode: EncodeCanvas,
-): Promise<{ blob: Blob; imageSize: ImageSize } | null> {
+): Promise<FittedImage> {
   const header = readImageDimensions(
     new Uint8Array(await file.slice(0, IMAGE_DIMENSIONS_HEADER_BYTES).arrayBuffer()),
   );
-  if (!header || !fitImageAttachmentSize(header)) return null;
+  const colorSpace = await readImageColorSpace(file);
   const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   try {
-    const imageSize = fitImageAttachmentSize(bitmap);
-    if (!imageSize) return null;
-    const colorSpace = await readImageColorSpace(file);
-    const target = createCanvas(imageSize.width, imageSize.height, colorSpace);
-    if (!target) return null;
+    const thumbnail = await renderThumbnailFromBitmap(bitmap, colorSpace, encode);
+    const imageSize = header && fitImageAttachmentSize(bitmap);
+    const target = imageSize && createCanvas(imageSize.width, imageSize.height, colorSpace);
+    if (!imageSize || !target) return { fitted: null, thumbnail };
     target.context.imageSmoothingQuality = "high";
     target.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
     const blob = await encode(target.canvas, colorSpace, quality, mimeType);
-    return blob ? { blob, imageSize } : null;
+    return { fitted: blob && { blob, imageSize }, thumbnail };
   } finally {
     bitmap.close();
   }
