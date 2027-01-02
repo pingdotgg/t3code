@@ -83,6 +83,31 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         });
       }),
     );
+
+    it.effect("keeps different model providers separate within the same Codex home", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+        const shadowHome = path.join(sharedHome, "overlay");
+        const launchArgs = '-c model_provider="proxy"';
+
+        const native = yield* resolveCodexHomeLayout(decodeCodexSettings({ homePath: sharedHome }));
+        const proxy = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, launchArgs }),
+        );
+        const otherProxy = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, launchArgs: '-c model_provider="other"' }),
+        );
+        const proxyOverlay = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome, launchArgs }),
+        );
+
+        expect(proxy.sharedHomePath).toBe(native.sharedHomePath);
+        expect(proxy.continuationKey).not.toBe(native.continuationKey);
+        expect(otherProxy.continuationKey).not.toBe(proxy.continuationKey);
+        expect(proxyOverlay.continuationKey).toBe(proxy.continuationKey);
+      }),
+    );
   });
 
   describe("materializeCodexShadowHome", () => {
