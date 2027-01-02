@@ -66,6 +66,7 @@ import {
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
   CloudSpeechModelId,
+  OpenRouterRetention,
   SpeechAcceleration,
   SpeechCorrectionCue,
   SpeechCustomWords,
@@ -428,6 +429,7 @@ export const VoiceTranscriptionDestination = Schema.Union([
     environmentId: EnvironmentId,
     provider: Schema.Literal("openrouter"),
     model: CloudSpeechModelId,
+    retention: Schema.optionalKey(OpenRouterRetention),
   }),
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;

@@ -60,7 +60,7 @@ const withSource = (
               openrouter: false,
               elevenlabs: false,
             }),
-          models: Effect.succeed([]),
+          models: () => Effect.succeed([]),
           setKey: () => Effect.void,
           transcribe: () => Effect.succeed(""),
         }),

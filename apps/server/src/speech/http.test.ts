@@ -94,7 +94,7 @@ const makeCloudSpeech = (overrides: Partial<CloudSpeech.CloudSpeech["Service"]> 
           openrouter: false,
           elevenlabs: false,
         }),
-      models: Effect.succeed([]),
+      models: () => Effect.succeed([]),
       setKey: () => Effect.void,
       transcribe: () => Effect.succeed(""),
       ...overrides,
@@ -410,7 +410,7 @@ effectIt.effect(
                 configured(warm);
                 return { openai: stored, xai: false };
               }),
-            models: Effect.succeed([{ id: "acme/transcribe-1", name: "Acme Transcribe" }]),
+            models: () => Effect.succeed([{ id: "acme/transcribe-1", name: "Acme Transcribe" }]),
             setKey: (provider, key) =>
               Effect.sync(() => {
                 save(provider, key);
@@ -419,8 +419,8 @@ effectIt.effect(
                   Redacted.isRedacted(key) &&
                   Redacted.value(key) === "fixture";
               }),
-            transcribe: (provider, bytes, _options, model, encoding) => {
-              transcribe(provider, model, encoding, bytes);
+            transcribe: (provider, bytes, _options, model, encoding, retention) => {
+              transcribe(provider, model, encoding, bytes, ...(retention ? [retention] : []));
               return Effect.fail(
                 new CloudSpeechError({
                   provider,
@@ -550,6 +550,17 @@ effectIt.effect(
         "acme/transcribe-1",
         "float32",
         new Uint8Array(4),
+      );
+      yield* call(
+        "openrouter/transcribe?model=acme%2Ftranscribe-1%3Afree&retention=account",
+        audio,
+      );
+      expect(transcribe).toHaveBeenLastCalledWith(
+        "openrouter",
+        "acme/transcribe-1:free",
+        "float32",
+        new Uint8Array(4),
+        "account",
       );
       // Naming a path on the environment needs filesystem access, not only settings access.
       const linkSynthesisModel = yield* Effect.promise(() =>

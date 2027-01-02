@@ -245,11 +245,13 @@ it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
   }),
 );
 
-it.effect("uploads to OpenRouter only for a listed exact model, as zero-retention JSON WAV", () =>
+it.effect("uploads to OpenRouter only for a listed exact model, as JSON WAV", () =>
   Effect.gen(function* () {
     const upstream = vi.fn<typeof fetch>(async (input) =>
       new URL(String(input)).pathname.endsWith("/models")
-        ? Response.json({ data: [{ id: "acme/transcribe-1" }, { id: "acme/transcribe-2" }] })
+        ? Response.json({
+            data: [{ id: "acme/transcribe-1" }, { id: "fish-audio/transcribe-2-pro:free" }],
+          })
         : Response.json({ text: "hello" }),
     );
     const service = yield* CloudSpeech.CloudSpeech.pipe(
@@ -272,21 +274,24 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
           new Uint8Array(new Float32Array([0, 0.5]).buffer),
           { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "en" },
           model,
+          "float32",
+          "account",
         )
         .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
     yield* service.setKey("openrouter", Redacted.make("router-key"));
     expect(yield* Effect.flip(transcribe(undefined))).toMatchObject({ provider: "openrouter" });
     upstream.mockResolvedValueOnce(new Response(null, { status: 503 }));
-    expect(yield* Effect.flip(transcribe("acme/transcribe-2"))).toMatchObject({
+    expect(yield* Effect.flip(transcribe("fish-audio/transcribe-2-pro:free"))).toMatchObject({
       reason: "unavailable",
     });
-    expect(yield* Effect.flip(transcribe("acme/delisted"))).toMatchObject({
+    expect(yield* Effect.flip(transcribe("fish-audio/transcribe-2-pro"))).toMatchObject({
       provider: "openrouter",
+      reason: "model-unavailable",
     });
     expect(uploads()).toEqual([]);
-    expect(yield* transcribe("acme/transcribe-2")).toBe("hello");
+    expect(yield* transcribe("fish-audio/transcribe-2-pro:free")).toBe("hello");
     const [[url, init]] = uploads() as [[URL, RequestInit]];
-    expect(new URL(String(upstream.mock.calls[0]![0])).searchParams.get("zdr")).toBe("true");
+    expect(new URL(String(upstream.mock.calls[0]![0])).searchParams.has("zdr")).toBe(false);
     expect(String(url)).toBe("https://openrouter.ai/api/v1/audio/transcriptions");
     expect(init.redirect).toBe("error");
     const headers = new Headers(init.headers);
@@ -295,18 +300,71 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     const body = JSON.parse(yield* Effect.promise(() => new Response(init.body).text())) as {
       model: string;
       models?: unknown;
-      provider: { zdr: boolean };
       input_audio: { format: string; data: string };
     };
     expect(body).toMatchObject({
-      model: "acme/transcribe-2",
-      provider: { zdr: true },
+      model: "fish-audio/transcribe-2-pro:free",
       input_audio: { format: "wav" },
     });
     expect(body.models).toBeUndefined();
+    expect(body).not.toHaveProperty("provider");
     const wav = Buffer.from(body.input_audio.data, "base64");
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(wav.readInt16LE(46)).toBe(16384);
+  }),
+);
+
+it.effect("keeps requesting zero data retention for clients that still promise it", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (!url.pathname.endsWith("/models")) return Response.json({ text: "hello" });
+      const listed = [{ id: "acme/transcribe-1" }, { id: "acme/transcribe-1:free" }];
+      return Response.json({
+        data: url.searchParams.has("zdr") ? listed : [...listed, { id: "acme/transcribe-2" }],
+      });
+    });
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+        ),
+      ),
+    );
+    const fetching = Effect.provideService(FetchHttpClient.Fetch, upstream);
+    const respond = upstream.getMockImplementation()!;
+    upstream.mockImplementation(async (input) =>
+      String(input).includes("zdr=true") ? new Response(null, { status: 503 }) : respond(input),
+    );
+    expect(yield* service.models("account").pipe(fetching)).toHaveLength(3);
+    upstream.mockImplementation(respond);
+    expect(yield* service.models().pipe(fetching)).toEqual([
+      { id: "acme/transcribe-1", name: "acme/transcribe-1" },
+    ]);
+    expect(new URL(String(upstream.mock.lastCall![0])).searchParams.get("zdr")).toBe("true");
+    // Settings lists every model, and knows which ones an earlier choice can't use.
+    expect(yield* service.models("account").pipe(fetching)).toEqual([
+      { id: "acme/transcribe-1", name: "acme/transcribe-1" },
+      { id: "acme/transcribe-1:free", name: "acme/transcribe-1:free", accountRetentionOnly: true },
+      { id: "acme/transcribe-2", name: "acme/transcribe-2", accountRetentionOnly: true },
+    ]);
+    yield* service.setKey("openrouter", Redacted.make("router-key"));
+    yield* service
+      .transcribe(
+        "openrouter",
+        new Uint8Array(new Float32Array([0, 0.5]).buffer),
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        "acme/transcribe-1",
+      )
+      .pipe(fetching);
+    const upload = upstream.mock.lastCall![1]!;
+    expect(JSON.parse(yield* Effect.promise(() => new Response(upload.body).text()))).toMatchObject(
+      { model: "acme/transcribe-1", provider: { zdr: true } },
+    );
   }),
 );
 
@@ -390,7 +448,7 @@ it.effect("keeps the status-specific reason when the provider's error body stall
 );
 
 it.effect(
-  "prewarms the OpenRouter catalog on an OpenRouter key check without weakening the ZDR guard",
+  "prewarms the OpenRouter catalog on an OpenRouter key check without weakening the listed-model guard",
   () => {
     const catalogRequested = Promise.withResolvers<void>();
     const catalog = Promise.withResolvers<Response>();

@@ -23,6 +23,7 @@ import {
   installEnvironmentSpeechModel,
   isSpeechModelBusyError,
   linkEnvironmentSpeechModels,
+  canUseOpenRouterModel,
   requireCloudSpeechKey,
   speechModelDownloadErrorDetail,
   startSpeechSynthesis,
@@ -282,14 +283,28 @@ describe("requireCloudSpeechKey", () => {
       yield* getCloudSpeechKeys(SPEECH_PREPARED).pipe(Effect.provide(httpLayer));
       yield* requireCloudSpeechKey(SPEECH_PREPARED, "openai").pipe(Effect.provide(httpLayer));
       yield* requireCloudSpeechKey(SPEECH_PREPARED, "openrouter").pipe(Effect.provide(httpLayer));
+      yield* requireCloudSpeechKey(SPEECH_PREPARED, "openrouter", "account").pipe(
+        Effect.provide(httpLayer),
+      );
 
       expect(urls).toEqual([
         "/api/voice/cloud/keys",
         "/api/voice/cloud/keys",
         "/api/voice/cloud/keys?warm=openrouter",
+        "/api/voice/cloud/keys?warm=openrouter&retention=account",
       ]);
     }),
   );
+});
+
+it("flags an earlier OpenRouter choice whose model no longer honors zero data retention", () => {
+  const models = [
+    { id: "acme/transcribe-1", name: "One", accountRetentionOnly: true as const },
+    { id: "acme/transcribe-2", name: "Two" },
+  ];
+  expect(canUseOpenRouterModel(models, "acme/transcribe-1", undefined)).toBe(false);
+  expect(canUseOpenRouterModel(models, "acme/transcribe-1", "account")).toBe(true);
+  expect(canUseOpenRouterModel(models, "acme/transcribe-2", undefined)).toBe(true);
 });
 
 describe("speechModelDownloadErrorDetail", () => {
