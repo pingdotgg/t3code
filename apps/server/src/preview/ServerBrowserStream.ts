@@ -6,7 +6,9 @@ import {
   PreviewStreamHostSetup,
 } from "@t3tools/contracts/preview";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -38,6 +40,10 @@ const textDecoder = new TextDecoder();
 
 const MAX_FRAME_WIDTH = 7680;
 const MAX_FRAME_HEIGHT = 4320;
+const PROBE_ANSWER_TIMEOUT_MS = 5_000;
+// A viewer acks a frame only once all of it arrived, so a live link this slow (64 kbit/s)
+// must have time to finish the one it is downloading.
+const SLOWEST_LINK_BYTES_PER_MS = 8;
 const FRAME_CAP_SUPPORTED = JSON.stringify({ type: "frameCapSupported" });
 
 const intValue = (raw: unknown, fallback: number, max: number) => {
@@ -80,8 +86,14 @@ const parseMessage = (chunk: Uint8Array | string): unknown => {
   }
 };
 
+/** Asks a tab's controlling viewer for a sign of life; `claim` runs if it detaches without one. */
+type Challenge = (claim: () => void) => void;
+
 // Request middleware owns tracing, including long-lived WebSocket sessions.
-const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBrowser["Service"]) {
+const makeHandler = Effect.fnUntraced(function* (
+  browser: ServerBrowser.ServerBrowser["Service"],
+  controllers: Map<string, Challenge>,
+) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const url = requestUrl(request);
   if (Option.isNone(url)) return HttpServerResponse.text("Bad Request", { status: 400 });
@@ -178,6 +190,26 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       const window = makePreviewFrameWindow();
       let streamPaused = paused;
       let pending: Frame | null = null;
+      let claimsControl = false;
+      let pendingClaim: (() => void) | null = null;
+      let answered: Deferred.Deferred<void> | null = null;
+      const tabKey = `${threadId}\0${tabId}`;
+      const challenges = yield* Queue.sliding<void>(1);
+      const challenge: Challenge = (claim) => {
+        pendingClaim = claim;
+        Queue.offerUnsafe(challenges, undefined);
+      };
+      const stopControlling = () => {
+        if (controllers.get(tabKey) === challenge) controllers.delete(tabKey);
+      };
+      // Runs before the viewer detaches, so the claim is in place when the tab becomes
+      // unclaimed, whether the timeout or the socket itself ended this stream.
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          stopControlling();
+          pendingClaim?.();
+        }),
+      );
       // Each unacked frame, with Chromium's ack unless it has been released.
       const held: Array<{ readonly frame: Frame; readonly ack: Effect.Effect<void> | null }> = [];
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
@@ -241,7 +273,16 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             case "pointer":
             case "probe": {
               const { _tag: type, ...data } = output;
-              return write(JSON.stringify({ type, ...data }));
+              const sent = write(JSON.stringify({ type, ...data }));
+              if (output._tag !== "control") return sent;
+              if (output.controller === "you") controllers.set(tabKey, challenge);
+              else stopControlling();
+              if (!claimsControl) return sent;
+              claimsControl = false;
+              // The dropped viewer kept this one from getting control when it attached.
+              return output.controller === "unclaimed"
+                ? Effect.andThen(sent, Effect.forkScoped(viewer.input({ type: "takeControl" })))
+                : sent;
             }
             case "gone":
               return gone.pipe(Effect.andThen(Effect.interrupt));
@@ -254,6 +295,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       );
       // Incoming messages share the session span; frame acknowledgements are frequent.
       const receive = Effect.fnUntraced(function* (chunk: Uint8Array | string) {
+        pendingClaim = null;
+        if (answered) Deferred.doneUnsafe(answered, Exit.void);
         const message = parseMessage(chunk);
         if (isPause(message) || isResume(message)) {
           const nextPaused = isPause(message);
@@ -292,9 +335,33 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       const receiveInput = reader.pull.pipe(
         Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),
       );
-      return yield* Effect.raceFirst(Effect.forever(sendOutput), Effect.forever(receiveInput)).pipe(
-        Effect.onInterrupt(() => Effect.sync(() => transport.destroy())),
-      );
+      // A link that dropped without closing would hold control forever. It matters only once
+      // another viewer wants in.
+      if (canOperate) {
+        controllers.get(tabKey)?.(() => {
+          claimsControl = true;
+        });
+      }
+      const answerChallenge = Effect.gen(function* () {
+        yield* Queue.take(challenges);
+        if (pendingClaim === null) return;
+        answered = yield* Deferred.make<void>();
+        if (window.idle()) {
+          window.sent(yield* Clock.currentTimeMillis, true);
+          // Forked: a dead link's full buffer must not hold up the timeout.
+          yield* Effect.forkScoped(write(LATENCY_PROBE), { startImmediately: true });
+        }
+        const downloading = held[0]?.frame.data.byteLength ?? 0;
+        const answer = yield* Deferred.await(answered).pipe(
+          Effect.timeoutOption(PROBE_ANSWER_TIMEOUT_MS + downloading / SLOWEST_LINK_BYTES_PER_MS),
+        );
+        answered = null;
+        if (Option.isNone(answer)) return yield* disconnectSlowViewer;
+      });
+      return yield* Effect.raceFirst(
+        Effect.forever(answerChallenge),
+        Effect.raceFirst(Effect.forever(sendOutput), Effect.forever(receiveInput)),
+      ).pipe(Effect.onInterrupt(() => Effect.sync(() => transport.destroy())));
     }),
   ).pipe(
     Effect.catchTags({
@@ -420,7 +487,8 @@ export const routeLayer = HttpRouter.use((router) =>
     const platform = yield* Effect.context<
       HttpPlatform.HttpPlatform | FileSystem.FileSystem | Path.Path
     >();
-    const handler = makeHandler(browser).pipe(Effect.provideContext(platform));
+    const controllers = new Map<string, Challenge>();
+    const handler = makeHandler(browser, controllers).pipe(Effect.provideContext(platform));
     yield* router.add("GET", `${PREVIEW_STREAM_ROUTE_PREFIX}/*`, handler);
     yield* router.add("POST", `${PREVIEW_STREAM_ROUTE_PREFIX}/upload`, handler);
   }),
