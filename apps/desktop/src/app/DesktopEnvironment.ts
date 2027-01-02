@@ -162,6 +162,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
         : Option.getOrElse(config.xdgConfigHome, () => path.join(homeDirectory, ".config"));
   const baseDir = resolveDesktopBaseDir({
     homeDirectory,
+    isPackaged: input.isPackaged,
     joinPath: path.join,
     resolvePath: path.resolve,
     t3Home: config.t3Home,

@@ -13,6 +13,7 @@ function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Optio
 
 export function resolveDesktopBaseDir(input: {
   readonly homeDirectory: string;
+  readonly isPackaged: boolean;
   readonly joinPath: JoinPath;
   readonly resolvePath: ResolvePath;
   readonly t3Home: Option.Option<string>;
@@ -27,7 +28,10 @@ export function resolveDesktopBaseDir(input: {
       : baseDir.startsWith("~/") || baseDir.startsWith("~\\")
         ? input.joinPath(input.homeDirectory, baseDir.slice(2))
         : baseDir;
-  const resolved = input.resolvePath(expanded);
+  // Packaged apps start the backend in homeDirectory; anchor relative values there to keep existing state in place.
+  const resolved = input.isPackaged
+    ? input.resolvePath(input.homeDirectory, expanded)
+    : input.resolvePath(expanded);
   // Keep a trailing separator when the directory name ends in whitespace so the server's trim() preserves it.
   if (resolved.trimEnd() === resolved) return resolved;
   return `${resolved}${input.joinPath("a", "b").slice(1, -1)}`;

@@ -94,6 +94,7 @@ export const resolveEarlyLinuxElectronOptionsFromProcess = (
   DesktopEarlyElectronStartup.resolveEarlyLinuxElectronOptions({
     env: process.env,
     homeDirectory,
+    isPackaged: Electron.app.isPackaged,
     joinPath: NodePath.posix.join,
     resolvePath: NodePath.posix.resolve,
     readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
@@ -239,6 +240,7 @@ export const configureAfterSingleInstanceLock = Effect.fn(
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
         homeDirectory,
+        isPackaged: Electron.app.isPackaged,
         joinPath: NodePath.posix.join,
         resolvePath: NodePath.posix.resolve,
         commandLine: Electron.app.commandLine,
@@ -320,6 +322,7 @@ export const configureAfterSingleInstanceLock = Effect.fn(
                   linuxDesktopEntryConfig.t3Home,
                   resolveDesktopBaseDir({
                     homeDirectory,
+                    isPackaged: Electron.app.isPackaged,
                     joinPath: NodePath.posix.join,
                     resolvePath: NodePath.posix.resolve,
                     t3Home: linuxDesktopEntryConfig.t3Home,

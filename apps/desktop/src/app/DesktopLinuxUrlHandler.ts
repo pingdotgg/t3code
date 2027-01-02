@@ -259,7 +259,7 @@ export const make = Effect.gen(function* () {
         appImagePath,
         executablePath: process.execPath,
         pid: process.pid,
-        t3Home: Option.map(environment.configuredT3Home, environment.path.resolve),
+        t3Home: environment.configuredT3Home,
       });
       const currentScript = yield* fileSystem
         .readFileString(appImageHandlerPath)

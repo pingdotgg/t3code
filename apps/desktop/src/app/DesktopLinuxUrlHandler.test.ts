@@ -284,6 +284,20 @@ describe("DesktopLinuxUrlHandler", () => {
         `[ -n "$T3CODE_HOME" ] || export T3CODE_HOME='/home/alice/T3'"'"'s $HOME'`,
       );
       assert.deepEqual(refreshed.renames[0], { from: refreshed.files[0]?.path, to: HANDLER_PATH });
+
+      const trailingSpace = emptyRecording();
+      yield* runRegister(trailingSpace, {
+        existingHandler: CURRENT_HANDLER,
+        environment: { configuredT3Home: Option.some("/work/profile /") },
+      });
+      assert.include(
+        trailingSpace.files[0]?.content,
+        `[ -n "$T3CODE_HOME" ] || export T3CODE_HOME='/work/profile /'`,
+      );
+      assert.deepEqual(trailingSpace.renames[0], {
+        from: trailingSpace.files[0]?.path,
+        to: HANDLER_PATH,
+      });
     });
   });
 

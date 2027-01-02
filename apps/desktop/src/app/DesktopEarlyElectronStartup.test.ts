@@ -16,6 +16,7 @@ describe("DesktopEarlyElectronStartup", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
       env: { T3CODE_HOME: "/home/user/.t3-test" },
       homeDirectory: "/home/user",
+      isPackaged: true,
       joinPath,
       resolvePath,
       readFileString: (path) => {
@@ -28,9 +29,21 @@ describe("DesktopEarlyElectronStartup", () => {
   });
 
   it("resolves a relative T3CODE_HOME before reading early settings", () => {
-    const preference = resolveEarlyLinuxPasswordStorePreference({
+    const packagedPreference = resolveEarlyLinuxPasswordStorePreference({
       env: { T3CODE_HOME: "./work-profile" },
       homeDirectory: "/home/user",
+      isPackaged: true,
+      joinPath,
+      resolvePath,
+      readFileString: (path) => {
+        assert.equal(path, "/home/user/work-profile/userdata/desktop-settings.json");
+        return JSON.stringify({ linuxPasswordStore: "gnome-libsecret" });
+      },
+    });
+    const devPreference = resolveEarlyLinuxPasswordStorePreference({
+      env: { T3CODE_HOME: "./work-profile" },
+      homeDirectory: "/home/user",
+      isPackaged: false,
       joinPath,
       resolvePath,
       readFileString: (path) => {
@@ -42,13 +55,15 @@ describe("DesktopEarlyElectronStartup", () => {
       },
     });
 
-    assert.equal(preference, "gnome-libsecret");
+    assert.equal(packagedPreference, "gnome-libsecret");
+    assert.equal(devPreference, "gnome-libsecret");
   });
 
   it("falls back to auto when the early settings document is missing or invalid", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
       env: {},
       homeDirectory: "/home/user",
+      isPackaged: true,
       joinPath,
       resolvePath,
       readFileString: () => {
@@ -121,6 +136,7 @@ describe("Linux device scale persistence failures", () => {
   const input = {
     env: { T3CODE_HOME: "/isolated" },
     homeDirectory: "/home/user",
+    isPackaged: true,
     joinPath: NodePath.posix.join,
     resolvePath: NodePath.posix.resolve,
   };
