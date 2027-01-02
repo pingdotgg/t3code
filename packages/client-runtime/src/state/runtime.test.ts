@@ -2665,6 +2665,30 @@ describe("persisted environment queries", () => {
         expect(yield* Queue.take(saves)).toBe("updated");
       }),
   );
+
+  it.effect("sends the request before a slow cache read and keeps its answer", () =>
+    Effect.gen(function* () {
+      const requested = yield* Deferred.make<void>();
+      const cached = yield* Deferred.make<Option.Option<string>>();
+      const response = yield* Deferred.make<string>();
+      const harness = yield* makeEnvironmentQueryHarness(
+        Deferred.succeed(requested, undefined).pipe(Effect.andThen(Deferred.await(response))),
+        {
+          persistence: {
+            loadDuringRequest: true,
+            load: () => Deferred.await(cached),
+            save: () => Effect.void,
+          },
+        },
+      );
+      const registry = yield* mountEnvironmentQuery(harness.atom);
+      yield* Deferred.await(requested);
+      yield* Deferred.succeed(cached, Option.some("cached"));
+      expect(yield* AtomRegistry.getResult(registry, harness.atom)).toBe("cached");
+      yield* Deferred.succeed(response, "answer");
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe("answer");
+    }),
+  );
 });
 
 describe("atomCommandFailureMessage", () => {

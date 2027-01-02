@@ -64,28 +64,43 @@ describe("query persistence", () => {
       expect(yield* persistence.load(env, lowerCaseKey)).toEqual(Option.some(refreshed));
     }).pipe(Effect.provideService(EnvironmentQueryStore, store())),
   );
-  it.effect(
-    "reads PR stats an earlier release saved under a mixed-case key until a refresh",
-    () => {
-      const ref = {
-        projectId: ProjectId.make("p1"),
-        host: "github.com",
-        repository: "Org/Repo",
-        number: 7,
-      };
-      const earlier = { ...ref, additions: 12, deletions: 3 };
-      const records = new Map([
-        ['one:["pull-request-stat","p1","github.com","Org/Repo",7]', JSON.stringify(earlier)],
+  it.effect("reads PR stats an earlier release saved per spelling until a refresh", () => {
+    const ref = {
+      projectId: ProjectId.make("p1"),
+      host: "github.com",
+      repository: "Org/Repo",
+      number: 7,
+    };
+    const stat = (repository: string, number: number, additions: number) => ({
+      ...ref,
+      repository,
+      number,
+      additions,
+      deletions: 3,
+    });
+    const earlierRow = (row: ReturnType<typeof stat>) =>
+      [
+        `one:["pull-request-stat","p1","github.com","${row.repository}",${row.number}]`,
+        JSON.stringify(row),
+      ] as const;
+    const records = new Map([
+      earlierRow(stat("org/repo", 7, 12)),
+      earlierRow(stat("Org/Repo", 7, 20)),
+      earlierRow(stat("org/repo", 8, 5)),
+    ]);
+    return Effect.gen(function* () {
+      const persistence = persistPullRequestStats();
+      const key = JSON.stringify([
+        WS_METHODS.pullRequestsListStats,
+        { refs: [ref, { ...ref, number: 8 }] },
       ]);
-      return Effect.gen(function* () {
-        const persistence = persistPullRequestStats();
-        const key = JSON.stringify([WS_METHODS.pullRequestsListStats, { refs: [ref] }]);
-        expect(yield* persistence.load(env, key)).toEqual(Option.some({ stats: [earlier] }));
+      expect(yield* persistence.load(env, key)).toEqual(
+        Option.some({ stats: [stat("Org/Repo", 7, 20), stat("org/repo", 8, 5)] }),
+      );
 
-        const refreshed = { stats: [{ ...earlier, additions: 20 }] };
-        yield* persistence.save(env, key, refreshed);
-        expect(yield* persistence.load(env, key)).toEqual(Option.some(refreshed));
-      }).pipe(Effect.provideService(EnvironmentQueryStore, store(records)));
-    },
-  );
+      const refreshed = { stats: [stat("Org/Repo", 7, 30), stat("Org/Repo", 8, 6)] };
+      yield* persistence.save(env, key, refreshed);
+      expect(yield* persistence.load(env, key)).toEqual(Option.some(refreshed));
+    }).pipe(Effect.provideService(EnvironmentQueryStore, store(records)));
+  });
 });

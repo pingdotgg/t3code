@@ -19,6 +19,8 @@ export class EnvironmentQueryStore extends Context.Reference<{
 }) {}
 
 export interface QueryPersistence<A> {
+  /** Sends the request without waiting for `load`. Only for queries that ignore their previous value. */
+  readonly loadDuringRequest?: boolean;
   readonly load: (environmentId: EnvironmentId, key: string) => Effect.Effect<Option.Option<A>>;
   readonly save: (environmentId: EnvironmentId, key: string, value: A) => Effect.Effect<void>;
 }
