@@ -12,7 +12,13 @@ import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
 import { PLAN_SEPARATELY } from "../persistence/planSeparately.ts";
-import { relayAgentActivityRows, relayEnvironmentLinks } from "../persistence/schema.ts";
+import {
+  relayAgentActivityRows,
+  relayEnvironmentLinks,
+  relayLiveActivities,
+  relayMobileDevices,
+} from "../persistence/schema.ts";
+import * as LiveActivities from "./LiveActivities.ts";
 import { MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
 
 export class AgentActivityRowUpsertPersistenceError extends Schema.TaggedError<AgentActivityRowUpsertPersistenceError>()(
@@ -57,6 +63,19 @@ export class AgentActivityRowListPersistenceError extends Schema.TaggedError<Age
   }
 }
 
+type DeliverySnapshot = Pick<
+  LiveActivities.TargetRow,
+  | "bundle_id"
+  | "aps_environment"
+  | "preferences_json"
+  | "remote_started_at"
+  | "last_aggregate_json"
+  | "last_live_activity_delivery_at"
+> & {
+  readonly states: ReadonlyArray<RelayAgentActivityState>;
+  readonly activity_updated_at: string;
+};
+
 export class AgentActivityRows extends Context.Service<
   AgentActivityRows,
   {
@@ -79,6 +98,9 @@ export class AgentActivityRows extends Context.Service<
       ReadonlyArray<RelayAgentActivityState>,
       AgentActivityRowListPersistenceError
     >;
+    readonly listForDelivery: (
+      claim: LiveActivities.DeliveryClaim,
+    ) => Effect.Effect<DeliverySnapshot | null, AgentActivityRowListPersistenceError>;
     readonly getForUserThread: (input: {
       readonly userId: string;
       readonly environmentId: string;
@@ -113,6 +135,13 @@ const rowsOfLinkedEnvironment = (threadId?: string) =>
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
+
+  const links = (userId: string) =>
+    and(
+      eq(relayEnvironmentLinks.userId, userId),
+      isNull(relayEnvironmentLinks.revokedAt),
+      eq(relayEnvironmentLinks.liveActivitiesEnabled, true),
+    );
 
   return AgentActivityRows.of({
     write: Effect.fn("relay.agent_activity_rows.write")(function* (input) {
@@ -208,30 +237,62 @@ const make = Effect.gen(function* () {
     ),
 
     listForUser: Effect.fn("relay.agent_activity_rows.list_for_user")(function* (input) {
-      return yield* db
+      const rows = yield* db
         .select({ stateJson: relayAgentActivityRows.stateJson })
         .from(relayEnvironmentLinks)
         .crossJoinLateral(rowsOfLinkedEnvironment())
-        .where(
-          and(
-            eq(relayEnvironmentLinks.userId, input.userId),
-            isNull(relayEnvironmentLinks.revokedAt),
-            eq(relayEnvironmentLinks.liveActivitiesEnabled, true),
-          ),
-        )
+        .where(links(input.userId))
         .orderBy(desc(relayAgentActivityRows.updatedAt))
         .pipe(
-          Effect.map((rows) =>
-            rows.flatMap((row) => Option.toArray(decodeRelayAgentActivityState(row.stateJson))),
-          ),
           Effect.mapError(
-            (cause) =>
-              new AgentActivityRowListPersistenceError({
-                userId: input.userId,
-                cause,
-              }),
+            (cause) => new AgentActivityRowListPersistenceError({ userId: input.userId, cause }),
           ),
         );
+      return rows.flatMap((row) => Option.toArray(decodeRelayAgentActivityState(row.stateJson)));
+    }),
+
+    listForDelivery: Effect.fn("relay.agent_activity_rows.list_for_delivery")(function* (claim) {
+      // Read the current preferences, history and work together after any wait to claim
+      // the job. Return the full delivery history only once, even for many threads.
+      const states = new QueryBuilder()
+        .select({
+          rows: sql`json_agg(${relayAgentActivityRows.stateJson} order by ${relayAgentActivityRows.updatedAt} desc)`,
+        })
+        .from(relayEnvironmentLinks)
+        .crossJoinLateral(rowsOfLinkedEnvironment())
+        .where(links(claim.userId));
+      const [snapshot] = yield* db
+        .select({
+          bundle_id: relayMobileDevices.bundleId,
+          aps_environment: relayMobileDevices.apsEnvironment,
+          preferences_json: sql<string>`${relayMobileDevices.preferencesJson}::text`,
+          remote_started_at: relayLiveActivities.remoteStartedAt,
+          activity_updated_at: relayLiveActivities.updatedAt,
+          last_aggregate_json: sql<string | null>`${relayLiveActivities.lastAggregateJson}::text`,
+          last_live_activity_delivery_at: relayLiveActivities.lastLiveActivityDeliveryAt,
+          states: sql<ReadonlyArray<unknown> | null>`(${states})`,
+        })
+        .from(relayLiveActivities)
+        .innerJoin(
+          relayMobileDevices,
+          and(
+            eq(relayMobileDevices.userId, claim.userId),
+            eq(relayMobileDevices.deviceId, claim.deviceId),
+          ),
+        )
+        .where(LiveActivities.ownsDelivery(claim))
+        .pipe(
+          Effect.mapError(
+            (cause) => new AgentActivityRowListPersistenceError({ userId: claim.userId, cause }),
+          ),
+        );
+      if (!snapshot) return null;
+      return {
+        ...snapshot,
+        states: (snapshot.states ?? []).flatMap((row) =>
+          Option.toArray(decodeRelayAgentActivityState(row)),
+        ),
+      };
     }),
 
     getForUserThread: Effect.fn("relay.agent_activity_rows.get_for_user_thread")(function* (input) {

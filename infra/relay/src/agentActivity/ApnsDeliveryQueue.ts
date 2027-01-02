@@ -64,6 +64,9 @@ export class ApnsDeliveryQueue extends Context.Service<
       readonly apsEnvironment?: "sandbox" | "production" | null;
       readonly aggregate: ApnsDeliveryJobPayload["aggregate"];
       readonly alert?: ApnsDeliveryJobPayload["alert"];
+      readonly publishedResultIndex: number;
+      readonly snapshotAtMs: number;
+      readonly replay: boolean;
     }) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryQueueError>;
     readonly enqueuePushNotification: (input: {
       readonly userId: string;
@@ -75,6 +78,13 @@ export class ApnsDeliveryQueue extends Context.Service<
     }) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryQueueError>;
   }
 >()("t3code-relay/agentActivity/ApnsDeliveryQueue") {}
+
+// Older workers strip unknown fields before verifying a job. The signed ID can
+// point into the same signed snapshot without copying thread details into logs.
+export function publishedResultIndex(jobId: string) {
+  const match = /:result:(\d+)$/.exec(jobId);
+  return match ? Number(match[1]) : undefined;
+}
 
 const make = Effect.gen(function* () {
   const sender = yield* ApnsDeliveryQueueSender;
@@ -89,8 +99,10 @@ const make = Effect.gen(function* () {
           "relay.mobile.device_id": input.deviceId,
           "relay.delivery.kind": input.kind,
         });
-        const now = yield* DateTime.now;
-        const jobId = yield* random.uuidV4().pipe(
+        // Queueing can cross a row's expiry or a registration replay can race a send.
+        // Validate the signed job against the same instant that built its snapshot.
+        const now = DateTime.makeUnsafe(input.snapshotAtMs);
+        const id = yield* random.uuidV4().pipe(
           Effect.mapError(
             (cause) =>
               new ApnsDeliveryQueueSendError({
@@ -103,6 +115,10 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+        const jobId =
+          input.alert && input.publishedResultIndex >= 0
+            ? `${id}:result:${input.publishedResultIndex}`
+            : id;
         yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": jobId });
         const payload = makeApnsDeliveryJobPayload({
           ...input,

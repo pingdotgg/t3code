@@ -22,6 +22,7 @@ const LIVE_ACTIVITY_NAME = "AgentActivity";
 const APNS_HTTP_STAGE_TIMEOUT = "10 seconds";
 // Hosts re-publish working threads every few minutes, so a card that stops hearing from one is stale.
 const STALE_AFTER_SECONDS = 10 * 60;
+const REFRESH_WINDOW_SECONDS = STALE_AFTER_SECONDS / 2;
 const DISMISS_AFTER_SECONDS = 5 * 60;
 // Without final content, the card freezes at stale state; dismiss it promptly.
 const CONTENTLESS_DISMISS_AFTER_SECONDS = 15;
@@ -38,6 +39,7 @@ interface ApnsLiveActivityRequest {
   readonly event: ApnsLiveActivityEvent;
   readonly priority: "5" | "10";
   readonly payload: unknown;
+  readonly fittedRowCount?: number;
 }
 
 interface ApnsPushNotificationRequest {
@@ -102,6 +104,8 @@ type MakeLiveActivityRequestInput =
   | (LiveActivityRequestBase & {
       readonly event: "update";
       readonly state: RelayAgentActivityAggregateState;
+      readonly previousState?: RelayAgentActivityAggregateState | null;
+      readonly lastDeliveryAt?: string | null;
       readonly alert?: ApnsLiveActivityAlert | null;
     });
 
@@ -159,7 +163,7 @@ function makeLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLiveA
     }
     request = fit(maxTextLength, rowCount);
   }
-  return request;
+  return rowCount === state.activities.length ? request : { ...request, fittedRowCount: rowCount };
 }
 
 function fitsLiveActivityLimit(request: ApnsLiveActivityRequest): boolean {
@@ -189,30 +193,52 @@ function buildLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLive
     };
   }
 
-  const state = input.state;
+  const { state, previousState } = input;
+  const workingAt = latestWorkingAt(state, timestamp);
+  const deliveredAt = input.lastDeliveryAt ? Date.parse(input.lastDeliveryAt) / 1_000 : null;
+  const previous =
+    previousState && deliveredAt !== null ? latestWorkingAt(previousState, deliveredAt) : null;
+  // APNs can defer every low-priority push past the stale date. Expedite the first working
+  // update in a new window, even when several hosts interleave their four-minute heartbeats.
+  const renew =
+    workingAt !== null &&
+    deliveredAt !== null &&
+    Math.floor((previous ?? deliveredAt) / REFRESH_WINDOW_SECONDS) <
+      Math.floor((previous === null ? timestamp : workingAt) / REFRESH_WINDOW_SECONDS);
   return {
     token: input.token,
     event: input.event,
-    priority: input.event === "update" && !input.alert ? "5" : "10",
+    priority: input.alert || renew ? "10" : "5",
     payload: {
       aps: {
         timestamp,
         event: input.event,
-        ...(input.event === "update" && input.alert ? liveActivityAlertPayload(input.alert) : {}),
+        ...(input.alert ? liveActivityAlertPayload(input.alert) : {}),
         "content-state": contentState(state),
-        "stale-date": staleDateSeconds(state, timestamp),
+        "stale-date":
+          workingAt === null
+            ? idleStaleDateSeconds(state, timestamp)
+            : workingAt + STALE_AFTER_SECONDS,
       },
     },
   };
 }
 
+// ActivityKit has one stale date per card. An unrelated wait or result cannot renew work.
+function latestWorkingAt(state: RelayAgentActivityAggregateState, asOf: number) {
+  let latest: number | null = null;
+  for (const row of state.activities) {
+    if (row.phase !== "running" && row.phase !== "starting") continue;
+    const updated = Math.floor(Date.parse(row.updatedAt) / 1_000);
+    if (Number.isFinite(updated)) latest = Math.max(latest ?? updated, updated);
+  }
+  return latest === null ? null : Math.min(latest, asOf);
+}
+
 // Hosts do not re-publish waiting threads, since a fresh time would alert again. A card with
 // nothing working gets no further push, so it stays current for as long as the relay shows its rows.
-function staleDateSeconds(state: RelayAgentActivityAggregateState, nowSeconds: number): number {
+function idleStaleDateSeconds(state: RelayAgentActivityAggregateState, nowSeconds: number): number {
   const staleAt = nowSeconds + STALE_AFTER_SECONDS;
-  if (state.activities.some((row) => row.phase === "running" || row.phase === "starting")) {
-    return staleAt;
-  }
   const expiresAtSeconds = Math.floor(aggregateExpiresAt(state) / 1_000);
   return expiresAtSeconds > staleAt ? expiresAtSeconds : staleAt;
 }

@@ -43,6 +43,7 @@ import * as ApnsDeliveryQueue from "../../src/agentActivity/ApnsDeliveryQueue.ts
 import * as ApnsProviderTokens from "../../src/agentActivity/ApnsProviderTokens.ts";
 import * as FcmDeliveryQueueConsumer from "../../src/agentActivity/FcmDeliveryQueueConsumer.ts";
 import * as FcmDeliveryQueueSender from "../../src/agentActivity/FcmDeliveryQueueSender.ts";
+import * as LiveActivities from "../../src/agentActivity/LiveActivities.ts";
 import * as IdentityProvider from "../../src/auth/IdentityProvider.ts";
 import * as RelayConfiguration from "../../src/Config.ts";
 import * as CloudflareApiPause from "../../src/environments/CloudflareApiPause.ts";
@@ -1026,6 +1027,12 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     Layer.provideMerge(identity.layer),
     Layer.provideMerge(http.layer),
     Layer.provideMerge(pglite.layer),
+    // PGlite's wall time does not advance with the story clock.
+    Layer.provideMerge(
+      Layer.succeed(LiveActivities.DeliveryTime, () =>
+        Effect.map(DateTime.now, DateTime.formatIso),
+      ),
+    ),
     Layer.provideMerge(Layer.succeed(RelayConfiguration.RelayConfiguration, config)),
   );
 
@@ -1134,7 +1141,12 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     const batch = apnsJobs.splice(0, apnsJobs.length);
     if (batch.length === 0) return { processed: 0, batch };
     const deliveries = Context.get(runtimeContext, ApnsDeliveries.ApnsDeliveries);
-    yield* deliveries.processBatch(Stream.fromIterable(batch.map((body) => ({ body }))));
+    const messages = batch.map((body) => ({
+      body,
+      ack: () => {},
+      retry: () => apnsJobs.push(body),
+    }));
+    yield* deliveries.processBatch(Stream.fromIterable(messages));
     return { processed: batch.length, batch };
   });
 

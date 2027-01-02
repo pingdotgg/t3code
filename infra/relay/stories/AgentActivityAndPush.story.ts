@@ -1,11 +1,12 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { eq } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ApnsDeliveries from "../src/agentActivity/ApnsDeliveries.ts";
+import * as ApnsDeliveryQueue from "../src/agentActivity/ApnsDeliveryQueue.ts";
 import * as DeliveryAttempts from "../src/agentActivity/DeliveryAttempts.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
@@ -157,6 +158,36 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           );
           expect(starts).toHaveLength(0);
         }),
+
+        Story.advance("3 minutes"),
+        Story.External.clearRecorded("apns"),
+        Story.User.registerDevice(alice, {
+          ...iphone,
+          preferences: { ...iphone.preferences, liveActivitiesEnabled: false },
+        }),
+        Story.ok(),
+        Story.expect(
+          "turning Live Activities back on during a queued end keeps the working card",
+          (state) =>
+            state.ctx.run(
+              Effect.gen(function* () {
+                const attempts = yield* DeliveryAttempts.DeliveryAttempts;
+                const claim = attempts.claimSourceJob;
+                using _enable = vi
+                  .spyOn(attempts, "claimSourceJob")
+                  .mockImplementationOnce((input) =>
+                    claim(input).pipe(
+                      Effect.tap(() =>
+                        Story.User.registerDevice(alice, iphone).run(state).pipe(Effect.orDie),
+                      ),
+                    ),
+                  );
+                const { batch } = yield* state.ctx.drainApnsQueue();
+                expect(batch).toMatchObject([{ payload: { kind: "live_activity_end" } }]);
+                expect(state.ctx.http.apnsRequests).toHaveLength(0);
+              }),
+            ),
+        ),
       );
     },
   );
@@ -172,13 +203,14 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         apsEnvironment: "production",
         pushToken: "push-prod-1",
         pushToStartToken: "pts-prod-1",
+        preferences: { notifyOnInput: false },
       });
       const pushOnlyPad = Story.Device.ios("ios-push-only", {
         label: "Push-only iPad",
         bundleId: "com.t3tools.t3code.dev",
         apsEnvironment: "sandbox",
         pushToken: "push-only-1",
-        preferences: { liveActivitiesEnabled: false },
+        preferences: { liveActivitiesEnabled: false, notifyOnInput: false },
       });
       const quietPhone = Story.Device.ios("ios-quiet", {
         label: "Quiet iPhone",
@@ -186,6 +218,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         preferences: { liveActivitiesEnabled: false, notificationsEnabled: false },
       });
       const fixedJti = Crypto.randomJti();
+      const waiting = { phase: "waiting_for_input", deepLink: "/" + "界".repeat(222) } as const;
 
       return story(
         Story.User.link(alice, box, { managedTunnelsEnabled: false }),
@@ -255,6 +288,103 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           }),
         ),
 
+        Story.advance("4 minutes"),
+        Story.Host.publishActivity(box, "thread-1", {
+          clockOffsetSeconds: 60,
+          updatedAt: DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME + 5 * 60_000)),
+        }),
+        Story.drainApns(),
+        Story.advance("2 minutes"),
+        Story.Host.publishActivity(box, "other", waiting),
+        Story.do(
+          "retry the older working snapshot after the new wait",
+          ({ ctx, lastApnsBatch }) => {
+            ctx.queues.apnsJobs.push(...lastApnsBatch);
+          },
+        ),
+        Story.drainApns(),
+        Story.advance("2 minutes"),
+        Story.Host.publishActivity(box, "thread-1"),
+        Story.Host.publishActivity(box, "thread-1"),
+        Story.expect(
+          "only the contended card retries while its first refresh is in flight",
+          ({ ctx, lastApnsBatch }) =>
+            ctx.run(
+              Effect.gen(function* () {
+                const [first, second] = ctx.queues.apnsJobs.splice(0);
+                ctx.queues.apnsJobs.push(...lastApnsBatch, second);
+                const queue = yield* ApnsDeliveryQueue.ApnsDeliveryQueue;
+                yield* queue.enqueuePushNotification({
+                  userId: alice.userId,
+                  deviceId: "ios-prod",
+                  token: "push-prod-1",
+                  notification: {
+                    title: "Result",
+                    body: "Done",
+                    environmentId: box.id,
+                    threadId: "thread-1",
+                    deepLink: "/",
+                  },
+                });
+                const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+                ctx.http.setApnsResponder(() => {
+                  ctx.http.setApnsResponder(undefined);
+                  return ctx.drainApnsQueue().pipe(Effect.orDie, Effect.as(new Response("{}")));
+                });
+                yield* deliveries.processSignedJob(first);
+                expect(ctx.queues.apnsJobs).toEqual([second]);
+                expect(ctx.http.apnsRequests.at(-1)?.url).toContain("/device/push-prod-1");
+              }),
+            ),
+        ),
+        Story.drainApns(),
+        Story.expect(
+          "a quiet wait cannot renew work or suppress its next silent refresh",
+          ({ ctx }) => {
+            const updates = ctx.http.apnsRequests.filter((req) =>
+              req.url.includes("la-prod-token-1"),
+            );
+            expect(updates.map((req) => req.headers["apns-priority"])).toEqual([
+              "5",
+              "5",
+              "5",
+              "10",
+              "5",
+            ]);
+            expect(decodeJson(updates[2]!.bodyText).aps).toHaveProperty(
+              "stale-date",
+              Story.DEFAULT_START_TIME / 1_000 + 14 * 60,
+            );
+            expect(decodeJson(updates[3]!.bodyText).aps).not.toHaveProperty("alert");
+          },
+        ),
+
+        // The four waiting rows leave no room for the minute-8 working row on the card.
+        Story.advance("3 minutes"),
+        ...["a", "b", "c"].map((id) => Story.Host.publishActivity(box, id, waiting)),
+        Story.drainApns(),
+        Story.expect("only the waits fit in the payload", ({ ctx }) => {
+          const aps = decodeJson(ctx.http.apnsRequests.at(-1)!.bodyText).aps as {
+            "content-state": { props: string };
+          };
+          expect(decodeJson(aps["content-state"].props).activities).toHaveLength(4);
+        }),
+        Story.Host.publishActivity(box, "c", waiting),
+        Story.expect("deduplication still sees all five rows", ({ ctx }) => {
+          expect(ctx.queues.apnsJobs).toHaveLength(0);
+        }),
+        Story.advance("2 minutes"),
+        Story.External.clearRecorded("apns"),
+        Story.Host.publishActivity(box, "a"),
+        Story.drainApns(),
+        Story.expect("work resumes in the same window as the fitted idle card", ({ ctx }) => {
+          expect(ctx.http.apnsRequests.map((req) => req.headers["apns-priority"])).toEqual(["5"]);
+          expect(decodeJson(ctx.http.apnsRequests[0]!.bodyText).aps).toHaveProperty(
+            "stale-date",
+            Story.DEFAULT_START_TIME / 1_000 + 23 * 60,
+          );
+        }),
+
         // Completion sends sandbox alert push to push-only iPad and still skips quiet device.
         Story.External.clearRecorded("apns"),
         Story.advance("5 seconds"),
@@ -274,13 +404,8 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           Effect.gen(function* () {
             const sent = state.ctx.http.apnsRequests.map((req) => req.url);
             expect(sent.some((url) => url.includes("la-prod-token-1"))).toBe(true);
-            yield* state.ctx.run(
-              Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
-                deliveries.processBatch(
-                  Stream.fromIterable(state.lastApnsBatch.map((body) => ({ body }))),
-                ),
-              ),
-            );
+            state.ctx.queues.apnsJobs.push(...state.lastApnsBatch);
+            yield* state.ctx.drainApnsQueue();
             expect(state.ctx.http.apnsRequests).toHaveLength(sent.length);
           }),
         ),
@@ -401,15 +526,98 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         updatedAt: finishedAt,
       }),
       Story.ok(),
+      Story.expect("a failed renewal before dispatch leaves the alert retryable", ({ ctx }) =>
+        ctx.run(
+          Effect.gen(function* () {
+            const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+            const attempts = yield* DeliveryAttempts.DeliveryAttempts;
+            const claim = attempts.claimSourceJob;
+            using _delay = vi
+              .spyOn(attempts, "claimSourceJob")
+              .mockImplementationOnce((input) =>
+                claim(input).pipe(Effect.tap(() => TestClock.adjust("21 seconds"))),
+              );
+            yield* Effect.promise(() =>
+              ctx.pg.exec(`
+              create function fail_renewal() returns trigger language plpgsql as
+                $$ begin raise exception 'renewal failed'; end $$;
+              create trigger fail_renewal before update on relay_live_activities
+                for each row when (old.remote_start_queued_at is not null and new.remote_start_queued_at is not null)
+                execute function fail_renewal();
+            `),
+            );
+            const job = ctx.queues.apnsJobs[0];
+            expect(yield* Effect.flip(deliveries.processSignedJob(job))).toMatchObject({
+              _tag: "LiveActivityDeliveryMarkPersistenceError",
+            });
+            expect(ctx.http.apnsRequests).toHaveLength(0);
+            yield* Effect.promise(() =>
+              ctx.pg.exec("drop trigger fail_renewal on relay_live_activities"),
+            );
+          }),
+        ),
+      ),
+      Story.advance("30 seconds"),
+      Story.do("redeliver the alert alongside its retry", ({ ctx }) => {
+        ctx.queues.apnsJobs.push(ctx.queues.apnsJobs[0]);
+      }),
+      Story.Host.publishActivity(box, "new-work"),
       Story.drainApns(),
-      expectAlerts("the first delivery alerts", ["Side question"]),
+      expectAlerts("the first result alerts once even if another thread starts", ["Side question"]),
 
-      // Registering again clears the baseline; repainting the finished card stays silent.
+      Story.Host.publishActivity(box, "new-work", { removed: true }),
+      Story.drainApns(),
+
+      // A later registration clears the baseline and repaints the finished card silently.
+      Story.advance("1 second"),
       Story.External.clearRecorded("apns"),
       Story.User.registerLiveActivity(alice, phone, "la-first-result"),
       Story.ok(),
       Story.drainApns(),
       expectAlerts("the registration replay is silent", []),
+
+      Story.External.clearRecorded("apns"),
+      Story.advance("4 seconds"),
+      Story.Host.publishActivity(box, "delayed-result", {
+        phase: "completed",
+        updatedAt: DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME - 19 * 60_000)),
+      }),
+      Story.do("register while APNs is accepting the delayed completion", (state) => {
+        state.ctx.http.setApnsResponder(() => {
+          state.ctx.http.setApnsResponder(undefined);
+          return Effect.gen(function* () {
+            yield* Story.advance("1 second").run(state);
+            yield* Story.User.registerLiveActivity(alice, phone, "la-first-result").run(state);
+            yield* state.ctx.drainApnsQueue();
+            expect(state.ctx.queues.apnsJobs).toHaveLength(1);
+            yield* Story.advance("1 second").run(state);
+            return new Response("{}");
+          }).pipe(Effect.orDie);
+        });
+      }),
+      Story.drainApns(),
+      Story.advance("1 second"),
+      Story.drainApns(),
+      Story.expect("only the delayed completion reaches the card", ({ ctx }) => {
+        expect(ctx.http.apnsRequests).toHaveLength(1);
+        expect(ctx.http.apnsRequests[0]!.bodyText).toContain("delayed-result");
+      }),
+
+      Story.advance("3 minutes"),
+      Story.Host.publishActivity(box, "working"),
+      Story.drainApns(),
+      Story.External.clearRecorded("apns"),
+      Story.User.registerLiveActivity(alice, phone, "la-same-title"),
+      Story.ok(),
+      Story.Host.publishActivity(box, "another-side-chat", {
+        phase: "completed",
+        threadTitle: "Side question",
+      }),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("an older result with the same title cannot hide the new one", [
+        "Side question",
+      ]),
     );
   });
 

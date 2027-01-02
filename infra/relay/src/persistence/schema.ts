@@ -52,7 +52,8 @@ export const relayLiveActivities = pgTable(
     userId: varchar("user_id", { length: 255 }).notNull(),
     deviceId: varchar("device_id", { length: 255 }).notNull(),
     activityPushToken: text("activity_push_token"),
-    remoteStartQueuedAt: varchar("remote_start_queued_at", { length: 64 }),
+    // Remote starts were retired. Reuse their unindexed timestamp for the in-flight APNs send.
+    deliveryClaimedAt: varchar("remote_start_queued_at", { length: 64 }),
     remoteStartedAt: varchar("remote_started_at", { length: 64 }),
     endedAt: varchar("ended_at", { length: 64 }),
     lastAggregateJson: jsonb("last_aggregate_json").$type<RelayAgentActivityAggregateState>(),

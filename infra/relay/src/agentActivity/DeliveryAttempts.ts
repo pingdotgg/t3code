@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import { and, eq, inArray, isNull, lt } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as RelayDb from "../db.ts";
@@ -58,8 +59,12 @@ export class DeliveryAttempts extends Context.Service<
   DeliveryAttempts,
   {
     readonly claimSourceJob: (
-      input: DeliveryAttemptInput & { readonly sourceJobId: string },
+      input: DeliveryAttemptInput & { readonly sourceJobId: string; readonly attemptId?: string },
     ) => Effect.Effect<DeliverySourceJobClaimResult, DeliveryAttemptRecordPersistenceError>;
+    readonly releaseUnsent: (input: {
+      readonly sourceJobId: string;
+      readonly attemptId: string;
+    }) => Effect.Effect<void>;
     readonly completeSourceJob: (
       input: DeliveryAttemptCompletionInput,
     ) => Effect.Effect<void, DeliveryAttemptRecordPersistenceError>;
@@ -67,6 +72,15 @@ export class DeliveryAttempts extends Context.Service<
     readonly pruneExpired: Effect.Effect<number, DeliveryAttemptRecordPersistenceError>;
   }
 >()("t3code-relay/agentActivity/DeliveryAttempts") {}
+
+export const deliveryWriteRetry = { schedule: Schedule.exponential("200 millis"), times: 3 };
+
+const pendingAttempt = and(
+  isNull(relayDeliveryAttempts.apnsStatus),
+  isNull(relayDeliveryAttempts.apnsReason),
+  isNull(relayDeliveryAttempts.apnsId),
+  isNull(relayDeliveryAttempts.transportError),
+);
 
 const SOURCE_JOB_CLAIM_LEASE_MINUTES = 10;
 // Jobs expire 10 minutes after creation, so an older claim can no longer stop a repeat.
@@ -127,7 +141,7 @@ const make = Effect.gen(function* () {
         ...(input.threadId ? { "relay.thread_id": input.threadId } : {}),
       });
       return yield* Effect.gen(function* () {
-        const id = yield* random.uuidV4();
+        const id = input.attemptId ?? (yield* random.uuidV4());
         const now = yield* DateTime.now;
         const createdAt = DateTime.formatIso(now);
         const inserted = yield* db
@@ -168,17 +182,12 @@ const make = Effect.gen(function* () {
 
         const reclaimed = yield* db
           .update(relayDeliveryAttempts)
-          .set({
-            createdAt,
-          })
+          .set({ id, createdAt })
           .where(
             and(
               eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId),
               eq(relayDeliveryAttempts.createdAt, row.createdAt),
-              isNull(relayDeliveryAttempts.apnsStatus),
-              isNull(relayDeliveryAttempts.apnsReason),
-              isNull(relayDeliveryAttempts.apnsId),
-              isNull(relayDeliveryAttempts.transportError),
+              pendingAttempt,
             ),
           )
           .returning({ id: relayDeliveryAttempts.id });
@@ -198,6 +207,26 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+    }),
+    releaseUnsent: Effect.fn("relay.delivery_attempts.release_unsent")(function* (input) {
+      yield* db
+        .delete(relayDeliveryAttempts)
+        .where(
+          and(
+            eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId),
+            eq(relayDeliveryAttempts.id, input.attemptId),
+            pendingAttempt,
+          ),
+        )
+        .pipe(
+          Effect.tapError(() => Effect.logWarning("Failed to release unsent APNs attempt", input)),
+          // A stranded claim lasts ten minutes, longer than all five queue retries.
+          // Back off for 25.4 seconds in total, within one 30-second retry interval.
+          Effect.retry({ ...deliveryWriteRetry, times: 7 }),
+          Effect.catch(() =>
+            Effect.logError("Unsent APNs attempt still reserved after retries", input),
+          ),
+        );
     }),
     completeSourceJob: Effect.fn("relay.delivery_attempts.complete_source_job")(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": input.sourceJobId });
