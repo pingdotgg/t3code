@@ -3,6 +3,7 @@
  * `LinearApi.graphql` and their client is generated (`vp run generate`). A rate-limit refusal
  * arrives as HTTP 429 or as a `RATELIMITED` GraphQL error on a 400; both map to `rate-limited`.
  */
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -53,6 +54,7 @@ export type LinearHistoryEntry = IssueHistory;
 
 export const KIND = LINEAR_KIND;
 const DEFAULT_API_URL = "https://api.linear.app/graphql";
+const REQUEST_TIMEOUT = "30 seconds";
 
 const LinearApiConfig = Config.all({
   apiUrl: Config.String("T3CODE_LINEAR_API_URL").pipe(Config.withDefault(DEFAULT_API_URL)),
@@ -192,6 +194,9 @@ function resetAtFromHeader(value: string | undefined, now: number): number | und
   return Number.isSafeInteger(resetAt) && resetAt > now ? resetAt : undefined;
 }
 
+const unreachable = (operation: string, cause: unknown) =>
+  fail(operation, "failed", "Linear could not be reached.", { cause });
+
 /** Linear's answer as the tracker's error. Linear writes its messages for people. */
 const toTrackerError = (
   operation: string,
@@ -223,7 +228,7 @@ const toTrackerError = (
     return fail(operation, "failed", errors[0]?.message.trim() || "Linear refused the request.");
   }
   return reason.status === undefined
-    ? fail(operation, "failed", "Linear could not be reached.", { cause: error })
+    ? unreachable(operation, error)
     : fail(operation, "failed", `Linear returned HTTP ${reason.status} with an unexpected body.`);
 };
 
@@ -278,10 +283,13 @@ export const make = Effect.gen(function* () {
     yield* Effect.annotateCurrentSpan({ "linear.operation": operation });
     const key = token ?? (yield* storedToken(operation));
     return yield* run(client).pipe(
+      Effect.timeout(REQUEST_TIMEOUT),
       Effect.catch((error) =>
-        Effect.flatMap(Clock.currentTimeMillis, (now) =>
-          Effect.fail(toTrackerError(operation, error, now)),
-        ),
+        Cause.isTimeoutError(error)
+          ? Effect.fail(unreachable(operation, error))
+          : Effect.flatMap(Clock.currentTimeMillis, (now) =>
+              Effect.fail(toTrackerError(operation, error, now)),
+            ),
       ),
       Effect.provideService(LinearToken, key),
     );

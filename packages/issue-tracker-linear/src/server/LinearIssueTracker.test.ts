@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as TestClock from "effect/testing/TestClock";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type { StandaloneIssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
@@ -411,6 +412,21 @@ describe("LinearIssueTracker", () => {
       limited = false;
       yield* remove;
       expect(deleted).toEqual(["mine"]);
+    }),
+  );
+
+  it.effect("gives up on a request Linear never answers", () =>
+    Effect.gen(function* () {
+      const { tracker } = fakeLinear({}, "lin_api_stored", () => Effect.never);
+      const api = yield* tracker;
+      const comment = yield* Effect.forkChild(
+        Effect.flip(api.comment({ ...target, key: "ENG-7", body: "Hello" })),
+        { startImmediately: true },
+      );
+      yield* TestClock.adjust("30 seconds");
+      expect(comment.pollUnsafe()).toMatchObject({
+        value: { reason: "failed", detail: "Linear could not be reached." },
+      });
     }),
   );
 
