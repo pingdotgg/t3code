@@ -59,15 +59,17 @@ export const makeOutboxEntries = Effect.fn("OutboxEntries.make")(function* <
         : stored,
     ).pipe(Effect.ignore);
 
-  /** Stores whether the entry may have reached the server; false when it is no longer stored. */
-  const setAttempted = (commandId: CommandId, attempted: boolean) =>
+  /** Stores that the entry may have reached the server; false when it is no longer stored. */
+  const markAttempted = (commandId: CommandId) =>
     update((stored) =>
-      stored.some((entry) => entry.commandId === commandId && entry.attempted !== attempted)
-        ? stored.map((entry) => (entry.commandId === commandId ? { ...entry, attempted } : entry))
+      stored.some((entry) => entry.commandId === commandId && entry.attempted !== true)
+        ? stored.map((entry) =>
+            entry.commandId === commandId ? { ...entry, attempted: true } : entry,
+          )
         : stored,
     ).pipe(Effect.map((stored) => stored.some((entry) => entry.commandId === commandId)));
 
-  return { entries, sameEntries, changes: store.changes, update, read, forget, setAttempted };
+  return { entries, sameEntries, changes: store.changes, update, read, forget, markAttempted };
 });
 
 /** Replays an outbox's entries whenever their environment's shell is live. */

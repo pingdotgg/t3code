@@ -9,6 +9,7 @@ import {
   pushHooksApprovalRows,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
+  withQueuedAnswerDrafts,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -449,13 +450,17 @@ export function PendingUserInputCard(props: {
   const { request } = props;
   const [collapsed, setCollapsed] = useState(false);
   const footer = useRef<ViewRef>(null);
-  const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
   const operateDenied = useEnvironmentScopeDenied(
     props.threadRef.environmentId,
     AuthOrchestrationOperateScope,
   );
   const queuedResponse = useQueuedRequestResponse(props.threadRef.environmentId, request.requestId);
+  const drafts = userInputDrafts(
+    withQueuedAnswerDrafts(useAtomValue(userInputDraftsAtom), queuedResponse, request.questions),
+    props.threadRef,
+    request,
+  );
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !canRespond || responding || queuedResponse !== null;

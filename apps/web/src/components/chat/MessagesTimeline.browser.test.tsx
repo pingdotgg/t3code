@@ -290,6 +290,7 @@ function openThreadsAtLastUserMessage(): Disposable {
 
 function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }> } = {}) {
   environmentQuery.error = "Pull request not found";
+  operateAccess.denied = false;
   environmentQuery.data = { tasks: scheduledTasks };
 }
 

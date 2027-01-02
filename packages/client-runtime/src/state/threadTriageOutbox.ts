@@ -175,7 +175,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
             (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
             applyQueuedTriage(thread, entry.action, yield* DateTime.now) !== thread
           ) {
-            if (!(yield* outbox.setAttempted(entry.commandId, true))) return "skip" as const;
+            if (!(yield* outbox.markAttempted(entry.commandId))) return "skip" as const;
             const sent = yield* Effect.exit(input.send(entry));
             if (Exit.isFailure(sent) && isTransient(sent.cause)) return "skip" as const;
           }

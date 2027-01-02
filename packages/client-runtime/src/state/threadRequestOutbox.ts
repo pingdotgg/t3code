@@ -74,14 +74,10 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
           entry,
           Effect.gen(function* () {
             // False when cancel or another tab removed it while this waited for the lane.
-            if (!(yield* outbox.setAttempted(entry.commandId, true))) return;
+            if (!(yield* outbox.markAttempted(entry.commandId))) return;
             const sent = yield* Effect.exit(input.send(entry));
-            if (Exit.isFailure(sent) && isTransient(sent.cause)) {
-              if (!entry.attempted && isUnsent(sent.cause)) {
-                yield* outbox.setAttempted(entry.commandId, false);
-              }
-              return;
-            }
+            // It stays attempted even when unsent here: another tab may be sending it too.
+            if (Exit.isFailure(sent) && isTransient(sent.cause)) return;
             if (Exit.isFailure(sent)) {
               yield* Effect.logWarning("The server rejected a queued response", sent.cause);
             }
@@ -111,7 +107,9 @@ export const makeThreadRequestOutbox = Effect.fn("ThreadRequestOutbox.make")(fun
   ) {
     const isTarget = isFor(thread, requestId);
     // The stored response stands until it is cancelled: the server may already have it.
-    if ((yield* SubscriptionRef.get(outbox.entries)).some(isTarget)) return QUEUED_OFFLINE;
+    if (action !== null && (yield* SubscriptionRef.get(outbox.entries)).some(isTarget)) {
+      return QUEUED_OFFLINE;
+    }
     const commandId = CommandId.make(yield* random.uuidV4());
     return yield* send(commandId).pipe(
       Effect.catchCauseIf(

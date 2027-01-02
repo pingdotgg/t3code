@@ -891,6 +891,8 @@ describe("responses while the environment is offline", () => {
   it.effect("fails instead of queueing what the composer still holds", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
+      const accept = { ...request, input: { ...request.input, decision: "accept" as const } };
+      yield* h.commands.respondToApproval.run(h.registry, accept);
       const declined = yield* Effect.exit(
         h.commands.respondToApproval.run(h.registry, {
           ...request,
@@ -904,7 +906,9 @@ describe("responses while the environment is offline", () => {
         }),
       );
       expect([declined._tag, withFile._tag]).toEqual(["Failure", "Failure"]);
-      expect(h.registry.get(h.queuedRequestsAtom)).toEqual([]);
+      expect(h.registry.get(h.queuedRequestsAtom)).toMatchObject([
+        { action: { type: "approval.respond", decision: "accept" } },
+      ]);
     }),
   );
 });

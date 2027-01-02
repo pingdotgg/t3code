@@ -340,7 +340,8 @@ export function PendingUserInputBody(
               </ListSection>
               {question.allowCustomAnswer !== false ? (
                 <QuestionAttachments
-                  key={`${props.pendingUserInput.requestId}:${question.id}`}
+                  // The input reads its text once, so it starts over with a queued answer.
+                  key={`${props.pendingUserInput.requestId}:${question.id}:${queuedResponse?.commandId ?? ""}`}
                   environmentId={props.environmentId}
                   threadId={props.threadId}
                   requestId={props.pendingUserInput.requestId}

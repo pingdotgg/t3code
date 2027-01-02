@@ -15,6 +15,7 @@ import {
   questionAnswerModel,
   seedUserInputDraftAnswers,
   userInputDraftKey,
+  withQueuedAnswerDrafts,
 } from "@t3tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
@@ -63,6 +64,7 @@ import {
   derivePendingUserInputs,
   type PendingUserInput,
 } from "../../session-logic";
+import { useQueuedRequestResponse } from "./QueuedRequestResponse";
 import { readEnvironmentScopeDenied } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -201,9 +203,16 @@ function deriveActivePendingDraft(
  */
 export function usePendingUserInputDraft(scope: PendingUserInputDraftScope) {
   const { requestKey, questionKeys: keys } = pendingUserInputDraftKeys(scope);
-  const storedPendingAnswerDrafts = usePendingUserInputAnswers(
-    (state) => state[requestKey] ?? EMPTY_PENDING_USER_INPUT_ANSWERS,
+  const queuedAnswer = useQueuedRequestResponse(
+    scope.environmentId,
+    scope.activePendingUserInput?.requestId,
   );
+  const storedPendingAnswerDrafts =
+    usePendingUserInputAnswers((state) => state[requestKey]) ??
+    withQueuedAnswerDrafts({}, queuedAnswer, scope.activePendingUserInput?.questions ?? [])[
+      requestKey
+    ] ??
+    EMPTY_PENDING_USER_INPUT_ANSWERS;
   const activePendingQuestionIndex = usePendingUserInputQuestionIndex(
     (state) => state[requestKey] ?? 0,
   );

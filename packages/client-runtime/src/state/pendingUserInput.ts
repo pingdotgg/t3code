@@ -205,7 +205,12 @@ export function draftsFromAnswers(
     const answer = answers[question.id];
     const selectedOptionValues = normalizeSelectedOptionValues(
       question,
-      Array.isArray(answer) ? answer : typeof answer === "string" ? [answer] : [],
+      Array.isArray(answer)
+        ? answer
+        : // Checked options answer as a list, so text stays text even when it names an option.
+          typeof answer === "string" && !question.multiSelect
+          ? [answer]
+          : [],
     );
     if (selectedOptionValues.length > 0) entries.push([question.id, { selectedOptionValues }]);
     else if (typeof answer === "string") entries.push([question.id, { customAnswer: answer }]);

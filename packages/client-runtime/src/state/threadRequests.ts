@@ -440,16 +440,17 @@ export function pruneResolvedUserInputDrafts<T>(
 }
 
 /**
- * The drafts with a queued answer's own, for taking it back: drafts live in memory, so after a
- * restart only the queue has them. Returns the input itself when the drafts are still there.
+ * The drafts with a queued answer's own, to show it and to take it back: drafts live in memory, so
+ * after a restart only the queue has them. Returns the input itself when the drafts are still there.
  */
 export function withQueuedAnswerDrafts(
   draftsByRequestKey: Record<string, Record<string, PendingUserInputDraftAnswer>>,
-  entry: PendingThreadRequestResponse,
+  entry: PendingThreadRequestResponse | null,
   questions: ReadonlyArray<PendingUserInputQuestion>,
 ): Record<string, Record<string, PendingUserInputDraftAnswer>> {
+  if (entry?.action.type !== "user-input.respond") return draftsByRequestKey;
   const key = userInputDraftKey(entry.environmentId, entry.threadId, entry.requestId);
-  return entry.action.type !== "user-input.respond" || Object.hasOwn(draftsByRequestKey, key)
+  return Object.hasOwn(draftsByRequestKey, key)
     ? draftsByRequestKey
     : { ...draftsByRequestKey, [key]: draftsFromAnswers(questions, entry.action.answers) };
 }

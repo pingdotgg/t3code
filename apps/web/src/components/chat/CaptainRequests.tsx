@@ -22,6 +22,7 @@ import {
   seedUserInputDraftAnswers,
   userInputDraftKey,
   displacedCustomAnswer,
+  withQueuedAnswerDrafts,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -98,7 +99,10 @@ function QuestionBody({
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const draftKey = userInputDraftKey(environmentId, threadId, pending.requestId);
-  const stored = usePendingUserInputAnswers((state) => state[draftKey] ?? NO_ANSWERS);
+  const stored =
+    usePendingUserInputAnswers((state) => state[draftKey]) ??
+    withQueuedAnswerDrafts({}, queued, pending.questions)[draftKey] ??
+    NO_ANSWERS;
   const index = usePendingUserInputQuestionIndex((state) => state[draftKey] ?? 0);
   const answers = seedUserInputDraftAnswers(pending.questions, stored);
   const progress = derivePendingUserInputProgress(pending.questions, answers, index);

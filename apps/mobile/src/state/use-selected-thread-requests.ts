@@ -66,6 +66,8 @@ import { readEnvironmentScopeDenied } from "./session";
 
 const EMPTY_PENDING_REQUESTS: PendingThreadRequests = { approvals: [], userInputs: [] };
 
+const NO_QUEUED_REQUESTS_ATOM = Atom.make<ReadonlyArray<PendingThreadRequestResponse>>([]);
+
 const userInputDraftsByRequestKeyAtom = Atom.make<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:user-input-drafts"));
@@ -256,7 +258,6 @@ export function useThreadRequests(
     threadEnvironment.dismissUserInput,
     "thread user input dismissal",
   );
-  const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
   const [respondingUserInputId, setRespondingUserInputId] = useState<RuntimeRequestId | null>(null);
@@ -265,6 +266,14 @@ export function useThreadRequests(
   const activePendingApproval = activePendingApprovals[0] ?? null;
   const activePendingUserInputs = pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs;
   const activePendingUserInput = activePendingUserInputs[0] ?? null;
+  const queuedRequests = useAtomValue(
+    thread ? threadEnvironment.queuedRequestsAtom(thread.environmentId) : NO_QUEUED_REQUESTS_ATOM,
+  );
+  const userInputDraftsByRequestKey = withQueuedAnswerDrafts(
+    useAtomValue(userInputDraftsByRequestKeyAtom),
+    queuedRequests.find((entry) => entry.requestId === activePendingUserInput?.requestId) ?? null,
+    activePendingUserInput?.questions ?? [],
+  );
   const questionServerConfig = useEnvironmentServerConfig(
     activePendingUserInput ? (thread?.environmentId ?? null) : null,
   );
