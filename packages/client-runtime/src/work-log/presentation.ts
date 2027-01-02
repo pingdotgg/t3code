@@ -1239,7 +1239,7 @@ function stripBoldMarkers(text: string): string {
   );
   let codeSpan = 0;
   const removed = new Set<number>();
-  const unclosedTriples = new Set<number>();
+  const leftoverTriples = new Set<number>();
   let pathPairs: number[] = [];
   let pathRuns: number[] = [];
   let openers: Array<{
@@ -1255,7 +1255,7 @@ function stripBoldMarkers(text: string): string {
     for (const opener of openers) {
       if (!opener.unclosed) continue;
       removed.add(opener.index);
-      if (opener.end - opener.index === 3) unclosedTriples.add(opener.index);
+      if (opener.end - opener.index === 3) leftoverTriples.add(opener.index);
     }
     if (pathRuns.every((index) => removed.has(index) || pathPairs.includes(index))) {
       for (const index of pathPairs) removed.add(index);
@@ -1288,6 +1288,9 @@ function stripBoldMarkers(text: string): string {
       if (certain || !/\s/.test(inner) || aroundPath) {
         if (!certain && aroundPath) pathPairs.push(opener.index, index);
         else removed.add(opener.index).add(index);
+        if (opener.end - opener.index === 3 && end - index === 2) {
+          leftoverTriples.add(opener.index);
+        }
         openers.pop();
         continue;
       }
@@ -1303,13 +1306,13 @@ function stripBoldMarkers(text: string): string {
     });
   }
   endParagraph();
-  let mark = unclosedTriples.size ? "\uE000" : "";
+  let mark = leftoverTriples.size ? "\uE000" : "";
   for (let c = 0xe000; mark && text.includes(mark);)
     mark = c < 0xf8ff ? String.fromCharCode(++c) : "";
   let stripped = "";
   let from = 0;
   for (const index of [...removed].sort((a, b) => a - b)) {
-    const triple = Boolean(mark) && unclosedTriples.has(index);
+    const triple = Boolean(mark) && leftoverTriples.has(index);
     stripped += text.slice(from, index) + (triple ? mark : "");
     from = index + (triple ? 3 : 2);
   }
