@@ -2675,6 +2675,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     privateObjects: string,
     repositoryObjects: string,
   ) {
+    let adopted = false;
     for (const directory of yield* fileSystem.readDirectory(privateObjects)) {
       if (directory !== "pack" && !/^[0-9a-f]{2}$/.test(directory)) continue;
       const names = (yield* fileSystem.readDirectory(path.join(privateObjects, directory)))
@@ -2686,8 +2687,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const target = path.join(repositoryObjects, directory, name);
         if (yield* fileSystem.exists(target)) continue;
         yield* fileSystem.rename(path.join(privateObjects, directory, name), target);
+        adopted = true;
       }
     }
+    return adopted;
   });
 
   const deferFetchedObjectsRepack = Effect.fnUntraced(function* (
@@ -3051,6 +3054,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.orElseSucceed(() => null),
   );
 
+  // A crash can leave the ref Git was writing empty or full of NUL bytes. Git then fails every fetch
+  // and refuses to delete that ref. A blank tracking ref holds nothing to lose, and the next fetch
+  // writes it again.
+  const removeBlankTrackingRefs = Effect.fn("GitVcsDriver.removeBlankTrackingRefs")(
+    function* (gitCommonDir: string, fetchCwd: string) {
+      const { stderr } = yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.removeBlankTrackingRefs",
+        fetchCwd,
+        ["--git-dir", gitCommonDir, "for-each-ref", "--format=", "refs/remotes/"],
+      );
+      for (const [, ref] of stderr.matchAll(
+        /^warning: ignoring broken ref (refs\/remotes\/.+?)\r?$/gm,
+      )) {
+        const file = path.join(gitCommonDir, ref!);
+        if ((yield* fileSystem.readFile(file)).some((byte) => byte !== 0)) continue;
+        yield* fileSystem.remove(file);
+        yield* Effect.logWarning("Removed a blank remote-tracking ref", { ref });
+      }
+    },
+    (effect) => Effect.ignore(effect),
+  );
+
+  // Remotes with a failed fetch's download in the repository since their last successful fetch.
+  const keptFailedDownloads = new Set<string>();
+
   const fetchRemoteForStatus = Effect.fn("GitVcsDriver.fetchRemoteForStatus.wait")(function* (
     gitCommonDir: string,
     remoteName: string,
@@ -3164,13 +3192,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               Effect.fnUntraced(function* (exit) {
                 // If the hook changed meanwhile, Git may have moved refs without running it.
                 const hookSkipped = (yield* hookState(hook)) !== hookBefore;
-                const refsMayHaveMoved =
+                const movedRefs =
                   hookSkipped ||
-                  // A fetch may have moved some refs before returning an error.
-                  Exit.isFailure(exit) ||
                   (yield* fileSystem.exists(refsMoved).pipe(Effect.orElseSucceed(() => true)));
+                // A fetch may have moved some refs before returning an error.
+                const refsMayHaveMoved = movedRefs || Exit.isFailure(exit);
                 // Keeps what a failed fetch finished downloading, so the next poll need not again.
+                // Once: if the remote moved on, that poll downloads it all again anyway, and a copy
+                // from every poll fills the disk.
+                const movedNothing = Exit.isFailure(exit) && !movedRefs;
+                if (movedNothing && keptFailedDownloads.has(key)) return yield* invalidateRefs;
                 yield* adoptPrivateObjects(privateObjects, objectsPath).pipe(
+                  Effect.tap((adopted) =>
+                    Effect.sync(() => {
+                      if (movedNothing && adopted) keptFailedDownloads.add(key);
+                    }),
+                  ),
                   Effect.tapCause((cause) => {
                     // Moved refs may need these objects, and nothing else holds them.
                     keepPrivateObjects = hookSkipped;
@@ -3251,10 +3288,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           Effect.tap(() =>
             Effect.sync(() => {
               statusRemoteRefreshFailures.delete(key);
+              keptFailedDownloads.delete(key);
             }),
           ),
           Effect.tap((sshEnv) => refreshRemoteHead(gitCommonDir, remoteName, sshEnv)),
           Effect.asVoid,
+          Effect.tapError(() => removeBlankTrackingRefs(gitCommonDir, fetchCwd)),
           Effect.tapError(() => recordStatusRemoteRefreshFailure(key)),
           Effect.tapCause((cause) => Effect.logWarning("Background Git fetch failed", cause)),
         );
