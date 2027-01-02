@@ -1,4 +1,5 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
+import { previewBridge } from "~/components/preview/previewBridge";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -1468,6 +1469,13 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("simulator support xcode android studio sdk avd runtime")],
   },
   {
+    id: "browser-passkeys",
+    title: msg("Saved passkeys"),
+    to: "/settings/browser",
+    desktopOnly: true,
+    searchTerms: [msg("passwords credentials Touch ID WebAuthn")],
+  },
+  {
     id: "browser-profiles",
     title: msg("Browser profiles"),
     to: "/settings/browser",
@@ -1944,6 +1952,7 @@ const SETTINGS_SUBSECTIONS = {
     title: msg("Browsing"),
     rows: [
       "browser-profiles",
+      "browser-passkeys",
       "browser-default-profile",
       "browser-link-target",
       "browser-auto-show-floating-preview",
@@ -2272,6 +2281,7 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
+      (item.id !== "browser-passkeys" || !!previewBridge?.listBrowserPasskeys) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.nonMacOnly || !isMacPlatform(platform)) &&

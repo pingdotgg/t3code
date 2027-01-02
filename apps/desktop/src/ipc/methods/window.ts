@@ -523,6 +523,10 @@ export const openSystemSettings = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.openSystemSettings")(function* (pane) {
     const shell = yield* ElectronShell.ElectronShell;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    if (pane === "passkeys") {
+      if (environment.platform !== "win32") return false;
+      return yield* shell.openSystemSettings(pane);
+    }
     if (environment.platform !== "darwin") return false;
     const owner = Electron.BrowserWindow.getFocusedWindow();
     const opened = yield* shell.openSystemSettings(pane);
@@ -733,7 +737,7 @@ export const pickThemeFiles = DesktopIpc.makeIpcMethod({
 
 export const checkSystemPermission = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL,
-  payload: SystemSettingsPaneSchema,
+  payload: Schema.Literal("full-disk-access"),
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.window.checkSystemPermission")(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;

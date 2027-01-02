@@ -12,6 +12,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { m } from "../i18n/messages.ts";
 import { PASSKEY_CREATE_CHANNEL, PASSKEY_GET_CHANNEL } from "./GuestProtocol.ts";
 import type { PasskeyBackend, PasskeyCeremonyContext } from "./PasskeyBackend.ts";
+import { deleteTouchIdPasskey, fingerprint, listTouchIdPasskeys } from "./TouchIdPasskey.ts";
 import { macPasskeyBackend } from "./PasskeyBackendMac.ts";
 import type { PasskeyCeremonyResult } from "./PasskeyBridge.ts";
 
@@ -42,6 +43,7 @@ export class PreviewPasskeysConfigureError extends Schema.TaggedError<PreviewPas
 export class PreviewPasskeys extends Context.Service<
   PreviewPasskeys,
   {
+    readonly store: ReturnType<typeof makeStore> | null;
     readonly bridgeEnabled: boolean;
     /** Runs after app ready. */
     readonly configure: Effect.Effect<void>;
@@ -56,6 +58,69 @@ const accountLabel = (account: Electron.WebAuthnAccount) =>
   account.displayName && account.name && account.displayName !== account.name
     ? `${account.displayName} (${account.name})`
     : (account.name ?? account.displayName ?? m(msg("Unnamed passkey")));
+
+const makeStore = (group: string) => {
+  // Chromium seals the site and user in the Keychain. Keep only the display
+  // labels Electron supplied in this process, never a second database.
+  const labels = new Map<string, { site: string; account: string }>();
+  let confirming = false;
+  const list = async () =>
+    (await listTouchIdPasskeys(group))
+      .map((row) => ({
+        ...row,
+        ...(labels.get(row.fingerprint) ?? { site: null, account: null }),
+      }))
+      .sort((a, b) => (b.created ?? 0) - (a.created ?? 0));
+  return {
+    list,
+    observe(details: Electron.SelectWebauthnAccountDetails) {
+      for (const account of details.accounts) {
+        const id = Buffer.from(account.credentialId, "base64url");
+        if (id.length === 32 && id.toString("base64url") === account.credentialId) {
+          labels.set(fingerprint(id), {
+            site: details.relyingPartyId,
+            account: accountLabel(account),
+          });
+        }
+      }
+    },
+    async confirmDelete(parent: BrowserWindow, selected: string) {
+      if (confirming) return false;
+      confirming = true;
+      try {
+        const item = (await list()).find((row) => row.fingerprint === selected);
+        if (!item) throw new Error("Passkey unavailable");
+        const { response } = await dialog.showMessageBox(parent, {
+          type: "warning",
+          message: m(msg("Permanently delete this passkey from this Mac?")),
+          detail: [
+            item.site ?? m(msg("Unknown site")),
+            item.account,
+            item.created === null
+              ? null
+              : new Intl.DateTimeFormat(undefined, {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                }).format(item.created),
+            selected.match(/.{8}/gu)?.join(" "),
+            m(msg("This cannot be undone.")),
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          buttons: [m(msg("Cancel")), m(msg("Delete Passkey"))],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        if (response !== 1 || parent.isDestroyed()) return false;
+        await deleteTouchIdPasskey(group, selected);
+        labels.delete(selected);
+        return true;
+      } finally {
+        confirming = false;
+      }
+    },
+  };
+};
 
 const ownerWindow = (frame: WebFrameMain | null) => {
   const contents = frame ? electronWebContents.fromFrame(frame) : undefined;
@@ -134,7 +199,9 @@ const make = Effect.gen(function* () {
   const bridgeEnabled = backend !== undefined;
   const sessionsWithHandlers = new WeakSet<Session>();
 
+  const store = keychainAccessGroup ? makeStore(keychainAccessGroup) : null;
   return PreviewPasskeys.of({
+    store,
     bridgeEnabled,
     configure: Effect.gen(function* () {
       if (keychainAccessGroup === undefined) return;
@@ -147,6 +214,7 @@ const make = Effect.gen(function* () {
       if (sessionsWithHandlers.has(session)) return;
       sessionsWithHandlers.add(session);
       session.on("select-webauthn-account", (_event, details, callback) => {
+        store?.observe(details);
         // The request stays pending until the callback runs, so it must run once.
         void chooseAccount(details).then(
           (credentialId) => callback(credentialId),

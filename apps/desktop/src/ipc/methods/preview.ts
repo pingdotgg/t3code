@@ -8,6 +8,7 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
 } from "@t3tools/contracts/browserProfile";
 import {
+  BrowserPasskeySchema,
   DesktopPreviewAnnotationSendEnabledInputSchema,
   DesktopPreviewAnnotationThemeInputSchema,
   DesktopPreviewAnnotationVoiceStateSchema,
@@ -47,6 +48,7 @@ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as BrowserImport from "../../preview/BrowserImport/BrowserImport.ts";
 import * as LoopbackTunnel from "../../preview/LoopbackTunnel.ts";
+import { PreviewPasskeys } from "../../preview/Passkeys.ts";
 import * as PreviewManager from "../../preview/Manager.ts";
 import { normalizeCaptureFailure } from "../../preview/captureErrors.ts";
 import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
@@ -434,6 +436,44 @@ const sharesLoopback = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.preview.sharesLoopback")(function* ({ environmentId }) {
     const tunnel = yield* LoopbackTunnel.LoopbackTunnel;
     return yield* tunnel.sharesLoopback(environmentId);
+  }),
+});
+
+class PasskeyStoreError extends Schema.TaggedError<PasskeyStoreError>()("PasskeyStoreError", {
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return "Could not access Touch ID passkeys.";
+  }
+}
+
+export const listBrowserPasskeys = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.LIST_BROWSER_PASSKEYS,
+  payload: Schema.Void,
+  result: Schema.NullOr(Schema.Array(BrowserPasskeySchema)),
+  handler: Effect.fn("desktop.ipc.preview.listBrowserPasskeys")(function* () {
+    const { store } = yield* PreviewPasskeys;
+    if (!store) return null;
+    return yield* Effect.tryPromise({
+      try: store.list,
+      catch: (cause) => new PasskeyStoreError({ cause }),
+    });
+  }),
+});
+
+export const deleteBrowserPasskey = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.DELETE_BROWSER_PASSKEY,
+  payload: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.preview.deleteBrowserPasskey")(function* (fingerprint) {
+    const { store } = yield* PreviewPasskeys;
+    const windows = yield* ElectronWindow.ElectronWindow;
+    const main = yield* windows.main;
+    if (!store || Option.isNone(main)) return false;
+    return yield* Effect.tryPromise({
+      try: () => store.confirmDelete(main.value, fingerprint),
+      catch: (cause) => new PasskeyStoreError({ cause }),
+    });
   }),
 });
 

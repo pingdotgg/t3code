@@ -489,6 +489,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.invoke(IpcChannels.PREVIEW_OPEN_DEVTOOLS_CHANNEL, { tabId }),
     closeDevTools: (tabId) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_CLOSE_DEVTOOLS_CHANNEL, { tabId }),
+    listBrowserPasskeys: () => ipcRenderer.invoke(IpcChannels.LIST_BROWSER_PASSKEYS),
+    deleteBrowserPasskey: (fingerprint) =>
+      ipcRenderer.invoke(IpcChannels.DELETE_BROWSER_PASSKEY, fingerprint),
     listBrowserImportSources: () => ipcRenderer.invoke(IpcChannels.PREVIEW_IMPORT_SOURCES_CHANNEL),
     importBrowserCookies: (input) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_IMPORT_COOKIES_CHANNEL, input),
