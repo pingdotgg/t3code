@@ -97,6 +97,19 @@
       #app:active {
         cursor: grabbing;
       }
+      #panel:has(#app[draggable="false"]) {
+        padding: 16px 12px;
+      }
+      #panel:has(#app[draggable="false"]) header {
+        padding-right: 10px;
+        line-height: 18px;
+        white-space: normal;
+      }
+      #app[draggable="false"] {
+        height: 40px;
+        margin-top: 8px;
+        cursor: pointer;
+      }
       img {
         width: 32px;
         height: 32px;
@@ -108,7 +121,7 @@
     <main id="panel">
       <button id="close" aria-label="__close__">×</button>
       <header>__heading__</header>
-      <button id="app" draggable="true" aria-label="__drag__">
+      <button id="app" draggable="__draggable__" aria-label="__appLabel__">
         <img src="__icon__" alt="" draggable="false" />T3 Code
       </button>
     </main>
