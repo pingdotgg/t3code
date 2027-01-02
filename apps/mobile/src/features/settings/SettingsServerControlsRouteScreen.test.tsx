@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { Alert } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { WorktreeTexts } from "./useWorktreeTexts";
+import { useWorktreeTexts, type WorktreeTexts } from "./useWorktreeTexts";
 
 const { Children, mocks } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
@@ -270,6 +270,46 @@ describe("SettingsServerControlsRouteScreen", () => {
         patch: { branchNamingMode: "custom", branchNameInstructions: "Use issue IDs." },
       },
     });
+  });
+
+  // regression: #70677 a failed save must not drop text typed for the previous environment
+  it("keeps a branch prefix when its save fails after typing for another environment", async () => {
+    const pending = Promise.withResolvers<boolean>();
+    const write = vi.fn(() => pending.promise);
+    function Harness(props: { readonly targetsKey: string }) {
+      const texts = useWorktreeTexts({
+        targetsKey: props.targetsKey,
+        saved: {
+          branchNamePrefix: "t3",
+          branchNameInstructions: "",
+          worktreesDirectory: "",
+        },
+        write,
+      });
+      const prefix = texts.field("branchNamePrefix");
+      return (
+        <>
+          <span>{prefix.text}</span>
+          <button onClick={() => prefix.setText(props.targetsKey === "local" ? "feat/" : "fix/")}>
+            Type prefix
+          </button>
+          <button onClick={() => texts.save()}>Save</button>
+        </>
+      );
+    }
+
+    act(() => root.render(<Harness targetsKey="local" />));
+    act(() => container.querySelector("button")!.click());
+    expect(container.textContent).toContain("feat/");
+    act(() => container.querySelectorAll("button")[1]!.click());
+
+    act(() => root.render(<Harness targetsKey="remote" />));
+    act(() => container.querySelector("button")!.click());
+    expect(container.textContent).toContain("fix/");
+    await act(async () => pending.resolve(false));
+
+    act(() => root.render(<Harness targetsKey="local" />));
+    expect(container.textContent).toContain("feat/");
   });
 
   // regression: #18381 branch naming text saves when you leave the screen

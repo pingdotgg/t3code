@@ -10,6 +10,23 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export type WorktreeTextKey = "branchNamePrefix" | "branchNameInstructions" | "worktreesDirectory";
 
+type DraftMap = Readonly<Partial<Record<string, SettingsTextDrafts<WorktreeTextKey>>>>;
+type Landed = {
+  readonly drafts: SettingsTextDrafts<WorktreeTextKey> | null;
+  readonly patch: Partial<Record<WorktreeTextKey, string>>;
+};
+
+function withTargetDraft(
+  current: DraftMap,
+  targetsKey: string,
+  drafts: SettingsTextDrafts<WorktreeTextKey> | null,
+): DraftMap {
+  const next = { ...current };
+  if (drafts === null) delete next[targetsKey];
+  else next[targetsKey] = drafts;
+  return next;
+}
+
 /** The page's text fields, saved together from the header or on leaving the page. */
 export function useWorktreeTexts(props: {
   readonly targetsKey: string;
@@ -19,19 +36,30 @@ export function useWorktreeTexts(props: {
   readonly write: (patch: ServerSettingsPatch) => Promise<boolean>;
 }) {
   const { targetsKey, saved, write } = props;
-  const [drafts, setDrafts] = useState<SettingsTextDrafts<WorktreeTextKey> | null>(null);
+  const [draftsByTarget, setDraftsByTarget] = useState<DraftMap>({});
   const [discards, setDiscards] = useState(0);
-  const [landed, setLanded] = useState<{
-    readonly drafts: SettingsTextDrafts<WorktreeTextKey> | null;
-    readonly patch: Partial<Record<WorktreeTextKey, string>>;
-  } | null>(null);
+  const [landedByTarget, setLandedByTarget] = useState<Readonly<Partial<Record<string, Landed>>>>(
+    {},
+  );
+  const drafts = draftsByTarget[targetsKey] ?? null;
+  const landed = landedByTarget[targetsKey] ?? null;
   // The typed text stays until the server reports it back, so the field never shows the old value.
   if (
     landed !== null &&
     Object.entries(landed.patch).every(([key, text]) => saved[key as WorktreeTextKey] === text)
   ) {
-    setLanded(null);
-    setDrafts((current) => forgetSavedTextDrafts(current, landed.drafts, landed.patch));
+    setLandedByTarget((current) => {
+      const next = { ...current };
+      delete next[targetsKey];
+      return next;
+    });
+    setDraftsByTarget((current) =>
+      withTargetDraft(
+        current,
+        targetsKey,
+        forgetSavedTextDrafts(current[targetsKey] ?? null, landed.drafts, landed.patch),
+      ),
+    );
   }
   const { typed, patch } = readSettingsTextDrafts(drafts, targetsKey, saved);
   const changed = Object.keys(patch).length > 0;
@@ -39,15 +67,18 @@ export function useWorktreeTexts(props: {
     changed,
     /** For a reset: text typed before it must not be saved after it. */
     discard: () => {
-      setDrafts(null);
+      setDraftsByTarget((current) => withTargetDraft(current, targetsKey, null));
       setDiscards((count) => count + 1);
     },
     save: () => {
       if (!changed || drafts === null) return;
       const sent = withSentTexts(drafts, patch);
-      setDrafts(sent);
+      const key = targetsKey;
+      setDraftsByTarget((current) => withTargetDraft(current, key, sent));
       void write(patch).then((done) => {
-        if (done) setLanded({ drafts: sent, patch });
+        if (done) {
+          setLandedByTarget((current) => ({ ...current, [key]: { drafts: sent, patch } }));
+        }
       });
     },
     field: (key: WorktreeTextKey) => ({
@@ -56,8 +87,15 @@ export function useWorktreeTexts(props: {
       text: typed(key) ?? saved[key] ?? "",
       mixed: saved[key] === null,
       setText: (text: string) =>
-        setDrafts((current) =>
-          withSettingsTextDraft(current, targetsKey, key, { text, over: saved[key] }),
+        setDraftsByTarget((current) =>
+          withTargetDraft(
+            current,
+            targetsKey,
+            withSettingsTextDraft(current[targetsKey] ?? null, targetsKey, key, {
+              text,
+              over: saved[key],
+            }),
+          ),
         ),
     }),
   };
