@@ -134,20 +134,14 @@ it.effect("a finish is reported under the consent it was seen with, never a late
   }),
 );
 
-it.effect(
-  "after 2,048 newer tasks, a forgotten task's repeat is skipped and a recovered task's finish is not",
-  () =>
-    Effect.gen(function* () {
-      const { emit, attempts } = yield* start;
-      for (let task = 1; task <= 2_049; task += 1) yield* emit(task);
-      // Task 1 is forgotten, so its acknowledgement is an unknown task that completed no later.
-      yield* emit(1);
-      // A clock that went back: only having seen the task unfinished shows this is its finish.
-      yield* emit(0, "running");
-      yield* emit(0);
-      // Recovered after a restart: its first update here is its finish, later than any forgotten.
-      yield* emit(3_001);
-      const reported = (yield* Queue.takeN(attempts, 2_051)).map((attempt) => attempt.task);
-      assert.deepEqual(reported.slice(-3), [2_049, 0, 3_001]);
-    }),
+it.effect("a task is reported once however many tasks finish after it", () =>
+  Effect.gen(function* () {
+    const { emit, attempts } = yield* start;
+    for (let task = 1; task <= 2_049; task += 1) yield* emit(task);
+    // An acknowledgement of the oldest task, then a task whose first update here is its finish.
+    yield* emit(1);
+    yield* emit(0);
+    const reported = (yield* Queue.takeN(attempts, 2_050)).map((attempt) => attempt.task);
+    assert.deepEqual(reported.slice(-2), [2_049, 0]);
+  }),
 );
