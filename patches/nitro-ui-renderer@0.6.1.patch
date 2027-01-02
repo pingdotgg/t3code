@@ -2098,6 +2098,25 @@ index 5ec28f7ce6ce1ab21e2208aa744e2957ee88e4ae..e730602e99fe13628eba0b320cb14465
      }
      return child.view
    }
+diff --git a/Sources/NitroUIRenderer/CustomViewController.swift b/Sources/NitroUIRenderer/CustomViewController.swift
+index 4b01a417e3ade1d1b58dddaa8170b617de9c48ec..a5930ba32d285d3c44af05cb8595941fab5e8285 100644
+--- a/Sources/NitroUIRenderer/CustomViewController.swift
++++ b/Sources/NitroUIRenderer/CustomViewController.swift
+@@ -16,6 +16,14 @@ final class CustomViewController: UIViewController {
+ 
+   private var previousSize: CGSize?
+ 
++  // A view outside the window, as in an unselected tab, changes size without a layout pass, and React can read
++  // such a size as it renders. Back at the size last reported, no change would tell React, so it is reported again.
++  override func viewIsAppearing(_ animated: Bool) {
++    super.viewIsAppearing(animated)
++    previousSize = nil
++    view.setNeedsLayout()
++  }
++
+   override func viewDidLayoutSubviews() {
+     super.viewDidLayoutSubviews()
+     keyboardObserver?.emit()
 diff --git a/Sources/NitroUIRenderer/LayoutNode.swift b/Sources/NitroUIRenderer/LayoutNode.swift
 index 7db0ff6458308c0c47891152916294ab091bafc5..ad75e8da092b310332622576b77ca0121e3b3457 100644
 --- a/Sources/NitroUIRenderer/LayoutNode.swift
