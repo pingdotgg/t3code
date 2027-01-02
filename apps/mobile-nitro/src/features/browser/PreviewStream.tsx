@@ -27,7 +27,14 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, prompt, promptSecrets, shareUrl, showAlert } from "../../ui/uikit.ts";
+import {
+  chooseOption,
+  dismissAlert,
+  prompt,
+  promptSecrets,
+  shareUrl,
+  showAlert,
+} from "../../ui/uikit.ts";
 import { type RunScript, WebView } from "../../ui/WebView.tsx";
 import previewStreamScript from "./previewStream.generated.ts";
 import {
@@ -297,34 +304,44 @@ function PreviewStreamDocumentView(
   };
   // A page dialog the user controls opens as a native alert; answering it updates control.
   const shownDialog = useRef<string | null>(null);
-  const answerDialog = async (dialog: NonNullable<PreviewStreamControl["dialog"]>) => {
+  // Answered here, and still in `control` until the server replies.
+  const answeredDialog = useRef<string | null>(null);
+  const connected = useRef(false);
+  const answerDialog = async (
+    dialog: NonNullable<PreviewStreamControl["dialog"]>,
+    shown: string,
+  ) => {
     const { dialogId, authChallengeId } = dialog;
-    const dismiss = () => command({ type: "dialog", dialogId, accept: false, authChallengeId });
+    const reply = (
+      answer: Omit<Extract<PreviewStreamInput, { type: "dialog" }>, "type" | "dialogId">,
+    ) => {
+      // Closed from here once the page's dialog was gone: there is nothing left to answer.
+      if (shownDialog.current === shown) command({ type: "dialog", dialogId, ...answer });
+    };
+    const dismiss = () => reply({ accept: false, authChallengeId });
     if (dialog.type === "prompt") {
       const text = await prompt({
         title: dialog.message,
-        initialValue: promptDraft.current,
+        initialValue: dialog.defaultValue,
         confirmText: m(msg({ context: "accepts a page dialog" })`Accept`),
       });
       if (text === undefined) dismiss();
-      else command({ type: "dialog", dialogId, accept: true, promptText: text });
+      else reply({ accept: true, promptText: text });
       return;
     }
     if (dialog.type === "auth") {
       const values = await promptSecrets({
-        title: dialog.message,
-        message: "",
+        title: m(msg("Sign in")),
+        message: dialog.message,
         fields: [
-          { label: m(msg("Username")), placeholder: m(msg("Username")), secure: false },
-          { label: m(msg("Password")), placeholder: m(msg("Password")), secure: true },
+          { label: m(msg("Username")), placeholder: "", secure: false },
+          { label: m(msg("Password")), placeholder: "", secure: true },
         ],
         confirmText: m(msg({ context: "accepts a page dialog" })`Accept`),
       });
       if (values === undefined) dismiss();
       else
-        command({
-          type: "dialog",
-          dialogId,
+        reply({
           accept: true,
           authChallengeId,
           username: values[0] ?? "",
@@ -336,22 +353,36 @@ function PreviewStreamDocumentView(
       { title: m(msg({ context: "rejects a page dialog" })`Dismiss`), style: "cancel" },
       { title: m(msg({ context: "accepts a page dialog" })`Accept`) },
     ]);
-    if (index === 1) command({ type: "dialog", dialogId, accept: true });
+    if (index === 1) reply({ accept: true });
     else dismiss();
   };
   const openDialog = useEffectEvent(answerDialog);
 
   useEffect(() => {
-    // The alert stays up while disconnected.
-    if (control === null) return;
+    connected.current = control !== null;
+    // The alert stays up while disconnected, but an answer sent meanwhile may never arrive.
+    if (control === null) {
+      answeredDialog.current = null;
+      return;
+    }
     const dialog = control.controller === "you" && !compact ? control.dialog : null;
     const shown = dialog && (dialog.dialogId ?? dialog.message);
-    if (shown === shownDialog.current) return;
+    if (shownDialog.current !== null && shownDialog.current !== shown) {
+      // Answered or closed elsewhere, or control was given up: like apps/mobile's panel, it goes.
+      shownDialog.current = null;
+      dismissAlert();
+    }
+    if (dialog === null || shown === null) {
+      answeredDialog.current = null;
+      return;
+    }
+    if (shown === shownDialog.current || shown === answeredDialog.current) return;
+    answeredDialog.current = null;
     shownDialog.current = shown;
-    if (dialog === null) return;
-    // Android drops the alert unanswered on rotation, so taking control again must ask again.
-    void openDialog(dialog).finally(() => {
-      if (shownDialog.current === shown) shownDialog.current = null;
+    void openDialog(dialog, shown).finally(() => {
+      if (shownDialog.current !== shown) return;
+      shownDialog.current = null;
+      if (connected.current) answeredDialog.current = shown;
     });
     // Not on every render: an answered dialog stays in `control` until the server replies.
   }, [control, compact]);

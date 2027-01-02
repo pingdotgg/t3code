@@ -157,6 +157,12 @@ export declare class T3UIKit extends HybridObject {
   /** A native alert over the top view controller; resolves the tapped button's index. */
   alert(title: string, message: string, buttons: AlertButton[]): Promise<number>;
 
+  /**
+   * Closes the `alert`, `prompt` or `promptSecrets` on screen, if any. Its promise resolves as
+   * cancelled, as a tap outside does on Android.
+   */
+  dismissAlert(): void;
+
   /** The camera permission: `granted`, `denied`, `restricted` or `undetermined`. */
   cameraPermission(): string;
 

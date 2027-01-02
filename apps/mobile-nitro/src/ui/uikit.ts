@@ -136,6 +136,12 @@ export function showAlert(
   );
 }
 
+/** Closes the alert or prompt on screen, which resolves as cancelled. */
+export function dismissAlert(): void {
+  native ??= new T3UIKit();
+  native.dismissAlert();
+}
+
 /** A Cancel/confirm alert, like apps/mobile's Dialog.confirm; resolves whether it was confirmed. */
 export async function confirmAlert(input: {
   readonly title: string;
