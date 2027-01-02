@@ -2360,6 +2360,46 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([
+    { child: "also let go", listed: {} },
+    { child: "still running", listed: { [CHILD]: { type: "running" } } },
+  ])(
+    "starts the next turn once OpenCode has let go of a stopped one without an event, its subagent $child",
+    ({ listed }) =>
+      Effect.gen(function* () {
+        const { harness, thread, session } = yield* openResumed([
+          ...promptSeq(),
+          execStart(),
+          ...subagentStart(SESSION, "call-child", CHILD, "Sleep", false),
+          execStart(CHILD),
+          modelSel(CHILD, "started"),
+          ...interruptSeq(),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          ...activeSeq(listed),
+          ...activeSeq(listed),
+          ...promptSeq(),
+          // The missing end can still arrive, and belongs to the stopped turn.
+          execInt(),
+          execStart(),
+          execOk(),
+        ]);
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/started",
+        );
+        yield* turn.interrupt();
+        assert.isTrue(Exit.isFailure(yield* thread.startTurn("hi").pipe(Effect.exit)));
+        const next = yield* thread.turn("hi");
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        assert.equal(next.terminal.status, "completed");
+        assert.equal(
+          yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
+          CHILD in listed,
+        );
+      }),
+  );
+
   it.effect("keeps a turn open on Stop while its prompt has not started", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([
@@ -2561,7 +2601,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
         ),
         ...activeSeq({ [SESSION]: { type: "running" } }),
-        ...interruptSeq(),
+        ...req(
+          "session.interrupt",
+          { sessionID: SESSION },
+          { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
+        ),
       ]);
       yield* thread.startTurn("hi").pipe(Effect.ignore);
       assert.equal(
@@ -2572,7 +2616,34 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("marks the prompt dropped when a turn ends because OpenCode is still stopping", () =>
+  it.effect.each([
+    {
+      when: "the interrupt fails",
+      stop: req(
+        "session.interrupt",
+        { sessionID: SESSION },
+        { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
+      ),
+    },
+    {
+      when: "the last check fails",
+      stop: [
+        ...interruptSeq(),
+        ...req("session.active", undefined, {
+          status: 502,
+          body: { _tag: "UnknownError", message: "bad gateway" },
+        }),
+      ],
+    },
+    {
+      when: "the last check stalls",
+      stop: [...interruptSeq(), ...req("session.active", undefined, "<hang>")],
+    },
+    {
+      when: "the run outlasts the wait",
+      stop: [...interruptSeq(), ...activeSeq({ [SESSION]: { type: "running" } })],
+    },
+  ])("marks the prompt dropped when OpenCode is still stopping and $when", ({ stop }) =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
         ...req(
@@ -2581,13 +2652,49 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
         ),
         ...activeSeq({ [SESSION]: { type: "running" } }),
-        ...interruptSeq(),
+        ...stop,
       ]);
       yield* thread.startTurn("hi").pipe(Effect.ignore);
       yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 1);
-      const { terminal } = yield* thread.turn("hi");
+      const next = yield* thread.turn("hi").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("5 seconds");
+      const { terminal } = yield* Fiber.join(next);
       assert.equal(terminal.failure?.message, OPENCODE_2_STILL_STOPPING);
       assert.isTrue(terminal.promptDropped);
+    }),
+  );
+
+  it.effect("sends the next prompt once OpenCode has stopped the run it still had", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["ended"]);
+      const { harness, thread } = yield* openResumed(
+        [
+          ...req(
+            "session.prompt",
+            { sessionID: SESSION, text: "<any>" },
+            { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
+          ),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          ...interruptSeq(),
+          ev("session.execution.interrupted", { sessionID: SESSION }, "ended"),
+          modelSel(SESSION, "ended"),
+          ...req("session.switchModel"),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+        ],
+        { replayGate: gate },
+      );
+      yield* thread.startTurn("hi").pipe(Effect.ignore);
+      const next = yield* thread.turn("hi").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 second");
+      gate.release("ended");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/ended",
+      );
+      yield* TestClock.adjust("50 millis");
+      assert.equal((yield* Fiber.join(next)).terminal.status, "completed");
     }),
   );
 
@@ -3960,6 +4067,122 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         )
         .pipe(Effect.timeout("5 seconds"), TestClock.withLive);
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  it.effect("reports a steer read when OpenCode answers it after a failed execution", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        execStart(),
+        ...steerSeq(STEER_ID, "steered"),
+        execFail({ type: "provider.unknown", message: "Execution failed" }),
+        execStart(),
+        delivered(STEER_ID),
+        textEnded("msg_steer_reply", "Steer processed"),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.steer("steered");
+      yield* turn.awaitTerminal();
+      // The server queues a steer again when its turn ends before this report.
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => e.status),
+        ["pending", "completed"],
+      );
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) => (turnItem.type === "error" ? [turnItem.failure.message] : [])),
+        ["Execution failed"],
+      );
+    }),
+  );
+
+  it.effect("keeps a failure when its steer was answered while the connection was lost", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          execStart(),
+          ...steerSeq(STEER_ID, "steered"),
+          execFail({ type: "provider.unknown", message: "Execution failed" }),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq(),
+          ...msgList(
+            [
+              idleMsg("msg_idle_gap", "succeeded", 6),
+              {
+                id: "msg_steer_reply",
+                time: { created: 5 },
+                type: "assistant",
+                agent: "build",
+                model: defaultModel,
+                content: [{ type: "text", text: "Steer processed" }],
+                finish: "stop",
+              },
+              userMsg(STEER_ID, "steered", 4),
+              idleMsg("msg_sessionexecutionfailed0000", "failed", 3),
+              userMsg(PROMPT_ID, "hi"),
+            ],
+            { limit: "50" },
+          ),
+        ],
+        { processExit: Effect.never },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.steer("steered");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness.events().flatMap((e) => {
+          if (e.type === "steer.updated") return [`steer ${e.status}`];
+          if (e.type !== "turn_item.updated") return [];
+          if (e.turnItem.type === "error") return [e.turnItem.failure.message];
+          return e.turnItem.type === "assistant_message" && e.turnItem.status === "completed"
+            ? [e.turnItem.text]
+            : [];
+        }),
+        ["steer pending", "Execution failed", "steer completed", "Steer processed"],
+      );
+    }),
+  );
+
+  it.effect("fails a turn when OpenCode goes idle with its steer unread", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        execStart(),
+        ...steerSeq(STEER_ID, "steered"),
+        execFail({ type: "provider.unknown", message: "Execution failed" }),
+        modelSel(SESSION, "after"),
+        ...activeSeq(),
+        ...reqData("session.inbox.list", { sessionID: SESSION }, [
+          {
+            id: STEER_ID,
+            sessionID: SESSION,
+            time: { created: 2 },
+            type: "user",
+            payload: { text: "steered" },
+            delivery: "steer",
+          },
+        ]),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.steer("steered");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+      );
+      assert.lengthOf(harness.eventsOf("turn.terminal"), 0);
+      yield* TestClock.adjust("100 millis");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      assert.equal(terminal.failure?.message, "Execution failed");
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => e.status),
+        ["pending"],
+      );
     }),
   );
 
@@ -7959,6 +8182,180 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const forked = yield* thread.fork({ providerTurnId: first.terminal.providerTurnId });
       assert.equal(forked.nativeThreadRef?.nativeId, FORK);
     }),
+  );
+
+  it.effect("[#70789] sends a message whose skill lookup outlasts a background report's run", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const prompts: Array<unknown> = [];
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...req(
+            "skill.list",
+            "<any>",
+            dirResp([{ id: "greet", name: "greet", path: "/greet/SKILL.md", content: "Hi." }]),
+          ),
+          ev("session.inbox.enqueued", {
+            inboxID: "msg_report",
+            sessionID: SESSION,
+            item: {
+              type: "synthetic",
+              payload: {
+                text: '<shell id="sh_1" state="completed">\npassed\n</shell>',
+                metadata: { source: "shell", shellID: "sh_1", state: "completed" },
+              },
+              delivery: "steer",
+            },
+          }),
+          execStart(),
+          delivered("msg_report"),
+          textEnded("msg_report_reply", "They passed."),
+          execOk(),
+          modelSel(SESSION, "after"),
+          ...promptSeq(),
+          execStart(),
+          textEnded("msg_reply", "Hello"),
+          execOk(),
+        ],
+        {
+          onPrompt: (input) => prompts.push(input),
+          beforeResponse: (path) => (path === "/api/skill" ? Deferred.await(release) : Effect.void),
+        },
+      );
+      yield* thread.turn("hi");
+      const next = yield* thread.turn("$greet next").pipe(Effect.forkChild);
+      // Comes after the end of the report's run.
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+      );
+      yield* Deferred.succeed(release, undefined);
+      assert.equal((yield* Fiber.join(next)).terminal.status, "completed");
+      assert.lengthOf(prompts, 2);
+      assert.include(asstTexts(harness), "Hello");
+    }),
+  );
+
+  it.effect("[#70919] keeps the answer when a background run ends before the prompt arrives", () =>
+    Effect.gen(function* () {
+      const offered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let prompts = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...bgLaunch(CHILD),
+          execOk(),
+          ...bgWake("msg_report", "CHILD_OK"),
+          ...promptSeq("next", PROMPT_ID),
+          textEnded("msg_report_reply", "They passed."),
+          execOk(),
+          ev("session.inbox.enqueued", {
+            inboxID: PROMPT_ID,
+            sessionID: SESSION,
+            item: { type: "user", payload: { text: "next", files: [] }, delivery: "steer" },
+          }),
+          execStart(),
+          delivered(PROMPT_ID),
+          textEnded("msg_reply", "Hello"),
+          execOk(),
+          modelSel(SESSION, "after"),
+        ],
+        {
+          beforeResponse: (path) =>
+            path.endsWith("/prompt") && ++prompts === 2 ? Deferred.await(release) : Effect.void,
+        },
+      ).pipe(offerLayer(() => Deferred.succeed(offered, undefined).pipe(Effect.asVoid)));
+      yield* thread.turn("hi");
+      yield* Deferred.await(offered);
+      const next = yield* thread.turn("next").pipe(Effect.forkChild);
+      // Both runs finish on the event stream before the second POST returns.
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+      );
+      yield* Deferred.succeed(release, undefined);
+      const { terminal } = yield* Fiber.join(next);
+      assert.equal(terminal.status, "completed");
+      assert.deepEqual(asstTexts(harness, terminal.providerTurnId), ["They passed.", "Hello"]);
+    }),
+  );
+
+  it.effect.each(["an autonomous run", "the stopped run's late start"] as const)(
+    "[#70865] finishes a turn that meets %s while preparing after Stop",
+    (met) =>
+      Effect.gen(function* () {
+        const reconciling = yield* Deferred.make<void>();
+        const releaseReconcile = yield* Deferred.make<void>();
+        const wakeOffered = yield* Deferred.make<void>();
+        const late = met === "the stopped run's late start";
+        let activeCalls = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            ...(late ? [] : [execStart()]),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(),
+            ...interruptSeq(),
+            ...activeSeq(),
+            ...(late
+              ? []
+              : [
+                  execInt(),
+                  ev("session.inbox.enqueued", {
+                    inboxID: "msg_report",
+                    sessionID: SESSION,
+                    item: {
+                      type: "synthetic",
+                      payload: {
+                        text: '<shell id="sh_1" state="completed">\npassed\n</shell>',
+                        metadata: { source: "shell", shellID: "sh_1", state: "completed" },
+                      },
+                      delivery: "steer",
+                    },
+                  }),
+                  execStart(),
+                  delivered("msg_report"),
+                ]),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...(late ? [execStart()] : []),
+            ...promptSeq(),
+            ...(late ? [execInt(), execStart()] : []),
+            textEnded("msg_reply", "To this one."),
+            execOk(),
+          ],
+          {
+            external: true,
+            beforeResponse: (path) => {
+              if (path === "/api/session/active") {
+                const call = ++activeCalls;
+                // Call 1 is reconnect's reconcile; call 2 is Turn 2's unsettled check.
+                if (call === 1) {
+                  return Deferred.succeed(reconciling, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseReconcile)),
+                  );
+                }
+                // The late start is read only after OpenCode has answered that it is idle.
+                if (call === 2 && !late) return Deferred.await(wakeOffered);
+              }
+              if (late && activeCalls === 2 && path.endsWith(SESSION))
+                return Deferred.await(wakeOffered);
+              return Effect.void;
+            },
+          },
+        ).pipe(offerLayer(() => Deferred.succeed(wakeOffered, undefined).pipe(Effect.asVoid)));
+        const first = yield* thread.startTurn("hi");
+        yield* Deferred.await(reconciling);
+        yield* first.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* first.awaitTerminal()).status, "interrupted");
+        yield* Deferred.succeed(releaseReconcile, undefined);
+        const second = yield* thread.turn("next");
+        assert.equal(second.terminal.status, "completed");
+        assert.include(asstTexts(harness), "To this one.");
+      }),
   );
 
   it.effect("forks before a steer that reached OpenCode ahead of the next turn's prompt", () =>

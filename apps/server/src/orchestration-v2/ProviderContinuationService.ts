@@ -194,6 +194,8 @@ export const layer = Layer.effectDiscard(
         const projection = yield* request.delegatedCompletion === undefined
           ? retryRefusedStorage(readContinuation(request))
           : readContinuation(request);
+        // Nothing runs here again after a move; ThreadHandoff sends its delegated results on.
+        if (projection.thread.handoff?.state === "departed") return yield* clearWake(request);
         if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.thread-archived", {
             threadId: request.threadId,

@@ -259,6 +259,34 @@ describe("scheduled task batched edits", () => {
       enabled: false,
     });
   });
+  it.each([
+    { weekdays: [1, 2], restore: "Mon" },
+    { weekdays: [0, 1, 2, 3, 4, 5, 6], restore: "Every day" },
+  ])("keeps a later schedule change after restoring $restore", async ({ weekdays, restore }) => {
+    const task = mocks.tasks[0]!;
+    const schedule = { type: "fixed_time", timeOfDay: "05:00", weekdays } as const;
+    const initial = { ...task, schedule };
+    mocks.tasks = [initial];
+    act(() =>
+      startScheduledTaskEditor({
+        environmentId: EnvironmentId.make("environment"),
+        environmentLabel: "Environment",
+        draft: editDraft(initial),
+      }),
+    );
+    await act(async () => button("Select Mon").click());
+    await act(async () => button(`Select ${restore}`).click());
+
+    const friday = { ...schedule, weekdays: [5] };
+    mocks.tasks = [{ ...task, schedule: friday, prompt: "Updated prompt" }];
+    await act(async () => button("Toggle enabled").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert.mock.lastCall?.[0].input).toMatchObject({
+      schedule: friday,
+      prompt: "Updated prompt",
+      enabled: false,
+    });
+  });
   it("waits for the project's default branch while a failed lookup retries", async () => {
     const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
     if (!editor) throw new Error("Missing editor");

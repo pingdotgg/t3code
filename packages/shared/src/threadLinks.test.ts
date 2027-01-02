@@ -372,14 +372,28 @@ describe("thread links", () => {
 describe("hosted thread links", () => {
   it("reads either thread route on an app origin, and nothing else there", () => {
     const origins = ["https://t3.example.com:8443"];
-    const thread = { environmentId: "env-1", threadId: "thread-1", hosted: true };
-    for (const path of ["/threads/env-1/thread-1", "/env-1/thread-1"]) {
-      expect(parseThreadLinkHref(`https://t3.example.com:8443${path}`, origins)).toEqual(thread);
+    const uuid = "0b9f6c1e-3d52-4c7a-9e18-5f2a7d40c6b3";
+    for (const [path, environmentId] of [
+      ["/threads/env-1/thread-1", "env-1"],
+      [`/${uuid}/thread-1`, uuid],
+    ]) {
+      expect(parseThreadLinkHref(`https://t3.example.com:8443${path}`, origins)).toEqual({
+        environmentId,
+        threadId: "thread-1",
+        hosted: true,
+      });
       expect(parseThreadLinkHref(`https://t3.example.com:8443${path}`)).toBeNull();
       expect(parseThreadLinkHref(`https://t3.example.com:9443${path}`, origins)).toBeNull();
       expect(parseThreadLinkHref(`https://t3.example.com:8443${path}?x=1`, origins)).toBeNull();
     }
-    for (const path of ["/api/environment", "/settings/about", "/draft/draft-1", "/a/b/c"]) {
+    for (const path of [
+      "/api/environment",
+      "/settings/about",
+      "/draft/draft-1",
+      "/build-shelf/Reader-a1b2.apk",
+      "/build-shelf/manual",
+      `/${uuid}/b/c`,
+    ]) {
       expect(parseThreadLinkHref(`https://t3.example.com:8443${path}`, origins)).toBeNull();
     }
   });
