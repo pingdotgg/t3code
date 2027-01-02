@@ -6941,7 +6941,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("saves stale index stats and leaves byte-identical refreshes alone", () =>
+    it.effect("saves stale stats but skips an identical refresh with newer files", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
@@ -6997,6 +6997,32 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ),
           [],
         );
+      }),
+    );
+
+    it.effect("saves Git's later timestamp once when a checkout shares the index's second", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const index = path.join(cwd, ".git", "index");
+        const second = 1_700_000_000;
+        yield* git(cwd, ["config", "core.trustctime", "true"]);
+        yield* git(cwd, ["config", "core.checkStat", "default"]);
+        yield* fs.utimes(path.join(cwd, "README.md"), second, second);
+        yield* git(cwd, ["update-index", "--refresh"]);
+        yield* fs.utimes(index, second, second);
+        const before = yield* fs.readFile(index);
+
+        yield* driver.statusDetailsLocal(cwd);
+        const saved = NodeFS.statSync(index, { bigint: true });
+        assert.isTrue(saved.mtimeMs > BigInt(second * 1000));
+        assert.deepStrictEqual(yield* fs.readFile(index), before);
+
+        yield* driver.statusDetailsLocal(cwd);
+        assert.strictEqual(NodeFS.statSync(index, { bigint: true }).mtimeNs, saved.mtimeNs);
       }),
     );
 
@@ -7117,6 +7143,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.strictEqual(refreshes, 1);
 
         yield* writeTextFile(cwd, "README.md", "staged\n");
+        // An entry from the index's own second would still need a later refresh.
+        const readme = (yield* Path.Path).join(cwd, "README.md");
+        yield* (yield* FileSystem.FileSystem).utimes(readme, 1_700_000_000, 1_700_000_000);
         yield* git(cwd, ["add", "README.md"]);
         yield* driver.statusDetailsLocal(cwd);
         assert.strictEqual(refreshes, 2);

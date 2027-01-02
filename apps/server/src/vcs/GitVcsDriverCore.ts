@@ -68,6 +68,7 @@ import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.
 import { gitBool } from "./checkpointCaptureIndex.ts";
 import { indexLockIdentity, releaseIndexLock } from "./gitIndexLock.ts";
 import { indexRefreshCopyPath, removeIndexRefreshCopy } from "./gitIndexRefreshCopy.ts";
+import { IN_PROCESS_INDEX_MAX_BYTES, inspectIndex } from "./gitIndexStat.ts";
 import { EXCLUDE_NUL_FILES, isNulFile, isNulFileFailure } from "./gitNulFiles.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
@@ -5244,9 +5245,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             [fileSystem.readFile(copyPath), fileSystem.readFile(indexPath)],
             { concurrency: 2 },
           );
-          if (Buffer.from(refreshedBytes).equals(currentBytes)) {
-            recordRefreshedIndexKey(indexPath, original.key, recordedAtSec);
-            return;
+          if (Buffer.compare(refreshedBytes, currentBytes) === 0) {
+            // Git re-reads files stamped in the index's own second on every status and diff.
+            // Only a rewrite past that second helps. A repeat would wake our own watcher.
+            const second = original.mtimeNs / 1_000_000_000n;
+            if (
+              !mayReuse ||
+              currentBytes.length > IN_PROCESS_INDEX_MAX_BYTES ||
+              inspectIndex(currentBytes)?.newestMtimeSeconds !== Number(second)
+            ) {
+              recordRefreshedIndexKey(indexPath, original.key, recordedAtSec);
+              return;
+            }
+            // A later read can still refresh it. Don't mark it done yet.
+            if (refreshed.mtimeNs / 1_000_000_000n <= second) return;
           }
           const key = yield* replaceIndex(copyPath, indexPath, original.key, saveFailed);
           if (key !== undefined) recordRefreshedIndexKey(indexPath, key, recordedAtSec);
