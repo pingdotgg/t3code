@@ -111,14 +111,15 @@ function useBrowserEnvironments() {
     hosts: snapshots[index]?.hosts ?? [],
     offline: snapshots[index]?.offlineHosts ?? [],
   }));
-  return { pairing, hosts };
+  const reported = hosts.filter((_, index) => snapshots[index] != null);
+  return { pairing, hosts, reported };
 }
 
 /** The browsers the user paired, each with where it is connected, and the way to add one. */
 function YourBrowsers() {
   const gt = useGT();
   const setting = useSearchableSetting()("external-browser-connect");
-  const { pairing, hosts } = useBrowserEnvironments();
+  const { pairing, hosts, reported } = useBrowserEnvironments();
   // Only the desktop app can open a page in a chosen browser, and only from this computer's environment.
   const localEnvironmentId =
     (isElectron ? pairing.find((environment) => environment.local)?.environmentId : null) ?? null;
@@ -164,7 +165,7 @@ function YourBrowsers() {
         open={adding}
         onOpenChange={setAdding}
         environments={pairing}
-        hosts={hosts}
+        hosts={reported}
         installed={localEnvironmentId === null ? null : installed}
         onPair={pair}
       />
