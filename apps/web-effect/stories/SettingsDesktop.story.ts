@@ -546,6 +546,45 @@ it.effect(
     ),
 );
 
+it.effect(
+  "Update everything says it is checking until this app's own check ends, as apps/web (#70511)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: /^Update / }));
+      yield* play.expect(Locator.text("Remote box", { exact: false })).toExist();
+      // The provider check has answered; this app's check still runs.
+      yield* play.expect(Locator.text("Checking for more…", { exact: false })).toExist();
+    }).pipe(
+      Effect.provide(
+        desktopApp(
+          "/threads/thread-1",
+          {
+            // This app already runs the version the remote box can move to.
+            getUpdateState: async () => ({
+              ...IDLE_UPDATE_STATE,
+              status: "up-to-date",
+              currentVersion: "1.1.0",
+            }),
+            checkForUpdate: () => new Promise<never>(() => {}),
+          },
+          {
+            saved: [
+              {
+                environmentId: REMOTE,
+                label: "Remote box",
+                transport: selfUpdating(60),
+                serverUpdates: {
+                  npmReleases: { latest: { version: "1.1.0", databaseMigration: 50 } },
+                },
+              },
+            ],
+          },
+        ),
+      ),
+    ),
+);
+
 /** Codex installed, whose latest version the server could not look up. */
 const codexCheckFailed = {
   primary: {
