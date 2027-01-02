@@ -3,8 +3,11 @@ import * as NodePath from "node:path";
 
 // Bump only the formats whose extracted text changed. The original .txt sidecar has no version suffix.
 const TEXT_VERSIONS = new Map([
+  [".docm", 38],
   [".docx", 38],
+  [".pptm", 31],
   [".pptx", 31],
+  [".xlsm", 10],
   [".xlsx", 10],
 ]);
 
