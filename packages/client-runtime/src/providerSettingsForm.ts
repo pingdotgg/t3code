@@ -138,6 +138,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Only if that server asks for one.", msg("Only if that server asks for one.")],
   ["Extra arguments for pi --mode rpc.", msg("Extra arguments for pi --mode rpc.")],
   ["Needs Kiro Pro or higher.", msg("Needs Kiro Pro or higher.")],
+  ["Base URL", msg("Base URL")],
   ["Use API key", msg("Use API key")],
   ["Use GitHub token", msg("Use GitHub token")],
   ["Sign in, or use an API key.", msg("Sign in, or use an API key.")],
@@ -239,6 +240,13 @@ export function deriveProviderSettingsFields(
       const fieldSchema = definition.settingsSchema.fields[key]!;
       const formAnnotation = readProviderSettingsFormAnnotation(fieldSchema);
       if (formAnnotation.hidden) return [];
+      if (
+        definition.driverKind === "codex" &&
+        readProviderConfigString(value, "setupMode") === "gateway" &&
+        key !== "gatewayUrl" &&
+        key !== "gatewayKey"
+      )
+        return [];
       const visibleWhen = formAnnotation.visibleWhen;
       const controller =
         visibleWhen === undefined ? undefined : definition.settingsSchema.fields[visibleWhen.field];

@@ -93,6 +93,51 @@ describe("mobile model options", () => {
     ]);
   });
 
+  it("keeps a selected gateway's rejected key unavailable without disabling another site's manual model", () => {
+    const selection = { instanceId: ProviderInstanceId.make("lab"), model: "shared" };
+    const gateway = {
+      driver: "codex",
+      enabled: true,
+      installed: true,
+      models: [{ slug: "shared", name: "Shared", isCustom: true, capabilities: null }],
+    };
+    const config = {
+      providers: [
+        {
+          ...gateway,
+          instanceId: "lab",
+          displayName: "Lab",
+          gatewayStatus: "rejected",
+          status: "error",
+          auth: { status: "unauthenticated" },
+        },
+        {
+          ...gateway,
+          instanceId: "work",
+          displayName: "Work",
+          gatewayStatus: "failed",
+          status: "warning",
+          auth: { status: "unknown" },
+        },
+      ],
+    } as unknown as ServerConfig;
+    expect(buildModelOptions(config, selection, undefined, null)).toMatchObject([
+      { key: "work:shared", providerLabel: "Work" },
+      { key: "lab:shared", providerLabel: "Lab", isUnavailable: true },
+    ]);
+    expect(describeUnavailableModelSelection(config, selection, null)).toEqual({
+      title: "Lab model unavailable",
+      detail: "API key rejected",
+    });
+    expect(
+      isModelSelectionUnavailable(
+        config,
+        { ...selection, instanceId: ProviderInstanceId.make("work") },
+        null,
+      ),
+    ).toBe(false);
+  });
+
   it("limits existing threads to their provider while new tasks keep every provider", () => {
     const providers = ["codex", "claudeAgent"].map((instanceId) => ({
       instanceId,

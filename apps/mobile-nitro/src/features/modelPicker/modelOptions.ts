@@ -1,5 +1,6 @@
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import {
+  isGatewayUnavailable,
   createProviderInstanceBadgeResolver,
   type ProviderInstanceBadge,
   resolveProviderInstanceDisplayName,
@@ -23,6 +24,7 @@ export type ModelOption = {
   readonly shortName: string;
   readonly providerKey: string;
   readonly providerLabel: string;
+  readonly isGateway?: boolean;
   readonly providerIconUrl: string | null;
   readonly providerBadge: ProviderInstanceBadge | undefined;
   readonly driver: string;
@@ -136,16 +138,13 @@ function computeModelOptions(
       : provider.enabled) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
+    !isGatewayUnavailable(provider) &&
     !(provider.driver === "antigravity" && provider.availability === "unavailable");
 
   const providerBadgeFor = createProviderInstanceBadgeResolver(config);
   for (const provider of config?.providers ?? []) {
     if (!usable(provider)) continue;
-    const providerLabel = resolveProviderInstanceDisplayName({
-      instanceId: provider.instanceId,
-      driver: provider.driver,
-      displayName: provider.displayName,
-    });
+    const providerLabel = resolveProviderInstanceDisplayName(provider);
     const providerBadge = providerBadgeFor(provider.instanceId);
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hidden = new Set(preferences?.hiddenModels ?? []);
@@ -172,6 +171,7 @@ function computeModelOptions(
           ) ?? model.name,
         providerKey: provider.instanceId,
         providerLabel,
+        ...(provider.gatewayStatus ? { isGateway: true } : {}),
         providerIconUrl: provider.iconUrl ?? null,
         providerBadge,
         driver: provider.driver,
@@ -234,7 +234,7 @@ export function withOption(
 
 /**
  * apps/mobile's isModelSelectionUnavailable: the selection's provider is off for the project,
- * barred by policy, or an Antigravity model it can no longer run.
+ * barred by policy, or unable to run its selected model.
  */
 export function isModelSelectionUnavailable(
   config: ServerConfig | null,
@@ -251,7 +251,7 @@ export function isModelSelectionUnavailable(
           selection.instanceId
         ]?.enabled
       : undefined;
-  if (projectOverride === false) return true;
+  if (projectOverride === false || isGatewayUnavailable(provider)) return true;
   if (
     provider !== undefined &&
     !(config.settings

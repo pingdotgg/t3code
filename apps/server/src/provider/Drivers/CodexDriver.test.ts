@@ -32,6 +32,8 @@ import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { CodexUsageHistory } from "../../usage/CodexUsageHistory.ts";
+import { codexUsageReader } from "./codexUsage.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -129,6 +131,246 @@ const silentParentWatcher = (_path: string, ready: Deferred.Deferred<void>) =>
   Stream.unwrap(Deferred.succeed(ready, undefined).pipe(Effect.as(Stream.never)));
 
 it.layer(layerTest)("CodexDriver", (it) => {
+  it.effect("gateway sessions and usage stay separate on case-insensitive volumes", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const config = { ...CodexDriver.defaultConfig(), setupMode: "gateway" as const };
+      const home = Effect.fnUntraced(function* (id: string) {
+        const instanceId = ProviderInstanceId.make(id);
+        const gateway = yield* CodexDriver.create({
+          instanceId,
+          displayName: id,
+          config,
+          enabled: false,
+          environment: [],
+        });
+        if (codexUsageReader.kind !== "transcripts") throw new Error("Expected transcripts");
+        const [usage] = yield* codexUsageReader
+          .directories(
+            { instanceId, config, environment: {}, configured: true },
+            { awaitRefresh: false },
+          )
+          .pipe(
+            Effect.provideService(CodexUsageHistory, { resolve: () => Effect.succeed(new Map()) }),
+          );
+        const directory = path.dirname(usage!.dir);
+        expect(gateway.continuationIdentity.continuationKey).toBe(`codex:home:${directory}`);
+        return directory.toLowerCase();
+      });
+      expect(yield* home("North")).not.toBe(yield* home("north"));
+      const generated = "gateway-2c128334-3907-4512-ba6f-15fe2bb02320";
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const original = yield* home(generated);
+      expect(original).toBe(path.join(stateDir, "codex-gateways", generated).toLowerCase());
+      expect(yield* home(generated.toUpperCase())).not.toBe(original);
+    }).pipe(Effect.scoped),
+  );
+  it.effect("a gateway lists models with its own key and keeps the last catalog on failure", () =>
+    Effect.gen(function* () {
+      const installation = yield* CodexInstallation.CodexInstallation;
+      const executable = {
+        executablePath: "/test/codex",
+        source: "local" as const,
+        managedVersionDirectory: null,
+        version: "0.177.0",
+      };
+      const instanceId = ProviderInstanceId.make("gateway-test");
+      const launches: Array<
+        Parameters<CodexAdapterSupport.CodexAppServerClientFactoryShape["open"]>[0]
+      > = [];
+      let status = 200;
+      let name = "First";
+      let testStatus = 200;
+      let testRequests = 0;
+      let holdInstallation = false;
+      const listingReturned = yield* Deferred.make<void>();
+      const releaseInstallation = yield* Deferred.make<void>();
+      let precedingEvent = 'data: {"type":"response.failed"}\n\n';
+      const instance = yield* CodexDriver.create({
+        instanceId,
+        displayName: "Test",
+        enabled: true,
+        environment: [
+          { name: "GATEWAY_REGION", value: "configured", sensitive: false },
+          { name: "CODEX_HOME", value: "/other", sensitive: false },
+          { name: "OPENAI_API_KEY", value: "other-key", sensitive: true },
+          { name: "T3_CODEX_GATEWAY_API_KEY", value: "other-gateway", sensitive: true },
+        ],
+        config: {
+          ...CodexDriver.defaultConfig(),
+          setupMode: "gateway",
+          gatewayUrl: "https://gateway.test/api/v1/",
+          gatewayKey: "gateway-fixture",
+          customModels: ["manual", "shared"],
+        },
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          GATEWAY_REGION: "inherited",
+          CODEX_API_KEY: "ambient",
+          T3CODE_CODEX_LAUNCH_ARGS: "--unrelated",
+        }),
+        Effect.provideService(CodexInstallation.CodexInstallation, {
+          ...installation,
+          resolve: () =>
+            holdInstallation
+              ? Deferred.await(releaseInstallation).pipe(Effect.as(executable))
+              : Effect.succeed(executable),
+          acquire: () => Effect.succeed(executable),
+        }),
+        Effect.provideService(CodexAdapterSupport.CodexAppServerClientFactory, {
+          open: (launch) =>
+            Effect.sync(() => launches.push(launch)).pipe(
+              Effect.andThen(Effect.die("Stop at the gateway launch")),
+            ),
+        }),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              expect(request.headers.authorization).toBe("Bearer gateway-fixture");
+              if (request.method === "POST") {
+                expect(request.url).toBe("https://gateway.test/api/v1/responses");
+                testRequests++;
+                const stream = new ReadableStream<Uint8Array>({
+                  start(controller) {
+                    const encoder = new TextEncoder();
+                    controller.enqueue(encoder.encode(precedingEvent));
+                    controller.enqueue(
+                      encoder.encode(
+                        'data: {"type":"response.completed","response":{"status":"completed"}}\n\n',
+                      ),
+                    );
+                    controller.close();
+                  },
+                });
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(stream, {
+                    status: testStatus,
+                    headers: { "Content-Type": "text/event-stream" },
+                  }),
+                );
+              }
+              expect(request.url).toBe("https://gateway.test/api/v1/models");
+              if (holdInstallation) Deferred.doneUnsafe(listingReturned, Exit.void);
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json(
+                  status === 200
+                    ? {
+                        data: [{ id: "shared", name }, { id: "shared" }],
+                      }
+                    : { error: { message: "gateway-fixture" } },
+                  { status },
+                ),
+              );
+            }),
+          ),
+        ),
+      );
+      const listed = yield* instance.snapshot.refresh;
+      expect(listed.models.map((model) => model.slug)).toEqual(["shared", "manual"]);
+      expect(listed.gatewayStatus).toBe("listed");
+      name = "Renamed";
+      const updated = yield* instance.snapshot.refresh;
+      expect(updated.models[0]?.name).toBe("Renamed");
+      status = 503;
+      const failed = yield* instance.snapshot.refresh;
+      expect(failed.gatewayStatus).toBe("failed");
+      expect(failed.models).toEqual(updated.models);
+      expect(JSON.stringify(failed)).not.toContain("gateway-fixture");
+      const testModel = instance.testGatewayModel!;
+      expect((yield* testModel("unknown")).status).toBe("unavailable");
+      expect(testRequests).toBe(0);
+      // Some gateways append completion even when the upstream stream failed.
+      expect((yield* testModel("shared")).status).toBe("failed");
+      precedingEvent = 'data: {"type":"error"}\n\n';
+      expect((yield* testModel("shared")).status).toBe("failed");
+      precedingEvent = 'event: error\ndata: {"message":"failed"}\n\n';
+      expect((yield* testModel("shared")).status).toBe("failed");
+      precedingEvent = 'retry: 1000\n\ndata: {"type":"response.created"}\n\n';
+      expect((yield* testModel("manual")).status).toBe("ok");
+      expect(launches).toHaveLength(0);
+      const open = instance.orchestrationAdapter
+        .openSession({
+          threadId: ThreadId.make("gateway-thread"),
+          providerSessionId: ProviderSessionId.make("gateway-session"),
+          modelSelection: { instanceId, model: "manual" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: (yield* ServerConfig.ServerConfig).stateDir,
+          }),
+        })
+        .pipe(Effect.scoped, Effect.exit);
+      yield* open;
+      expect(launches).toHaveLength(1);
+      const launch = launches[0]!;
+      expect(launch.settings.launchArgs).toContain("https://gateway.test/api/v1");
+      expect(launch.settings.launchArgs).not.toContain("gateway-fixture");
+      expect(launch.environment.T3_CODEX_GATEWAY_API_KEY).toBe("gateway-fixture");
+      expect(launch.environment.GATEWAY_REGION).toBe("configured");
+      expect(launch.environment.CODEX_HOME).toBe(launch.settings.homePath);
+      expect(launch.environment.CODEX_API_KEY).toBeUndefined();
+      expect(launch.environment.OPENAI_API_KEY).toBeUndefined();
+      expect(launch.environment.T3CODE_CODEX_LAUNCH_ARGS).toBeUndefined();
+      status = 401;
+      const refused = yield* instance.snapshot.refresh;
+      expect(refused.gatewayStatus).toBe("rejected");
+      expect(refused.status).toBe("error");
+      expect((yield* testModel("manual")).status).toBe("unavailable");
+      status = 503;
+      const stalled = yield* instance.snapshot.refresh;
+      expect(stalled.gatewayStatus).toBe("rejected");
+      expect(stalled.auth.status).toBe("unauthenticated");
+      expect(stalled.models).toEqual(updated.models);
+      expect((yield* testModel("manual")).status).toBe("unavailable");
+      yield* open;
+      expect(launches).toHaveLength(1);
+      expect(testRequests).toBe(4);
+      status = 200;
+      expect((yield* instance.snapshot.refresh).gatewayStatus).toBe("listed");
+      testStatus = 403;
+      expect(yield* testModel("shared")).toEqual({ status: "failed", httpStatus: 403 });
+      expect((yield* instance.snapshot.getSnapshot).gatewayStatus).toBe("listed");
+      yield* open;
+      expect(launches).toHaveLength(2);
+      // An older successful listing still waits for Codex when the model rejects this key.
+      holdInstallation = true;
+      const older = yield* Effect.forkScoped(instance.snapshot.refresh);
+      yield* Deferred.await(listingReturned);
+      const published = yield* instance.snapshot.streamChanges.pipe(
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      testStatus = 401;
+      expect(yield* testModel("manual")).toEqual({ status: "failed", httpStatus: 401 });
+      const rejected = yield* instance.snapshot.getSnapshot;
+      expect(rejected.gatewayStatus).toBe("rejected");
+      expect(rejected.auth.status).toBe("unauthenticated");
+      expect(rejected.status).toBe("error");
+      expect(rejected.models).toEqual(updated.models);
+      expect(yield* Fiber.join(published)).toEqual(Option.some(rejected));
+      holdInstallation = false;
+      yield* Deferred.succeed(releaseInstallation, undefined);
+      expect((yield* Fiber.join(older)).gatewayStatus).toBe("rejected");
+      yield* open;
+      expect(launches).toHaveLength(2);
+      testStatus = 200;
+      expect((yield* testModel("shared")).status).toBe("unavailable");
+      expect(testRequests).toBe(6);
+      status = 503;
+      expect((yield* instance.snapshot.refresh).gatewayStatus).toBe("rejected");
+      status = 200;
+      const recovered = yield* instance.snapshot.refresh;
+      expect(recovered.gatewayStatus).toBe("listed");
+      expect(recovered.auth.status).toBe("authenticated");
+      expect(recovered.status).toBe("ready");
+      expect((yield* testModel("manual")).status).toBe("ok");
+      yield* open;
+      expect(launches).toHaveLength(3);
+    }).pipe(Effect.scoped),
+  );
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("restored-managed-account");

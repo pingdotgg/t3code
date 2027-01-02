@@ -21,11 +21,13 @@ function humanizeSlug(slug: string): string {
 }
 
 export function resolveProviderInstanceDisplayName(
-  snapshot: Pick<ServerProvider, "instanceId" | "driver" | "displayName">,
+  snapshot: Pick<ServerProvider, "instanceId" | "driver" | "displayName" | "gatewayStatus">,
 ): string {
   const trimmedSnapshotName = snapshot.displayName?.trim();
   const kindLabel = PROVIDER_DISPLAY_NAMES[snapshot.driver] ?? humanizeSlug(snapshot.driver);
-  if (trimmedSnapshotName && trimmedSnapshotName !== kindLabel) return trimmedSnapshotName;
+  if (trimmedSnapshotName && (snapshot.gatewayStatus || trimmedSnapshotName !== kindLabel)) {
+    return trimmedSnapshotName;
+  }
   if (snapshot.instanceId !== defaultInstanceIdForDriver(snapshot.driver)) {
     const humanized = humanizeSlug(snapshot.instanceId);
     if (humanized.length > 0) return humanized;
@@ -247,6 +249,7 @@ export function createProviderInstanceBadgeResolver(
       displayName: resolveProviderInstanceDisplayName({
         instanceId,
         driver,
+        ...(snapshot?.gatewayStatus ? { gatewayStatus: snapshot.gatewayStatus } : {}),
         displayName: snapshot?.displayName ?? instance?.displayName,
       }),
       driverKind: driver,
@@ -264,7 +267,7 @@ export function createProviderInstanceBadgeResolver(
 
 type ProviderReadinessSnapshot = Pick<
   ServerProvider,
-  "status" | "installed" | "auth" | "models" | "subProviders" | "modelsRetained"
+  "status" | "installed" | "auth" | "models" | "subProviders" | "modelsRetained" | "gatewayStatus"
 >;
 
 /**
@@ -297,6 +300,16 @@ export function isProviderSnapshotHealthy(snapshot: ProviderReadinessSnapshot): 
  * only failed or ran late: an earlier check's models stay offered.
  */
 export function isProviderSnapshotPickerReady(snapshot: ProviderReadinessSnapshot): boolean {
+  if (snapshot.gatewayStatus !== undefined) {
+    // A gateway can run manual or retained models without a working /models endpoint.
+    return (
+      snapshot.installed &&
+      snapshot.auth.status !== "unauthenticated" &&
+      snapshot.models.length > 0 &&
+      (snapshot.status === "ready" ||
+        (snapshot.status === "warning" && snapshot.gatewayStatus === "failed"))
+    );
+  }
   if (isProviderSnapshotHealthy(snapshot)) return true;
   if (snapshot.subProviders !== undefined) return false;
   if (snapshot.modelsRetained === true) return true;
@@ -307,4 +320,8 @@ export function isProviderSnapshotPickerReady(snapshot: ProviderReadinessSnapsho
     snapshot.auth.status === "authenticated" &&
     snapshot.models.length > 0
   );
+}
+
+export function isGatewayUnavailable(snapshot: ProviderReadinessSnapshot | undefined): boolean {
+  return snapshot?.gatewayStatus !== undefined && !isProviderSnapshotPickerReady(snapshot);
 }

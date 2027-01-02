@@ -17,7 +17,11 @@ export interface TextGeneratorConnection {
 /** Why a model API call failed, worded for the person who configured it. */
 export class TextGeneratorRequestError extends Schema.TaggedError<TextGeneratorRequestError>()(
   "TextGeneratorRequestError",
-  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
+  {
+    detail: Schema.String,
+    status: Schema.optional(Schema.Number),
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {}
 
 export interface TextGeneratorDriver {
@@ -44,7 +48,6 @@ const MAX_ERROR_DETAIL_LENGTH = 300;
 const ApiErrorBody = Schema.Struct({
   error: Schema.Struct({ message: Schema.String }),
 });
-const decodeApiErrorBody = Schema.decodeUnknownOption(ApiErrorBody);
 
 const describeStatus = (label: string, status: number, message: string | undefined) => {
   const reason =
@@ -75,11 +78,11 @@ const endpoint = (connection: TextGeneratorConnection, path: string) => {
 
 /** Sends a request and decodes a 2xx JSON body; anything else becomes a readable error. */
 const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema.Top>(
-  label: string,
+  { label, apiKey }: TextGeneratorConnection,
   request: HttpClientRequest.HttpClientRequest,
   schema: S,
 ) {
-  const http = yield* HttpClient.HttpClient;
+  const http = HttpClient.withScope(yield* HttpClient.HttpClient);
   const response: HttpClientResponse.HttpClientResponse = yield* http.execute(request).pipe(
     // A redirect could carry the key to another origin.
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
@@ -92,15 +95,21 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
         }),
     ),
   );
-  const body = yield* response.json.pipe(Effect.orElseSucceed((): unknown => undefined));
   if (response.status < 200 || response.status >= 300) {
-    const message = decodeApiErrorBody(body).pipe((option) =>
-      option._tag === "Some" ? option.value.error.message : undefined,
+    const message = yield* response.json.pipe(
+      Effect.timeout("1 second"),
+      Effect.flatMap(Schema.decodeUnknownEffect(ApiErrorBody)),
+      Effect.map(({ error }) =>
+        apiKey ? error.message.replaceAll(apiKey, "[redacted]") : error.message,
+      ),
+      Effect.orElseSucceed(() => undefined),
     );
     return yield* new TextGeneratorRequestError({
+      status: response.status,
       detail: describeStatus(label, response.status, message),
     });
   }
+  const body = yield* response.json.pipe(Effect.orElseSucceed((): unknown => undefined));
   return yield* Schema.decodeUnknownEffect(schema)(body).pipe(
     Effect.mapError(
       (cause) =>
@@ -110,20 +119,36 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
         }),
     ),
   );
-});
+}, Effect.scoped);
 
 const withTimeout =
   (label: string, duration: typeof GENERATE_TIMEOUT | typeof LIST_MODELS_TIMEOUT) =>
   <A, R>(effect: Effect.Effect<A, TextGeneratorRequestError, R>) =>
-    effect.pipe(
-      Effect.timeoutOrElse({
-        duration,
-        orElse: () =>
-          Effect.fail(
-            new TextGeneratorRequestError({ detail: `${label} took too long to respond.` }),
+    Effect.suspend(() => {
+      // The total deadline may expire during the one-second error body read.
+      let status: number | undefined;
+      return effect.pipe(
+        Effect.updateService(
+          HttpClient.HttpClient,
+          HttpClient.tap((response) =>
+            Effect.sync(() => {
+              if (response.status < 200 || response.status >= 300) status = response.status;
+            }),
           ),
-      }),
-    );
+        ),
+        Effect.timeoutOrElse({
+          duration,
+          orElse: () =>
+            Effect.fail(
+              new TextGeneratorRequestError(
+                status === undefined
+                  ? { detail: `${label} took too long to respond.` }
+                  : { status, detail: describeStatus(label, status, undefined) },
+              ),
+            ),
+        }),
+      );
+    });
 
 const sortModels = (models: Iterable<TextGeneratorModel>) =>
   [...models].sort((left, right) => left.id.localeCompare(right.id));
@@ -155,7 +180,7 @@ const openAICompatible: TextGeneratorDriver = {
       HttpClientRequest.bodyJsonUnsafe({ model, messages: [{ role: "user", content: prompt }] }),
     );
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
-    return sendJson(label, request, ChatCompletion).pipe(
+    return sendJson(connection, request, ChatCompletion).pipe(
       Effect.flatMap((completion) => {
         const choice = completion.choices[0];
         const text = choice?.message.content?.trim();
@@ -175,7 +200,7 @@ const openAICompatible: TextGeneratorDriver = {
     const { label } = connection;
     let request = HttpClientRequest.get(endpoint(connection, "/models"));
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
-    return sendJson(label, request, OpenAIModelList).pipe(
+    return sendJson(connection, request, OpenAIModelList).pipe(
       Effect.map((list) => sortModels(list.data.flatMap((entry) => readModel(entry) ?? []))),
       withTimeout(label, LIST_MODELS_TIMEOUT),
     );
@@ -220,7 +245,7 @@ const anthropic: TextGeneratorDriver = {
       ),
       connection.apiKey,
     );
-    return sendJson(label, request, AnthropicMessage).pipe(
+    return sendJson(connection, request, AnthropicMessage).pipe(
       Effect.flatMap((message) => {
         if (message.stop_reason === "max_tokens") {
           return Effect.fail(
@@ -240,7 +265,6 @@ const anthropic: TextGeneratorDriver = {
   },
   listModels: Effect.fn("TextGenerator.anthropic.listModels")(
     function* (connection) {
-      const { label } = connection;
       const models = new Map<string, TextGeneratorModel>();
       let after: string | undefined;
       for (let page = 0; page < MAX_MODEL_PAGES; page++) {
@@ -249,7 +273,7 @@ const anthropic: TextGeneratorDriver = {
         );
         if (after) request = HttpClientRequest.setUrlParam(request, "after_id", after);
         const result = yield* sendJson(
-          label,
+          connection,
           anthropicRequest(request, connection.apiKey),
           AnthropicModelPage,
         );

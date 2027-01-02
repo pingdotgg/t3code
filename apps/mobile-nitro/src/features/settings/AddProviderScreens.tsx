@@ -9,7 +9,6 @@ import {
   newProviderVariable,
   newProviderVariablePage,
   updateNewProviderVariable,
-  hasSignedInAccount,
   MULTIPLE_ACCOUNTS_FAQ_URL,
   type NewProviderOption,
   newProviderEnvironmentNote,
@@ -421,7 +420,7 @@ function ProviderDetails(
         />
       </GroupedSection>
     ),
-    hasSignedInAccount(view.picked, draft.driver) ? (
+    view.warnMultipleAccounts ? (
       <GroupedSection key="accounts">
         <TextBlock
           lines={[

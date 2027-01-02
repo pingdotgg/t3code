@@ -46,6 +46,7 @@ const environment = (
   id: string,
   providerInstances: Record<string, ProviderInstanceConfig> = {},
   online = true,
+  capabilities = {},
 ): ProvidersEnvironment => ({
   environmentId: EnvironmentId.make(id),
   label: id,
@@ -56,7 +57,7 @@ const environment = (
   providers: [],
   config: online
     ? ({
-        environment: { label: id, capabilities: {} },
+        environment: { label: id, capabilities },
         settings: { ...DEFAULT_SERVER_SETTINGS, providerInstances },
       } as unknown as ProvidersEnvironment["config"])
     : null,
@@ -65,6 +66,29 @@ const view = (form: NewProviderForm, ...environments: ProvidersEnvironment[]) =>
   newProviderView(form, environments)!;
 
 describe("new provider", () => {
+  it("offers a gateway only where supported and keeps its URL and credential on the same account", () => {
+    const legacy = environment("old");
+    const host = environment("host", {}, true, { codexGateways: true });
+    const option = (env: ProvidersEnvironment) => {
+      const { featured, more } = newProviderOptions([env]);
+      return [...featured, ...more].find(({ key }) => key === "api-gateway");
+    };
+    expect(option(legacy)).toBeUndefined();
+    let form = chooseNewProvider(newProviderForm([host]), option(host)!, uuid);
+    form = updateNewProvider(form, { label: "Office" });
+    const { instance, configFields } = view(form, host).description!;
+    expect(configFields.map(({ key }) => key)).toEqual(["gatewayUrl", "gatewayKey"]);
+    expect(view(form, host).sent).toBeNull();
+    form = updateNewProviderText(form, instance, "config.gatewayUrl", "https://office.test/v1");
+    expect(view(form, host).sent).toBeNull();
+    form = updateNewProviderSecret(form, "config.gatewayKey", { sourceId: null, text: "fixture" });
+    expect(view(form, host).sent?.instance).toMatchObject({
+      driver: "codex",
+      displayName: "Office",
+      config: { setupMode: "gateway", gatewayUrl: "https://office.test/v1", gatewayKey: "fixture" },
+    });
+  });
+
   it("adds a signed-in config folder as another account, with an ID free on every environment", () => {
     const work = { driver: claude.driverKind, displayName: "Work" };
     const mac = environment("mac");

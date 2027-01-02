@@ -23,6 +23,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
+  showProviderName: boolean;
   providerAccentColor?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
@@ -60,7 +61,6 @@ export const ModelListRow = memo(function ModelListRow(props: {
           "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
       )}
     >
-      {/* The logo names the provider; only a sub-provider needs a second line. */}
       <ProviderInstanceIcon
         driverKind={props.driverKind}
         displayName={props.providerDisplayName}
@@ -92,6 +92,20 @@ export const ModelListRow = memo(function ModelListRow(props: {
             </span>
           </div>
           {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+          {props.showProviderName ? (
+            <SharedTooltipTrigger
+              label={props.providerDisplayName}
+              render={
+                <span
+                  aria-hidden="true"
+                  dir="auto"
+                  className="min-w-0 max-w-1/2 truncate text-xs text-muted-foreground"
+                >
+                  {props.providerDisplayName}
+                </span>
+              }
+            />
+          ) : null}
           {props.showNewBadge ? (
             <span
               className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"

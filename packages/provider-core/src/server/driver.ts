@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/contracts/providerInstance";
 import type { ProviderConsumeResetCreditOutcome } from "@t3tools/contracts/providerUsageLimits";
 import type {
+  ApiGatewayTestResult,
   ProviderRuntimeModeLimit,
   ServerProvider,
   ServerProviderWorkspaceSnapshot,
@@ -53,6 +54,8 @@ export interface ProviderInstance {
   readonly accentColor?: string | undefined;
   readonly enabled: boolean;
   readonly snapshot: ManagedServerProvider;
+  /** Only on a user's explicit request, never as part of discovery. */
+  readonly testGatewayModel?: (model: string) => Effect.Effect<ApiGatewayTestResult>;
   readonly snapshotForCwd?: (
     cwd: string,
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;

@@ -15,7 +15,6 @@ import {
   newProviderVariablePage,
   type NewProviderVariable,
   updateNewProviderVariable,
-  hasSignedInAccount,
   MULTIPLE_ACCOUNTS_FAQ_URL,
   type NewProviderOption,
   type NewProviderForm,
@@ -651,7 +650,7 @@ function ProviderDetails(props: {
           />
         </ListSection>
       )}
-      {hasSignedInAccount(view.picked, draft.driver) ? (
+      {view.warnMultipleAccounts ? (
         <ListSection>
           <ListActionRow
             icon="globe"

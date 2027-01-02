@@ -70,6 +70,9 @@ export const hydrateCachedProvider = (input: {
   }
 
   if (
+    // A gateway's endpoint or key can change under the same Codex instance ID.
+    input.fallbackProvider.gatewayStatus !== undefined ||
+    input.cachedProvider.gatewayStatus !== undefined ||
     !input.fallbackProvider.enabled ||
     input.cachedProvider.enabled !== input.fallbackProvider.enabled ||
     input.cachedProvider.auth.subscriptionSharing !==

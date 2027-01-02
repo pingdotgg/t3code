@@ -1,4 +1,5 @@
 import {
+  isGatewayUnavailable,
   createProviderInstanceBadgeResolver,
   type ProviderInstanceBadge,
   resolveProviderInstanceDisplayName,
@@ -184,7 +185,10 @@ export function isModelSelectionUnavailable(
   const provider = config.providers.find(
     (candidate) => candidate.instanceId === selection.instanceId,
   );
-  if (isDisabledForProject(config, provider, selection.instanceId, projectId)) {
+  if (
+    isDisabledForProject(config, provider, selection.instanceId, projectId) ||
+    isGatewayUnavailable(provider)
+  ) {
     return true;
   }
   const driver =
@@ -227,17 +231,29 @@ export function describeUnavailableModelSelection(
       ),
     };
   }
-  return isDisabledForProject(config, provider, selection.instanceId, projectId)
-    ? {
-        title: m(msg("Model turned off for this project")),
-        detail: m(msg("Turn it back on from web or desktop, or choose another model.")),
-      }
-    : {
-        title: m(msg`${{ provider: "Antigravity" }} model unavailable`),
-        detail: m(
-          msg`Set up ${{ provider: "Antigravity" }} on web or desktop, or choose another model.`,
-        ),
-      };
+  if (isDisabledForProject(config, provider, selection.instanceId, projectId)) {
+    return {
+      title: m(msg("Model turned off for this project")),
+      detail: m(msg("Turn it back on from web or desktop, or choose another model.")),
+    };
+  }
+  if (provider && isGatewayUnavailable(provider)) {
+    return {
+      title: m(
+        msg`${{ provider: resolveProviderInstanceDisplayName(provider) }} model unavailable`,
+      ),
+      detail:
+        provider.gatewayStatus === "rejected"
+          ? m(msg("API key rejected"))
+          : (provider.message ?? m(msg("Could not list models"))),
+    };
+  }
+  return {
+    title: m(msg`${{ provider: "Antigravity" }} model unavailable`),
+    detail: m(
+      msg`Set up ${{ provider: "Antigravity" }} on web or desktop, or choose another model.`,
+    ),
+  };
 }
 
 export function resolveSelectableModelSelection(
@@ -270,6 +286,7 @@ export function resolveSelectableModelSelection(
   return provider &&
     isProviderEnabledForProject(config, provider, projectId) &&
     provider.installed &&
+    !isGatewayUnavailable(provider) &&
     provider.auth.status !== "unauthenticated"
     ? normalizeSelectionOptions(selection, driver, model?.capabilities)
     : null;
@@ -393,6 +410,7 @@ function computeModelOptions(
       isDriverDisallowed(config, provider.driver) ||
       !isProviderEnabledForProject(config, provider, projectId) ||
       !provider.installed ||
+      isGatewayUnavailable(provider) ||
       provider.auth.status === "unauthenticated" ||
       (provider.driver === "antigravity" && provider.availability === "unavailable")
     ) {
