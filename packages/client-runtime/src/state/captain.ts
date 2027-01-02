@@ -25,6 +25,7 @@ import {
   type EnvironmentThreadShell,
   type EnvironmentThreadStructure,
   resolveThreadWorkingStartedAt,
+  terminalRunStatus,
 } from "./models.ts";
 import type {
   PendingThreadRequests,
@@ -821,6 +822,49 @@ export function captainRowRemoval(
   return remote?.claimId === undefined
     ? null
     : { environmentId: remote.environmentId, threadId: remote.threadId };
+}
+
+/** The asks an alerter has already told the user of, for one captain. */
+export interface CaptainAskMemory {
+  readonly known: ReadonlySet<string>;
+  /** The run of the last news. */
+  readonly toldRunId: string | null;
+  readonly runId: string | null;
+  /** Whether anything was open while the captain rested after that run. Null before it rests. */
+  readonly openAtRest: boolean | null;
+}
+
+/**
+ * Whether a captain has news in `asks`. Its next turn hides a thread's question and brings it back,
+ * so what was told is kept until a run after one that left nothing open. That waits for the next
+ * run because a turn's end can arrive a moment before the questions it brings back. With `spoke`, a
+ * turn that told the user something makes open asks news again, unless that turn had news before.
+ */
+export function observeCaptainAsks(
+  before: CaptainAskMemory | undefined,
+  captain: Pick<OrchestrationV2ThreadShell, "latestRunId" | "status">,
+  asks: ReadonlyArray<string>,
+  spoke = false,
+): { readonly news: boolean; readonly memory: CaptainAskMemory } {
+  const runId = captain.latestRunId;
+  const sameRun = before?.runId === runId;
+  const known =
+    before === undefined || (!sameRun && before.openAtRest === false)
+      ? new Set<string>()
+      : before.known;
+  const unknown = asks.some((id) => !known.has(id));
+  const news = unknown || (spoke && asks.length > 0 && before?.toldRunId !== runId);
+  const resting = captain.status === "idle" || terminalRunStatus(captain.status);
+  const openBefore = sameRun ? before.openAtRest : null;
+  return {
+    news,
+    memory: {
+      known: unknown ? new Set([...known, ...asks]) : known,
+      toldRunId: news ? runId : (before?.toldRunId ?? null),
+      runId,
+      openAtRest: resting ? openBefore === true || asks.length > 0 : openBefore,
+    },
+  };
 }
 
 /** What a request asks, for the one line its thread has in the captain's list. */

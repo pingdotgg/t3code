@@ -1,5 +1,8 @@
 import type { RunId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2RunStatus,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
@@ -9,6 +12,7 @@ import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
 import type { SidebarThreadSummary } from "../types";
+import { type CaptainAskMemory, observeCaptainAsks } from "@t3tools/client-runtime/state/captain";
 import {
   runOutcomeText,
   THREAD_STATUS_TEXT,
@@ -20,6 +24,11 @@ export interface BackgroundThreadSnapshot {
   readonly request: "approval" | "input" | null;
   /** Null for a subagent's request, which the parent's shell only knows by kind. */
   readonly requestId: string | null;
+  /** A captain with what it and its threads wait for. Null for others, and when `requestId` is set. */
+  readonly captain: {
+    readonly shell: Pick<OrchestrationV2ThreadShell, "latestRunId" | "status">;
+    readonly asks: ReadonlyArray<string>;
+  } | null;
   readonly runId: RunId | null;
   readonly runStatus: OrchestrationV2RunStatus | null;
   /** The run doing work now, which can be older than a queued run cancelled while it ran. */
@@ -73,6 +82,7 @@ export function resolveBackgroundThreadRunStatus(thread: {
 interface BackgroundThreadMemoryEntry {
   readonly request: BackgroundThreadSnapshot["request"];
   readonly requestId: string | null;
+  readonly captainAsks: CaptainAskMemory | undefined;
   /** The last run whose ending is known, so each run's ending is announced once. */
   readonly settledRunId: RunId | null;
 }
@@ -95,15 +105,21 @@ export function nextBackgroundThreadAnnouncement(
     const before = previous.get(thread.key);
     const outcome = runOutcomeText(thread.runStatus, resolve);
     const settled = outcome !== null || thread.runStatus === "rolled_back";
+    const observed =
+      thread.captain &&
+      observeCaptainAsks(before?.captainAsks, thread.captain.shell, thread.captain.asks);
     memory.set(thread.key, {
       request: thread.request,
       requestId: thread.requestId,
+      captainAsks: observed?.memory ?? before?.captainAsks,
       settledRunId: settled ? thread.runId : (before?.settledRunId ?? null),
     });
     if (before === undefined || thread.key === openThreadKey || thread.snoozed) continue;
     if (
       thread.request !== null &&
-      (thread.request !== before.request || thread.requestId !== before.requestId)
+      (thread.captain?.asks.length
+        ? observed?.news
+        : thread.request !== before.request || thread.requestId !== before.requestId)
     ) {
       announcements.push(
         resolve(

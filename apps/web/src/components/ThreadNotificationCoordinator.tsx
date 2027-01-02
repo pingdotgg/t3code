@@ -63,6 +63,8 @@ import {
   presentGuideFallback,
 } from "./pullRequest/guide/PullRequestGuideRunCoordinator";
 import { toastManager } from "./ui/toast";
+import { type CaptainAskMemory, observeCaptainAsks } from "@t3tools/client-runtime/state/captain";
+import { userAskIds } from "@t3tools/client-runtime/state/threads";
 import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -80,6 +82,8 @@ interface NotificationState extends ThreadNotificationObservation {
   readonly subagentRequest: PendingSubagentRequest | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: ThreadListStatus;
+  /** What a captain's row has alerted for. */
+  readonly captainAsks: CaptainAskMemory | undefined;
 }
 
 type ToastId = ReturnType<typeof toastManager.add>;
@@ -546,6 +550,7 @@ export function startThreadNotifications(
     const subagentRequests = registry.get(
       environmentThreadShells.pendingSubagentRequestsAtom(environmentId),
     );
+    const subagentAsks = registry.get(environmentThreadShells.subagentAsksAtom(environmentId));
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
     const changed: Array<[ThreadNotificationObservation | undefined, NotificationState]> = [];
     let restingCount = 0;
@@ -599,13 +604,27 @@ export function startThreadNotifications(
             status === "request" ||
             status === "approval"));
       const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
+      const runId = thread.latestRun?.runId ?? "";
+      const spoke = RESTING_STATUSES.has(rawThread.status) && rawThread.latestRunQuiet !== true;
+      const asks = rawThread.captain
+        ? [
+            ...(subagentAsks.get(rawThread.id)?.askIds ?? []),
+            ...userAskIds(rawThread, subagentRequest ?? "user_input"),
+          ]
+        : [];
+      const observed =
+        rawThread.captain && requestId === null
+          ? observeCaptainAsks(prior?.captainAsks, rawThread, asks, spoke)
+          : null;
       // Queued messages become the latest run while a request stays pending, so a request
       // with an id is keyed by that id alone and announces once.
       const attention = !needsAttention
         ? null
         : requestId !== null
           ? `${status}:${requestId}`
-          : `${thread.latestRun?.runId ?? ""}:${status}`;
+          : asks.length > 0 && !observed?.news
+            ? (prior?.attention ?? null)
+            : `${runId}:${status}:${asks.join()}`;
       const completed = status === "ready" && thread.latestRun?.status === "completed";
       const settled =
         completed && (hasUnseenPermissionDenial(thread) || !monitorHoldsWakeCompletion(rawThread));
@@ -619,6 +638,7 @@ export function startThreadNotifications(
         status,
         attention,
         requestId,
+        captainAsks: observed?.memory ?? prior?.captainAsks,
         settled,
         completedAt: settled ? completedAt : null,
         backgroundWake: rawThread.latestRunBackgroundWake === true,

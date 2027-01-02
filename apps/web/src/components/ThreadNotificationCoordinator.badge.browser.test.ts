@@ -8,6 +8,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { getMessages } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
@@ -67,6 +68,7 @@ vi.mock(import("../state/threads"), async (original) => {
     environmentThreadShells: {
       ...actual.environmentThreadShells,
       pendingSubagentRequestsAtom: (() => noRequestsAtom) as never,
+      subagentAsksAtom: (() => subagentAsksAtom) as never,
       get delegatedUnderParentAtom() {
         return noDelegatedAtom as never;
       },
@@ -117,6 +119,7 @@ let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make<ReadonlyMap<string, "approval" | "user_input">>(new Map());
+const subagentAsksAtom = Atom.make<ReadonlyMap<string, unknown>>(new Map()).pipe(Atom.keepAlive);
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const projectsAtom = Atom.make(
   ["project", "other"].map((id) => ({
@@ -341,6 +344,63 @@ it.each(["hasPendingApprovals"] as const)(
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
   },
 );
+
+it("notifies once for what a captain's threads ask, not after its every quiet turn", async () => {
+  await using app = setup();
+  app.setEnvironmentIds(["one"]);
+  app.start();
+  const turn = (
+    turnId: string,
+    asks: ReadonlyArray<string>,
+    { quiet = true, approval = false, own = [] as ReadonlyArray<object> } = {},
+  ) => {
+    for (const done of [false, true]) {
+      const latestTurn = { turnId, state: done ? "completed" : "running", completedAt: null };
+      const row = toV2ThreadShell({ ...thread, latestTurn });
+      const captain = { captain: {}, latestRunQuiet: done && quiet, pendingBackgroundTasks: own };
+      const threads = [{ ...row, ...captain }];
+      // A question comes back once the captain's turn is over, an approval stays all the time.
+      const request = approval ? "approval" : done ? "user_input" : null;
+      // In the app the captain's row is observed a moment before what its threads ask.
+      state.shells.set("one", { status: "live", snapshot: Option.some({ threads }) });
+      Atom.batch(() => {
+        registry.set(subagentAsksAtom, new Map(request ? [["thread", { askIds: asks }]] : []));
+        registry.set(noRequestsAtom, new Map(request ? [["thread", request]] : []));
+      });
+    }
+  };
+  const alerts = async (count: number) => {
+    // An alert goes out once the messages are there.
+    await getMessages();
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(count));
+  };
+  turn("turn-1", ["question-1"]);
+  await alerts(1);
+  turn("turn-2", ["question-1"]);
+  await alerts(1);
+  turn("turn-3", ["question-1", "question-2"]);
+  await alerts(2);
+  turn("turn-4", ["question-2"]);
+  await alerts(2);
+  // The first one is named again once its thread's newer one is answered.
+  turn("turn-5", ["question-1"]);
+  await alerts(2);
+  turn("turn-6", ["question-1", "command"]);
+  await alerts(3);
+  // A turn that told the user something still notifies.
+  turn("turn-7", ["command"], { quiet: false });
+  await alerts(4);
+  // What opens behind an approval, the captain's own wait too, is told once the approval is gone.
+  turn("turn-8", ["approval"], { approval: true });
+  await alerts(5);
+  const own = [{ taskId: "own", kind: "command", needsUserAction: true }];
+  turn("turn-9", ["approval"], { approval: true, own });
+  await alerts(5);
+  turn("turn-10", ["command"], { own });
+  await alerts(6);
+  const kinds = TestNotification.sent.slice(4).map(({ title }) => title);
+  expect(kinds).toEqual(["Approval needed", "Input needed"]);
+});
 
 it("uses native Windows completion notifications without a persistent browser banner", async () => {
   await using app = setup();

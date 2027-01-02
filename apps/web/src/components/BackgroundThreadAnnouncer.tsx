@@ -1,5 +1,6 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { userAskIds } from "@t3tools/client-runtime/state/threads";
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import type { AnyRouter } from "@tanstack/react-router";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -49,10 +50,26 @@ export function startBackgroundThreadAnnouncements(
       // Subagents and side chats have no row of their own; their requests surface on the parent.
       if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) continue;
       if (!liveEnvironmentIds.has(thread.environmentId)) continue;
+      const request = resolveBackgroundThreadRequest(thread);
+      const threadAsks = thread.source.captain
+        ? registry
+            .get(environmentThreadShells.subagentAsksAtom(thread.environmentId))
+            .get(thread.id)
+        : undefined;
       snapshots.push({
         key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
         title: thread.title,
-        ...resolveBackgroundThreadRequest(thread),
+        ...request,
+        captain:
+          thread.source.captain && request.requestId === null
+            ? {
+                shell: thread.source,
+                asks: [
+                  ...(threadAsks?.askIds ?? []),
+                  ...userAskIds(thread.source, thread.pendingSubagentRequest ?? "user_input"),
+                ],
+              }
+            : null,
         runId: thread.latestRun?.runId ?? null,
         runStatus: resolveBackgroundThreadRunStatus(thread),
         activeRunId: thread.runtime?.activeRunId ?? null,

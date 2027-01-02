@@ -674,6 +674,29 @@ describe("v2 thread shell lists", () => {
 
       show({ ...captain, ...running }, { ...question, pendingRuntimeRequest: null });
       expect(ids()).toEqual([]);
+
+      // A command that waits for the user has no request, only the time it began to wait.
+      const waits = ["2026-10-19T00:01:00.000Z", "2026-10-19T00:02:00.000Z"].map((at) => ({
+        taskId: at,
+        kind: "command" as const,
+        needsUserAction: true as const,
+        needsUserActionAt: at,
+      }));
+      const asks = () => [
+        ...(registry.get(threads.subagentAsksAtom(environmentId)).get(captain.id)?.askIds ?? []),
+      ];
+      const [first, second] = waits.map((wait) => `waits:${wait.taskId}:${wait.needsUserActionAt}`);
+      show(captain, { ...worker("waits", null), pendingBackgroundTasks: waits.slice(0, 1) });
+      expect(asks()).toEqual([first]);
+      const waiting = { ...worker("waits", null), pendingBackgroundTasks: waits };
+      const rested = { ...captain, latestRunCompletedAt: v2Now };
+      show(rested, waiting);
+      expect(asks()).toEqual([first, second]);
+      // The row says "approval" then, so what it does not say is not counted as told.
+      show(rested, waiting, approval, question);
+      expect(asks()).toEqual(["a"]);
+      show(rested, waiting, question);
+      expect(asks()).toEqual([first, second, "q"]);
       dispose();
     } finally {
       vi.useRealTimers();
