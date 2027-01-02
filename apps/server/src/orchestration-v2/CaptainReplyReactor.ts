@@ -3,6 +3,7 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -46,14 +47,18 @@ const ASKS_USER: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
 const asksUser = (item: OrchestrationV2TurnItem) =>
   item.status === "waiting" && ASKS_USER.has(item.type);
 
-const isNews = (
-  event: OrchestrationV2DomainEvent,
-): event is Extract<OrchestrationV2DomainEvent, { readonly type: "turn-item.updated" }> =>
-  event.type === "turn-item.updated" &&
-  (asksUser(event.payload) ||
-    (event.payload.type === "dynamic_tool" &&
-      event.payload.status === "completed" &&
-      sentMessageFromToolItem(event.payload) !== undefined));
+/** A wait only the user can end, such as a sign-in. The captain's chat shows a card for it. */
+const awaitsUserAction = (event: OrchestrationV2DomainEvent) =>
+  event.type === "provider-thread.updated" &&
+  backgroundWorkNeedsUserAction(event.payload.pendingBackgroundTasks ?? []);
+
+const isNews = (event: OrchestrationV2DomainEvent) =>
+  awaitsUserAction(event) ||
+  (event.type === "turn-item.updated" &&
+    (asksUser(event.payload) ||
+      (event.payload.type === "dynamic_tool" &&
+        event.payload.status === "completed" &&
+        sentMessageFromToolItem(event.payload) !== undefined)));
 
 /**
  * A captain's text is hidden, so a turn that ends without `message_user` leaves the user with
@@ -186,9 +191,8 @@ const make = Effect.gen(function* () {
   const handleNews: CaptainReplyReactor["Service"]["handleNews"] = Effect.fnUntraced(
     function* (event) {
       if (!isNews(event)) return;
-      const item = event.payload;
       // Only the captain's own messages are for the user, but the cards of its threads are too.
-      const asks = asksUser(item);
+      const asks = event.type !== "turn-item.updated" || asksUser(event.payload);
       let thread = yield* projections.getThread(event.threadId);
       const visited = new Set([thread.id]);
       while (
@@ -204,11 +208,28 @@ const make = Effect.gen(function* () {
       if (thread.captain == null || thread.settledOverride !== "settled") return;
       if (thread.archivedAt !== null || thread.deletedAt !== null) return;
       // What the user had seen when they settled it does not bring it back.
-      const at = item.completedAt ?? item.startedAt ?? event.occurredAt;
+      let at = event.occurredAt;
+      if (event.type === "turn-item.updated") {
+        at = event.payload.completedAt ?? event.payload.startedAt ?? at;
+      } else {
+        // Rosters are resent, so only the stored one knows when the wait began.
+        const { providerThreads } = yield* projections.getThreadRecords(event.threadId, [
+          "providerThreads",
+        ]);
+        const marks = providerThreads
+          .flatMap((providerThread) => providerThread.pendingBackgroundTasks ?? [])
+          .flatMap((task) =>
+            task.needsUserAction === true && task.needsUserActionAt !== undefined
+              ? [Date.parse(task.needsUserActionAt)]
+              : [],
+          );
+        if (marks.length === 0) return;
+        at = DateTime.makeUnsafe(Math.max(...marks));
+      }
       if (thread.settledAt !== null && DateTime.isLessThan(at, thread.settledAt)) return;
       yield* engine.dispatch({
         type: "thread.unsettle",
-        commandId: CommandId.make(`server:captain-news:${thread.id}:${item.id}`),
+        commandId: CommandId.make(`server:captain-news:${event.id}`),
         threadId: thread.id,
         reason: "user",
       });

@@ -758,6 +758,13 @@ describe("Spec: Captains", () => {
         Story.succeed(Provider.unloadThread),
         Story.advance("1 minute"),
       ];
+      const signIn = {
+        kind: "command",
+        taskId: "sign-in",
+        description: "gh auth login",
+        awaited: true,
+        needsUserAction: true,
+      } as const;
       const followUp = (text: string) =>
         Thread.send(worker, text, {
           createdBy: "agent",
@@ -807,6 +814,15 @@ describe("Spec: Captains", () => {
         ...settled(false),
         Story.advance("1 minute"),
         Story.when(Thread.settle(captain)),
+
+        // A sign-in only the user can finish has a card too. Hearing of it again is not news.
+        Story.advance("1 minute"),
+        Story.emit(Provider.backgroundTasks(worker, [signIn])),
+        ...settled(false),
+        Story.advance("1 minute"),
+        Story.when(Thread.settle(captain)),
+        Story.emit(Provider.backgroundTasks(worker, [signIn])),
+        ...settled(true),
 
         Story.when(Thread.send(captain, "what is left?")),
         Story.turnStarts(captain, /what is left/),
