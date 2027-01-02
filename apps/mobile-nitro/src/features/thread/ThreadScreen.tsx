@@ -681,10 +681,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const captainRequestThreads = useAtomValue(
     isCaptain ? captainRequestThreadsAtom(threadRef) : NO_REQUEST_THREADS_ATOM,
   );
-  // The card waits while the captain's own question has the composer's place.
+  const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
+  // The card waits while the captain's own question or its move has the composer's place.
   const captainRequestShown =
     useAtomValue(
-      isCaptain && userInput === null
+      isCaptain && userInput === null && !handoffClosesComposer
         ? shownCaptainRequestAtom(threadRef)
         : NO_CAPTAIN_REQUEST_ATOM,
     ).request !== undefined;
@@ -695,7 +696,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           captainCounts(shell, captainRequestThreads),
           captainRequestShown,
         );
-  const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
   const canMoveThreads = useCanMoveThreads(environmentId);
   const canMoveWorkspace =
     useCanMoveThreadWorkspace(environmentId) &&

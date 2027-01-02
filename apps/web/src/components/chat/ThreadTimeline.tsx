@@ -129,7 +129,10 @@ export function ThreadTimeline({
         {captain === null ? null : (
           // The card above the composer shows this; here a screen reader hears each one come in.
           <span role="status" className="sr-only">
-            {requestTitle === null ? null : gt`${{ title: requestTitle }} needs you`}
+            {requestTitle === null ? null : (
+              // Another thread with the same title is heard too.
+              <span key={request?.thread.id}>{gt`${{ title: requestTitle }} needs you`}</span>
+            )}
           </span>
         )}
         <MessagesTimeline
