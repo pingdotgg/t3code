@@ -1,12 +1,13 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type {
-  IssueListCursors,
-  IssueListEntry,
-  IssueListProjectError,
-  IssueListResult,
-  IssueListSort,
-  IssueScopeRef,
-  IssueTrackerSummary,
+import {
+  IssueTrackerKind,
+  type IssueListCursors,
+  type IssueListEntry,
+  type IssueListProjectError,
+  type IssueListResult,
+  type IssueListSort,
+  type IssueScopeRef,
+  type IssueTrackerSummary,
 } from "@t3tools/contracts/issue";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
@@ -48,6 +49,105 @@ export interface HeldIssuePage {
 
 export function issueTrackerKey(tracker: Pick<IssueTrackerSummary, "tracker" | "host">): string {
   return `${tracker.tracker} ${tracker.host.toLowerCase()}`;
+}
+
+function sameIssueTrackers(
+  left: ReadonlyArray<IssueTrackerSummary> | undefined,
+  right: ReadonlyArray<IssueTrackerSummary>,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || left.length !== right.length) return false;
+  return left.every((tracker, index) => {
+    const other = right[index]!;
+    return (
+      tracker === other ||
+      (issueTrackerKey(tracker) === issueTrackerKey(other) &&
+        tracker.configured === other.configured &&
+        tracker.detail === other.detail &&
+        tracker.projectCount === other.projectCount)
+    );
+  });
+}
+
+function mergeIssueTrackers(
+  previous: ReadonlyArray<IssueTrackerSummary>,
+  incoming: ReadonlyArray<IssueTrackerSummary>,
+): ReadonlyArray<IssueTrackerSummary> {
+  if (previous.length === 0) return incoming;
+  if (incoming.length === 0) return previous;
+  const byKey = new Map(previous.map((tracker) => [issueTrackerKey(tracker), tracker] as const));
+  for (const tracker of incoming) byKey.set(issueTrackerKey(tracker), tracker);
+  return [...byKey.values()];
+}
+
+/**
+ * Retains each environment's known trackers while projects are hidden or its listing is loading,
+ * replacing them once an unfiltered answer arrives and dropping environments that left the page.
+ */
+export function rememberIssueTrackers(
+  remembered: ReadonlyMap<EnvironmentId, ReadonlyArray<IssueTrackerSummary>>,
+  held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+  environmentIds: ReadonlySet<EnvironmentId>,
+  hiddenEnvironmentIds: ReadonlySet<EnvironmentId>,
+): ReadonlyMap<EnvironmentId, ReadonlyArray<IssueTrackerSummary>> {
+  let changed = false;
+  for (const environmentId of remembered.keys()) {
+    if (!environmentIds.has(environmentId)) {
+      changed = true;
+      break;
+    }
+  }
+  const entries: Array<readonly [EnvironmentId, ReadonlyArray<IssueTrackerSummary>]> = [];
+  for (const environmentId of environmentIds) {
+    const previous = remembered.get(environmentId);
+    const page = held.get(environmentId);
+    if (page === undefined) {
+      if (previous !== undefined) entries.push([environmentId, previous]);
+      continue;
+    }
+    const next = hiddenEnvironmentIds.has(environmentId)
+      ? mergeIssueTrackers(previous ?? [], page.answer.trackers)
+      : page.answer.trackers;
+    if (!sameIssueTrackers(previous, next)) changed = true;
+    entries.push([environmentId, next]);
+  }
+  return changed ? new Map(entries) : remembered;
+}
+
+/**
+ * Trackers offered by the tracker filter menu across all capable projects, independent of hidden
+ * projects. Remembered server answers keep live status and standalone trackers (Linear, Jira);
+ * git-host bindings cover projects hidden before an answer arrived.
+ */
+export function issueHostTrackers(
+  remembered: ReadonlyMap<EnvironmentId, ReadonlyArray<IssueTrackerSummary>>,
+  projects: ReadonlyArray<Pick<EnvironmentProject, "environmentId" | "repositoryIdentity">>,
+): ReadonlyArray<IssueTrackerSummary> {
+  const trackers: Array<IssueTrackerSummary> = [];
+  const seen = new Set<string>();
+  for (const list of remembered.values()) {
+    for (const tracker of list) {
+      seen.add(issueTrackerKey(tracker));
+      trackers.push(tracker);
+    }
+  }
+  for (const project of projects) {
+    for (const binding of sourceControlClients.issueBindings(project.repositoryIdentity)) {
+      const tracker = IssueTrackerKind.make(binding.tracker);
+      const key = issueTrackerKey({ tracker, host: binding.host });
+      if (seen.has(key)) continue;
+      seen.add(key);
+      trackers.push({
+        tracker,
+        host: binding.host,
+        projectCount: 1,
+        capabilities: null,
+        configured: true,
+        detail: null,
+      });
+    }
+  }
+  return trackers;
 }
 
 function freshIssuePage(answer: IssueListResult, list: string): HeldIssuePage {

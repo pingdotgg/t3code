@@ -5,6 +5,7 @@ import type {
   IssueTrackerKind,
   IssueTrackerSummary,
 } from "@t3tools/contracts/issue";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -14,6 +15,8 @@ import {
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
+  issueHostTrackers,
+  rememberIssueTrackers,
   rereadIssuePage,
 } from "./issueList.ts";
 
@@ -300,5 +303,94 @@ describe("groupIssues", () => {
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.title)).toEqual(["Issue 5", "Issue 1"]);
     expect(issueFilterScopes(held, []).map((offered) => offered.input.scope)).toEqual([scope]);
+  });
+});
+
+describe("rememberIssueTrackers and issueHostTrackers", () => {
+  const github: IssueTrackerSummary = {
+    tracker: "github" as IssueTrackerKind,
+    host: "github.com",
+    projectCount: 1,
+    capabilities: null,
+    configured: true,
+    detail: null,
+  };
+  const linear: IssueTrackerSummary = {
+    tracker: "linear" as IssueTrackerKind,
+    host: "linear.app",
+    projectCount: 1,
+    capabilities: null,
+    configured: true,
+    detail: null,
+  };
+  const envIds = new Set([environmentId]);
+  const hiddenEnvIds = new Set([environmentId]);
+  const emptyEnvIds = new Set<EnvironmentId>();
+
+  it("returns no trackers for a local-only workspace", () => {
+    const held = holdIssuePages([[environmentId, answer({ trackers: [] })]], new Map());
+    const remembered = rememberIssueTrackers(new Map(), held, envIds, emptyEnvIds);
+    expect(issueHostTrackers(remembered, [{ environmentId, repositoryIdentity: null }])).toEqual(
+      [],
+    );
+  });
+
+  it("retains remembered trackers (including standalone trackers) when every project is hidden", () => {
+    const initial = holdIssuePages(
+      [[environmentId, answer({ trackers: [github, linear] })]],
+      new Map(),
+    );
+    const remembered = rememberIssueTrackers(new Map(), initial, envIds, emptyEnvIds);
+    const afterHidingAll = rememberIssueTrackers(remembered, new Map(), envIds, hiddenEnvIds);
+    expect(afterHidingAll).toBe(remembered);
+    expect(
+      issueHostTrackers(afterHidingAll, [{ environmentId, repositoryIdentity: null }]).map(
+        (t) => t.host,
+      ),
+    ).toEqual(["github.com", "linear.app"]);
+  });
+
+  it("derives git-host trackers on cold load even when all projects start hidden", () => {
+    const trackers = issueHostTrackers(new Map(), [
+      {
+        environmentId,
+        repositoryIdentity: {
+          canonicalKey: "github.com/acme/api",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://github.com/acme/api.git",
+          },
+          provider: "github" as SourceControlProviderKind,
+          owner: "acme",
+          name: "api",
+        },
+      },
+    ]);
+    expect(trackers.map((t) => `${t.tracker}:${t.host}`)).toEqual(["github:github.com"]);
+  });
+
+  it("replaces remembered trackers once an unfiltered answer arrives and drops removed environments", () => {
+    const env2 = "env-2" as EnvironmentId;
+    const initial = holdIssuePages(
+      [
+        [environmentId, answer({ trackers: [linear] })],
+        [env2, answer({ trackers: [github] })],
+      ],
+      new Map(),
+    );
+    const remembered = rememberIssueTrackers(
+      new Map(),
+      initial,
+      new Set([environmentId, env2]),
+      emptyEnvIds,
+    );
+    const afterDisconnect = rememberIssueTrackers(
+      remembered,
+      holdIssuePages([[environmentId, answer({ trackers: [] })]], new Map()),
+      envIds,
+      emptyEnvIds,
+    );
+    expect(issueHostTrackers(afterDisconnect, [])).toEqual([]);
   });
 });
