@@ -336,4 +336,24 @@ describe("copying rendered Markdown details", () => {
       expect.objectContaining({ type: "text", value: "Literal <em>example</em> & more" }),
     ]);
   });
+
+  it("preserves checkboxes and list markers when copying from another window", () => {
+    const iframe = document.createElement("iframe");
+    document.body.append(iframe);
+    try {
+      const childDoc = iframe.contentDocument!;
+      const childWin = iframe.contentWindow!;
+      const root = childDoc.createElement("div");
+      root.innerHTML =
+        '<blockquote><ul><li><input type="checkbox" checked disabled> Ship</li><li><p><input type="checkbox"> Test</p></li></ul></blockquote>';
+      childDoc.body.append(root);
+      const selection = childWin.getSelection()!;
+      const [ship, test] = root.querySelectorAll("li");
+      selection.setBaseAndExtent(ship!.lastChild!, 1, test!.querySelector("p")!.lastChild!, 5);
+      const payload = chatMarkdownClipboardPayload(selection);
+      expect(payload?.text).toBe("> - [x] Ship\n> - [ ] Test");
+    } finally {
+      iframe.remove();
+    }
+  });
 });

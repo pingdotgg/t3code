@@ -7,13 +7,16 @@ import {
 } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
-import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
+import { getTerminalLabel, resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useMessages } from "gt-react";
 import { memo, Suspense, useEffect, useEffectEvent } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTarget";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { copyActiveReference } from "../lib/copyThreadReference";
 import { cycleThreadTerminal } from "../lib/cycleThreadTerminal";
 import { lazyPanel } from "../lib/lazyPanel";
+import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import type { TerminalContextSelection } from "../lib/terminalContext";
 import { focusActiveDrawerTerminal, focusTerminal } from "../lib/terminalFocus";
 import { cn } from "~/lib/utils";
@@ -22,7 +25,7 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "../rightPanelStore";
-import { useProject, useThreadWorkspace } from "../state/entities";
+import { useProject, useQuietThreadShell, useThreadWorkspace } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { useKnownTerminalSessions, useTerminalDrawerSessions } from "../state/terminalSessions";
 import { shortcutLabelForCommand } from "../keybindings";
@@ -95,6 +98,18 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef),
   );
   const isPopout = mode === "popout";
+  const popoutThreadShell = useQuietThreadShell(isPopout ? threadRef : null);
+  const readActiveCopyTarget = useActiveCopyReferenceReader({
+    panelRef: null,
+    thread: popoutThreadShell
+      ? {
+          threadRef,
+          title: popoutThreadShell.title,
+          pullRequests: popoutThreadShell.pullRequests,
+          linkedPullRequestUrl: popoutThreadShell.linkedPullRequest?.url ?? null,
+        }
+      : null,
+  });
   const visible = isPopout || (active && terminalUiState.terminalOpen);
   const metadata = useTerminalDrawerSessions(threadRef.environmentId, threadId);
   const knownTerminalSessions = metadata?.sessions;
@@ -209,6 +224,12 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   };
 
   const handlePopoutCommand = useEffectEvent<ChildWindowCommandHandler>((command, event) => {
+    if (command === "thread.copyReference") {
+      const target = readActiveCopyTarget();
+      if (target === null) return false;
+      if (!event.repeat) void copyActiveReference(target, { notifySuccess: true });
+      return true;
+    }
     if (command === "terminal.previous")
       return cycleThreadTerminal(threadRef, "drawer", "previous");
     if (command === "terminal.next") return cycleThreadTerminal(threadRef, "drawer", "next");
@@ -226,8 +247,17 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
       return true;
     }
     if (command === "terminal.close") {
-      if (!terminalUiState.activeTerminalId) return false;
-      if (!event.repeat) closeTerminal(terminalUiState.activeTerminalId);
+      const targetTerminalId = terminalUiState.activeTerminalId;
+      if (!targetTerminalId) return false;
+      if (!event.repeat) {
+        const label =
+          terminalLabelsById.get(targetTerminalId) ?? getTerminalLabel(targetTerminalId, messages);
+        void confirmTerminalClose([label]).then((confirmed) => {
+          if (confirmed && terminalActions.canWrite()) {
+            closeTerminal(targetTerminalId);
+          }
+        });
+      }
       return true;
     }
     return false;

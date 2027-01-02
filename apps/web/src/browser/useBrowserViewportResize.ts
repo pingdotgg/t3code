@@ -244,10 +244,11 @@ export function useBrowserViewportResize(options: {
       latest = { width, height };
       setDragViewport({ sourceKey: sourceViewportKey, ackKeys, width, height, direction });
     };
+    const ownerWin = target.ownerDocument.defaultView ?? window;
     function cleanup() {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", cancel);
+      ownerWin.removeEventListener("pointermove", move);
+      ownerWin.removeEventListener("pointerup", finish);
+      ownerWin.removeEventListener("pointercancel", cancel);
       dragCleanupRef.current = null;
       pointerDragRef.current = null;
       try {
@@ -277,9 +278,9 @@ export function useBrowserViewportResize(options: {
       clearDrag();
     }
     dragCleanupRef.current = cleanup;
-    window.addEventListener("pointermove", move, { passive: false });
-    window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", cancel);
+    ownerWin.addEventListener("pointermove", move, { passive: false });
+    ownerWin.addEventListener("pointerup", finish);
+    ownerWin.addEventListener("pointercancel", cancel);
   };
 
   return {

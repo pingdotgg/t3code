@@ -34,6 +34,7 @@ import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/s
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { flushSync } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
+import { isHTMLElementOfAnyWindow } from "~/lib/ownerWindow";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
@@ -570,7 +571,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const element = listRef.current?.getScrollableNode();
     const index = state?.indexByKey(pending.key);
     const row = index === undefined ? undefined : state?.elementAtIndex(index);
-    if (!element || !(row instanceof HTMLElement)) return;
+    if (!element || !isHTMLElementOfAnyWindow(row)) return;
     const viewport = element.getBoundingClientRect();
     const entry = pending.entryId
       ? row.querySelector<HTMLElement>(`[data-work-entry-id="${CSS.escape(pending.entryId)}"]`)
@@ -1575,8 +1576,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   // LegendList moves rows one commit late; per-row providers prevent thread context leaks.
   const onAudioPlaybackChange = (rowId: string, event: SyntheticEvent) => {
-    const audio = event.target;
-    if (!(audio instanceof HTMLAudioElement)) return;
+    const target = event.target;
+    if (!isHTMLElementOfAnyWindow(target) || target.tagName !== "AUDIO") return;
+    const audio = target as HTMLAudioElement;
     setPlayingAudioRows((current) => {
       const playing = !audio.paused && !audio.ended;
       if (playing === current.has(audio)) return current;
@@ -1809,8 +1811,9 @@ function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which timeline rows a native selection covers
   useEffect(() => {
     if (!viewport) return;
+    const ownerDoc = viewport.ownerDocument;
     const update = () => {
-      const selection = document.getSelection();
+      const selection = ownerDoc.getSelection();
       const range =
         selection && !selection.isCollapsed && selection.rangeCount > 0
           ? selection.getRangeAt(0)
@@ -1826,9 +1829,9 @@ function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
         current.length === next.length && current.every((id, i) => id === next[i]) ? current : next,
       );
     };
-    document.addEventListener("selectionchange", update);
+    ownerDoc.addEventListener("selectionchange", update);
     return () => {
-      document.removeEventListener("selectionchange", update);
+      ownerDoc.removeEventListener("selectionchange", update);
       setRowIds([]);
     };
   }, [viewport]);

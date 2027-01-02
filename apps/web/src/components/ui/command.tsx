@@ -24,6 +24,7 @@ import {
 import { Button } from "~/components/ui/button";
 import { closeOpenPopups } from "~/components/ui/open-popups";
 import { Kbd, KbdGroup } from "./kbd";
+import { usePortalContainer } from "./portal-container";
 
 const CommandDialog = CommandDialogPrimitive.Root;
 
@@ -77,13 +78,16 @@ function CommandDialogPopup({
   className,
   children,
   onBackdropPointerDown,
+  portalContainer,
   ...props
 }: CommandDialogPrimitive.Popup.Props & {
   onBackdropPointerDown?: React.PointerEventHandler<HTMLDivElement>;
+  portalContainer?: HTMLElement | null;
 }) {
   const popupRef = useRef<HTMLDivElement>(null);
+  const inheritedContainer = usePortalContainer();
   return (
-    <CommandDialogPortal>
+    <CommandDialogPortal container={portalContainer ?? inheritedContainer}>
       <CloseOpenPopups />
       <CommandDialogBackdrop onPointerDown={onBackdropPointerDown} />
       <CommandDialogViewport>

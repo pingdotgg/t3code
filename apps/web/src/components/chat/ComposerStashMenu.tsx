@@ -10,6 +10,7 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 
 import { RelativeTime } from "../RelativeTime";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { isElementOfAnyWindow, isNodeOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import { type PromptStashEntry } from "../../promptStashStore";
@@ -34,6 +35,7 @@ export function stashDrawerTakesEscape(drawer: Element, target: Element) {
 
 // A stash action can close the menu before the held key stops repeating.
 function suppressHeldKey(key: "Backspace" | "Enter", composerForm: HTMLFormElement | null) {
+  const ownerWin = composerForm?.ownerDocument.defaultView ?? window;
   const heldKey = new AbortController();
   const capture = { capture: true, signal: heldKey.signal };
   const onKey = (event: KeyboardEvent) => {
@@ -43,13 +45,13 @@ function suppressHeldKey(key: "Backspace" | "Enter", composerForm: HTMLFormEleme
       heldKey.abort();
       return;
     }
-    if (!(event.target instanceof Node && composerForm?.contains(event.target))) return;
+    if (!(isNodeOfAnyWindow(event.target) && composerForm?.contains(event.target))) return;
     event.preventDefault();
     event.stopPropagation();
   };
-  window.addEventListener("keydown", onKey, capture);
-  window.addEventListener("keyup", onKey, capture);
-  window.addEventListener("blur", () => heldKey.abort(), { signal: heldKey.signal });
+  ownerWin.addEventListener("keydown", onKey, capture);
+  ownerWin.addEventListener("keyup", onKey, capture);
+  ownerWin.addEventListener("blur", () => heldKey.abort(), { signal: heldKey.signal });
 }
 
 function missingImageCount(entry: PromptStashEntry): number {
@@ -150,7 +152,8 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     const drawer = drawerRef.current;
     if (
       (drawer && event.composedPath().includes(drawer)) ||
-      (event.target instanceof Element && event.target.closest('[data-prompt-stash-badge="true"]'))
+      (isElementOfAnyWindow(event.target) &&
+        event.target.closest('[data-prompt-stash-badge="true"]'))
     ) {
       return;
     }
@@ -162,7 +165,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     const drawer = drawerRef.current;
     if (!drawer) return;
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!isElementOfAnyWindow(target)) return;
     // Escape from any composer control (such as Stop voice input) closes the drawer, because
     // dictation leaves Escape to it; other keys stay with the composer's buttons.
     if (event.key === "Escape") {
@@ -172,8 +175,9 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       onClose();
       return;
     }
+    const ownerDoc = drawer.ownerDocument;
     if (
-      target !== document.body &&
+      target !== ownerDoc.body &&
       !target.closest('[data-prompt-stash-badge="true"]') &&
       !drawer.contains(target) &&
       !composerFormRef.current?.querySelector('textarea, [role="textbox"]')?.contains(target)
@@ -192,18 +196,14 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       const nextButton =
         drawer.querySelectorAll<HTMLButtonElement>("[data-stash-restore]")[nextIndex];
       nextButton?.scrollIntoView({ block: "nearest" });
-      if (drawer.contains(document.activeElement)) {
+      if (drawer.contains(ownerDoc.activeElement)) {
         nextButton?.focus({ preventScroll: true });
       }
       return;
     }
     if (event.key === "Enter") {
       // Let buttons inside the drawer handle Enter natively instead of restoring.
-      if (
-        drawer.contains(target) &&
-        target instanceof Element &&
-        target.closest("button[aria-label]")
-      ) {
+      if (drawer.contains(target) && target.closest("button[aria-label]")) {
         return;
       }
       if (!highlightedEntry) return;
@@ -228,13 +228,15 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   useEffect(() => {
     const drawer = drawerRef.current;
     if (drawer) drawerForms.set(drawer, composerFormRef);
+    const ownerDoc = drawer?.ownerDocument ?? document;
+    const ownerWin = ownerDoc.defaultView ?? window;
     const onPointerDown = (event: PointerEvent) => closeOnOutsidePointer(event);
     const onKeyDown = (event: KeyboardEvent) => handleKeyDown(event);
-    document.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
+    ownerDoc.addEventListener("pointerdown", onPointerDown, true);
+    ownerWin.addEventListener("keydown", onKeyDown, true);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
+      ownerDoc.removeEventListener("pointerdown", onPointerDown, true);
+      ownerWin.removeEventListener("keydown", onKeyDown, true);
     };
   }, []);
 

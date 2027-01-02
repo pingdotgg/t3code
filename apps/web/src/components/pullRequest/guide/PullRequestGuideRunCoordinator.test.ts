@@ -9,6 +9,8 @@ import { Effect } from "effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
+import { registerChildWindow } from "~/lib/ownerWindow";
+import { toastManager } from "../../ui/toast";
 import { guideRunKey, useGuideRunStore } from "./guideRunStore";
 import { startGuideRunNotifications } from "./PullRequestGuideRunCoordinator";
 
@@ -160,5 +162,48 @@ it("lets a status read slower than the poll interval finish", async () => {
   } as unknown as PullRequestReviewGuideResult);
   await vi.advanceTimersByTimeAsync(0);
   expect(useGuideRunStore.getState().watches[key]).toBe(undefined);
+  stop();
+});
+
+it("suppresses toast when the guide is already visible in a focused pop-out window", () => {
+  const mainDoc = {
+    visibilityState: "visible",
+    hasFocus: () => false,
+    querySelector: () => null,
+  };
+  const key = guideRunKey(environmentId, reference(1));
+  const childWin = {
+    closed: false,
+    document: {
+      visibilityState: "visible",
+      hasFocus: () => true,
+      querySelector: (selector: string) =>
+        selector === `[data-guide-shown="${key}"]` ? ({} as Element) : null,
+    },
+  } as unknown as Window;
+  vi.stubGlobal("document", mainDoc);
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  const toastAdd = vi.spyOn(toastManager, "add");
+  const unregister = registerChildWindow(childWin);
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      unregister();
+      toastAdd.mockRestore();
+      vi.unstubAllGlobals();
+    },
+  };
+  const { registry, stop, watch } = setup();
+  const atom = guideAtom(`${environmentId}:1`);
+  registry.set(atom, AsyncResult.success(running));
+  watch(1);
+  registry.set(
+    atom,
+    AsyncResult.success({
+      guide: { generatedAt: "2026-12-01T00:00:00.000Z" },
+      run: null,
+    } as unknown as PullRequestReviewGuideResult),
+  );
+  expect(useGuideRunStore.getState().watches[key]).toBe(undefined);
+  expect(toastAdd).not.toHaveBeenCalled();
   stop();
 });

@@ -12,6 +12,7 @@ import { editorLabelForPlatform } from "../../editorLabels";
 import { isOpenFavoriteEditorShortcut } from "../../keybindings";
 import { m } from "../../i18n/messages";
 import { announce } from "../../lib/announce";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from "../../remoteOpen";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { shellEnvironment } from "../../state/shell";
@@ -30,15 +31,24 @@ export function registerOpenFavoriteEditorCommand(): () => void {
     {
       "editor.openFavorite": (event) => {
         if (event.repeat) return false;
-        const button = [
-          ...document.querySelectorAll<HTMLButtonElement>(`[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]`),
-        ].at(-1);
+        const eventDoc = event.view?.document ?? document;
+        const button =
+          [
+            ...eventDoc.querySelectorAll<HTMLButtonElement>(`[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]`),
+          ].at(-1) ??
+          (eventDoc !== document
+            ? [
+                ...document.querySelectorAll<HTMLButtonElement>(
+                  `[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]`,
+                ),
+              ].at(-1)
+            : undefined);
         if (button === undefined || button.disabled) return false;
         event.preventDefault();
         button.click();
       },
     },
-    { capture: true },
+    { capture: true, targetWindow: "all" },
   );
 }
 
@@ -55,6 +65,7 @@ export function useOpenFavoriteEditorShortcut({
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
 }) {
+  const ownerWindow = useOwnerWindow();
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
   const remote = useRemoteOpenState(environmentId);
   const remoteCapableEditors = useRemoteCapableEditors();
@@ -100,14 +111,15 @@ export function useOpenFavoriteEditorShortcut({
         if (result._tag === "Success") announce(m(msg("Opened in {editor}", { editor: label })));
       });
     };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    ownerWindow.addEventListener("keydown", handler);
+    return () => ownerWindow.removeEventListener("keydown", handler);
   }, [
     enabled,
     environmentId,
     keybindings,
     openInCwd,
     openInEditorMutation,
+    ownerWindow,
     preferredEditor,
     remote,
   ]);

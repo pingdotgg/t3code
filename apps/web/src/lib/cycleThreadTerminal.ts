@@ -1,5 +1,6 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
+import { selectIsPoppedOutForRef, usePopoutStore } from "../popout/popoutStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { focusTerminal, type TerminalFocusOwner } from "./terminalFocus";
@@ -33,9 +34,14 @@ export function cycleThreadTerminal(
       : activeSurface?.kind === "terminal"
         ? activeSurface.activeTerminalId
         : null;
+  const popoutState = usePopoutStore.getState();
+  const ownerOpen =
+    owner === "drawer"
+      ? drawerState.terminalOpen ||
+        selectIsPoppedOutForRef(popoutState, "terminal-drawer", threadRef)
+      : panelState.isOpen || selectIsPoppedOutForRef(popoutState, "right-panel", threadRef);
   const index = activeTerminalId === null ? -1 : terminalIds.indexOf(activeTerminalId);
-  if (index === -1 || (owner === "drawer" ? !drawerState.terminalOpen : !panelState.isOpen))
-    return false;
+  if (index === -1 || !ownerOpen) return false;
   const offset = direction === "next" ? 1 : -1;
   const terminalId = terminalIds[(index + offset + terminalIds.length) % terminalIds.length];
   if (terminalId === undefined) return false;

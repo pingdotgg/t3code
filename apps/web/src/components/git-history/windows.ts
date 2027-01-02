@@ -6,8 +6,12 @@ import type {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
-import { registerClipboardWindow } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
+import { registerChildWindow } from "~/lib/ownerWindow";
+import {
+  ensureChildPierreCustomElement,
+  observeChildDocumentAppearance,
+} from "~/popout/childDocumentAppearance";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { toastManager } from "../ui/toast";
 
@@ -87,26 +91,6 @@ function gitWindowFrameName(key: string, isDiffReview: boolean): string {
   return `${prefix}${compactHashHex(key)}`;
 }
 
-function syncAppearance(child: Document) {
-  child.documentElement.className = document.documentElement.className;
-  child.documentElement.style.cssText = document.documentElement.style.cssText;
-  child.documentElement.lang = document.documentElement.lang;
-  child.documentElement.dir = document.documentElement.dir;
-  for (const attr of Array.from(document.documentElement.attributes)) {
-    if (attr.name.startsWith("data-") && attr.name !== "data-panel-animations") {
-      child.documentElement.setAttribute(attr.name, attr.value);
-    }
-  }
-  child.documentElement.setAttribute("data-panel-animations", "false");
-  child.body.className = document.body.className;
-  child.querySelectorAll("[data-history-style]").forEach((element) => element.remove());
-  for (const source of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
-    const clone = source.cloneNode(true) as HTMLElement;
-    clone.dataset.historyStyle = "";
-    child.head.append(clone);
-  }
-}
-
 function attachWindow(entry: HistoryWindow) {
   const container = entry.window.document.getElementById("git-history-root");
   if (!container) {
@@ -121,16 +105,17 @@ function attachWindow(entry: HistoryWindow) {
     return;
   }
   entry.window.document.title = `${entry.target.name} · ${entry.review ? "Diff" : "Git"}`;
-  syncAppearance(entry.window.document);
-  const observer = new MutationObserver(() => syncAppearance(entry.window.document));
-  observer.observe(document.head, { childList: true, subtree: true, characterData: true });
-  observer.observe(document.documentElement, { attributes: true });
-  const unregisterClipboard = registerClipboardWindow(entry.window);
+  ensureChildPierreCustomElement(entry.window);
+  const stopAppearance = observeChildDocumentAppearance(
+    entry.window.document,
+    "data-history-style",
+  );
+  const unregisterChildWindow = registerChildWindow(entry.window);
   entry.window.addEventListener(
     "pagehide",
     () => {
-      observer.disconnect();
-      unregisterClipboard();
+      stopAppearance();
+      unregisterChildWindow();
       entry.window.close();
       appAtomRegistry.update(historyWindowsAtom, (windows) =>
         windows.filter((item) => item.window !== entry.window),

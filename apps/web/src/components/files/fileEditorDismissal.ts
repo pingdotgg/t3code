@@ -1,3 +1,5 @@
+import { isHTMLElementOfAnyWindow } from "~/lib/ownerWindow";
+
 interface FileEditorDismissalOptions {
   root: HTMLElement;
   editor: {
@@ -17,7 +19,7 @@ function dismissFileEditorInteraction({
 
   const file = root.querySelector<HTMLElement>("diffs-container");
   const activeElement = file?.shadowRoot?.activeElement;
-  if (activeElement instanceof HTMLElement) {
+  if (isHTMLElementOfAnyWindow(activeElement)) {
     activeElement.blur();
   }
 }
@@ -47,10 +49,11 @@ export function installFileEditorDismissal({
     root.closest<HTMLElement>('[data-slot="dialog-popup"]')?.focus({ preventScroll: true });
   };
 
-  document.addEventListener("pointerdown", handlePointerDown, true);
-  document.addEventListener("keydown", handleKeyDown, true);
+  const ownerDocument = root.ownerDocument;
+  ownerDocument.addEventListener("pointerdown", handlePointerDown, true);
+  ownerDocument.addEventListener("keydown", handleKeyDown, true);
   return () => {
-    document.removeEventListener("pointerdown", handlePointerDown, true);
-    document.removeEventListener("keydown", handleKeyDown, true);
+    ownerDocument.removeEventListener("pointerdown", handlePointerDown, true);
+    ownerDocument.removeEventListener("keydown", handleKeyDown, true);
   };
 }

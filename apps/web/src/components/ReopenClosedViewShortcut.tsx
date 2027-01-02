@@ -18,6 +18,11 @@ import { environmentCatalog } from "../connection/catalog";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
+import {
+  getRegisteredChildWindows,
+  isHTMLElementOfAnyWindow,
+  subscribeChildWindows,
+} from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -244,15 +249,17 @@ export function ReopenClosedViewShortcut() {
         event.defaultPrevented ||
         isCommandPaletteOpen() ||
         useClosedViewStore.getState().entries.length === 0 ||
-        (event.target instanceof HTMLElement && event.target.closest("[data-keybinding-capture]"))
+        (isHTMLElementOfAnyWindow(event.target) &&
+          event.target.closest("[data-keybinding-capture]"))
       )
         return;
+      const eventDoc = event.view?.document ?? document;
       const command = resolveShortcutCommand(event, keybindings, {
         matchCommand: (candidate) => candidate === "view.reopenClosed",
         readContext: () => ({
-          terminalFocus: isTerminalFocused(),
+          terminalFocus: isTerminalFocused(eventDoc),
           terminalOpen,
-          previewFocus: isPreviewFocused(),
+          previewFocus: isPreviewFocused(eventDoc),
           previewOpen,
           rightPanelOpen,
           editableFocus: isEditableFocused(event.target),
@@ -264,12 +271,29 @@ export function ReopenClosedViewShortcut() {
       event.stopPropagation();
       if (!event.repeat) enqueueReopen();
     };
-    window.addEventListener("keydown", onKeyDown, true);
+    const attached = new Set<Window>();
+    const attach = (win: Window) => {
+      if (attached.has(win)) return;
+      attached.add(win);
+      win.addEventListener("keydown", onKeyDown, true);
+    };
+    const detach = (win: Window) => {
+      if (!attached.delete(win)) return;
+      win.removeEventListener("keydown", onKeyDown, true);
+    };
+    attach(window);
+    for (const child of getRegisteredChildWindows()) attach(child);
+    const stopChildWindows = subscribeChildWindows((child, added) => {
+      if (added) attach(child);
+      else detach(child);
+    });
     const unsubscribe = window.desktopBridge?.onMenuAction((action) => {
       if (action === "view.reopenClosed" && !isCommandPaletteOpen()) enqueueReopen();
     });
     return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
+      stopChildWindows();
+      for (const win of attached) win.removeEventListener("keydown", onKeyDown, true);
+      attached.clear();
       unsubscribe?.();
     };
   }, [keybindings, previewOpen, rightPanelOpen, terminalOpen]);

@@ -184,7 +184,8 @@ function LinkRowImpl({
         onIntent(link);
       }}
       onPointerLeave={(event) => {
-        if (!event.currentTarget.contains(document.activeElement)) onIntent(null);
+        if (!event.currentTarget.contains(event.currentTarget.ownerDocument.activeElement))
+          onIntent(null);
       }}
       onFocus={() => {
         preloadPullRequestDetailPanel();

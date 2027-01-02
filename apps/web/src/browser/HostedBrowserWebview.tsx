@@ -303,7 +303,8 @@ export function HostedBrowserWebview(props: {
     (active || childWindowActive) && lastRect
       ? lastRect
       : { width: hiddenWidth, height: hiddenHeight };
-  const deviceToolbarVisible = active && viewport._tag !== "fill" && !presentation.fitSourceContent;
+  const deviceToolbarVisible =
+    (active || childWindowActive) && viewport._tag !== "fill" && !presentation.fitSourceContent;
   const {
     activeDrag,
     commitViewportChange,
@@ -449,7 +450,7 @@ export function HostedBrowserWebview(props: {
     >
       {active ? <BrowserSurfaceGuard tabId={runtimeTabId} edge={-1} /> : null}
       <div className="relative" style={{ width: layout.canvasWidth, height: layout.canvasHeight }}>
-        {deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (
+        {active && deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (
           <BrowserDeviceToolbar
             setting={effectiveViewport}
             width={Math.max(1, Math.round(active && lastRect ? lastRect.width : hiddenWidth))}

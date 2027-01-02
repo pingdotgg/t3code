@@ -11,6 +11,7 @@ import { useRef, useState } from "react";
 import { m } from "~/i18n/messages";
 
 import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
+import { getActiveAppWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
 import { linkedPullRequestDetailAtom } from "~/state/pullRequests";
@@ -33,17 +34,28 @@ import {
 } from "../ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { MiddleTruncate } from "../ui/middle-truncate";
+import { usePortalContainer } from "../ui/portal-container";
 import { resolvePullRequestState } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
 
-// Host in chat to survive command palette dismissal.
-const linkPullRequestDialogThreadAtom = Atom.make<ScopedThreadRef | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("pull-requests:link-dialog-thread"),
-);
+// Host in chat (and popped-out right panel) to survive command palette dismissal.
+const linkPullRequestDialogThreadAtom = Atom.make<{
+  readonly threadRef: ScopedThreadRef;
+  readonly targetDocument: Document;
+} | null>(null).pipe(Atom.keepAlive, Atom.withLabel("pull-requests:link-dialog-thread"));
 
-export function openLinkPullRequestDialog(threadRef: ScopedThreadRef): void {
-  appAtomRegistry.set(linkPullRequestDialogThreadAtom, threadRef);
+export function openLinkPullRequestDialog(
+  threadRef: ScopedThreadRef,
+  targetDocument?: Document,
+): void {
+  const resolvedDocument =
+    targetDocument ??
+    (typeof window !== "undefined" ? getActiveAppWindow().document : undefined) ??
+    document;
+  appAtomRegistry.set(linkPullRequestDialogThreadAtom, {
+    threadRef,
+    targetDocument: resolvedDocument,
+  });
 }
 
 interface LinkPullRequestDialogProps {
@@ -53,7 +65,10 @@ interface LinkPullRequestDialogProps {
 }
 
 export function LinkPullRequestDialogHost() {
-  const threadRef = useAtomValue(linkPullRequestDialogThreadAtom);
+  const ownerDocument = usePortalContainer()?.ownerDocument ?? document;
+  const entry = useAtomValue(linkPullRequestDialogThreadAtom);
+  const ownsEntry = entry !== null && entry.targetDocument === ownerDocument;
+  const threadRef = ownsEntry ? entry.threadRef : null;
   const linking = usePullRequestLinking(threadRef?.environmentId);
   if (threadRef === null || linking.mode === "unsupported") return null;
   return (

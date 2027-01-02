@@ -11,13 +11,15 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { closeThreadDevTools } from "~/browser/desktopTabLifetime";
+import { flushAllFileSaveSessions } from "~/components/files/fileSaveSessions";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore, type ComposerImageAttachment } from "~/composerDraftStore";
 import { isElectron } from "~/env";
-import { registerClipboardWindow } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { isEditableFocused } from "~/lib/editableFocus";
+import { registerChildWindow } from "~/lib/ownerWindow";
+import { trackPenPresses } from "~/lib/pressPointer";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { type TerminalContextSelection } from "~/lib/terminalContext";
 import { focusActiveDrawerTerminal, getTerminalFocusOwner } from "~/lib/terminalFocus";
@@ -29,6 +31,10 @@ import { ensureTerminalSymbolsFont } from "~/terminal/ghostty/surface";
 import { useTerminalUiStateStore } from "~/terminalUiStateStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
+import {
+  ensureChildPierreCustomElement,
+  observeChildDocumentAppearance,
+} from "./childDocumentAppearance";
 import { selectEffectivePopoutRef, selectPopoutWindowEntry, usePopoutStore } from "./popoutStore";
 
 export interface PopoutChildWindowEntry {
@@ -106,27 +112,6 @@ function ensureMainUnloadListener(): void {
   });
 }
 
-function syncChildDocumentAppearance(child: Document): void {
-  child.documentElement.className = document.documentElement.className;
-  child.documentElement.style.cssText = document.documentElement.style.cssText;
-  child.documentElement.lang = document.documentElement.lang;
-  child.documentElement.dir = document.documentElement.dir;
-  for (const attr of Array.from(document.documentElement.attributes)) {
-    if (attr.name.startsWith("data-") && attr.name !== "data-panel-animations") {
-      child.documentElement.setAttribute(attr.name, attr.value);
-    }
-  }
-  child.documentElement.setAttribute("data-panel-animations", "false");
-  child.body.className = document.body.className;
-  child.querySelectorAll("[data-popout-style]").forEach((element) => element.remove());
-  for (const source of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
-    const clone = source.cloneNode(true) as HTMLElement;
-    clone.dataset.popoutStyle = "";
-    child.head.append(clone);
-  }
-  void ensureTerminalSymbolsFont(child);
-}
-
 function childShortcutContext(
   kind: DesktopPopoutWindowKind,
   childDoc: Document,
@@ -136,7 +121,7 @@ function childShortcutContext(
     terminalFocus: getTerminalFocusOwner(childDoc) !== null,
     terminalOpen: kind === "terminal-drawer",
     previewFocus: isPreviewFocused(childDoc),
-    previewOpen: false,
+    previewOpen: kind === "right-panel" && childDoc.querySelector("[data-preview-view]") !== null,
     rightPanelOpen: kind === "right-panel",
     editableFocus: isEditableFocused(target),
     modelPickerOpen: false,
@@ -184,6 +169,7 @@ function installChildWindowShortcuts(kind: DesktopPopoutWindowKind, child: Windo
 function handleNativePopoutClose(kind: DesktopPopoutWindowKind): void {
   const closedRef = selectEffectivePopoutRef(usePopoutStore.getState(), kind);
   usePopoutStore.getState().setOpen(kind, false);
+  usePopoutStore.getState().setPinnedRef(kind, null);
   void window.desktopBridge?.popoutWindows?.setOpen(kind, false);
   if (!closedRef) return;
   if (kind === "right-panel") {
@@ -210,18 +196,23 @@ function attachChildWindow(kind: DesktopPopoutWindowKind, child: Window): void {
     appAtomRegistry.update(popoutChildWindowsAtom, (state) => ({ ...state, [kind]: null }));
     return;
   }
-  syncChildDocumentAppearance(child.document);
-  const observer = new MutationObserver(() => syncChildDocumentAppearance(child.document));
-  observer.observe(document.head, { childList: true, subtree: true, characterData: true });
-  observer.observe(document.documentElement, { attributes: true });
+  ensureChildPierreCustomElement(child);
+  const stopAppearance = observeChildDocumentAppearance(child.document, "data-popout-style");
+  void ensureTerminalSymbolsFont(child.document);
   const removeShortcuts = installChildWindowShortcuts(kind, child);
-  const unregisterClipboard = registerClipboardWindow(child);
+  const unregisterChildWindow = registerChildWindow(child);
+  const untrackPenPresses = trackPenPresses(child.document);
+  const flushOnUnload = () => flushAllFileSaveSessions();
+  child.addEventListener("beforeunload", flushOnUnload);
   child.addEventListener(
     "pagehide",
     () => {
-      observer.disconnect();
+      flushAllFileSaveSessions();
+      child.removeEventListener("beforeunload", flushOnUnload);
+      stopAppearance();
       removeShortcuts();
-      unregisterClipboard();
+      unregisterChildWindow();
+      untrackPenPresses();
       appAtomRegistry.update(popoutChildWindowsAtom, (state) =>
         state[kind]?.window === child ? { ...state, [kind]: null } : state,
       );
@@ -291,6 +282,7 @@ export function dockBackPopoutWindow(kind: DesktopPopoutWindowKind): void {
   const effectiveRef = selectEffectivePopoutRef(usePopoutStore.getState(), kind);
   const existing = appAtomRegistry.get(popoutChildWindowsAtom)[kind];
   usePopoutStore.getState().setOpen(kind, false);
+  usePopoutStore.getState().setPinnedRef(kind, null);
   void window.desktopBridge?.popoutWindows?.setOpen(kind, false);
   if (existing && !existing.window.closed) {
     closingProgrammatically.add(existing.window);

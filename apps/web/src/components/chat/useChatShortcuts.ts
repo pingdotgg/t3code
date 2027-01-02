@@ -10,6 +10,7 @@ import {
   type ShortcutMatchContext,
 } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
+import { isElementOfAnyWindow, isNodeOfAnyWindow } from "../../lib/ownerWindow";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
 import {
   preventRepeatedTerminalCloseShortcut,
@@ -63,10 +64,10 @@ const OPEN_LAYER_BLOCKED_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
 
-function isBlockedByOpenLayer(command: KeybindingCommand): boolean {
+function isBlockedByOpenLayer(command: KeybindingCommand, doc: Document = document): boolean {
   if (!OPEN_LAYER_BLOCKED_COMMANDS.has(command)) return false;
   const selector = command === "threadPanel.toggle" ? OPEN_LAYER_EXCEPT_THREAD_DETAILS : OPEN_LAYER;
-  return document.querySelector(selector) !== null;
+  return doc.querySelector(selector) !== null;
 }
 
 function selectedThreadFindQuery(doc: Document, threadKey: string): string {
@@ -74,7 +75,7 @@ function selectedThreadFindQuery(doc: Document, threadKey: string): string {
   if (!selection || selection.isCollapsed || !selection.rangeCount) return "";
   // Both ends must be in this chat's timeline, even when the window also shows a side chat.
   const node = selection.getRangeAt(0).commonAncestorContainer;
-  const element = node instanceof Element ? node : node.parentElement;
+  const element = isElementOfAnyWindow(node) ? node : node.parentElement;
   const viewport = element?.closest<HTMLElement>("[data-thread-find-key]");
   if (viewport?.dataset.threadFindKey !== threadKey || isEditableFocused(element)) return "";
   return normalizeThreadSearchQuery(selection.toString().replace(/[\r\n]+/g, " "));
@@ -83,11 +84,12 @@ function selectedThreadFindQuery(doc: Document, threadKey: string): string {
 // Composer popups portal out of the side chat pane, so DOM ancestry cannot name their chat;
 // the embedded pane that last took focus or a pointer press owns them instead.
 let popupOwner: Element | null = null;
+const embeddedPanesByWin = new WeakMap<Window, Set<Element>>();
 const embeddedPanes = new Set<Element>();
 
 function trackPopupOwner(target: EventTarget | null) {
   if (
-    !(target instanceof Element) ||
+    !isElementOfAnyWindow(target) ||
     isInsideComposerFloatingLayer(target) ||
     target.hasAttribute("data-base-ui-focus-guard")
   )
@@ -99,7 +101,7 @@ function trackPopupOwner(target: EventTarget | null) {
 const onPopupOwnerEvent = (event: Event) => trackPopupOwner(event.target);
 
 function sideChatOwnerFor(target: EventTarget | null): Element | null {
-  if (!(target instanceof Element)) return null;
+  if (!isElementOfAnyWindow(target)) return null;
   const pane = target.closest("[data-side-chat-pane]");
   if (pane) return pane;
   return isInsideComposerFloatingLayer(target) &&
@@ -146,11 +148,12 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const pendingStops = useRef(new WeakSet<KeyboardEvent>());
   const deferEscapeStop = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return false;
+    const doc = event.view?.document ?? document;
     if (
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
-      document.querySelector(ESCAPE_LAYER_SELECTOR) ||
+      doc.querySelector(ESCAPE_LAYER_SELECTOR) ||
       input.getShortcutContext(event.target).modelPickerOpen
     )
       return true;
@@ -164,8 +167,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const step = input.threadFindActive ? findStepFromShortcut(event) : null;
     if (step === null && !isUseSelectionForFindShortcut(event)) return false;
 
-    const target = event.target instanceof Element ? event.target : null;
-    const doc = document;
+    const target = isElementOfAnyWindow(event.target) ? event.target : null;
+    const doc = target?.ownerDocument ?? event.view?.document ?? document;
     const context = input.getShortcutContext(event.target);
     const inBar = target?.closest("[data-thread-find-bar]");
     if (
@@ -196,7 +199,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     return true;
   };
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) {
+    if (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]")) {
       return;
     }
     const { keybindings } = input;
@@ -290,7 +293,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       input.closeThreadFind();
       return;
     }
-    if (!pendingStops.current.delete(event) || document.querySelector(ESCAPE_LAYER_SELECTOR))
+    if (
+      !pendingStops.current.delete(event) ||
+      (event.view?.document ?? document).querySelector(ESCAPE_LAYER_SELECTOR)
+    )
       return;
     const run = input.commands["thread.stop"];
     const terminalFocusOwner = getTerminalFocusOwner();
@@ -313,7 +319,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     else if (
       command &&
       (isInsideComposerFloatingLayer(event.target) ||
-        (event.target instanceof Node && composerElement?.contains(event.target)))
+        (isNodeOfAnyWindow(event.target) && composerElement?.contains(event.target)))
     ) {
       run = composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command];
     }
@@ -326,32 +332,43 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const pane = embedded
       ? (composerElement?.closest<HTMLElement>("[data-side-chat-pane]") ?? null)
       : null;
+    const ownerDoc = pane?.ownerDocument ?? document;
+    const ownerWin = ownerDoc.defaultView ?? window;
     const target: Pick<HTMLElement, "addEventListener" | "removeEventListener"> | null = embedded
       ? pane
-      : window;
+      : ownerWin;
     if (!target) return;
     if (pane) {
-      if (embeddedPanes.size === 0) {
-        window.addEventListener("focusin", onPopupOwnerEvent, true);
-        window.addEventListener("pointerdown", onPopupOwnerEvent, true);
+      let winPanes = embeddedPanesByWin.get(ownerWin);
+      if (!winPanes) {
+        winPanes = new Set();
+        embeddedPanesByWin.set(ownerWin, winPanes);
+        ownerWin.addEventListener("focusin", onPopupOwnerEvent, true);
+        ownerWin.addEventListener("pointerdown", onPopupOwnerEvent, true);
       }
+      winPanes.add(pane);
       embeddedPanes.add(pane);
-      trackPopupOwner(document.activeElement);
+      trackPopupOwner(ownerDoc.activeElement);
     }
     const onKeyDownCapture = (event: KeyboardEvent) =>
       pane ? handleSideChatShortcut(event, pane) : handleShortcut(event);
     const onKeyDown = (event: KeyboardEvent) => handleEscape(event);
-    window.addEventListener("keydown", onKeyDownCapture, true);
+    ownerWin.addEventListener("keydown", onKeyDownCapture, true);
     target.addEventListener("keydown", onKeyDown);
     return () => {
-      window.removeEventListener("keydown", onKeyDownCapture, true);
+      ownerWin.removeEventListener("keydown", onKeyDownCapture, true);
       target.removeEventListener("keydown", onKeyDown);
       if (pane) {
         embeddedPanes.delete(pane);
         if (popupOwner === pane) popupOwner = null;
-        if (embeddedPanes.size === 0) {
-          window.removeEventListener("focusin", onPopupOwnerEvent, true);
-          window.removeEventListener("pointerdown", onPopupOwnerEvent, true);
+        const winPanes = embeddedPanesByWin.get(ownerWin);
+        if (winPanes) {
+          winPanes.delete(pane);
+          if (winPanes.size === 0) {
+            embeddedPanesByWin.delete(ownerWin);
+            ownerWin.removeEventListener("focusin", onPopupOwnerEvent, true);
+            ownerWin.removeEventListener("pointerdown", onPopupOwnerEvent, true);
+          }
         }
       }
     };

@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { cn } from "~/lib/utils";
+import { isHTMLElementOfAnyWindow, isNodeOfAnyWindow } from "~/lib/ownerWindow";
 
 import { BROWSER_DEVICE_TOOLBAR_HEIGHT, resizeFreeformViewport } from "./browserViewportLayout";
 import { commitViewportAndAspectRatio } from "./browserDeviceToolbarState";
@@ -191,12 +192,12 @@ export function BrowserDeviceToolbar({
       data-browser-device-toolbar
       onBlur={(event) => {
         const nextTarget = event.relatedTarget;
-        if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return;
+        if (isNodeOfAnyWindow(nextTarget) && event.currentTarget.contains(nextTarget)) return;
         const eventTarget = event.target;
         if (
-          (nextTarget instanceof HTMLElement &&
+          (isHTMLElementOfAnyWindow(nextTarget) &&
             nextTarget.closest('[data-slot="select-positioner"]')) ||
-          (eventTarget instanceof HTMLElement &&
+          (isHTMLElementOfAnyWindow(eventTarget) &&
             eventTarget.closest('[data-slot="select-positioner"]'))
         ) {
           return;

@@ -60,12 +60,13 @@ export function IssueCommentComposer({
     if (pending === null) return;
     // The textarea is disabled while posting, which drops focus; the form holds it meanwhile.
     const form = textareaRef.current?.form;
-    if (form?.contains(document.activeElement)) form.focus({ preventScroll: true });
+    const ownerDoc = form?.ownerDocument ?? document;
+    if (form?.contains(ownerDoc.activeElement)) form.focus({ preventScroll: true });
     const result = await comment({ environmentId, input: { ...reference, body: pending.body } });
     flushSync(() =>
       finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success"),
     );
-    if (document.activeElement === form) textareaRef.current?.focus({ preventScroll: true });
+    if (ownerDoc.activeElement === form) textareaRef.current?.focus({ preventScroll: true });
     if (result._tag === "Success") refreshIssueLists(environmentId);
     if (result._tag === "Failure") {
       toastManager.add({

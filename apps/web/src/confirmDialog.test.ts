@@ -86,6 +86,34 @@ describe("confirm dialog coordinator", () => {
     unregister();
     return expect(confirmation).resolves.toBe(true);
   });
+
+  it("routes confirmations per host document and cancels only the unmounting document", async () => {
+    const mainDoc = { name: "main" } as unknown as Document;
+    const childDoc = { name: "child" } as unknown as Document;
+    const unsubMain = subscribeConfirmDialogHost(() => {}, mainDoc);
+    const unsubChild = subscribeConfirmDialogHost(() => {}, childDoc);
+
+    const childConfirm = requireConfirmation(
+      requestConfirmDialog("Close pop-out terminal?", { targetDocument: childDoc }),
+    );
+    const mainConfirm = requireConfirmation(
+      requestConfirmDialog("Delete main thread?", { targetDocument: mainDoc }),
+    );
+
+    unsubChild();
+    await expect(childConfirm).resolves.toBe(false);
+    expect(readConfirmDialogState()).toEqual({
+      status: "confirming",
+      message: "Delete main thread?",
+      variant: "default",
+    });
+
+    respondToConfirmDialog(true);
+    await expect(mainConfirm).resolves.toBe(true);
+    completeConfirmDialogClose();
+    expect(readConfirmDialogState()).toEqual({ status: "idle" });
+    unsubMain();
+  });
 });
 
 describe("resolveConfirmDialogCopy", () => {

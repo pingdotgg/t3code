@@ -89,7 +89,7 @@ function toPopoutWindowStateDocument(
   };
 }
 
-function updatePopoutWindowState(
+export function updatePopoutWindowState(
   current: DesktopPopoutWindowState,
   patch: DesktopPopoutWindowStatePatch,
 ): DesktopPopoutWindowState {

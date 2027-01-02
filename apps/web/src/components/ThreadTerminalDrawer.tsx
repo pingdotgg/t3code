@@ -64,6 +64,7 @@ import {
 } from "~/terminal/ghostty/surface";
 import { formatThreadFindCount } from "./chat/threadFind";
 import { FindBar } from "./FindBar";
+import { subscribeThemeCss } from "~/themeCss";
 import { terminalThemeFromApp } from "./terminal/terminalTheme";
 
 export { terminalThemeFromApp };
@@ -1114,16 +1115,18 @@ function TerminalSessionViewport({
         void sendTerminalInput(data, m(msg("Terminal write failed")));
       }
 
-      const themeObserver = new MutationObserver(() => {
-        const activeTerminal = terminalRef.current;
-        if (!activeTerminal) return;
-        activeTerminal.setTheme(terminalThemeFromApp(containerRef.current));
-      });
+      const syncTheme = () =>
+        terminalRef.current?.setTheme(terminalThemeFromApp(containerRef.current));
+      const themeObserver = new MutationObserver(syncTheme);
       themeObserver.observe(mount.ownerDocument.documentElement, {
         attributes: true,
         attributeFilter: ["class", "style"],
       });
-      setupCleanups.push(() => themeObserver.disconnect());
+      const unsubThemeCss = subscribeThemeCss(syncTheme);
+      setupCleanups.push(() => {
+        themeObserver.disconnect();
+        unsubThemeCss();
+      });
 
       const fitTimer = window.setTimeout(() => {
         const activeTerminal = terminalRef.current;

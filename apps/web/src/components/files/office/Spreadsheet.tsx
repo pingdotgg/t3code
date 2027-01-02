@@ -277,6 +277,7 @@ function SpreadsheetGrid(props: {
     const columns = columnHeaderBand.current;
     const rows = rowHeaderBand.current;
     if (!root || !target || !space || !columns || !rows) return;
+    const ownerWin = root.ownerDocument.defaultView ?? window;
     const context = target.getContext("2d");
     if (!context) return;
     const controller = new AbortController();
@@ -320,7 +321,7 @@ function SpreadsheetGrid(props: {
     const extend = (from: Selection, cell: CellAddr) => extendSelection(from, cell, layout.merges);
     const schedule = () => {
       if (raf || controller.signal.aborted) return;
-      raf = requestAnimationFrame(() => {
+      raf = ownerWin.requestAnimationFrame(() => {
         raf = 0;
         paint();
       });
@@ -339,7 +340,7 @@ function SpreadsheetGrid(props: {
       space.style.height = `${headers.height + height}px`;
     };
     const paint = () => {
-      const ratio = window.devicePixelRatio || 1;
+      const ratio = ownerWin.devicePixelRatio || 1;
       const width = root.clientWidth;
       const height = root.clientHeight;
       const size = { width: width - headers.width, height: height - headers.height };
@@ -810,7 +811,7 @@ function SpreadsheetGrid(props: {
     root.addEventListener("lostpointercapture", cancel);
     root.addEventListener("pointerleave", leave);
     const unobserve = observeResize(root, schedule);
-    window.addEventListener("resize", schedule);
+    ownerWin.addEventListener("resize", schedule);
     resizeArea();
     root.scrollTo({ left, top });
     if (initialCell) reveal();
@@ -820,9 +821,9 @@ function SpreadsheetGrid(props: {
     return () => {
       controller.abort();
       readController?.abort();
-      cancelAnimationFrame(raf);
+      ownerWin.cancelAnimationFrame(raf);
       unobserve();
-      window.removeEventListener("resize", schedule);
+      ownerWin.removeEventListener("resize", schedule);
       painted?.frame.bitmap.close();
       root.removeEventListener("scroll", schedule);
       root.removeEventListener("keydown", key);

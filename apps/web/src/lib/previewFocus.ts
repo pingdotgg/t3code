@@ -11,7 +11,12 @@ export function isPreviewFocused(doc: Document = document): boolean {
   const activeElement = doc.activeElement;
   if (!isConnectedHtmlElement(activeElement)) return false;
   if (activeElement.tagName.toLowerCase() === "webview") return true;
-  if (activeElement.hasAttribute("data-popout-browser-canvas")) return true;
+  if (
+    activeElement.hasAttribute("data-popout-browser-canvas") ||
+    activeElement.hasAttribute("data-popout-browser-input")
+  ) {
+    return true;
+  }
   // Page overlays of a sheet-hosted browser render outside the panel, above its webview.
   if (activeElement.closest("[data-browser-surface-overlay]")) return true;
   // A side chat shares the preview's right panel but is a chat, not the preview.
@@ -26,15 +31,20 @@ export function isBrowserSurfaceFocused(doc: Document = document): boolean {
   const activeElement = doc.activeElement;
   if (!isConnectedHtmlElement(activeElement)) return false;
   if (activeElement.tagName.toLowerCase() === "webview") return true;
-  if (activeElement.hasAttribute("data-popout-browser-canvas")) return true;
+  if (
+    activeElement.hasAttribute("data-popout-browser-canvas") ||
+    activeElement.hasAttribute("data-popout-browser-input")
+  ) {
+    return true;
+  }
   if (activeElement.closest("[data-browser-surface-overlay]")) return true;
   const panel = activeElement.closest("[data-preview-panel-mode]");
   return panel?.querySelector("[data-preview-view]") != null;
 }
 
-export function isPanelFindAvailable(): boolean {
-  if (isBrowserSurfaceFocused()) return true;
-  const panel = document.activeElement?.closest("[data-preview-panel-mode]");
+export function isPanelFindAvailable(doc: Document = document): boolean {
+  if (isBrowserSurfaceFocused(doc)) return true;
+  const panel = doc.activeElement?.closest("[data-preview-panel-mode]");
   if (!panel) return false;
   return Array.from(panel.querySelectorAll("[data-panel-find-responder]")).some(
     (responder) => responder.getClientRects().length > 0,

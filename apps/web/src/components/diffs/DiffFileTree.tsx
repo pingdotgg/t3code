@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
+import { isHTMLElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import {
   PIERRE_TREE_UNSAFE_CSS,
@@ -285,7 +286,8 @@ export function DiffFileTree({
           const clickedSelectedRow = event.nativeEvent
             .composedPath()
             .some(
-              (node) => node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
+              (node) =>
+                isHTMLElementOfAnyWindow(node) && node.getAttribute("data-item-path") === path,
             );
           if (clickedSelectedRow) onSelectFile(presented.selectionPath(path));
         }}

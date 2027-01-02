@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -65,5 +66,39 @@ describe("MiddleTruncate", () => {
     expect(screen.container.querySelector("[title] > span:last-child")?.textContent).toBe(
       "x a b.txt",
     );
+  });
+
+  it("truncates and clips cleanly when portaled into another window", async () => {
+    const iframe = document.createElement("iframe");
+    iframe.style.width = "300px";
+    iframe.style.height = "120px";
+    document.body.append(iframe);
+    try {
+      const childDoc = iframe.contentDocument!;
+      const style = childDoc.createElement("style");
+      style.textContent = `
+        * { box-sizing: border-box; font-family: sans-serif; font-size: 14px; }
+        [title] { display: inline-flex; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }
+        [title] > span:first-child { min-width: 0; overflow: hidden; white-space: pre; }
+        [title] > span:last-child { flex-shrink: 0; white-space: pre; }
+      `;
+      childDoc.head.append(style);
+      const host = childDoc.createElement("div");
+      childDoc.body.append(host);
+
+      await using _screen = await render(
+        createPortal(
+          <div style={{ width: 80 }}>
+            <MiddleTruncate value="t3/investigate-release-build-times" className="w-full" />
+          </div>,
+          host,
+        ),
+      );
+      const head = () => host.querySelector<HTMLElement>("[title] > span:first-child");
+      await expect.poll(() => head()?.hasAttribute("data-overflow")).toBe(true);
+      await expect.poll(() => head()?.style.clipPath ?? "").toContain("inset(");
+    } finally {
+      iframe.remove();
+    }
   });
 });

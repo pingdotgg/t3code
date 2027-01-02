@@ -31,10 +31,13 @@ export function getTerminalFocusOwner(doc?: Document): TerminalFocusOwner | null
     if (ownerDoc && ownerDoc !== document) childDocs.add(ownerDoc);
   }
   const candidates = [document, ...childDocs];
-  for (const candidate of candidates) {
-    if (candidates.length > 1 && !candidate.hasFocus()) continue;
-    const owner = terminalFocusOwnerInDocument(candidate);
-    if (owner) return owner;
+  const focusedCandidates = candidates.filter((candidate) => candidate.hasFocus());
+  if (focusedCandidates.length > 0) {
+    for (const candidate of focusedCandidates) {
+      const owner = terminalFocusOwnerInDocument(candidate);
+      if (owner) return owner;
+    }
+    return null;
   }
   for (const candidate of candidates) {
     const owner = terminalFocusOwnerInDocument(candidate);
@@ -50,9 +53,13 @@ export function isTerminalFocused(doc?: Document): boolean {
 export function subscribeToTerminalFocusChanges(listener: () => void): () => void {
   window.addEventListener("focusin", listener, true);
   window.addEventListener("focusout", listener, true);
+  window.addEventListener("focus", listener);
+  window.addEventListener("blur", listener);
   return () => {
     window.removeEventListener("focusin", listener, true);
     window.removeEventListener("focusout", listener, true);
+    window.removeEventListener("focus", listener);
+    window.removeEventListener("blur", listener);
   };
 }
 
@@ -122,7 +129,10 @@ export function focusActiveDrawerTerminal(threadRef: ScopedThreadRef): void {
     useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
     threadRef,
   );
-  if (terminalOpen && activeTerminalId) focusTerminal(threadRef, activeTerminalId);
+  const drawerVisible =
+    terminalOpen ||
+    selectIsPoppedOutForRef(usePopoutStore.getState(), "terminal-drawer", threadRef);
+  if (drawerVisible && activeTerminalId) focusTerminal(threadRef, activeTerminalId);
   else cancelTerminalFocus(threadRef);
 }
 
@@ -132,7 +142,11 @@ export function focusActivePanelTerminal(threadRef: ScopedThreadRef): void {
     useRightPanelStore.getState().byThreadKey,
     threadRef,
   );
-  const surface = isOpen ? surfaces.find((candidate) => candidate.id === activeSurfaceId) : null;
+  const panelVisible =
+    isOpen || selectIsPoppedOutForRef(usePopoutStore.getState(), "right-panel", threadRef);
+  const surface = panelVisible
+    ? surfaces.find((candidate) => candidate.id === activeSurfaceId)
+    : null;
   if (surface?.kind === "terminal") focusTerminal(threadRef, surface.activeTerminalId);
 }
 
@@ -243,18 +257,22 @@ export function restoreFocusOnThreadEnter(
   content.root.ownerDocument.addEventListener("keydown", onKeyDown, true);
   const restore = () => {
     const previous = lastThreadFocus.get(threadKey);
+    const popoutState = usePopoutStore.getState();
+    const drawerPoppedOut = selectIsPoppedOutForRef(popoutState, "terminal-drawer", threadRef);
+    const rightPanelPoppedOut = selectIsPoppedOutForRef(popoutState, "right-panel", threadRef);
     const drawer = selectThreadTerminalUiState(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
       threadRef,
     );
-    const activeSurface = activePanelSurface();
+    const activeSurface = rightPanelPoppedOut ? undefined : activePanelSurface();
     if (previous && "sideChatId" in previous) {
       content.focusComposer(
         isActiveSideChat(previous.sideChatId) ? previous.sideChatId : undefined,
       );
     } else if (
       previous &&
-      ((drawer.terminalOpen &&
+      ((!drawerPoppedOut &&
+        drawer.terminalOpen &&
         drawer.terminalGroups
           .find((group) => group.id === drawer.activeTerminalGroupId)
           ?.terminalIds.includes(previous.terminalId)) ||
@@ -262,7 +280,7 @@ export function restoreFocusOnThreadEnter(
           activeSurface.terminalIds.includes(previous.terminalId)))
     ) {
       focusTerminal(threadRef, previous.terminalId);
-    } else if (drawer.terminalOpen && drawer.activeTerminalId) {
+    } else if (!drawerPoppedOut && drawer.terminalOpen && drawer.activeTerminalId) {
       focusTerminal(threadRef, drawer.activeTerminalId);
     } else content.focusComposer();
   };

@@ -10,10 +10,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
 import { Atom } from "effect/reactivity";
 
+import { getActiveAppWindow } from "~/lib/ownerWindow";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { DeviceSetup } from "../device/DeviceSetup";
 import { PullRequestThreadDialog } from "../PullRequestThreadDialog";
+import { usePortalContainer } from "../ui/portal-container";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -105,10 +107,24 @@ export function PullRequestThreadDialogHost(props: {
   );
 }
 
-const deviceSetupDialogAtom = makeThreadOverlayAtom<true>("device-setup-dialog");
+const deviceSetupDialogAtom = Atom.make<{
+  readonly threadKey: string;
+  readonly targetDocument: Document;
+} | null>(null).pipe(Atom.keepAlive, Atom.withLabel("chat:device-setup-dialog"));
 
-export function openDeviceSetupDialog(threadKey: string): void {
-  appAtomRegistry.set(deviceSetupDialogAtom, { threadKey, value: true });
+registerThreadOverlay((threadKey) => {
+  const entry = appAtomRegistry.get(deviceSetupDialogAtom);
+  if (entry !== null && entry.targetDocument === document && entry.threadKey !== threadKey) {
+    appAtomRegistry.set(deviceSetupDialogAtom, null);
+  }
+});
+
+export function openDeviceSetupDialog(threadKey: string, targetDocument?: Document): void {
+  const resolvedDocument =
+    targetDocument ??
+    (typeof window !== "undefined" ? getActiveAppWindow().document : undefined) ??
+    document;
+  appAtomRegistry.set(deviceSetupDialogAtom, { threadKey, targetDocument: resolvedDocument });
 }
 
 function DeviceSetupDialogContent(props: { readonly threadRef: ScopedThreadRef }) {
@@ -119,7 +135,7 @@ function DeviceSetupDialogContent(props: { readonly threadRef: ScopedThreadRef }
       state={state}
       onComplete={() => {
         useRightPanelStore.getState().open(props.threadRef, "device");
-        closeThreadOverlay(deviceSetupDialogAtom);
+        appAtomRegistry.set(deviceSetupDialogAtom, null);
       }}
     />
   );
@@ -129,13 +145,19 @@ export function DeviceSetupDialogHost(props: {
   readonly threadKey: string | null;
   readonly threadRef: ScopedThreadRef | null;
 }) {
-  const open = useThreadOverlay(deviceSetupDialogAtom, props.threadKey) !== null;
+  const ownerDocument = usePortalContainer()?.ownerDocument ?? document;
+  const entry = useAtomValue(deviceSetupDialogAtom);
+  const open =
+    props.threadKey !== null &&
+    entry !== null &&
+    entry.threadKey === props.threadKey &&
+    entry.targetDocument === ownerDocument;
   const { threadRef } = props;
   return (
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) closeThreadOverlay(deviceSetupDialogAtom);
+        if (!nextOpen && open) appAtomRegistry.set(deviceSetupDialogAtom, null);
       }}
     >
       <WizardPopup>

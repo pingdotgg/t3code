@@ -80,6 +80,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -142,7 +143,7 @@ import LargeFilePreview from "./LargeFilePreview";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
-import { useLongLineNotes } from "../diffs/StyledDiffCodeView";
+import { restoreCrossDocumentPierreCoreCss, useLongLineNotes } from "../diffs/StyledDiffCodeView";
 import { projectFileCacheKey } from "./fileContentRevision";
 import {
   filePreviewReadErrorMessage,
@@ -157,6 +158,7 @@ import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import {
   changeFileSaveSession,
   dropFileDraft,
+  flushOnFileSaveShortcut,
   saveOverChangedFile,
   useFileSaveSession,
 } from "./fileSaveSessions";
@@ -894,28 +896,27 @@ function useFileLineReveal(
     };
 
     const guardScrollTarget = (line: number) => {
+      const ownerWin = scrollContainer.ownerDocument.defaultView ?? window;
       let framesLeft = REVEAL_GUARD_FRAMES;
       let guardFrameId: number | null = null;
       const cancelGuard = () => {
         if (guardFrameId !== null) {
-          cancelAnimationFrame(guardFrameId);
+          ownerWin.cancelAnimationFrame(guardFrameId);
           guardFrameId = null;
         }
         scrollContainer.removeEventListener("wheel", cancelGuard);
         scrollContainer.removeEventListener("touchstart", cancelGuard);
         scrollContainer.removeEventListener("pointerdown", cancelGuard, true);
-        window.removeEventListener("keydown", cancelGuard, true);
+        ownerWin.removeEventListener("keydown", cancelGuard, true);
         if (state.cancelGuard === cancelGuard) state.cancelGuard = null;
       };
       scrollContainer.addEventListener("wheel", cancelGuard, { passive: true });
       scrollContainer.addEventListener("touchstart", cancelGuard, { passive: true });
-      // Capture gutter pointer events before Pierre stops propagation so comments can cancel the reveal
-      // guard.
       scrollContainer.addEventListener("pointerdown", cancelGuard, {
         passive: true,
         capture: true,
       });
-      window.addEventListener("keydown", cancelGuard, true);
+      ownerWin.addEventListener("keydown", cancelGuard, true);
       const holdTarget = () => {
         guardFrameId = null;
         framesLeft -= 1;
@@ -923,7 +924,6 @@ function useFileLineReveal(
           cancelGuard();
           return;
         }
-        // CodeView's file element holds only its mounted rows, so only a mounted row places the line.
         const targetTop =
           scroller === "codeView" &&
           !(fileContainer.shadowRoot ?? fileContainer).querySelector(`[data-line="${line}"]`)
@@ -936,9 +936,9 @@ function useFileLineReveal(
           scrollContainer.scrollTop = targetTop;
         }
         state.revealedScrollTop = scrollContainer.scrollTop;
-        guardFrameId = requestAnimationFrame(holdTarget);
+        guardFrameId = ownerWin.requestAnimationFrame(holdTarget);
       };
-      guardFrameId = requestAnimationFrame(holdTarget);
+      guardFrameId = ownerWin.requestAnimationFrame(holdTarget);
       state.cancelGuard = cancelGuard;
     };
 
@@ -1251,17 +1251,17 @@ function EditableFileSurface({
 
   const noteLongLines = useLongLineNotes();
   const handlePostRender: FilePostRender = (fileContainer, instance, phase) => {
+    restoreCrossDocumentPierreCoreCss(fileContainer, phase);
     noteLongLines(fileContainer);
     onPostRender(fileContainer, instance, phase);
     onEditablePostRender(instance.file, phase);
-
+    const ownerWin = fileContainer.ownerDocument.defaultView ?? window;
     if (selectionFrameRef.current !== null) {
-      cancelAnimationFrame(selectionFrameRef.current);
+      ownerWin.cancelAnimationFrame(selectionFrameRef.current);
       selectionFrameRef.current = null;
     }
     if (phase === "unmount") return;
-
-    selectionFrameRef.current = requestAnimationFrame(() => {
+    selectionFrameRef.current = ownerWin.requestAnimationFrame(() => {
       selectionFrameRef.current = null;
       if (!fileContainer.isConnected) return;
       instance.setSelectedLines(selectedRange, { notify: false });
@@ -1270,7 +1270,11 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={surfaceRef} className="flex min-h-0 flex-1">
+      <div
+        ref={surfaceRef}
+        className="flex min-h-0 flex-1"
+        onKeyDown={(event) => flushOnFileSaveShortcut(event, saveTarget)}
+      >
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{
@@ -1637,9 +1641,8 @@ function FilePreviewPanelContent({
   const fileEditorRef = useRef<FileEditor | null>(null);
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
-    if (!editor || document.activeElement !== contentFocusRef.current) return;
-    // Without a caret the editor focuses with no selection, so no caret shows and typing
-    // lands on whatever the browser selection held.
+    const focusHost = contentFocusRef.current;
+    if (!editor || !focusHost || focusHost.ownerDocument.activeElement !== focusHost) return;
     const hasCaret = Boolean(editor.getViewState().selections?.length);
     editor.focus(
       hasCaret
@@ -1664,7 +1667,7 @@ function FilePreviewPanelContent({
       .composedPath()
       .find(
         (node): node is Element =>
-          node instanceof Element && node.matches('[role="treeitem"][data-item-path]'),
+          isElementOfAnyWindow(node) && node.matches('[role="treeitem"][data-item-path]'),
       );
     const path = row?.getAttribute("data-item-path");
     if (!path || path.endsWith("/")) return;

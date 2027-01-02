@@ -5,6 +5,7 @@ import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 
 import { getClientSettings } from "~/hooks/useSettings";
+import { getRegisteredChildWindows } from "~/lib/ownerWindow";
 import { observedPullRequestTitle, pullRequestEnvironment } from "~/state/pullRequests";
 import {
   hasDesktopNotifications,
@@ -20,9 +21,23 @@ import { m } from "~/i18n/messages";
 const RUN_POLL_MS = 5_000;
 const UNSEEN_RUN_MS = 60_000;
 
+function getAppDocuments(): Document[] {
+  const docs: Document[] = [document];
+  for (const child of getRegisteredChildWindows()) {
+    if (child.document) docs.push(child.document);
+  }
+  return docs;
+}
+
 // The detail panel marks the guide tab it has on screen.
 function isGuideShown(runKey: string): boolean {
-  return document.querySelector(`[data-guide-shown="${CSS.escape(runKey)}"]`) !== null;
+  const selector = `[data-guide-shown="${CSS.escape(runKey)}"]`;
+  return getAppDocuments().some(
+    (doc) =>
+      doc.visibilityState === "visible" &&
+      typeof doc.querySelector === "function" &&
+      doc.querySelector(selector) !== null,
+  );
 }
 
 /** Polls every watched guide run and announces each one when it settles. App-lifetime. */
@@ -88,7 +103,9 @@ function watchGuideRun(
     }
     const store = useGuideRunStore.getState();
     store.settle(runKey);
-    const looking = document.visibilityState === "visible" && document.hasFocus();
+    const looking = getAppDocuments().some(
+      (doc) => doc.visibilityState === "visible" && doc.hasFocus(),
+    );
     if (looking && isGuideShown(runKey)) return;
 
     const title = failure === null ? m(msg("Review guide ready")) : m(msg("Review guide failed"));

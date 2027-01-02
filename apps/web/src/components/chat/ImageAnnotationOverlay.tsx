@@ -14,6 +14,7 @@ import { use, useEffect, useEffectEvent, useRef, useState, type PointerEvent } f
 import { createCanvas, readImageColorSpace } from "../../lib/imageCanvas";
 import { encodeCanvas } from "../../lib/imageCompression";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { isHTMLElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
@@ -66,10 +67,13 @@ const STROKE_SCREEN_WIDTH = 4;
 const PRIMARY_COLOR = "var(--primary)";
 const STROKE_COLORS = [PRIMARY_COLOR, "#ef4444", "#f59e0b", "#22c55e", "#ffffff", "#000000"];
 
-function resolveColor(color: string): string {
+function resolveColor(color: string, ownerWin: Window): string {
   if (color !== PRIMARY_COLOR) return color;
   return (
-    getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#2563eb"
+    ownerWin
+      .getComputedStyle(ownerWin.document.documentElement)
+      .getPropertyValue("--primary")
+      .trim() || "#2563eb"
   );
 }
 
@@ -184,6 +188,7 @@ export function ImageAnnotationOverlay({
     onStatusChange({ dirty: true, saving: false });
   };
 
+  const ownerWindow = useOwnerWindow();
   const handleKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
     const mod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
@@ -193,23 +198,33 @@ export function ImageAnnotationOverlay({
       return;
     }
     // Enter on a focused button presses that button instead.
-    if (event.key === "Enter" && !event.shiftKey && !(event.target instanceof HTMLButtonElement)) {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !(isHTMLElementOfAnyWindow(event.target) && event.target.tagName === "BUTTON")
+    ) {
       event.preventDefault();
       void done();
       return;
     }
-    if (mod || event.altKey || event.target instanceof HTMLInputElement) return;
+    if (
+      mod ||
+      event.altKey ||
+      (isHTMLElementOfAnyWindow(event.target) && event.target.tagName === "INPUT")
+    )
+      return;
     const key = surfaceShortcutKey(event);
     if (key === "d") setTool("draw");
     else if (key === "e") setTool("erase");
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for drawing keys anywhere in the preview and moves focus to Done so Enter saves
   useEffect(() => {
+    const ownerDoc = ownerWindow.document;
     doneButtonRef.current?.focus({ preventScroll: true });
     const onKeyDown = (event: globalThis.KeyboardEvent) => handleKey(event);
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
+    ownerDoc.addEventListener("keydown", onKeyDown);
+    return () => ownerDoc.removeEventListener("keydown", onKeyDown);
+  }, [ownerWindow]);
 
   const toViewPoint = (event: PointerEvent<SVGSVGElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -240,12 +255,13 @@ export function ImageAnnotationOverlay({
     const layer = liveLayerRef.current;
     if (!layer) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    const strokeColor = resolveColor(color);
+    const strokeColor = resolveColor(color, ownerWindow);
     const width = STROKE_SCREEN_WIDTH * scale;
-    const group = document.createElementNS(SVG_NS, "g");
+    const svgDoc = layer.ownerDocument;
+    const group = svgDoc.createElementNS(SVG_NS, "g");
     group.setAttribute("stroke", strokeColor);
     group.setAttribute("stroke-width", String(width));
-    const path = group.appendChild(document.createElementNS(SVG_NS, "path"));
+    const path = group.appendChild(svgDoc.createElementNS(SVG_NS, "path"));
     layer.appendChild(group);
     activeStrokeRef.current = {
       pointerId: event.pointerId,
@@ -268,7 +284,9 @@ export function ImageAnnotationOverlay({
     if (closedPath) {
       active.path.setAttribute("d", closedPath);
       active.closedPaths.push(closedPath);
-      active.path = active.group.appendChild(document.createElementNS(SVG_NS, "path"));
+      active.path = active.group.appendChild(
+        active.group.ownerDocument.createElementNS(SVG_NS, "path"),
+      );
     }
     active.path.setAttribute("d", openStrokePath(active.geometry));
   };

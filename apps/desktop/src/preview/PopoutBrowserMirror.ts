@@ -16,6 +16,25 @@ const FRAME_INTERVAL = "33 millis";
 const FRAME_JPEG_QUALITY = 85;
 const FINGERPRINT_SAMPLES = 48;
 
+const mirroredWebContentsCounts = new Map<number, number>();
+
+function trackMirroredWebContents(webContentsId: number): void {
+  mirroredWebContentsCounts.set(
+    webContentsId,
+    (mirroredWebContentsCounts.get(webContentsId) ?? 0) + 1,
+  );
+}
+
+function untrackMirroredWebContents(webContentsId: number): void {
+  const next = (mirroredWebContentsCounts.get(webContentsId) ?? 0) - 1;
+  if (next <= 0) mirroredWebContentsCounts.delete(webContentsId);
+  else mirroredWebContentsCounts.set(webContentsId, next);
+}
+
+export function isPopoutMirroredWebContents(webContentsId: number): boolean {
+  return (mirroredWebContentsCounts.get(webContentsId) ?? 0) > 0;
+}
+
 function sampleBitmapFingerprint(
   image: Electron.NativeImage,
   width: number,
@@ -101,9 +120,22 @@ export const makePopoutBrowserMirror = Effect.fn("desktop.preview.makePopoutBrow
         fiber: Fiber.Fiber<void, never>;
         nudge: () => void;
         resetFingerprint: () => void;
+        trackedWebContentsId: number | null;
       }
     >();
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
+
+    const syncTrackedWebContents = (tabId: string, nextWebContentsId: number | null) => {
+      const active = activeFibers.get(tabId);
+      if (!active || active.trackedWebContentsId === nextWebContentsId) return;
+      if (active.trackedWebContentsId !== null) {
+        untrackMirroredWebContents(active.trackedWebContentsId);
+      }
+      active.trackedWebContentsId = nextWebContentsId;
+      if (nextWebContentsId !== null) {
+        trackMirroredWebContents(nextWebContentsId);
+      }
+    };
 
     const resolveGuest = (
       tabId: string,
@@ -126,6 +158,9 @@ export const makePopoutBrowserMirror = Effect.fn("desktop.preview.makePopoutBrow
       viewerCounts.delete(tabId);
       const active = activeFibers.get(tabId);
       if (!active) return;
+      if (active.trackedWebContentsId !== null) {
+        untrackMirroredWebContents(active.trackedWebContentsId);
+      }
       activeFibers.delete(tabId);
       runFork(Fiber.interrupt(active.fiber));
     };
@@ -134,9 +169,11 @@ export const makePopoutBrowserMirror = Effect.fn("desktop.preview.makePopoutBrow
       Effect.sync(() => {
         if (state.webContentsId === null) {
           tabStates.delete(tabId);
+          syncTrackedWebContents(tabId, null);
           return;
         }
         tabStates.set(tabId, state);
+        syncTrackedWebContents(tabId, state.webContentsId);
         activeFibers.get(tabId)?.nudge();
       }),
     );
@@ -215,8 +252,13 @@ export const makePopoutBrowserMirror = Effect.fn("desktop.preview.makePopoutBrow
         ),
       );
 
+      const initialWebContentsId = tabStates.get(tabId)?.webContentsId ?? null;
+      if (initialWebContentsId !== null) {
+        trackMirroredWebContents(initialWebContentsId);
+      }
       activeFibers.set(tabId, {
         fiber,
+        trackedWebContentsId: initialWebContentsId,
         resetFingerprint: () => {
           lastFingerprint = null;
         },

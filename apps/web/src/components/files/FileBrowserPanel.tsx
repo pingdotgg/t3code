@@ -45,6 +45,7 @@ import { useFileBrowserEntryContextMenu } from "./useFileBrowserEntryContextMenu
 import { useWorkspaceFileUpload } from "./useWorkspaceFileUpload";
 import { useProjectPathSearch } from "~/state/queries";
 import { useEnvironmentScope } from "~/state/session";
+import { isHTMLElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 
@@ -235,11 +236,12 @@ export default function FileBrowserPanel({
     // Hidden panel tabs stay mounted; only the visible Files tab answers.
     if (action === "find" && searchInputRef.current?.getClientRects().length) focusSearch();
   });
+  const ownerWindow = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the panel find command, which fires while focus is anywhere in the right panel
   useEffect(() => {
     if (!answersPanelFind) return;
-    return subscribePreviewAction(onPanelAction);
-  }, [answersPanelFind]);
+    return subscribePreviewAction(onPanelAction, ownerWindow.document);
+  }, [answersPanelFind, ownerWindow]);
   const expandedPathsRef = useRef(new Set<string>());
   const uploadedExpandedPathsRef = useRef(new Set<string>());
   const expansionRoot = `${environmentId}:${cwd}`;
@@ -664,7 +666,7 @@ export default function FileBrowserPanel({
               .composedPath()
               .some(
                 (node) =>
-                  node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
+                  isHTMLElementOfAnyWindow(node) && node.getAttribute("data-item-path") === path,
               );
             if (!clickedSelectedRow) return;
             treeSelectionPathRef.current = path;

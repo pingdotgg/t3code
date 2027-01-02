@@ -12,6 +12,7 @@ import {
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
+import { usePopoutStore } from "../../popout/popoutStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
   mergeDirectPreviewAnnotation,
@@ -1800,13 +1801,19 @@ export function useComposerSend(input: ComposerSendInput) {
     if (failure !== null && !serverRemoved) {
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
-        restoreFailedDraftThread(
-          draftId,
-          draftThread,
+        const restoredThreadId =
           wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError)
             ? newThreadId()
-            : threadIdForSend,
-        );
+            : threadIdForSend;
+        restoreFailedDraftThread(draftId, draftThread, restoredThreadId);
+        if (restoredThreadId !== threadIdForSend) {
+          usePopoutStore
+            .getState()
+            .retargetThreadRef(
+              scopeThreadRef(environmentId, threadIdForSend),
+              scopeThreadRef(environmentId, restoredThreadId),
+            );
+        }
         clearBackgroundDraftSubmissionByRef(scopeThreadRef(environmentId, threadIdForSend));
       }
       // Only an acknowledged send replaces its optimistic row, so a failed one leaves here.

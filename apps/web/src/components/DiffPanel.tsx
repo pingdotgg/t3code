@@ -266,6 +266,7 @@ function useRetainedScopedValue<T>(
 
 interface DiffPanelProps {
   mode?: DiffPanelMode;
+  threadRef?: ScopedThreadRef | null;
   composerDraftTarget: ScopedThreadRef | DraftId;
   workspaceMutationId: string | null;
   visible: boolean;
@@ -273,6 +274,7 @@ interface DiffPanelProps {
 
 export default function DiffPanel({
   mode = "inline",
+  threadRef,
   composerDraftTarget,
   workspaceMutationId,
   visible,
@@ -304,15 +306,18 @@ export default function DiffPanel({
   // The open commit menu keeps the list it opened with, so rows do not move under the pointer.
   const [openCommitMenu, setOpenCommitMenu] = useState<ReviewBranchCommitsResult | null>(null);
 
-  const routeThreadRef = useThreadRouteRef();
+  const urlRouteThreadRef = useThreadRouteRef();
+  const draftThread = useComposerDraftStore((store) =>
+    typeof composerDraftTarget === "string" ? store.getDraftSession(composerDraftTarget) : null,
+  );
+  const routeThreadRef =
+    draftThread !== null && !draftThread.promotedTo
+      ? null
+      : threadRef !== undefined
+        ? threadRef
+        : urlRouteThreadRef;
   const activeThreadId = routeThreadRef?.threadId ?? null;
   const serverThreadWorkspace = useThreadWorkspace(routeThreadRef);
-  // A new thread has no server thread yet; its draft names the checkout to diff.
-  const draftThread = useComposerDraftStore((store) =>
-    routeThreadRef === null && typeof composerDraftTarget === "string"
-      ? store.getDraftSession(composerDraftTarget)
-      : null,
-  );
   const activeThread =
     routeThreadRef !== null && serverThreadWorkspace !== null
       ? {

@@ -40,13 +40,23 @@ vi.mock(import("./SharedListRightPanelPopout"), async (original) => ({
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import { toggleDesktopTabDevTools } from "~/browser/desktopTabLifetime";
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
+import { ConfirmDialogHost } from "~/components/ConfirmDialogHost";
 import { terminalThemeFromApp } from "~/components/ThreadTerminalDrawer";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { PortalContainerProvider } from "~/components/ui/portal-container";
+import {
+  AnchoredToastProvider,
+  ToastProvider,
+  anchoredToastManager,
+  toastManager,
+} from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { showContextMenuFallback } from "~/contextMenuFallback";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { getThemeSnapshot, setAppearanceMode } from "~/hooks/useTheme";
+import { applyThemeCss } from "~/themeCss";
 import {
   isRightPanelOpen,
   PULL_REQUESTS_PANEL_REF,
@@ -424,5 +434,237 @@ describe("Desktop pop-out child windows", () => {
         { id: "tool:subnet", kind: "tool", tool: "subnet" },
       ],
     });
+  });
+
+  it("syncs adopted theme CSS without tearing down styles on title changes, and renders dialogs, menus, and toasts in the pop-out", async () => {
+    using _env = setup();
+    using _restoreThemeCss = { [Symbol.dispose]: () => applyThemeCss("") };
+    using rightHost = createChildWindowHost("right-panel-root");
+    using _open = vi.spyOn(window, "open").mockReturnValue(rightHost.childWin);
+
+    applyThemeCss(":root { --popout-custom-token: rgb(12, 34, 56); }");
+    useRightPanelStore.getState().open(THREAD_A, "files");
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <ToastProvider>
+          <AnchoredToastProvider>
+            <PopoutWindowsHost />
+            <ConfirmDialogHost />
+          </AnchoredToastProvider>
+        </ToastProvider>
+      </AppAtomRegistryProvider>,
+    );
+
+    await act(async () => {
+      expect(openPopoutWindow("right-panel", THREAD_A)).toBe(true);
+    });
+    await vi.waitFor(() => {
+      expect(rightHost.childDoc.querySelector('[data-popout-window="right-panel"]')).not.toBeNull();
+    });
+
+    // F3: adoptedStyleSheets custom CSS propagates live and <title> mutations do not recreate cloned styles.
+    expect(
+      rightHost.childWin
+        .getComputedStyle(rightHost.childDoc.documentElement)
+        .getPropertyValue("--popout-custom-token")
+        .trim(),
+    ).toBe("rgb(12, 34, 56)");
+
+    const clonedStylesBefore = Array.from(
+      rightHost.childDoc.querySelectorAll("[data-popout-style]"),
+    );
+    const previousTitle = document.title;
+    document.title = "Updated Thread Title";
+    await Promise.resolve();
+    const clonedStylesAfter = Array.from(
+      rightHost.childDoc.querySelectorAll("[data-popout-style]"),
+    );
+    expect(clonedStylesAfter).toEqual(clonedStylesBefore);
+    document.title = previousTitle;
+
+    const childWinRealm = rightHost.childWin as Window & typeof globalThis;
+    // Activate child window via capture pointerdown (models interaction inside the pop-out).
+    rightHost.childDoc.dispatchEvent(
+      new childWinRealm.PointerEvent("pointerdown", { bubbles: true }),
+    );
+
+    // G1: ConfirmDialogHost renders inside the pop-out window, not main document.
+    const confirmPromise = requestConfirmDialog("Close popped-out terminal?")!;
+    await vi.waitFor(() => {
+      expect(rightHost.childDoc.body.textContent).toContain("Close popped-out terminal?");
+    });
+    expect(document.body.textContent).not.toContain("Close popped-out terminal?");
+    const confirmBtn = Array.from(
+      rightHost.childDoc.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((btn) => btn.textContent === "Confirm")!;
+    await act(async () => confirmBtn.click());
+    await expect(confirmPromise).resolves.toBe(true);
+
+    // G2: HTML context menu fallback renders inside the pop-out document.
+    const menuPromise = showContextMenuFallback([{ id: "copy", label: "Copy from pop-out" }], {
+      x: 20,
+      y: 20,
+    });
+    await vi.waitFor(() => {
+      expect(rightHost.childDoc.querySelector('[data-context-menu="true"]')).not.toBeNull();
+    });
+    expect(document.querySelector('[data-context-menu="true"]')).toBeNull();
+    const menuItem = rightHost.childDoc.querySelector<HTMLButtonElement>(
+      '[data-context-menu="true"] button',
+    )!;
+    await act(async () => {
+      menuItem.dispatchEvent(
+        new childWinRealm.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+      menuItem.click();
+    });
+    await expect(menuPromise).resolves.toBe("copy");
+
+    // G3: Corner toast and anchored toast render only inside the pop-out window.
+    const toastId = toastManager.add({ type: "error", title: "Could not save in pop-out" });
+    await vi.waitFor(() => {
+      expect(rightHost.childDoc.body.textContent).toContain("Could not save in pop-out");
+    });
+    expect(document.body.textContent).not.toContain("Could not save in pop-out");
+    toastManager.close(toastId);
+
+    const anchor = rightHost.childDoc.createElement("button");
+    rightHost.childDoc.body.append(anchor);
+    const anchoredId = anchoredToastManager.add({
+      type: "info",
+      title: "Copied in pop-out",
+      positionerProps: { anchor },
+    });
+    await vi.waitFor(() => {
+      expect(rightHost.childDoc.body.textContent).toContain("Copied in pop-out");
+    });
+    expect(document.body.textContent).not.toContain("Copied in pop-out");
+    anchoredToastManager.close(anchoredId);
+  });
+
+  it("renders selected surface on closed unpinned threads (B2) and clears pinnedRef on dock-back (B5)", async () => {
+    using _env = setup();
+    useRightPanelStore.setState({ byThreadKey: {} });
+    useRightPanelStore.getState().openTool(THREAD_A, "datastore");
+    useRightPanelStore.getState().openTool(THREAD_B, "subnet");
+    useRightPanelStore.getState().close(THREAD_B);
+
+    using firstHost = createChildWindowHost("right-panel-root");
+    using openSpy = vi.spyOn(window, "open").mockReturnValue(firstHost.childWin);
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <PopoutWindowsHost />
+      </AppAtomRegistryProvider>,
+    );
+
+    await act(async () => {
+      expect(openPopoutWindow("right-panel", THREAD_A)).toBe(true);
+    });
+    await vi.waitFor(() => {
+      expect(firstHost.childDoc.body.textContent).toContain("Data storage");
+    });
+
+    // B2: Switching unpinned pop-out to THREAD_B whose inline panel is closed still renders its selected tool.
+    await act(async () => usePopoutStore.getState().setActiveContext("right-panel", THREAD_B));
+    await vi.waitFor(() => {
+      expect(firstHost.childDoc.body.textContent).toContain("IPv4 / CIDR calculator");
+    });
+
+    // B5: Pin on THREAD_B, dock back, then pop out THREAD_A -> must open THREAD_A, not stale pinned THREAD_B.
+    const pinBtn = firstHost.childDoc.querySelector<HTMLButtonElement>("[data-popout-pin-toggle]")!;
+    await act(async () => pinBtn.click());
+    const dockBtn = firstHost.childDoc.querySelector<HTMLButtonElement>("[data-popout-dock-back]")!;
+    await act(async () => {
+      dockBtn.click();
+      await Promise.resolve();
+    });
+
+    using secondHost = createChildWindowHost("right-panel-root");
+    openSpy.mockReturnValue(secondHost.childWin);
+    await act(async () => {
+      expect(openPopoutWindow("right-panel", THREAD_A)).toBe(true);
+    });
+    expect(selectEffectivePopoutRef(usePopoutStore.getState(), "right-panel")).toEqual(THREAD_A);
+    await vi.waitFor(() => {
+      expect(secondHost.childDoc.body.textContent).toContain("Data storage");
+    });
+  });
+
+  it("supports IME composition, device toolbar/resize handles, and visibility pause in pop-out browser preview (D2/D3/D5)", async () => {
+    using _env = setup();
+    using childHost = createChildWindowHost("right-panel-root");
+    const { createPortal } = await import("react-dom");
+
+    await using _screen = await render(
+      createPortal(
+        <PortalContainerProvider value={childHost.childDoc.body}>
+          <div style={{ width: 640, height: 500 }}>
+            <BrowserSurfaceSlot
+              tabId="runtime-tab-ime"
+              visible
+              className="h-full w-full"
+              deviceEmulation={{
+                threadRef: THREAD_A,
+                tabId: "tab-ime",
+                viewport: { _tag: "freeform", width: 390, height: 640 },
+                zoomFactor: 1,
+              }}
+            />
+          </div>
+        </PortalContainerProvider>,
+        childHost.childDoc.getElementById("right-panel-root")!,
+      ),
+    );
+
+    // D2: Device toolbar and resize handles render inside the child window.
+    await vi.waitFor(() => {
+      expect(childHost.childDoc.querySelector("[data-browser-device-toolbar]")).not.toBeNull();
+    });
+    expect(
+      childHost.childDoc.querySelector('button[aria-label*="Use arrow keys to resize"]'),
+    ).not.toBeNull();
+
+    // D3: Hidden IME textarea receives focus on canvas mousedown and forwards committed CJK text.
+    const canvas = childHost.childDoc.querySelector<HTMLCanvasElement>(
+      '[data-popout-browser-canvas="runtime-tab-ime"]',
+    )!;
+    const input = childHost.childDoc.querySelector<HTMLTextAreaElement>(
+      '[data-popout-browser-input="runtime-tab-ime"]',
+    )!;
+    expect(input).not.toBeNull();
+
+    await act(async () => {
+      canvas.dispatchEvent(
+        new MouseEvent("mousedown", { button: 0, clientX: 20, clientY: 20, bubbles: true }),
+      );
+    });
+    expect(childHost.childDoc.activeElement).toBe(input);
+
+    const childWinRealm = childHost.childWin as Window & typeof globalThis;
+    await act(async () => {
+      input.dispatchEvent(
+        new childWinRealm.CompositionEvent("compositionstart", { bubbles: true }),
+      );
+      input.value = "\u200b你好世界";
+      input.dispatchEvent(
+        new childWinRealm.CompositionEvent("compositionend", { data: "你好世界", bubbles: true }),
+      );
+    });
+    expect(mocks.sendBrowserInput).toHaveBeenCalledWith("runtime-tab-ime", {
+      type: "paste",
+      text: "你好世界",
+    });
+
+    // D5: Hiding the child document pauses frame streaming cleanly.
+    const hiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+    Object.defineProperty(childHost.childDoc, "hidden", { configurable: true, value: true });
+    try {
+      await act(async () => {
+        childHost.childDoc.dispatchEvent(new childWinRealm.Event("visibilitychange"));
+      });
+      expect(mocks.setBrowserStream).toHaveBeenCalledWith("runtime-tab-ime", false);
+    } finally {
+      if (hiddenDesc) Object.defineProperty(childHost.childDoc, "hidden", hiddenDesc);
+    }
   });
 });

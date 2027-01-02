@@ -42,6 +42,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { DraftSessionState } from "../../composerDraftStore";
 import { environmentsReadingEveryThread, loadBalancingSendWarning } from "./composerSend.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { usePopoutStore } from "../../popout/popoutStore";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { vcsEnvironment } from "../../state/vcs";
@@ -617,6 +618,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           ...workspace,
           ...keptBase,
         });
+      }
+      if (currentDraft.environmentId !== projectRef.environmentId) {
+        usePopoutStore
+          .getState()
+          .retargetThreadRef(
+            scopeThreadRef(currentDraft.environmentId, currentDraft.threadId),
+            scopeThreadRef(projectRef.environmentId, currentDraft.threadId),
+          );
       }
       if (moved) seedDraftModelSelection(draftId, projectRef);
     };

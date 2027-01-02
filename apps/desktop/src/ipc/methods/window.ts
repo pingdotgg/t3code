@@ -33,6 +33,7 @@ import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopClockFormat from "../../app/DesktopClockFormat.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
+import { isTrackedPopoutOrToolWindow } from "../../window/PopoutWindows.ts";
 import * as DesktopPrimaryPaste from "../../app/DesktopPrimaryPaste.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
@@ -543,10 +544,12 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
       return;
     }
     const focused = Electron.webContents.getFocusedWebContents();
+    const focusedWindow =
+      focused && !focused.isDestroyed() ? Electron.BrowserWindow.fromWebContents(focused) : null;
     if (
       focused &&
       !focused.isDestroyed() &&
-      Electron.BrowserWindow.fromWebContents(focused) === window.value
+      (focusedWindow === window.value || isTrackedPopoutOrToolWindow(focusedWindow))
     ) {
       focused.paste();
     }

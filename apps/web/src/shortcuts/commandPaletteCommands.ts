@@ -12,6 +12,7 @@ import { toggleThemeEditorForTheme } from "../components/settings/themeEditorSto
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
 import { m } from "../i18n/messages";
+import { focusMainWindowWorkspace } from "../popout/popoutWindows";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { readPagePanelRef } from "../state/pagePanel";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
@@ -23,6 +24,12 @@ function consume(event: KeyboardEvent): void {
   event.stopPropagation();
 }
 
+function focusMainIfFromChildWindow(event: KeyboardEvent): void {
+  if (typeof window !== "undefined" && event.view && event.view !== window) {
+    focusMainWindowWorkspace();
+  }
+}
+
 const toggleOverlay =
   (command: Parameters<typeof overlayModeForCommand>[0]): CommandHandler =>
   (event) => {
@@ -30,6 +37,7 @@ const toggleOverlay =
     if (mode === null) return false;
     consume(event);
     if (event.repeat) return;
+    focusMainIfFromChildWindow(event);
     dispatchCommandPalette({ _tag: "ToggleMode", mode });
   };
 
@@ -49,6 +57,7 @@ export function installCommandPaletteCommands(
     {},
     {
       capture: true,
+      targetWindow: "all",
       when: isCommandPaletteMounted,
       onKeyDown: (event) => {
         if (event.isComposing || event.keyCode === 229 || event.key !== "Escape") return false;
@@ -87,11 +96,13 @@ export function installCommandPaletteCommands(
       "theme.select": (event) => {
         consume(event);
         if (event.repeat) return;
+        focusMainIfFromChildWindow(event);
         dispatchCommandPalette({ _tag: "OpenChangeTheme" });
       },
       "themeEditor.toggle": (event) => {
         consume(event);
         if (event.repeat) return;
+        focusMainIfFromChildWindow(event);
         const { theme, themeHalves, resolvedTheme } = getThemeSnapshot();
         toggleThemeEditorForTheme({ theme, themeHalves, initialAppearance: resolvedTheme });
       },
@@ -101,6 +112,7 @@ export function installCommandPaletteCommands(
     },
     {
       ...options,
+      targetWindow: "all",
       when: isCommandPaletteMounted,
       context: () => {
         const target = readRouteTarget();

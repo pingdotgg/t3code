@@ -2,6 +2,12 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
+import {
+  getRegisteredChildWindows,
+  isElementOfAnyWindow,
+  isNodeOfAnyWindow,
+  subscribeChildWindows,
+} from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -26,6 +32,8 @@ export interface CommandScopeOptions {
    * themselves (the terminal encodes Ctrl+Shift+T and stops propagation).
    */
   readonly capture?: boolean;
+  /** Which window's keydown events this scope hears; defaults to the main window. */
+  readonly targetWindow?: Window | "all";
   /**
    * Hear every bubbling keydown after the scopes ran, with whether one of them
    * (or the page) consumed it. Observers never consume. For listeners that react to keys other
@@ -44,21 +52,36 @@ const globalScopes: CommandScope[] = [];
 const captureScopes: CommandScope[] = [];
 const observerScopes: CommandScope[] = [];
 
+function eventWindowOf(event: KeyboardEvent): Window {
+  return (
+    event.view ??
+    (isNodeOfAnyWindow(event.target) ? event.target.ownerDocument?.defaultView : null) ??
+    window
+  );
+}
+
+function scopeMatchesEventWindow(scope: CommandScope, event: KeyboardEvent): boolean {
+  const target = scope.options.targetWindow;
+  if (target === "all") return true;
+  return (target ?? window) === eventWindowOf(event);
+}
+
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
+  const doc = eventWindowOf(event).document ?? document;
   return {
-    terminalFocus: isTerminalFocused(),
-    previewFocus: isPreviewFocused(),
+    terminalFocus: isTerminalFocused(doc),
+    previewFocus: isPreviewFocused(doc),
     editableFocus: isEditableFocused(event.target),
     modelPickerOpen: isModelPickerOpen(),
   };
 }
 
 function isInsideConfirmation(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('[role="alertdialog"]') !== null;
+  return isElementOfAnyWindow(target) && target.closest('[role="alertdialog"]') !== null;
 }
 
 function isInsideKeybindingCapture(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
+  return isElementOfAnyWindow(target) && target.closest("[data-keybinding-capture]") !== null;
 }
 
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
@@ -76,6 +99,7 @@ function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
 }
 
 function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
+  if (!scopeMatchesEventWindow(scope, event)) return false;
   const { options } = scope;
   if (options.when && !options.when(event)) return false;
   if (options.onKeyDown && options.onKeyDown(event) !== false) return true;
@@ -95,6 +119,7 @@ function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
 export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
   return globalScopes.some(
     (scope) =>
+      scopeMatchesEventWindow(scope, event) &&
       (!scope.options.when || scope.options.when(event)) &&
       scopeCommandHandler(scope, event) !== undefined,
   );
@@ -116,15 +141,39 @@ function dispatchCaptureKeyDown(event: KeyboardEvent): void {
 
 function dispatchKeyDown(event: KeyboardEvent): void {
   const consumed = runScopes(globalScopes, event) || event.defaultPrevented;
-  for (const scope of observerScopes.slice()) scope.options.observe?.(event, consumed);
+  for (const scope of observerScopes.slice()) {
+    if (scopeMatchesEventWindow(scope, event)) scope.options.observe?.(event, consumed);
+  }
 }
 
 let keydownInstalled = false;
+const attachedChildWindows = new WeakSet<Window>();
+
+function attachWindowKeydown(win: Window): void {
+  if (attachedChildWindows.has(win) || typeof win.addEventListener !== "function") return;
+  attachedChildWindows.add(win);
+  win.addEventListener("keydown", dispatchCaptureKeyDown, true);
+  win.addEventListener("keydown", dispatchKeyDown);
+}
+
+function detachWindowKeydown(win: Window): void {
+  if (!attachedChildWindows.has(win)) return;
+  attachedChildWindows.delete(win);
+  if (typeof win.removeEventListener !== "function") return;
+  win.removeEventListener("keydown", dispatchCaptureKeyDown, true);
+  win.removeEventListener("keydown", dispatchKeyDown);
+}
+
 function ensureKeydownListener() {
   if (keydownInstalled || typeof window === "undefined") return;
   keydownInstalled = true;
   window.addEventListener("keydown", dispatchCaptureKeyDown, true);
   window.addEventListener("keydown", dispatchKeyDown);
+  for (const child of getRegisteredChildWindows()) attachWindowKeydown(child);
+  subscribeChildWindows((child, added) => {
+    if (added) attachWindowKeydown(child);
+    else detachWindowKeydown(child);
+  });
 }
 
 function pushScope(list: CommandScope[], scope: CommandScope): () => void {
