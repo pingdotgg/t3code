@@ -312,10 +312,12 @@ export function updatePreviewServerSnapshot(
 export function reconcilePreviewServerSessions(
   ref: ScopedThreadRef,
   result: PreviewListResult,
-): void {
+): boolean {
+  let applied = true;
   updateThreadPreviewState(ref, (current) => {
     const sameServer = current.serverEpoch === result.serverEpoch;
     if (sameServer && result.revision < current.serverRevision) {
+      applied = false;
       return current;
     }
     const snapshots = result.sessions;
@@ -375,6 +377,7 @@ export function reconcilePreviewServerSessions(
       serverRevision: result.revision,
     };
   });
+  return applied;
 }
 
 function haveSameValues<T>(left: Record<string, T>, right: Record<string, T>): boolean {

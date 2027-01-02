@@ -65,8 +65,7 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
 
       const reconcileSessions = (result: Atom.Type<typeof sessionsAtom>) => {
         if (result.waiting || !AsyncResult.isSuccess(result)) return;
-        reconcilePreviewServerSessions(threadRef, result.value);
-        if (!readThreadPreviewState(threadRef).listLoaded) {
+        if (!reconcilePreviewServerSessions(threadRef, result.value)) {
           // An event overtook the initial list; retry before using the partial index for surface cleanup.
           queueMicrotask(() => {
             if (!disposed) get.refresh(sessionsAtom);
