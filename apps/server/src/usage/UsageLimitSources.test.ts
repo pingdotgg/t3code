@@ -465,6 +465,26 @@ it.each([
     model: "gpt-5.6-sol",
     expected: at(3),
   },
+  {
+    // The Claude extra-spend cap has no reset and must not block a routed account's session reset.
+    name: "a Claude monthly spend cap at 100% does not mask the plan window reset",
+    accounts: [
+      {
+        models: ["gpt-5.6-sol"],
+        windows: [
+          spent("five_hour", 3),
+          {
+            kind: "monthly" as const,
+            id: "monthly_spend",
+            label: "Monthly spend",
+            usedPercent: 100,
+          },
+        ],
+      },
+    ],
+    model: "gpt-5.6-sol",
+    expected: at(3),
+  },
 ])("hub pool reset: $name", ({ accounts, model, expected }) => {
   expect(
     UsageLimitSources.hubPoolResetAt(

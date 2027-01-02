@@ -479,8 +479,17 @@ export function hubPoolResetAt(
   for (const account of sources.flatMap((source) => source.accounts).filter(routes)) {
     // An unread account may be the one still blocked, so its refill is unknown.
     if (account.usageLimits.unavailable) return null;
-    const spent = account.usageLimits.windows.filter(
-      (window) => window.usedPercent >= 100 && windowLimitsModel(window, model),
+    // Claude's monthly spend cap covers extra usage, so it does not hold a plan window (see
+    // exhaustedUsageWindow); at 100% with no reset it would otherwise mask the plan reset.
+    const windows = planUsageWindows(account.driver, account.usageLimits.windows);
+    const hasPlan =
+      account.driver === "claudeAgent" &&
+      windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
+    const spent = windows.filter(
+      (window) =>
+        !(hasPlan && window.id === "monthly_spend") &&
+        window.usedPercent >= 100 &&
+        windowLimitsModel(window, model),
     );
     if (spent.length === 0) return null;
     const resets = spent.map((window) => Date.parse(window.resetsAt ?? ""));
