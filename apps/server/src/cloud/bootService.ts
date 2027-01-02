@@ -2066,11 +2066,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         baseDir: installedBaseDir,
         program: [atInstalledHome(launcherPaths.entryPath), ...expectedPlan.program.slice(1)],
         logPath: manager.kind === "launchd" ? logPath : atInstalledHome(logPath),
-        // Set by the user's shell, so it may name this home by either path or end in a slash.
+        // Raw shell text, maybe relative or ending in a slash: swap the home's spelling, nothing else.
         ...(installedBinDir !== undefined &&
-        expectedPlan.installBinDir !== undefined &&
-        path.join(atInstalledHome(expectedPlan.installBinDir), path.sep) ===
-          path.join(installedBinDir, path.sep)
+        installedBinDir.replaceAll(installedBaseDir, () => input.baseDir) ===
+          expectedPlan.installBinDir
           ? { installBinDir: installedBinDir }
           : {}),
       };
