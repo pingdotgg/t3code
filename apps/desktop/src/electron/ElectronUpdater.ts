@@ -144,6 +144,7 @@ interface NsisUpdaterInternals {
   readonly app: { quit: () => void };
   install: (isSilent: boolean, isForceRunAfter: boolean) => boolean;
   spawnLog: SpawnLog;
+  dispatchError: (error: Error) => void;
 }
 
 // Antivirus can hold a fresh installer for a moment. Waits about two seconds in all.
@@ -158,9 +159,13 @@ const installNsisThenQuit = async (
   isSilent: boolean,
   isForceRunAfter: boolean,
 ) => {
-  if (updater.quitAndInstallCalled) return;
   const spawnLog = (NsisUpdater.prototype as unknown as { spawnLog: SpawnLog }).spawnLog;
   let launch: Promise<boolean> | undefined;
+  // Kept from the error event: the caller recovers from this failure once, when it is thrown.
+  let refusal: Error | undefined;
+  updater.dispatchError = (error) => {
+    refusal = error;
+  };
   updater.spawnLog = (...args) => {
     launch = Effect.tryPromise({
       try: () => spawnLog.apply(updater, args),
@@ -187,7 +192,7 @@ const installNsisThenQuit = async (
   };
   try {
     if (!updater.install(isSilent, isForceRunAfter)) {
-      throw new Error("The downloaded update could not be installed.");
+      throw refusal ?? new Error("The downloaded update could not be installed.");
     }
     for (;;) {
       const current = launch;
@@ -206,6 +211,7 @@ const installNsisThenQuit = async (
     throw error;
   } finally {
     delete (updater as Partial<NsisUpdaterInternals>).spawnLog;
+    delete (updater as Partial<NsisUpdaterInternals>).dispatchError;
   }
 };
 

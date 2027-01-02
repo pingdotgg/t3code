@@ -246,7 +246,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
         const result = yield* installWith(["locked"]);
         assert.equal(result.quits, 0);
         assert.equal(result.exit, "Failure");
-        assert.equal(result.onError.mock.calls.length, 1);
+        // Reported once, as the failure, so the caller answers after recovery has finished.
+        assert.equal(result.onError.mock.calls.length, 0);
       }),
     );
 
