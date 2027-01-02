@@ -241,12 +241,19 @@ export function numberedListItems(list: Element): { item: Element; number: numbe
 function serializeList(list: Element, ordered: boolean, inTableCell: boolean): string {
   const items = numberedListItems(list);
   if (items.length === 0) return "";
-  // CommonMark ordered markers are 1-9 ASCII digits (0..999,999,999), so keep every
-  // marker in that range instead of emitting lines that parse back as paragraph text.
+  // CommonMark markers are 0..999,999,999 and only the first sets the numbering, so items
+  // counted on from a valid marker stay at the limit and negative markers clamp to 0 outside
+  // table cells; lists starting past the upper limit keep their shown numbers.
+  let cap = Infinity;
   return `${items
-    .map(({ item, number }) =>
-      serializeListItem(item, ordered, Math.min(Math.max(number, 0), 999_999_999), inTableCell),
-    )
+    .map(({ item, number }, index) => {
+      if (inTableCell || !ordered) return serializeListItem(item, ordered, number, inTableCell);
+      if (index === 0 || item.hasAttribute("value")) {
+        cap = number <= 999_999_999 ? 999_999_999 : Infinity;
+        return serializeListItem(item, ordered, Math.max(number, 0), false);
+      }
+      return serializeListItem(item, ordered, Math.min(Math.max(number, 0), cap), false);
+    })
     .join("\n")}\n\n`;
 }
 

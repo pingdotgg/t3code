@@ -447,29 +447,6 @@ describe("serializeRenderedMarkdownFragment", () => {
 
   it.each([
     {
-      label: "start past nine digits",
-      listAttrs: { start: "1000000000" },
-      items: [
-        [{}, "alpha"],
-        [{}, "beta"],
-      ] as const,
-      expectedMarkdown: "999999999. alpha\n999999999. beta",
-      expectedStart: "999999999",
-      expectedTexts: ["alpha", "beta"],
-    },
-    {
-      label: "explicit value past nine digits",
-      listAttrs: {},
-      items: [
-        [{}, "alpha"],
-        [{ value: "1000000000" }, "beta"],
-        [{}, "gamma"],
-      ] as const,
-      expectedMarkdown: "1. alpha\n999999999. beta\n999999999. gamma",
-      expectedStart: undefined,
-      expectedTexts: ["alpha", "beta", "gamma"],
-    },
-    {
       label: "negative start",
       listAttrs: { start: "-1" },
       items: [
@@ -493,7 +470,7 @@ describe("serializeRenderedMarkdownFragment", () => {
       expectedTexts: ["alpha", "beta", "gamma"],
     },
   ])(
-    "keeps copied ordered list markers in CommonMark's nine-digit range for $label",
+    "clamps negative ordered list markers to zero for $label",
     ({ listAttrs, items, expectedMarkdown, expectedStart, expectedTexts }) => {
       const list = new FakeElement("OL", [], listAttrs).append(
         ...items.map(([attrs, text]) =>
@@ -508,6 +485,25 @@ describe("serializeRenderedMarkdownFragment", () => {
       expect(elementsOf(parsed).map(textOf)).toEqual(expectedTexts);
     },
   );
+
+  it("keeps shown numbers past the nine-digit marker limit on the first item or explicit value", () => {
+    const startedPast = new FakeElement("OL", [], { start: "1000000000" }).append(
+      new FakeElement("LI").append(new FakeText("second")),
+      new FakeElement("LI").append(new FakeText("third")),
+    );
+    expect(
+      serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(startedPast))),
+    ).toBe("1000000000. second\n1000000001. third");
+
+    const explicitPast = new FakeElement("OL").append(
+      new FakeElement("LI").append(new FakeText("alpha")),
+      new FakeElement("LI", [], { value: "1000000000" }).append(new FakeText("beta")),
+      new FakeElement("LI").append(new FakeText("gamma")),
+    );
+    expect(
+      serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(explicitPast))),
+    ).toBe("1. alpha\n1000000000. beta\n1000000001. gamma");
+  });
 });
 
 function renderedFormula(tex: string): FakeElement {
@@ -759,6 +755,29 @@ describe("copying a table as CSV", () => {
     expect(serializeTableElementToCsv(table)).toBe("Done\n[x]\n[ ]\n");
     expect(serializeTableElementToMarkdown(table)).toBe(
       "| Done |\n| --- |\n| [x] |\n| [ ] |\n|  |",
+    );
+  });
+
+  it("preserves out-of-range ordered list numbers inside table cells", () => {
+    const table = renderedTable(
+      [new FakeText("Negative"), new FakeText("Over")],
+      [
+        new FakeElement("OL", [], { start: "-1" }).append(
+          new FakeElement("LI").append(new FakeText("alpha")),
+          new FakeElement("LI").append(new FakeText("beta")),
+        ),
+        new FakeElement("OL", [], { start: "1000000000" }).append(
+          new FakeElement("LI").append(new FakeText("first")),
+          new FakeElement("LI").append(new FakeText("second")),
+        ),
+      ],
+    ) as unknown as Element;
+
+    expect(serializeTableElementToMarkdown(table)).toBe(
+      "| Negative | Over |\n| --- | --- |\n| -1. alpha 0. beta | 1000000000. first 1000000001. second |",
+    );
+    expect(serializeTableElementToCsv(table)).toBe(
+      "Negative,Over\n-1. alpha 0. beta,1000000000. first 1000000001. second",
     );
   });
 
