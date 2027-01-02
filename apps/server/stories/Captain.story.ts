@@ -90,6 +90,34 @@ describe("Spec: Captains", () => {
     ),
   );
 
+  it.effect("says that a promoted thread gives up its MCP servers", () =>
+    Story.make({
+      name: "captain-mcp-servers",
+      settings: {
+        captainsEnabled: true,
+        mcpServers: {
+          slack: {
+            enabled: true,
+            transport: { type: "stdio", command: "slack-mcp", args: [], env: [] },
+          },
+        },
+      },
+      providers: { codex: { driver: "codex" } },
+    })(
+      Story.runningTurn(captain, "read the release channel"),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.when(Thread.captain(captain, true)),
+      Story.call(Provider.unloadThread, { threadId: captain }),
+      Story.succeed(Provider.unloadThread),
+      Story.projection(captain, (projection) => {
+        const notices = projection.turnItems.flatMap((item) =>
+          item.type === "system_notice" ? [item.message] : [],
+        );
+        assert.match(notices.join("\n"), /MCP server/i);
+      }),
+    ),
+  );
+
   it.effect(
     "delivers user messages and worker reports as soon as the captain's turn starts",
     () => {

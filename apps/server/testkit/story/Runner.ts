@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { CommandId, MessageId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { McpServers } from "@t3tools/contracts/agentTools";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2DomainEvent,
@@ -62,6 +63,7 @@ export interface StoryOptions extends Pick<
   readonly settings?: {
     readonly backgroundCompactionEnabled?: boolean;
     readonly captainsEnabled?: boolean;
+    readonly mcpServers?: McpServers;
   };
   /** Effect types the story makes fail on purpose; any other failed effect fails the story. */
   readonly expectedFailedEffects?: ReadonlyArray<string>;
