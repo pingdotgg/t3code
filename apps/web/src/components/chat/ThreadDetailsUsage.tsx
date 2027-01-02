@@ -31,6 +31,7 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { resolveThreadHttpQuotas } from "@t3tools/client-runtime/thread-http-quotas";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
@@ -47,12 +48,7 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { THREAD_DETAILS_PANEL_CHEVRON_CLASS } from "./threadDetailsPanelStyles";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import {
-  nextPoolReset,
-  poolSources,
-  resolveThreadDetailsLimits,
-  resolveThreadHttpQuotas,
-} from "./ThreadDetailsUsage.logic";
+import { nextPoolReset, poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
 
 const LegacyCollapsedLimitGroups = Schema.Array(Schema.String);
 const isLegacyCollapsed = Schema.is(LegacyCollapsedLimitGroups);
@@ -118,13 +114,16 @@ export function ThreadDetailsUsage({
     ...windows.map((window) => ({
       key: `${window.kind}:${window.id}`,
       window,
+      accountKey: undefined,
       accountLabel: undefined,
+      qualifier: undefined,
       driver: "members" in window ? window.members[0]?.account.driver : provider?.driver,
     })),
     ...quotas.map((quota) => ({ ...quota, driver: provider?.driver })),
   ];
   const groups = Object.entries(
-    Arr.groupBy(rows, ({ driver, accountLabel }) => JSON.stringify([driver, accountLabel])),
+    // A quota label can change on refresh or be shared by several accounts.
+    Arr.groupBy(rows, ({ driver, accountKey }) => JSON.stringify([driver, accountKey])),
   ).map(([key, group]) => {
     const limits = group.map(({ key, window }) => ({
       key,
@@ -139,8 +138,12 @@ export function ThreadDetailsUsage({
           driver !== "claudeAgent" ||
           reading.window.id === "seven_day"),
     );
-    return { key, group, limits, weeklyLimits };
+    // Read existing collapse preferences until the user toggles the account by ID.
+    const labelKey = JSON.stringify([driver, accountLabel]);
+    return { key, labelKey, group, limits, weeklyLimits };
   });
+  // An ellipsis can hide the only part that differs between two accounts, such as the end of an ID.
+  const wrapNames = groups.filter(({ group }) => group[0].accountKey).length > 1;
   const [saved, setCollapsed] = useLocalStorage(
     `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
     {},
@@ -150,7 +153,7 @@ export function ThreadDetailsUsage({
     if (!isLegacyCollapsed(value)) return value;
     // The old array implicitly marked every other visible group as open.
     return Object.fromEntries([
-      ...groups.map(({ key }) => [key, false] as const),
+      ...groups.map(({ labelKey }) => [labelKey, false] as const),
       ...value.map((key) => [key, true] as const),
     ]);
   }
@@ -187,8 +190,8 @@ export function ThreadDetailsUsage({
             opensUsage
           />
         ) : null}
-        {groups.map(({ key, group, limits, weeklyLimits }) => {
-          const { driver, accountLabel, window: first } = group[0];
+        {groups.map(({ key, labelKey, group, limits, weeklyLimits }) => {
+          const { driver, accountLabel, qualifier, window: first } = group[0];
           const pool = "members" in first ? first : null;
           const label =
             (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
@@ -197,16 +200,21 @@ export function ThreadDetailsUsage({
           const [weekly] = weeklyLimits;
           const summary = weekly ? [weekly] : limits.length > 3 ? limits.slice(0, 2) : limits;
           const overflow = (weekly ? weeklyLimits : limits).length - summary.length;
+          const wraps = wrapNames && accountLabel !== undefined;
+          const nameClass = wraps ? "whitespace-normal wrap-anywhere" : "truncate";
           return (
             <Collapsible
               key={key}
-              open={!(collapsed[key] ?? Boolean(weekly))}
+              open={!(collapsed[key] ?? collapsed[labelKey] ?? Boolean(weekly))}
               onOpenChange={(open) =>
                 setCollapsed((current) => ({ ...collapsedGroups(current), [key]: !open }))
               }
               className="col-span-3 min-w-0"
             >
-              <CollapsibleTrigger render={<ThreadDetailsControl />} className="group/limits">
+              <CollapsibleTrigger
+                render={<ThreadDetailsControl multiline={wraps} />}
+                className="group/limits"
+              >
                 {driver ? (
                   <ProviderInstanceIcon
                     driverKind={driver}
@@ -214,15 +222,23 @@ export function ThreadDetailsUsage({
                     iconClassName="size-4"
                   />
                 ) : null}
-                <span className="flex min-w-0 items-baseline gap-1.5">
-                  <span className="truncate">{label}</span>
+                <span
+                  className={cn(
+                    "flex min-w-0 items-baseline gap-x-1.5",
+                    wraps && "flex-wrap text-start",
+                  )}
+                >
+                  {qualifier ? <span className="sr-only">{label}</span> : null}
+                  <span className={nameClass} dir={qualifier ? "auto" : undefined}>
+                    {qualifier ?? label}
+                  </span>
                   {weekly ? (
                     <span className="truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:hidden">
                       {weekly.reading.window.label}
                     </span>
                   ) : null}
                   {accountLabel ? (
-                    <span className="truncate text-xs font-normal text-muted-foreground">
+                    <span className={cn(nameClass, "text-xs font-normal text-muted-foreground")}>
                       {accountLabel}
                     </span>
                   ) : count > 1 ? (
@@ -274,7 +290,14 @@ export function ThreadDetailsUsage({
                 <div className="mx-px flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-0.5">
                   {limits.flatMap(({ key, reading }) => {
                     const { weeklyMembers } = reading;
-                    const props = { anchor: limitsRef, now, showUsed, accountLabel };
+                    const props = {
+                      anchor: limitsRef,
+                      now,
+                      showUsed,
+                      accountLabel: qualifier
+                        ? `${label} · ${qualifier} · ${accountLabel}`
+                        : accountLabel,
+                    };
                     if (!weeklyMembers) {
                       return <LimitRow key={key} {...props} reading={reading} />;
                     }

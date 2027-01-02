@@ -110,6 +110,7 @@
     "./provider-update-all": "./src/providerUpdateAll.ts",
     "./text-generators": "./src/textGenerators.ts",
     "./usage-sources": "./src/usageSources.ts",
+    "./thread-http-quotas": "./src/threadHttpQuotas.ts",
     "./chatgpt-accounts": "./src/chatGptAccounts.ts",
     "./codex-cli-switch": "./src/codexCliSwitch.ts",
     "./provider-sign-in": "./src/providerSignIn.ts",
