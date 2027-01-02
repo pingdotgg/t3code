@@ -1652,13 +1652,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     Effect.gen(function* () {
       const { harness, thread, push, promptIds } = yield* openHarness({ suffix: "chatty-tool" });
       const turn = yield* thread.startTurn("hello");
-      const input = { command: "pnpm test" };
       const command = (state: ToolPart["state"]) =>
         ev.tool("call-test", "bash", state, "root", "asst", "part-test");
-      const printed = (output: string, start: number, title?: string) =>
+      const printed = (output: string, start: number, title?: string, line = "pnpm test") =>
         command({
           status: "running",
-          input,
+          input: { command: line },
           metadata: { output },
           time: { start },
           ...(title === undefined ? {} : { title }),
@@ -1671,9 +1670,10 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         printed("one two", 2),
         printed("one two three", 3),
         printed("one two three", 4, "Run tests"),
+        printed("one two three", 4, "Run tests", "pnpm test --run"),
         command({
           status: "completed",
-          input,
+          input: { command: "pnpm test --run" },
           output: "one two three four",
           title: "Run tests",
           metadata: { output: "one two three four", exit: 0 },
@@ -1686,11 +1686,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         .eventsOf("turn_item.updated")
         .flatMap(({ turnItem }) => (turnItem.type === "command_execution" ? [turnItem] : []));
       assert.deepEqual(
-        items.map(({ status, title }) => [status, title]),
+        items.map(({ status, title, input }) => [status, title, input]),
         [
-          ["running", null],
-          ["running", "Run tests"],
-          ["completed", "Run tests"],
+          ["running", null, "pnpm test"],
+          ["running", "Run tests", "pnpm test"],
+          ["running", "Run tests", "pnpm test --run"],
+          ["completed", "Run tests", "pnpm test --run"],
         ],
       );
       assert.equal(items.at(-1)?.output, "one two three four");
@@ -1699,7 +1700,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           .eventsOf("node.updated")
           .filter(({ node }) => node.id === items[0]?.nodeId)
           .map(({ node }) => node.status),
-        ["running", "running", "completed"],
+        ["running", "running", "running", "completed"],
       );
     }),
   );
