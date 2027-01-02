@@ -507,6 +507,13 @@ describe("remote thread lifecycle commands", () => {
               ...(action === "unpin" || action === "settle"
                 ? { pinnedAt: NOW, pinOrderKey: "a" }
                 : {}),
+              // A captain settles while it works.
+              ...(action === "settle"
+                ? {
+                    captain: { promotedAt: "2026-09-12T12:00:00.000Z" },
+                    status: "running" as const,
+                  }
+                : {}),
             },
           ],
         };

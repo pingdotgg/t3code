@@ -6579,6 +6579,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    // A captain works on while settled, so nothing it does holds it open or ends with settling.
+    const settlesCaptain =
+      command.type === "thread.settle" && origin !== "auto-settle" && thread.captain != null;
+    let captainAtWork = false;
     if (command.type === "thread.settle") {
       const projection = yield* loadProjectionForCommand(
         command,
@@ -6661,15 +6665,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runs: projection.runs,
           }),
         );
-      const blocker = blockingRequestExists
-        ? "This thread is waiting on an approval or question. Answer it before settling."
-        : runningRunExists
-          ? "This thread is still running. Stop it before settling."
-          : queuedMessageExists
-            ? "This thread has a queued message. Send it or remove it from the queue before settling."
-            : awaitedSessionWorkExists
-              ? "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, open the thread to stop them, or snooze it instead."
-              : null;
+      captainAtWork =
+        settlesCaptain &&
+        (blockingRequestExists ||
+          runningRunExists ||
+          queuedRuns.length > 0 ||
+          awaitedSessionWorkExists);
+      const blocker = settlesCaptain
+        ? null
+        : blockingRequestExists
+          ? "This thread is waiting on an approval or question. Answer it before settling."
+          : runningRunExists
+            ? "This thread is still running. Stop it before settling."
+            : queuedMessageExists
+              ? "This thread has a queued message. Send it or remove it from the queue before settling."
+              : awaitedSessionWorkExists
+                ? "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, open the thread to stop them, or snooze it instead."
+                : null;
       if (blocker !== null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -6690,19 +6702,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       for (const request of pendingRequests) {
+        if (settlesCaptain && request.responseCapability.type === "not_resumable") continue;
         yield* dispatchRuntimeRequestRespond(
           {
             type: "runtime-request.respond",
             commandId: command.commandId,
             threadId: command.threadId,
             requestId: request.id,
-            decision: "cancel",
+            // Cancelling a live request would also interrupt the captain's turn.
+            decision: request.responseCapability.type === "live" ? "decline" : "cancel",
           },
           events,
           effects,
         );
       }
-      for (const run of automaticQueuedRuns) {
+      for (const run of settlesCaptain ? [] : automaticQueuedRuns) {
         yield* dispatchQueuedRunCancel(
           {
             type: "queued-run.cancel",
@@ -6864,9 +6878,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // Archive and settle stop idle background work; serialized commands prevent starts racing detach.
-    // Settlement rejects active or blocked runs.
+    // Settlement rejects active or blocked runs, except a captain's, which go on in their session.
     const detachSessionIds = new Set(
-      command.type === "thread.archive" || command.type === "thread.settle"
+      command.type === "thread.archive" || (command.type === "thread.settle" && !captainAtWork)
         ? (providerContext?.providerSessions ?? []).map((session) => session.id)
         : workspaceSessionsDetach
           ? (providerContext?.providerSessions ?? []).map((session) => session.id)
@@ -10229,7 +10243,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const settledCaptainWake =
       projection.thread.captain != null &&
       projection.thread.settledOverride === "settled" &&
-      (command.createdBy !== "user" || command.scheduledTaskId !== undefined);
+      (command.createdBy !== "user" ||
+        command.scheduledTaskId !== undefined ||
+        // Sent before the captain was settled; its turn ended before it could read it.
+        command.steerFollowUpOfRunId !== undefined);
     // Idle compaction gives the agent no turn in which to keep its thread open again.
     if (
       projection.thread.settledOverride !== null &&
