@@ -142,6 +142,7 @@ const THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION = LinearTransition.duration(180)
 const THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION = LinearTransition.duration(180);
 const THREAD_SETTINGS_OPTION_ENTER_TRANSITION = FadeIn.duration(140);
 const THREAD_SETTINGS_OPTION_EXIT_TRANSITION = FadeOut.duration(100);
+const favoriteWrites = createModelFavoriteWrites();
 const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
   readonly provider: ProviderInstanceId;
   readonly model: string;
@@ -390,7 +391,6 @@ function ThreadSettingsSessionProvider(
     props.environmentId ? environmentCatalog.stateAtom(props.environmentId) : null,
   ).data;
   const connectionGeneration = connection?.phase === "connected" ? connection.generation : null;
-  const [favoriteWrites] = useState(createModelFavoriteWrites);
   const shownFavoriteWrites = useSyncExternalStore(favoriteWrites.subscribe, favoriteWrites.read);
   const isApplied = (option: ModelOption) =>
     option.selection.instanceId === props.selectedModel?.instanceId &&
@@ -493,15 +493,16 @@ function ThreadSettingsSessionProvider(
       row.model,
       favorite,
     );
-    const settle = favoriteWrites.add(environmentId, patch, currentSettings);
     setRailChoice(rail);
     void Haptics.selectionAsync();
-    const result = await saveSettings({ environmentId, input: { patch } });
-    settle(
-      AsyncResult.isSuccess(result)
-        ? (registry.get(environmentServerConfigsAtom).get(environmentId)?.settings ?? null)
-        : null,
-    );
+    await favoriteWrites.save({
+      environmentId,
+      registry,
+      patch,
+      settings: serverEnvironment.settingsValueAtom(environmentId),
+      connection: environmentCatalog.stateAtom(environmentId),
+      send: (patch) => saveSettings({ environmentId, input: { patch } }),
+    });
   };
   const [searchQuery, setSearchQuery] = useState("");
   const [providerExpansionOverrides, setProviderExpansionOverrides] = useState<ReadonlySet<string>>(

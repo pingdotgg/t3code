@@ -61,6 +61,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences } from "../../state/preferences.ts";
+import { environmentCatalog } from "../../state/environmentCatalog.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
@@ -781,6 +782,8 @@ function EmptyView(props: { readonly message: string }) {
   );
 }
 
+const favoriteWrites = createModelFavoriteWrites();
+
 function ModelPickerContent() {
   const theme = useTheme();
   const m = useMessages();
@@ -818,7 +821,6 @@ function ModelPickerContent() {
   const current = draftTarget ? draftCurrent : threadPicks.current;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
-  const [favoriteWrites] = useState(createModelFavoriteWrites);
   const favorites = shownModelFavorites(
     useSyncExternalStore(favoriteWrites.subscribe, favoriteWrites.read),
     target?.environmentId ?? null,
@@ -951,17 +953,18 @@ function ModelPickerContent() {
               resolveModelFavoriteSlug(providers, favorite) === row.model,
           ),
         );
-        const settle = favoriteWrites.add(environmentId, patch, settings);
-        void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+        void favoriteWrites.save({
           environmentId,
-          input: { patch },
-        }).then((result) =>
-          settle(
-            result._tag === "Success"
-              ? appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))
-              : null,
-          ),
-        );
+          registry: appAtomRegistry,
+          patch,
+          settings: serverEnvironment.settingsValueAtom(environmentId),
+          connection: environmentCatalog.stateAtom(environmentId),
+          send: (patch) =>
+            runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+              environmentId,
+              input: { patch },
+            }),
+        });
       },
       setOption: (id, value) => {
         if (selection) applySelection(withOption(current, selection, id, value));

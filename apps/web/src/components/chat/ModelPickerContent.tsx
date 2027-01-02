@@ -399,7 +399,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     [view, props.preparing],
   );
   const highlightedModelKeyRef = useRef<string | null>(null);
-  const { favorites, toggle: toggleFavorite } = useEnvironmentModelFavorites(props.environmentId);
+  const { favorites, toggle: toggleFavorite } = useEnvironmentModelFavorites(
+    props.environmentId,
+    props.preparing,
+  );
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
   );

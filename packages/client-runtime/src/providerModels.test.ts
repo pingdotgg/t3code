@@ -1,9 +1,17 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch, resolveModelPreferences } from "@t3tools/shared/serverSettings";
-import { describe, expect, it } from "vite-plus/test";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { describe, expect, it, onTestFinished } from "vite-plus/test";
+
+import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "./connection/model.ts";
+import { EnvironmentRpcUnavailableError } from "./rpc/client.ts";
+import type { AtomCommandResult } from "./state/runtime.ts";
 
 import {
   bulkHideModels,
@@ -98,28 +106,95 @@ describe("provider models", () => {
     expect(outstandingModelWrites(answered, applyServerSettingsPatch(settings, patch))).toEqual([]);
   });
 
-  it("shows a picker's stars at once and ends on the saved list when a save is lost", () => {
+  describe("picker stars", () => {
     const [environmentId, otherId] = [EnvironmentId.make("one"), EnvironmentId.make("two")];
     const provider = ProviderInstanceId.make("codex");
-    const star = (favorite: boolean) => ({
-      setModelFavorites: [{ provider, model: "a", favorite }],
-    });
-    const writes = createModelFavoriteWrites();
-    const shown = (settings: typeof saved, id = environmentId) =>
-      shownModelFavorites(writes.read(), id, settings).map((favorite) => favorite.model);
-    const saved = { ...DEFAULT_SERVER_SETTINGS, favorites: [] };
+    const notConnected = AsyncResult.failure<ServerSettings, unknown>(
+      Cause.fail(new EnvironmentRpcUnavailableError({ environmentId, message: "not connected" })),
+    );
+    const lostOnItsWay = AsyncResult.failure<ServerSettings, unknown>(Cause.interrupt());
 
-    const starred = writes.add(environmentId, star(true), saved);
-    expect(shown(saved)).toEqual(["a"]);
-    expect(shown(saved, otherId)).toEqual([]);
-    const unstarred = writes.add(environmentId, star(false), saved);
-    expect(shown(saved)).toEqual([]);
-    starred(saved);
-    // The connection drops under the second tap. It is not sent again: the first one shows.
-    unstarred(null);
-    expect(shown(saved)).toEqual(["a"]);
-    // Whatever the settings report next wins, here another client's removal.
-    expect(shown({ ...saved, favorites: [] })).toEqual([]);
+    function setup() {
+      const registry = AtomRegistry.make();
+      onTestFinished(() => registry.dispose());
+      const settings = Atom.make<ServerSettings>({ ...DEFAULT_SERVER_SETTINGS, favorites: [] });
+      const connection = Atom.make(
+        AsyncResult.success<SupervisorConnectionState>(AVAILABLE_CONNECTION_STATE),
+      );
+      const connect = (connected: boolean) =>
+        registry.set(
+          connection,
+          AsyncResult.success<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            phase: connected ? "connected" : "backoff",
+          }),
+        );
+      connect(true);
+      const writes = createModelFavoriteWrites();
+      // The environment: it keeps what it is sent and reports it only when told to.
+      let server = registry.get(settings);
+      const sent: boolean[] = [];
+      let reply: AtomCommandResult<ServerSettings, unknown> | null = null;
+      return {
+        connect,
+        sent,
+        fail: (result: typeof reply) => (reply = result),
+        report: () => registry.set(settings, server),
+        shown: (id = environmentId) =>
+          shownModelFavorites(writes.read(), id, registry.get(settings)).map(({ model }) => model),
+        star: (favorite: boolean) =>
+          writes.save({
+            environmentId,
+            registry,
+            settings,
+            connection,
+            patch: { setModelFavorites: [{ provider, model: "a", favorite }] },
+            send: async (patch) => {
+              if (reply !== null) return reply;
+              sent.push(favorite);
+              server = applyServerSettingsPatch(server, patch);
+              return AsyncResult.success(server);
+            },
+          }),
+      };
+    }
+
+    it("shows a star at once, and the saved list when its save is lost on the way", async () => {
+      const { star, shown, fail, report, sent } = setup();
+      const starred = star(true);
+      expect(shown()).toEqual(["a"]);
+      expect(shown(otherId)).toEqual([]);
+      await starred;
+      expect(shown()).toEqual(["a"]);
+      report();
+
+      fail(lostOnItsWay);
+      const unstarred = star(false);
+      expect(shown()).toEqual([]);
+      // Its outcome is unknown, so it is not sent again: the settings say what was saved.
+      expect(await unstarred).toBe(lostOnItsWay);
+      expect(shown()).toEqual(["a"]);
+      expect(sent).toEqual([true]);
+    });
+
+    it("sends a star removed with no connection once the environment connects", async () => {
+      const { star, shown, fail, report, connect, sent } = setup();
+      await star(true);
+      report();
+
+      connect(false);
+      fail(notConnected);
+      expect(await star(false)).toBeNull();
+      expect(shown()).toEqual([]);
+      expect(sent).toEqual([true]);
+
+      // The environment still has the star, and no other client touches it.
+      fail(null);
+      connect(true);
+      expect(sent).toEqual([true, false]);
+      report();
+      expect(shown()).toEqual([]);
+    });
   });
 
   it("keeps the other favorites a device saved when a custom model is removed first", () => {

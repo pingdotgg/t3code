@@ -1,5 +1,5 @@
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useState, useSyncExternalStore, use } from "react";
+import { useSyncExternalStore, use } from "react";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -497,11 +497,18 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
 
 const noEnvironmentSettingsAtom = Atom.make<ServerSettings | null>(null);
 
+const favoriteWrites = createModelFavoriteWrites();
+const subscribeToNothing = () => () => {};
+
 /**
  * A picker's favorites and the star toggle. A toggle sends the desired state, so two clients
  * adding a favorite do not cancel each other, and shows before the environment reports it.
+ * A picker mounted ahead of its opening (`preparing`) does not follow other pickers' stars.
  */
-export function useEnvironmentModelFavorites(environmentId: EnvironmentId | null) {
+export function useEnvironmentModelFavorites(
+  environmentId: EnvironmentId | null,
+  preparing = false,
+) {
   const m = useMessages();
   const registry = use(RegistryContext);
   const settingsAtom = environmentId
@@ -509,9 +516,12 @@ export function useEnvironmentModelFavorites(environmentId: EnvironmentId | null
     : noEnvironmentSettingsAtom;
   const settings = useAtomValue(settingsAtom);
   const legacy = useClientSettings(selectLegacyModelPreferences);
-  const [writes] = useState(createModelFavoriteWrites);
-  const shown = useSyncExternalStore(writes.subscribe, writes.read, writes.read);
-  const save = useUpdateEnvironmentModelPreferences(environmentId);
+  const shown = useSyncExternalStore(
+    preparing ? subscribeToNothing : favoriteWrites.subscribe,
+    favoriteWrites.read,
+    favoriteWrites.read,
+  );
+  const send = useAtomCommand(serverEnvironment.updateSettings, "model preferences update");
   const toggle = async (provider: ProviderInstanceId, model: string) => {
     if (!environmentId) return;
     const settings = registry.get(settingsAtom);
@@ -530,19 +540,32 @@ export function useEnvironmentModelFavorites(environmentId: EnvironmentId | null
     }
     const currentSettings = registry.get(settingsAtom) ?? settings;
     const favorite = !shownModelFavorites(
-      writes.read(),
+      favoriteWrites.read(),
       environmentId,
       currentSettings,
       getClientSettings(),
     ).some((entry) => entry.provider === provider && entry.model === model);
-    const patch = {
-      // Shown too: the first write claims the list with the favorites this client kept.
-      ...modelPreferencesMigrationPatch(currentSettings, getClientSettings()),
-      setModelFavorites: [{ provider, model, favorite }],
-    };
-    const settle = writes.add(environmentId, patch, currentSettings);
-    const result = await save(patch);
-    settle(result && AsyncResult.isSuccess(result) ? (registry.get(settingsAtom) ?? null) : null);
+    const failed = await favoriteWrites.save({
+      environmentId,
+      registry,
+      settings: settingsAtom,
+      connection: environmentCatalog.stateAtom(environmentId),
+      patch: {
+        // Shown too: the first write claims the list with the favorites this client kept.
+        ...modelPreferencesMigrationPatch(currentSettings, getClientSettings()),
+        setModelFavorites: [{ provider, model, favorite }],
+      },
+      send: (patch) => send({ environmentId, input: { patch } }),
+    });
+    if (failed && !isAtomCommandInterrupted(failed)) {
+      const error = squashAtomCommandFailure(failed);
+      toastManager.add({
+        type: "error",
+        title: m(msg("Model preferences not saved")),
+        description:
+          error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : undefined,
+      });
+    }
   };
   return {
     favorites: shownModelFavorites(

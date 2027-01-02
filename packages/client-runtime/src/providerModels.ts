@@ -15,12 +15,20 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import type * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, type Msg, msg, part, plural } from "gt-i18n";
+
+import type { SupervisorConnectionState } from "./connection/model.ts";
 
 import { readInstanceCustomModels, supportsCustomModels } from "./customModelEditor.ts";
 import { sortModelsForProviderInstance } from "./modelOrdering.ts";
 import { isReasoningControl } from "./modelTraits.ts";
 import type { ProviderInstanceDescription } from "./providerInstanceSettings.ts";
+import { type AtomCommandResult, isEnvironmentRpcUnavailable } from "./state/runtime.ts";
 
 const FILTER_THRESHOLD = 8;
 const FOLD_ROWS = 20;
@@ -269,10 +277,18 @@ interface ModelFavoriteWrite extends ModelPreferenceWrite {
   readonly environmentId: EnvironmentId;
 }
 
+/** The request never left: there was no connection to send it on. */
+const wasNeverSent = (result: AtomCommandResult<unknown, unknown>) => {
+  if (result._tag !== "Failure") return false;
+  const error = Cause.squash(result.cause);
+  return isEnvironmentRpcUnavailable(error) && error.outcomeUnknown !== true;
+};
+
 /**
- * A model picker's own star changes. Each shows at once and until the environment's settings
- * report it, and one that fails is taken back. Nothing is sent again after a lost connection:
- * the saved list shows instead.
+ * An app's star changes from its model pickers. Each shows at once and until the environment's
+ * settings report it, and one that fails is taken back. A star made with no connection was never
+ * sent, so it waits and is sent when the environment connects. One lost on its way is not sent
+ * again: its outcome is unknown, and the settings that arrive after the reconnect show it.
  */
 export function createModelFavoriteWrites() {
   let writes: ReadonlyArray<ModelFavoriteWrite> = [];
@@ -287,21 +303,53 @@ export function createModelFavoriteWrites() {
       return () => void listeners.delete(listener);
     },
     read: () => writes,
-    /** Shows `patch`. Call the result with the settings its reply found, or null when it failed. */
-    add: (environmentId: EnvironmentId, patch: ServerSettingsPatch, settings: SavedModelLists) => {
+    /** Shows `patch` and saves it. Resolves to the failure that took it back, or null. */
+    save: async <Result extends AtomCommandResult<unknown, unknown>>(input: {
+      readonly environmentId: EnvironmentId;
+      readonly patch: ServerSettingsPatch;
+      readonly registry: AtomRegistry.AtomRegistry;
+      readonly settings: Atom.Atom<SavedModelLists | null>;
+      readonly connection: Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>;
+      readonly send: (patch: ServerSettingsPatch) => Promise<Result>;
+    }) => {
+      const { environmentId, patch, registry } = input;
+      const current = registry.get(input.settings);
       const write: ModelFavoriteWrite = { environmentId, patch, saved: null };
       const kept = writes.filter(
         (other) =>
           other.environmentId !== environmentId ||
-          outstandingModelWrites([other], settings).length > 0,
+          (current !== null && outstandingModelWrites([other], current).length > 0),
       );
       set([...kept, write]);
-      return (saved: SavedModelLists | null) =>
+      const settle = (saved: SavedModelLists | null) =>
         set(
           writes.flatMap((other) =>
             other !== write ? [other] : saved === null ? [] : [{ ...write, saved }],
           ),
         );
+      const connected = () =>
+        Option.exists(
+          AsyncResult.value(registry.get(input.connection)),
+          ({ phase }) => phase === "connected",
+        );
+      const attempt = async (): Promise<Extract<Result, { readonly _tag: "Failure" }> | null> => {
+        const failed = await input.send(patch);
+        if (failed._tag === "Success") {
+          settle(registry.get(input.settings));
+          return null;
+        }
+        if (!wasNeverSent(failed) || connected()) {
+          settle(null);
+          return failed as Extract<Result, { readonly _tag: "Failure" }>;
+        }
+        const stop = registry.subscribe(input.connection, () => {
+          if (!connected()) return;
+          stop();
+          void attempt();
+        });
+        return null;
+      };
+      return attempt();
     },
   };
 }
