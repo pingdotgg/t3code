@@ -1,3 +1,5 @@
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as BrowserHost from "effect/ui/html/BrowserHost";
@@ -13,6 +15,7 @@ import { I18n } from "../i18n/I18n.ts";
 import { fileTypeIconStyle } from "../ui/fileTypeIcon.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 
+import { registerPopoutRoute, threadPath } from "./markdown/citations.ts";
 import { MarkdownHostPaths, MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
 import { markdownPlainText, renderWordsHtml, WordsMarkdown } from "./wordsMarkdown.ts";
 
@@ -704,5 +707,47 @@ it.live.each(["changeRequest", "mediaPage"] as const)(
         "online",
       ]);
       expect(container.querySelector("img[alt='screenshot']")).toBeNull();
+    }),
+);
+
+it.live(
+  "a quote whose reply the viewed thread's timeline shows opens there, as a fork's inherited one does, as apps/web (#71065)",
+  () =>
+    Effect.gen(function* () {
+      const citation = {
+        version: 1 as const,
+        environmentId: EnvironmentId.make("env-1"),
+        threadId: ThreadId.make("side-chat"),
+        messageId: MessageId.make("answer-0"),
+        text: "Answer 0",
+        start: 0,
+        end: 8,
+        prefix: "",
+        suffix: "",
+      };
+      const container = yield* mount(`${serializeAssistantCitation(citation)} Explain this part`);
+      const timeline = document.body.appendChild(document.createElement("div"));
+      timeline.dataset.threadTimeline = "fork";
+      const reply = timeline.appendChild(document.createElement("div"));
+      reply.dataset.assistantCitationSource = "answer-0";
+      timeline.append(container);
+      yield* Effect.addFinalizer(() => Effect.sync(() => timeline.remove()));
+      const opened: Array<string> = [];
+      for (const threadId of ["fork", "side-chat"]) {
+        const release = registerPopoutRoute(threadPath("env-1", threadId), () =>
+          opened.push(threadId),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(release));
+      }
+      const card = () =>
+        container.querySelector<HTMLAnchorElement>("[data-assistant-citation] a") ?? undefined;
+      yield* Effect.promise(() => expectElement.poll(card).toBeTruthy());
+
+      card()?.click();
+      expect(opened).toEqual(["fork"]);
+      // Without the reply in the timeline, it opens where it was taken.
+      reply.remove();
+      card()?.click();
+      expect(opened).toEqual(["fork", "side-chat"]);
     }),
 );
