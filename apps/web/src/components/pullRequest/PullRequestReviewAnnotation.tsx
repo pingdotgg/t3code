@@ -167,11 +167,14 @@ export function PendingReviewCommentCard({
 export function InlineReviewThreads({
   threads,
   deferred,
+  warmThreadId,
   renderThread,
 }: {
   threads: ReadonlyArray<PullRequestReviewThread>;
   /** Set for a folded file. The viewer still mounts its annotations, with no row to show. */
   deferred: boolean;
+  /** The one conversation drawn even while its file waits to open. */
+  warmThreadId: string | undefined;
   renderThread: (
     thread: PullRequestReviewThread,
     hidden: boolean,
@@ -230,7 +233,11 @@ export function InlineReviewThreads({
         </SharedTooltipTrigger>
       ) : null}
       {threads.map((thread) =>
-        renderThread(thread, thread.isResolved && !shown.has(thread.id), !hasOpened),
+        renderThread(
+          thread,
+          thread.isResolved && !shown.has(thread.id),
+          !hasOpened && thread.id !== warmThreadId,
+        ),
       )}
     </>
   );

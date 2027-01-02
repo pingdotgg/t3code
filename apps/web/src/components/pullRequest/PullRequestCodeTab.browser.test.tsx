@@ -113,6 +113,7 @@ const mocks = vi.hoisted(() => ({
   viewedPaths: null as ReadonlySet<string> | null,
   viewedListeners: new Set<() => void>(),
   conversationRenders: 0,
+  command: vi.fn(),
 }));
 
 function deliverViewedPaths(paths: ReadonlySet<string> | null) {
@@ -128,10 +129,10 @@ vi.mock(import("~/lib/observeIntersection"), async (original) => {
       mocks.holdNextPage ? () => {} : actual.observeIntersection(...args),
   };
 });
-vi.mock(import("~/state/use-atom-command"), async (original) => {
-  const command = vi.fn();
-  return { ...(await original()), useAtomCommand: (() => command) as never };
-});
+vi.mock(import("~/state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: (() => mocks.command) as never,
+}));
 vi.mock(import("~/components/RelativeTime"), () => ({
   RelativeTime: () => {
     mocks.conversationRenders += 1;
@@ -251,6 +252,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.diffCommits = [];
   mocks.viewedPaths = null;
   mocks.conversationRenders = 0;
+  mocks.command.mockReset();
   mocks.viewedListeners.clear();
   // The tab remembers folds and scroll per pull request for the session; each test starts fresh.
   const environmentId = EnvironmentId.make(expect.getState().currentTestName ?? "environment");
@@ -379,12 +381,16 @@ it("leaves another file's conversation alone during a review and still marks Shi
       ],
     },
   ];
-  reviewThreads.push({
-    ...reviewThreads[0]!,
-    id: "later",
-    path: "early-1.test.ts",
-    comments: [{ ...reviewThreads[0]!.comments[0]!, id: "c2", body: "Later question" }],
-  });
+  // One conversation is drawn early, so neither its neighbour nor the next file's may be.
+  for (const path of ["early-0.ts", "early-1.test.ts"]) {
+    reviewThreads.push({
+      ...reviewThreads[0]!,
+      id: path,
+      path,
+      line: 4,
+      comments: [{ ...reviewThreads[0]!.comments[0]!, id: path, body: "Later question" }],
+    });
+  }
   await using screen = await render(tab(0, null, undefined, undefined, reviewThreads), {
     container,
   });
@@ -396,7 +402,7 @@ it("leaves another file's conversation alone during a review and still marks Shi
     "Later question",
   );
   await expand.first().click();
-  await expect.element(screen.getByRole("button", { name: "Open · 1 comment" })).toBeVisible();
+  await expect.element(screen.getByText("Later question", { exact: true })).toBeVisible();
   // The checkbox is slotted into a shadow root, where Playwright's hit test rejects pointer clicks.
   const click = (index: number, shiftKey = false) =>
     checkboxes
@@ -419,7 +425,7 @@ it("leaves another file's conversation alone during a review and still marks Shi
   await expect.element(checkboxes.nth(0)).not.toBeChecked();
 });
 
-it("opens a file on its latest conversation and keeps the reply box through a fold", async () => {
+it("opens a file on its latest conversation and keeps its reply until it is sent", async () => {
   const { tab } = setup({ paged: true });
   mocks.shortPages = true;
   const reviewTab = (body: string, isResolved = false) => {
@@ -440,7 +446,7 @@ it("opens a file on its latest conversation and keeps the reply box through a fo
         },
       ],
     });
-    // The first file with a conversation is drawn early, so the second one is under test.
+    // The first conversation is drawn early, so the second one is under test.
     const element = tab(0, null, undefined, undefined, [
       thread("early-0.ts", "Hi", false),
       thread("late.ts", body, isResolved),
@@ -472,7 +478,7 @@ it("opens a file on its latest conversation and keeps the reply box through a fo
   await screen.getByRole("button", { name: "Reply", exact: true }).click();
   const input = screen.getByRole("textbox", { name: "Reply to this conversation" });
   await input.fill("Unsent reply");
-  const box = input.element();
+  let box = input.element();
 
   await collapse.click();
   await expect.element(collapse).not.toBeInTheDocument();
@@ -482,6 +488,43 @@ it("opens a file on its latest conversation and keeps the reply box through a fo
   await expect.element(input).toHaveValue("Unsent reply");
   // The same element, so the cursor and undo history are kept too.
   expect(input.element()).toBe(box);
+
+  // Remounted folded, the box comes back before its file opens, so opening does not move focus.
+  await collapse.click();
+  await expect.element(collapse).not.toBeInTheDocument();
+  await screen.rerender(<div />);
+  await screen.rerender(reviewTab("Latest wording"));
+  box = await vi.waitFor(() => {
+    const restored = container.querySelector("textarea");
+    expect(restored, "reply box restored in a folded file").not.toBeNull();
+    return restored!;
+  });
+  await expect.element(collapse).not.toBeInTheDocument();
+  await expand.click();
+  await expect.element(input).toBeVisible();
+  await expect.element(input).toHaveValue("Unsent reply");
+  expect(input.element()).toBe(box);
+
+  const sent = () => mocks.command.mock.calls.map(([call]) => call.input.body);
+  mocks.command.mockResolvedValue({ _tag: "Failure" });
+  const shortcut = { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true };
+  box.dispatchEvent(new KeyboardEvent("keydown", { ...shortcut, isComposing: true }));
+  await input.fill("");
+  box.dispatchEvent(new KeyboardEvent("keydown", shortcut));
+  const send = screen.getByRole("button", { name: "Reply", exact: true });
+  await expect.element(send).toBeDisabled();
+  await input.fill("Retried reply");
+  await send.click();
+  await vi.waitFor(() => expect(sent()).toEqual(["Retried reply"]));
+  await expect.element(send).toBeEnabled();
+  await expect.element(input).toHaveValue("Retried reply");
+
+  mocks.command.mockResolvedValue({ _tag: "Success" });
+  await send.click();
+  await expect.element(input).not.toBeInTheDocument();
+  expect(sent()).toEqual(["Retried reply", "Retried reply"]);
+  await send.click();
+  await expect.element(input).toHaveValue("");
 });
 
 function pagedContainer() {

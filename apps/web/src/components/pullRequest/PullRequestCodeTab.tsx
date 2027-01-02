@@ -1458,10 +1458,11 @@ function PullRequestCodeTab({
   // Derived below the last hook: a value used on both sides of one would keep the compiler from
   // caching this renderer, and a new one redraws every file's conversations.
   const reviewKey = pullRequestReviewKey(reference);
-  // The first comment drawn costs far more than later ones, so one file pays that before a click.
-  const firstReviewedFileKey = annotatedFiles.find(({ annotations }) =>
-    annotations.some(({ metadata }) => metadata.threads.length > 0),
-  )?.fileKey;
+  // The first comment drawn costs far more than later ones, so one conversation pays that before a
+  // click. Resolved ones draw no comment.
+  const warmThreadId = annotatedFiles
+    .flatMap(({ annotations }) => annotations.flatMap(({ metadata }) => metadata.threads))
+    .find((thread) => !thread.isResolved)?.id;
   const renderAnnotation = (
     ...[annotation, , item]: CodeViewAnnotationArgs<ReviewAnnotationGroup>
   ) => {
@@ -1491,7 +1492,8 @@ function PullRequestCodeTab({
         ) : null}
         <InlineReviewThreads
           threads={annotation.metadata.threads}
-          deferred={item.collapsed === true && item.id !== firstReviewedFileKey}
+          deferred={item.collapsed === true}
+          warmThreadId={warmThreadId}
           renderThread={renderThreadCard}
         />
         {annotation.metadata.pending.map((comment) => (
