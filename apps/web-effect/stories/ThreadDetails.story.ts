@@ -12,10 +12,13 @@ import * as Effect from "effect/Effect";
 import { AppMessage, AppNoDeps } from "../src/components/App.ts";
 import { ThreadPopoutResult, ThreadPopoutWindow } from "../src/components/app/threadPopout.ts";
 import {
+  type PopoutDialogArgs,
   type PopoutMenuArgs,
   PopoutMenuResult,
+  SidebarPopoutDialog,
   SidebarPopoutMenu,
 } from "../src/components/sidebar/popoutMenu.ts";
+import { SidebarMessage } from "../src/components/sidebar/sidebarSchema.ts";
 import { ThreadViewEvents } from "../src/components/ThreadView.ts";
 import { FitDetailsDensity } from "../src/components/thread/details/detailsDensity.ts";
 import { TrackChatCanvas } from "../src/components/thread/mounts.ts";
@@ -285,6 +288,72 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: /^Release notes/ })).toBeAbsent();
       assert.isNotNull(server.shell.thread("parent-1")?.archivedAt ?? null);
       assert.isNull(server.shell.thread(THREAD)?.archivedAt ?? null);
+    }).pipe(Effect.provide(withParent())),
+);
+
+it.effect(
+  "the parent's menu in a popped-out thread asks its delete and custom snooze in that window, and has no Rename, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const popped = { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make(THREAD) };
+      play.root.send(AppMessage.RequestedThreadPopout({ thread: popped, open: true }));
+      yield* play.mounted(
+        ThreadPopoutWindow,
+        ThreadPopoutResult.Opened({ name: "t3-thread-popout:1" }),
+      );
+      const openParentMenu = play.mounted(
+        ThreadPopoutWindow,
+        ThreadPopoutResult.Emitted({
+          event: ThreadViewEvents.RequestedThreadMenu({
+            threadId: ThreadId.make("parent-1"),
+            x: 40,
+            y: 40,
+          }),
+        }),
+      );
+      const mountArgs = <A>(name: string) =>
+        Effect.map(TestHost.TestHost, (test) => {
+          const entry = test.host.mounts().find((item) => item.mount.name === name);
+          return entry?.mount.args as A | undefined;
+        });
+
+      yield* openParentMenu;
+      // apps/web's origin menu draws no title editor, so its Rename is off.
+      const menu = yield* mountArgs<PopoutMenuArgs>("SidebarPopoutMenu");
+      assert.isTrue(menu?.items.find((item) => item.id === "rename")?.disabled);
+
+      yield* play.mounted(SidebarPopoutMenu, PopoutMenuResult.Picked({ menuItemId: "delete" }));
+      // Not over the main window.
+      yield* play.expect(HtmlLocator.role("alertdialog")).toBeAbsent();
+      const asked = yield* mountArgs<PopoutDialogArgs>("SidebarPopoutDialog");
+      assert.deepStrictEqual(asked?.popout, popped);
+      assert.strictEqual(asked?.confirm?.kind, "delete-threads");
+      assert.strictEqual(asked?.confirm?.title, "Release notes");
+      // Cancelled there, nothing is deleted and the dialog goes.
+      yield* play.mounted(SidebarPopoutDialog, SidebarMessage.CancelledDialog());
+      assert.isUndefined(yield* mountArgs<PopoutDialogArgs>("SidebarPopoutDialog"));
+
+      yield* openParentMenu;
+      yield* play.mounted(
+        SidebarPopoutMenu,
+        PopoutMenuResult.Picked({ menuItemId: "snooze:custom" }),
+      );
+      yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
+      const snooze = yield* mountArgs<PopoutDialogArgs>("SidebarPopoutDialog");
+      assert.deepStrictEqual(snooze?.popout, popped);
+      assert.isDefined(snooze?.customSnoozeOpenedAt);
+      assert.isUndefined(snooze?.confirm);
+      yield* play.mounted(SidebarPopoutDialog, SidebarMessage.CancelledDialog());
+
+      // Its answer there runs in the main window's sidebar, on the parent.
+      yield* openParentMenu;
+      yield* play.mounted(SidebarPopoutMenu, PopoutMenuResult.Picked({ menuItemId: "delete" }));
+      yield* play.mounted(SidebarPopoutDialog, SidebarMessage.ConfirmedDialog());
+      yield* play.expect(HtmlLocator.role("button", { name: /^Release notes/ })).toBeAbsent();
+      assert.isUndefined(server.shell.thread("parent-1"));
+      assert.isDefined(server.shell.thread(THREAD));
     }).pipe(Effect.provide(withParent())),
 );
 

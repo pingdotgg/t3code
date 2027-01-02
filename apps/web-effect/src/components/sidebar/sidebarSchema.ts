@@ -156,6 +156,8 @@ export const SidebarMenu = Schema.Union([
     ...MenuAnchor,
     /** Drawn in this popped-out thread's window, where it was asked, as apps/web's menus. */
     popout: Schema.optional(ScopedThreadRef),
+    /** The thread header's parent link asked for it, where no title editor is drawn. */
+    origin: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({ target: Schema.Literal("project"), project: ScopedProjectRef, ...MenuAnchor }),
   /** An unsent draft's menu, by its `UnsentDraft` key. */
@@ -247,6 +249,15 @@ export const PaletteLinkedThreads = Schema.Array(
   Schema.Struct({ thread: ScopedThreadRef, title: Schema.String, archived: Schema.Boolean }),
 );
 
+/** The sidebar's delete, archive or unpin question. */
+export const SidebarConfirm = Schema.Struct({
+  kind: Schema.Literals(["delete-threads", "archive-thread", "unpin-threads"]),
+  threads: Schema.Array(ScopedThreadRef),
+  title: Schema.String,
+  /** Asked from a menu in this popped-out thread's window, which draws the dialog. */
+  popout: Schema.optional(ScopedThreadRef),
+});
+
 export const SidebarModel = Schema.Struct({
   /** What the shown thread's chat publishes of apps/web's threadShortcutContext. */
   shortcutContext: Schema.Record(Schema.String, Schema.Boolean),
@@ -309,15 +320,15 @@ export const SidebarModel = Schema.Struct({
   ),
   selection: Schema.Array(ScopedThreadRef),
   selectionAnchor: Schema.NullOr(ScopedThreadRef),
-  confirm: Schema.NullOr(
+  confirm: Schema.NullOr(SidebarConfirm),
+  /** The threads the shared custom snooze dialog is open for. */
+  customSnooze: Schema.NullOr(
     Schema.Struct({
-      kind: Schema.Literals(["delete-threads", "archive-thread", "unpin-threads"]),
       threads: Schema.Array(ScopedThreadRef),
-      title: Schema.String,
+      /** Asked from a menu in this popped-out thread's window, which draws the dialog. */
+      popout: Schema.optional(ScopedThreadRef),
     }),
   ),
-  /** The threads the shared custom snooze dialog is open for. */
-  customSnooze: Schema.NullOr(Schema.Struct({ threads: Schema.Array(ScopedThreadRef) })),
   /**
    * apps/web's ThreadGroupDialog: adding threads to a group (`add`), or renaming or ungrouping a
    * group's members. `name` is the field as typed.
