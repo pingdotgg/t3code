@@ -447,14 +447,16 @@ const checkpointLfsStorageCases = [
 ];
 
 it.effect.each(checkpointLfsStorageCases)(
-  "checkpoint staging moves Git LFS objects into configured storage $configuredStorage (prepared after a timeout: $prepared)",
+  "checkpoints budget only new Git LFS objects in storage $configuredStorage (prepared after a timeout: $prepared)",
   ({ configuredStorage, prepared }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const live = yield* VcsProcess.VcsProcess;
       let timeOut = false;
-      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      const driver = yield* GitVcsDriver.makeVcsDriverShape({
+        checkpointNewObjectsMaxBytes: 8_192,
+      }).pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) =>
             timeOut && input.args.includes("add") && (input.timeoutMs ?? 30_000) <= 30_000
@@ -495,23 +497,29 @@ it.effect.each(checkpointLfsStorageCases)(
       yield* git(["config", "filter.lfs-standin.required", "true"]);
       if (configuredStorage !== undefined) yield* git(["config", "lfs.storage", configuredStorage]);
       yield* fs.writeFileString(path.join(cwd, ".gitattributes"), "*.npz filter=lfs-standin\n");
-      yield* fs.writeFileString(path.join(cwd, "weights.npz"), "large untracked data\n");
+      const weights = "a".repeat(32_768);
+      yield* fs.writeFileString(path.join(cwd, "weights.npz"), weights);
       // Older than the index, so Git trusts its stat data instead of filtering it again.
       yield* fs.utimes(path.join(cwd, "weights.npz"), 1_700_000_000, 1_700_000_000);
 
-      if (prepared) {
+      const prepareAfterTimeout = Effect.fnUntraced(function* (ref: CheckpointRef) {
         const jobs: Array<Effect.Effect<void, VcsError>> = [];
         timeOut = true;
-        yield* Effect.flip(
+        const capture = yield* Effect.result(
           driver.checkpoints.captureCheckpoint({
             cwd,
-            checkpointRef,
+            checkpointRef: ref,
             onStagingTimeout: (job) => jobs.push(job),
           }),
         );
-        yield* jobs[0]!;
         timeOut = false;
-      }
+        assert.isTrue(
+          capture._tag === "Failure" && capture.failure._tag === "VcsProcessTimeoutError",
+        );
+        assert.lengthOf(jobs, 1);
+        yield* jobs[0]!;
+      });
+      if (prepared) yield* prepareAfterTimeout(checkpointRef);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
       const pointer = yield* git(["show", `${checkpointRef}:weights.npz`]);
@@ -521,9 +529,34 @@ it.effect.each(checkpointLfsStorageCases)(
         yield* fs.readFileString(
           path.join(storage, "objects", oid.slice(0, 2), oid.slice(2, 4), oid),
         ),
-        "large untracked data\n",
+        weights,
       );
       assert.isFalse(yield* fs.exists(path.join(storage, "tmp")));
+
+      // A second path forces the filter to write another private copy of the same object.
+      const copy = path.join(cwd, "copy.npz");
+      yield* fs.writeFileString(copy, weights);
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: CheckpointRef.make(`${checkpointRef}-copy`),
+      });
+      const before = yield* fs.readDirectory(storage, { recursive: true });
+
+      yield* fs.writeFileString(copy, "b".repeat(32_768));
+      const changed = { cwd, checkpointRef: CheckpointRef.make(`${checkpointRef}-changed`) };
+      // An unborn HEAD prevents preparation from saving a reusable capture index.
+      if (prepared) yield* git(["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+      const result = yield* Effect.result(
+        prepared
+          ? prepareAfterTimeout(changed.checkpointRef)
+          : driver.checkpoints.captureCheckpoint(changed),
+      );
+      assert.strictEqual(result._tag, "Failure");
+      if (result._tag === "Failure") {
+        assert.strictEqual(result.failure._tag, "VcsCheckpointSizeLimitError");
+      }
+      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef(changed));
+      assert.sameMembers(yield* fs.readDirectory(storage, { recursive: true }), before);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -1633,7 +1666,7 @@ it.effect.each([1_700_000_000])(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as const)(
+it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref", "stray"] as const)(
   "checkpoint authorship uses local evidence or full fallback ($0)",
   (mode) =>
     Effect.gen(function* () {
@@ -1642,23 +1675,31 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
       const driver = yield* GitVcsDriver.makeVcsDriverShape();
       const liveProcess = yield* VcsProcess.VcsProcess;
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-authorship-" });
+      yield* runGit(cwd, ["-c", "init.defaultRefFormat=files", "init"]);
       const { git } = yield* makeCheckpointFixture(driver, cwd);
       yield* git(["commit", "-am", "baseline"]);
       const fromCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/authorship/from");
       const toCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/authorship/to");
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
-      if (mode !== "local" && mode !== "exit") {
-        yield* fs.writeFileString(path.join(cwd, "imported.txt"), "upstream\n");
-        yield* git(["add", "."]);
-        const tree = (yield* git(["write-tree"])).stdout.trim();
-        const imported = (yield* git([
-          "commit-tree",
-          tree,
-          "-p",
-          "HEAD",
+      const imports = mode !== "local" && mode !== "exit";
+      if (imports) {
+        const commitTree = Effect.fnUntraced(function* (file: string, parent: string) {
+          yield* fs.writeFileString(path.join(cwd, file), "upstream\n");
+          yield* git(["add", "."]);
+          const tree = (yield* git(["write-tree"])).stdout.trim();
+          return (yield* git(["commit-tree", tree, "-p", parent, "-m", file])).stdout.trim();
+        });
+        // Made on another branch here; only that branch's reflog records it.
+        const shared = yield* commitTree("shared.txt", "HEAD");
+        yield* git([
+          "update-ref",
+          "--create-reflog",
           "-m",
-          "upstream",
-        ])).stdout.trim();
+          "commit: shared",
+          "refs/heads/team/side",
+          shared,
+        ]);
+        const imported = yield* commitTree("imported.txt", shared);
         yield* git([
           "update-ref",
           "--create-reflog",
@@ -1668,6 +1709,25 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
           imported,
         ]);
         yield* git(["reset", "--hard", imported]);
+        // Holds the same commits, but its reflog has nothing since the checkpoint.
+        yield* driver.execute({
+          operation: "checkpoint-test",
+          cwd,
+          args: [
+            "update-ref",
+            "--create-reflog",
+            "-m",
+            "fetch",
+            "refs/remotes/origin/idle",
+            imported,
+          ],
+          env: { GIT_COMMITTER_DATE: "@1700000000 +0000" },
+        });
+        if (mode === "stray") {
+          // A volume that ignores case can leave a reflog under a name Git does not list.
+          const logs = path.join(cwd, ".git/logs/refs/remotes/origin");
+          yield* fs.copyFile(path.join(logs, "main"), path.join(logs, "Other"));
+        }
       }
       yield* fs.writeFileString(path.join(cwd, "local.txt"), "local\n");
       yield* git(["add", "."]);
@@ -1679,9 +1739,13 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
       });
 
       const reflogScopes: string[] = [];
+      const searchedRefs: string[] = [];
       const queryDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) => {
+            if (input.args.includes("--contains")) {
+              searchedRefs.push(String(input.stdin ?? input.args.at(-1)));
+            }
             if (mode === "non-UTF-8 refs" && input.args.includes("for-each-ref")) {
               return liveProcess
                 .run(input)
@@ -1724,8 +1788,20 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
           fromCheckpointRef,
           toCheckpointRef,
         }),
-        new Set(["local.txt"]),
+        new Set(imports ? ["shared.txt", "local.txt"] : ["local.txt"]),
       );
+      // Git before 2.45 echoes the flag. It and other platforms keep searching every ref.
+      const refFormat = (yield* git(["rev-parse", "--show-ref-format"])).stdout.trim();
+      if (imports) {
+        const narrowed =
+          HostProcess.Platform.defaultValue() === "linux" &&
+          refFormat === "files" &&
+          mode !== "stray";
+        assert.strictEqual(
+          searchedRefs[0],
+          narrowed ? "refs/remotes/origin/main\n" : "refs/remotes",
+        );
+      }
       assert.deepEqual(
         reflogScopes,
         {
@@ -1735,6 +1811,7 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
           exit: ["HEAD"],
           "non-UTF-8 refs": ["HEAD", "--remotes", "worktree HEADs and --branches"],
           "pruned ref": ["HEAD", "refs", "worktree HEADs"],
+          stray: ["HEAD", "refs", "worktree HEADs"],
         }[mode],
       );
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),

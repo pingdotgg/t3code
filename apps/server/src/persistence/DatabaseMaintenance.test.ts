@@ -400,7 +400,6 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
             INSERT OR REPLACE INTO orchestration_v2_projection_metadata (
               projection_name, schema_version, last_sequence, updated_at
             ) VALUES
-              ('thread-projections', 1, 120, '1960-01-01T00:00:00.000Z'),
               ('event-log-prune-mark', 1, 120, '1960-01-01T00:00:00.000Z')
           `;
           }).pipe(Effect.provide(open));
@@ -460,7 +459,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           `;
           }).pipe(Effect.provide(open));
           const repaired = yield* maintenance.compact(dbPath, yield* maintenance.inspect(dbPath));
-          assert.equal(repaired.deletedEventCount, 2);
+          assert.equal(repaired.deletedEventCount, 4);
           assert.deepEqual(yield* readState, {
             events: ["event-120", "event-180"],
             problems: ["ok"],

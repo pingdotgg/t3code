@@ -483,7 +483,7 @@ export function PullRequestSection({
   openKey?: string;
   defaultOpen?: boolean;
   keepMounted?: boolean;
-  /** Reopens the section each time a link reveals it. */
+  /** Reopens the section each time it increases. */
   revealCount?: number;
   actions?: ReactNode;
   children: ReactNode;
@@ -1385,7 +1385,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                 {commentOrder === "oldest" ? showOldestCommentsButton : null}
                 {visibleItems.map(renderItem)}
                 {commentOrder === "newest" ? showOldestCommentsButton : null}
-                {shownConversations > COMMENT_PAGE ? (
+                {visibleItems.length > COMMENT_PAGE ? (
                   <Button
                     size="sm"
                     variant="ghost"

@@ -9,6 +9,11 @@ import {
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
 import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
+import {
+  createModelFavoriteWrites,
+  favoriteModelPatch,
+  shownModelFavorites,
+} from "@t3tools/client-runtime/provider-models";
 import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -25,11 +30,7 @@ import {
   normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import {
-  modelFavoriteChanges,
-  resolveModelFavoriteSlug,
-  resolveModelPreferences,
-} from "@t3tools/shared/serverSettings";
+import { resolveModelFavoriteSlug, resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -42,6 +43,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { Platform } from "nitro-ui-core";
 import {
@@ -59,6 +61,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences } from "../../state/preferences.ts";
+import { environmentCatalog } from "../../state/environmentCatalog.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
@@ -306,6 +309,7 @@ function RailItemView(props: RailRowMap["rail"]) {
             color={props.selected ? theme.foreground : theme.secondary}
           />
         ) : (
+          // Fading an account's badge would make its letters too faint to read.
           // Android clips a faded view to its bounds, and the badge hangs outside the icon's.
           <View
             layout={{
@@ -314,7 +318,7 @@ function RailItemView(props: RailRowMap["rail"]) {
               justifyContent: "center",
               alignItems: "center",
             }}
-            style={{ opacity: props.selected ? 1 : 0.72 }}
+            style={{ opacity: props.selected || props.badge?.showBadge ? 1 : 0.72 }}
           >
             <ProviderInstanceIcon
               driver={props.driver}
@@ -779,6 +783,8 @@ function EmptyView(props: { readonly message: string }) {
   );
 }
 
+const favoriteWrites = createModelFavoriteWrites();
+
 function ModelPickerContent() {
   const theme = useTheme();
   const m = useMessages();
@@ -816,7 +822,11 @@ function ModelPickerContent() {
   const current = draftTarget ? draftCurrent : threadPicks.current;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
-  const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
+  const favorites = shownModelFavorites(
+    useSyncExternalStore(favoriteWrites.subscribe, favoriteWrites.read),
+    target?.environmentId ?? null,
+    config?.settings ?? DEFAULT_SERVER_SETTINGS,
+  );
   const providers = config?.providers ?? [];
   // A favorite saved under an alias sits on its catalog row.
   const favoriteKeys = new Set(
@@ -928,20 +938,33 @@ function ModelPickerContent() {
       toggleFavorite: (option) => {
         const settings = config?.settings;
         if (target === null || !settings) return;
-        void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-          environmentId: target.environmentId,
-          input: {
-            patch: {
-              setModelFavorites: modelFavoriteChanges(
-                providers,
-                favorites,
-                { provider: option.selection.instanceId, model: option.selection.model },
-                !favoriteKeys.has(option.key),
-              ),
-              // A first write claims the list, as apps/mobile's migration does.
-              ...(settings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
-            },
-          },
+        const { environmentId } = target;
+        // Read now, not at render: a second tap can come before the first one shows.
+        const shown = shownModelFavorites(favoriteWrites.read(), environmentId, settings);
+        const row = { provider: option.selection.instanceId, model: option.selection.model };
+        const patch = favoriteModelPatch(
+          settings,
+          providers,
+          resolveModelPreferences(settings).favorites,
+          row.provider,
+          row.model,
+          !shown.some(
+            (favorite) =>
+              favorite.provider === row.provider &&
+              resolveModelFavoriteSlug(providers, favorite) === row.model,
+          ),
+        );
+        void favoriteWrites.save({
+          environmentId,
+          registry: appAtomRegistry,
+          patch,
+          settings: serverEnvironment.settingsValueAtom(environmentId),
+          sessions: environmentCatalog.sessionGenerationAtom(environmentId),
+          send: (patch) =>
+            runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+              environmentId,
+              input: { patch },
+            }),
         });
       },
       setOption: (id, value) => {
