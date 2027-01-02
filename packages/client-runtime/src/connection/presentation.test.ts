@@ -169,7 +169,7 @@ describe("unsavedSshHosts", () => {
     port,
     source: "known-hosts",
   });
-  const config = (configuredPort?: number | null): DesktopDiscoveredSshHost => ({
+  const config = (configuredPort?: number): DesktopDiscoveredSshHost => ({
     ...base,
     hostname: "box.example",
     port: null,
@@ -187,8 +187,12 @@ describe("unsavedSshHosts", () => {
       2223,
       [config(2222)],
     ],
-    ["a sibling of the default port", [config(), known(2223)], 22, [known(2223)]],
-    ["nothing when the config port is unknown", [config(null)], 2222, []],
+    [
+      "only the sibling when the config port is unknown",
+      [config(), known(2223)],
+      2222,
+      [known(2223)],
+    ],
   ] as const)("keeps %s", (_name, hosts, port, expected) => {
     expect(unsavedSshHosts(hosts, [saved(port)])).toEqual(expected);
   });

@@ -119,7 +119,7 @@ describe("ssh config", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("reports the port SSH config gives hosts listed without one", () =>
+  it.effect("reports a port for hosts listed without one only when the user config sets it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -152,8 +152,8 @@ describe("ssh config", () => {
           ["box", null, 2222],
           ["box", 2223, undefined],
           ["other.lab", null, 2200],
-          ["plain", null, undefined],
-          ["unsure", null, null],
+          ["plain", null, 22],
+          ["unsure", null, undefined],
         ],
       );
     }).pipe(Effect.provide(NodeServices.layer)),

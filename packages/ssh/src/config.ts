@@ -226,8 +226,12 @@ function resolveConfiguredPort(alias: string, rules: ReadonlyArray<HostRule>) {
   return port === undefined ? "22" : (port ?? "*");
 }
 
-function configuredPortHint(port: string): Pick<DesktopDiscoveredSshHost, "configuredPort"> {
-  return port === "22" ? {} : { configuredPort: port === "*" ? null : Number(port) };
+function configuredPortHint(
+  alias: string,
+  rules: ReadonlyArray<HostRule>,
+): Pick<DesktopDiscoveredSshHost, "configuredPort"> {
+  const port = resolveConfiguredValue(alias, "port", rules);
+  return port == null ? {} : { configuredPort: Number(port) };
 }
 
 const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
@@ -424,7 +428,7 @@ export const discoverSshHosts = Effect.fnUntraced(
         hostname: hostname ?? alias,
         username: null,
         port: null,
-        ...configuredPortHint(port),
+        ...configuredPortHint(alias, hostNameRules),
         source: "ssh-config",
       });
     }
@@ -445,9 +449,7 @@ export const discoverSshHosts = Effect.fnUntraced(
         hostname,
         username: null,
         port,
-        ...(port === null
-          ? configuredPortHint(resolveConfiguredPort(hostname, hostNameRules))
-          : {}),
+        ...(port === null ? configuredPortHint(hostname, hostNameRules) : {}),
         source: "known-hosts",
       });
     }
