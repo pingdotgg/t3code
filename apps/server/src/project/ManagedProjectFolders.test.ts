@@ -628,6 +628,36 @@ it.effect("starts named projects in the chosen projects folder only while it exi
         const created = yield* create;
         assert.equal(created.workspaceRoot, path.join(baseDir, "code", "pinball-stats"));
 
+        // A folder picked for one project replaces the setting for that project.
+        const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-picked-" });
+        const parentDirectory = path.join(outside, "picked");
+        const pickIn = (folder: string) =>
+          folders.createNamedProject({
+            name: "Pinball Stats",
+            useProjectsFolder: true,
+            parentDirectory: folder,
+          });
+        const pick = pickIn(parentDirectory);
+        const gone = yield* Effect.flip(pick);
+        assert.include(
+          gone.message,
+          `${parentDirectory} does not exist. Choose another project location.`,
+        );
+        yield* fileSystem.makeDirectory(parentDirectory);
+        assert.equal((yield* pick).workspaceRoot, path.join(parentDirectory, "pinball-stats"));
+
+        // T3's own folders stay its own, also through a link. Its projects folder is meant for this.
+        const link = path.join(outside, "link");
+        yield* fileSystem.symlink(baseDir, link);
+        for (const reserved of [baseDir, path.join(link, "code")]) {
+          const refused = yield* Effect.flip(pickIn(reserved));
+          assert.include(refused.message, `T3 Code keeps its own files in ${reserved}.`);
+        }
+        yield* fileSystem.makeDirectory(path.join(folders.namedProjectsRoot, "games"), {
+          recursive: true,
+        });
+        yield* pickIn(path.join(folders.namedProjectsRoot, "games"));
+
         // Older clients preview T3's own folder, so theirs still goes there.
         const legacy = yield* folders.createNamedProject({ name: "Pinball Stats" });
         assert.equal(legacy.workspaceRoot, path.join(folders.namedProjectsRoot, "pinball-stats"));
@@ -709,6 +739,49 @@ it.effect(
         },
       );
     }),
+);
+
+it.effect("leaves a file alone that took the new project's place before cleanup", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-picked-" });
+    const link = path.join(outside, "link");
+    const other = path.join(outside, "other", "pinball-stats");
+    yield* fileSystem.makeDirectory(path.join(outside, "picked"));
+    yield* fileSystem.makeDirectory(path.dirname(other));
+    yield* fileSystem.writeFileString(other, "mine");
+    const pointLinkAt = (folder: string) =>
+      fileSystem
+        .remove(link, { force: true })
+        .pipe(Effect.andThen(fileSystem.symlink(path.join(outside, folder), link)), Effect.orDie);
+    // Before the ownership check fails, and between it and the first Git command.
+    for (const swapsFirst of [true, false]) {
+      yield* pointLinkAt("picked");
+      yield* withScratch(
+        () =>
+          ManagedProjectFolders.ManagedProjectFolders.pipe(
+            Effect.flatMap((folders) =>
+              folders.createNamedProject({ name: "Pinball Stats", parentDirectory: link }),
+            ),
+            Effect.flip,
+          ),
+        {
+          projects: (real) => ({
+            ...real,
+            getByWorkspaceRoot: (root, options) =>
+              swapsFirst
+                ? pointLinkAt("other").pipe(Effect.andThen(real.getByWorkspaceRoot(root, options)))
+                : real
+                    .getByWorkspaceRoot(root, options)
+                    .pipe(Effect.ensuring(pointLinkAt("other"))),
+          }),
+        },
+      );
+      assert.equal(yield* fileSystem.readFileString(other), "mine");
+      yield* fileSystem.remove(path.join(outside, "picked", "pinball-stats"));
+    }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("preserves an owned named project folder when interrupted after commit", () =>

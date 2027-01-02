@@ -3,6 +3,7 @@ import { AddProjectNewScreen } from "./AddProjectScreen";
 
 type AddProjectNewRouteParams = {
   readonly environmentId?: string | string[];
+  readonly newProjectParent?: string | string[];
 };
 
 export function AddProjectNewRoute({

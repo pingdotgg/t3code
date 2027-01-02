@@ -94,6 +94,7 @@ vi.mock("@react-navigation/native", () => ({
   CommonActions: { reset: (input: unknown) => input },
   StackActions: {
     push: (name: string, params: unknown) => ({ type: "PUSH", payload: { name, params } }),
+    popTo: (name: string, params: unknown) => ({ type: "POP_TO", payload: { name, params } }),
   },
 }));
 vi.mock("react-native-safe-area-context", () => ({
@@ -490,4 +491,22 @@ describe("local project navigation", () => {
       expect(navigation.getState().routes).toEqual([navigation.home]);
     },
   );
+});
+
+it("hands a picked project location back to New project instead of adding it", () => {
+  state.navigationState = undefined;
+  state.scopes = new Set([AuthOrchestrationOperateScope]);
+  state.projects = [];
+  state.dispatch.mockReset();
+  const params = { environmentId: "environment", newProjectParent: "/srv/code" };
+  findAction(
+    renderScreen(() => AddProjectLocalFolderScreen(params)),
+    "Use folder",
+  )!();
+
+  expect(state.dispatch).toHaveBeenCalledWith({
+    type: "POP_TO",
+    payload: { name: "AddProjectNew", params },
+  });
+  expect(state.projects).toEqual([]);
 });

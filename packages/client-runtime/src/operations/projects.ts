@@ -413,6 +413,9 @@ export function getNewProjectPathPreview(newProjectsRoot: string, name: string):
   return getCloneDestinationPath(newProjectsRoot, newProjectFolderName(name));
 }
 
+/** Asks `createNew`'s permission check whether projects may go in a picked folder. */
+export const PICKED_NEW_PROJECT_PARENT = { parentDirectory: "/" } as const;
+
 export interface NewProjectPublishTarget {
   readonly definition: SourceControlDefinition;
   readonly owner: string | null;

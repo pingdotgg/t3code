@@ -23,6 +23,7 @@ import {
   isMissingCloneParentBrowseFailure,
   normalizePastedCloneUrl,
   parseAddProjectRemoteSource,
+  PICKED_NEW_PROJECT_PARENT,
   resolveAddProjectEnvironment,
   resolveAddProjectPath,
   sortAddProjectProviderSources,
@@ -468,6 +469,8 @@ function FolderBrowser(props: {
   readonly onNavigate: (path: string) => void;
   /** A clone's folder name: browsing keeps it on the end of the path. */
   readonly pinnedDirectoryName?: string;
+  /** Adds a "Use default" row for the environment's projects folder. */
+  readonly onUseDefault?: (() => void) | undefined;
   readonly disabled?: boolean;
 }) {
   const theme = useTheme();
@@ -517,6 +520,16 @@ function FolderBrowser(props: {
   };
   return (
     <GroupedSection title={m(msg("Browse folders"))}>
+      {props.onUseDefault ? (
+        <GroupedRow
+          key="default"
+          icon="folder"
+          iconColor={theme.iconMuted}
+          title={m(msg("Use default"))}
+          subtitle={environment.newProjectsRoot ?? undefined}
+          onPress={props.onUseDefault}
+        />
+      ) : null}
       {!access.canReadFiles && !access.isPending ? (
         <Text
           key="no-access"
@@ -572,8 +585,9 @@ type WorkspaceFolderTarget = DetailRoutes["ThreadWorkspaceFolder"];
 function LocalFolderScreen(props: {
   readonly environmentId: EnvironmentId;
   readonly workspace?: WorkspaceFolderTarget;
+  readonly newProjectParent?: string | undefined;
 }) {
-  const { workspace } = props;
+  const { workspace, newProjectParent } = props;
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<AnyStack>();
@@ -582,9 +596,19 @@ function LocalFolderScreen(props: {
     environment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
-  const { path, readPath, fieldProps, browseTo, resolveHomePath } = usePathInput(environment);
+  const { path, readPath, fieldProps, browseTo, resolveHomePath } = usePathInput(
+    environment && newProjectParent
+      ? { ...environment, baseDirectory: newProjectParent }
+      : environment,
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const pickParent = (parent: string) =>
+    navigation.popTo("AddProjectNew", {
+      environmentId: props.environmentId,
+      newProjectParent: parent,
+    });
 
   const submit = async () => {
     if (environment === null || !canCreate || submitting) return;
@@ -603,6 +627,10 @@ function LocalFolderScreen(props: {
     );
     if (!resolved.ok) {
       setError(resolved.error);
+      return;
+    }
+    if (newProjectParent !== undefined) {
+      pickParent(resolved.path);
       return;
     }
     if (!readEnvironmentScope(environment.environmentId, AuthOrchestrationOperateScope)) {
@@ -696,7 +724,7 @@ function LocalFolderScreen(props: {
           <Field key={environment.environmentId} {...fieldProps} placeholder="~/projects/my-app" />
           <Button
             label={
-              workspace !== undefined
+              workspace !== undefined || newProjectParent !== undefined
                 ? submitting
                   ? m(msg("Working…"))
                   : m(msg("Use folder"))
@@ -717,7 +745,13 @@ function LocalFolderScreen(props: {
         </View>
       )}
       {environment === null ? null : (
-        <FolderBrowser key="browser" environment={environment} path={path} onNavigate={browseTo} />
+        <FolderBrowser
+          key="browser"
+          environment={environment}
+          path={path}
+          onNavigate={browseTo}
+          onUseDefault={newProjectParent === undefined ? undefined : () => pickParent("")}
+        />
       )}
     </SettingsPage>
   );
@@ -726,7 +760,7 @@ function LocalFolderScreen(props: {
 /** apps/mobile's AddProjectLocal: a folder on the host, typed or browsed. */
 export function AddProjectLocalScreen() {
   const params = useRoute().params as AddProjectRoutes["AddProjectLocal"];
-  return <LocalFolderScreen environmentId={params.environmentId} />;
+  return <LocalFolderScreen {...params} />;
 }
 
 /** apps/mobile's ThreadWorkspaceFolderRoute: picks a replacement folder for a missing workspace. */
@@ -954,6 +988,12 @@ export function AddProjectNewScreen() {
     sortAddProjectEnvironmentsByLabel(environments),
     chosen,
   );
+  const mayPickParent = useAtomValue(
+    projectEnvironment.createNew.permissionAtom(
+      environment?.environmentId ?? null,
+      PICKED_NEW_PROJECT_PARENT,
+    ),
+  );
   const discovery = useAtomValue(
     environment === null
       ? NO_RESULT
@@ -970,10 +1010,11 @@ export function AddProjectNewScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const trimmed = name.trim();
+  const parentDirectory =
+    (environment?.environmentId === params?.environmentId && params?.newProjectParent) || null;
+  const projectsRoot = parentDirectory ?? environment?.newProjectsRoot ?? null;
   const pathPreview =
-    environment?.newProjectsRoot != null
-      ? getNewProjectPathPreview(environment.newProjectsRoot, trimmed)
-      : null;
+    projectsRoot === null ? null : getNewProjectPathPreview(projectsRoot, trimmed);
   const showMachines = environments.length > 1 || (environment === null && environments.length > 0);
   // State lags a render behind, so a double tap could start a second create.
   const submittingRef = useRef(false);
@@ -987,7 +1028,10 @@ export function AddProjectNewScreen() {
     const result = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.createNew,
-      { environmentId: environment.environmentId, input: { name: trimmed } },
+      {
+        environmentId: environment.environmentId,
+        input: { name: trimmed, ...(parentDirectory === null ? {} : { parentDirectory }) },
+      },
       { reportFailure: false },
     );
     if (result._tag === "Failure") {
@@ -1075,12 +1119,30 @@ export function AddProjectNewScreen() {
                     : m(msg`Creates ${{ path: pathPreview }}`)
                   : showMachines
                     ? m(
-                        msg`Goes in ${{ path: environment.newProjectsRoot }} on ${{ environment: environment.label }}`,
+                        msg`Goes in ${{ path: projectsRoot }} on ${{ environment: environment.label }}`,
                       )
-                    : m(msg`Goes in ${{ path: environment.newProjectsRoot }}`)}
+                    : m(msg`Goes in ${{ path: projectsRoot }}`)}
               </Text>
             )}
           </View>
+          {environment.canPickNewProjectParent && mayPickParent ? (
+            <GroupedSection key="folder">
+              <GroupedRow
+                icon="folder"
+                title={m(msg("Project location"))}
+                subtitle={m(msg("Browse a folder on disk"))}
+                chevron
+                disabled={submitting}
+                onPress={() => {
+                  setError(null);
+                  navigation.push("AddProjectLocal", {
+                    environmentId: environment.environmentId,
+                    newProjectParent: parentDirectory ?? "",
+                  });
+                }}
+              />
+            </GroupedSection>
+          ) : null}
           {machines}
           {publishTarget === null ? null : (
             <GroupedSection key="publish">

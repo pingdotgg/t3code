@@ -124,7 +124,10 @@ vi.mock("../state/environments", async (original) => ({
         connection: { phase: "connected" },
         entry: { target: { _tag: "PrimaryConnectionTarget" } },
         serverConfig: {
-          environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
+          environment: {
+            platform: { os: "linux" },
+            capabilities: { projectCloneTracking: true, newProjectParentDirectory: true },
+          },
           settings: { addProjectBaseDirectory: "/workspace/" },
           newProjectsRoot: "/workspace/",
           providers: [],
@@ -140,6 +143,7 @@ vi.mock("../state/environments", async (original) => ({
               serverConfig: {
                 environment: { platform: { os: "linux" }, capabilities: {} },
                 settings: { addProjectBaseDirectory: "/remote/" },
+                newProjectsRoot: "/remote/",
                 providers: scopes.remoteProviders,
               },
             },
@@ -252,6 +256,50 @@ it("rejects a picked POSIX folder whose name ends in a space instead of adding i
   );
   expect(scopes.addProject).not.toHaveBeenCalled();
   expect(scopes.openDraft).not.toHaveBeenCalled();
+});
+
+it("creates one project in a picked folder, only on the environment it was picked for", async () => {
+  setup();
+  scopes.hasRemote = true;
+  using _bridge = stubGlobal("desktopBridge", {
+    getWslState: async () => null,
+    pickFolder: async () => "/picked/code",
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  const pick = async () => {
+    await page.getByText("Project location", { exact: true }).click();
+    await act(() =>
+      (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
+    );
+    await expect
+      .element(page.getByText("Creates /picked/code/my-app on This device"))
+      .toBeVisible();
+  };
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("This device").first().click();
+  await page.getByText("New project", { exact: true }).click();
+  await page.getByRole("combobox").fill("My App");
+  await pick();
+  await page.getByText("Project location", { exact: true }).click();
+  await page.getByText("Use default", { exact: true }).click();
+  await expect.element(page.getByText("Creates /workspace/my-app on This device")).toBeVisible();
+
+  await pick();
+  await page.getByText("Build machine").first().click();
+  await expect.element(page.getByText("Creates /remote/my-app on Build machine")).toBeVisible();
+  // This environment's server is too old to use a picked folder.
+  expect(page.getByText("Project location", { exact: true }).query()).toBeNull();
+
+  await page.getByText("This device").first().click();
+  await pick();
+  await act(() =>
+    (page.getByRole("button", { name: /^Create/ }).element() as HTMLButtonElement).click(),
+  );
+  await vi.waitFor(() =>
+    expect(scopes.createNewProject).toHaveBeenCalledWith(
+      expect.objectContaining({ input: { name: "My App", parentDirectory: "/picked/code" } }),
+    ),
+  );
 });
 
 it.each([
