@@ -336,7 +336,9 @@ const FLIP_MAX_HOLD_MS = 30_000;
  * quiet while the frame pauses and grows right after; the second pause is longer, so steady growth
  * cannot match both.
  */
-export function htmlRenderHeightFollower() {
+export function htmlRenderHeightFollower(
+  scheduleTimeout: (run: () => void, ms: number) => () => void,
+) {
   let previous: number | undefined;
   let previousWidth: number | undefined;
   let direction = 0;
@@ -349,18 +351,24 @@ export function htmlRenderHeightFollower() {
   let grows: number[] = [];
   let chases = 0;
   let resumedAt = -Infinity;
-  let pause: ReturnType<typeof setTimeout> | undefined;
+  let cancelPause: (() => void) | undefined;
   const resetFlip = () => {
     flipHeld = false;
     flips = [];
     direction = 0;
     lastReported = undefined;
   };
+  const schedule = (ms: number, run: () => void) => {
+    cancelPause = scheduleTimeout(() => {
+      cancelPause = undefined;
+      run();
+    }, ms);
+  };
   return (reported: number, width: number, apply: (height: number) => void) => {
     const now = performance.now();
-    const paused = pause !== undefined;
-    clearTimeout(pause);
-    pause = undefined;
+    const paused = cancelPause !== undefined;
+    cancelPause?.();
+    cancelPause = undefined;
     // Changes count as the frame shows them, so a page past the fit cap is never held.
     const height = clampHtmlRenderFitHeight(reported);
     if (width !== previousWidth) {
@@ -405,8 +413,10 @@ export function htmlRenderHeightFollower() {
     }
     if (next !== 0) direction = next;
     if (flipHeld) {
+      // Check when the new flip sequence began, since a slow loop's 4th flip can land past 1 s.
+      const sequenceStartedAt = flips[0] ?? now;
       flipCooldownMs =
-        now - flipReleasedAt < FLIP_WINDOW_MS
+        sequenceStartedAt - flipReleasedAt < FLIP_WINDOW_MS
           ? Math.min(FLIP_MAX_HOLD_MS, flipCooldownMs * 2)
           : FLIP_WINDOW_MS;
       lastFlipAt = now;
@@ -439,13 +449,6 @@ export function htmlRenderHeightFollower() {
     }
     previous = height;
     apply(height);
-    function schedule(ms: number, run: () => void) {
-      // oxlint-disable-next-line effecttsgo/global-timers -- runs in the browser, outside Effect
-      pause = setTimeout(() => {
-        pause = undefined;
-        run();
-      }, ms);
-    }
   };
 }
 
