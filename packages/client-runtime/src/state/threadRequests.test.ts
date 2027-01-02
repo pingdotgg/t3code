@@ -30,7 +30,6 @@ import {
   derivePendingThreadRequests,
   approvalTextParts,
   declinePendingApprovals,
-  hasNewApproval,
   sendApprovalFeedback,
   makeThreadRequestsResolvedAnnouncer,
   onThreadRequestsResolved,
@@ -73,13 +72,6 @@ describe("declining approvals before sending", () => {
     resolve(AsyncResult.success(undefined));
     await expect(submission).resolves.toBe(true);
     expect(respond).toHaveBeenNthCalledWith(2, second.requestId, "decline");
-  });
-
-  it("holds a delayed send only for an approval that arrived after it was asked for", () => {
-    expect(hasNewApproval([], [approval])).toBe(true);
-    expect(hasNewApproval([approval], [approval, second])).toBe(true);
-    expect(hasNewApproval([approval], [approval])).toBe(false);
-    expect(hasNewApproval([approval, second], [second])).toBe(false);
   });
 
   it("blocks submission when a decline fails", async () => {

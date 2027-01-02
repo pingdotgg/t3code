@@ -3125,6 +3125,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const capturedSendContext =
         capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
       const capturedSubmissionTarget = submissionTarget;
+      // The typing guard may still hide an approval, which the user has not seen.
+      const approvalsAtSend = pendingApprovals.filter(
+        (approval) => !heldRequestIds.has(approval.requestId),
+      );
       submitAfterDictation((transcribedText) => {
         if (composerAttachmentCancelGeneration(queuedOwnerKey) !== cancelGeneration) return;
         const stillLive =
@@ -3132,7 +3136,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (stillLive) {
           submitComposerRef.current(dispatchMode, sendIntent, {
             afterDictation: true,
-            approvalsAtSend: pendingApprovals,
+            approvalsAtSend,
           });
           return;
         }
@@ -3200,6 +3204,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       options?.approvalsAtSend &&
       !activePendingProgress &&
+      !isEditingQueuedMessage &&
       hasNewApproval(options.approvalsAtSend, pendingApprovals)
     ) {
       return false;
