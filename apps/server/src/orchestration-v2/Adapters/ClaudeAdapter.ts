@@ -1599,6 +1599,9 @@ function makeClaudeAgentSdkProtocolLogger(input: {
 }
 
 const encodeClaudeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeClaudeRow = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 const decodeClaudeHistoryFork = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({ sessionId: Schema.String, headMessageId: Schema.optionalKey(Schema.String) }),
@@ -19953,10 +19956,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const source = yield* readTranscript(sourceNativeThreadId, {
               live: true,
               maxBytes: CLAUDE_FORK_MAX_TRANSCRIPT_BYTES,
-            });
-            if (source === undefined) return null;
-            const cutPoint = claudeCompactionCutPoint(source.entries);
-            if (cutPoint === undefined) return null;
+            }).pipe(
+              // The entries must be free before the copy is read.
+              Effect.map(
+                (read) =>
+                  read && {
+                    path: read.path,
+                    backgroundTasks: read.backgroundTasks,
+                    cutPoint: claudeCompactionCutPoint(read.entries),
+                  },
+              ),
+            );
+            if (source?.cutPoint === undefined) return null;
+            const { cutPoint } = source;
             const scope = yield* Effect.scope;
             const prepared = yield* Effect.gen(function* () {
               const { sessionId, keep } = yield* forkInOwnHome(source.path, {
@@ -19975,13 +19987,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ).pipe(Scope.provide(scope));
             }).pipe(Effect.scoped);
             if (source.backgroundTasks) {
-              const copy = yield* readTranscript(prepared.nativeThreadId);
-              if (!copy || !isUnusedClaudeCompaction(copy.entries)) {
+              const unusedCopyPath = yield* readTranscript(prepared.nativeThreadId).pipe(
+                Effect.map((copy) =>
+                  copy && isUnusedClaudeCompaction(copy.entries) ? copy.path : undefined,
+                ),
+              );
+              if (unusedCopyPath === undefined) {
                 return yield* backgroundCompactionError(
                   "Claude could not detach background tasks from the copy",
                 );
               }
-              yield* detachCopyTasks(copy.path, sourceNativeThreadId);
+              yield* detachCopyTasks(unusedCopyPath, sourceNativeThreadId);
             }
             const compaction = yield* compactCopy(live, threadId, prepared.nativeThreadId).pipe(
               Effect.timeout(CLAUDE_SESSION_COPY_TIMEOUT),
@@ -20101,10 +20117,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 copySessionId: prepared.nativeThreadId,
                 cutPoint: prepared.cutPoint,
               });
-            const openSource = yield* readSource(true);
-            if (openSource === undefined || planTail(openSource.entries, true) === undefined) {
-              return null;
-            }
+            const openSourceContinues = yield* readSource(true).pipe(
+              Effect.map((read) => read && planTail(read.entries, true) !== undefined),
+            );
+            if (!openSourceContinues) return null;
             // Claude can still be writing the turn's last entries; only an exited process is done.
             const sourceProcess = yield* Ref.get(queryContext);
             if (yield* preparedCompactionBlocked(providerThread)) return providerThread;
@@ -20129,6 +20145,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const lines = tail.lines(() => uuids[nextUuid++]!);
             if ((yield* transcriptDigest(copyTranscript.path)) !== copyTranscript.digest)
               return null;
+            const preserved = yield* Effect.forEach(
+              tail.retained?.preservedLines ?? [],
+              ({ offset, length }) =>
+                fileSystem
+                  .stream(copyTranscript.path, { offset, bytesToRead: length })
+                  .pipe(Stream.decodeText(), Stream.mkString, Effect.flatMap(decodeClaudeRow)),
+            );
             if (lines.length > 0) {
               yield* fileSystem.writeFileString(
                 copyTranscript.path,
@@ -20154,7 +20177,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 tail.retained !== undefined
                   ? {
                       ...nativeMetadata,
-                      claudeAttachmentBudget: claudeRetainedBudget(tail.retained),
+                      claudeAttachmentBudget: claudeRetainedBudget([
+                        ...preserved,
+                        ...tail.retained.tail,
+                      ]),
                     }
                   : providerThread.nativeMetadata === null
                     ? null

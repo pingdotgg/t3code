@@ -24,6 +24,8 @@ const isCompactCommand = (content: unknown) =>
 
 const TASK_NOTIFICATION = "<task-notification>";
 
+const LOCAL_COMMAND = /^<local-command-(caveat|stdout)>/;
+
 const startsWithTaskNotification = (value: unknown) =>
   typeof value === "string" && value.startsWith(TASK_NOTIFICATION);
 
@@ -84,31 +86,107 @@ const blockIds = (entry: Entry, type: "tool_use" | "tool_result") => {
   });
 };
 
-// Tool output, mostly screenshots stored twice per result, is nearly all of a long session's
-// bytes and nothing here reads it. Only entries that can be copied into a fork are kept whole.
-const outputDropped = new WeakSet<Entry>();
-
-const drop = (value: unknown, key: string) =>
-  typeof value === "object" &&
-  value !== null &&
-  Object.hasOwn(value, key) &&
-  Reflect.deleteProperty(value, key);
-
 // Where Claude records background work: a shell command, an agent or workflow, an agent resumed by
 // message, a Monitor, and any of them still running when the session compacted.
 const BACKGROUND_TASK =
   /"(?:backgroundTaskId|async_launched|resumedAgentId|timeoutMs|task_status)"/;
 
-function dropToolOutput(entry: Entry) {
-  let dropped = drop(entry, "toolUseResult");
-  if (!CHAIN_TYPES.has(field(entry, "type"))) dropped = drop(entry, "data") || dropped;
-  const content = field(field(entry, "message"), "content");
-  if (Array.isArray(content)) {
-    for (const block of content) {
-      if (field(block, "type") === "tool_result") dropped = drop(block, "content") || dropped;
+// Each background task an entry records, as the object and key that hold it.
+const taskRecords = (entry: unknown) => {
+  const attachment = field(entry, "attachment");
+  const result = field(entry, "type") === "user" ? field(entry, "toolUseResult") : undefined;
+  const records: ReadonlyArray<readonly [unknown, string, boolean]> = [
+    [attachment, "taskId", field(attachment, "type") === "task_status"],
+    [result, "status", field(result, "status") === "async_launched"],
+    [result, "taskId", field(result, "timeoutMs") !== undefined],
+    [result, "resumedAgentId", true],
+    [result, "backgroundTaskId", true],
+  ];
+  return records.flatMap(([owner, key, recorded]) =>
+    recorded && typeof owner === "object" && owner !== null && Object.hasOwn(owner, key)
+      ? [{ owner, key }]
+      : [],
+  );
+};
+
+const ROW_KEYS = [
+  "type",
+  "uuid",
+  "parentUuid",
+  "sessionId",
+  "isSidechain",
+  "subtype",
+  "isCompactSummary",
+  "compactMetadata",
+  "logicalParentUuid",
+  "customTitle",
+  "operation",
+  "origin",
+  "promptSource",
+  "isMeta",
+  "queueTranscriptOnly",
+  "rowSource",
+] as const;
+
+// Claude's own markers are compared by their text; of any other text only its presence counts.
+const markerText = (content: unknown) =>
+  content === undefined ||
+  content === "/compact" ||
+  isCompactCommand(content) ||
+  startsWithTaskNotification(content) ||
+  (typeof content === "string" && LOCAL_COMMAND.test(content))
+    ? content
+    : "";
+
+function messageOutline(message: unknown) {
+  const model = field(message, "model");
+  const content = field(message, "content");
+  return {
+    id: field(message, "id"),
+    model,
+    stop_reason: field(message, "stop_reason"),
+    content: !Array.isArray(content)
+      ? markerText(content)
+      : model === "<synthetic>"
+        ? content
+        : content.flatMap<object>((block) => {
+            const type = field(block, "type");
+            if (type === "tool_use") return [{ type, id: field(block, "id") }];
+            if (type === "tool_result") return [{ type, tool_use_id: field(block, "tool_use_id") }];
+            return [];
+          }),
+  };
+}
+
+// A session can reach 2 GiB and a million entries, so an entry that is not copied keeps only what
+// this file reads of it, and where its line is.
+class OutlinedEntry {
+  readonly offset: number;
+  readonly length: number;
+  constructor(entry: Entry, offset: number, length: number) {
+    this.offset = offset;
+    this.length = length;
+    const keep = (key: string, value: unknown) => {
+      if (value !== undefined) Reflect.set(this, key, value);
+    };
+    for (const key of ROW_KEYS) keep(key, field(entry, key));
+    const forkedFrom = field(entry, "forkedFrom");
+    if (forkedFrom != null) {
+      keep("forkedFrom", {
+        sessionId: field(forkedFrom, "sessionId"),
+        messageUuid: field(forkedFrom, "messageUuid"),
+      });
     }
+    const attachment = field(entry, "attachment");
+    if (attachment != null) {
+      keep("attachment", {
+        type: field(attachment, "type"),
+        hookEvent: field(attachment, "hookEvent"),
+      });
+    }
+    if (field(entry, "message") != null) keep("message", messageOutline(field(entry, "message")));
+    if (isEnqueue(entry)) keep("content", markerText(field(entry, "content")));
   }
-  if (dropped) outputDropped.add(entry);
 }
 
 /** Splits bytes on "\n" as `String.split("\n")` does, one chunk at a time. */
@@ -153,12 +231,14 @@ export function claudeTranscriptReader(options: ClaudeTranscriptReadOptions = {}
   let keep = false;
   let backgroundTasks = false;
   let endsWithNewline = false;
+  let offset = 0;
   // Decoded as one string would be: only the file's own first byte order mark is dropped.
   let decoder = new TextDecoder();
   const parse = (bytes: Uint8Array, last: boolean) => {
+    const start = offset;
+    offset += bytes.length + 1;
     const line = decoder.decode(bytes);
     decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-    backgroundTasks ||= BACKGROUND_TASK.test(line);
     if (failed || line.trim() === "") return;
     let entry: unknown;
     try {
@@ -171,8 +251,8 @@ export function claudeTranscriptReader(options: ClaudeTranscriptReadOptions = {}
       failed = true;
       return;
     }
-    if (!keep) dropToolOutput(entry);
-    entries.push(entry);
+    backgroundTasks ||= BACKGROUND_TASK.test(line) && taskRecords(entry).length > 0;
+    entries.push(keep ? entry : new OutlinedEntry(entry, start, bytes.length));
     if (options.keepAfter !== undefined && uuidOf(entry) === options.keepAfter) keep = true;
   };
   const lines = claudeTranscriptLines((line) => parse(line, false));
@@ -187,7 +267,7 @@ export function claudeTranscriptReader(options: ClaudeTranscriptReadOptions = {}
       parse(lines.end(), true);
       return {
         entries: failed ? undefined : (entries as ReadonlyArray<Entry>),
-        /** Whether any line may record a background task. */
+        /** Whether any entry records a background task. */
         backgroundTasks,
         endsWithNewline,
         digest: hash?.digest("hex"),
@@ -295,8 +375,7 @@ export function isUnusedClaudeCompaction(entries: Entries, interruptedCut?: stri
     if (field(entry, "type") !== "user" || field(entry, "isCompactSummary") === true) return true;
     const content = field(field(entry, "message"), "content");
     return (
-      isCompactCommand(content) ||
-      (typeof content === "string" && /^<local-command-(caveat|stdout)>/.test(content))
+      isCompactCommand(content) || (typeof content === "string" && LOCAL_COMMAND.test(content))
     );
   });
 }
@@ -308,16 +387,9 @@ export function detachClaudeCompactionTask(line: string, sourceSessionId: string
   if (!BACKGROUND_TASK.test(line)) return line;
   const entry: unknown = JSON.parse(line);
   if (field(field(entry, "forkedFrom"), "sessionId") !== sourceSessionId) return line;
-  const attachment = field(entry, "attachment");
-  const result = field(entry, "type") === "user" ? field(entry, "toolUseResult") : undefined;
-  const detached = [
-    field(attachment, "type") === "task_status" && drop(attachment, "taskId"),
-    field(result, "status") === "async_launched" && drop(result, "status"),
-    field(result, "timeoutMs") !== undefined && drop(result, "taskId"),
-    drop(result, "resumedAgentId"),
-    drop(result, "backgroundTaskId"),
-  ].includes(true);
-  return detached ? JSON.stringify(entry) : line;
+  const records = taskRecords(entry);
+  for (const { owner, key } of records) Reflect.deleteProperty(owner, key);
+  return records.length > 0 ? JSON.stringify(entry) : line;
 }
 
 /** The active branch from its first entry to the newest one, following `parentUuid`. */
@@ -553,7 +625,7 @@ export function claudePreparedCompactionTail(input: {
   if (copyHeadUuid === undefined) return undefined;
 
   const tail = tailWithParallelCalls(sourceEntries, sourceChain, cutIndex, input.cutPoint);
-  if (tail === undefined || tail.some((entry) => outputDropped.has(entry))) return undefined;
+  if (tail === undefined || tail.some((entry) => entry instanceof OutlinedEntry)) return undefined;
   if (
     input.settledCursor != null &&
     !sourceChain.some((entry) => uuidOf(entry) === input.settledCursor) &&
@@ -630,17 +702,20 @@ export function claudePreparedCompactionTail(input: {
   const ids = field(preserved, "allUuids") ?? field(preserved, "uuids");
   if (Array.isArray(ids)) {
     const keep = new Set<unknown>(ids);
-    const retained = copyEntries.filter((entry) => keep.has(uuidOf(entry)));
+    const preservedLines = copyEntries.flatMap((entry) =>
+      entry instanceof OutlinedEntry && keep.has(uuidOf(entry)) ? [entry] : [],
+    );
     return {
       size: tail.length,
       lines,
-      retained: retained.length === keep.size ? retained.concat(tail) : undefined,
+      retained: preservedLines.length === keep.size ? { preservedLines, tail } : undefined,
     };
   }
   return {
     size: tail.length,
     lines,
-    retained: preserved || field(metadata, "preservedSegment") ? undefined : tail,
+    retained:
+      preserved || field(metadata, "preservedSegment") ? undefined : { preservedLines: [], tail },
   };
 }
 
