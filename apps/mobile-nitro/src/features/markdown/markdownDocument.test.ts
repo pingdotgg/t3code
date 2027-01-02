@@ -287,13 +287,15 @@ describe("markdownWithNativeAutolinks", () => {
 });
 
 it("keeps every backslash of a Windows link for the iOS parser, which reads `\\.` as an escape", () => {
-  const markdown = String.raw`[x](C:\work\.t3\a.md)
+  const link = String.raw`[x](C:\work\.t3\a.md)`;
+  expect(preparedMarkdown(link, true)).toBe(String.raw`[x](<C:\\work\\.t3\\a.md>)`);
+  const markdown = String.raw`${link}
 
 - <img src="C:\work\.t3\a.png">`;
   expect(preparedMarkdown(markdown, true)).toBe(String.raw`[x](<C:\\work\\.t3\\a.md>)
 
 - ![](<C:\\work\\.t3\\a.png>)`);
-  expect(preparedMarkdown(markdown, false)).toContain(String.raw`[x](C:\work\.t3\a.md)`);
+  expect(preparedMarkdown(markdown, false)).toContain(link);
 });
 
 describe("markdownParts", () => {
