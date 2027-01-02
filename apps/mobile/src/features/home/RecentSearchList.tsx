@@ -1,4 +1,6 @@
+import { recentSearchesDismissed } from "@t3tools/client-runtime/search-query-history";
 import { useGT } from "gt-react-native";
+import { useState } from "react";
 import {
   I18nManager,
   Platform,
@@ -17,6 +19,7 @@ import { useThreadSearchHistory } from "./useThreadSearchHistory";
 
 export function RecentSearchList(props: {
   readonly active: boolean;
+  readonly hasQuery: boolean;
   readonly onSelect: (query: string) => void;
   readonly surface?: "screen" | "drawer";
   readonly contentInset?: Insets;
@@ -25,7 +28,10 @@ export function RecentSearchList(props: {
 }) {
   const gt = useGT();
   const { queries, clear } = useThreadSearchHistory();
-  if (!props.active || queries.length === 0) return null;
+  const [wasDismissed, setDismissed] = useState(false);
+  const dismissed = recentSearchesDismissed(wasDismissed, props);
+  if (dismissed !== wasDismissed) setDismissed(dismissed);
+  if (!props.active || dismissed || queries.length === 0) return null;
 
   const horizontalPadding = Platform.OS === "ios" && props.surface !== "drawer" ? 30 : 20;
   // Android paints the drawer with the screen color, so only other drawers need thread-hover.

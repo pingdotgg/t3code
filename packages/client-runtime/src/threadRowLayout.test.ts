@@ -9,6 +9,7 @@ import {
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
   SIDEBAR_ROW_ITEMS,
+  sidebarRowDropIndex,
   storedSidebarRowLayout,
   withoutSidebarRowItem,
   type SidebarRowLayout,
@@ -17,6 +18,17 @@ import {
 const ids = (tokens: ReadonlyArray<{ id: string }> | null) => tokens?.map((token) => token.id);
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 const VISIBLE_LINES = ["top", "middle", "bottom"] as const;
+
+it("drops a chip on the nearest wrapped line from padding, a gap or its own line", () => {
+  const chips = [
+    { key: "icon", rect: { x: 0, y: 8, width: 30, height: 28 } },
+    { key: "title", rect: { x: 36, y: 10, width: 100, height: 24 } },
+    { key: "time", rect: { x: 0, y: 42, width: 60, height: 28 } },
+  ];
+  expect(sidebarRowDropIndex(chips, "branch", { x: 150, y: 2 })).toBe(2);
+  expect(sidebarRowDropIndex(chips, "branch", { x: 45, y: 41 })).toBe(3);
+  expect(sidebarRowDropIndex(chips, "time", { x: 0, y: 50 })).toBe(2);
+});
 
 describe("stored thread row layouts", () => {
   it.each([

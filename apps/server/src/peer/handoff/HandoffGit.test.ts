@@ -251,6 +251,27 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("keeps the source checkout's split index readable after packing", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        yield* sh(laptop, ["config", "core.splitIndex", "true"]);
+        yield* sh(laptop, ["config", "splitIndex.sharedIndexExpire", "now"]);
+        yield* sh(laptop, ["config", "splitIndex.maxPercentChange", "0"]);
+        yield* sh(laptop, ["update-index", "--split-index"]);
+        yield* fileSystem.writeFileString(
+          path.join(laptop, "app.ts"),
+          "export const version = 2;\n",
+        );
+        yield* handoff.pack({ cwd: laptop, handoffId: "split-index", outDir });
+        assert.deepEqual(yield* status(laptop), [" M app.ts"]);
+      }),
+    ),
+  );
+
   it.effect("refuses to move a thread mid-merge and keeps the conflict", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1667,7 +1688,22 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* fileSystem.writeFileString(path.join(laptop, "script.sh"), "#!/bin/sh\n");
         yield* sh(laptop, ["add", "--chmod=+x", "script.sh"]);
         yield* sh(laptop, ["commit", "--quiet", "-m", "add script"]);
-        yield* fileSystem.writeFileString(path.join(laptop, ".gitignore"), "fixture.txt\nold.ts\n");
+        yield* fileSystem.writeFileString(
+          path.join(laptop, ".gitignore"),
+          "fixture.txt\nold.ts\n*.link\n",
+        );
+        const supportsSymlinks = HostProcess.Platform.defaultValue() !== "win32";
+        if (supportsSymlinks) {
+          yield* fileSystem.symlink(".", path.join(laptop, "directory.link"));
+          yield* fileSystem.symlink("missing", path.join(laptop, "broken.link"));
+          const parent = path.join(laptop, "parent");
+          yield* fileSystem.makeDirectory(parent);
+          yield* fileSystem.symlink("missing", path.join(parent, "nested.link"));
+          yield* sh(laptop, ["add", "-f", "directory.link", "broken.link", "parent/nested.link"]);
+          yield* fileSystem.rename(parent, path.join(laptop, "moved"));
+          yield* fileSystem.symlink("moved", parent);
+          yield* sh(laptop, ["add", "-f", "moved/nested.link"]);
+        }
         yield* sh(laptop, ["rm", "--cached", "old.ts", "script.sh"]);
         yield* fileSystem.writeFileString(path.join(laptop, "old.ts"), "local build output\n");
         yield* fileSystem.writeFileString(path.join(laptop, "fixture.txt"), "staged content\n");
@@ -1686,6 +1722,16 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           snapshot: packed.snapshot,
         });
 
+        if (supportsSymlinks) {
+          assert.equal(yield* fileSystem.readLink(path.join(worktree, "directory.link")), ".");
+          assert.equal(yield* fileSystem.readLink(path.join(worktree, "broken.link")), "missing");
+          assert.equal(yield* fileSystem.readLink(path.join(worktree, "parent")), "moved");
+          assert.equal(
+            yield* fileSystem.readLink(path.join(worktree, "moved", "nested.link")),
+            "missing",
+          );
+          assert.equal(yield* sh(worktree, ["show", ":parent/nested.link"]), "missing");
+        }
         assert.isFalse(yield* fileSystem.exists(path.join(worktree, "old.ts")));
         assert.include(yield* status(worktree), "D  old.ts");
         // The tests run with core.filemode=false, where only HEAD's entry knows the bit.

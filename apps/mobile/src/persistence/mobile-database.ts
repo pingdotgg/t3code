@@ -235,8 +235,10 @@ export function readHomeRowsSync(
              '$.config.settings.threadGroupsEnabled',
              '$.config.settings.snoozePresets'
            ) AS listSettings,
-           CASE WHEN config.schema_version = ? THEN json_extract(config.payload, '$.digest') END
-             AS configDigest
+           CASE WHEN config.schema_version = ? THEN COALESCE(
+             json_extract(config.payload, '$.hostDigest.digest'),
+             json_extract(config.payload, '$.digest')
+           ) END AS configDigest
          FROM client_cache AS home
          CROSS JOIN client_cache AS shell INDEXED BY client_cache_environment_updated
            ON shell.environment_id = home.environment_id AND shell.updated_at = home.updated_at
@@ -259,6 +261,60 @@ export function readHomeRowsSync(
     }
   } catch {
     return { rows: [], withoutShell: [] };
+  }
+}
+
+interface RawCacheRow {
+  readonly payload: string | Uint8Array;
+  readonly updatedAt: number;
+}
+
+async function unpackRow({ payload, updatedAt }: RawCacheRow): Promise<StoredCacheRow | undefined> {
+  const text = payload instanceof Uint8Array ? await decompressText(payload) : payload;
+  return text === null ? undefined : { payload: text, updatedAt };
+}
+
+let launchThreadRow:
+  | {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: string;
+      readonly row: Promise<StoredCacheRow | undefined>;
+    }
+  | undefined;
+
+/**
+ * Blocks the JS thread to read the cached thread that a launch opens, for its first `loadCache`.
+ * An async read crosses to native threads several times, and each crossing can wait for seconds
+ * while many machines connect. Call it once `MobileDatabase` exists. The result drops an unused row.
+ */
+export function readLaunchThreadRowSync(
+  environmentId: EnvironmentId,
+  threadId: string,
+  open: () => Pick<SQLiteDatabase, "getAllSync" | "closeAsync"> = openClientDatabaseSync,
+): () => void {
+  try {
+    const database = open();
+    try {
+      const [stored] = database.getAllSync<RawCacheRow>(
+        `SELECT payload, updated_at AS updatedAt FROM client_cache
+         WHERE environment_id = ? AND kind = 'thread' AND cache_key = ?`,
+        environmentId,
+        threadId,
+      );
+      const row = stored === undefined ? Promise.resolve(undefined) : unpackRow(stored);
+      row.catch(() => undefined);
+      const early = { environmentId, threadId, row };
+      launchThreadRow = early;
+      return () => {
+        if (launchThreadRow === early) launchThreadRow = undefined;
+      };
+    } finally {
+      // As in `readHomeRowsSync`.
+      const close = () => database.closeAsync().catch(() => undefined);
+      void (databaseReady ?? Promise.resolve()).then(close, close);
+    }
+  } catch {
+    return () => {};
   }
 }
 
@@ -476,12 +532,23 @@ const makeLazy = Effect.fnUntraced(function* (open: () => Promise<SQLiteDatabase
           : readGrouped(environmentId, kind, cacheKey);
       return Option.fromNullishOr(yield* withDatabase("load-cache", () => row));
     }
+    if (
+      kind === "thread" &&
+      launchThreadRow?.environmentId === environmentId &&
+      launchThreadRow.threadId === cacheKey
+    ) {
+      const { row } = launchThreadRow;
+      launchThreadRow = undefined;
+      // Any write asked for in this process may have come after the early read.
+      if (cacheRevision(environmentId, kind) === 0) {
+        return Option.fromNullishOr(
+          yield* Effect.tryPromise({ try: () => row, catch: databaseError("load-cache") }),
+        );
+      }
+    }
     const now = yield* Clock.currentTimeMillis;
     const row = yield* withDatabase("load-cache", async (database) => {
-      const stored = await database.getFirstAsync<{
-        readonly payload: string | Uint8Array;
-        readonly updatedAt: number;
-      }>(
+      const stored = await database.getFirstAsync<RawCacheRow>(
         `SELECT payload, updated_at AS updatedAt
                FROM client_cache
                WHERE environment_id = ? AND kind = ? AND cache_key = ?
@@ -491,12 +558,7 @@ const makeLazy = Effect.fnUntraced(function* (open: () => Promise<SQLiteDatabase
         cacheKey,
         now - 30 * 24 * 60 * 60_000,
       );
-      if (!stored) return null;
-      const payload =
-        stored.payload instanceof Uint8Array
-          ? await decompressText(stored.payload)
-          : stored.payload;
-      return payload === null ? null : { payload, updatedAt: stored.updatedAt };
+      return stored ? ((await unpackRow(stored)) ?? null) : null;
     });
     return Option.fromNullOr(row);
   });
