@@ -110,7 +110,7 @@ describe("acpProviderOptionDescriptors", () => {
   });
 
   it("keeps an active choice past the cap as an extra row", () => {
-    const ids = Array.from({ length: 80 }, (_, index) => `level-${index}`);
+    const ids = Array.from({ length: 300 }, (_, index) => `level-${index}`);
     const effort = {
       id: "effort",
       name: "Effort",
@@ -119,7 +119,7 @@ describe("acpProviderOptionDescriptors", () => {
       options: ids.map((id) => ({ value: id, name: id })),
     };
     const modeState = {
-      currentModeId: "level-70",
+      currentModeId: "level-290",
       availableModes: ids.map((id) => ({ id, name: id })),
     };
     const shown = (currentValue: string) => {
@@ -134,16 +134,16 @@ describe("acpProviderOptionDescriptors", () => {
       return { currentValue: descriptor.currentValue, ids: descriptor.options.map(({ id }) => id) };
     };
 
-    expect(shown("level-79")).toEqual({
-      currentValue: "level-79",
-      ids: [...ids.slice(0, 64), "level-79"],
+    expect(shown("level-299")).toEqual({
+      currentValue: "level-299",
+      ids: [...ids.slice(0, 256), "level-299"],
     });
-    expect(shown("level-63")).toEqual({ currentValue: "level-63", ids: ids.slice(0, 64) });
-    expect(shown("unadvertised")).toEqual({ currentValue: undefined, ids: ids.slice(0, 64) });
+    expect(shown("level-255")).toEqual({ currentValue: "level-255", ids: ids.slice(0, 256) });
+    expect(shown("unadvertised")).toEqual({ currentValue: undefined, ids: ids.slice(0, 256) });
 
     const [mode] = acpProviderOptionDescriptors({ configOptions: [], modeState });
-    expect(mode?.type === "select" && mode.currentValue).toBe("level-70");
-    expect(mode?.type === "select" && mode.options).toHaveLength(65);
+    expect(mode?.type === "select" && mode.currentValue).toBe("level-290");
+    expect(mode?.type === "select" && mode.options).toHaveLength(257);
   });
 
   it("selects the empty choice only when it is the current value", () => {

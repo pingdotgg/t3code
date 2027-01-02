@@ -127,6 +127,15 @@ const IGNORE_CHECK_CHUNK_SIZE = 1000;
 /** Below this many files, another Git process can cost more than the index lookups it saves. */
 const MIN_FILES_FOR_TRACKED_LOOKUP = 100;
 
+/** With a large index, the lookup already pays off for a folder with this many children. */
+const MIN_CHILDREN_FOR_TRACKED_LOOKUP = 32;
+
+/** Below this many paths, a second `git check-ignore` process costs what it saves. */
+const MIN_PATHS_FOR_SPLIT_CHECK = 48;
+
+/** Roughly 10,000 tracked files. */
+const LARGE_GIT_INDEX_BYTES = 1024 * 1024;
+
 /** A branch HEAD is `ref: refs/heads/<name>`; a longer file is not one to trust. */
 const HEAD_READ_LIMIT = 512;
 
@@ -240,24 +249,58 @@ export const make = Effect.gen(function* () {
     }
   };
 
-  const normalizeWorkspaceRoot = Effect.fn("WorkspaceEntries.normalizeWorkspaceRoot")(function* (
-    cwd: string,
-  ): Effect.fn.Return<string, WorkspaceEntriesError> {
-    return yield* workspacePaths.normalizeWorkspaceRoot(cwd);
-  });
+  // Only a hint for whether another Git process pays off. A `.git` link is not followed here
+  // either, so its index counts as large. Outside a repository there is nothing to look up.
+  const mayHaveLargeGitIndex = async (cwd: string) => {
+    for (let directory = cwd; ; directory = path.dirname(directory)) {
+      const gitDir = path.join(directory, ".git");
+      const info = await NodeFSP.lstat(gitDir).catch(() => undefined);
+      if (info?.isDirectory()) {
+        const index = await NodeFSP.lstat(path.join(gitDir, "index")).catch(() => undefined);
+        return index !== undefined && index.size >= LARGE_GIT_INDEX_BYTES;
+      }
+      if (info !== undefined) return true;
+      if (path.dirname(directory) === directory) return false;
+    }
+  };
 
   // Refreshing goes through `get`, which restarts the map's idle timer, so idleness is measured
   // from the last search, not the last refresh.
-  const lastSearchedAt = new Map<string, number>();
+  const searches = new Map<string, { at: number; identity: string }>();
   const indexIdleMillis = Duration.toMillis(WorkspaceSearchIndex.WORKSPACE_INDEX_IDLE_TTL);
   const passiveRefreshActiveMillis = Duration.toMillis(PASSIVE_REFRESH_ACTIVE_WINDOW);
-  const markSearched = (indexKey: string, now: number) => {
-    // A record older than the timeout counts the same as none, so it can go.
-    for (const [key, searchedAt] of lastSearchedAt) {
-      if (now - searchedAt >= indexIdleMillis) lastSearchedAt.delete(key);
+  const normalizeWorkspaceRoot = Effect.fn("WorkspaceEntries.normalizeWorkspaceRoot")(function* (
+    cwd: string,
+    searching?: WorkspaceSearchIndex.WorkspaceSearchIndexVariant,
+  ) {
+    let identity = "";
+    const root = yield* workspacePaths.normalizeWorkspaceRoot(cwd, {
+      onStat: (info) => {
+        if (Option.isSome(info.ino)) identity = `${info.dev}:${info.ino.value}`;
+      },
+    });
+    // A watcher follows the original directory when another one takes its place at the same path.
+    for (const variant of WorkspaceSearchIndex.WORKSPACE_SEARCH_INDEX_VARIANTS) {
+      const key = WorkspaceSearchIndex.workspaceSearchIndexKey(root, variant);
+      const previous = searches.get(key);
+      if (previous && previous.identity !== identity) {
+        searches.delete(key);
+        yield* workspaceSearchIndexes.invalidate(key);
+      }
     }
-    lastSearchedAt.set(indexKey, now);
-  };
+    if (searching) {
+      const now = yield* Clock.currentTimeMillis;
+      // A refresh just before the timeout keeps an index for one more, and it needs its identity.
+      for (const [key, search] of searches) {
+        if (now - search.at >= 2 * indexIdleMillis) searches.delete(key);
+      }
+      searches.set(WorkspaceSearchIndex.workspaceSearchIndexKey(root, searching), {
+        at: now,
+        identity,
+      });
+    }
+    return root;
+  });
 
   const refresh: WorkspaceEntries["Service"]["refresh"] = Effect.fn("WorkspaceEntries.refresh")(
     function* (cwd, mode) {
@@ -269,13 +312,13 @@ export const make = Effect.gen(function* () {
         if (!(yield* RcMap.has(workspaceSearchIndexes.rcMap, indexKey))) {
           continue;
         }
-        const searchedAt = lastSearchedAt.get(indexKey);
+        const searchedAt = searches.get(indexKey)?.at;
         const idleLimitMillis = mode === "passive" ? passiveRefreshActiveMillis : indexIdleMillis;
         if (
           searchedAt === undefined ||
           (yield* Clock.currentTimeMillis) - searchedAt >= idleLimitMillis
         ) {
-          lastSearchedAt.delete(indexKey);
+          searches.delete(indexKey);
           yield* workspaceSearchIndexes.invalidate(indexKey);
           continue;
         }
@@ -379,10 +422,9 @@ export const make = Effect.gen(function* () {
 
   const search: WorkspaceEntries["Service"]["search"] = Effect.fn("WorkspaceEntries.search")(
     function* (input) {
-      const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
+      const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd, "paths");
       const normalizedQuery = input.query.trim().replace(PATH_QUERY_PREFIX_PATTERN, "");
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
-      markSearched(indexKey, yield* Clock.currentTimeMillis);
       const result = yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
         return yield* searchIndex.search(normalizedQuery, input.limit, input.kind, input.imageOnly);
@@ -501,9 +543,8 @@ export const make = Effect.gen(function* () {
   const searchContents: WorkspaceEntries["Service"]["searchContents"] = Effect.fn(
     "WorkspaceEntries.searchContents",
   )(function* (input) {
-    const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
+    const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd, "content");
     const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "content");
-    markSearched(indexKey, yield* Clock.currentTimeMillis);
     return yield* Effect.gen(function* () {
       const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
       return yield* searchIndex.searchContents(input);
@@ -512,7 +553,10 @@ export const make = Effect.gen(function* () {
 
   const list: WorkspaceEntries["Service"]["list"] = Effect.fn("WorkspaceEntries.list")(
     function* (input) {
-      const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
+      const normalizedCwd = yield* normalizeWorkspaceRoot(
+        input.cwd,
+        input.directoryPath === undefined ? "paths" : undefined,
+      );
       if (input.directoryPath !== undefined) {
         const directoryPath = input.directoryPath;
         const toError = (cause: unknown) =>
@@ -674,15 +718,38 @@ export const make = Effect.gen(function* () {
           plainPaths.push(entry.path);
           if (entry.kind === "file") plainFileCount++;
         }
-        // check-ignore scans the index per path. A single glob lists only direct tracked files,
-        // even at the root. Keep the index for the rest: it can hold skip-worktree .gitignore files.
-        if (!throughSymlink && plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP) {
-          const pathspec = directoryGitPath ? `:(glob)${directoryGitPath}/*` : ":(glob)*";
+        // check-ignore scans the index per path, so leave out the children one ls-files scan finds
+        // tracked. Keep the index for the rest: it can hold skip-worktree .gitignore files.
+        const isWide = plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP;
+        let splitCheck = false;
+        if (
+          !throughSymlink &&
+          (isWide ||
+            (directoryGitPath !== "" &&
+              plainPaths.length >= MIN_CHILDREN_FOR_TRACKED_LOOKUP &&
+              (yield* Effect.promise(() =>
+                mayHaveLargeGitIndex(path.join(normalizedCwd, gitRoot)),
+              ))))
+        ) {
+          const directoryPrefix = directoryGitPath && `${directoryGitPath}/`;
+          const pathspecs = [`:(glob)${directoryPrefix}*`];
+          // A folder counts as tracked once a file in it is. One tracked only deeper stays unknown.
+          if (!isWide && plainFileCount < plainPaths.length) {
+            pathspecs.push(`:(glob)${directoryPrefix}*/*`);
+          }
           const tracked = yield* vcsProcess
             .run({
               operation: "WorkspaceEntries.list",
               command: "git",
-              args: ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--", pathspec],
+              args: [
+                "-c",
+                "core.fsmonitor=false",
+                "ls-files",
+                "-z",
+                "--cached",
+                "--",
+                ...pathspecs,
+              ],
               cwd: path.join(normalizedCwd, gitRoot),
               allowNonZeroExit: true,
               timeoutMs: 10_000,
@@ -691,19 +758,42 @@ export const make = Effect.gen(function* () {
             })
             .pipe(Effect.orElseSucceed(() => undefined));
           if (tracked?.exitCode === 0 && !tracked.stdoutInvalidUtf8) {
-            const trackedPaths = new Set(tracked.stdout.split("\0"));
+            const trackedPaths = new Set(
+              tracked.stdout.split("\0").map((trackedPath) => {
+                const slash = trackedPath.indexOf("/", directoryPrefix.length);
+                return slash === -1 ? trackedPath : trackedPath.slice(0, slash);
+              }),
+            );
             plainPaths = plainPaths.filter((p) => !trackedPaths.has(p.slice(gitPrefix.length)));
           }
+          // A mostly untracked folder gains nothing from the lookup, so scan in two halves at
+          // once to win back the time it took.
+          splitCheck = !isWide && plainPaths.length >= MIN_PATHS_FOR_SPLIT_CHECK;
         }
-        for (let offset = 0; offset < plainPaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
-          const result = yield* checkIgnore(
-            plainPaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
-          );
-          if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
-          for (const ignoredPath of result.stdout.split("\0")) {
-            ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
-          }
+        const checkSize = splitCheck
+          ? Math.min(IGNORE_CHECK_CHUNK_SIZE, Math.ceil(plainPaths.length / 2))
+          : IGNORE_CHECK_CHUNK_SIZE;
+        const checkChunks: Array<ReadonlyArray<string>> = [];
+        for (let offset = 0; offset < plainPaths.length; offset += checkSize) {
+          checkChunks.push(plainPaths.slice(offset, offset + checkSize));
         }
+        let checkFailed = false;
+        yield* Effect.forEach(
+          checkChunks,
+          // Untraced: each Git process already has its own span.
+          Effect.fnUntraced(function* (chunk) {
+            if (checkFailed) return;
+            const result = yield* checkIgnore(chunk);
+            if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) {
+              checkFailed = true;
+              return;
+            }
+            for (const ignoredPath of result.stdout.split("\0")) {
+              ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
+            }
+          }),
+          { concurrency: splitCheck ? 2 : 1, discard: true },
+        );
         // Pathspecs go in arguments, so batches stay well under Windows' command-line limit.
         const globBatches: Array<Array<string>> = [];
         let batchLength = Infinity;
@@ -795,7 +885,6 @@ export const make = Effect.gen(function* () {
         };
       }
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
-      markSearched(indexKey, yield* Clock.currentTimeMillis);
       return yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
         return yield* searchIndex.list();

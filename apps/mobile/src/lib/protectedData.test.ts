@@ -41,6 +41,12 @@ vi.mock("../persistence/layer", async () => {
   const Layer = await import("effect/Layer");
   return { layer: Layer.effectDiscard(Effect.promise(mocks.readStorage)) };
 });
+vi.mock("../native/nativeWebSocket", async () => ({
+  layer: (await import("effect/Layer")).empty,
+}));
+vi.mock("../native/zstdDecoder", async () => ({
+  layer: (await import("effect/Layer")).empty,
+}));
 vi.mock("../features/cloud/dpop", async () => ({
   layer: (await import("effect/Layer")).empty,
 }));

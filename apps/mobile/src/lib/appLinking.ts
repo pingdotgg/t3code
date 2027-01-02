@@ -1,4 +1,16 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+
+/** The URL prefixes of app links, besides the one this build's own scheme gives. */
+export const APP_LINK_PREFIXES = [
+  "t3code://",
+  "t3code-dev://",
+  "t3code-preview://",
+  DEFAULT_HOSTED_APP_URL,
+];
+
+/** The path of a link to the thread screen. */
+export const THREAD_LINK_PATH = "threads/:environmentId?/:threadId?";
 
 /**
  * The Expo dev client launches the app via
@@ -18,26 +30,30 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
 }
 
 /**
- * Reads the initial app URL and, on Android, clears the native launch intent once a
- * handled link is consumed so an in-process JS reload cannot reopen it.
+ * Reads the initial app URL and consumes a handled link natively, so an in-process JS reload
+ * cannot reopen it. Android clears the launch intent; iOS keeps returning the launch URL, so
+ * there an already consumed one is dropped.
  */
 export async function consumeInitialAppURL(input: {
   readonly getInitialURL: () => Promise<string | null>;
   readonly clearInitialURL?: () => void;
-  readonly consumeNativeLaunchIntent: () => Promise<boolean> | boolean;
+  readonly consumeNativeLaunchIntent: (url: string) => Promise<boolean> | boolean;
   readonly cloudConfigured: boolean;
   readonly isAndroid: boolean;
 }): Promise<string | null> {
   const url = await input.getInitialURL();
   if (!url) return null;
-  if (input.isAndroid && shouldHandleAppLink(url, input.cloudConfigured)) {
-    try {
-      input.clearInitialURL?.();
-    } catch (error) {
-      console.warn("[app-linking] failed to clear initial URL", error);
+  if (shouldHandleAppLink(url, input.cloudConfigured)) {
+    if (input.isAndroid) {
+      try {
+        input.clearInitialURL?.();
+      } catch (error) {
+        console.warn("[app-linking] failed to clear initial URL", error);
+      }
     }
     try {
-      await input.consumeNativeLaunchIntent();
+      const consumed = await input.consumeNativeLaunchIntent(url);
+      if (!consumed && !input.isAndroid) return null;
     } catch (error) {
       console.warn("[app-linking] failed to consume native launch intent", error);
     }
@@ -77,6 +93,17 @@ export function takeCachedAndroidNotificationPath(
  * wildcard; it reads that as a one-segment param named `path*`.
  */
 export const FILE_PATH_LINK_PARAM = ":path(.+)";
+
+const ABSOLUTE_FILE_LINK =
+  /^((?:[a-z][\w+.-]*:)?\/*(?:[^/?#]+\/+(?:--\/+)?)?(?:threads\/[^/?#]+\/[^/?#]+|new\/draft)\/files)\/\/(?=[^/?#])/i;
+
+/**
+ * Encodes the leading slash of an absolute path in a file link (`files//home/a.ts`), because React
+ * Navigation collapses `//` both when it strips the URL prefix and when it parses the path.
+ */
+export function preserveAbsoluteFileLinkPath(pathOrUrl: string): string {
+  return pathOrUrl.replace(ABSOLUTE_FILE_LINK, "$1/%2F");
+}
 
 /** Keep the published draft URLs while using the root thread screen. */
 export function restoreDraftLinkState(

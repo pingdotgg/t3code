@@ -84,7 +84,7 @@ export function bitbucketViewerPermissions(input: {
   };
 }
 
-function bitbucketProviderFailure(
+export function bitbucketProviderFailure(
   error: BitbucketPullRequestApi.BitbucketPullRequestApiError,
 ): PullRequestProviderFailure {
   if (error._tag === "BitbucketAuthenticationError") {
@@ -254,7 +254,6 @@ export const make = Effect.gen(function* () {
     capabilities: CAPABILITIES,
     servesHost,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
-    readsPublicHostWithoutCheckout: true,
 
     getViewer: () => api.getViewer().pipe(Effect.mapError(fail("getViewer"))),
 

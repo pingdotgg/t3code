@@ -1,10 +1,12 @@
+import { formatDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { useAtomValue } from "@effect/atom-react";
+import { appCommitUrl, COMMIT_TAP_COUNT } from "@t3tools/client-runtime/app-commit";
 import { storeReviewUrl } from "@t3tools/client-runtime/app-store";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -40,6 +42,8 @@ export function AboutScreen() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const m = useMessages();
   const storeUpdate = useAtomValue(storeUpdateAtom);
+  const versionTaps = useRef(0);
+  const [commitShown, setCommitShown] = useState(false);
   const isAndroid = Platform.OS === "android";
   return (
     <SettingsPage>
@@ -59,7 +63,20 @@ export function AboutScreen() {
           icon="info.circle"
           title={m(msg("Version"))}
           detail={t3Platform().appVersion()}
+          onPress={() => {
+            versionTaps.current += 1;
+            if (versionTaps.current === COMMIT_TAP_COUNT) setCommitShown(true);
+          }}
         />
+        {commitShown && T3_COMMIT ? (
+          <GroupedRow
+            icon="git.commit"
+            title={m(msg({ context: "a git commit" })`Commit`)}
+            detail={T3_COMMIT}
+            chevron
+            onPress={() => openUrl(appCommitUrl(T3_COMMIT))}
+          />
+        ) : null}
         {storeUpdate === null ? null : (
           <GroupedRow
             icon="arrow.down.circle"
@@ -508,7 +525,7 @@ function appIdentity() {
 function CrashRow(props: { readonly record: StartupCrashRecord }) {
   const theme = useTheme();
   const typography = useAppearanceTypography();
-  const timestamp = new Date(props.record.timestamp).toLocaleString();
+  const timestamp = formatDateAndTime(new Date(props.record.timestamp).toISOString());
   return (
     <View layout={{ gap: 6, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
       <Text fontSize={12} color={theme.tertiary}>

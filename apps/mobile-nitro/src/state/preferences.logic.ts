@@ -15,10 +15,21 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
-import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  DiffColorScheme,
+  SidebarProjectGroupingMode,
+  TimestampFormat,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
+import { HomeProjectSortOrder } from "@t3tools/client-runtime/state/home-project-scopes";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
+import {
+  MOBILE_THEME_IDS,
+  type MobileThemeId,
+  readSavedMobileThemes,
+} from "@t3tools/shared/mobileTheme";
+import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 
 import { NAVIGATION_TAB_ORDER, type NavigationTab } from "../navigation/navigationTabs.ts";
 
@@ -154,8 +165,11 @@ export function resolveCodeSurfaceMetrics(codeFontSize: number): ResolvedCodeSur
 export const ThemePreference = Schema.Literals(["auto", "light", "dark"]);
 export type ThemePreference = typeof ThemePreference.Type;
 
-/** apps/mobile's color themes, including Android Material You. */
-export const ThemeId = Schema.Literals(MOBILE_THEME_IDS);
+/** apps/mobile's color themes, including Android Material You and those added on this device. */
+export const ThemeId = Schema.Union([
+  Schema.Literals(MOBILE_THEME_IDS),
+  Schema.TemplateLiteral(["custom:", Schema.String]),
+]);
 export type ThemeId = MobileThemeId;
 
 export const MobileFontId = Schema.Literals(["system", "dm-sans"]);
@@ -243,6 +257,12 @@ const Preferences = Schema.Struct({
   theme: ThemePreference,
   lightThemeId: ThemeId,
   darkThemeId: ThemeId,
+  /** Themes added on this device; the theme ids name them as `custom:<id>`. */
+  customThemes: Schema.Array(
+    Schema.declare(
+      (value): value is ThemeDefinition => typeof value === "object" && value !== null,
+    ),
+  ),
   toolCallVisibility: ToolCallVisibility,
   /** `null` follows the platform default (`system` on iOS, `dm-sans` on Android). */
   fontId: Schema.NullOr(MobileFontId),
@@ -251,6 +271,9 @@ const Preferences = Schema.Struct({
   /** `null` derives from `baseFontSize`. */
   codeFontSize: Schema.NullOr(Schema.Number),
   codeWordBreak: Schema.Boolean,
+  diffIgnoreWhitespace: Schema.Boolean,
+  diffFilesCollapsed: Schema.Boolean,
+  diffColorScheme: DiffColorScheme,
   /** `null` derives from `baseFontSize`. */
   terminalFontSize: Schema.NullOr(Schema.Number),
   followUpBehavior: FollowUpBehavior,
@@ -265,7 +288,6 @@ const Preferences = Schema.Struct({
   pullRequestNewestFirst: Schema.Boolean,
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
-  sidebarThreadGroupTint: Schema.Boolean,
   workingShelfEnabled: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
   foldBackgroundUpdates: Schema.Boolean,
@@ -309,6 +331,14 @@ const Preferences = Schema.Struct({
   liveActivitiesEnabled: Schema.Boolean,
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   notificationsOnlyWhenNeeded: Schema.Boolean,
+  /** Notification banners also show while the app is open. */
+  inAppNotificationsEnabled: Schema.Boolean,
+  timestampFormat: TimestampFormat,
+  projectSortOrder: HomeProjectSortOrder,
+  confirmThreadUnpin: Schema.Boolean,
+  confirmThreadArchive: Schema.Boolean,
+  confirmThreadDelete: Schema.Boolean,
+  confirmTerminalClose: Schema.Boolean,
   /** Whether haptic ticks play while assistant replies stream in. */
   streamingHapticsEnabled: Schema.Boolean,
   /** Scale attached images down to 2000px on the longest edge. */
@@ -317,6 +347,8 @@ const Preferences = Schema.Struct({
   openThreadsAtLastUserMessage: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
+  /** List untouched Antigravity quotas for Claude and GPT models too. */
+  usageLimitsShowOtherModels: Schema.Boolean,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -326,12 +358,16 @@ export const DEFAULT_PREFERENCES: Preferences = {
   theme: "auto",
   lightThemeId: "t3-code",
   darkThemeId: "t3-code",
+  customThemes: [],
   toolCallVisibility: "showAll",
   fontId: null,
   monoFontId: "system",
   baseFontSize: DEFAULT_BASE_FONT_SIZE,
   codeFontSize: null,
   codeWordBreak: false,
+  diffIgnoreWhitespace: false,
+  diffFilesCollapsed: false,
+  diffColorScheme: "red-green",
   terminalFontSize: null,
   followUpBehavior: "steer",
   reviewDefaultSection: "branch-range",
@@ -344,7 +380,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   pullRequestNewestFirst: true,
   pullRequestSavedViews: [],
   issueSavedViews: [],
-  sidebarThreadGroupTint: false,
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
   foldBackgroundUpdates: false,
@@ -376,10 +411,18 @@ export const DEFAULT_PREFERENCES: Preferences = {
   rawAudioEnabled: null,
   liveActivitiesEnabled: true,
   notificationsOnlyWhenNeeded: false,
+  inAppNotificationsEnabled: true,
+  timestampFormat: "locale",
+  projectSortOrder: "updated_at",
+  confirmThreadUnpin: false,
+  confirmThreadArchive: false,
+  confirmThreadDelete: true,
+  confirmTerminalClose: true,
   streamingHapticsEnabled: false,
   resizeImageAttachments: true,
   openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: false,
+  usageLimitsShowOtherModels: false,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -463,6 +506,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
     theme: fieldOr(ThemePreference, record.theme, DEFAULT_PREFERENCES.theme),
     lightThemeId: fieldOr(ThemeId, record.lightThemeId, DEFAULT_PREFERENCES.lightThemeId),
     darkThemeId: fieldOr(ThemeId, record.darkThemeId, DEFAULT_PREFERENCES.darkThemeId),
+    customThemes: readSavedMobileThemes(record.customThemes),
     toolCallVisibility: fieldOr(
       ToolCallVisibility,
       record.toolCallVisibility,
@@ -475,6 +519,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
     ),
     codeFontSize,
     codeWordBreak: boolOr(record.codeWordBreak, DEFAULT_PREFERENCES.codeWordBreak),
+    diffIgnoreWhitespace: boolOr(
+      record.diffIgnoreWhitespace,
+      DEFAULT_PREFERENCES.diffIgnoreWhitespace,
+    ),
+    diffFilesCollapsed: boolOr(record.diffFilesCollapsed, DEFAULT_PREFERENCES.diffFilesCollapsed),
+    diffColorScheme: fieldOr(
+      DiffColorScheme,
+      record.diffColorScheme,
+      DEFAULT_PREFERENCES.diffColorScheme,
+    ),
     terminalFontSize,
     followUpBehavior: fieldOr(
       FollowUpBehavior,
@@ -525,10 +579,6 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Array.isArray(record.issueSavedViews) && record.issueSavedViews.length > 0
         ? record.issueSavedViews.filter(cachedSchemaIs(IssueSavedView))
         : DEFAULT_PREFERENCES.issueSavedViews,
-    sidebarThreadGroupTint: boolOr(
-      record.sidebarThreadGroupTint,
-      DEFAULT_PREFERENCES.sidebarThreadGroupTint,
-    ),
     workingShelfEnabled: boolOr(
       record.workingShelfEnabled,
       DEFAULT_PREFERENCES.workingShelfEnabled,
@@ -643,6 +693,33 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.notificationsOnlyWhenNeeded,
       DEFAULT_PREFERENCES.notificationsOnlyWhenNeeded,
     ),
+    inAppNotificationsEnabled: boolOr(
+      record.inAppNotificationsEnabled,
+      DEFAULT_PREFERENCES.inAppNotificationsEnabled,
+    ),
+    confirmThreadUnpin: boolOr(record.confirmThreadUnpin, DEFAULT_PREFERENCES.confirmThreadUnpin),
+    confirmThreadArchive: boolOr(
+      record.confirmThreadArchive,
+      DEFAULT_PREFERENCES.confirmThreadArchive,
+    ),
+    confirmThreadDelete: boolOr(
+      record.confirmThreadDelete,
+      DEFAULT_PREFERENCES.confirmThreadDelete,
+    ),
+    confirmTerminalClose: boolOr(
+      record.confirmTerminalClose,
+      DEFAULT_PREFERENCES.confirmTerminalClose,
+    ),
+    timestampFormat: fieldOr(
+      TimestampFormat,
+      record.timestampFormat,
+      DEFAULT_PREFERENCES.timestampFormat,
+    ),
+    projectSortOrder: fieldOr(
+      HomeProjectSortOrder,
+      record.projectSortOrder,
+      DEFAULT_PREFERENCES.projectSortOrder,
+    ),
     streamingHapticsEnabled: boolOr(
       record.streamingHapticsEnabled,
       DEFAULT_PREFERENCES.streamingHapticsEnabled,
@@ -658,6 +735,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     usageLimitsShowUsed: boolOr(
       record.usageLimitsShowUsed,
       DEFAULT_PREFERENCES.usageLimitsShowUsed,
+    ),
+    usageLimitsShowOtherModels: boolOr(
+      record.usageLimitsShowOtherModels,
+      DEFAULT_PREFERENCES.usageLimitsShowOtherModels,
     ),
   };
 }

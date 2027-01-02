@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   decodeScanCache,
+  makeScanCacheReader,
   makeScanCacheWriter,
   scanCacheBase,
   ownRecords,
@@ -11,7 +12,7 @@ import {
 } from "./usageScanCache.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
-import { TEST_FORMAT_MAP } from "./usageTestFormats.ts";
+import { TEST_FORMAT_MAP, TEST_FORMATS } from "./usageTestFormats.ts";
 import { initialCodexScanState, parseCodexLine } from "../provider/Drivers/codexUsage.ts";
 
 const parse = (parts: Iterable<string>) => JSON.parse([...parts].join(""));
@@ -63,6 +64,30 @@ function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][])
 }
 
 describe("scan cache round trip", () => {
+  it("reads a document split at any byte, and rejects one cut short", () => {
+    const path = '/é/{"files":[,]}\\';
+    const cache = cacheWith([
+      [path, 1, [record({ dedupeKey: 'a"},{:\\' })]],
+      ["/b", 2, [record({ sessionId: "session-b" })]],
+    ]);
+    const extra = { baseId: "base", order: [[0, 2]], sources: { files: { dir: "/x" } } };
+    const json = [...makeScanCacheWriter()(cache, extra)].join("");
+    const read = (bytes: Buffer, size: number) => {
+      const reader = makeScanCacheReader();
+      for (let at = 0; at < bytes.length; at += size) reader.push(bytes.subarray(at, at + size));
+      return reader.end();
+    };
+    for (const text of [json, JSON.stringify(JSON.parse(json), null, 1)]) {
+      const bytes = Buffer.from(text);
+      for (const size of [1, 2, 3, 7, 64, bytes.length]) {
+        const document = read(bytes, size);
+        expect(document).toEqual(JSON.parse(text));
+        expect(decodeScanCache(document, TEST_FORMAT_MAP)).toEqual(cache);
+      }
+      expect(() => read(bytes.subarray(0, -1), 64)).toThrow();
+    }
+  });
+
   it("compacts when removals reach a quarter of the snapshot rows", () => {
     const files = cacheWith([
       ["/small", 100, []],
@@ -322,6 +347,7 @@ describe("scan cache round trip", () => {
         ...encoded,
         version,
         piCacheWrite1h: undefined,
+        codexRepeatedSnapshot: undefined,
         files: {
           ...encoded.files,
           "/gone.jsonl": {
@@ -365,39 +391,60 @@ describe("scan cache round trip", () => {
     },
   );
 
-  it("re-parses a v14 Codex entry that skipped records and restarts a clean one when it grows", () => {
-    const codex = (malformedRecords: readonly number[]): CachedFile => ({
+  it("re-parses Codex entries saved before repeated snapshots kept their pending requests", () => {
+    const codex: CachedFile = {
       size: 10,
       mtimeMs: 100,
       provider: "codex",
       records: [record({ provider: "codex", model: "gpt-6-astra", dedupeKey: null })],
       tailRecords: [],
-      malformedRecords,
+      malformedRecords: [],
       position: position({
         state: { ...initialCodexScanState(), model: "gpt-6-astra", sessionId: "session-a" },
       }),
-    });
-    const original: ScanCache = new Map([
-      ["/skipped-codex.jsonl", codex([1])],
-      ["/clean-codex.jsonl", codex([])],
-    ]);
-    const v14 = { ...parse(makeScanCacheWriter()(original, {})), version: 14 };
+    };
+    const older = {
+      ...parse(makeScanCacheWriter()(new Map([["/codex.jsonl", codex]]), {})),
+      codexRepeatedSnapshot: undefined,
+    };
 
-    const restored = decodeScanCache(JSON.parse(JSON.stringify(v14)), TEST_FORMAT_MAP);
-    expect(restored.get("/skipped-codex.jsonl")).toEqual({
-      ...codex([1]),
+    const restored = decodeScanCache(older, TEST_FORMAT_MAP);
+    expect(restored.get("/codex.jsonl")).toEqual({
+      ...codex,
       size: -1,
-      position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
-    });
-    // Served while unchanged, but its state predates the latest snapshot time, so it cannot resume.
-    expect(restored.get("/clean-codex.jsonl")).toEqual({
-      ...codex([]),
       position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
     });
     // The migrated entries persist without a state and load again under the current version.
     expect(decodeScanCache(parse(makeScanCacheWriter()(restored, {})), TEST_FORMAT_MAP)).toEqual(
       restored,
     );
+  });
+
+  it("re-parses Copilot entries saved before compactions counted and keeps their usage", () => {
+    // Pi saves the same session state, without loading the Copilot SDK here.
+    const formats = new Map([["githubCopilot" as const, TEST_FORMATS.pi]]);
+    const current: CachedFile = {
+      size: 10,
+      mtimeMs: 100,
+      provider: "githubCopilot",
+      records: [record({ provider: "githubCopilot" })],
+      tailRecords: [],
+      malformedRecords: [],
+      position: position({ state: { sessionId: "session-a" } }),
+    };
+    const older = { ...current, position: position() };
+    const saved = new Map([
+      ["/current/events.jsonl", current],
+      ["/older/events.jsonl", older],
+    ]);
+
+    const restored = decodeScanCache(parse(makeScanCacheWriter()(saved, {})), formats);
+    expect(restored.get("/current/events.jsonl")).toEqual(current);
+    expect(restored.get("/older/events.jsonl")).toEqual({
+      ...older,
+      size: -1,
+      position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+    });
   });
 
   it.each(["s:p:grok-4.5"])("re-parses v16 Grok transcripts with key %s", (dedupeKey) => {

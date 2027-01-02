@@ -803,6 +803,28 @@ it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async (
   expect(counter("1")).toBe("decimal");
 });
 
+it("draws an ODT list item's own start value when its level has a suffix", async () => {
+  const item = (text: string, value = "") =>
+    `<li${value} data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>${text}</p></li>`;
+  await using _screen = await render(
+    <DocumentPages
+      html={`<ol start="4">${item("Restarted", ' value="1"')}${item("Next")}${item("Jumped", ' value="7"')}${item("After")}</ol>`}
+      name="Lists"
+      output
+    />,
+  );
+  // The DOM leaves out a marker's text, so read the text the browser laid out.
+  await vi.waitFor(async () => {
+    const { documents, strings } = await cdp().send("DOMSnapshot.captureSnapshot", {
+      computedStyles: [],
+    });
+    const drawn = documents
+      .flatMap(({ layout }) => layout.text.map((index) => strings[index] ?? ""))
+      .join("");
+    expect(drawn).toContain("1) Restarted2) Next7) Jumped8) After");
+  });
+});
+
 it("grows a wide output by the horizontal scrollbar its frame paints", async () => {
   const cells = "<td>wide column</td>".repeat(60);
   await using screen = await render(
@@ -1220,32 +1242,17 @@ it.each([
   expect(status()).toContain("2 rows · 2 columns ·");
 });
 
-it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment", async (kind) => {
+it("reauthorizes and retries a failed archive attachment", async () => {
   const bad = URL.createObjectURL(new Blob(["invalid"]));
-  let bytes: Uint8Array<ArrayBuffer>;
-  if (kind === "archive")
-    bytes = new Uint8Array(
-      await new JSZip().file("recovered.txt", "ok").generateAsync({ type: "uint8array" }),
-    );
-  else {
-    const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
-      import("sql.js"),
-      import("sql.js/dist/sql-wasm.wasm?url"),
-    ]);
-    const SQL = await initSqlJs({ locateFile: () => wasmUrl });
-    const database = new SQL.Database();
-    database.run(
-      "CREATE TABLE recovered (value TEXT); INSERT INTO recovered VALUES('retry succeeded')",
-    );
-    bytes = new Uint8Array(database.export());
-    database.close();
-  }
+  const bytes = new Uint8Array(
+    await new JSZip().file("recovered.txt", "ok").generateAsync({ type: "uint8array" }),
+  );
   const good = URL.createObjectURL(new Blob([bytes]));
   refresh.mockReset().mockResolvedValueOnce(bad).mockResolvedValue(good);
   try {
     await using screen = await render(
       <AttachmentFilePreview
-        name={kind === "archive" ? "retry.zip" : "retry.sqlite"}
+        name="retry.zip"
         mimeType="application/octet-stream"
         sizeBytes={bytes.length}
         asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "retry" }}
@@ -1258,13 +1265,7 @@ it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment",
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
     );
-    await vi.waitFor(
-      () =>
-        expect(screen.container.textContent).toContain(
-          kind === "archive" ? "recovered.txt" : "retry succeeded",
-        ),
-      10_000,
-    );
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("recovered.txt"), 10_000);
     expect(refresh).toHaveBeenCalledTimes(2);
   } finally {
     URL.revokeObjectURL(bad);
@@ -1339,6 +1340,10 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await find.fill("quartermaster");
   await expect.element(screen.getByRole("status")).toHaveTextContent("1/3");
   await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("2/3");
+  await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("3/3");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
   await expect.element(screen.getByRole("status")).toHaveTextContent("2/3");
   // The match styles in index.css apply only under this marker.
   expect(marked()?.textContent).toContain("A second quartermaster waits.");
@@ -1415,7 +1420,7 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
   using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
   const original = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
   const edited = URL.createObjectURL(new Blob(["%PDF-1.4 edited"], { type: "application/pdf" }));
-  const preview = (mutation: string) => (
+  const preview = (mutation: string, refreshRevision = 0) => (
     <WorkspaceBrowserPreview
       environmentId={EnvironmentId.make("test")}
       threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
@@ -1424,6 +1429,7 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
       absolutePath="/repo/planning.pdf"
       title="Planning PDF"
       workspaceMutationId={mutation}
+      refreshRevision={refreshRevision}
     />
   );
   assetUrlState.mockReturnValue({
@@ -1448,16 +1454,29 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
     expect(assetUrlState).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "second");
     expect(screen.container.querySelector("iframe")).toBe(opened);
 
-    assetUrlState.mockReturnValue({
-      _tag: "Success",
-      url: edited,
-      expiresAt: 0,
-      fileRevision: "two",
-    });
+    const current = { _tag: "Success" as const, url: edited, expiresAt: 0, fileRevision: "two" };
+    assetUrlState.mockReturnValue(current);
     await screen.rerender(preview("third"));
     const reloaded = screen.container.querySelector("iframe");
     expect(reloaded).not.toBe(opened);
     expect(reloaded?.src.startsWith(edited)).toBe(true);
+
+    assetUrlState.mockReturnValue({ _tag: "Loading" });
+    await screen.rerender(preview("third"));
+    assetUrlState.mockReturnValue(current);
+    await screen.rerender(preview("third"));
+    expect(screen.container.querySelector("iframe")).toBe(reloaded);
+
+    // A refresh requested offline must wait for its URL, even if the file revision stays the same.
+    assetUrlState.mockReturnValue({ _tag: "Loading" });
+    await screen.rerender(preview("third", 1));
+    expect(screen.container.querySelector("iframe")).toBe(reloaded);
+    assetUrlState.mockReturnValue({ ...current, waiting: true });
+    await screen.rerender(preview("third", 1));
+    expect(screen.container.querySelector("iframe")).toBe(reloaded);
+    assetUrlState.mockReturnValue({ ...current, url: original });
+    await screen.rerender(preview("third", 1));
+    expect(screen.container.querySelector("iframe")?.src.startsWith(original)).toBe(true);
 
     // Servers without revisions hold the preview back until a fresh grant arrives.
     assetUrlState.mockReturnValue({

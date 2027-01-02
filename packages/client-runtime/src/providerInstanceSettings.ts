@@ -25,6 +25,7 @@ import {
   requiredScopesForServerSettingsPatch,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
+  textGeneratorForSelection,
   type ProjectSettingsOverrides,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -509,25 +510,28 @@ export function chooseSeparateModel<Target>(input: {
 
 type ProviderInstanceUpsert = Extract<ProviderInstanceMutation, { readonly operation: "upsert" }>;
 
-/** The write that saves `next`. Turning off the text generation provider also resets that choice. */
+/** The write that saves `next`. Turning off the text generation provider resets the choice when editable. */
 export function planProviderInstanceUpdate(input: {
-  readonly settings: Pick<ServerSettings, "textGenerationModelSelection">;
+  readonly settings: Pick<ServerSettings, "textGenerators" | "textGenerationModelSelection">;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly instanceId: ProviderInstanceId;
   readonly previous: ProviderInstanceConfig;
   readonly next: ProviderInstanceConfig;
   readonly canWriteSettings: boolean;
+  readonly managedPolicy: ManagedPolicySummary | undefined;
 }): {
   readonly patch: ServerSettingsPatch;
   readonly providerInstanceMutation: ProviderInstanceUpsert;
 } {
   const { settings, providers, instanceId, previous, next } = input;
+  const selectedId = settings.textGenerationModelSelection.instanceId;
   const resetsTextGeneration =
     input.canWriteSettings &&
     next.enabled === false &&
+    !isManagedSettingPath(input.managedPolicy, "textGenerationModelSelection") &&
     resolveProviderInstanceEnabled(previous) &&
-    resolveTextGenerationProvider(settings.textGenerationModelSelection.instanceId, providers)
-      ?.instanceId === instanceId;
+    textGeneratorForSelection(settings, selectedId) === undefined &&
+    resolveTextGenerationProvider(selectedId, providers)?.instanceId === instanceId;
   return {
     patch: resetsTextGeneration
       ? { textGenerationModelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection }

@@ -4,6 +4,7 @@ import type {
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { toggleSettingsEnvironment } from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
   isSettingsConfigPending,
   isSettingsScopeConfigPending,
@@ -11,7 +12,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
-import { useMemo } from "react";
+import { useMemo, type ComponentProps } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
@@ -20,7 +21,7 @@ import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { NavigationBar, type NavigationFilter } from "../../ui/NavigationBar.tsx";
-import { toggleSettingsEnvironment } from "./scopedServerSettings.ts";
+import { useWithPendingSettings } from "./settingsWrites.ts";
 
 export interface SettingsTarget {
   readonly environmentId: EnvironmentId;
@@ -99,12 +100,14 @@ export function useSettingsScopeFilter() {
   const m = useMessages();
   const locale = useLocale();
 
-  const selectedTargets = useMemo(
-    () =>
-      availableTargets.filter(
-        (entry) => selectedIds === null || selectedIds.has(entry.environmentId),
-      ),
-    [availableTargets, selectedIds],
+  const selectedTargets = useWithPendingSettings(
+    useMemo(
+      () =>
+        availableTargets.filter(
+          (entry) => selectedIds === null || selectedIds.has(entry.environmentId),
+        ),
+      [availableTargets, selectedIds],
+    ),
   );
 
   const projectGroups = useMemo(
@@ -216,7 +219,8 @@ export function useSettingsEnvironmentMenu({
     }
   }
 
-  if (projects && selectableProjectGroups.length > 0) {
+  // A project that is gone still needs a way back to all of them.
+  if (projects && (selectableProjectGroups.length > 0 || selectedProjectKey !== null)) {
     items.push({
       id: "project:all",
       title: m(msg("All projects")),
@@ -292,13 +296,18 @@ export function useSettingsEnvironmentMenu({
 }
 
 /** The header of a settings page the filter narrows: its button, and what it is narrowed to. */
-export function SettingsFilterBar(props: { readonly title: string; readonly projects?: boolean }) {
+export function SettingsFilterBar(props: {
+  readonly title: string;
+  readonly projects?: boolean;
+  readonly confirm?: ComponentProps<typeof NavigationBar>["confirm"];
+}) {
   const { filters, scope } = useSettingsEnvironmentMenu(props);
   return (
     <NavigationBar
       itemStyle="standard"
       title={{ text: props.title, ...(scope === null ? {} : { subtitle: scope }) }}
       {...(filters === null ? {} : { filters })}
+      {...(props.confirm === undefined ? {} : { confirm: props.confirm })}
     />
   );
 }

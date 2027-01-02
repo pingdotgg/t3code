@@ -30,6 +30,9 @@ export interface NativeFontNames {
   readonly bold: string;
 }
 
+// The renderer resolves this face at the requested weight and keeps letters proportional.
+export const TABULAR_FONT = "system:tabular" as FontAsset;
+
 const SYSTEM_UI_NAME = Platform.OS === "ios" ? "System" : "sans-serif";
 const SYSTEM_MONO_NAME = Platform.OS === "ios" ? "ui-monospace" : "monospace";
 
@@ -70,15 +73,14 @@ function registerAssetOnce(asset: FontAsset | undefined): void {
 }
 
 /** Lazily registers bundled custom fonts with CoreText so native markdown/diff/terminal views resolve them. */
-export function ensureFontsRegistered(fontId: MobileFontId, monoFontId: MobileMonoFontId): void {
+export function ensureFontsRegistered(fontId: MobileFontId): void {
   if (fontId === "dm-sans") {
     registerAssetOnce(dmSansRegular);
     registerAssetOnce(dmSansMedium);
     registerAssetOnce(dmSansBold);
   }
-  if (monoFontId === "meslo") {
-    registerAssetOnce(mesloRegular);
-  }
+  // Registered for every mono font: the native terminal draws Nerd Font icons with it.
+  registerAssetOnce(mesloRegular);
 }
 
 export interface AppearanceTypography {
@@ -102,7 +104,7 @@ export const appearanceTypographyAtom = Atom.make((get): AppearanceTypography =>
   const appearance = resolveAppearance(preferences);
   const fontId = resolveMobileFontId(preferences.fontId, Platform.OS);
   const monoFontId = preferences.monoFontId;
-  ensureFontsRegistered(fontId, monoFontId);
+  ensureFontsRegistered(fontId);
   const key = `${appearance.baseFontSize}:${appearance.codeFontSize}:${appearance.terminalFontSize}:${appearance.isCodeFontSizeCustom ? 1 : 0}${appearance.isTerminalFontSizeCustom ? 1 : 0}:${appearance.codeWordBreak ? 1 : 0}:${fontId}:${monoFontId}`;
   return {
     appearance,

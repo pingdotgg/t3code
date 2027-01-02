@@ -5,8 +5,10 @@ import {
   PositiveInt,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2DynamicToolInput } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 
@@ -44,22 +46,36 @@ const readDriver: Read = (value) => {
   return value;
 };
 
-// Starts with the leaves whose check or transformation the AST alone does not describe.
-const readers = new Map<SchemaAST.AST, Read | undefined>([
+// The leaves whose check or transformation the AST alone does not describe.
+const leaves: ReadonlyArray<readonly [Schema.Top, Read]> = [
   // A brand keeps its schema's AST, so this also reads every entity id.
-  [TrimmedNonEmptyString.ast, readTrimmed],
-  [NonBlankString.ast, readTrimmed],
-  [GitRefName.ast, readTrimmed],
-  [ProviderDriverKind.ast, readDriver],
+  [TrimmedNonEmptyString, readTrimmed],
+  [NonBlankString, readTrimmed],
+  [GitRefName, readTrimmed],
+  [ProviderDriverKind, readDriver],
   [
-    Schema.NonEmptyString.ast,
+    Schema.NonEmptyString,
     (value) => (typeof value === "string" && value !== "" ? value : undefined),
   ],
-  [Schema.Int.ast, readInt(Number.MIN_SAFE_INTEGER)],
-  [NonNegativeInt.ast, readInt(0)],
-  [PositiveInt.ast, readInt(1)],
-  [Schema.DateTimeUtcFromString.ast, readUtc],
-]);
+  [Schema.Int, readInt(Number.MIN_SAFE_INTEGER)],
+  [NonNegativeInt, readInt(0)],
+  [PositiveInt, readInt(1)],
+  [Schema.DateTimeUtcFromString, readUtc],
+  // Only a missing key needs the codec's default.
+  [OrchestrationV2DynamicToolInput, (value) => value],
+];
+// `optionalKey` returns the same copy of an AST each time. These transform only a value that is
+// there, so a missing key stays missing.
+const optionalLeaves = new Map<SchemaAST.AST, SchemaAST.AST>(
+  [TrimmedNonEmptyString, NonBlankString, GitRefName, Schema.DateTimeUtcFromString].map(
+    (schema) => [Schema.optionalKey(schema).ast, schema.ast] as const,
+  ),
+);
+
+const readers = new Map<SchemaAST.AST, Read | undefined>(
+  leaves.map(([schema, read]) => [schema.ast, read]),
+);
+for (const [optional, leaf] of optionalLeaves) readers.set(optional, readers.get(leaf));
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -73,7 +89,9 @@ function structReader(
     ast.propertySignatures.map(({ name, type }) => ({
       name: String(name),
       // A key with an encoding can have a decoding default, which only the codec fills in.
-      optional: type.context?.isOptional === true && type.encoding === undefined,
+      optional:
+        type.context?.isOptional === true &&
+        (type.encoding === undefined || optionalLeaves.has(type)),
       read: fieldReaders?.[String(name)] ?? readerFor(type),
     }));
   // Built on first use, so startup does not pay for item types no cached thread holds.
@@ -172,6 +190,42 @@ function buildReader(ast: SchemaAST.AST): Read | undefined {
       return undefined;
   }
 }
+
+/** Far more than one launch reads, and a bound on what the values of old rows take. */
+const MAX_KEPT_VALUES = 1_024;
+
+/** `JSON.stringify` writes a number too large for JavaScript, such as `1e400`, as `null`. */
+const hasInfinity = (value: unknown): boolean =>
+  typeof value === "number"
+    ? !Number.isFinite(value)
+    : typeof value === "object" && value !== null && Object.values(value).some(hasInfinity);
+
+/** Calls `decode` once for each distinct JSON value, and gives equal ones the same result. */
+export function oncePerValue<A>(decode: (value: unknown) => A): (value: unknown) => A {
+  const kept = new Map<unknown, A>();
+  return (value) => {
+    // Most values need no `JSON.stringify` call. Quoted text equals the text of no other value.
+    const key =
+      typeof value === "string" || (typeof value === "object" && value !== null)
+        ? Array.isArray(value) && value.length === 0
+          ? "[]"
+          : JSON.stringify(value)
+        : value;
+    if (typeof key === "number" || (typeof key === "string" && key.includes("null"))) {
+      if (hasInfinity(value)) return decode(value);
+    }
+    const held = kept.get(key);
+    if (held !== undefined || kept.has(key)) return held as A;
+    const decoded = decode(value);
+    if (kept.size >= MAX_KEPT_VALUES) kept.clear();
+    kept.set(key, decoded);
+    return decoded;
+  };
+}
+
+/** Rows mostly repeat these values, so each distinct one is decoded once per cache read. */
+export const memoizeRead = (decode: (value: unknown) => Option.Option<unknown>): Read =>
+  oncePerValue((value) => Option.getOrUndefined(decode(value)));
 
 /**
  * Reads parsed JSON that already has the form `schema` encodes, without running its codec. It is

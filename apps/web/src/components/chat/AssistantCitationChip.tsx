@@ -1,6 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   assistantCitationLabel,
   serializeAssistantCitation,
@@ -10,6 +11,7 @@ import { useGT } from "gt-react";
 import { PencilIcon, QuoteIcon } from "lucide-react";
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -24,7 +26,7 @@ import {
   openAssistantCitation,
   useSideChatParentId,
 } from "../../lib/assistantCitationNavigation";
-import { useOwnerWindow } from "../../lib/ownerWindow";
+import { isHTMLElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
@@ -39,7 +41,10 @@ import { observeAssistantCitationCommentSource } from "./AssistantCitationSource
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { textDirection } from "~/textDirection";
 
-function useCitationSourceLinkProps(citation: AssistantCitation) {
+function useCitationSourceLinkProps(
+  citation: AssistantCitation,
+  threadRef: ScopedThreadRef | null,
+) {
   const navigate = useNavigate();
   const parentThreadId = useSideChatParentId(
     scopeThreadRef(citation.environmentId, citation.threadId),
@@ -52,7 +57,7 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
         return;
       }
       event.preventDefault();
-      openAssistantCitation(navigate, citation, parentThreadId);
+      openAssistantCitation(navigate, citation, threadRef);
     },
   };
 }
@@ -104,6 +109,7 @@ export function CitationCardTitle({ children }: { children: ReactNode }) {
  */
 function ResponseCard({
   citation,
+  threadRef,
   copyMarkdown,
   cardCopyMarkdown = copyMarkdown,
   label,
@@ -114,6 +120,7 @@ function ResponseCard({
   trailing,
 }: {
   citation: AssistantCitation;
+  threadRef: ScopedThreadRef | null;
   copyMarkdown: string;
   cardCopyMarkdown?: string;
   label: string;
@@ -123,7 +130,7 @@ function ResponseCard({
   leading: boolean;
   trailing: boolean;
 }) {
-  const linkProps = useCitationSourceLinkProps(citation);
+  const linkProps = useCitationSourceLinkProps(citation, threadRef);
   return (
     // One copy boundary for the card and its comment, so a copied card carries the comment once.
     <span
@@ -157,10 +164,13 @@ function ResponseCard({
 /** A passage quoted from a response, with its surrounding context and the user's comment. */
 export function AssistantCitationEmbed({
   citation,
+  threadRef,
   leading,
   trailing,
 }: {
   citation: AssistantCitation;
+  /** The thread the quote shows in. */
+  threadRef: ScopedThreadRef | null;
   leading: boolean;
   trailing: boolean;
 }) {
@@ -170,6 +180,7 @@ export function AssistantCitationEmbed({
   return (
     <ResponseCard
       citation={citation}
+      threadRef={threadRef}
       copyMarkdown={serializeAssistantCitation(citation)}
       cardCopyMarkdown={serializeAssistantCitation(quoted)}
       label={gt`Go to quoted response: ${{ label: assistantCitationLabel(quoted) }}`}
@@ -196,11 +207,14 @@ export function AssistantCitationEmbed({
 /** The response a message replies to: its subagents, when it had any, and how it starts. */
 export function ResponseReplyCard({
   record,
+  threadRef,
   copyMarkdown,
   leading,
   trailing,
 }: {
   record: ResponseContextRecord;
+  /** The thread the reply shows in. */
+  threadRef: ScopedThreadRef | null;
   copyMarkdown: string;
   leading: boolean;
   trailing: boolean;
@@ -209,6 +223,7 @@ export function ResponseReplyCard({
   return (
     <ResponseCard
       citation={record.citation}
+      threadRef={threadRef}
       copyMarkdown={copyMarkdown}
       label={gt`Go to the response this replies to: ${{ label: record.label }}`}
       title={record.subagents?.map((subagent) => subagent.title).join(", ")}
@@ -222,9 +237,12 @@ export function ResponseReplyCard({
 /** The citation chip in the composer, with its comment editor. */
 export function AssistantCitationChip({
   citation,
+  threadRef,
   commentEditor,
 }: {
   citation: AssistantCitation;
+  /** The thread the chip shows in. */
+  threadRef: ScopedThreadRef | null;
   commentEditor?: {
     open: boolean;
     sourceAnchor?: AssistantCitationSourceAnchor | undefined;
@@ -239,10 +257,12 @@ export function AssistantCitationChip({
 }) {
   const gt = useGT();
   const view = useOwnerWindow();
-  const sourceLinkProps = useCitationSourceLinkProps(citation);
+  const sourceLinkProps = useCitationSourceLinkProps(citation, threadRef);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const focusMovedToControlRef = useRef(false);
+  const anchorName = `--citation-${useId()}`;
   const [scrolledSource, setScrolledSource] = useState<AssistantCitationSourceAnchor>();
   const [pencil, setPencil] = useState<{
     source: AssistantCitationSourceAnchor | null;
@@ -321,6 +341,7 @@ export function AssistantCitationChip({
     const { viewport, range, source: message } = source;
     const stopObserving = observeAssistantCitationCommentSource({
       anchor: source,
+      anchorName,
       citation,
       onUnavailable: () => setPencil({ ...fallback, source: null }),
     });
@@ -364,7 +385,7 @@ export function AssistantCitationChip({
       stopResize();
       stopObserving();
     };
-  }, [citation, commentOpen, source, sourceAnchor, view]);
+  }, [anchorName, citation, commentOpen, source, sourceAnchor, view]);
   const popupAnchor = activeSourceAnchor
     ? {
         // Cite can sit in the margin outside the clipped text column.
@@ -399,10 +420,29 @@ export function AssistantCitationChip({
         <Popover
           open={commentEditor.open && !voiceSetupOpen}
           onOpenChange={(open, eventDetails) => {
+            if (
+              !open &&
+              eventDetails.reason === "escape-key" &&
+              (eventDetails.event.repeat ||
+                eventDetails.event.metaKey ||
+                eventDetails.event.ctrlKey ||
+                eventDetails.event.altKey ||
+                eventDetails.event.shiftKey)
+            ) {
+              eventDetails.cancel();
+              return;
+            }
             if (!open && !settleDraftOnClose(eventDetails.reason)) {
               eventDetails.cancel();
               return;
             }
+            // The popup closes during focusout, while the document's active element is still the body.
+            const focusTarget =
+              eventDetails.reason === "focus-out" && "relatedTarget" in eventDetails.event
+                ? eventDetails.event.relatedTarget
+                : null;
+            focusMovedToControlRef.current =
+              isHTMLElementOfAnyWindow(focusTarget) && focusTarget.tabIndex >= 0;
             commentEditor.onOpenChange(open);
           }}
         >
@@ -469,6 +509,9 @@ export function AssistantCitationChip({
                 return Math.max(shifts ? 4 : -offset.y, clearance);
               }}
               anchor={popupAnchor}
+              scrollAnchor={
+                activeSourceAnchor && { element: activeSourceAnchor.source, name: anchorName }
+              }
               initialFocus={() => {
                 const input = commentInputRef.current;
                 if (input) {
@@ -482,9 +525,12 @@ export function AssistantCitationChip({
               finalFocus={
                 commentEditor.onRestoreFocus
                   ? () => {
-                      const activeElement = document.activeElement;
+                      const focusMovedToControl = focusMovedToControlRef.current;
+                      focusMovedToControlRef.current = false;
+                      if (focusMovedToControl) return false;
+                      const { activeElement, body } = view.document;
                       if (
-                        activeElement === document.body ||
+                        activeElement === body ||
                         (activeElement !== null && commentPopupRef.current?.contains(activeElement))
                       ) {
                         commentEditor.onRestoreFocus?.();
