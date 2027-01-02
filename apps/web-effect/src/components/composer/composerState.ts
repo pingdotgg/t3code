@@ -15,6 +15,7 @@ import {
   TerminalContextRecord,
 } from "@t3tools/contracts/composerContext";
 import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { SpeechBenchmarkTier } from "@t3tools/contracts/speech";
@@ -190,6 +191,11 @@ export type ComposerRequest = typeof ComposerRequest.Type;
 
 export const ComposerProps = Schema.Struct({
   threadId: Schema.optional(ThreadId),
+  /**
+   * The machine whose keymap the app's shortcuts follow, as apps/web's
+   * primaryServerKeybindingsAtom; `environmentId` when omitted.
+   */
+  homeEnvironmentId: Schema.optional(EnvironmentId),
   /** The thread's title, which names the prompt for screen readers as focus lands on it. */
   threadTitle: Schema.optional(Schema.String),
   /**
@@ -982,6 +988,8 @@ export type ComposerModel = typeof ComposerModel.Type;
 /** What the composer reads from its queries. It is never kept in the Model. */
 export interface ComposerData {
   readonly catalog: ComposerCatalog | null;
+  /** The app's keymap, from the home machine's config; null while it loads. */
+  readonly keybindings: ResolvedKeybindingsConfig | null;
   readonly settings: ComposerSettings;
   readonly favorites: ReadonlyArray<ModelFavorite>;
   readonly notices: ComposerEnvironmentNotices;

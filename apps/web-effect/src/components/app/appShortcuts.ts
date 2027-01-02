@@ -2,9 +2,13 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type * as Html from "effect/ui/html/Html";
 import type * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 
-import { APP_SHORTCUT_COMMANDS, resolveHandledCommand } from "../../lib/keybindings.ts";
+import {
+  APP_SHORTCUT_COMMANDS,
+  resolveHandledCommand,
+  resolveShortcutCommand,
+} from "../../lib/keybindings.ts";
 import { isShortcutBlockedByOpenLayer } from "../composer/promptEditor/typeToFocus.ts";
-import { scriptRunCommands } from "../thread/lastInvokedScripts.ts";
+import { projectScriptIdFromCommand, scriptBindingsOf } from "../thread/lastInvokedScripts.ts";
 import { AppMessage } from "./appSchema.ts";
 import type { AppState } from "./appShells.ts";
 import { activeThreadOf, type PanelStores, rightPanelOpen, terminalOpenOf } from "./appState.ts";
@@ -59,7 +63,8 @@ type Press = HtmlSubscription.GlobalPayload<Html.KeyPayload>;
 /**
  * The message a document key press sends in `phase`, resolved against the primary server's keymap
  * with the user's overrides: F6 moves between workspace areas, Escape leaves the pull requests
- * page when nothing on it took the key, and each page command App handles.
+ * page when nothing on it took the key, and each page command App handles. A thread's page also
+ * runs the script shortcuts of `scriptKeybindings`, its own machine's keymap.
  */
 export function shortcutOf(
   model: AppState,
@@ -67,6 +72,7 @@ export function shortcutOf(
   press: Press,
   phase: "capture" | "bubble",
   stores: PanelStores,
+  scriptKeybindings: ResolvedKeybindingsConfig = keybindings,
 ): AppMessage | undefined {
   if (press.composing) return undefined;
   const focus = currentFocusContext(model.focus);
@@ -114,17 +120,31 @@ export function shortcutOf(
     return AppMessage.PressedEscapeOnPullRequests();
   }
   if (phase === "capture" && focus.keybindingCapture) return undefined;
-  const handled = handledOn(model);
-  // apps/web's chat route also runs the open project's script shortcuts.
-  const scripts = activeThreadOf(model) === null ? null : scriptRunCommands(keybindings);
-  const command = resolveHandledCommand(
-    press,
-    scripts === null || scripts.size === 0 ? handled : new Set([...handled, ...scripts]),
-    options,
-  );
+  const command = pageCommand(model, press, options, scriptKeybindings);
   return command === null ||
     HISTORY.has(command) !== (phase === "capture") ||
     isShortcutBlockedByOpenLayer(command)
     ? undefined
     : AppMessage.PressedShortcut({ command });
+}
+
+/**
+ * apps/web's resolveChatShortcutCommand: an app shortcut on the keys wins, even one this page
+ * leaves alone; a thread's page then runs its machine's script shortcut on them.
+ */
+function pageCommand(
+  model: AppState,
+  press: Press,
+  options: Parameters<typeof resolveShortcutCommand>[1],
+  scriptKeybindings: ResolvedKeybindingsConfig,
+) {
+  const appCommand = resolveShortcutCommand(press, options);
+  if (appCommand !== null && projectScriptIdFromCommand(appCommand) === null) {
+    return handledOn(model).has(appCommand) ? appCommand : null;
+  }
+  if (activeThreadOf(model) === null) return null;
+  return resolveShortcutCommand(press, {
+    ...options,
+    keybindings: scriptBindingsOf(scriptKeybindings),
+  });
 }

@@ -1,6 +1,7 @@
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Option from "effect/Option";
 import type * as Html from "effect/ui/html/Html";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -78,6 +79,7 @@ import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import {
   activeThreadOf,
   expectedPullRequestHosts,
+  homeEnvironmentOf,
   type PanelStores,
   paletteOpenInPopout,
   workspaceDialogInPopout,
@@ -623,6 +625,8 @@ export function AppView(
       ...(kind === undefined ? {} : { kind }),
     };
   };
+  // apps/web's primaryServerKeybindingsAtom: every thread's app shortcuts follow this machine.
+  const keymapEnvironmentId = Option.getOrUndefined(homeEnvironmentOf(model));
   const threadViewPropsOf = (ref: ScopedThreadRef): ThreadViewProps => {
     const key = scopedThreadKey(ref);
     const context = threadContextOf(model, ref);
@@ -643,6 +647,7 @@ export function AppView(
     return {
       threadId: ref.threadId,
       environmentId: ref.environmentId,
+      ...(keymapEnvironmentId === undefined ? {} : { homeEnvironmentId: keymapEnvironmentId }),
       fallbackThread:
         item === null || delegatedFromLabel === undefined
           ? item

@@ -1,4 +1,5 @@
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   compileResolvedKeybindingsConfig,
@@ -9,6 +10,7 @@ import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as Locator from "effect/ui/testing/Locator";
 import * as TestClock from "effect/testing/TestClock";
+import * as TestHost from "effect/ui/testing/TestHost";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -20,7 +22,7 @@ import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerI
 import { ThreadShortcutContext } from "../src/components/threadShortcutContext.ts";
 import { AppRoute } from "../src/routes.ts";
 import { editorValue } from "../testkit/ComposerHost.ts";
-import { thread } from "../testkit/FakeServer.ts";
+import { project, thread } from "../testkit/FakeServer.ts";
 import { type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
 import { HostedThreadView, threadApp, threadViewProps } from "../testkit/ThreadHost.ts";
@@ -477,3 +479,112 @@ it.effect(
       ),
     ),
 );
+
+// apps/web's primaryServerKeybindingsAtom: the app's shortcuts follow this machine's keymap on
+// every thread, whichever machine runs it.
+it.effect("another machine's thread takes the app's shortcuts from this machine's keymap", () =>
+  Effect.gen(function* () {
+    const play = yield* openApp;
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "false");
+    // The laptop's own binding is not the app's.
+    yield* play.press("u", { meta: true, alt: true });
+    yield* play.expectIgnored();
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "false");
+    yield* play.press("y", { meta: true, alt: true });
+    yield* play.expect(details).toHaveAttribute("aria-pressed", "true");
+    // The composer's shortcuts follow the same keymap.
+    yield* play.press("j", { meta: true, alt: true });
+    yield* play.expect(HtmlLocator.label("Search models")).toExist();
+  }).pipe(
+    Effect.provide(
+      threadApp({
+        url: `/${LAPTOP}/${THREAD}`,
+        primary: {
+          serverConfig: {
+            keybindings: [
+              ...DEFAULT_RESOLVED_KEYBINDINGS,
+              ...compileResolvedKeybindingsConfig([
+                { key: "mod+alt+y", command: "threadPanel.toggle" },
+                { key: "mod+alt+j", command: "modelPicker.toggle" },
+              ]),
+            ],
+          },
+        },
+        saved: [
+          {
+            environmentId: LAPTOP,
+            label: "Laptop",
+            serverConfig: {
+              keybindings: [
+                ...DEFAULT_RESOLVED_KEYBINDINGS,
+                ...compileResolvedKeybindingsConfig([
+                  { key: "mod+alt+u", command: "threadPanel.toggle" },
+                ]),
+              ],
+            },
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: { timelines: { [THREAD]: { projection: clampTurn } } },
+          },
+        ],
+      }),
+    ),
+  ),
+);
+
+// apps/web ChatView's scriptKeybindings: a thread's script shortcuts are its own machine's.
+it.effect("another machine's thread runs a script by that machine's shortcut for it", () => {
+  const writes: Array<string> = [];
+  return Effect.gen(function* () {
+    const play = yield* openApp;
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+    yield* play.press("r", { meta: true, alt: true });
+    yield* TestHost.settle;
+    assert.deepStrictEqual(writes, ["bun dev\r"]);
+  }).pipe(
+    Effect.provide(
+      threadApp({
+        url: `/${LAPTOP}/${THREAD}`,
+        saved: [
+          {
+            environmentId: LAPTOP,
+            label: "Laptop",
+            serverConfig: {
+              keybindings: [
+                ...DEFAULT_RESOLVED_KEYBINDINGS,
+                ...compileResolvedKeybindingsConfig([
+                  { key: "mod+alt+r", command: "script.dev.run" },
+                ]),
+              ],
+            },
+            shell: {
+              projects: [
+                project({
+                  id: "proj-1",
+                  scripts: [
+                    {
+                      id: "dev",
+                      name: "Dev",
+                      command: "bun dev",
+                      icon: "play",
+                      runOnWorktreeCreate: false,
+                    },
+                  ],
+                }),
+              ],
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: { timelines: { [THREAD]: { projection: clampTurn } } },
+            answers: {
+              [WS_METHODS.terminalWrite]: ({ data }) => {
+                writes.push(data);
+              },
+            },
+          },
+        ],
+      }),
+    ),
+  );
+});

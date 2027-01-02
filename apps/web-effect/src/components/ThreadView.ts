@@ -473,6 +473,11 @@ export const ThreadViewProps = Schema.Struct({
   projectFaviconPath: Schema.optional(Schema.NullOr(Schema.String)),
   /** The thread's environment; everything below talks to it. */
   environmentId: EnvironmentId,
+  /**
+   * The machine whose keymap the app's shortcuts follow (App's home environment), as apps/web's
+   * primaryServerKeybindingsAtom; the thread's own when omitted. Script shortcuts stay the thread's.
+   */
+  homeEnvironmentId: Schema.optional(EnvironmentId),
   environmentLabel: Schema.optional(Schema.String),
   cwd: Schema.String,
   scripts: Schema.optional(Schema.Array(ProjectScriptItem)),
@@ -2434,6 +2439,15 @@ const ThreadViewBase = Html.component({
         props.onScreen === false ? undefined : { environmentId: props.environmentId },
       restore: false,
     },
+    // The app's keymap, when another machine holds it than the thread's (`config` otherwise).
+    homeConfig: {
+      query: LiveServerConfig,
+      args: ({ props }) => {
+        const home = awayHomeOf(props);
+        return props.onScreen === false || home === null ? undefined : { environmentId: home };
+      },
+      restore: false,
+    },
     serverOrigin: {
       query: LiveEnvironmentOrigin,
       args: ({ props }) =>
@@ -4183,7 +4197,7 @@ const ThreadViewBase = Html.component({
     },
     subscriptions: ({ props, model, queries }) => {
       const snapshot = snapshotOf(queries.thread);
-      const keybindings = keybindingsOf(queries.config);
+      const keybindings = appKeybindingsOf(props, queries);
       const onScreen = props.onScreen !== false;
       return [
         onScreen &&
@@ -4777,11 +4791,11 @@ const ThreadViewBase = Html.component({
             showAll: model.showAllQueued,
             editingRunId: model.editingQueuedRunId,
             steerShortcut: shortcutForCommand("thread.steerQueuedMessage", {
-              keybindings: keybindingsOf(h.queries.config),
+              keybindings: appKeybindingsOf(h.props, h.queries),
               context: { terminalFocus: false },
             }),
             editShortcut: shortcutLabelForCommand("thread.editQueuedMessage", {
-              keybindings: keybindingsOf(h.queries.config),
+              keybindings: appKeybindingsOf(h.props, h.queries),
               context: { composerFocus: true },
             }),
             editBlockedReason: queuedRunEditBlockedReason(
@@ -4851,7 +4865,13 @@ const ThreadViewBase = Html.component({
                       h.props.fallbackThread ?? placeholderThread(detail?.title ?? ""),
                       new Date(model.nowMs ?? appClockMs(h.reads.now)),
                       m,
-                      menuAccess(model, snapshot, h.props, h.queries.config),
+                      menuAccess(
+                        model,
+                        snapshot,
+                        h.props,
+                        h.queries.config,
+                        appKeybindingsOf(h.props, h.queries),
+                      ),
                     )
                   : [],
                 parentThreadId: meta?.parentThreadId ?? null,
@@ -4863,7 +4883,7 @@ const ThreadViewBase = Html.component({
                 guestShare: meta?.guestShare ?? null,
                 canOperate: model.operateGranted === true,
                 nowMs: model.nowMs ?? appClockMs(h.reads.now),
-                keybindings: keybindingsOf(h.queries.config),
+                keybindings: appKeybindingsOf(h.props, h.queries),
               }),
             model.customSnoozeOpen &&
               CustomSnoozeDialog(h, {
@@ -4892,7 +4912,7 @@ const ThreadViewBase = Html.component({
                 projectName: h.props.projectTitle,
                 theme: h.props.theme,
                 editor: model.editor,
-                keybindings: keybindingsOf(h.queries.config),
+                keybindings: appKeybindingsOf(h.props, h.queries),
                 onClose: () => ThreadViewMessage.ClosedFileDialog(),
                 openInPanel: ThreadViewMessage.PressedFileDialogOpenInPanel(),
                 onEvent: (event) => {
@@ -5380,6 +5400,9 @@ const ThreadViewBase = Html.component({
                             ...(hidden ? { onScreen: false } : {}),
                             ...(h.props.overlaid === true ? { overlaid: true } : {}),
                             parentTakesFileDrops: true,
+                            ...(h.props.homeEnvironmentId === undefined
+                              ? {}
+                              : { homeEnvironmentId: h.props.homeEnvironmentId }),
                             // apps/web's canAttachPreviewFile; a subagent shows no composer.
                             previewFiles: previewFilesOf(
                               h.props.threadId,
@@ -5679,7 +5702,7 @@ const ThreadViewBase = Html.component({
                   threadId: h.props.threadId,
                   cwd: workspaceCwd || ".",
                   theme: h.props.theme,
-                  keybindings: keybindingsOf(h.queries.config),
+                  keybindings: appKeybindingsOf(h.props, h.queries),
                   revealTerminalId: model.revealTerminalId,
                   environmentId: h.props.environmentId,
                   hidden: !h.props.terminalOpen,
@@ -7530,12 +7553,28 @@ const threadShortcutValues = (
   draftThreadRoute: false,
 });
 
+/** The home machine, when it is not the thread's own. */
+const awayHomeOf = (props: Pick<ThreadViewProps, "environmentId" | "homeEnvironmentId">) =>
+  props.homeEnvironmentId === undefined || props.homeEnvironmentId === props.environmentId
+    ? null
+    : props.homeEnvironmentId;
+
+/** apps/web's primaryServerKeybindingsAtom: the keymap the app's shortcuts follow. */
+const appKeybindingsOf = (
+  props: Pick<ThreadViewProps, "environmentId" | "homeEnvironmentId">,
+  queries: {
+    readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
+    readonly homeConfig: AsyncResult.AsyncResult<ServerConfig, unknown>;
+  },
+) => keybindingsOf(awayHomeOf(props) === null ? queries.config : queries.homeConfig);
+
 /** What the title menu offers: the server's support and this session's scope, as apps/web reads them. */
 function menuAccess(
   model: ThreadViewModel,
   snapshot: ThreadSnapshot | null,
   props: ThreadViewProps,
   config: AsyncResult.AsyncResult<ServerConfig, unknown>,
+  keybindings: ResolvedKeybindingsConfig,
 ): ThreadMenuAccess {
   const loaded = Option.getOrNull(AsyncResult.value(config));
   return {
@@ -7548,8 +7587,7 @@ function menuAccess(
       offersLinkedEnvironments(loaded) &&
       model.operateGranted !== false &&
       (snapshot?.meta.handoffActive ?? props.fallbackThread?.handoffActive) !== true,
-    shortcutLabel: (command) =>
-      shortcutLabelForCommand(command, { keybindings: keybindingsOf(config) }),
+    shortcutLabel: (command) => shortcutLabelForCommand(command, { keybindings }),
   };
 }
 
