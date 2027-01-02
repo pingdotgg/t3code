@@ -529,15 +529,15 @@ export function partitionPullRequestsWithPriority<Entry extends PullRequestListE
   reviewRequested: ReadonlyArray<Entry>,
 ): ReadonlyArray<PullRequestGroup<Entry>> {
   // Matched by URL: each list may hold the pull request under a different environment.
-  const authoredByKey = new Map(authored.map((entry) => [entry.url, entry]));
+  const authoredByKey = new Map(authored.map((entry) => [entry.url.toLowerCase(), entry]));
   const reviewByKey = new Map(
-    reviewRequested.flatMap((entry) =>
-      authoredByKey.has(entry.url) ? [] : [[entry.url, entry] as const],
-    ),
+    reviewRequested
+      .map((entry) => [entry.url.toLowerCase(), entry] as const)
+      .filter(([key]) => !authoredByKey.has(key)),
   );
   const others: Entry[] = [];
   for (const entry of entries) {
-    const key = entry.url;
+    const key = entry.url.toLowerCase();
     if (authoredByKey.has(key)) {
       authoredByKey.set(key, entry);
     } else if (reviewByKey.has(key)) {

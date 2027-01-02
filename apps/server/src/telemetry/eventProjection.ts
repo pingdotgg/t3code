@@ -171,6 +171,7 @@ const TOOL_COUNTS: Fields = {
 const CHATGPT: Fields = {
   flow: token,
   intent: token,
+  callbackMode: oneOf("server", "client"),
   outcome: token,
   durationMs: amount,
   failureStage: token,

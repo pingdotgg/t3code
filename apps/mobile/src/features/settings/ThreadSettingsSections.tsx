@@ -1,51 +1,33 @@
-import { T, useGT, useMessages } from "gt-react-native";
-import { Button } from "../../components/ui/Button";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { part, plural, T, useGT, useMessages } from "gt-react-native";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ComponentProps } from "react";
 import { View } from "react-native";
 
-import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
-import { settingSwitchTargets } from "@t3tools/client-runtime/setting-switch";
-import { planAutoSettleSettingsSync } from "@t3tools/client-runtime/state/scoped-server-settings";
+import { autoSettleDays } from "@t3tools/client-runtime/setting-switch";
 import { AppText as Text } from "../../components/ui/AppText";
-import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
+import type { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingSwitch } from "./components/SettingSwitch";
 import type { ScopedSettings } from "./useScopedSettingsTargets";
-
-const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
 /** Usage-limit and auto-settle rows of the Threads page, which also resets their overrides. */
 export function AutoSettleSettingsRows({ page }: { readonly page: ScopedSettings }) {
   const gt = useGT();
-  const m = useMessages();
-  const { access, availability, projectSelected, targets, write } = page;
-  const autoSettleKeys = ["sidebarAutoSettleOnMerge", "sidebarAutoSettleAfterDays"] as const;
-  const autoSettle = availability(autoSettleKeys);
-  const [reference] = autoSettle.targets;
-  if (reference === undefined) return null;
-
-  const { patch: autoSettlePatch, mismatches } = planAutoSettleSettingsSync(
-    reference,
-    autoSettle.targets,
+  const { availability, projectSelected, targets } = page;
+  if (targets.length === 0) return null;
+  const { days, inUse, onEverywhere } = autoSettleDays(
+    availability(["sidebarAutoSettleAfterDays"]).targets,
   );
-  const inactive = availability(["sidebarAutoSettleAfterDays"]);
-  const inactiveDays = inactive.targets.flatMap(
-    ({ settings }) => settings.sidebarAutoSettleAfterDays ?? [],
-  );
-  /** The first count in use, so turning it on for the rest keeps what is already set. */
-  const afterDays = inactiveDays[0] ?? AUTO_SETTLE_DEFAULT_DAYS;
-  const settlesInactive = inactiveDays.length === inactive.targets.length;
   // An older environment would settle these threads anyway.
   const offersKeepPullRequests =
-    inactiveDays.length > 0 &&
+    inUse.length > 0 &&
     targets.every(
       ({ environment }) =>
         environment.serverConfig.environment.capabilities.threadAutoSettlementScope === true,
@@ -98,43 +80,16 @@ export function AutoSettleSettingsRows({ page }: { readonly page: ScopedSettings
           gt`Merged threads`,
           gt`When the pull request merges`,
         )}
-        <ScopedSwitchRow
+        <SettingSwitch
+          page={page}
+          setting="sidebarAutoSettleAfterDays"
+          isOn={(settings) => settings.sidebarAutoSettleAfterDays !== null}
+          patch={(on) => ({ sidebarAutoSettleAfterDays: on ? days : null })}
           icon="clock"
           label={gt`Inactive threads`}
           description={gt`After days without activity`}
-          state={scopedSwitch(
-            settingSwitchTargets(
-              targets,
-              ["sidebarAutoSettleAfterDays"],
-              (settings) => settings.sidebarAutoSettleAfterDays !== null,
-              access,
-              m,
-            ),
-            m,
-          )}
-          saving={false}
-          onChange={(on) => void write({ sidebarAutoSettleAfterDays: on ? afterDays : null })}
         />
-        {settlesInactive ? (
-          <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
-            <View className="size-6" />
-            <View className="min-w-0 flex-1 gap-1">
-              <Text textRole="body" className="text-foreground">
-                {gt`Inactive days`}
-              </Text>
-              {inactive.note === undefined ? null : (
-                <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
-                  {inactive.note}
-                </Text>
-              )}
-            </View>
-            <AutoSettleDaysField
-              value={afterDays}
-              disabled={inactive.disabled}
-              onValueChange={(value) => void write({ sidebarAutoSettleAfterDays: value })}
-            />
-          </View>
-        ) : null}
+        {onEverywhere ? <InactiveDaysRow page={page} /> : null}
         {offersKeepPullRequests
           ? switchRow(
               "sidebarAutoSettleKeepPullRequests",
@@ -144,24 +99,52 @@ export function AutoSettleSettingsRows({ page }: { readonly page: ScopedSettings
             )
           : null}
       </SettingsSection>
-      {mismatches.length > 0 ? (
-        <SettingsSection title={gt`Across environments`}>
-          <View className="gap-3 p-4">
-            <Text className="text-base text-foreground">
-              <T>Auto-settle defaults differ</T>
-            </Text>
-            <Text className="text-sm text-foreground-muted">
-              {mismatches.map((mismatch) => mismatch.label).join(", ")}
-            </Text>
-            <Button
-              label={gt`Apply auto-settle defaults`}
-              tone="secondary"
-              disabled={autoSettle.disabled}
-              onPress={() => void write(autoSettlePatch)}
-            />
-          </View>
-        </SettingsSection>
-      ) : null}
+    </View>
+  );
+}
+
+/** The count of inactive days, or a menu of the counts in use while they differ. */
+function InactiveDaysRow({ page }: { readonly page: ScopedSettings }) {
+  const gt = useGT();
+  const m = useMessages();
+  const { targets, disabled, note } = page.availability(["sidebarAutoSettleAfterDays"]);
+  const { days, inUse } = autoSettleDays(targets);
+  const write = (value: number) => void page.write({ sidebarAutoSettleAfterDays: value });
+  if (inUse.length > 1) {
+    return (
+      <SettingsSelectRow
+        indented
+        label={gt`Inactive days`}
+        value={gt({ context: "values differ across targets" })`Mixed`}
+        description={note}
+        disabled={disabled}
+        actions={inUse.map(({ count, setOn }) => ({
+          id: String(count),
+          title: gt`${plural(
+            { count },
+            { one: part`${{ count }} day`, other: part`${{ count }} days` },
+          )}`,
+          subtitle: m(setOn),
+        }))}
+        onSelect={(id) => write(Number(id))}
+      />
+    );
+  }
+  return (
+    // As tall as the menu row it takes turns with, so picking a count moves nothing.
+    <View className="min-h-18 flex-row items-center gap-3 px-4 py-1">
+      <View className="size-6" />
+      <View className="min-w-0 flex-1 gap-1">
+        <Text textRole="body" className="text-foreground">
+          {gt`Inactive days`}
+        </Text>
+        {note === undefined ? null : (
+          <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
+            {note}
+          </Text>
+        )}
+      </View>
+      <AutoSettleDaysField value={days} disabled={disabled} onValueChange={write} />
     </View>
   );
 }
