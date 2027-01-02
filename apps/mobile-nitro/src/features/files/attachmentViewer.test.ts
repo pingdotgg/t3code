@@ -15,6 +15,7 @@ describe("attachmentViewer", () => {
     ["Inter.woff2", "font/woff2", "system"],
     ["data.sqlite", "application/octet-stream", "system"],
     // Unknown types are read as text first; the screen hands them over when that fails.
+    ["source.TGZ", "application/x-compressed", "text"],
     ["blob.bin", "application/octet-stream", "text"],
     ["service.custom", "application/octet-stream", "text"],
     // Formats this app draws keep their viewer.
