@@ -90,8 +90,8 @@ export function PullRequestReviewForm({
   const gt = useGT();
   const resolve = useMessages();
   const [requestedVerdict, setRequestedVerdict] = useState<PullRequestReviewVerdict>("comment");
-  const comments = usePendingReviewComments(reference);
-  const reviewKey = pullRequestReviewKey(reference);
+  const comments = usePendingReviewComments(environmentId, reference);
+  const reviewKey = pullRequestReviewKey(environmentId, reference);
   const body = usePullRequestReviewStore((store) => store.summaries[reviewKey] ?? "");
   const removeComments = usePullRequestReviewStore((store) => store.removeComments);
   const setSummary = usePullRequestReviewStore((store) => store.setSummary);

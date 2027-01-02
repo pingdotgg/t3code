@@ -1,6 +1,11 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { type PendingReviewComment, usePullRequestReviewStore } from "./pullRequestReviewStore";
+import {
+  type PendingReviewComment,
+  pullRequestReviewKey,
+  usePullRequestReviewStore,
+} from "./pullRequestReviewStore";
 import { createMemoryStorage } from "../../lib/storage";
 
 function comment(id: string, body = id): PendingReviewComment {
@@ -10,6 +15,34 @@ function comment(id: string, body = id): PendingReviewComment {
 describe("pull request review drafts", () => {
   beforeEach(() => {
     usePullRequestReviewStore.setState({ drafts: {}, summaries: {}, commentBodies: {} });
+  });
+
+  it("isolates review drafts, summaries, and comment bodies across environments sharing a projectId", () => {
+    const reference = {
+      projectId: ProjectId.make("project-1"),
+      host: "GitHub.com",
+      repository: "Acme/App",
+      number: 7,
+    };
+    const keyA = pullRequestReviewKey(EnvironmentId.make("env-a"), reference);
+    const keyB = pullRequestReviewKey(EnvironmentId.make("env-b"), reference);
+    const store = usePullRequestReviewStore.getState();
+
+    expect(keyA).not.toBe(keyB);
+    expect(keyA).toBe('["env-a","project-1","github.com","acme/app",7]');
+    expect(keyB).toBe('["env-b","project-1","github.com","acme/app",7]');
+
+    store.addComment(keyA, comment("from-a"));
+    store.setSummary(keyA, "Summary A");
+    store.setCommentBody(keyA, "Body A");
+
+    const state = usePullRequestReviewStore.getState();
+    expect(state.drafts[keyB]).toBeUndefined();
+    expect(state.summaries[keyB]).toBeUndefined();
+    expect(state.commentBodies[keyB]).toBeUndefined();
+
+    state.clear(keyB);
+    expect(usePullRequestReviewStore.getState().drafts[keyA]).toEqual([comment("from-a")]);
   });
 
   it("removes only the line comments included in a submitted snapshot", () => {
@@ -242,6 +275,63 @@ describe("pull request review drafts", () => {
       expect(reloaded.getState().summaries).toEqual(kept);
       reloaded.getState().setSummary(edit, "Summary B");
       expect(JSON.parse(String(values.get(storageKey)))).toEqual(saved);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("leaves legacy drafts keyed without environmentId untouched and unexposed", async () => {
+    const legacyKey = '["project-1","github.com","acme/app",7]';
+    const reference = {
+      projectId: ProjectId.make("project-1"),
+      host: "GitHub.com",
+      repository: "Acme/App",
+      number: 7,
+    };
+    const stored = JSON.stringify({
+      state: {
+        drafts: { [legacyKey]: [comment("legacy")] },
+        summaries: { [legacyKey]: "Legacy summary" },
+        commentBodies: { [legacyKey]: "Legacy body" },
+      },
+      version: 0,
+    });
+    const values = new Map([[storageKey, stored]]);
+    const setItem = vi.fn((name: string, value: string) => void values.set(name, value));
+    vi.stubGlobal("localStorage", {
+      getItem: (name: string) => values.get(name) ?? null,
+      setItem,
+      removeItem: (name: string) => void values.delete(name),
+    });
+    vi.resetModules();
+    try {
+      const { pullRequestReviewKey: reviewKey, usePullRequestReviewStore: store } =
+        await import("./pullRequestReviewStore");
+      const keyB = reviewKey(EnvironmentId.make("env-b"), reference);
+      const keyA = reviewKey(EnvironmentId.make("env-a"), reference);
+      await Promise.resolve();
+
+      expect(setItem).not.toHaveBeenCalled();
+      expect(values.get(storageKey)).toBe(stored);
+      for (const key of [keyB, keyA]) {
+        expect(store.getState().drafts[key]).toBeUndefined();
+        expect(store.getState().summaries[key]).toBeUndefined();
+        expect(store.getState().commentBodies[key]).toBeUndefined();
+      }
+
+      store.getState().setSummary(keyA, "Scoped summary");
+      const saved = JSON.parse(String(values.get(storageKey))) as {
+        state: {
+          drafts: Record<string, unknown>;
+          summaries: Record<string, unknown>;
+          commentBodies: Record<string, unknown>;
+        };
+      };
+      expect(saved.state.drafts[legacyKey]).toEqual([comment("legacy")]);
+      expect(saved.state.summaries[legacyKey]).toBe("Legacy summary");
+      expect(saved.state.commentBodies[legacyKey]).toBe("Legacy body");
+      expect(saved.state.summaries[keyA]).toBe("Scoped summary");
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();

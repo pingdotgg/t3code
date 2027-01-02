@@ -569,7 +569,7 @@ function PullRequestCodeTab({
     readonly slices: ReadonlyArray<DiffSlice>;
   }>({ key: "", cursor: null, slices: NO_SLICES });
 
-  const referenceKey = pullRequestReviewKey(reference);
+  const referenceKey = pullRequestReviewKey(environmentId, reference);
   // A commit opened from the timeline or left selected across a force-push may no longer be
   // part of the pull request; read it as "All commits" instead of requesting its diff.
   const selectedCommit = detail.commits.find((entry) => entry.oid === selectedCommitOid);
@@ -678,7 +678,7 @@ function PullRequestCodeTab({
       input: { ...reference, ...(commit === null ? {} : { commit }) },
     }),
   );
-  const pendingComments = usePendingReviewComments(reference);
+  const pendingComments = usePendingReviewComments(environmentId, reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
   const removeComment = usePullRequestReviewStore((store) => store.removeComment);
   const replyToThread = useAtomCommand(pullRequestEnvironment.replyToThread, {
@@ -1452,7 +1452,7 @@ function PullRequestCodeTab({
 
   // Derived below the last hook: a value used on both sides of one would keep the compiler from
   // caching this renderer, and a new one redraws every file's conversations.
-  const reviewKey = pullRequestReviewKey(reference);
+  const reviewKey = pullRequestReviewKey(environmentId, reference);
   const renderAnnotation = (...[annotation]: CodeViewAnnotationArgs<ReviewAnnotationGroup>) => {
     const { draft } = annotation.metadata;
     return (

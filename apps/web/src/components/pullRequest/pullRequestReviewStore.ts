@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type PullRequestRef, PullRequestReviewCommentDraft } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
@@ -14,8 +15,12 @@ export function nextPendingReviewCommentId(): string {
   return `pending-review-comment-${randomUUID()}`;
 }
 
-export function pullRequestReviewKey(reference: PullRequestRef): string {
+export function pullRequestReviewKey(
+  environmentId: EnvironmentId,
+  reference: PullRequestRef,
+): string {
   return JSON.stringify([
+    environmentId,
     reference.projectId,
     reference.host?.toLowerCase() ?? null,
     reference.repository.toLowerCase(),
@@ -234,9 +239,10 @@ if (typeof window !== "undefined" && storageKey) {
 }
 
 export function usePendingReviewComments(
+  environmentId: EnvironmentId,
   reference: PullRequestRef,
 ): ReadonlyArray<PendingReviewComment> {
   return usePullRequestReviewStore(
-    (store) => store.drafts[pullRequestReviewKey(reference)] ?? EMPTY,
+    (store) => store.drafts[pullRequestReviewKey(environmentId, reference)] ?? EMPTY,
   );
 }
