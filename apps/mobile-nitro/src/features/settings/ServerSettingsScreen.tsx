@@ -6,7 +6,7 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
-import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
+import { toAsciiDecimal } from "@t3tools/client-runtime/ascii-digits";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import type { ModelSettingKey } from "@t3tools/client-runtime/settings-models";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
@@ -258,7 +258,7 @@ function AutoSettleDaysField(props: {
       confirmText: m(msg("Save")),
     });
     if (raw === undefined) return;
-    const parsed = Number(toAsciiDigits(raw.trim()));
+    const parsed = Number(toAsciiDecimal(raw));
     if (!Number.isFinite(parsed)) return;
     const clamped = clampAutoSettleDays(parsed);
     if (clamped !== props.value) props.onValueChange(clamped);
