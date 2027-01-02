@@ -30,19 +30,31 @@ const wholeCharacterEndFor = (text: string) =>
       : /\p{M}$/u.test(text)
         ? "(?!\\p{M})"
         : "";
+// Unicode never composes these Hindi letters (क़ to य़), so NFC keeps the letter and its nukta apart.
+const NUKTA_LETTERS = new Map(
+  Array.from("\u0958\u0959\u095a\u095b\u095c\u095d\u095e\u095f", (letter) => [
+    letter.normalize("NFD"),
+    letter,
+  ]),
+);
+const SPELLED_CHARACTER = new RegExp(`${[...NUKTA_LETTERS.keys()].join("|")}|\\P{ASCII}`, "gu");
+
 // As in composed text, a match never ends on a letter that the next mark (U+0300 and up) composes with.
 // On unfolded text, ASCII and the 6 non-ASCII characters folding to ASCII only compose with U+0300..U+036F.
 const splitsCharacter = (text: string, end: number, unfolded = false) => {
   const next = text.charCodeAt(end);
   if (!(next >= 0x300) || (unfolded && next > 0x36f)) return false;
   const pair = text.slice(end - 1, end + 1);
+  if (NUKTA_LETTERS.has(pair)) return true;
   return (unfolded ? foldThreadSearchCase(pair) : pair).normalize("NFC").length === 1;
 };
 
 // A phrase can mix "é" and "e\u0301". Expand each character independently so
 // the pattern grows linearly and match offsets still refer to the source text.
 function matchMixedForms(pattern: string): string {
-  return pattern.replace(/\P{ASCII}/gu, (character: string, offset: number) => {
+  return pattern.replace(SPELLED_CHARACTER, (character: string, offset: number) => {
+    const nuktaLetter = NUKTA_LETTERS.get(character);
+    if (nuktaLetter !== undefined) return `(?:${nuktaLetter}|${character})`;
     const parts = [...character.normalize("NFD")];
     if (parts.length === 1) return character;
     const end = offset + character.length === pattern.length ? WHOLE_CHARACTER_END : "";
@@ -84,15 +96,15 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
   let pattern: RegExp | null = null;
   if (unfolded) {
     pattern = new RegExp(`${anchor}${words.map(directAsciiPattern).join("\\s+")}`, "gi");
-  } else if (words.length > 1 || forms.length > 1) {
+  } else if (words.length > 1 || forms.length > 1 || composed.includes("\u093c")) {
     const alternatives = forms.map((form) => form.split(/\s+/).map(foldedPattern).join("\\s+"));
+    const literal = alternatives[forms.indexOf(composed)]!;
+    const mixed = matchMixedForms(literal);
     if (forms.length > 1) {
       alternatives[forms.indexOf(decomposed)] += WHOLE_CHARACTER_END;
       if (forms.length > 2) alternatives[forms.indexOf(folded)] += wholeCharacterEndFor(folded);
-      const literal = alternatives[forms.indexOf(composed)]!;
-      const mixed = matchMixedForms(literal);
-      if (mixed !== literal) alternatives.push(mixed);
     }
+    if (mixed !== literal) alternatives.push(mixed);
     pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "gu");
   }
   const dotted =

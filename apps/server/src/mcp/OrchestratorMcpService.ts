@@ -1,3 +1,4 @@
+import * as ProgressBuffer from "../orchestration-v2/ProgressBuffer.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
@@ -2912,7 +2913,7 @@ const make = Effect.gen(function* () {
     const waited = yield* restore(
       waitForTask(scope, taskId, timeoutMs).pipe(
         Effect.raceFirst(
-          Effect.as(threadManagement.awaitUserSteer(scope.thread.threadId), Option.none()),
+          Effect.as(threadManagement.awaitUserSteer(scope.thread.threadId, taskId), Option.none()),
         ),
       ),
     ).pipe(
@@ -3564,7 +3565,7 @@ const make = Effect.gen(function* () {
             // Closing leaves an answered card as it is, so the loop above still reads the answer.
             Effect.raceFirst(
               threadManagement
-                .awaitUserSteer(threadId)
+                .awaitUserSteer(threadId, null)
                 .pipe(Effect.andThen(closeCard), Effect.andThen(Effect.never)),
             ),
             Effect.timeoutOption(
@@ -4697,9 +4698,11 @@ const make = Effect.gen(function* () {
       });
       // One snapshot for every read, so a run that starts meanwhile cannot make a row contradict
       // the filter or the total. `cursor` counts `counted`, which includes threads with no shell.
+      // The index applies the limit and offset by updated_at before shells are built.
+      yield* ProgressBuffer.flush(sql).pipe(Effect.mapError(listFailure));
       const { total, counted, decided, decodeShells } = yield* sql
         .withTransaction(readPage)
-        .pipe(NodeSqliteClient.readOnly, Effect.mapError(listFailure));
+        .pipe(NodeSqliteClient.readOnly, ProgressBuffer.capture(sql), Effect.mapError(listFailure));
       const shells = new Map(
         [...decided, ...(yield* decodeShells.pipe(Effect.mapError(listFailure)))].map((shell) => [
           shell.id,
@@ -5028,7 +5031,7 @@ const make = Effect.gen(function* () {
           timeoutMs,
           ...(scope.thread === undefined
             ? {}
-            : { giveUp: threadManagement.awaitUserSteer(scope.thread.threadId) }),
+            : { giveUp: threadManagement.awaitUserSteer(scope.thread.threadId, input.threadId) }),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })

@@ -553,7 +553,7 @@ describe("Regressions: Provider Event Ingestion", () => {
             ],
           }),
         ),
-        // A stale report and one from another instance change nothing.
+        // A stale report, one from another instance and a refusal by the earlier model change nothing.
         Story.emit(
           Provider.noWait(Provider.optionChanged(t1, { id: "mode", from: "plan", to: "default" })),
         ),
@@ -567,11 +567,21 @@ describe("Regressions: Provider Event Ingestion", () => {
             }),
           ),
         ),
-        Story.projection(t1, (p) =>
-          assert.deepEqual(
-            p.thread.modelSelection.options?.find((option) => option.id === "mode")?.value,
-            "default",
+        Story.emit(
+          Provider.noWait(
+            Provider.optionChanged(t1, {
+              id: "effort",
+              from: "high",
+              to: "low",
+              onlyForModel: "test-model",
+            }),
           ),
+        ),
+        Story.projection(t1, (p) =>
+          assert.deepEqual(p.thread.modelSelection.options, [
+            { id: "effort", value: "high" },
+            { id: "mode", value: "default" },
+          ]),
         ),
         Story.emit(Provider.turnCompleted(t1)),
       );
