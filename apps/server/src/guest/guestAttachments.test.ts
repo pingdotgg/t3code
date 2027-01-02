@@ -1,7 +1,13 @@
 import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyGuestUploads, guestHostImageType, repliesShowImage } from "./guestAttachments.ts";
+import {
+  classifyGuestUploads,
+  guestHostImageType,
+  releaseReplyText,
+  repliesShowImage,
+  type SentReply,
+} from "./guestAttachments.ts";
 
 describe("guest host images", () => {
   it.each([
@@ -16,10 +22,20 @@ describe("guest host images", () => {
     ["![a](//host/s/x.png)", "//host/s/x.png", null],
     ["![a](/w/a.svg)", "/w/a.svg", null],
   ])("%j serves %j as %j", (text, path, type) => {
-    const served =
+    const reply: SentReply = { text };
+    const served = () =>
       guestHostImageType(path) !== null &&
-      repliesShowImage(path, [{ text }], (reply) => chatMarkdownImageSources(reply.text));
-    expect(served ? guestHostImageType(path) : null).toBe(type);
+      repliesShowImage(
+        path,
+        [reply],
+        ({ text, sources }) => sources ?? chatMarkdownImageSources(text),
+      )
+        ? guestHostImageType(path)
+        : null;
+    expect(served()).toBe(type);
+    releaseReplyText(reply, chatMarkdownImageSources);
+    expect(reply.text).toBe("");
+    expect(served()).toBe(type);
   });
 });
 

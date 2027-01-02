@@ -69,20 +69,38 @@ export function guestHostImageType(path: string): string | null {
   return IMAGE_TYPE_BY_EXTENSION.get(path.split(".").at(-1)!.toLowerCase()) ?? null;
 }
 
+/** A reply a guest's stream sent, with its image sources once something parsed them. */
+export interface SentReply {
+  /** Empty once released. */
+  text: string;
+  sources?: ReadonlyArray<string>;
+}
+
+/** Drops a sent reply's text and keeps the sources of the host images it shows. */
+export function releaseReplyText(
+  reply: SentReply,
+  imageSources: (text: string) => ReadonlyArray<string>,
+) {
+  reply.sources = (reply.sources ?? imageSources(reply.text)).flatMap((source) => {
+    const path = markdownDestinationHostPath(source);
+    if (path === null || guestHostImageType(path) === null) return [];
+    // V8 keeps a whole string alive for a slice of it, so only a copy frees the text.
+    return [Buffer.from(source, "utf16le").toString("utf16le")];
+  });
+  reply.text = "";
+}
+
 /**
  * Whether an agent reply shows the image at `path`, so the guest already sees it. `imageSources`
  * lets the caller reuse a reply's parse across requests.
  */
-export function repliesShowImage<Reply extends { readonly text: string }>(
+export function repliesShowImage<Reply>(
   path: string,
   replies: ReadonlyArray<Reply>,
   imageSources: (reply: Reply) => ReadonlyArray<string>,
 ) {
-  // Parsing is the slow part; a reply with no image syntax shows no image.
-  return replies.some(
-    (reply) =>
-      (reply.text.includes("![") || /<img/i.test(reply.text)) &&
-      imageSources(reply).some((source) => markdownDestinationHostPath(source) === path),
+  return replies.some((reply) =>
+    imageSources(reply).some((source) => markdownDestinationHostPath(source) === path),
   );
 }
 

@@ -36,6 +36,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -87,7 +88,9 @@ import {
   guestHostImageType,
   type GuestUpload,
   matchesImageSignature,
+  releaseReplyText,
   repliesShowImage,
+  type SentReply,
 } from "./guestAttachments.ts";
 
 const SIGNING_SECRET_NAME = "guest-share-signing-key";
@@ -95,6 +98,8 @@ const SHARE_ID_BYTES = 16;
 const INVITE_SIGNATURE_BYTES = 16;
 // Shares with no open guest stream whose sent image replies are still kept.
 const SHARED_THREAD_REPLIES_LIMIT = 64;
+/** Characters of reply text a share holds before it keeps only the image sources. */
+const SHARED_THREAD_REPLY_TEXT_LIMIT = 4 * 1024 * 1024;
 // How soon an open read notices that its link stopped working, such as Connect no longer serving
 // the host. Closing or replacing the link ends the main stream at once.
 const ACCESS_RECHECK_INTERVAL = Duration.seconds(30);
@@ -228,10 +233,11 @@ export class GuestShareService extends Context.Service<
   }
 >()("t3/guest/GuestShareService") {}
 
-/** A reply a guest's stream sent, with its image sources once a media request parsed them. */
-interface SentReply {
-  readonly text: string;
-  sources?: ReadonlyArray<string>;
+interface SentShareRecord {
+  openStreams: number;
+  /** Characters of reply text `replies` holds. */
+  textChars: number;
+  readonly replies: Map<string, SentReply>;
 }
 
 /** The thread record an event carries, for the share and the view. */
@@ -561,14 +567,35 @@ const make = Effect.gen(function* () {
   // image loads while the guest's page can show its reply, inherited ones included. Keyed by
   // share, so a new link on the thread starts empty. A share with an open stream keeps its
   // record; past the limit, closed ones are dropped.
-  const sentImageReplies = new Map<
-    GuestShareId,
-    { openStreams: number; readonly replies: Map<string, SentReply> }
-  >();
+  const sentImageReplies = new Map<GuestShareId, SentShareRecord>();
+  // Parsing a share's replies is slow, so it runs in the background, one reply at a time.
+  const pastTextLimit = yield* Queue.unbounded<SentShareRecord>();
+  const releaseTexts = Effect.fn("GuestShareService.releaseTexts")(function* (
+    record: SentShareRecord,
+  ) {
+    const { chatMarkdownImageSources } = yield* Effect.promise(
+      () => import("@t3tools/shared/markdownPipeline"),
+    );
+    for (const reply of record.replies.values()) {
+      if (reply.text === "") continue;
+      record.textChars -= reply.text.length;
+      releaseReplyText(reply, chatMarkdownImageSources);
+      yield* Effect.yieldNow;
+    }
+  });
+  yield* Queue.take(pastTextLimit).pipe(
+    Effect.flatMap((record) =>
+      // Each reply sent past the limit queues its share; the first pass serves them all.
+      record.textChars > SHARED_THREAD_REPLY_TEXT_LIMIT ? releaseTexts(record) : Effect.void,
+    ),
+    Effect.ignoreCause({ log: true }),
+    Effect.forever,
+    Effect.forkScoped,
+  );
   const sentRecord = (shareId: GuestShareId) => {
     let record = sentImageReplies.get(shareId);
     if (record === undefined) {
-      record = { openStreams: 0, replies: new Map() };
+      record = { openStreams: 0, textChars: 0, replies: new Map() };
       sentImageReplies.set(shareId, record);
       for (const [id, other] of sentImageReplies) {
         if (sentImageReplies.size <= SHARED_THREAD_REPLIES_LIMIT) break;
@@ -584,9 +611,17 @@ const make = Effect.gen(function* () {
       // Only replies with image syntax can show an image. One edited to drop its images stops
       // allowing them.
       if (item.text.includes("![") || /<img/i.test(item.text)) {
-        sentRecord(shareId).replies.set(key, { text: item.text });
+        const record = sentRecord(shareId);
+        record.textChars += item.text.length - (record.replies.get(key)?.text.length ?? 0);
+        record.replies.set(key, { text: item.text });
+        if (record.textChars > SHARED_THREAD_REPLY_TEXT_LIMIT) {
+          Queue.offerUnsafe(pastTextLimit, record);
+        }
       } else {
-        sentImageReplies.get(shareId)?.replies.delete(key);
+        const record = sentImageReplies.get(shareId);
+        if (record === undefined) continue;
+        record.textChars -= record.replies.get(key)?.text.length ?? 0;
+        record.replies.delete(key);
       }
     }
   };
