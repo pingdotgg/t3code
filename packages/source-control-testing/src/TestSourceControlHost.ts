@@ -153,10 +153,7 @@ const runForReal = (
         context,
         { exitCode, stderr: stderr.text, stderrTruncated: stderr.truncated },
         input.classifyFailure?.(stderr.text) ?? "command-failed",
-        {
-          ...(input.notFoundDetail === undefined ? {} : { notFoundDetail: input.notFoundDetail }),
-          failureDetail: input.failureDetail?.(stderr.text) ?? null,
-        },
+        input.notFoundDetail === undefined ? undefined : { notFoundDetail: input.notFoundDetail },
       );
     }
     return {

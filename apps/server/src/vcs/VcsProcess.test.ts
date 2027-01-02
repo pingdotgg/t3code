@@ -504,25 +504,6 @@ describe("VcsProcess.run", () => {
     }).pipe(Effect.scoped, provideLive, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("uses failureDetail only for a failure with no more specific kind", () =>
-    Effect.gen(function* () {
-      const detailFor = (stderr: string) =>
-        run({
-          operation: "test.failure-detail",
-          command: "node",
-          args: ["-e", "process.stderr.write(process.argv[1]); process.exit(1)", stderr],
-          cwd: process.cwd(),
-          failureDetail: () => "Host reply.",
-        }).pipe(
-          Effect.flip,
-          Effect.map((error) => ("detail" in error ? error.detail : null)),
-        );
-
-      expect(yield* detailFor("merge refused")).toBe("Host reply.");
-      expect(yield* detailFor("401 Unauthorized")).toBe("Authentication failed.");
-    }).pipe(provideLive),
-  );
-
   it.effect("classifies authentication failures without retaining stderr", () =>
     Effect.gen(function* () {
       const secretStderr = "authentication failed for token super-secret-token";

@@ -45,7 +45,6 @@ export interface VcsProcessInput {
   readonly appendTruncationMarker?: boolean;
   readonly classifyFailure?: SourceControlProcessInput["classifyFailure"];
   readonly notFoundDetail?: string;
-  readonly failureDetail?: SourceControlProcessInput["failureDetail"];
   readonly concurrency?: SourceControlProcessInput["concurrency"];
 }
 
@@ -463,7 +462,6 @@ export const make = Effect.gen(function* () {
             failureKind === "command-failed" &&
             isTransientGitExit(result.stderr),
           ...(input.notFoundDetail === undefined ? {} : { notFoundDetail: input.notFoundDetail }),
-          failureDetail: input.failureDetail?.(result.stderr) ?? null,
         },
       );
       if (

@@ -39,11 +39,6 @@ export interface SourceControlProcessInput {
   /** The error's detail when the command reports something it was asked for as missing. */
   readonly notFoundDetail?: string;
   /**
-   * Reads a message safe to show, such as the host's API reply, from the stderr of a failure with
-   * no more specific kind. It becomes the error's detail, so never return raw stderr.
-   */
-  readonly failureDetail?: (stderr: string) => string | null;
-  /**
    * Runs sharing a key run at most `limit` at a time, for a host that throttles bursts of its CLI.
    * The first run of a key fixes its limit.
    */

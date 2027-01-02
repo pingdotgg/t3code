@@ -211,27 +211,27 @@ layer("GitLabCli.layer", (it) => {
     }),
   );
 
-  it.effect("shows only GitLab's reply from a failed command's stderr", () =>
+  it.effect("says why a command failed without repeating glab's output", () =>
     Effect.gen(function* () {
-      const exists = "Another open merge request already exists for this source branch: !7";
-      const generic = "GitLab CLI command failed.";
-      // Output of glab 1.124.0.
+      // Output of glab 1.124.0, which wraps lines.
       const cases = [
         [
-          `   ERROR  \n  Put https://gitlab.com/api/v4/projects/g%2Fp/merge_requests/7: 409 {message: [Another open merge request already\n  exists for this source branch: !7]}.   \n`,
-          `GitLab CLI command failed: GitLab returned 409: ${exists}`,
+          'Get "https://gitlab.example/api/v4/projects/g%2Fp/merge_requests": dial tcp: lookup  \n  gitlab.example on 127.0.0.53:53: no such host.',
+          "The GitLab host name could not be resolved. Check the host and your network.",
         ],
         [
-          `glab: map[message:[${exists}]]\n`,
-          `GitLab CLI command failed: GitLab returned: ${exists}`,
+          "glab: map[message:[Another open merge request already exists for this source branch: !7]]",
+          "An open merge request already exists for this source branch.",
         ],
         [
-          "glab: 403 Forbidden (HTTP 403)\n",
-          "GitLab CLI command failed: GitLab returned 403 Forbidden",
+          "Put https://gitlab.example/api/v4/projects/g%2Fp/merge_requests/7: 422 {message: hunter2}.",
+          "GitLab CLI command failed: GitLab returned HTTP 422.",
         ],
-        ["Put https://gitlab.com/x: 422 {message: Invalid {hunter2} for password}.", generic],
-        ["glab: Cannot import https://u:hunter2@gitlab.com (HTTP 422)\n", generic],
-        ["dial tcp: lookup https://u:hunter2@gitlab.com: no such host\n", generic],
+        [
+          "glab: 403 Forbidden hunter2 (HTTP 403)",
+          "GitLab CLI command failed: GitLab returned HTTP 403.",
+        ],
+        ["something else hunter2", "GitLab CLI command failed with exit code 1."],
       ] as const;
       const glab = yield* GitLabCli.GitLabCli;
 
@@ -241,12 +241,13 @@ layer("GitLabCli.layer", (it) => {
             VcsProcessExitError.fromProcessExit(
               { operation: input.operation, command: input.command, cwd: input.cwd },
               { exitCode: 1, stderr, stderrTruncated: false },
-              "command-failed",
-              { failureDetail: input.failureDetail?.(stderr) ?? null },
+              input.classifyFailure?.(stderr) ?? "command-failed",
             ),
           ),
         );
-        const error = yield* glab.execute({ cwd: "/repo", args: [] }).pipe(Effect.flip);
+        const error = yield* glab
+          .listMergeRequests({ cwd: "/repo", headSelector: "feature", state: "open" })
+          .pipe(Effect.flip);
         assert.strictEqual(error.detail, detail);
       }
     }),
