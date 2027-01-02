@@ -32,6 +32,8 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 export interface EnvironmentProject extends OrchestrationProjectShell {
   readonly environmentId: EnvironmentId;
   readonly isScratch?: true;
+  /** Its machine could not be reached, so this is only the cached copy. */
+  readonly offline?: boolean;
 }
 
 /**
@@ -210,6 +212,8 @@ export interface EnvironmentThreadShell {
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
   /** A task it delegated to a linked environment is at work while it has no state of its own. */
   readonly remoteWorking?: boolean | undefined;
+  /** The thread that delegated this one moved away, so lists and search show it on its own. */
+  readonly parentMoved?: boolean | undefined;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
@@ -268,6 +272,7 @@ export interface EnvironmentThreadShell {
   readonly activeOrderKey: string | null;
   readonly activeOrderAt?: string | null;
   readonly group?: OrchestrationV2ThreadShell["group"];
+  readonly captain?: OrchestrationV2ThreadShell["captain"];
   readonly pullRequests: ReadonlyArray<
     import("@t3tools/contracts/threadPullRequest").ThreadPullRequestLink
   >;
@@ -467,6 +472,7 @@ export function presentThreadShell(
       ? {}
       : { activeOrderAt: nullableIso(thread.activeOrderAt) }),
     ...(thread.group ? { group: thread.group } : {}),
+    ...(thread.captain ? { captain: thread.captain } : {}),
     ...(thread.lastVisitedAt === undefined
       ? {}
       : { lastVisitedAt: nullableIso(thread.lastVisitedAt) }),
@@ -503,16 +509,26 @@ export function resolveThreadProviderStack(
 /**
  * Both shell and detail timers count from the activity-owning run's work
  * start, never last activity. A wake keeps the start of the work it continues.
+ * List rows pass their goal: an active one counts from its own start, across runs.
+ * Workspace setup has its own label, so it keeps the run's start.
  */
 export function resolveThreadWorkingStartedAt(input: {
   readonly latestRun: Pick<
     ThreadRunSummary,
     "runId" | "startedAt" | "requestedAt" | "completedAt"
   > | null;
-  readonly runtime: Pick<ThreadRuntimeSummary, "activeRunId" | "activityStartedAt"> | null;
+  readonly runtime: Pick<
+    ThreadRuntimeSummary,
+    "status" | "activeRunId" | "activityStartedAt"
+  > | null;
+  readonly goal?: Pick<OrchestrationV2ProviderGoal, "status" | "startedAt"> | null | undefined;
 }): string | null {
   const valid = (value: string | null | undefined) =>
     value != null && Number.isFinite(Date.parse(value)) ? value : null;
+  if (input.goal?.status === "active" && input.runtime?.status !== "preparing") {
+    const goalStartedAt = valid(input.goal.startedAt);
+    if (goalStartedAt !== null) return goalStartedAt;
+  }
   if (input.runtime?.activityStartedAt !== undefined) return valid(input.runtime.activityStartedAt);
   const run = input.latestRun;
   if (run?.completedAt === null && run.runId === input.runtime?.activeRunId) {
