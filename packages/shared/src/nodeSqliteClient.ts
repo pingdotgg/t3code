@@ -1364,18 +1364,32 @@ const make = Effect.fn("makeWithDatabase")(function* (
     }
   }
   const readerPool = { unavailable: false };
+  const clock = yield* Clock.Clock;
+  const now = () => Number(clock.monotonicTimeNanosUnsafe()) / 1e6;
+  interface ReaderClaim {
+    /** Sent behind another read, so it may have to move to a free reader. */
+    readonly follows: boolean;
+    move?: () => void;
+  }
   const readers =
     options.readerWorker && isFileDatabase
       ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
           Effect.gen(function* () {
-            const load = { exclusive: false, claims: 0, unanswered: 0 };
+            const load = {
+              exclusive: false,
+              claims: new Set<ReaderClaim>(),
+              unanswered: 0,
+              progressedAt: 0,
+            };
             const acquire = yield* makeReader(
               options.filename,
               readerPool,
               whileWaiting,
               (change) => {
+                if (change < 0 || load.unanswered === 0) load.progressedAt = now();
                 load.unanswered += change;
                 if (load.unanswered === 0) admitReaders();
+                else if (load.claims.size > 1) probeLag();
               },
             );
             return { acquire, lock: yield* Semaphore.make(1), load };
@@ -1386,7 +1400,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
   // Standalone statements share a reader. Transactions and reservations own one.
   interface ReaderWaiter {
     readonly mode: "shared" | "exclusive";
-    readonly resume: (reader: Reader) => void;
+    readonly resume: (reader: Reader, claim: ReaderClaim) => void;
   }
   const readerWaiters = new Set<ReaderWaiter>();
 
@@ -1394,18 +1408,28 @@ const make = Effect.fn("makeWithDatabase")(function* (
   let laggingUntil = 0;
   const probeLag = () => {
     if (lagProbeStart !== undefined) return;
-    const start = performance.now();
+    const start = now();
     lagProbeStart = start;
     setImmediate(() => {
-      const now = performance.now();
+      const end = now();
       lagProbeStart = undefined;
-      laggingUntil = now - start >= PIPELINE_LAG_MS ? now + PIPELINE_LAG_FRESH_MS : 0;
+      laggingUntil = end - start >= PIPELINE_LAG_MS ? end + PIPELINE_LAG_FRESH_MS : 0;
+      for (const { load } of readers) {
+        if (load.unanswered === 0 || load.claims.size < 2) continue;
+        // Replies that arrived during this turn are handled by now, so the first read is a slow one.
+        if (load.progressedAt < start && end - load.progressedAt >= PIPELINE_LAG_MS) {
+          for (const claim of [...load.claims].slice(1)) claim.move?.();
+        } else {
+          probeLag();
+        }
+      }
     });
   };
   const isLagging = () => {
-    const now = performance.now();
+    const time = now();
     return (
-      now < laggingUntil || (lagProbeStart !== undefined && now - lagProbeStart >= PIPELINE_LAG_MS)
+      time < laggingUntil ||
+      (lagProbeStart !== undefined && time - lagProbeStart >= PIPELINE_LAG_MS)
     );
   };
 
@@ -1430,7 +1454,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       // The lowest idle reader wins, so unneeded ones never start a worker. A reader still running a
       // canceled read is not idle.
       const reader = readers.find(
-        ({ load }) => !load.exclusive && load.claims === 0 && load.unanswered === 0,
+        ({ load }) => !load.exclusive && load.claims.size === 0 && load.unanswered === 0,
       );
       if (reader === undefined) break;
       const depth = pipelineDepth();
@@ -1441,18 +1465,26 @@ const make = Effect.fn("makeWithDatabase")(function* (
         admitted++;
         readerWaiters.delete(waiter);
         reader.load.exclusive = exclusive;
-        reader.load.claims++;
-        waiter.resume(reader);
+        const claim: ReaderClaim = { follows: admitted > 1 };
+        reader.load.claims.add(claim);
+        waiter.resume(reader, claim);
         if (exclusive) break;
       }
     }
     admitting = false;
     if (readerWaiters.size > 0) probeLag();
   };
-  const takeReader = (mode: ReaderWaiter["mode"]) =>
-    Effect.callback<Reader>((resume) => {
-      const waiter: ReaderWaiter = { mode, resume: (reader) => resume(Effect.succeed(reader)) };
+  const takeReader = (mode: ReaderWaiter["mode"], moved: boolean) =>
+    Effect.callback<{ readonly reader: Reader; readonly claim: ReaderClaim }>((resume) => {
+      const waiter: ReaderWaiter = {
+        mode,
+        resume: (reader, claim) => resume(Effect.succeed({ reader, claim })),
+      };
+      // A moved read was ahead of everything still waiting.
+      const behind = moved ? [...readerWaiters] : [];
+      for (const other of behind) readerWaiters.delete(other);
       readerWaiters.add(waiter);
+      for (const other of behind) readerWaiters.add(other);
       admitReaders();
       return Effect.sync(() => {
         readerWaiters.delete(waiter);
@@ -1463,6 +1495,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
     readonly name: Acquired["connection"];
     readonly lock: Semaphore.Semaphore;
     readonly connection: SqlConnection.Connection;
+    readonly claim?: ReaderClaim;
   }
   const writer = Effect.map(writerConnection, (connection): Target => ({
     name: "writer",
@@ -1476,15 +1509,16 @@ const make = Effect.fn("makeWithDatabase")(function* (
     mode: ReaderWaiter["mode"],
     claimed: (release: Effect.Effect<void>) => Effect.Effect<void>,
     restore: typeof Effect.interruptible,
+    moved = false,
   ) =>
     Effect.withFiber((fiber): Effect.Effect<Target, SqlError.SqlError> => {
       if (readers.length === 0 || readerPool.unavailable || !Context.get(fiber.context, ReadOnly)) {
         return writer;
       }
-      const claim = Effect.tap(restore(takeReader(mode)), (reader) =>
+      const take = Effect.tap(restore(takeReader(mode, moved)), ({ reader, claim }) =>
         claimed(
           Effect.sync(() => {
-            reader.load.claims--;
+            reader.load.claims.delete(claim);
             reader.load.exclusive = false;
             admitReaders();
           }),
@@ -1492,8 +1526,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
       );
       return Effect.flatMap(
         // A scheduler yield after taking the reader must not precede its release finalizer.
-        Effect.provideService(claim, Scheduler.PreventSchedulerYield, true),
-        (reader) =>
+        Effect.provideService(take, Scheduler.PreventSchedulerYield, true),
+        ({ reader, claim }) =>
           Effect.flatMap(
             Effect.provideService(reader.acquire, ReadOnly, restore),
             (readerConnection) =>
@@ -1503,6 +1537,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
                     name: "reader",
                     lock: reader.lock,
                     connection: readerConnection,
+                    claim,
                   }),
           ),
       );
@@ -1518,20 +1553,46 @@ const make = Effect.fn("makeWithDatabase")(function* (
   });
 
   const borrower: SqlConnection.Borrower = (use) =>
-    Effect.uninterruptibleMask((restore) => {
+    Effect.withFiber((fiber) => {
+      // Started before routing, so lock wait includes waiting for reader admission.
+      const start = fiber.getRef(Clock.Clock).monotonicTimeNanosUnsafe();
+      return borrowFrom(use, start, false);
+    });
+  const borrowFrom = <A, E, R>(
+    use: (connection: SqlConnection.Connection) => Effect.Effect<A, E, R>,
+    start: bigint,
+    moved: boolean,
+  ): Effect.Effect<A, E | SqlError.SqlError, R> => {
+    const borrow = Effect.uninterruptibleMask((restore) => {
       let release: Effect.Effect<void> = Effect.void;
       const claimed = (next: Effect.Effect<void>) =>
         Effect.sync(() => {
           release = next;
         });
-      // Started before routing, so lock wait includes waiting for reader admission.
-      return Effect.withFiber((fiber) => {
-        const start = fiber.getRef(Clock.Clock).monotonicTimeNanosUnsafe();
-        return Effect.flatMap(route("shared", claimed, restore), (target) =>
-          restore(borrowTarget(target, use, start)),
+      return Effect.flatMap(route("shared", claimed, restore, moved), (target) => {
+        const used = Effect.asSome(borrowTarget(target, use, start));
+        const { claim } = target;
+        return restore(
+          claim?.follows
+            ? Effect.raceFirst(
+                used,
+                Effect.callback<Option.Option<A>>((resume) => {
+                  claim.move = () => resume(Effect.succeedNone);
+                }),
+              )
+            : used,
         );
       }).pipe(Effect.ensuring(Effect.suspend(() => release)));
     });
+    // Only standalone reads move, and repeating one is harmless.
+    return Effect.flatMap(
+      borrow,
+      Option.match({
+        onNone: () => borrowFrom(use, start, true),
+        onSome: Effect.succeed,
+      }),
+    );
+  };
   const borrowTarget = <A, E, R>(
     target: Target,
     use: (connection: SqlConnection.Connection) => Effect.Effect<A, E, R>,
