@@ -281,13 +281,15 @@ const awaitToolEvents = Effect.fn("PiTest.awaitToolEvents")(function* (
   toolCallId: string,
   fresh?: EventPred,
 ) {
+  const isCall = (ref: OrchestrationV2TurnItem["nativeItemRef"]) =>
+    ref?.nativeId?.endsWith(`:tool:${toolCallId}`) === true;
   const { node } = yield* harness.awaitEventOf(
     "node.updated",
-    (e) => (fresh === undefined || fresh(e)) && e.node.nativeItemRef?.nativeId === toolCallId,
+    (e) => (fresh === undefined || fresh(e)) && isCall(e.node.nativeItemRef),
   );
   const { turnItem: item } = yield* harness.awaitEventOf(
     "turn_item.updated",
-    (e) => (fresh === undefined || fresh(e)) && e.turnItem.nativeItemRef?.nativeId === toolCallId,
+    (e) => (fresh === undefined || fresh(e)) && isCall(e.turnItem.nativeItemRef),
   );
   return { node, item };
 });
@@ -1435,6 +1437,52 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "keeps an earlier turn's tools when a later turn repeats their call IDs",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const runTurn = Effect.fnUntraced(function* () {
+        const fresh = afterEvents(harness);
+        const turn = yield* beginTurn(thread, fake);
+        const results = [{ agent: "scout", task: "map the repo", exitCode: 0, messages: [] }];
+        yield* fake.emitAll(
+          pi.toolStart("functions.bash:0", "bash", { command: "echo hi" }),
+          pi.toolUpdate("functions.bash:0", "bash", textResult("hi")),
+          pi.toolEnd("functions.bash:0", "bash", textResult("hi")),
+          pi.toolEnd(
+            "functions.subagent:1",
+            "subagent",
+            textResult("done", { details: { results } }),
+          ),
+          pi.settled(),
+        );
+        yield* turn.awaitTerminal();
+        const items = harness
+          .eventsOf("turn_item.updated")
+          .filter(fresh)
+          .map((e) => e.turnItem);
+        const nodes = harness
+          .eventsOf("node.updated")
+          .filter((e) => fresh(e) && e.node.kind === "tool_call")
+          .map((e) => e.node);
+        const command = items.find((item) => item.type === "command_execution")!;
+        assert.deepEqual(
+          harness
+            .eventsOf("command_output.delta")
+            .filter(fresh)
+            .map((e) => e.itemId),
+          [command.id],
+        );
+        const { subagent } = harness.eventsOf("subagent.updated").find(fresh)!;
+        assert.isTrue(nodes.some((node) => node.id === subagent.parentNodeId));
+        return new Set<string>([...items, ...nodes, subagent].map(({ id }) => id));
+      });
+      const first = yield* runTurn();
+      const second = yield* runTurn();
+      assert.isEmpty([...second].filter((id) => first.has(id)));
+    }),
+  );
+
+  piTest(
     "nests tools called through another tool under their caller",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
@@ -1565,6 +1613,42 @@ describe("PiAdapter", () => {
       yield* turn2.awaitTerminal();
       assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
     }),
+  );
+
+  piEach(
+    [
+      { tool: "subagent", endsFirst: "the newer call" },
+      { tool: "read", endsFirst: "the earlier call" },
+    ] as const,
+    "settles both calls when a turn repeats an open call's ID for $tool and $endsFirst ends first",
+    ({ tool, endsFirst }) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi();
+        const startCall = Effect.fnUntraced(function* (name: string) {
+          const fresh = afterEvents(harness);
+          yield* fake.emit(pi.toolStart("call_code/1", name, {}));
+          return (yield* awaitToolEvents(harness, "call_code/1", fresh)).item;
+        });
+        const turn1 = yield* beginTurn(thread, fake, "first");
+        const earlier = { name: "subagent", item: yield* startCall("subagent") };
+        yield* fake.emit(pi.settled());
+        yield* turn1.awaitTerminal();
+
+        const turn2 = yield* beginTurn(thread, fake, "second");
+        const newer = { name: tool, item: yield* startCall(tool) };
+        assert.notEqual(newer.item.id, earlier.item.id);
+        for (const { name, item } of endsFirst === "the newer call"
+          ? [newer, earlier]
+          : [earlier, newer]) {
+          const fresh = afterEvents(harness);
+          yield* fake.emit(pi.toolEnd("call_code/1", name, textResult("done")));
+          const ended = yield* awaitToolEvents(harness, "call_code/1", fresh);
+          assert.deepInclude(ended.item, { id: item.id, status: "completed" });
+        }
+        yield* fake.emit(pi.settled());
+        yield* turn2.awaitTerminal();
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      }),
   );
 
   piTest(
