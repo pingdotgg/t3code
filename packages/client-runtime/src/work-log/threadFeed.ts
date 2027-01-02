@@ -2539,6 +2539,11 @@ function mobileAgentRows(
   return { counts: { active, total }, visible, toggle, last };
 }
 
+/** The working row starts open, as on web, so the reader's choice to close it is what gets stored. */
+export function closedLiveWorkGroupId(runId: RunId): string {
+  return `collapsed-work:${runId}`;
+}
+
 export function deriveThreadFeedPresentation(
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
@@ -2739,12 +2744,13 @@ export function deriveThreadFeedPresentation(
     !compactionCommandRunIds.has(liveRunId)
       ? liveRunFoldRow(liveRunId, activeWorkStartedAt, resolve)
       : null;
+  const liveFoldOpen =
+    liveFold !== null && !expandedWorkGroupIds.has(closedLiveWorkGroupId(liveFold.runId));
   const agentsByRun = new Map<RunId, ReturnType<typeof mobileAgentRows>>();
   const agentRunByEntry = new Map<string, RunId>();
   if (display.hasSubagents) {
     const foldIds = new Set<RunId>();
     for (const fold of foldsByAnchorId.values()) foldIds.add(fold.runId);
-    if (liveFold) foldIds.add(liveFold.runId);
     const byFold = new Map<RunId, ThreadFeedActivity[]>();
     for (const [runId, group] of groupsByRunId) {
       let fold: ThreadFeedRunFold | undefined;
@@ -2763,7 +2769,8 @@ export function deriveThreadFeedPresentation(
         runId,
         mobileAgentRows(
           agents,
-          !zen && (!foldIds.has(runId) || expandedRunIds.has(runId)),
+          // The working row counts its agents instead of listing them.
+          !zen && runId !== liveFold?.runId && (!foldIds.has(runId) || expandedRunIds.has(runId)),
           display,
           `agents:${runId}`,
           expandedWorkGroupIds,
@@ -2776,7 +2783,7 @@ export function deriveThreadFeedPresentation(
   if (liveFold && liveAgents) {
     liveFold = {
       ...liveFold,
-      expanded: expandedRunIds.has(liveFold.runId),
+      expanded: liveFoldOpen,
       agents: liveAgents.counts,
     };
   }
@@ -3079,14 +3086,15 @@ function withThreadActiveAgents(rows: ThreadFeedEntry[], count: number): ThreadF
   return next;
 }
 
-/** A fold's agents link. An open fold lists its own agents, so it only counts ones running elsewhere. */
+/** A fold's agents link. An open finished fold lists its own agents, so it only counts ones running elsewhere. */
 export function runFoldAgentsLink(
   fold: ThreadFeedRunFoldRow,
   resolve: M,
 ): { readonly label: string; readonly active: boolean } | null {
   const own = fold.agents?.active ?? 0;
   const running = fold.threadActiveAgents ?? own;
-  if (running > (fold.expanded ? own : 0)) {
+  const listsAgents = fold.expanded && fold.workingSince === undefined;
+  if (running > (listsAgents ? own : 0)) {
     return {
       label: resolve(
         msg`${plural(
@@ -3102,7 +3110,7 @@ export function runFoldAgentsLink(
   }
   if (fold.agentsOnly) return { label: fold.label, active: false };
   const count = fold.agents?.total ?? 0;
-  if (fold.expanded || count === 0) return null;
+  if (listsAgents || count === 0) return null;
   return {
     label: resolve(
       msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,

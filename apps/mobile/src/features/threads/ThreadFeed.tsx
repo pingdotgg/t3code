@@ -287,6 +287,7 @@ import {
   resolveMarkdownLinkPresentation,
 } from "../../lib/markdownLinks";
 import {
+  closedLiveWorkGroupId,
   createThreadFeedCache,
   createWorkRowCopyCoordinator,
   feedEntryHistoryEndOrdinal,
@@ -2459,7 +2460,11 @@ function renderFeedEntry(
             entry={entry}
             environmentId={props.environmentId}
             threadId={props.threadId}
-            onToggle={props.onToggleTurnFold}
+            onToggle={
+              entry.workingSince
+                ? (runId) => props.onToggleWorkGroup(closedLiveWorkGroupId(runId), entry.id)
+                : props.onToggleTurnFold
+            }
             rowSizing={props.workRowSizing}
             iconColor={iconSubtleColor}
           />
