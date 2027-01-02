@@ -145,7 +145,7 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
   return { data: value, failed };
 }
 
-export function boundedId(value: unknown): string | undefined {
+function boundedId(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > MAX_ID_LENGTH || value.trim() === "") {
     return undefined;
   }

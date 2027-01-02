@@ -19,9 +19,8 @@ import {
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Predicate from "effect/Predicate";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
-import { readScheduledTaskId, resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { resolveT3McpSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
 import {
-  boundedId,
   commandIndicatesFailure,
   compactDynamicToolOutput,
   omitToolOutputImageData,
@@ -405,15 +404,13 @@ function summarizeDynamicInput(value: unknown, toolName: string | null): unknown
     pendingSpace = false;
     if (firstLine.length > 160) break;
   }
-  // Both creates and edits return an id. Only the input distinguishes them in the work log.
-  const scheduledTaskId =
-    resolveT3McpToolId(toolName) === "schedule_task"
-      ? boundedId(readScheduledTaskId(value))
-      : undefined;
   return {
     summary: firstLine.length <= 160 ? firstLine : `${graphemePrefix(firstLine, 159).trimEnd()}…`,
     truncated: true,
-    ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+    // Creates and edits both return an ID, and the input ID can itself be too large to keep.
+    ...(resolveT3McpSummaryAction(toolName, value) === "schedule-update"
+      ? { scheduledTaskUpdate: true }
+      : {}),
   };
 }
 
