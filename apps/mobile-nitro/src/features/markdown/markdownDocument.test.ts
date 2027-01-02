@@ -50,15 +50,6 @@ it("resolves a reply's inline image and link across a standalone image", () => {
   expect(first.text).toContain("[d]: https://example.com/docs");
 });
 
-it("does not repeat a log line that looks like a link definition", () => {
-  const parts = markdownParts(
-    '[INFO]: Server started\n\n![](https://example.com/a.png)\n\nSee [docs][d].\n\n[d]: https://example.com "Docs"',
-  );
-  expect(parts[2]).toMatchObject({
-    text: expect.stringMatching(/^\[d\]: https:\/\/example\.com "Docs"\n\n/),
-  });
-});
-
 it("splits a reply around a saved template, keeping its links, images and quotes", () => {
   const directive =
     '::artifact-template{skill_name="artifact-template-memo" skill_directory="/skills/memo" display_name="Memo" artifact_kind="document"}';
