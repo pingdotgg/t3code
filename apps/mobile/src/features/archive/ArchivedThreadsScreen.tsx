@@ -203,9 +203,12 @@ function ArchivedThreadRow(props: {
   const remote = props.thread.remoteArchive;
   const remoteBusy = remote?.state === "offloading" || remote?.state === "restoring";
   const canRestore =
-    remote?.state === "offloaded" || (remote?.state === "failed" && remote.operation === "restore");
+    canOperateThread &&
+    (remote?.state === "offloaded" ||
+      (remote?.state === "failed" && remote.operation === "restore"));
   const canOffload =
-    remote == null || (remote.state === "failed" && remote.operation === "offload");
+    canOperateThread &&
+    (remote == null || (remote.state === "failed" && remote.operation === "offload"));
   const remoteLabel =
     remote?.state === "offloading"
       ? gt`Offloading…`
@@ -218,90 +221,113 @@ function ArchivedThreadRow(props: {
               ? gt`Restore failed`
               : gt`Offload failed`
             : null;
-  const rowContent = (swipeAccessibility?: ThreadSwipeAccessibility) => (
-    <View
-      accessible={swipeAccessibility !== undefined}
-      {...swipeAccessibility}
-      className={`flex-row items-center gap-3 bg-grouped-card px-4 py-3 ${props.isLast ? "" : "border-b border-separator"}`}
-    >
-      <View className="h-[34px] w-[34px] items-center justify-center rounded-[11px] bg-subtle">
-        <SymbolView
-          name="archivebox.fill"
-          size={15}
-          tintColorClassName="accent-icon-subtle"
-          type="monochrome"
-        />
-      </View>
-
-      <View className="min-w-0 flex-1 gap-1">
-        <View className="flex-row items-center gap-2">
-          <Text
-            className="min-w-0 flex-1 text-base font-t3-bold leading-snug text-foreground"
-            numberOfLines={1}
-          >
-            {props.thread.title}
-          </Text>
-          {remoteBusy ? (
-            <AppActivityIndicator colorClassName="accent-icon-muted" />
-          ) : canRestore ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Restore ${{ title: props.thread.title }} from remote storage`}
-              hitSlop={10}
-              onPress={props.onRestore}
-              className="size-7 items-center justify-center active:opacity-70"
-            >
-              <SymbolView
-                name="arrow.down.circle"
-                size={18}
-                tintColorClassName="accent-icon-muted"
-                type="monochrome"
-              />
-            </Pressable>
-          ) : canOffload ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Offload ${{ title: props.thread.title }} to remote storage`}
-              hitSlop={10}
-              onPress={props.onOffload}
-              className="size-7 items-center justify-center active:opacity-70"
-            >
-              <SymbolView
-                name="arrow.up.circle"
-                size={18}
-                tintColorClassName="accent-icon-muted"
-                type="monochrome"
-              />
-            </Pressable>
-          ) : null}
-          <Text className="min-w-[30px] text-right text-xs tabular-nums text-foreground-tertiary">
-            <RelativeTime timestamp={props.thread.archivedAt ?? props.thread.updatedAt} />
-          </Text>
+  const withRemoteAccessibility = (
+    swipeAccessibility: ThreadSwipeAccessibility,
+  ): ThreadSwipeAccessibility => {
+    if (!canOffload) return swipeAccessibility;
+    const name = "offloadRemote";
+    return {
+      accessibilityActions: [
+        ...swipeAccessibility.accessibilityActions,
+        { name, label: gt`Offload ${{ title: props.thread.title }} to remote storage` },
+      ],
+      onAccessibilityAction: (event) => {
+        if (event.nativeEvent.actionName === name) {
+          props.onOffload();
+          return;
+        }
+        swipeAccessibility.onAccessibilityAction(event);
+      },
+    };
+  };
+  const rowContent = (swipeAccessibility?: ThreadSwipeAccessibility) => {
+    const accessibility =
+      swipeAccessibility === undefined ? undefined : withRemoteAccessibility(swipeAccessibility);
+    return (
+      <View
+        accessible={accessibility !== undefined}
+        {...(accessibility === undefined ? {} : accessibility)}
+        className={`flex-row items-center gap-3 bg-grouped-card px-4 py-3 ${props.isLast ? "" : "border-b border-separator"}`}
+      >
+        <View className="h-[34px] w-[34px] items-center justify-center rounded-[11px] bg-subtle">
+          <SymbolView
+            name="archivebox.fill"
+            size={15}
+            tintColorClassName="accent-icon-subtle"
+            type="monochrome"
+          />
         </View>
-        {remoteLabel !== null ? (
-          <Text className="text-2xs text-foreground-tertiary" numberOfLines={1}>
-            {remoteLabel}
-          </Text>
-        ) : null}
-        {subtitle.length > 0 ? (
-          <View className="flex-row items-center gap-1.5">
-            <SymbolView
-              name="arrow.triangle.branch"
-              size={10}
-              tintColorClassName="accent-icon-subtle"
-              type="monochrome"
-            />
+
+        <View className="min-w-0 flex-1 gap-1">
+          <View className="flex-row items-center gap-2">
             <Text
-              className="min-w-0 flex-1 font-mono text-2xs text-foreground-tertiary"
+              className="min-w-0 flex-1 text-base font-t3-bold leading-snug text-foreground"
               numberOfLines={1}
             >
-              {subtitle.join(" · ")}
+              {props.thread.title}
+            </Text>
+            {remoteBusy ? (
+              <AppActivityIndicator colorClassName="accent-icon-muted" />
+            ) : canRestore ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Restore ${{ title: props.thread.title }} from remote storage`}
+                hitSlop={10}
+                onPress={props.onRestore}
+                className="size-7 items-center justify-center active:opacity-70"
+              >
+                <SymbolView
+                  name="arrow.down.circle"
+                  size={18}
+                  tintColorClassName="accent-icon-muted"
+                  type="monochrome"
+                />
+              </Pressable>
+            ) : canOffload ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Offload ${{ title: props.thread.title }} to remote storage`}
+                hitSlop={10}
+                onPress={props.onOffload}
+                className="size-7 items-center justify-center active:opacity-70"
+              >
+                <SymbolView
+                  name="arrow.up.circle"
+                  size={18}
+                  tintColorClassName="accent-icon-muted"
+                  type="monochrome"
+                />
+              </Pressable>
+            ) : null}
+            <Text className="min-w-[30px] text-right text-xs tabular-nums text-foreground-tertiary">
+              <RelativeTime timestamp={props.thread.archivedAt ?? props.thread.updatedAt} />
             </Text>
           </View>
-        ) : null}
+          {remoteLabel !== null ? (
+            <Text className="text-2xs text-foreground-tertiary" numberOfLines={1}>
+              {remoteLabel}
+            </Text>
+          ) : null}
+          {subtitle.length > 0 ? (
+            <View className="flex-row items-center gap-1.5">
+              <SymbolView
+                name="arrow.triangle.branch"
+                size={10}
+                tintColorClassName="accent-icon-subtle"
+                type="monochrome"
+              />
+              <Text
+                className="min-w-0 flex-1 font-mono text-2xs text-foreground-tertiary"
+                numberOfLines={1}
+              >
+                {subtitle.join(" · ")}
+              </Text>
+            </View>
+          ) : null}
+        </View>
       </View>
-    </View>
-  );
+    );
+  };
   const containerStyle = {
     borderTopLeftRadius: props.isFirst ? 20 : 0,
     borderTopRightRadius: props.isFirst ? 20 : 0,
@@ -310,6 +336,26 @@ function ArchivedThreadRow(props: {
     overflow: "hidden" as const,
   };
   if (!canOperateThread) return <View style={containerStyle}>{rowContent()}</View>;
+  const deleteAction: ComponentProps<typeof ThreadSwipeable>["primaryAction"] = {
+    accessibilityLabel: gt`Delete ${{ title: props.thread.title }}`,
+    destructive: true,
+    icon: "trash",
+    label: gt({ context: "verb, swipe action that deletes a thread" })`Delete`,
+    onPress: props.onDelete,
+  };
+  const unarchiveAction: ComponentProps<typeof ThreadSwipeable>["primaryAction"] = {
+    accessibilityLabel: gt`Unarchive ${{ title: props.thread.title }}`,
+    icon: "arrow.uturn.backward",
+    label: gt({ context: "verb, swipe action" })`Unarchive`,
+    onPress: props.onUnarchive,
+  };
+  const restoreAction: ComponentProps<typeof ThreadSwipeable>["primaryAction"] = {
+    accessibilityLabel: gt`Restore ${{ title: props.thread.title }} from remote storage`,
+    icon: "arrow.down.circle",
+    label: gt`Restore from remote`,
+    onPress: props.onRestore,
+  };
+  const primaryAction = canRestore ? restoreAction : remoteBusy ? deleteAction : unarchiveAction;
 
   return (
     <ThreadSwipeable
@@ -321,12 +367,8 @@ function ArchivedThreadRow(props: {
       onDelete={props.onDelete}
       onSwipeableClose={props.onSwipeableClose}
       onSwipeableWillOpen={props.onSwipeableWillOpen}
-      primaryAction={{
-        accessibilityLabel: gt`Unarchive ${{ title: props.thread.title }}`,
-        icon: "arrow.uturn.backward",
-        label: gt({ context: "verb, swipe action" })`Unarchive`,
-        onPress: props.onUnarchive,
-      }}
+      primaryAction={primaryAction}
+      {...(remoteBusy ? { secondaryAction: null } : {})}
       simultaneousWith={props.simultaneousSwipeGesture}
       threadTitle={props.thread.title}
     >

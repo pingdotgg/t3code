@@ -6490,6 +6490,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "thread.archive" &&
       command.snapshotAt !== undefined &&
+      !thread.lineage.sideChat &&
       DateTime.toEpochMillis(thread.updatedAt) > DateTime.toEpochMillis(command.snapshotAt)
     ) {
       return yield* new OrchestratorDispatchError({
@@ -7188,6 +7189,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: now,
+            remoteArchiveSuppressed: false,
             titleRegeneration: null,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
@@ -7211,6 +7213,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: null,
+            // A manual unarchive opts the thread out of auto-archive until it settles again.
+            autoArchiveEligibleAt: null,
             ...(stale ? { limitRecovery: { ...recovery, autoResume: false } } : {}),
             ...(failedOffload ? { remoteArchive: null } : {}),
             updatedAt: now,
@@ -7224,6 +7228,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
+            // The archive delay starts at settlement, not at the earlier activity timestamp.
+            ...(alreadySettled ? {} : { autoArchiveEligibleAt: now }),
             lastResultAt: null,
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
@@ -7251,6 +7257,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "active",
             settledAt: null,
+            autoArchiveEligibleAt: null,
             unsettledAt: alreadyPinnedActive
               ? (thread.unsettledAt ?? null)
               : restoredUnsettledAt === undefined
@@ -7291,6 +7298,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             remoteArchive: command.remoteArchive,
+            ...(command.suppressAutoOffload === true
+              ? { remoteArchiveSuppressed: true }
+              : command.remoteArchive !== null
+                ? { remoteArchiveSuppressed: false }
+                : {}),
             updatedAt: now,
           };
         }
@@ -22317,7 +22329,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
         for (const threadId of cascadeIds) {
-          const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
+          const sideChatThread = yield* findThread(threadId);
+          const sideChatArchivedAt = sideChatThread?.archivedAt ?? null;
+          // A remotely stored side chat is restored on its own; leave it archived here.
+          if (
+            command.type === "thread.unarchive" &&
+            sideChatThread?.remoteArchive != null &&
+            !(
+              sideChatThread.remoteArchive.state === "failed" &&
+              sideChatThread.remoteArchive.operation === "offload"
+            )
+          ) {
+            continue;
+          }
           const follows =
             command.type === "thread.archive"
               ? sideChatArchivedAt === null

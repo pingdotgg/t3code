@@ -553,6 +553,11 @@ const migrationEntries = [
   [193, "FewerTurnItemIndexes", () => import("./Migrations/193_FewerTurnItemIndexes.ts")],
   [194, "ProgressWrites", () => import("./Migrations/194_ProgressWrites.ts")],
   [195, "RemoteArchives", () => import("./Migrations/195_RemoteArchives.ts")],
+  [
+    196,
+    "RemoteArchiveDestinationIdentity",
+    () => import("./Migrations/196_RemoteArchiveDestinationIdentity.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

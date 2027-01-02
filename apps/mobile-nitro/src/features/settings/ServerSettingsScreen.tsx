@@ -85,6 +85,7 @@ import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
 import { SourceControlProviderList } from "./SourceControlProviderList.tsx";
 import { IssueTrackerList } from "./IssueTrackerList.tsx";
+import { useRemoteArchiveDrafts } from "./useRemoteArchiveDrafts.ts";
 import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts.ts";
 import {
   BRANCH_NAMING_CHOICES,
@@ -462,6 +463,21 @@ export function ServerSettingsScreen() {
     },
     write,
   });
+  const remoteArchive = useRemoteArchiveDrafts({
+    targetsKey,
+    saved: {
+      remoteArchiveUrl: reference?.settings.remoteArchiveUrl ?? "",
+      remoteArchiveDirectory: reference?.settings.remoteArchiveDirectory ?? "",
+      remoteArchiveUsername: reference?.settings.remoteArchiveUsername ?? "",
+      remoteArchiveHostKeyFingerprint: reference?.settings.remoteArchiveHostKeyFingerprint ?? "",
+      remoteArchivePassword: "",
+    },
+    write,
+  });
+  const saveTexts = () => {
+    texts.save();
+    remoteArchive.save();
+  };
 
   const clearProjectOverrides = () => {
     if (writeInFlight.current || !canWrite) return;
@@ -476,14 +492,14 @@ export function ServerSettingsScreen() {
 
   const navBar = (
     <SettingsFilterBar
-      {...(texts.changed
+      {...(texts.changed || remoteArchive.changed
         ? {
             confirm: {
               label: m(msg("Save")),
               busyLabel: pending ? m(msg("Saving…")) : undefined,
               onPress: () => {
                 dismissKeyboard();
-                texts.save();
+                saveTexts();
               },
             },
           }
@@ -496,7 +512,7 @@ export function ServerSettingsScreen() {
     return (
       <View layout={{ flex: 1 }}>
         {navBar}
-        <SaveTextsOnLeave key={targetsKey} save={texts.save} />
+        <SaveTextsOnLeave key={targetsKey} save={saveTexts} />
         <SettingsPage lazy>
           <Note>
             {scopeConfigPending
@@ -521,6 +537,16 @@ export function ServerSettingsScreen() {
     managed(key) !== undefined ||
     (projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey));
+  const draftDisabledFor = (key: keyof ServerSettings) =>
+    !canWrite ||
+    managed(key) !== undefined ||
+    (projectSelected &&
+      !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey));
+  const remoteArchiveUrl = remoteArchive.field("remoteArchiveUrl");
+  const remoteArchiveDirectory = remoteArchive.field("remoteArchiveDirectory");
+  const remoteArchiveUsername = remoteArchive.field("remoteArchiveUsername");
+  const remoteArchiveHostKeyFingerprint = remoteArchive.field("remoteArchiveHostKeyFingerprint");
+  const remoteArchivePassword = remoteArchive.field("remoteArchivePassword");
 
   const managedOrganizations = [
     ...new Set(
@@ -686,7 +712,7 @@ export function ServerSettingsScreen() {
   return (
     <View layout={{ flex: 1 }}>
       {navBar}
-      <SaveTextsOnLeave key={targetsKey} save={texts.save} />
+      <SaveTextsOnLeave key={targetsKey} save={saveTexts} />
       <SettingsPage lazy>
         {canWrite ? null : (
           <Note>
@@ -967,10 +993,10 @@ export function ServerSettingsScreen() {
                 {reference.settings.remoteArchiveProtocol !== null ? (
                   <>
                     <FieldRow
-                      key={`url:${reference.environment.environmentId}`}
+                      key={remoteArchiveUrl.fieldKey}
                       label={m(msg("Address"))}
                       verbatim
-                      defaultValue={reference.settings.remoteArchiveUrl}
+                      defaultValue={remoteArchiveUrl.text}
                       placeholder={
                         reference.settings.remoteArchiveProtocol === "smb"
                           ? "/Volumes/archive"
@@ -980,38 +1006,48 @@ export function ServerSettingsScreen() {
                               ? "sftp://host:22"
                               : "ftp://host:21"
                       }
-                      disabled={disabledFor("remoteArchiveUrl")}
-                      onChange={(text) => void write({ remoteArchiveUrl: text })}
+                      disabled={draftDisabledFor("remoteArchiveUrl")}
+                      onChange={remoteArchiveUrl.setText}
                     />
                     <FieldRow
-                      key={`dir:${reference.environment.environmentId}`}
+                      key={remoteArchiveDirectory.fieldKey}
                       label={m(msg("Folder"))}
                       verbatim
-                      defaultValue={reference.settings.remoteArchiveDirectory}
-                      disabled={disabledFor("remoteArchiveDirectory")}
-                      onChange={(text) => void write({ remoteArchiveDirectory: text })}
+                      defaultValue={remoteArchiveDirectory.text}
+                      disabled={draftDisabledFor("remoteArchiveDirectory")}
+                      onChange={remoteArchiveDirectory.setText}
                     />
                     {reference.settings.remoteArchiveProtocol === "smb" ? null : (
                       <>
                         <FieldRow
-                          key={`user:${reference.environment.environmentId}`}
+                          key={remoteArchiveUsername.fieldKey}
                           label={m(msg("User name"))}
                           verbatim
-                          defaultValue={reference.settings.remoteArchiveUsername}
-                          disabled={disabledFor("remoteArchiveUsername")}
-                          onChange={(text) => void write({ remoteArchiveUsername: text })}
+                          defaultValue={remoteArchiveUsername.text}
+                          disabled={draftDisabledFor("remoteArchiveUsername")}
+                          onChange={remoteArchiveUsername.setText}
                         />
+                        {reference.settings.remoteArchiveProtocol === "sftp" ? (
+                          <FieldRow
+                            key={remoteArchiveHostKeyFingerprint.fieldKey}
+                            label={m(msg("Host key fingerprint"))}
+                            verbatim
+                            defaultValue={remoteArchiveHostKeyFingerprint.text}
+                            disabled={draftDisabledFor("remoteArchiveHostKeyFingerprint")}
+                            onChange={remoteArchiveHostKeyFingerprint.setText}
+                          />
+                        ) : null}
                         <FieldRow
-                          key={`password:${reference.environment.environmentId}`}
+                          key={remoteArchivePassword.fieldKey}
                           label={m(msg("Password"))}
                           secret
                           stored={
                             typeof reference.settings.remoteArchivePassword === "string" &&
                             reference.settings.remoteArchivePassword.length > 0
                           }
-                          defaultValue=""
-                          disabled={disabledFor("remoteArchivePassword")}
-                          onChange={(text) => void write({ remoteArchivePassword: text })}
+                          defaultValue={remoteArchivePassword.text}
+                          disabled={draftDisabledFor("remoteArchivePassword")}
+                          onChange={remoteArchivePassword.setText}
                         />
                       </>
                     )}

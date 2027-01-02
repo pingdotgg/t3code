@@ -1547,6 +1547,30 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+const isRemoteArchiveUrlAllowed = (value: string): boolean => {
+  if (value.length === 0) return true;
+  if (/[\u0000-\u001f\u007f]/.test(value)) return false;
+  // Credentials belong in the username/password settings, not in a readable URL.
+  if (value.includes("?") || value.includes("#")) return false;
+  if (!value.includes("://")) {
+    const at = value.indexOf("@");
+    return at <= 0 || !value.slice(0, at).includes(":");
+  }
+  try {
+    const url = new URL(value);
+    return !url.username && !url.password && !url.search && !url.hash;
+  } catch {
+    return false;
+  }
+};
+
+const RemoteArchiveUrl = TrimmedString.check(
+  Schema.isMaxLength(2048),
+  Schema.makeFilter(isRemoteArchiveUrlAllowed, {
+    expected: "a URL or mount path without credentials",
+  }),
+);
+
 export const CodexMcpToolApproval = Schema.Struct({
   projectId: ProjectId,
   instanceId: ProviderInstanceId,
@@ -1679,12 +1703,16 @@ export const ServerSettings = Schema.Struct({
   remoteArchiveProtocol: Schema.NullOr(RemoteArchiveProtocol).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  remoteArchiveUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  remoteArchiveUrl: RemoteArchiveUrl.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   remoteArchiveDirectory: TrimmedString.pipe(
     Schema.withDecodingDefault(Effect.succeed("t3code-archives")),
   ),
   remoteArchiveUsername: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   remoteArchivePassword: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** SHA-256 host key fingerprint for SFTP; required before credentials are sent. */
+  remoteArchiveHostKeyFingerprint: TrimmedString.pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+  ),
   remoteArchiveAutoOffload: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   compactIdleThreads: LegacyCompactIdleThreads.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2493,10 +2521,11 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
   sidebarAutoArchiveAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoArchiveAfterDays)),
   remoteArchiveProtocol: Schema.optionalKey(Schema.NullOr(RemoteArchiveProtocol)),
-  remoteArchiveUrl: Schema.optionalKey(TrimmedString),
+  remoteArchiveUrl: Schema.optionalKey(RemoteArchiveUrl),
   remoteArchiveDirectory: Schema.optionalKey(TrimmedString),
   remoteArchiveUsername: Schema.optionalKey(TrimmedString),
   remoteArchivePassword: Schema.optionalKey(SettingsSecretValue),
+  remoteArchiveHostKeyFingerprint: Schema.optionalKey(TrimmedString),
   remoteArchiveAutoOffload: Schema.optionalKey(Schema.Boolean),
   compactIdleThreads: Schema.optionalKey(LegacyCompactIdleThreads),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),

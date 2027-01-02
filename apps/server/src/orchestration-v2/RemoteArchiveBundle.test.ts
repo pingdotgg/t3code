@@ -76,6 +76,25 @@ it.layer(SqlitePersistence.layerMemory)("RemoteArchiveBundle", (it) => {
         )
       `;
       yield* sql`
+        INSERT INTO scheduled_tasks (
+          task_id, title, prompt, enabled, schedule_json, project_id, thread_id,
+          workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
+          created_by, creation_source, created_at, updated_at, last_run_status, run_count
+        ) VALUES (
+          'task:remote-test', 'Daily', 'Prompt', 1, '{}', ${projectId}, ${threadId},
+          '{}', '{}', 'full-access', 'default', 'user', 'user', ${nowIso}, ${nowIso}, 'idle', 0
+        )
+      `;
+      yield* sql`
+        INSERT INTO home_widgets (
+          widget_id, title, elements_json, thread_id, created_at, updated_at
+        ) VALUES ('widget:remote-test', 'Widget', '[]', ${threadId}, ${nowIso}, ${nowIso})
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_item_counts (thread_id, run_key, item_count)
+        VALUES (${threadId}, '', 1)
+      `;
+      yield* sql`
         INSERT INTO orchestration_v2_projection_messages (
           message_id, thread_id, role, streaming, created_at, updated_at, payload_json
         ) VALUES (
@@ -116,6 +135,11 @@ it.layer(SqlitePersistence.layerMemory)("RemoteArchiveBundle", (it) => {
       assert.equal(created.manifest.worktree?.included, true);
       assert.ok(created.sizeBytes > 0);
       assert.match(created.checksum, /^[0-9a-f]{64}$/);
+      const bundledTables = new Set(created.data.tables.map((table) => table.name));
+      assert.isFalse(bundledTables.has("scheduled_tasks"));
+      assert.isFalse(bundledTables.has("home_widgets"));
+      assert.isFalse(bundledTables.has("orchestration_v2_projection_turn_item_counts"));
+      assert.isFalse(bundledTables.has("orchestration_v2_projection_thread_item_counts"));
 
       yield* deleteThreadLocalData({
         sql,
@@ -137,6 +161,14 @@ it.layer(SqlitePersistence.layerMemory)("RemoteArchiveBundle", (it) => {
         SELECT event_id FROM orchestration_events WHERE stream_id = ${"thread:other"}
       `;
       assert.equal(otherEvents.length, 1);
+      const tasksAfter = yield* sql`
+        SELECT task_id FROM scheduled_tasks WHERE thread_id = ${threadId}
+      `;
+      assert.equal(tasksAfter.length, 1);
+      const widgetsAfter = yield* sql`
+        SELECT widget_id FROM home_widgets WHERE thread_id = ${threadId}
+      `;
+      assert.equal(widgetsAfter.length, 1);
       const attachmentsAfter = yield* Effect.promise(() => NodeFSP.readdir(attachmentsDir));
       assert.deepStrictEqual(attachmentsAfter, []);
       const logsAfter = yield* Effect.promise(() => NodeFSP.readdir(providerLogsDir));

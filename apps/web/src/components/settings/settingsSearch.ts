@@ -968,6 +968,13 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("remote archive login username")],
   },
   {
+    id: "remote-archive-host-key-fingerprint",
+    title: msg("Remote archive host key fingerprint"),
+    to: "/settings/threads",
+    targetId: "remote-archive-destination",
+    searchTerms: [msg("sftp ssh host key fingerprint verification security")],
+  },
+  {
     id: "remote-archive-password",
     title: msg("Remote archive password"),
     to: "/settings/threads",
@@ -1991,6 +1998,7 @@ const SETTINGS_SUBSECTIONS = {
       "remote-archive-address",
       "remote-archive-directory",
       "remote-archive-username",
+      "remote-archive-host-key-fingerprint",
       "remote-archive-password",
       "remote-archive-auto-offload",
     ],

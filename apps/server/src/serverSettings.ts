@@ -199,6 +199,9 @@ export function redactServerSettingsForClient(
       );
   return redactMcpServerSecrets({
     ...shaped,
+    remoteArchiveUrl: shaped.remoteArchiveUrl.includes("://")
+      ? redactConfiguredUrl(shaped.remoteArchiveUrl)
+      : shaped.remoteArchiveUrl,
     observability: mapObservabilityUrls(shaped.observability, redactConfiguredUrl),
     secretProviders: withoutUnknownSecretProviderConfigs(shaped),
     // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
@@ -877,6 +880,7 @@ const unreadableSettings = (
   remoteArchiveDirectory: "t3code-archives",
   remoteArchiveUsername: "",
   remoteArchivePassword: "",
+  remoteArchiveHostKeyFingerprint: "",
   remoteArchiveAutoOffload: false,
   promptSuggestionsEnabled: false,
   telemetryTier: "off",

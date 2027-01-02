@@ -1,5 +1,6 @@
 import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import {
   RemoteArchiveError,
   type RemoteArchiveOffloadedInfo,
@@ -31,6 +32,7 @@ import {
   type RemoteArchiveDestination,
 } from "../remoteArchive/transport.ts";
 import { forkParked } from "../serverActivation.ts";
+import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -39,9 +41,12 @@ import {
   createBundle,
   deleteThreadLocalData,
   extractBundle,
+  localCleanupPaths,
   RemoteArchiveBundleError,
+  removeLocalPaths,
   restoreThreadLocalData,
   removeBundleWorkDir,
+  worktreeArchiveChecksum,
 } from "./RemoteArchiveBundle.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 
@@ -54,7 +59,14 @@ interface ArchiveRow {
   readonly status: string;
   readonly error: string | null;
   readonly updated_at: string;
+  readonly url: string | null;
+  readonly username: string | null;
+  readonly cleanup_paths_json: string | null;
+  readonly worktree_included: number;
 }
+
+const archiveRowColumns = `thread_id, protocol, location, checksum, size_bytes, status, error,
+  updated_at, url, username, cleanup_paths_json, worktree_included`;
 
 type Job = {
   readonly kind: "offload" | "restore";
@@ -74,14 +86,15 @@ const toRemoteArchiveError = (cause: Cause.Cause<unknown>): RemoteArchiveError =
   if (isRemoteArchiveBundleError(error) || isRemoteArchiveTransportError(error)) {
     return new RemoteArchiveError({ reason: error.message });
   }
-  if (error instanceof Error) return new RemoteArchiveError({ reason: error.message });
   return new RemoteArchiveError({ reason: "The remote archive operation failed." });
 };
 
 const errorMessage = (cause: Cause.Cause<unknown>): string => toRemoteArchiveError(cause).reason;
 
-const destinationFromSettings = Effect.fn("RemoteArchiveService.destinationFromSettings")(
-  function* (settings: ServerSettingsValue) {
+const makeDestinationFromSettings = (secretResolver: SecretResolver.SecretResolver["Service"]) =>
+  Effect.fn("RemoteArchiveService.destinationFromSettings")(function* (
+    settings: ServerSettingsValue,
+  ) {
     if (settings.remoteArchiveProtocol === null) {
       return yield* new RemoteArchiveError({
         reason: "No remote archive destination is configured.",
@@ -95,11 +108,20 @@ const destinationFromSettings = Effect.fn("RemoteArchiveService.destinationFromS
             : "The remote archive server address is empty.",
       });
     }
-    if (typeof settings.remoteArchivePassword !== "string") {
-      return yield* new RemoteArchiveError({
-        reason: "The remote archive password could not be resolved from its secret provider.",
-      });
-    }
+    const password = yield* requireSettingsSecret(
+      secretResolver,
+      settings.remoteArchivePassword,
+    ).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("remote archive password could not be resolved", { cause }),
+      ),
+      Effect.mapError(
+        () =>
+          new RemoteArchiveError({
+            reason: "The remote archive password could not be resolved from its secret provider.",
+          }),
+      ),
+    );
     return {
       protocol: settings.remoteArchiveProtocol,
       url: settings.remoteArchiveUrl,
@@ -108,10 +130,10 @@ const destinationFromSettings = Effect.fn("RemoteArchiveService.destinationFromS
           ? settings.remoteArchiveDirectory
           : "t3code-archives",
       username: settings.remoteArchiveUsername,
-      password: settings.remoteArchivePassword,
+      password,
+      hostKeyFingerprint: settings.remoteArchiveHostKeyFingerprint,
     } satisfies RemoteArchiveDestination;
-  },
-);
+  });
 
 const rowToInfo = (row: ArchiveRow): RemoteArchiveOffloadedInfo => ({
   protocol: row.protocol,
@@ -140,16 +162,27 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const secretResolver = yield* SecretResolver.SecretResolver;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+  const destinationFromSettings = makeDestinationFromSettings(secretResolver);
 
   const queue = yield* Queue.unbounded<Job>();
   const busy = new Set<ThreadId>();
   const idleWaiters: Array<Deferred.Deferred<void>> = [];
 
   const resolveError = (reason: string) => new RemoteArchiveError({ reason });
+  const transportFor = (destination: RemoteArchiveDestination) =>
+    Effect.try({
+      try: () => makeRemoteArchiveTransport(destination),
+      catch: (cause) =>
+        isRemoteArchiveTransportError(cause)
+          ? new RemoteArchiveError({ reason: cause.reason })
+          : resolveError("The remote archive destination is invalid."),
+    });
   const dispatchRemoteState = Effect.fn("RemoteArchiveService.dispatchRemoteState")(function* (
     threadId: ThreadId,
     remoteArchive: RemoteArchiveState | null,
+    suppressAutoOffload = false,
   ) {
     const uuid = yield* random.uuidV4();
     yield* orchestrator
@@ -158,6 +191,7 @@ export const make = Effect.gen(function* () {
         commandId: CommandId.make(`server:remote-archive:${threadId}:${uuid}`),
         threadId,
         remoteArchive,
+        ...(suppressAutoOffload ? { suppressAutoOffload: true } : {}),
       })
       .pipe(
         Effect.mapError(
@@ -174,7 +208,7 @@ export const make = Effect.gen(function* () {
   const readArchiveRow = (threadId: ThreadId) =>
     sql
       .unsafe<ArchiveRow>(
-        `SELECT thread_id, protocol, location, checksum, size_bytes, status, error, updated_at
+        `SELECT ${archiveRowColumns}
          FROM orchestration_v2_remote_archives WHERE thread_id = ?`,
         [threadId],
       )
@@ -193,11 +227,16 @@ export const make = Effect.gen(function* () {
     readonly status: string;
     readonly error: string | null;
     readonly now: string;
+    readonly url: string;
+    readonly username: string;
+    readonly cleanupPaths: ReadonlyArray<string>;
+    readonly worktreeIncluded: boolean;
   }) => {
     return sql.unsafe(
       `INSERT INTO orchestration_v2_remote_archives (
-         thread_id, project_id, protocol, location, checksum, size_bytes, status, operation, error, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'offload', ?, ?, ?)
+         thread_id, project_id, protocol, location, checksum, size_bytes, status, operation, error,
+         created_at, updated_at, url, username, cleanup_paths_json, worktree_included
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'offload', ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(thread_id) DO UPDATE SET
          project_id = excluded.project_id,
          protocol = excluded.protocol,
@@ -207,7 +246,11 @@ export const make = Effect.gen(function* () {
          status = excluded.status,
          operation = excluded.operation,
          error = excluded.error,
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at,
+         url = excluded.url,
+         username = excluded.username,
+         cleanup_paths_json = excluded.cleanup_paths_json,
+         worktree_included = excluded.worktree_included`,
       [
         input.threadId,
         input.projectId,
@@ -219,11 +262,15 @@ export const make = Effect.gen(function* () {
         input.error,
         input.now,
         input.now,
+        input.url,
+        input.username,
+        input.cleanupPaths.length > 0 ? JSON.stringify(input.cleanupPaths) : null,
+        input.worktreeIncluded ? 1 : 0,
       ],
     );
   };
 
-  const updateArchiveStatus = (
+  const setArchiveStatus = (
     threadId: ThreadId,
     status: string,
     error: string | null,
@@ -235,11 +282,27 @@ export const make = Effect.gen(function* () {
          SET status = ?, error = ?, updated_at = ? WHERE thread_id = ?`,
         [status, error, now, threadId],
       )
-      .pipe(Effect.ignore);
+      .pipe(Effect.asVoid);
+
+  const updateArchiveStatus = (
+    threadId: ThreadId,
+    status: string,
+    error: string | null,
+    now: string,
+  ) => setArchiveStatus(threadId, status, error, now).pipe(Effect.ignore);
 
   const deleteArchiveRow = (threadId: ThreadId) =>
     sql
       .unsafe("DELETE FROM orchestration_v2_remote_archives WHERE thread_id = ?", [threadId])
+      .pipe(Effect.ignore);
+
+  const setArchiveCleanupPaths = (threadId: ThreadId, paths: ReadonlyArray<string>, now: string) =>
+    sql
+      .unsafe(
+        `UPDATE orchestration_v2_remote_archives
+         SET cleanup_paths_json = ?, updated_at = ? WHERE thread_id = ?`,
+        [paths.length > 0 ? JSON.stringify(paths) : null, now, threadId],
+      )
       .pipe(Effect.ignore);
 
   const pendingOutboxCount = (threadId: ThreadId) =>
@@ -254,19 +317,140 @@ export const make = Effect.gen(function* () {
         Effect.mapError(() => resolveError("Could not check pending thread cleanup.")),
       );
 
-  const failRemoteCleanupBestEffort = (destination: RemoteArchiveDestination, remotePath: string) =>
-    Effect.try({
-      try: () => makeRemoteArchiveTransport(destination),
-      catch: (cause) =>
-        new RemoteArchiveTransportError({
-          reason: `The remote archive destination is invalid: ${
-            cause instanceof Error ? cause.message : String(cause)
-          }`,
-        }),
-    }).pipe(
-      Effect.flatMap((transport) => transport.remove(remotePath)),
-      Effect.ignore,
+  const countDependentForks = (threadId: ThreadId) =>
+    sql
+      .unsafe<{ readonly count: number }>(
+        `SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads
+         WHERE deleted_at IS NULL AND thread_id != ? AND json_valid(payload_json)
+           AND json_extract(payload_json, '$.forkedFrom.type') = 'run'
+           AND json_extract(payload_json, '$.forkedFrom.threadId') = ?`,
+        [threadId, threadId],
+      )
+      .pipe(
+        Effect.map((rows) => Number(rows[0]?.count ?? 0)),
+        Effect.mapError(() => resolveError("Could not check threads forked from this one.")),
+      );
+
+  const worktreeUsedByOtherThread = (threadId: ThreadId, worktreePath: string) =>
+    sql
+      .unsafe<{ readonly count: number }>(
+        `SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads
+         WHERE deleted_at IS NULL AND thread_id != ? AND json_valid(payload_json)
+           AND json_extract(payload_json, '$.worktreePath') = ?`,
+        [threadId, worktreePath],
+      )
+      .pipe(
+        Effect.map((rows) => Number(rows[0]?.count ?? 0)),
+        Effect.mapError(() => resolveError("Could not check shared worktrees.")),
+      );
+
+  const destinationForRow = Effect.fn("RemoteArchiveService.destinationForRow")(function* (
+    row: ArchiveRow,
+    settings: ServerSettingsValue,
+  ) {
+    const protocolMatches = settings.remoteArchiveProtocol === row.protocol;
+    const url = row.url ?? (protocolMatches ? settings.remoteArchiveUrl : null);
+    const username = row.username ?? (protocolMatches ? settings.remoteArchiveUsername : null);
+    if (url === null || url.length === 0 || username === null) {
+      return yield* resolveError("The archive's remote destination is no longer configured.");
+    }
+    if (
+      !protocolMatches ||
+      settings.remoteArchiveUrl !== url ||
+      settings.remoteArchiveUsername !== username
+    ) {
+      return yield* resolveError(
+        "The remote archive destination changed. Restore the original destination settings to access this archive.",
+      );
+    }
+    const password = yield* requireSettingsSecret(
+      secretResolver,
+      settings.remoteArchivePassword,
+    ).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("remote archive password could not be resolved", { cause }),
+      ),
+      Effect.mapError(() =>
+        resolveError("The remote archive password could not be resolved from its secret provider."),
+      ),
     );
+    return {
+      protocol: row.protocol,
+      url,
+      directory: "",
+      username,
+      password,
+      hostKeyFingerprint: settings.remoteArchiveHostKeyFingerprint,
+    } satisfies RemoteArchiveDestination;
+  });
+
+  const tryRemoveRemote = (destination: RemoteArchiveDestination, remotePath: string) =>
+    transportFor(destination).pipe(
+      Effect.flatMap((transport) => transport.remove(remotePath).pipe(Effect.as(true))),
+      Effect.orElseSucceed(() => false),
+    );
+
+  const parseCleanupPaths = (value: string | null): ReadonlyArray<string> => {
+    if (value === null) return [];
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return Array.isArray(parsed) && parsed.every((entry) => typeof entry === "string")
+        ? parsed
+        : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const completeRestoredArchive = Effect.fn("RemoteArchiveService.completeRestoredArchive")(
+    function* (threadId: ThreadId, row: ArchiveRow) {
+      yield* dispatchRemoteState(threadId, null, true).pipe(Effect.ignore);
+      const settings = yield* settingsService.getSettings;
+      const destination = yield* destinationForRow(row, settings).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      const removed =
+        destination !== null ? yield* tryRemoveRemote(destination, row.location) : false;
+      if (removed) {
+        yield* deleteArchiveRow(threadId);
+      } else {
+        yield* updateArchiveStatus(threadId, "cleanup_pending", null, yield* nowIso());
+      }
+    },
+  );
+
+  const sweepLocalCleanup = Effect.fn("RemoteArchiveService.sweepLocalCleanup")(function* () {
+    const rows = yield* sql
+      .unsafe<{ readonly thread_id: string; readonly cleanup_paths_json: string }>(
+        `SELECT thread_id, cleanup_paths_json FROM orchestration_v2_remote_archives
+         WHERE cleanup_paths_json IS NOT NULL AND status IN ('stored', 'cleanup_pending')`,
+      )
+      .pipe(Effect.orElseSucceed(() => []));
+    for (const row of rows) {
+      const paths = parseCleanupPaths(row.cleanup_paths_json);
+      const remaining = yield* Effect.promise(() => removeLocalPaths(paths));
+      yield* setArchiveCleanupPaths(row.thread_id as ThreadId, remaining, yield* nowIso());
+    }
+  });
+
+  const sweepRemoteCleanup = Effect.fn("RemoteArchiveService.sweepRemoteCleanup")(function* () {
+    const rows = yield* sql
+      .unsafe<ArchiveRow>(
+        `SELECT ${archiveRowColumns} FROM orchestration_v2_remote_archives
+         WHERE status = 'cleanup_pending'`,
+      )
+      .pipe(Effect.orElseSucceed(() => []));
+    if (rows.length === 0) return;
+    const settings = yield* settingsService.getSettings;
+    for (const row of rows) {
+      const destination = yield* destinationForRow(row, settings).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (destination === null) continue;
+      const removed = yield* tryRemoveRemote(destination, row.location);
+      if (removed) yield* deleteArchiveRow(row.thread_id as ThreadId);
+    }
+  });
 
   const processOffload = Effect.fn("RemoteArchiveService.processOffload")(function* (
     threadId: ThreadId,
@@ -300,23 +484,43 @@ export const make = Effect.gen(function* () {
         "The thread still has background cleanup running. Try again shortly.",
       );
     }
+    if ((yield* countDependentForks(threadId)) > 0) {
+      return yield* resolveError(
+        "Threads forked from this one still need its local history. Delete those forks before offloading it.",
+      );
+    }
 
     yield* dispatchRemoteState(threadId, { state: "offloading" });
     const workId = yield* random.uuidV4();
     const workDir = path.join(config.stateDir, "remote-archive-tmp", `offload-${workId}`);
-    yield* fs
-      .makeDirectory(workDir, { recursive: true })
-      .pipe(Effect.mapError(() => resolveError("Could not prepare the remote archive workspace.")));
-
-    let finalized = false;
     const remotePath = remotePathOf(destination.directory, `${threadId}.t3archive`);
+    let finalized = false;
+    let uploadAttempted = false;
+    let cleanupRecord: {
+      readonly projectId: string;
+      readonly checksum: string;
+      readonly sizeBytes: number;
+    } | null = null;
     let uploadedInfo: RemoteArchiveOffloadedInfo | null = null;
     yield* Effect.gen(function* () {
+      yield* fs
+        .makeDirectory(workDir, { recursive: true })
+        .pipe(
+          Effect.mapError(() => resolveError("Could not prepare the remote archive workspace.")),
+        );
       const thread = yield* projections
         .getThread(threadId)
         .pipe(Effect.mapError(() => resolveError("Could not read the thread.")));
+      if (thread.deletedAt !== null) {
+        return yield* resolveError("A deleted thread cannot be offloaded.");
+      }
+      if (thread.archivedAt === null) {
+        return yield* resolveError("Only archived threads can be offloaded.");
+      }
       const includeWorktree =
-        thread.worktreePath !== null && (yield* isManagedWorktreePath(thread.worktreePath));
+        thread.worktreePath !== null &&
+        (yield* isManagedWorktreePath(thread.worktreePath)) &&
+        (yield* worktreeUsedByOtherThread(threadId, thread.worktreePath)) === 0;
       const created = yield* createBundle({
         sql,
         thread,
@@ -325,15 +529,18 @@ export const make = Effect.gen(function* () {
         providerLogsDir: config.providerLogsDir,
         includeWorktree,
       });
-      const transport = yield* Effect.try({
-        try: () => makeRemoteArchiveTransport(destination),
-        catch: (cause) =>
-          resolveError(
-            `The remote archive destination is invalid: ${
-              cause instanceof Error ? cause.message : String(cause)
-            }`,
-          ),
+      const cleanupPaths = localCleanupPaths({
+        manifest: created.manifest,
+        attachmentsDir: config.attachmentsDir,
+        providerLogsDir: config.providerLogsDir,
       });
+      cleanupRecord = {
+        projectId: created.manifest.projectId,
+        checksum: created.checksum,
+        sizeBytes: created.sizeBytes,
+      };
+      const transport = yield* transportFor(destination);
+      uploadAttempted = true;
       yield* transport.upload(created.bundlePath, remotePath);
       const verifyPath = path.join(workDir, "verify.t3archive");
       yield* transport.download(remotePath, verifyPath);
@@ -347,8 +554,45 @@ export const make = Effect.gen(function* () {
       const beforeFinalize = yield* projections
         .getThread(threadId)
         .pipe(Effect.mapError(() => resolveError("Could not read the thread.")));
+      if (beforeFinalize.deletedAt !== null) {
+        return yield* resolveError("The thread was deleted before it could be offloaded.");
+      }
       if (beforeFinalize.archivedAt === null) {
         return yield* resolveError("The thread is no longer archived.");
+      }
+      if (
+        DateTime.toEpochMillis(beforeFinalize.updatedAt) !==
+          DateTime.toEpochMillis(thread.updatedAt) ||
+        beforeFinalize.worktreePath !== thread.worktreePath
+      ) {
+        return yield* resolveError("The thread changed while it was being offloaded.");
+      }
+      if ((yield* countDependentForks(threadId)) > 0) {
+        return yield* resolveError(
+          "Threads forked from this one still need its local history. Delete those forks before offloading it.",
+        );
+      }
+      if (
+        includeWorktree &&
+        thread.worktreePath !== null &&
+        (yield* worktreeUsedByOtherThread(threadId, thread.worktreePath)) > 0
+      ) {
+        return yield* resolveError(
+          "Another thread now uses this worktree, so it cannot be offloaded.",
+        );
+      }
+      if (
+        created.manifest.worktree?.included === true &&
+        created.worktreeChecksum !== null &&
+        thread.worktreePath !== null
+      ) {
+        const currentWorktreeChecksum = yield* worktreeArchiveChecksum({
+          worktreePath: thread.worktreePath,
+          workDir,
+        });
+        if (currentWorktreeChecksum !== created.worktreeChecksum) {
+          return yield* resolveError("The worktree changed while it was being offloaded.");
+        }
       }
       const uploadedAt = yield* nowIso();
       uploadedInfo = {
@@ -358,7 +602,7 @@ export const make = Effect.gen(function* () {
         checksum: created.checksum,
         uploadedAt,
       };
-      yield* deleteThreadLocalData({
+      const deleted = yield* deleteThreadLocalData({
         sql,
         manifest: created.manifest,
         data: created.data,
@@ -374,9 +618,14 @@ export const make = Effect.gen(function* () {
           status: "stored",
           error: null,
           now: uploadedAt,
-        }),
+          url: destination.url,
+          username: destination.username,
+          cleanupPaths,
+          worktreeIncluded: created.manifest.worktree?.included === true,
+        }).pipe(Effect.asVoid),
       });
       finalized = true;
+      yield* setArchiveCleanupPaths(threadId, deleted.remainingCleanupPaths, uploadedAt);
       yield* dispatchRemoteState(threadId, { state: "offloaded", ...uploadedInfo });
     }).pipe(
       Effect.catchCauseIf(
@@ -406,7 +655,26 @@ export const make = Effect.gen(function* () {
                 failedAt: yield* nowIso(),
               }).pipe(Effect.ignore);
             }
-            yield* failRemoteCleanupBestEffort(destination, remotePath);
+            if (uploadAttempted && cleanupRecord !== null) {
+              const removed = yield* tryRemoveRemote(destination, remotePath);
+              if (!removed) {
+                yield* upsertArchiveRow({
+                  threadId,
+                  projectId: cleanupRecord.projectId,
+                  protocol: destination.protocol,
+                  location: remotePath,
+                  checksum: cleanupRecord.checksum,
+                  sizeBytes: cleanupRecord.sizeBytes,
+                  status: "cleanup_pending",
+                  error: null,
+                  now: yield* nowIso(),
+                  url: destination.url,
+                  username: destination.username,
+                  cleanupPaths: [],
+                  worktreeIncluded: false,
+                }).pipe(Effect.ignore);
+              }
+            }
             return yield* resolveError(message);
           }),
       ),
@@ -417,8 +685,6 @@ export const make = Effect.gen(function* () {
   const processRestore = Effect.fn("RemoteArchiveService.processRestore")(function* (
     threadId: ThreadId,
   ) {
-    const settings = yield* settingsService.getSettings;
-    const destination = yield* destinationFromSettings(settings);
     const row = yield* readArchiveRow(threadId);
     if (row === null) {
       return yield* resolveError("No remote archive exists for this thread.");
@@ -429,6 +695,13 @@ export const make = Effect.gen(function* () {
     if (thread.archivedAt === null) {
       return yield* resolveError("Only archived threads can be restored.");
     }
+    if (row.status === "restored") {
+      yield* completeRestoredArchive(threadId, row);
+      return;
+    }
+    if (row.status !== "stored" && row.status !== "restoring") {
+      return yield* resolveError("No remote archive exists for this thread.");
+    }
     const state = thread.remoteArchive;
     if (
       state?.state === "offloading" ||
@@ -437,25 +710,19 @@ export const make = Effect.gen(function* () {
     ) {
       return yield* resolveError("The thread is not stored remotely.");
     }
+    const settings = yield* settingsService.getSettings;
+    const destination = yield* destinationForRow(row, settings);
     const previous = rowToInfo(row);
     yield* dispatchRemoteState(threadId, { state: "restoring" });
     yield* updateArchiveStatus(threadId, "restoring", null, yield* nowIso());
     const workId = yield* random.uuidV4();
     const workDir = path.join(config.stateDir, "remote-archive-tmp", `restore-${workId}`);
-    yield* fs
-      .makeDirectory(workDir, { recursive: true })
-      .pipe(Effect.mapError(() => resolveError("Could not prepare the restore workspace.")));
     let restored = false;
     yield* Effect.gen(function* () {
-      const transport = yield* Effect.try({
-        try: () => makeRemoteArchiveTransport(destination),
-        catch: (cause) =>
-          resolveError(
-            `The remote archive destination is invalid: ${
-              cause instanceof Error ? cause.message : String(cause)
-            }`,
-          ),
-      });
+      yield* fs
+        .makeDirectory(workDir, { recursive: true })
+        .pipe(Effect.mapError(() => resolveError("Could not prepare the restore workspace.")));
+      const transport = yield* transportFor(destination);
       const downloadedPath = path.join(workDir, "downloaded.t3archive");
       yield* transport.download(row.location, downloadedPath);
       const checksum = yield* Effect.tryPromise({
@@ -466,17 +733,16 @@ export const make = Effect.gen(function* () {
         return yield* resolveError("The downloaded archive did not match its checksum.");
       }
       const extracted = yield* extractBundle({ bundlePath: downloadedPath, workDir, threadId });
+      const restoredAt = yield* nowIso();
       yield* restoreThreadLocalData({
         sql,
         extracted,
         attachmentsDir: config.attachmentsDir,
         providerLogsDir: config.providerLogsDir,
+        beforeCommit: setArchiveStatus(threadId, "restored", null, restoredAt),
       });
       restored = true;
-      yield* updateArchiveStatus(threadId, "restored", null, yield* nowIso());
-      yield* dispatchRemoteState(threadId, null);
-      yield* deleteArchiveRow(threadId);
-      yield* transport.remove(row.location).pipe(Effect.ignore);
+      yield* completeRestoredArchive(threadId, row);
     }).pipe(
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
@@ -484,8 +750,7 @@ export const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const message = errorMessage(cause);
             if (restored) {
-              yield* dispatchRemoteState(threadId, null).pipe(Effect.ignore);
-              yield* deleteArchiveRow(threadId);
+              yield* completeRestoredArchive(threadId, row).pipe(Effect.ignore);
               return yield* resolveError(message);
             }
             yield* updateArchiveStatus(threadId, "stored", message, yield* nowIso());
@@ -582,14 +847,18 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const autoOffloadSweep = Effect.fn("RemoteArchiveService.autoOffloadSweep")(function* () {
+  const sweep = Effect.fn("RemoteArchiveService.sweep")(function* () {
+    yield* sweepLocalCleanup();
+    yield* sweepRemoteCleanup();
     const settings = yield* settingsService.getSettings;
     if (!settings.remoteArchiveAutoOffload || settings.remoteArchiveProtocol === null) return;
     const rows = yield* sql
       .unsafe<{ readonly thread_id: string }>(
         `SELECT thread_id FROM orchestration_v2_projection_threads
          WHERE deleted_at IS NULL AND archived_at IS NOT NULL AND json_valid(payload_json)
-           AND json_extract(payload_json, '$.remoteArchive') IS NULL`,
+           AND json_extract(payload_json, '$.remoteArchive') IS NULL
+           AND CASE WHEN json_valid(payload_json) THEN
+             json_extract(payload_json, '$.remoteArchiveSuppressed') END IS NOT 1`,
       )
       .pipe(Effect.orElseSucceed(() => []));
     for (const row of rows) {
@@ -625,9 +894,11 @@ export const make = Effect.gen(function* () {
           }).pipe(Effect.ignore);
         }
       } else if (row.state === "restoring") {
-        if (archive?.status === "restored") {
-          yield* dispatchRemoteState(threadId, null).pipe(Effect.ignore);
-          yield* deleteArchiveRow(threadId);
+        if (
+          archive !== null &&
+          (archive.status === "restored" || archive.status === "cleanup_pending")
+        ) {
+          yield* completeRestoredArchive(threadId, archive).pipe(Effect.ignore);
         } else if (archive !== null) {
           yield* dispatchRemoteState(threadId, {
             state: "failed",
@@ -656,21 +927,27 @@ export const make = Effect.gen(function* () {
       );
       yield* forkParked(recover());
       yield* forkParked(
-        autoOffloadSweep().pipe(
-          Effect.repeat(Schedule.spaced("15 seconds")),
-          Effect.asVoid,
+        sweep().pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("automatic remote archive sweep failed", {
               cause: Cause.pretty(cause),
             }),
           ),
+          Effect.repeat(Schedule.spaced("15 seconds")),
+          Effect.asVoid,
         ),
       );
       yield* forkParked(
         Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) => {
           if (event.type === "thread.archived") {
             const thread = event.payload;
-            if (thread.archivedAt === null || thread.remoteArchive != null) return Effect.void;
+            if (
+              thread.archivedAt === null ||
+              thread.remoteArchive != null ||
+              thread.remoteArchiveSuppressed === true
+            ) {
+              return Effect.void;
+            }
             return settingsService.getSettings.pipe(
               Effect.flatMap((settings) =>
                 settings.remoteArchiveAutoOffload && settings.remoteArchiveProtocol !== null
@@ -686,22 +963,35 @@ export const make = Effect.gen(function* () {
             );
           }
           if (event.type === "thread.deleted") {
-            return readArchiveRow(event.threadId).pipe(
-              Effect.flatMap((row) =>
-                row === null
-                  ? Effect.void
-                  : Effect.gen(function* () {
-                      const settings = yield* settingsService.getSettings;
-                      const destination = yield* destinationFromSettings(settings).pipe(
-                        Effect.orElseSucceed(() => null),
-                      );
-                      if (destination !== null) {
-                        yield* failRemoteCleanupBestEffort(destination, row.location);
-                      }
-                      yield* deleteArchiveRow(event.threadId);
-                    }),
+            return Effect.gen(function* () {
+              if (busy.has(event.threadId)) yield* drain;
+              const row = yield* readArchiveRow(event.threadId).pipe(
+                Effect.orElseSucceed(() => null),
+              );
+              if (row === null) return;
+              const settings = yield* settingsService.getSettings;
+              const destination = yield* destinationForRow(row, settings).pipe(
+                Effect.orElseSucceed(() => null),
+              );
+              const removed =
+                destination === null ? false : yield* tryRemoveRemote(destination, row.location);
+              if (removed) {
+                yield* deleteArchiveRow(event.threadId);
+              } else {
+                yield* updateArchiveStatus(
+                  event.threadId,
+                  "cleanup_pending",
+                  null,
+                  yield* nowIso(),
+                );
+              }
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("remote archive cleanup after deletion failed", {
+                  threadId: event.threadId,
+                  cause: Cause.pretty(cause),
+                }),
               ),
-              Effect.ignore,
             );
           }
           return Effect.void;

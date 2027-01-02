@@ -89,6 +89,9 @@ export function createSettingsSaveQueue(
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+// Servers redact stored secrets as the same marker, so an unchanged marker cannot prove a drop.
+const REDACTED_SETTING_SECRET = "\u2022\u2022\u2022\u2022\u2022\u2022";
+
 function writeWasDropped(value: unknown, before: unknown, saved: unknown): boolean {
   if (value === null) return before != null && Equal.equals(saved, before);
   if (isPlainObject(value) && !Array.isArray(before) && !Array.isArray(saved)) {
@@ -98,6 +101,7 @@ function writeWasDropped(value: unknown, before: unknown, saved: unknown): boole
       writeWasDropped(next, field(before, key), field(saved, key)),
     );
   }
+  if (before === REDACTED_SETTING_SECRET && saved === REDACTED_SETTING_SECRET) return false;
   const unchanged =
     typeof value === "string" && typeof before === "string"
       ? value.trim() === before

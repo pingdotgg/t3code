@@ -94,6 +94,16 @@ describe("WebSocket RPC contracts", () => {
       ),
     ).toBe(true);
     expect(
+      Exit.isFailure(
+        decode({
+          type: "thread.remote-archive.set",
+          commandId: "forged-remote-archive",
+          threadId: "thread-1",
+          remoteArchive: null,
+        }),
+      ),
+    ).toBe(true);
+    expect(
       Exit.isSuccess(
         decode({
           type: "checkpoint.rollback",

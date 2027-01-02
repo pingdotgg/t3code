@@ -36,7 +36,6 @@ function DaysInput(props: {
   const [draft, setDraft] = useState(String(value));
   const [focused, setFocused] = useState(false);
   const commit = () => {
-    setFocused(false);
     const days = Number(draft);
     if (Number.isInteger(days) && days >= min && days <= max) {
       onCommit(days);
@@ -57,7 +56,10 @@ function DaysInput(props: {
         setFocused(true);
       }}
       onChange={(event) => setDraft(event.target.value)}
-      onBlur={commit}
+      onBlur={() => {
+        commit();
+        setFocused(false);
+      }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) {
           if (event.key === "Escape") event.stopPropagation();
@@ -68,7 +70,6 @@ function DaysInput(props: {
           event.preventDefault();
           event.stopPropagation();
           setDraft(String(value));
-          setFocused(false);
         }
       }}
       aria-label={ariaLabel}
@@ -265,6 +266,29 @@ export function RemoteArchiveSettingsSection() {
                   />
                 }
               />
+              {protocol === "sftp" ? (
+                <SettingsRow
+                  serverScoped
+                  settingKeys={["remoteArchiveHostKeyFingerprint"]}
+                  {...setting("remote-archive-host-key-fingerprint")}
+                  description={
+                    <T>
+                      SHA-256 fingerprint of the SFTP server's host key, required before connecting.
+                    </T>
+                  }
+                  control={
+                    <DraftInput
+                      size="sm"
+                      className="w-full sm:w-80"
+                      dir="ltr"
+                      autoComplete="off"
+                      value={settings.remoteArchiveHostKeyFingerprint}
+                      onCommit={(next) => updateSettings({ remoteArchiveHostKeyFingerprint: next })}
+                      aria-label={gt`Remote archive host key fingerprint`}
+                    />
+                  }
+                />
+              ) : null}
               <SettingsRow
                 serverScoped
                 settingKeys={["remoteArchivePassword"]}

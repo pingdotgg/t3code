@@ -1,10 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- protocol clients and filesystem streams are Node APIs.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { RemoteArchiveProtocol } from "@t3tools/contracts/remoteArchive";
 import { Client as FtpClient } from "basic-ftp";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Client as SshClient } from "ssh2";
 import * as Undici from "undici";
@@ -24,6 +27,7 @@ export interface RemoteArchiveDestination {
   readonly directory: string;
   readonly username: string;
   readonly password: string;
+  readonly hostKeyFingerprint: string;
 }
 
 export interface RemoteArchiveTransport {
@@ -46,6 +50,22 @@ const fail = (reason: string, cause?: unknown) =>
   });
 
 const trimSlashes = (value: string) => value.replace(/^\/+|\/+$/g, "");
+
+const SFTP_OPERATION_TIMEOUT = Duration.minutes(15);
+
+function matchesHostKeyFingerprint(configured: string, key: Buffer): boolean {
+  const normalized = configured
+    .trim()
+    .replace(/^sha256:/i, "")
+    .replaceAll(/\s+/g, "");
+  if (normalized.length === 0) return false;
+  const hex = normalized.replaceAll(":", "");
+  const expected = /^[0-9a-f]{64}$/i.test(hex)
+    ? Buffer.from(hex, "hex").toString("base64")
+    : normalized;
+  const actual = NodeCrypto.createHash("sha256").update(key).digest("base64");
+  return expected === actual || expected.replace(/=+$/, "") === actual.replace(/=+$/, "");
+}
 
 const splitRemotePath = (remotePath: string) =>
   trimSlashes(remotePath)
@@ -193,6 +213,10 @@ function sftpTransport(destination: RemoteArchiveDestination): RemoteArchiveTran
   const username =
     destination.username.length > 0 ? destination.username : decodeURIComponent(parsed.username);
   if (username.length === 0) throw fail("The SFTP username is empty.");
+  const hostKeyFingerprint = destination.hostKeyFingerprint.trim();
+  if (hostKeyFingerprint.length === 0) {
+    throw fail("The SFTP host key fingerprint is not configured.");
+  }
   const basePath = trimSlashes(decodeURIComponent(parsed.pathname));
   const remotePath = (path: string) => NodePath.posix.join("/", basePath, ...splitRemotePath(path));
   const withSftp = <A>(
@@ -200,19 +224,30 @@ function sftpTransport(destination: RemoteArchiveDestination): RemoteArchiveTran
     message: string,
   ) =>
     Effect.tryPromise({
-      try: () =>
+      try: (signal) =>
         new Promise<A>((resolve, reject) => {
           const client = new SshClient();
+          let settled = false;
+          const cleanup = () => signal.removeEventListener("abort", abort);
           const failOnce = (error: unknown) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
             client.end();
             reject(error);
           };
+          const abort = () => failOnce(new Error("The SFTP operation was interrupted."));
+          if (signal.aborted) return abort();
+          signal.addEventListener("abort", abort, { once: true });
           client.once("error", failOnce);
           client.once("ready", () => {
             client.sftp((sftpError, sftp) => {
               if (sftpError) return failOnce(sftpError);
               operation(sftp).then(
-                async (value) => {
+                (value) => {
+                  if (settled) return;
+                  settled = true;
+                  cleanup();
                   client.end();
                   resolve(value);
                 },
@@ -226,10 +261,22 @@ function sftpTransport(destination: RemoteArchiveDestination): RemoteArchiveTran
             username,
             password: destination.password,
             readyTimeout: 30_000,
+            hostVerifier: (key: Buffer | string) => {
+              const bytes = Buffer.isBuffer(key) ? key : Buffer.from(key);
+              return matchesHostKeyFingerprint(hostKeyFingerprint, bytes);
+            },
           });
         }),
       catch: (cause) => fail(message, cause),
-    });
+    }).pipe(
+      Effect.timeoutOption(SFTP_OPERATION_TIMEOUT),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.fail(fail(message)),
+          onSome: (value) => Effect.succeed(value),
+        }),
+      ),
+    );
   const ensureDir = (sftp: import("ssh2").SFTPWrapper, dir: string) =>
     new Promise<void>((resolve, reject) => {
       const segments = trimSlashes(dir).split("/").filter(Boolean);
@@ -334,8 +381,10 @@ function ftpTransport(destination: RemoteArchiveDestination): RemoteArchiveTrans
       withClient(async (client) => {
         try {
           await client.remove(remotePath(path));
-        } catch {
+        } catch (cause) {
           // A missing file is already removed.
+          if ((cause as { readonly code?: number }).code === 550) return;
+          throw cause;
         }
       }, "Could not remove from FTP."),
     describe: (path) => `${parsed.protocol}//${host}${remotePath(path)}`,

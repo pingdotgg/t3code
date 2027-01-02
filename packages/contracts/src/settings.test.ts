@@ -403,3 +403,33 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("remote archive settings", () => {
+  it("rejects credentials embedded in archive URLs", () => {
+    for (const remoteArchiveUrl of [
+      "https://user:secret@archive.example/dav",
+      "https://archive.example/dav?token=secret",
+      "https://archive.example/dav#secret",
+      "sftp://user:secret@archive.example/root",
+      "ftp://user:secret@archive.example/root",
+      "user:secret@archive.example",
+      "sftp://archive.example/root?password=secret",
+    ]) {
+      expect(() => decodeServerSettingsPatch({ remoteArchiveUrl })).toThrow();
+    }
+    for (const remoteArchiveUrl of [
+      "",
+      "https://archive.example/dav",
+      "sftp://archive.example/root",
+      "ftp://archive.example/root",
+      "/mnt/archive",
+      "user@archive.example",
+    ]) {
+      expect(decodeServerSettingsPatch({ remoteArchiveUrl })).toEqual({ remoteArchiveUrl });
+    }
+  });
+
+  it("keeps the SFTP host key fingerprint empty until configured", () => {
+    expect(decodeServerSettings({}).remoteArchiveHostKeyFingerprint).toBe("");
+  });
+});

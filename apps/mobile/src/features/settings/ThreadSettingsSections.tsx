@@ -1,12 +1,14 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
+import * as Dialog from "../../components/ui/Dialog";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   MAX_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS,
+  type ServerSettings,
   type ServerSettingsPatch,
   DEFAULT_SERVER_SETTINGS,
 } from "@t3tools/contracts/settings";
@@ -118,6 +120,7 @@ export function SettingsLabsRouteScreen() {
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 const AUTO_ARCHIVE_DEFAULT_DAYS = 30;
+const OTHER_ARCHIVE_DAYS = "other";
 
 const REMOTE_ARCHIVE_PROTOCOLS = [
   { id: "off", label: msg("Off") },
@@ -138,39 +141,59 @@ function RemoteArchiveSettingsRows(props: {
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const projectMembers = selectedProject?.members.map((member) => member.project) ?? null;
   const displayTargets = resolveMobileSettingsTargets(selectedTargets, projectMembers);
-  const reference = displayTargets[0]?.settings ?? null;
+  const referenceTarget =
+    displayTargets.find((target) => target.settings.remoteArchiveProtocol !== null) ??
+    displayTargets[0];
+  const reference = referenceTarget?.settings ?? null;
   const [url, setUrl] = useState(reference?.remoteArchiveUrl ?? "");
   const [directory, setDirectory] = useState(reference?.remoteArchiveDirectory ?? "");
   const [username, setUsername] = useState(reference?.remoteArchiveUsername ?? "");
+  const [hostKeyFingerprint, setHostKeyFingerprint] = useState(
+    reference?.remoteArchiveHostKeyFingerprint ?? "",
+  );
   const [password, setPassword] = useState("");
   if (reference === null) return null;
-  const protocol = reference.remoteArchiveProtocol;
   const disabled = props.disabled || props.pending;
-  const configured =
-    typeof reference.remoteArchivePassword === "string" &&
-    reference.remoteArchivePassword.length > 0;
+  const disabledFor = (key: keyof ServerSettings) =>
+    disabled || managedSettingReason(displayTargets, [key], m) !== undefined;
+  const protocols = displayTargets.map((target) => target.settings.remoteArchiveProtocol);
+  const mixedProtocol = protocols.some((protocol) => protocol !== protocols[0]);
+  const protocol = mixedProtocol ? null : (protocols[0] ?? null);
+  const configuredProtocol = protocols.find((value) => value !== null) ?? null;
+  const credentialProtocol =
+    protocols.find((value) => value === "webdav" || value === "sftp" || value === "ftp") ?? null;
+  const hasSftp = protocols.some((value) => value === "sftp");
+  const fieldProtocol = credentialProtocol ?? configuredProtocol;
+  const configured = displayTargets.some(
+    ({ settings }) =>
+      typeof settings.remoteArchivePassword === "string" &&
+      settings.remoteArchivePassword.length > 0,
+  );
+  const protocolLabel = (value: typeof protocol) =>
+    m(REMOTE_ARCHIVE_PROTOCOLS.find((item) => item.id === (value ?? "off"))?.label ?? msg("Off"));
   return (
     <SettingsSection separated title={gt`Remote archive`}>
       <SettingsSelectRow
         icon="internaldrive"
         label={gt`Destination`}
-        value={m(
-          REMOTE_ARCHIVE_PROTOCOLS.find((item) => item.id === (protocol ?? "off"))?.label ??
-            msg("Off"),
-        )}
+        value={
+          mixedProtocol
+            ? gt({ context: "values differ across targets" })`Mixed`
+            : protocolLabel(protocol)
+        }
         actions={REMOTE_ARCHIVE_PROTOCOLS.map((item) => ({
           id: item.id,
           title: m(item.label),
-          state: item.id === (protocol ?? "off") ? ("on" as const) : undefined,
+          state: !mixedProtocol && item.id === (protocol ?? "off") ? ("on" as const) : undefined,
         }))}
-        disabled={disabled}
+        disabled={disabledFor("remoteArchiveProtocol")}
         onSelect={(id) =>
           props.write({
             remoteArchiveProtocol: id === "off" ? null : (id as "webdav" | "sftp" | "ftp" | "smb"),
           })
         }
       />
-      {protocol === null ? null : (
+      {configuredProtocol === null ? null : (
         <>
           <ListInputRow
             label={gt`Address`}
@@ -178,13 +201,13 @@ function RemoteArchiveSettingsRows(props: {
             value={url}
             onChangeText={setUrl}
             onEndEditing={(value) => props.write({ remoteArchiveUrl: value })}
-            disabled={disabled}
+            disabled={disabledFor("remoteArchiveUrl")}
             placeholder={
-              protocol === "smb"
+              fieldProtocol === "smb"
                 ? "/Volumes/archive"
-                : protocol === "webdav"
+                : fieldProtocol === "webdav"
                   ? "https://example.com/dav"
-                  : protocol === "sftp"
+                  : fieldProtocol === "sftp"
                     ? "sftp://host:22"
                     : "ftp://host:21"
             }
@@ -195,9 +218,9 @@ function RemoteArchiveSettingsRows(props: {
             value={directory}
             onChangeText={setDirectory}
             onEndEditing={(value) => props.write({ remoteArchiveDirectory: value })}
-            disabled={disabled}
+            disabled={disabledFor("remoteArchiveDirectory")}
           />
-          {protocol === "smb" ? null : (
+          {credentialProtocol === null ? null : (
             <>
               <ListInputRow
                 label={gt`User name`}
@@ -205,8 +228,18 @@ function RemoteArchiveSettingsRows(props: {
                 value={username}
                 onChangeText={setUsername}
                 onEndEditing={(value) => props.write({ remoteArchiveUsername: value })}
-                disabled={disabled}
+                disabled={disabledFor("remoteArchiveUsername")}
               />
+              {hasSftp ? (
+                <ListInputRow
+                  label={gt`Host key fingerprint`}
+                  keyboard="verbatim"
+                  value={hostKeyFingerprint}
+                  onChangeText={setHostKeyFingerprint}
+                  onEndEditing={(value) => props.write({ remoteArchiveHostKeyFingerprint: value })}
+                  disabled={disabledFor("remoteArchiveHostKeyFingerprint")}
+                />
+              ) : null}
               <ListInputRow
                 label={gt`Password`}
                 secret
@@ -217,7 +250,7 @@ function RemoteArchiveSettingsRows(props: {
                   props.write({ remoteArchivePassword: value });
                   setPassword("");
                 }}
-                disabled={disabled}
+                disabled={disabledFor("remoteArchivePassword")}
               />
             </>
           )}
@@ -232,7 +265,7 @@ function RemoteArchiveSettingsRows(props: {
                 managedSettingReason(displayTargets, ["remoteArchiveAutoOffload"], m),
                 m,
               ),
-              disabled,
+              disabled: disabledFor("remoteArchiveAutoOffload"),
             }}
             saving={false}
             onChange={(value) => props.write({ remoteArchiveAutoOffload: value })}
@@ -314,6 +347,18 @@ export function AutoSettleSettingsRows(props: {
   );
   const archiveAfterDays = archiveDays[0] ?? AUTO_ARCHIVE_DEFAULT_DAYS;
   const archivesInactive = archiveDays.length === displayTargets.length;
+  const archiveDaysMixed = archivesInactive && archiveDays.some((days) => days !== archiveDays[0]);
+  const daysLabel = (days: number) =>
+    gt`${plural(
+      { count: days },
+      {
+        one: part`${{ count: days }} day`,
+        other: part`${{ count: days }} days`,
+      },
+    )}`;
+  const remoteArchiveKey = pageTargets
+    .map((target) => `${target.environment.environmentId}:${target.projectId ?? ""}`)
+    .join(",");
   // An older environment would settle these threads anyway.
   const offersKeepPullRequests =
     inactiveDays.length > 0 &&
@@ -431,24 +476,72 @@ export function AutoSettleSettingsRows(props: {
           }
         />
         {archivesInactive ? (
-          <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
-            <View className="size-6" />
-            <Text textRole="body" className="flex-1 text-foreground">
-              {gt`Days before archive`}
-            </Text>
-            <AutoSettleDaysField
-              value={archiveAfterDays}
-              min={MIN_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS}
-              max={MAX_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS}
-              label={gt`Days before auto-archive`}
+          archiveDaysMixed ? (
+            <SettingsSelectRow
+              label={gt`Days before archive`}
+              value={gt({ context: "values differ across targets" })`Mixed`}
               disabled={disabledFor("sidebarAutoArchiveAfterDays")}
-              onValueChange={(value) => writeToAll({ sidebarAutoArchiveAfterDays: value })}
+              actions={[
+                ...Array.from(new Set(archiveDays))
+                  .sort((left, right) => left - right)
+                  .map((days) => ({
+                    id: String(days),
+                    title: daysLabel(days),
+                    state: "off" as const,
+                  })),
+                {
+                  id: OTHER_ARCHIVE_DAYS,
+                  title: gt({ context: "enter another number of days" })`Other…`,
+                },
+              ]}
+              onSelect={(id) => {
+                if (id === OTHER_ARCHIVE_DAYS) {
+                  void Dialog.prompt({
+                    title: gt`Days before archive`,
+                    initialValue: String(archiveAfterDays),
+                    confirmText: gt`Save`,
+                    onConfirm: (text) => {
+                      const days = Number(text.trim());
+                      if (
+                        Number.isInteger(days) &&
+                        days >= MIN_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS &&
+                        days <= MAX_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS
+                      ) {
+                        writeToAll({ sidebarAutoArchiveAfterDays: days });
+                      } else {
+                        Dialog.alert(gt`Enter a number of days`);
+                      }
+                    },
+                  });
+                  return;
+                }
+                const days = Number(id);
+                if (Number.isInteger(days)) {
+                  writeToAll({ sidebarAutoArchiveAfterDays: days });
+                }
+              }}
             />
-          </View>
+          ) : (
+            <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+              <View className="size-6" />
+              <Text textRole="body" className="flex-1 text-foreground">
+                {gt`Days before archive`}
+              </Text>
+              <AutoSettleDaysField
+                value={archiveAfterDays}
+                min={MIN_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS}
+                max={MAX_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS}
+                label={gt`Days before auto-archive`}
+                disabled={disabledFor("sidebarAutoArchiveAfterDays")}
+                onValueChange={(value) => writeToAll({ sidebarAutoArchiveAfterDays: value })}
+              />
+            </View>
+          )
         ) : null}
       </SettingsSection>
       {!projectSelected ? (
         <RemoteArchiveSettingsRows
+          key={remoteArchiveKey}
           write={(patch) => props.write(patch)}
           pending={props.pending}
           disabled={!canWriteSettings}

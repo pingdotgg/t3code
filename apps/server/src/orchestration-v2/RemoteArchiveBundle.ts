@@ -1,7 +1,9 @@
-// oxlint-disable effecttsgo/node-builtin-import -- archive staging and tar packing use Node streams and filesystem paths.
+// oxlint-disable effecttsgo/node-builtin-import -- archive staging, Git worktrees and tar packing use Node APIs.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
@@ -27,6 +29,8 @@ export class RemoteArchiveBundleError extends Schema.TaggedError<RemoteArchiveBu
 const fail = (reason: string, cause?: unknown) =>
   new RemoteArchiveBundleError({ reason, ...(cause === undefined ? {} : { cause }) });
 
+const isBundleError = Schema.is(RemoteArchiveBundleError);
+
 export interface RemoteArchiveManifest {
   readonly formatVersion: 1;
   readonly threadId: string;
@@ -34,7 +38,11 @@ export interface RemoteArchiveManifest {
   readonly title: string;
   readonly archivedAt: string | null;
   readonly exportedAt: string;
-  readonly worktree: { readonly path: string; readonly included: boolean } | null;
+  readonly worktree: {
+    readonly path: string;
+    readonly included: boolean;
+    readonly gitCommonDir?: string | null | undefined;
+  } | null;
   readonly attachments: ReadonlyArray<string>;
   readonly providerLogs: ReadonlyArray<string>;
   readonly tables: ReadonlyArray<{ readonly name: string; readonly rowCount: number }>;
@@ -62,15 +70,114 @@ export interface CreatedBundle {
   readonly sizeBytes: number;
   readonly manifest: RemoteArchiveManifest;
   readonly data: EncodedThreadData;
+  readonly worktreeChecksum: string | null;
 }
 
-const EXCLUDED_TABLES = new Set([
-  "orchestration_v2_projection_threads",
-  "orchestration_v2_command_receipts",
-  "orchestration_v2_remote_archives",
-  "orchestration_v2_effect_outbox",
-  "effect_sql_migrations",
+// Thread-owned rows only. Schedules, home widgets, workflows, feedback, notices, outbox rows and
+// trigger-maintained count/index tables are independently managed and must stay local.
+const THREAD_OWNED_TABLES = new Set([
+  "orchestration_v2_events",
+  "orchestration_v2_projection_runs",
+  "orchestration_v2_projection_run_attempts",
+  "orchestration_v2_projection_nodes",
+  "orchestration_v2_projection_provider_sessions",
+  "orchestration_v2_projection_provider_threads",
+  "orchestration_v2_projection_provider_turns",
+  "orchestration_v2_projection_runtime_requests",
+  "orchestration_v2_projection_messages",
+  "orchestration_v2_projection_plans",
+  "orchestration_v2_projection_turn_items",
+  "orchestration_v2_projection_checkpoint_scopes",
+  "orchestration_v2_projection_checkpoints",
+  "orchestration_v2_projection_context_handoffs",
+  "orchestration_v2_projection_context_transfers",
+  "orchestration_v2_projection_subagents",
+  "orchestration_v2_projection_provider_session_bindings",
+  "orchestration_v2_turn_item_positions",
+  "orchestration_v2_legacy_imports",
+  "orchestration_v2_thread_launch_workflows",
+  "mcp_app_model_context",
+  "checkpoint_diff_blobs",
+  "provider_session_runtime",
+  "pending_settle_scripts",
 ]);
+
+const execFileAsync = NodeUtil.promisify(NodeChildProcess.execFile);
+
+async function runGit(args: ReadonlyArray<string>, cwd?: string): Promise<string> {
+  const { stdout } = await execFileAsync("git", args, {
+    ...(cwd === undefined ? {} : { cwd }),
+    timeout: 30_000,
+    maxBuffer: 1024 * 1024,
+    windowsHide: true,
+  });
+  return String(stdout).trim();
+}
+
+async function resolveGitWorktreeCommonDir(worktreePath: string): Promise<string | null> {
+  try {
+    if ((await runGit(["-C", worktreePath, "rev-parse", "--is-inside-work-tree"])) !== "true") {
+      return null;
+    }
+    const gitDir = NodePath.resolve(
+      worktreePath,
+      await runGit(["-C", worktreePath, "rev-parse", "--git-dir"]),
+    );
+    const commonDir = NodePath.resolve(
+      worktreePath,
+      await runGit(["-C", worktreePath, "rev-parse", "--git-common-dir"]),
+    );
+    return gitDir === commonDir ? null : commonDir;
+  } catch {
+    return null;
+  }
+}
+
+const lockGitWorktree = (commonDir: string, worktreePath: string) =>
+  runGit([
+    "--git-dir",
+    commonDir,
+    "worktree",
+    "lock",
+    "--reason",
+    "T3 Code remote archive",
+    worktreePath,
+  ]);
+
+const unlockGitWorktree = async (commonDir: string, worktreePath: string) => {
+  try {
+    await runGit(["--git-dir", commonDir, "worktree", "unlock", worktreePath]);
+  } catch (cause) {
+    if (!/not locked/i.test(cause instanceof Error ? cause.message : String(cause))) throw cause;
+  }
+};
+
+const removeLocalPaths = async (paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>> => {
+  const remaining: Array<string> = [];
+  for (const path of paths) {
+    try {
+      await NodeFSP.rm(path, { recursive: true, force: true });
+    } catch {
+      remaining.push(path);
+    }
+  }
+  return remaining;
+};
+
+export function localCleanupPaths(input: {
+  readonly manifest: RemoteArchiveManifest;
+  readonly attachmentsDir: string;
+  readonly providerLogsDir: string;
+}): ReadonlyArray<string> {
+  const { manifest, attachmentsDir, providerLogsDir } = input;
+  return [
+    ...manifest.attachments.map((name) => NodePath.join(attachmentsDir, name)),
+    ...manifest.providerLogs.map((name) => NodePath.join(providerLogsDir, name)),
+    ...(manifest.worktree?.included === true ? [manifest.worktree.path] : []),
+  ];
+}
+
+export { removeLocalPaths };
 
 const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
@@ -159,7 +266,7 @@ export const createBundle = Effect.fn("RemoteArchiveBundle.createBundle")(functi
     )
     .pipe(Effect.mapError((cause) => fail("Could not read the database schema.", cause)));
   for (const { name } of tableRows) {
-    if (EXCLUDED_TABLES.has(name)) continue;
+    if (name !== "orchestration_events" && !THREAD_OWNED_TABLES.has(name)) continue;
     const info = yield* sql
       .unsafe<{ readonly name: string }>(`PRAGMA table_info(${quoteIdent(name)})`)
       .pipe(Effect.mapError((cause) => fail(`Could not read the ${name} schema.`, cause)));
@@ -245,19 +352,23 @@ export const createBundle = Effect.fn("RemoteArchiveBundle.createBundle")(functi
       }
 
       let worktree: RemoteArchiveManifest["worktree"] = null;
+      let worktreeChecksum: string | null = null;
       if (worktreePath !== null) {
         const include = includeWorktree && (await pathExists(worktreePath));
-        worktree = { path: worktreePath, included: include };
+        const gitCommonDir = include ? await resolveGitWorktreeCommonDir(worktreePath) : null;
+        worktree = { path: worktreePath, included: include, gitCommonDir };
         if (include) {
+          const worktreeTarPath = NodePath.join(stageDir, "worktree.tar");
           await Tar.create(
             {
               cwd: worktreePath,
-              file: NodePath.join(stageDir, "worktree.tar"),
+              file: worktreeTarPath,
               portable: true,
               strict: true,
             },
             ["."],
           );
+          worktreeChecksum = await checksumFile(worktreeTarPath);
         }
       }
 
@@ -297,11 +408,37 @@ export const createBundle = Effect.fn("RemoteArchiveBundle.createBundle")(functi
         checksumFile(bundlePath),
       ]);
       await NodeFSP.rm(stageDir, { recursive: true, force: true }).catch(() => undefined);
-      return { bundlePath, checksum, sizeBytes: stat.size, manifest, data } satisfies CreatedBundle;
+      return {
+        bundlePath,
+        checksum,
+        sizeBytes: stat.size,
+        manifest,
+        data,
+        worktreeChecksum,
+      } satisfies CreatedBundle;
     },
     catch: (cause) => fail("Could not create the archive bundle.", cause),
   });
 });
+
+export const worktreeArchiveChecksum = Effect.fn("RemoteArchiveBundle.worktreeArchiveChecksum")(
+  function* (input: { readonly worktreePath: string; readonly workDir: string }) {
+    const tarPath = NodePath.join(input.workDir, `worktree-verify-${NodeCrypto.randomUUID()}.tar`);
+    return yield* Effect.tryPromise({
+      try: async () => {
+        await Tar.create({ cwd: input.worktreePath, file: tarPath, portable: true, strict: true }, [
+          ".",
+        ]);
+        return await checksumFile(tarPath);
+      },
+      catch: (cause) => fail("Could not verify the archive worktree.", cause),
+    }).pipe(
+      Effect.ensuring(
+        Effect.promise(() => NodeFSP.rm(tarPath, { force: true }).catch(() => undefined)),
+      ),
+    );
+  },
+);
 
 export interface ExtractedBundle {
   readonly extractDir: string;
@@ -317,7 +454,13 @@ const manifestSchema = Schema.Struct({
   title: Schema.String,
   archivedAt: Schema.NullOr(Schema.String),
   exportedAt: Schema.String,
-  worktree: Schema.NullOr(Schema.Struct({ path: Schema.String, included: Schema.Boolean })),
+  worktree: Schema.NullOr(
+    Schema.Struct({
+      path: Schema.String,
+      included: Schema.Boolean,
+      gitCommonDir: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
+  ),
   attachments: Schema.Array(Schema.String),
   providerLogs: Schema.Array(Schema.String),
   tables: Schema.Array(Schema.Struct({ name: Schema.String, rowCount: Schema.Number })),
@@ -415,10 +558,23 @@ export const deleteThreadLocalData = Effect.fn("RemoteArchiveBundle.deleteThread
     readonly beforeCommit?: Effect.Effect<void, import("effect/sql/SqlError").SqlError>;
   }) {
     const { sql, manifest, data, attachmentsDir, providerLogsDir, beforeCommit } = input;
+    const worktree = manifest.worktree;
+    const gc = worktree?.included === true ? worktree.gitCommonDir : null;
+    const lockWorktree = worktree?.included === true && typeof gc === "string" && gc.length > 0;
+    if (lockWorktree) {
+      yield* Effect.tryPromise({
+        try: () => lockGitWorktree(gc, worktree.path),
+        catch: (cause) => fail("Could not lock the worktree before removing it.", cause),
+      });
+    }
+    const unlockBestEffort = lockWorktree
+      ? Effect.promise(() => unlockGitWorktree(gc, worktree.path).catch(() => undefined))
+      : Effect.void;
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
           for (const table of data.tables) {
+            if (!THREAD_OWNED_TABLES.has(table.name)) continue;
             yield* sql.unsafe(`DELETE FROM ${quoteIdent(table.name)} WHERE "thread_id" = ?`, [
               manifest.threadId,
             ]);
@@ -430,27 +586,33 @@ export const deleteThreadLocalData = Effect.fn("RemoteArchiveBundle.deleteThread
               [manifest.threadId, data.events.maxSequence],
             );
           }
+          const current = yield* sql
+            .unsafe<{ readonly deleted_at: string | null }>(
+              `SELECT deleted_at FROM orchestration_v2_projection_threads WHERE thread_id = ?`,
+              [manifest.threadId],
+            )
+            .pipe(Effect.mapError((cause) => fail("Could not check the thread.", cause)));
+          if (current.length === 0 || current[0]?.deleted_at !== null) {
+            return yield* fail("The thread was deleted before it could be offloaded.");
+          }
           if (beforeCommit !== undefined) yield* beforeCommit;
         }),
       )
-      .pipe(Effect.mapError((cause) => fail("Could not remove local thread rows.", cause)));
-    yield* Effect.promise(async () => {
-      for (const name of manifest.attachments) {
-        await NodeFSP.rm(NodePath.join(attachmentsDir, name), { force: true }).catch(
-          () => undefined,
-        );
-      }
-      for (const name of manifest.providerLogs) {
-        await NodeFSP.rm(NodePath.join(providerLogsDir, name), { force: true }).catch(
-          () => undefined,
-        );
-      }
-      if (manifest.worktree?.included === true) {
-        await NodeFSP.rm(manifest.worktree.path, { recursive: true, force: true }).catch(
-          () => undefined,
-        );
-      }
-    });
+      .pipe(
+        Effect.catch((cause) =>
+          unlockBestEffort.pipe(
+            Effect.andThen(
+              Effect.fail(
+                isBundleError(cause) ? cause : fail("Could not remove local thread rows.", cause),
+              ),
+            ),
+          ),
+        ),
+      );
+    const remainingCleanupPaths = yield* Effect.promise(() =>
+      removeLocalPaths(localCleanupPaths({ manifest, attachmentsDir, providerLogsDir })),
+    );
+    return { remainingCleanupPaths } as const;
   },
 );
 
@@ -460,8 +622,9 @@ export const restoreThreadLocalData = Effect.fn("RemoteArchiveBundle.restoreThre
     readonly extracted: ExtractedBundle;
     readonly attachmentsDir: string;
     readonly providerLogsDir: string;
+    readonly beforeCommit?: Effect.Effect<void, import("effect/sql/SqlError").SqlError>;
   }) {
-    const { sql, extracted, attachmentsDir, providerLogsDir } = input;
+    const { sql, extracted, attachmentsDir, providerLogsDir, beforeCommit } = input;
     const { extractDir, manifest, data, worktreeTarPath } = extracted;
     const restoredFiles: Array<string> = [];
     let restoredWorktreePath: string | null = null;
@@ -505,6 +668,14 @@ export const restoreThreadLocalData = Effect.fn("RemoteArchiveBundle.restoreThre
             await NodeFSP.mkdir(NodePath.dirname(targetPath), { recursive: true });
             await NodeFSP.rename(extractionTemp, targetPath);
             restoredWorktreePath = targetPath;
+            const gitCommonDir = manifest.worktree.gitCommonDir;
+            if (typeof gitCommonDir === "string" && gitCommonDir.length > 0) {
+              const inside = await runGit(["-C", targetPath, "rev-parse", "--is-inside-work-tree"]);
+              if (inside !== "true") {
+                throw new Error("The restored worktree is not registered with Git.");
+              }
+              await unlockGitWorktree(gitCommonDir, targetPath);
+            }
           }
         } catch (cause) {
           for (const file of restoredFiles) {
@@ -536,6 +707,7 @@ export const restoreThreadLocalData = Effect.fn("RemoteArchiveBundle.restoreThre
       .withTransaction(
         Effect.gen(function* () {
           for (const table of data.tables) {
+            if (!THREAD_OWNED_TABLES.has(table.name)) continue;
             if (table.rows.length === 0) continue;
             const placeholders = table.columns.map(() => "?").join(", ");
             const statement = `INSERT OR REPLACE INTO ${quoteIdent(table.name)} (${table.columns
@@ -554,6 +726,7 @@ export const restoreThreadLocalData = Effect.fn("RemoteArchiveBundle.restoreThre
               yield* sql.unsafe(statement, row.map(decodeValue));
             }
           }
+          if (beforeCommit !== undefined) yield* beforeCommit;
         }),
       )
       .pipe(

@@ -237,19 +237,23 @@ function remoteCanOffload(thread: EnvironmentThreadShell): boolean {
 async function openThreadActions(thread: EnvironmentThreadShell): Promise<void> {
   const restore = remoteCanRestore(thread);
   const offload = remoteCanOffload(thread);
+  const pendingRemote =
+    thread.remoteArchive?.state === "offloading" || thread.remoteArchive?.state === "restoring";
   const actions: ReadonlyArray<{
     readonly action: "unarchive" | "offload" | "restore" | "delete";
     readonly title: string;
   }> = [
     ...(restore
       ? [{ action: "restore" as const, title: mNow(msg("Restore from remote")) }]
-      : [
-          {
-            action: "unarchive" as const,
-            title: mNow(msg({ context: "verb, swipe action" })`Unarchive`),
-          },
-        ]),
-    ...(!restore && offload
+      : pendingRemote
+        ? []
+        : [
+            {
+              action: "unarchive" as const,
+              title: mNow(msg({ context: "verb, swipe action" })`Unarchive`),
+            },
+          ]),
+    ...(!restore && !pendingRemote && offload
       ? [{ action: "offload" as const, title: mNow(msg("Offload to remote")) }]
       : []),
     { action: "delete", title: mNow(msg({ context: "verb, thread action" })`Delete`) },
@@ -281,6 +285,7 @@ function swipeActions(
             accessibilityLabel: m(msg`Restore ${{ title: thread.title }} from remote storage`),
             systemImage: "arrow.down.circle",
             tone: "primary" as const,
+            fullSwipe: "close" as const,
           },
         ]
       : pendingRemote
@@ -303,6 +308,7 @@ function swipeActions(
                     ),
                     systemImage: "arrow.up.circle",
                     tone: "primary" as const,
+                    fullSwipe: "close" as const,
                   },
                 ]
               : []),

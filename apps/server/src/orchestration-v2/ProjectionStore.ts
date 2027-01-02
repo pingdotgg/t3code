@@ -298,7 +298,9 @@ export type ProjectionThreadPullRequests = Pick<
 export type ProjectionAutoArchiveCandidate = {
   readonly id: ThreadId;
   readonly projectId: ProjectId;
+  /** When the archive delay started. */
   readonly settledAt: DateTime.Utc;
+  readonly snoozedUntil: DateTime.Utc | null;
   readonly updatedAt: DateTime.Utc;
 };
 
@@ -14862,21 +14864,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly thread_id: string;
         readonly project_id: string;
         readonly updated_at: string;
-        readonly settled_at: string;
+        readonly auto_archive_eligible_at: string;
+        readonly snoozed_until: string | null;
       }>`
         SELECT t.thread_id, t.project_id, t.updated_at,
-          json_extract(t.payload_json, '$.settledAt') AS settled_at
+          CASE WHEN json_valid(t.payload_json) THEN
+            CASE WHEN json_type(t.payload_json, '$.autoArchiveEligibleAt') IS NOT NULL
+              THEN json_extract(t.payload_json, '$.autoArchiveEligibleAt')
+              ELSE json_extract(t.payload_json, '$.settledAt')
+            END
+          END AS auto_archive_eligible_at,
+          CASE WHEN json_valid(t.payload_json) THEN
+            json_extract(t.payload_json, '$.snoozedUntil')
+          END AS snoozed_until
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
           AND CASE WHEN json_valid(t.payload_json) THEN
-            json_extract(t.payload_json, '$.settledAt') END IS NOT NULL
+            CASE WHEN json_type(t.payload_json, '$.autoArchiveEligibleAt') IS NOT NULL
+              THEN json_extract(t.payload_json, '$.autoArchiveEligibleAt')
+              ELSE json_extract(t.payload_json, '$.settledAt')
+            END
+          END IS NOT NULL
           AND CASE WHEN json_valid(t.payload_json) THEN
             json_extract(t.payload_json, '$.pinnedAt') END IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM orchestration_v2_projection_runs active
             WHERE active.thread_id = t.thread_id
-              AND active.status IN ('preparing', 'starting', 'running', 'waiting')
+              AND active.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
           )
           AND NOT EXISTS (
             SELECT 1 FROM orchestration_v2_projection_runtime_requests request
@@ -14886,13 +14901,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       `.pipe(
         Effect.map((rows) =>
           rows.flatMap((row) => {
-            const settledAt = DateTime.make(row.settled_at);
-            if (Option.isNone(settledAt)) return [];
+            const eligibleAt = DateTime.make(row.auto_archive_eligible_at);
+            if (Option.isNone(eligibleAt)) return [];
             return [
               {
                 id: ThreadId.make(row.thread_id),
                 projectId: ProjectId.make(row.project_id),
-                settledAt: settledAt.value,
+                settledAt: eligibleAt.value,
+                snoozedUntil:
+                  row.snoozed_until === null
+                    ? null
+                    : DateTime.make(row.snoozed_until).pipe(Option.getOrElse(() => null)),
                 updatedAt: DateTime.makeUnsafe(row.updated_at),
               } satisfies ProjectionAutoArchiveCandidate,
             ];

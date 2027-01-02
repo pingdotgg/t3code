@@ -5852,6 +5852,7 @@
   "a3d55a626c29d2df": "Offload archived threads to a remote server to free local storage. They stay restorable from Archive.",
   "98b28d934fd1a647": "Folder",
   "b61ae88a68d20cc8": "User name",
+  "880d9339fb55d734": "Host key fingerprint",
   "073927aea59b0f63": "Offload automatically",
   "15b23b4ba3c7befe": "When a thread is archived",
   "d640091c26cf252c": "Video",

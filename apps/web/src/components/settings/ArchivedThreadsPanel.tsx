@@ -340,7 +340,7 @@ export function ArchivedThreadsPanel() {
     const canOffload =
       state === undefined || (state === "failed" && thread.remoteArchive?.operation === "offload");
     return [
-      ...(canRestore ? [] : ["unarchive" as const]),
+      ...(canRestore || pendingRemote ? [] : ["unarchive" as const]),
       ...(!pendingRemote && canOffload ? ["offload" as const] : []),
       ...(canRestore ? ["restore" as const] : []),
       "delete" as const,

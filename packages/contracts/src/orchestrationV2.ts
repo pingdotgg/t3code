@@ -707,6 +707,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   settledAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** When the auto-archive delay starts; null suppresses auto-archive until settled again. */
+  autoArchiveEligibleAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -717,6 +719,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Absent while the thread's archive data is local. */
   remoteArchive: Schema.optional(Schema.NullOr(RemoteArchiveState)),
+  /** Set after a restore so an archived local copy is not offloaded again until re-archived. */
+  remoteArchiveSuppressed: Schema.optional(Schema.Boolean),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3404,6 +3408,7 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
   settledAt: Schema.NullOr(Schema.DateTimeUtcFromString).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  autoArchiveEligibleAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
@@ -3988,12 +3993,6 @@ export const OrchestrationV2Command = Schema.Union([
     enabled: Schema.Boolean,
   }),
   Schema.Struct({
-    type: Schema.Literal("thread.remote-archive.set"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    remoteArchive: Schema.NullOr(RemoteArchiveState),
-  }),
-  Schema.Struct({
     type: Schema.Literal("thread.pin"),
     commandId: CommandId,
     threadId: ThreadId,
@@ -4466,6 +4465,15 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  // Only RemoteArchiveService sets the remote archive lifecycle state.
+  Schema.Struct({
+    type: Schema.Literal("thread.remote-archive.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    remoteArchive: Schema.NullOr(RemoteArchiveState),
+    /** Suppress automatic offload after a restore until the thread is archived again. */
+    suppressAutoOffload: Schema.optional(Schema.Boolean),
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

@@ -304,8 +304,9 @@ export function worktreeUsedByOtherThread(
   );
 }
 
-/** True once a thread has stayed settled for the configured number of days. */
+/** True once a thread has been eligible for archiving for the configured number of days. */
 export function isAutoArchiveDue(input: {
+  /** The autoArchiveEligibleAt transition time, or settledAt for older threads. */
   readonly settledAt: DateTime.Utc;
   readonly nowMs: number;
   readonly autoArchiveAfterDays: number | null;
@@ -514,6 +515,13 @@ export const make = Effect.gen(function* () {
         archiveCandidates,
         (candidate) =>
           Effect.gen(function* () {
+            const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+            if (
+              candidate.snoozedUntil !== null &&
+              DateTime.toEpochMillis(candidate.snoozedUntil) > nowMs
+            ) {
+              return;
+            }
             const currentSettings = resolveProjectSettings(
               yield* settingsService.getSettings,
               candidate.projectId,
@@ -521,7 +529,7 @@ export const make = Effect.gen(function* () {
             if (
               !isAutoArchiveDue({
                 settledAt: candidate.settledAt,
-                nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+                nowMs,
                 autoArchiveAfterDays: currentSettings.sidebarAutoArchiveAfterDays,
               })
             ) {
