@@ -24,6 +24,7 @@ export function ListFilterMenu(props: {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={props.accessibilityLabel}
+        accessibilityValue={props.icon ? undefined : { text: props.label }}
         accessibilityState={{ selected: Boolean(props.active) }}
         hitSlop={6}
       >

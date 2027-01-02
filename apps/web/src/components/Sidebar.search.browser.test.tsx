@@ -122,7 +122,7 @@ it("reopens and clears recent searches", async () => {
   await expect.element(recent).not.toBeInTheDocument();
 
   // Tabbing through the empty field leaves the threads in the Tab order.
-  page.getByRole("combobox", { name: "Projects" }).element().focus();
+  page.getByRole("combobox", { name: "Projects: All projects" }).element().focus();
   await userEvent.tab({ shift: true });
   await expect.element(search).toHaveFocus();
   await expect.element(threads).toHaveLength(2);
@@ -210,7 +210,7 @@ it("widens the header icon buttons' touch targets without covering each other", 
   await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
   const { app } = await openSearchApp();
   await using _app = app;
-  const projectsLocator = page.getByRole("combobox", { name: "Projects" });
+  const projectsLocator = page.getByRole("combobox", { name: "Projects: All projects" });
   await expect.element(projectsLocator).toBeVisible();
   const projects = projectsLocator.element();
   const newThread = page.getByRole("button", { name: "New thread" }).element();

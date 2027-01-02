@@ -123,15 +123,15 @@ export function SidebarProjectScopeMenu({
             },
           )}`;
 
-  const projectLabel =
-    scopedProjectGroups.length > 0
-      ? gt`Projects: ${{ projects: scopedProjectGroups.map((project) => project.displayName).join(", ") }}`
-      : gt`Projects`;
+  const selectedLabel =
+    scopedProjectGroups.map((project) => project.displayName).join(", ") || gt`All projects`;
+  const projectLabel = gt`Projects: ${{ projects: selectedLabel }}`;
   const [menuState, dispatchMenu] = useReducer(reduceSidebarProjectScopeMenuState, {
     open: false,
     query: "",
   });
   const [popupMounted, setPopupMounted] = useState(false);
+  const [keyAtOpen, setKeyAtOpen] = useState(ALL_PROJECTS_SCOPE_VALUE);
   const hasPopupContent = menuState.open || popupMounted;
   const baseFilter = ComboboxPrimitive.useFilter();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
@@ -157,14 +157,12 @@ export function SidebarProjectScopeMenu({
     ? new Set(projectScopeKeys)
     : EMPTY_STRING_SET;
 
-  const selectedKey =
-    projectScopeKeys.length > 1
-      ? null
-      : (orderedKeys.find((key) => key === (projectScopeKeys[0] ?? ALL_PROJECTS_SCOPE_VALUE)) ??
-        ALL_PROJECTS_SCOPE_VALUE);
+  const firstSelectedKey = scopedProjectGroups[0]?.projectKey ?? ALL_PROJECTS_SCOPE_VALUE;
+  // Base UI moves the highlight when its value changes, so toggling rows must not change it.
+  const highlightAnchorKey = menuState.open ? keyAtOpen : firstSelectedKey;
 
   const initialSelectedIndex =
-    hasPopupContent && projectScopeKeys.length > 0 ? orderedKeys.indexOf(projectScopeKeys[0]!) : -1;
+    hasPopupContent && projectScopeKeys.length > 0 ? orderedKeys.indexOf(firstSelectedKey) : -1;
 
   const normalizedQuery = hasPopupContent ? menuState.query.trim().normalize("NFC") : "";
   const filteredKeys: readonly string[] =
@@ -238,6 +236,7 @@ export function SidebarProjectScopeMenu({
         if (open) {
           suppressNextScopeChangeRef.current = false;
           setPopupMounted(true);
+          setKeyAtOpen(firstSelectedKey);
         }
         if (!open) combobox.clearHighlight();
         dispatchMenu({ type: "open-changed", open });
@@ -248,7 +247,7 @@ export function SidebarProjectScopeMenu({
       onItemHighlighted={(key, eventDetails) => {
         combobox.onItemHighlighted(menuState.open, key, eventDetails);
       }}
-      value={selectedKey}
+      value={highlightAnchorKey}
       onValueChange={(key, eventDetails) => {
         if (suppressNextScopeChangeRef.current) {
           suppressNextScopeChangeRef.current = false;
@@ -273,6 +272,7 @@ export function SidebarProjectScopeMenu({
         ref={triggerRef}
         render={
           <SidebarHeaderIconButton
+            // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.
             label={
               filtered
                 ? gt`${{ projects: projectLabel }} · ${{ environments: environmentLabel }}`
