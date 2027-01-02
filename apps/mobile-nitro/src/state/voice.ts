@@ -74,6 +74,7 @@ export const voiceGrantAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("nitro:voice-grant"));
 
 let choiceRevision = 0;
+let pendingGrantWrite: Promise<void> | undefined;
 
 export type CloudVoiceDestination = Extract<VoiceTranscriptionDestination, { kind: "cloud" }>;
 
@@ -103,8 +104,16 @@ export async function chooseVoiceDestination(
         ? cloudVoiceDestination(environmentId, provider, model)
         : { kind: "environment", environmentId };
   const grant: VoiceGrant | null = destination && { id: randomUUID(), destination };
-  await writeVoiceGrant(grant);
-  appAtomRegistry.set(choice, grant);
+  // An older save must never undo a later revocation on disk or in this session.
+  const save = () => writeVoiceGrant(grant);
+  const write = pendingGrantWrite?.then(save, save) ?? save();
+  pendingGrantWrite = write;
+  try {
+    await write;
+    if (pendingGrantWrite === write) appAtomRegistry.set(choice, grant);
+  } finally {
+    if (pendingGrantWrite === write) pendingGrantWrite = undefined;
+  }
 }
 
 export function pendingCloudVoiceChoice(

@@ -1,5 +1,6 @@
 import { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
+import { Platform } from "nitro-ui-core";
 
 import { t3Platform } from "../../platform/native.ts";
 
@@ -31,9 +32,12 @@ export async function writeVoiceGrant(grant: VoiceGrant | null): Promise<void> {
   try {
     await t3Platform().writeCacheFile(MARKER_FILE, grant?.id ?? "");
   } catch (cause) {
-    try {
-      t3Platform().setSecureItem(KEY, "null");
-    } catch {}
+    t3Platform().setSecureItem(KEY, "null");
+    // Android hides a failed secure write. Deleting the marker needs no free space and can be checked.
+    if (Platform.OS === "android") {
+      await t3Platform().removeCacheFiles(MARKER_FILE);
+      if (await t3Platform().readCacheFile(MARKER_FILE)) throw cause;
+    }
     if (grant) throw cause;
     return;
   }

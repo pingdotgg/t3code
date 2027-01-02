@@ -2,6 +2,7 @@ import { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
+import { Platform } from "react-native";
 import { whenProtectedDataAvailable } from "../../lib/protectedData";
 
 const key = "t3code.voice.audio-grant.v1";
@@ -31,6 +32,9 @@ export function writeVoiceGrant(grant: VoiceGrant | null) {
     markerFile().writeSync(grant?.id ?? "");
   } catch (cause) {
     SecureStore.setItem(key, "null", deviceOnly);
+    // Android hides a failed secure write. Deleting the marker needs no free space and throws on failure.
+    const marker = markerFile();
+    if (Platform.OS === "android" && marker.exists) marker.delete();
     if (grant) throw cause;
     return;
   }
