@@ -88,6 +88,7 @@ import {
   useRemoteEnvironmentRuntime,
 } from "../../state/use-remote-environment-registry";
 import { useNewTaskFlow } from "./new-task-flow-provider";
+import { homeProjectDisplayNamesByKey } from "../home/homeThreadList";
 import { useNewTaskProjectScopes } from "./use-new-task-project-scopes";
 import {
   nextEnvironmentId,
@@ -220,17 +221,11 @@ export function NewTaskDraftScreen(props: {
     selectedProject !== null &&
     selectedProjectKey === scopedProjectKey(selectedProject.environmentId, selectedProject.id);
   useRememberThreadProject(hasExplicitProject ? selectedProject : null);
-  const selectedProjectLabel = (() => {
-    if (!selectedProject) return null;
-    const scope = projectScopes.find((candidate) =>
-      candidate.projectRefs.some(
-        (ref) =>
-          ref.environmentId === selectedProject.environmentId &&
-          ref.projectId === selectedProject.id,
-      ),
-    );
-    return scope?.title ?? selectedProject.title;
-  })();
+  const selectedProjectLabel = selectedProject
+    ? (homeProjectDisplayNamesByKey([selectedProject], projectScopes).get(
+        scopedProjectKey(selectedProject.environmentId, selectedProject.id),
+      ) ?? selectedProject.title)
+    : null;
   const { onReconnectEnvironment } = useRemoteConnections();
   const environmentRuntime = useRemoteEnvironmentRuntime(selectedProject?.environmentId ?? null);
   const connectionState = environmentRuntime?.connectionState ?? "offline";

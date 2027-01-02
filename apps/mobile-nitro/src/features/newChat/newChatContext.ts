@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
+import {
+  buildHomeProjectScopes,
+  homeProjectDisplayNamesByKey,
+} from "@t3tools/client-runtime/state/home-project-scopes";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -137,7 +140,7 @@ export function useNewChatContext(draft: NewChatDraft) {
   const project = explicitProject ?? (hasSavedProject ? null : fallbackProject);
   const isScratchDraft =
     project !== null && isScratchProject(project, config?.scratchWorkspaceRoot);
-  // The project's name as the thread list groups it (its repository), like apps/mobile's heading.
+  // The project's name as the thread list shows it, like apps/mobile's heading.
   const scopes = useMemo(
     () =>
       buildHomeProjectScopes(
@@ -149,11 +152,9 @@ export function useNewChatContext(draft: NewChatDraft) {
   const projectLabel =
     project === null
       ? null
-      : (scopes.find((scope) =>
-          scope.projectRefs.some(
-            (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
-          ),
-        )?.title ?? project.title);
+      : (homeProjectDisplayNamesByKey([project], scopes).get(
+          `${project.environmentId}:${project.id}`,
+        ) ?? project.title);
   const scratchOffered = (config?.scratchWorkspaceRoot ?? null) !== null;
   const scratchReady = scratchOffered && target?.connected === true;
 
