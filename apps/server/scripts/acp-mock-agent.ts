@@ -229,6 +229,10 @@ const program = Effect.gen(function* () {
     Config.withDefault(0),
   );
   const agent = yield* EffectAcpAgent.AcpAgent;
+  const antigravityNoBrowser = yield* Config.String("T3_ACP_ANTIGRAVITY_NO_BROWSER").pipe(
+    Config.withDefault(""),
+    Config.map((value) => value === "1"),
+  );
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
   const publishAntigravityCommands = (targetSessionId: string) =>
@@ -318,6 +322,9 @@ const program = Effect.gen(function* () {
           return yield* AcpError.AcpRequestError.invalidParams(
             `Mock Antigravity rejected auth method ${request.methodId}.`,
           );
+        }
+        if (antigravityNoBrowser) {
+          return yield* AcpError.AcpRequestError.internalError("No browser is available here");
         }
       } else if (advertisedAuthMethodId && request.methodId !== advertisedAuthMethodId) {
         return yield* AcpError.AcpRequestError.invalidParams(
