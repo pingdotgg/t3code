@@ -437,6 +437,54 @@ describe("merging the environments' own listings", () => {
     expect(merged?.entries).toEqual([{ ...newer, environmentId: ENV_1 }]);
   });
 
+  it("deduplicates entries whose URLs differ only by case while keeping distinct ports separate", () => {
+    const first = entry({
+      number: 42,
+      host: "GitHub.com",
+      repository: "Org/Repo",
+      url: "https://GitHub.com/Org/Repo/pull/42",
+      updatedAt: "2026-07-01T00:00:00Z",
+    });
+    const otherEnv = entry({
+      number: 42,
+      host: "github.com",
+      repository: "org/repo",
+      url: "https://github.com/org/repo/pull/42",
+      updatedAt: "2026-08-01T00:00:00Z",
+    });
+    const sameEnvNewer = entry({
+      number: 42,
+      host: "github.com",
+      repository: "org/repo",
+      url: "https://github.com/ORG/repo/pull/42",
+      updatedAt: "2026-09-01T00:00:00Z",
+    });
+    const port8443 = entry({
+      number: 42,
+      host: "gitlab.example.com",
+      repository: "org/repo",
+      url: "https://gitlab.example.com:8443/org/repo/-/merge_requests/42",
+      updatedAt: "2026-07-15T00:00:00Z",
+    });
+    const port9443 = entry({
+      number: 42,
+      host: "gitlab.example.com",
+      repository: "org/repo",
+      url: "https://gitlab.example.com:9443/org/repo/-/merge_requests/42",
+      updatedAt: "2026-07-10T00:00:00Z",
+    });
+    const merged = mergePullRequestLists([
+      [ENV_1, answer({ entries: [first] })],
+      [ENV_2, answer({ entries: [otherEnv, port8443, port9443] })],
+      [ENV_1, answer({ entries: [sameEnvNewer] })],
+    ]);
+    expect(merged?.entries).toEqual([
+      { ...sameEnvNewer, environmentId: ENV_1 },
+      { ...port8443, environmentId: ENV_2 },
+      { ...port9443, environmentId: ENV_2 },
+    ]);
+  });
+
   it("tells a continuation answered with the cursors it asked with from one that moved on", () => {
     const asked = { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "b" } };
 
