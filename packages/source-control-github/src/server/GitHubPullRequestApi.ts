@@ -87,6 +87,7 @@ import {
   PullRequestCheckContexts,
   PullRequestCoreEnterprise,
   PullRequestOverview,
+  PullRequestWatchDetail,
   PullRequestReadsGraphQLGroup,
   type PullRequestMergeRules,
   type RepositoryMergeMethods,
@@ -171,6 +172,7 @@ import {
   IMMEDIATELY_MERGEABLE,
 } from "./gitHubPullRequestJson.ts";
 import {
+  PullRequestWatchSweep,
   gitHubActionsJobId,
   tailLogLines,
   type ProviderAcrossListCursor,
@@ -444,9 +446,11 @@ const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
   isGraphQlClientError(error) &&
   error.reason._tag === "ResponseError" &&
   error.reason.status === 200 &&
-  // A missing pull ref can come along; the retried read tolerates it.
+  error.reason.errors.some(isRefusedRequestedReviewer) &&
+  // A watch reads suites and reviewers together. The retry tolerates missing suites and pull refs.
   error.reason.errors.every(
-    (graphQlError) => isMissingPullRef(graphQlError) || isRefusedRequestedReviewer(graphQlError),
+    (entry) =>
+      isRefusedRequestedReviewer(entry) || isMissingPullRef(entry) || isRefusedCheckSuites(entry),
   );
 
 // Check suites need access to checks, which a pull request with only commit statuses does not.
@@ -501,6 +505,10 @@ const tolerating =
 const toleratingMissingPullRef = tolerating(isMissingPullRef);
 const toleratingRefusedCheckSuites = tolerating(isRefusedCheckSuites);
 const decodePullRequestCore = Schema.decodeUnknownEffect(PullRequestCore.result);
+const decodePullRequestWatchDetail = Schema.decodeUnknownEffect(PullRequestWatchDetail.result);
+const toleratingWatchErrors = tolerating(
+  (error) => isMissingPullRef(error) || isRefusedCheckSuites(error),
+);
 const decodePullRequestOverview = Schema.decodeUnknownEffect(PullRequestOverview.result);
 const decodePullRequestChecks = Schema.decodeUnknownEffect(PullRequestChecks.result);
 const decodePullRequestCheckContexts = Schema.decodeUnknownEffect(PullRequestCheckContexts.result);
@@ -2249,6 +2257,23 @@ export const make = Effect.gen(function* () {
     // A retarget can change the required checks without changing the head commit.
     const readCoreParts = Effect.fn("GitHubPullRequestApi.readCoreParts")(function* () {
       const subject = { owner, name, number: input.number };
+      if (yield* PullRequestWatchSweep) {
+        const result = yield* readRequestedReviewers(reviewerKey, 100, (requestedReviewers) =>
+          client
+            .PullRequestWatchDetail({
+              ...subject,
+              headRef: `refs/pull/${input.number}/head`,
+              requestedReviewers,
+              mergeQueue: true,
+              required: true,
+              after: null,
+              mergeChecks: true,
+              workflowRuns: true,
+            })
+            .pipe(toleratingWatchErrors(decodePullRequestWatchDetail)),
+        );
+        return { result, workflowRuns: toHeadWorkflowRuns(result) };
+      }
       const [overview, mergeState, checks] = yield* Effect.all(
         [
           readRequestedReviewers(reviewerKey, 100, (requestedReviewers) =>

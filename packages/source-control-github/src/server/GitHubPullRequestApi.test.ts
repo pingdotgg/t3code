@@ -18,6 +18,7 @@ import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
+import { PullRequestWatchSweep } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
@@ -3848,6 +3849,81 @@ layer("GitHubPullRequestApi.layer", (it) => {
           rebase: true,
         });
       }),
+  );
+
+  it.effect("reads the same checks and merge state in one document on a scheduled watch", () =>
+    Effect.gen(function* () {
+      const answer = coreResponse({
+        commits: {
+          nodes: [
+            {
+              commit: {
+                checkSuites: { totalCount: 0, nodes: [] },
+                statusCheckRollup: {
+                  state: "FAILURE",
+                  contexts: {
+                    nodes: [checkRun({ name: "build", conclusion: "FAILURE" })],
+                    pageInfo: lastPage,
+                  },
+                },
+              },
+            },
+          ],
+        },
+      });
+      route(["PullRequestWatchDetail", answer], ...detailRoutes(answer));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const read = cli.getPullRequestDetail(pullRequestInput);
+      const watched = yield* read.pipe(Effect.provideService(PullRequestWatchSweep, true));
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+      expect(watched.checksState).toBe("failing");
+      expect(watched.workflowRuns?.unfinished).toEqual([]);
+      expect(watched).toEqual(yield* read);
+      expect(mockedExecute).toHaveBeenCalledTimes(4);
+    }),
+  );
+
+  it.effect("keeps watch detail when reviewers and Actions suites are both withheld", () =>
+    Effect.gen(function* () {
+      const suites = {
+        ...refusedReviewer,
+        path: ["repository", "pullRequest", "commits", "nodes", 0, "commit", "checkSuites"],
+      };
+      const answer = coreResponse({
+        commits: {
+          nodes: [
+            {
+              commit: {
+                checkSuites: null,
+                statusCheckRollup: {
+                  state: "FAILURE",
+                  contexts: {
+                    nodes: [checkRun({ name: "build", conclusion: "FAILURE" })],
+                    pageInfo: lastPage,
+                  },
+                },
+              },
+            },
+          ],
+        },
+      });
+      mockedExecute.mockImplementation((call) => {
+        const errors =
+          call.kind === "graphql" && call.variables?.["requestedReviewers"]
+            ? [refusedReviewer, suites]
+            : [suites];
+        return Effect.succeed(output(encodeJson({ ...answer, errors })));
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli
+        .getPullRequestDetail({ ...pullRequestInput, repository: "acme/withheld" })
+        .pipe(Effect.provideService(PullRequestWatchSweep, true));
+      expect(detail.checksState).toBe("failing");
+      expect(detail.workflowRuns).toBeUndefined();
+      expect(variablesOf("PullRequestWatchDetail").map((v) => v["requestedReviewers"])).toEqual([
+        100, 0,
+      ]);
+    }),
   );
 
   // Agents pin approvals and merges to this head, so its checks must be of the same commit.
