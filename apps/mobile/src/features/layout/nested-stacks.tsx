@@ -2,6 +2,7 @@ import { NavigationContainer, NavigationIndependentTree } from "@react-navigatio
 import type { ReactNode } from "react";
 import { Platform } from "react-native";
 
+import { IndependentNavigationSurfaceScope } from "../../components/ui/SurfaceVisibility";
 import { useMobileNavigationTheme } from "../../lib/useMobileNavigationTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { createV5StackNavigator } from "../../native/createV5StackNavigator";
@@ -41,19 +42,21 @@ export function StandaloneStack(props: {
 }) {
   const navigationTheme = useMobileNavigationTheme(props.surface);
   return (
-    <NavigationIndependentTree>
-      <NavigationContainer theme={navigationTheme}>
-        <Standalone.Navigator
-          screenOptions={{
-            ...pageRoute({ itemStyle: "standard" }),
-            contentStyle: { backgroundColor: "transparent" },
-            headerShown: Platform.OS !== "android",
-            ...props.options,
-          }}
-        >
-          <Standalone.Screen name="Standalone">{() => props.children}</Standalone.Screen>
-        </Standalone.Navigator>
-      </NavigationContainer>
-    </NavigationIndependentTree>
+    <IndependentNavigationSurfaceScope>
+      <NavigationIndependentTree>
+        <NavigationContainer theme={navigationTheme}>
+          <Standalone.Navigator
+            screenOptions={{
+              ...pageRoute({ itemStyle: "standard" }),
+              contentStyle: { backgroundColor: "transparent" },
+              headerShown: Platform.OS !== "android",
+              ...props.options,
+            }}
+          >
+            <Standalone.Screen name="Standalone">{() => props.children}</Standalone.Screen>
+          </Standalone.Navigator>
+        </NavigationContainer>
+      </NavigationIndependentTree>
+    </IndependentNavigationSurfaceScope>
   );
 }

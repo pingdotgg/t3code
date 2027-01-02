@@ -22,6 +22,7 @@ import type {
 } from "@react-navigation/native-stack";
 import type { ReactNode } from "react";
 
+import { IndependentNavigationSurfaceScope } from "../../components/ui/SurfaceVisibility";
 import { useMobileNavigationTheme } from "../../lib/useMobileNavigationTheme";
 
 function ThreadPreviewNavigator({
@@ -87,14 +88,16 @@ export function ThreadPreviewRoute(
   const theme = useMobileNavigationTheme();
   const { environmentId, threadId } = props;
   return (
-    <NavigationIndependentTree>
-      <NavigationContainer theme={theme} onUnhandledAction={host.dispatch}>
-        <Preview.Navigator key={`${environmentId}:${threadId}`}>
-          <Preview.Screen name="Thread" initialParams={{ environmentId, threadId }}>
-            {(screen) => props.children(screen.route)}
-          </Preview.Screen>
-        </Preview.Navigator>
-      </NavigationContainer>
-    </NavigationIndependentTree>
+    <IndependentNavigationSurfaceScope>
+      <NavigationIndependentTree>
+        <NavigationContainer theme={theme} onUnhandledAction={host.dispatch}>
+          <Preview.Navigator key={`${environmentId}:${threadId}`}>
+            <Preview.Screen name="Thread" initialParams={{ environmentId, threadId }}>
+              {(screen) => props.children(screen.route)}
+            </Preview.Screen>
+          </Preview.Navigator>
+        </NavigationContainer>
+      </NavigationIndependentTree>
+    </IndependentNavigationSurfaceScope>
   );
 }

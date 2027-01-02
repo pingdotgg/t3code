@@ -106,6 +106,7 @@ import {
 } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
+import { SurfaceVisibility } from "../../components/ui/SurfaceVisibility";
 import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
 import { WorkspaceInspectorPane } from "./workspace-inspector-pane";
 import { WorkspaceInspectorSheet } from "./workspace-inspector-sheet";
@@ -1068,18 +1069,20 @@ function AdaptiveWorkspaceLayoutContent(
         >
           <Animated.View className="flex-1" style={listPaneAnimatedStyle}>
             <PaneContext value="sidebar">
-              <RenderErrorBoundary
-                renderFallback={(fallback) => (
-                  <RenderFailureView
-                    {...fallback}
-                    title={gt`The sidebar couldn't be displayed`}
-                    exit={{ label: gt`Open settings`, onPress: handleOpenSettings }}
-                  />
-                )}
-              >
-                {/* Without a sidebar route (iPadOS before 26) the columns draw the thread list. */}
-                {sidebar ?? <WorkspaceThreadSidebar />}
-              </RenderErrorBoundary>
+              <SurfaceVisibility visible={!workspacePage && panes.primarySidebarVisible}>
+                <RenderErrorBoundary
+                  renderFallback={(fallback) => (
+                    <RenderFailureView
+                      {...fallback}
+                      title={gt`The sidebar couldn't be displayed`}
+                      exit={{ label: gt`Open settings`, onPress: handleOpenSettings }}
+                    />
+                  )}
+                >
+                  {/* Without a sidebar route (iPadOS before 26) the columns draw the thread list. */}
+                  {sidebar ?? <WorkspaceThreadSidebar />}
+                </RenderErrorBoundary>
+              </SurfaceVisibility>
             </PaneContext>
             {/* Keep the pill under the content throughout the sidebar's clipping animation. */}
             {floatingTabsEnabled && !workspacePage ? (

@@ -1,9 +1,9 @@
 import { SymbolView } from "./AppSymbol";
+import { ComposeLoadingIndicator } from "./ComposeLoadingIndicator.android";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import {
   Box,
   Button as ComposeButton,
-  LoadingIndicator,
   FilledTonalButton,
   Row,
   RNHostView,
@@ -87,8 +87,8 @@ export function Button(props: ButtonProps) {
             <Row verticalAlignment="center">
               {props.loading ? (
                 <>
-                  <LoadingIndicator
-                    modifiers={[size(mediumIconSize, mediumIconSize)]}
+                  <ComposeLoadingIndicator
+                    diameter={mediumIconSize}
                     color={colors["--color-foreground-muted"]}
                   />
                   <Box modifiers={[size(8 * scale, 1)]} />

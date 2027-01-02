@@ -2,7 +2,6 @@ import {
   Box,
   DropdownMenu,
   Icon,
-  LoadingIndicator,
   RNHostView,
   Row,
   SplitButtonLayout,
@@ -23,6 +22,7 @@ import { Pressable } from "react-native";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
 import { SymbolView } from "./AppSymbol";
 import { Button } from "./Button";
+import { ComposeLoadingIndicator } from "./ComposeLoadingIndicator.android";
 import { MenuPopupItems } from "./MenuPopup.android";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import type { SplitButtonProps } from "./SplitButton.types";
@@ -55,8 +55,8 @@ export function SplitButton(props: SplitButtonProps) {
     <Row verticalAlignment="center">
       {props.loading ? (
         <>
-          <LoadingIndicator
-            modifiers={[size(mediumIconSize, mediumIconSize)]}
+          <ComposeLoadingIndicator
+            diameter={mediumIconSize}
             color={colors["--color-foreground-muted"]}
           />
           <Box modifiers={[size(8 * scale, 1)]} />

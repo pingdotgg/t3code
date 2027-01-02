@@ -13,6 +13,7 @@ import Animated, {
 import type { WorkspacePaneLayout } from "../../lib/layout";
 import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
 import { WorkspacePaneDivider } from "./workspace-pane-divider";
+import { SurfaceVisibility } from "../../components/ui/SurfaceVisibility";
 import { InspectorPanes } from "./inspector-host";
 import type { InspectorContent } from "./inspector-panes";
 
@@ -114,7 +115,9 @@ export function WorkspaceInspectorPane(props: {
           style={inspectorStyle}
         >
           <Animated.View className="flex-1" style={inspectorContentStyle}>
-            <InspectorPanes content={props.content} onClose={props.onClose} />
+            <SurfaceVisibility visible={inspectorVisible}>
+              <InspectorPanes content={props.content} onClose={props.onClose} />
+            </SurfaceVisibility>
           </Animated.View>
         </Animated.View>
       ) : null}

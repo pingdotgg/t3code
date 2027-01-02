@@ -89,6 +89,7 @@ import { HandoffRequestCard } from "./HandoffRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SurfaceVisibility } from "../../components/ui/SurfaceVisibility";
 import {
   WorktreePreparingHeader,
   WorktreeSetupCard,
@@ -1355,7 +1356,8 @@ function ThreadMediaVisibility(props: {
   readonly children: ReactNode;
 }) {
   const { rowId, setRetainedRowId } = props;
-  const [visible, setVisible] = useState(false);
+  // Null until the list first reports, so a row's own loops never start out paused.
+  const [visible, setVisible] = useState<boolean | null>(null);
   useViewabilityAmount<ThreadFeedEntry>(
     useCallback((token) => setVisible(token.sizeVisible > 0), []),
   );
@@ -1366,7 +1368,9 @@ function ThreadMediaVisibility(props: {
   );
   return (
     <ThreadMediaRetainContext value={retain}>
-      <ThreadMediaVisibleContext value={visible}>{props.children}</ThreadMediaVisibleContext>
+      <ThreadMediaVisibleContext value={visible === true}>
+        <SurfaceVisibility visible={visible !== false}>{props.children}</SurfaceVisibility>
+      </ThreadMediaVisibleContext>
     </ThreadMediaRetainContext>
   );
 }

@@ -3,6 +3,7 @@ import { View } from "react-native";
 
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
+import { SurfaceVisibility } from "../../components/ui/SurfaceVisibility";
 import { WorkspaceSlotOptionsContext } from "../../native/v5-workspace-context";
 import { InspectorCloseContext, useInspectorBarSlot } from "./inspector-bar-store";
 import {
@@ -59,7 +60,9 @@ export function InspectorPanes(props: {
                   zIndex: visible ? 0 : 1,
                 }}
               >
-                <PaneContent pane={pane} resetKeys={props.content?.resetKeys} />
+                <SurfaceVisibility visible={visible}>
+                  <PaneContent pane={pane} resetKeys={props.content?.resetKeys} />
+                </SurfaceVisibility>
               </View>
             );
           })}
