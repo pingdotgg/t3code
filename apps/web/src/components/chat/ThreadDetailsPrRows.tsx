@@ -53,13 +53,17 @@ function ThreadDetailsPrLinkRow({
   const m = useMessages();
   const projects = useProjects();
   const parsed = sourceControlClients.parseChangeRequestUrl(link.url)?.link;
+  const candidates = projects.filter((candidate) => candidate.environmentId === environmentId);
+  // A folder of several repositories has no remote of its own; the server reads its pull requests
+  // through its tracked folders.
   const project =
     parsed === undefined
       ? null
-      : (findProjectOnChangeRequestHost(
-          projects.filter((candidate) => candidate.environmentId === environmentId),
-          parsed,
-        ) ?? null);
+      : (findProjectOnChangeRequestHost(candidates, parsed) ??
+        candidates.find(
+          (candidate) => candidate.id === projectId && !candidate.repositoryIdentity,
+        ) ??
+        null);
   const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
   const pr = linked?.pr ?? null;
   return (

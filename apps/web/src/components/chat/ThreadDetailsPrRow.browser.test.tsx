@@ -47,7 +47,9 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
   useServerConfigEnvironmentIds: () => new Set([EnvironmentId.make("environment")]),
   useProjects: (() => state.projects) as never,
   useQuietThreadShell: ((ref: unknown) =>
-    ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
+    ref === null
+      ? null
+      : { branch: null, projectId: "folder", pullRequests: state.pullRequests }) as never,
 }));
 vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
 
@@ -83,8 +85,8 @@ const queryData = () => ({
 });
 vi.mock(import("~/state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironmentQuerySelector: ((_atom: unknown, select: (result: unknown) => unknown) =>
-    select(AsyncResult.success(queryData()))) as never,
+  useEnvironmentQuerySelector: ((atom: unknown, select: (result: unknown) => unknown) =>
+    select(atom === null ? AsyncResult.initial() : AsyncResult.success(queryData()))) as never,
   useEnvironmentQueryIsNewer: () => true,
   useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
   useEnvironmentQuery: (() => ({
@@ -130,7 +132,10 @@ vi.mock(import("../ui/toast"), async (original) => {
 
 import { act, render as renderUi } from "../../../test/render";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { removeThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
+import {
+  removeThreadDetailsExpanded,
+  setThreadDetailsExpanded,
+} from "~/threadDetailsExpandedStore";
 import { useUiStateStore } from "~/uiStateStore";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
@@ -342,6 +347,28 @@ it.each([
     <ThreadDetailsThreadPrRows threadRef={threadRef} project={thread as never} />,
   );
   await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+});
+
+it("offers Merge on every linked pull request of a folder of several repositories", async () => {
+  await using screen = await setup();
+  const folder = { ...scratchProject, id: ProjectId.make("folder"), workspaceRoot: "/work" };
+  state.projects = [folder];
+  state.pullRequests = [1, 2].map((number) => ({
+    host: "github.com",
+    repository: `owner/repo-${number}`,
+    number,
+    url: `https://github.com/owner/repo-${number}/pull/${number}`,
+    source: "manual",
+    linkedAt: "2026-10-30T00:00:00.000Z",
+    snapshot: null,
+    stack: null,
+  }));
+  setThreadDetailsExpanded(threadRef, "pullRequests", true);
+  await screen.rerender(
+    <ThreadDetailsThreadPrRows threadRef={threadRef} project={folder as never} />,
+  );
+  await expect.element(screen.getByText("#2", { exact: false })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Merge", exact: true }).elements()).toHaveLength(2);
 });
 
 it("lays a right-to-left title out right to left in the row's card, so a long one keeps its opening words", async () => {
