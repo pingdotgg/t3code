@@ -336,9 +336,7 @@ export function createAssetEnvironmentAtoms<R, E>(
     // Map the full cause so retry defects and interruption survive.
     const asset = yield* registry.run(local.environmentId, minter.mint(input)).pipe(
       // The file is missing only if both lack it; any other local failure may pass.
-      Effect.tapError((localError) =>
-        isFileNotFound(localError) ? noteMissingFile(error) : Effect.void,
-      ),
+      Effect.tapErrorTag("AssetWorkspaceAssetNotFoundError", () => noteMissingFile(error)),
       Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))),
     );
     return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
@@ -348,8 +346,7 @@ export function createAssetEnvironmentAtoms<R, E>(
     execute,
     // Each mint signs a new URL, so a remounted reader reuses its URL until renewal is due.
     staleTimeMs: ASSET_URL_REFRESH_INTERVAL_MS,
-    // Scrolling and thread switches remount images. A missing file is an answer, but the file can
-    // still appear, so ask again after a while; other failures retry on the next mount.
+    // A missing file is an answer, but it can still appear; other failures retry on the next mount.
     isFailureFresh: isRecentMissingFile,
     idleTtlMs: ASSET_URL_IDLE_TTL_MS,
     refreshIntervalMs: ASSET_URL_REFRESH_INTERVAL_MS,

@@ -158,7 +158,7 @@ export const WorkspaceMutationIdContext = createContext<
  * The timeline keeps the previous thread's rows for a render after a thread switch. Another
  * thread's mutation id says nothing about their files, so they read none.
  */
-export function useThreadWorkspaceMutationId(resource: AssetResource | null | undefined) {
+export function useThreadWorkspaceMutationId(resource: AssetResource | undefined) {
   const workspace = use(WorkspaceMutationIdContext);
   return resource && "threadId" in resource && resource.threadId !== workspace?.threadId
     ? undefined
