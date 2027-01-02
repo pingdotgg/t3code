@@ -385,7 +385,7 @@ const stepAs = <A, I, X, E>(
 const QUIET_LOOK = Duration.millis(100);
 
 /**
- * Awaits `deferred` without touching the steps running beside it. Awaited in the body, its
+ * Awaits `deferred` without touching any step running beside it. Awaited in the body, its
  * completion would interrupt the whole pass and replay it, and those steps would start again.
  * Awaited in an activity, it only wakes the run once the run is suspended, so until then `told`
  * lets this branch go on by itself. With nothing but such waits left, the run suspends.
@@ -404,10 +404,12 @@ const awaitBeside = <S extends Schema.Top>(
         // A branch between two steps has nothing running for a moment.
         if (quiet()) yield* Effect.yieldNow;
         if (quiet()) return;
-        yield* Effect.sleep(QUIET_LOOK);
+        // A step says when it is over. Only what is short, as storing its result, is looked for.
+        if (run.inFlight.busy(run.runId)) yield* run.inFlight.settled(run.runId);
+        else yield* Effect.sleep(QUIET_LOOK);
       }
     });
-    return Activity.make({
+    const beside = Activity.make({
       name: `${deferred.name}/woken`,
       success: deferred.successSchema,
       execute: Effect.gen(function* () {
@@ -432,6 +434,12 @@ const awaitBeside = <S extends Schema.Top>(
         yield* leave;
         return woken.value;
       }),
+    });
+    // With nothing beside it there is no step to disturb, and the body's own await stores less.
+    const alone = () => pass.activityState.count === 0;
+    return Effect.gen(function* () {
+      if (alone()) yield* Effect.yieldNow;
+      return yield* alone() ? DurableDeferred.await(deferred) : beside;
     });
   });
 

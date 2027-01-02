@@ -1360,7 +1360,10 @@ it.effect("a signal to a run does not start its running step again", () =>
         const before = yield* bad;
         assert.deepStrictEqual([before?.status, before?.attempts], ["running", 1]);
         yield* workflows.signal({ runId, wait: "sib" }, "x", { id: "beside-x" });
-        yield* Effect.sleep("10 seconds");
+        // The answered branch is over, and the step beside it still runs.
+        yield* workflows.waitFor(runId, status("running"));
+        const during = yield* bad;
+        assert.deepStrictEqual([during?.status, during?.attempts], ["running", 1]);
         yield* Deferred.succeed(latch.bad, undefined);
         const done = yield* workflows.waitFor(runId, status("completed", "paused"));
         assert.deepStrictEqual([done.status, done.result], ["completed", "1 x"]);
