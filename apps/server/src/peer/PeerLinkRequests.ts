@@ -261,7 +261,15 @@ const make = Effect.gen(function* () {
       const turnItemId = cardId(threadId, scope.requestNamespace, key);
       if (input.clientRequestId !== undefined) {
         const existing = yield* readCard(threadId, turnItemId).pipe(Effect.mapError(unreadable));
-        if (existing !== undefined) return resultOf(existing);
+        if (existing !== undefined) {
+          if (!asksForSameMachine(existing, input)) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `clientRequestId ${input.clientRequestId} was already used to link a different machine. Use a new clientRequestId to ask for this one.`,
+            });
+          }
+          return resultOf(existing);
+        }
       }
       const parent = yield* threadManagement
         .getThreadRecords(threadId, ["runs"], {
@@ -441,6 +449,17 @@ const pendingResult = (turnItemId: TurnItemId): OrchestratorMcpEnvironmentLinkRe
   status: "pending",
   turnItemId,
 });
+
+/**
+ * Whether a retry asks for the machine its card asked for. A retry may leave out the hint and
+ * access it gave first. An older server kept the id that answered beside the address it asked.
+ */
+const asksForSameMachine = (card: LinkRequestItem, input: OrchestratorMcpEnvironmentLinkInput) =>
+  (card.url === undefined
+    ? input.url === undefined && input.environmentId === card.environmentId
+    : input.url === card.url) &&
+  (input.hint === undefined || input.hint === card.hint) &&
+  (input.requestedAccess === undefined || input.requestedAccess === card.requestedAccess);
 
 /** What a retry hears: the card's outcome, without anything the user typed. */
 const resultOf = (card: LinkRequestItem): OrchestratorMcpEnvironmentLinkResult => {
