@@ -8,6 +8,7 @@ import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { excludeListedFiles } from "@t3tools/client-runtime/state/vcs";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
@@ -260,9 +261,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
               tone="text"
               onPress={() =>
                 setExcludedFiles(
-                  allSelected
-                    ? new Set([...excludedFiles, ...allFiles.map((file) => file.path)])
-                    : new Set(),
+                  allSelected ? excludeListedFiles(excludedFiles, allFiles) : new Set(),
                 )
               }
             />

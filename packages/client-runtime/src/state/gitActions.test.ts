@@ -1,6 +1,11 @@
 import type { VcsStatusResult } from "@t3tools/contracts/git";
 import { describe, expect, it } from "vite-plus/test";
-import { buildMenuItems, getGitActionDisabledReason, resolveQuickAction } from "./gitActions.ts";
+import {
+  buildMenuItems,
+  excludeListedFiles,
+  getGitActionDisabledReason,
+  resolveQuickAction,
+} from "./gitActions.ts";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {
@@ -17,6 +22,13 @@ function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
     ...overrides,
   };
 }
+
+it("keeps a file excluded earlier out of the commit when it is not listed for Deselect all", () => {
+  expect([...excludeListedFiles(new Set(["secret.env"]), [{ path: "a.ts" }])]).toEqual([
+    "secret.env",
+    "a.ts",
+  ]);
+});
 
 describe("git action copy", () => {
   it("offers creating a PR after the feature branch has been fully pushed", () => {

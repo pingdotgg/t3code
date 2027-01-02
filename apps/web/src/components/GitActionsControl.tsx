@@ -1,4 +1,4 @@
-import { changesBaseRefLabel } from "@t3tools/client-runtime/state/vcs";
+import { changesBaseRefLabel, excludeListedFiles } from "@t3tools/client-runtime/state/vcs";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { mSource, msg, T, useGT, useMessages, Var, select } from "gt-react";
@@ -2002,7 +2002,7 @@ function CheckoutGitActionsControl({
                         indeterminate={!allSelected && !noneSelected}
                         onCheckedChange={() => {
                           setExcludedFiles(
-                            allSelected ? new Set(allFiles.map((f) => f.path)) : new Set(),
+                            allSelected ? excludeListedFiles(excludedFiles, allFiles) : new Set(),
                           );
                         }}
                       />

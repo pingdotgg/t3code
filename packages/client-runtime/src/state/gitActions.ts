@@ -314,6 +314,14 @@ export function resolveQuickAction(
   };
 }
 
+/** What Deselect all leaves out: every listed file, and any excluded earlier that is not listed now. */
+export function excludeListedFiles(
+  excluded: ReadonlySet<string>,
+  files: ReadonlyArray<{ readonly path: string }>,
+): ReadonlySet<string> {
+  return new Set([...excluded, ...files.map((file) => file.path)]);
+}
+
 export function getGitActionDisabledReason(
   input: {
     item: GitActionMenuItem;
