@@ -14338,7 +14338,20 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     "shows a forked skill's commands and reply %s in its subagent thread",
     (reply) =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
+        const fileSystem = yield* FileSystem.FileSystem;
+        const environment = yield* savedClaudeHome(NATIVE_SESSION);
+        const projectsDir = NodePath.join(environment.CLAUDE_CONFIG_DIR, "projects");
+        let searches = 0;
+        const h = yield* makeClaudeHarness({
+          environment,
+          fileSystem: {
+            ...fileSystem,
+            readDirectoryEntries: (directory) => {
+              if (directory === projectsDir) searches += 1;
+              return fileSystem.readDirectoryEntries(directory);
+            },
+          },
+        });
         const forkParent = "forked-command-fork-probe";
         yield* h.startTurn("/fork-probe go");
         yield* h.claude.emitAll([
@@ -14382,6 +14395,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         );
         assert.include(routing.assistantTexts(routing.childThreadId), reply);
         assert.equal(h.harness.eventsOf("subagent.updated").at(-1)?.subagent.result, reply);
+        // Its transcript never appears, and looking for its report and its effort is one search.
+        assert.equal(searches, 1);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

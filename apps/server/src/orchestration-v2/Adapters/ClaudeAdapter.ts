@@ -10636,6 +10636,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // Checking every project folder is slow when there are thousands, so a subagent's polls do it
         // once, and never after it settled.
         const pollsSearched = new Set<string>();
+        // Forked skills whose report was searched for at the end and not found.
+        const forksSearched = new Set<string>();
         // Subagents launched together wait for the first one's search and use what it found.
         const sessionProjectDirSearch = yield* Semaphore.make(1);
 
@@ -10743,7 +10745,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           taskId: string,
           completed: boolean,
         ) {
-          const located = yield* findSubagentTranscriptDir(context, taskId, "settle");
+          const located = yield* findSubagentTranscriptDir(
+            context,
+            taskId,
+            forksSearched.has(taskId) ? "first" : "settle",
+          );
           if (located === undefined) return undefined;
           const first = yield* readSubagentTranscriptMetadata(located, taskId, {
             cursor: initialWorkflowAgentTranscriptCursor,
@@ -12106,6 +12112,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             yield* drain();
             if (!finishing) continue;
+            if (located === undefined) forksSearched.add(taskId);
             // The fork's report is only in its transcript (the stream never sends it) and can land
             // just after the task_notification.
             if (located !== undefined && !turnEnded) {
