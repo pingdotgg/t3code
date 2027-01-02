@@ -11,7 +11,6 @@ import {
   type ThreadGroup,
   type ThreadGroupRef,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   legacyThreadPullRequestKey,
@@ -618,7 +617,6 @@ export interface ThreadGroupRow {
   /** The group name and member count, on the first row of the group only. */
   readonly heading: string | null;
   readonly differences: GroupDifferences;
-  readonly color: ProjectIconColor | undefined;
   /** Nesting depth of the thread's direct group (0 for top-level, 1+ for nested subgroups). */
   readonly depth: number;
 }
@@ -626,10 +624,7 @@ export interface ThreadGroupRow {
 export function groupRowsEqual(a: ThreadGroupRow | undefined, b: ThreadGroupRow | undefined) {
   return (
     a === b ||
-    (a?.heading === b?.heading &&
-      a?.differences === b?.differences &&
-      a?.color === b?.color &&
-      a?.depth === b?.depth)
+    (a?.heading === b?.heading && a?.differences === b?.differences && a?.depth === b?.depth)
   );
 }
 
@@ -638,13 +633,11 @@ export function groupRowsEqual(a: ThreadGroupRow | undefined, b: ThreadGroupRow 
 // shelf when `threads` is one page of it: a group with members below the page counts as "3+".
 export function threadGroupRows(
   threads: readonly EnvironmentThreadShell[],
-  icons: ReturnType<typeof threadGroupIcons>,
   loaded: readonly EnvironmentThreadShell[] = threads,
 ) {
   const rows = new Map<EnvironmentThreadShell, ThreadGroupRow>();
   const loadedGroups = loaded === threads ? null : threadGroups(loaded);
   for (const [id, members] of threadGroups(threads)) {
-    const icon = icons.get(id);
     const differences = groupDifferences(members, (t) => `${t.environmentId}:${t.projectId}`);
     const more = (loadedGroups?.get(id)?.length ?? 0) > members.length ? "+" : "";
     for (const thread of members) {
@@ -652,7 +645,6 @@ export function threadGroupRows(
         heading:
           thread === members[0] ? `${thread.group!.name}  ·  ${members.length}${more}` : null,
         differences,
-        color: icon && icon.kind !== "emoji" ? icon.color : undefined,
         depth: thread.group!.parents?.length ?? 0,
       });
     }

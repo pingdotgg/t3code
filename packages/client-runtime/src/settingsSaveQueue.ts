@@ -3,7 +3,7 @@ import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/set
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
-import { msg } from "gt-i18n";
+import { type M, msg } from "gt-i18n";
 
 import {
   type EnvironmentWriteOutcome,
@@ -11,6 +11,7 @@ import {
   writeToEnvironments,
 } from "./environmentMatrix.ts";
 import { replanScopedWrite } from "./scopedSettings.ts";
+import { atomCommandFailureMessage, isAtomCommandInterrupted } from "./state/runtime.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 
 const OWN_ECHO_LIMIT = 8;
@@ -125,6 +126,18 @@ export function droppedSettingKeys(
         ? [key]
         : [];
     }
+    const expected = applyServerSettingsPatch(write.previous, { [key]: value });
+    if (!Object.hasOwn(expected, key)) {
+      // An action such as a revoke is never stored under its own key, so compare what it changes.
+      const before = applyServerSettingsPatch(write.previous, {});
+      return (Object.keys(expected) as Array<keyof ServerSettings>).some(
+        (field) =>
+          !Equal.equals(expected[field], before[field]) &&
+          Equal.equals(saved[field], before[field]),
+      )
+        ? [key]
+        : [];
+    }
     return writeWasDropped(
       value,
       write.previous[key as keyof ServerSettings],
@@ -133,6 +146,28 @@ export function droppedSettingKeys(
       ? [key]
       : [];
   });
+}
+
+const UNSUPPORTED_SETTING = msg(
+  "This environment does not support this setting. Update T3 Code on it.",
+);
+
+/** Saves run independently, but a second alert must not replace one still on screen. */
+export function createSettingsSaveReporter(show: (message: string, m: M) => Promise<unknown>) {
+  let pending: Promise<unknown> = Promise.resolve();
+  return (
+    write: Readonly<{ label: string; previous: ServerSettings; patch: ServerSettingsPatch }>,
+    result: AtomCommandResult<ServerSettings, unknown>,
+    m: M,
+  ) => {
+    if (isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success" && droppedSettingKeys(write, result.value).length === 0) return;
+    const error =
+      result._tag === "Failure" ? atomCommandFailureMessage(result, m) : m(UNSUPPORTED_SETTING);
+    const message = m(msg`${{ environment: write.label }}: ${{ error }}`);
+    const present = () => show(message, m);
+    pending = pending.then(present, present);
+  };
 }
 
 /** Saves what `plan` makes of the targets, planned again from the newest settings when its turn comes. */
@@ -175,7 +210,7 @@ export function saveScopedWrites<
     return result._tag === "Success" &&
       sent !== null &&
       droppedSettingKeys(sent, result.value).length > 0
-      ? { refused: msg("This environment does not support this setting. Update T3 Code on it.") }
+      ? { refused: UNSUPPORTED_SETTING }
       : result;
   });
 }

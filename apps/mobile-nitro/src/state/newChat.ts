@@ -92,6 +92,8 @@ export type NewChatDraft = {
   readonly repositories: ReadonlyArray<string> | null;
   /** A pull request the thread starts from, in its own worktree at the PR's head. */
   readonly pullRequestReference?: string;
+  /** `/captain` armed this draft: its thread starts as a captain. */
+  readonly captain?: boolean;
   /** The group the thread joins; it stays when the draft moves to another project. */
   readonly group?: ThreadGroup;
 };
@@ -108,7 +110,9 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
 
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
 export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
-  if (appAtomRegistry.get(newChatDraftAtom) === null) beginNewChat();
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  if (draft?.environmentId === environmentId && draft.projectId === projectId) return;
+  if (draft === null) beginNewChat();
   updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
 }
 
@@ -190,11 +194,25 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
 
 export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number];
 
+let threadFilesRestored = false;
+
+// An existing thread's unsent files, once: a later pass would bring back files a send has taken.
+function restoreThreadDraftFiles() {
+  if (threadFilesRestored) return;
+  threadFilesRestored = true;
+  for (const [key, { files, newChat }] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
+    if (files && !newChat && readDraftAttachments(key).length === 0) {
+      restoreDraftAttachments(key, files.environmentId, files.attachments);
+    }
+  }
+}
+
 /** Gives each unsent new chat back the model, permissions and files it was saved with. */
 export async function restoreUnsentNewChats(): Promise<void> {
   const [outboxReady] = await Promise.all([
     startThreadOutbox(),
-    waitForComposerDraftsLoaded(),
+    // With the drafts' text, so a thread's draft is never shown without its files.
+    waitForComposerDraftsLoaded().then(restoreThreadDraftFiles),
     waitForReviewCommentsLoaded(),
   ]);
   if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
@@ -350,15 +368,19 @@ export function beginNewChatInGroup(projectRef: ScopedProjectRef, group: ThreadG
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, ...rest } = current;
   // A pull request belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
-  appAtomRegistry.set(newChatDraftAtom, {
-    ...rest,
-    ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+  const { pullRequestReference, ...next } = {
+    ...current,
+    ...(sameProject ? {} : { pullRequestReference: undefined }),
     ...patch,
+  };
+  // The saved draft's schema takes a missing key, not an undefined one.
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...next,
+    ...(pullRequestReference !== undefined ? { pullRequestReference } : {}),
   });
 }
 
@@ -429,8 +451,8 @@ export function defaultNewThreadRuntimeMode(
 }
 
 /** Where a project's new thread runs unless the draft picks: its first may stay in a new folder. */
-export const defaultWorkspaceModeAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.family((projectId: ProjectId) =>
+export const defaultWorkspaceModeAtom = Atom.family(
+  ({ environmentId, projectId }: ScopedProjectRef) =>
     Atom.make((get) => {
       const config = get(serverEnvironment.configValueAtom(environmentId));
       const project = get(environmentProjects.projectAtom({ environmentId, projectId }));
@@ -442,6 +464,7 @@ export const defaultWorkspaceModeAtom = Atom.family((environmentId: EnvironmentI
       );
       const modeWhen = (projectHasThreads: boolean) =>
         resolveNewThreadEnvMode({
+          projectId,
           projectSettings,
           workspaceRoot: project?.workspaceRoot ?? null,
           newProjectsRoot: config?.newProjectsRoot,
@@ -450,11 +473,10 @@ export const defaultWorkspaceModeAtom = Atom.family((environmentId: EnvironmentI
       const first = modeWhen(false);
       const later = modeWhen(true);
       // Grouping every thread by project is only worth it when the answer depends on it.
-      return first !== later && get(projectHasThreadsAtom(environmentId)(projectId))
+      return first !== later && get(projectHasThreadsAtom({ environmentId, projectId }))
         ? later
         : first;
     }).pipe(Atom.withLabel(`nitro:default-workspace-mode:${environmentId}:${projectId}`)),
-  ),
 );
 
 /**
@@ -482,6 +504,9 @@ export async function startNewChat(input: {
     return { failure: mNow(msg("Choose a project first.")) };
   }
   const environmentId = draft.environmentId;
+  // Read live: a `/captain` in this same send armed it after the last render.
+  const current = appAtomRegistry.get(newChatDraftAtom);
+  const captain = (current?.threadId === draft.threadId ? current : draft).captain === true;
   const project = appAtomRegistry.get(
     environmentProjects.projectAtom({ environmentId, projectId: draft.projectId }),
   );
@@ -504,7 +529,7 @@ export async function startNewChat(input: {
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ??
-      appAtomRegistry.get(defaultWorkspaceModeAtom(environmentId)(project.id)))
+      appAtomRegistry.get(defaultWorkspaceModeAtom({ environmentId, projectId: project.id })))
     : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
@@ -545,6 +570,7 @@ export async function startNewChat(input: {
     ...(workspaceMode === "worktree" && draft.repositories !== null
       ? { repositories: draft.repositories }
       : {}),
+    ...(captain && config?.settings.captainsEnabled !== false ? { captain: true } : {}),
     createdAt: new Date().toISOString(),
   }).catch((error: unknown) => {
     chips.restore();

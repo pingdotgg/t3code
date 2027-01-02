@@ -612,6 +612,41 @@ describe("Working shelf (beta)", () => {
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
     });
 
+    it("moves only the dragged row beside captains, which list first whatever their keys", () => {
+      const captain = (key: string) => ({ ...row(key, "active"), captain: true as const });
+      const list = [
+        marker("pinned-divider"),
+        captain("one"),
+        captain("two"),
+        row("offline", "active"),
+        row("a", "active"),
+        marker("settled-header"),
+      ];
+      const keysById = new Map([
+        ["one", "t"],
+        ["two", "v"],
+        ["offline", "h"],
+        ["a", "m"],
+      ]);
+      const drop = (drag: string, over: string) => {
+        const plan = planSidebarThreadDrop({
+          activeKey: drag,
+          activeSection: "active",
+          target: resolveSidebarDropTarget(list, drag, over)!,
+          pinnedOrder: [],
+          activeOrder: [...keysById.keys()],
+          pinnedKeysById: new Map(),
+          activeKeysById: keysById,
+          reorderableKeys: new Set(["one", "two", "a"]),
+        });
+        return plan.kind === "move-active" ? plan.assignments : [];
+      };
+      expect(drop("one", "two")).toEqual([{ id: "one", orderKey: expect.any(String) }]);
+      expect(drop("one", "two")[0]!.orderKey > "v").toBe(true);
+      expect(drop("a", "offline")).toEqual([{ id: "a", orderKey: expect.any(String) }]);
+      expect(drop("a", "offline")[0]!.orderKey < "h").toBe(true);
+    });
+
     describe("thread groups", () => {
       const member = (key: string, group: string, hidden = false): SidebarListItem => ({
         kind: "thread",

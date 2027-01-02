@@ -549,6 +549,8 @@ export class EnvironmentAuth extends Context.Service<
           void,
           ServerAuthInvalidCredentialError | ServerAuthInternalError
         >;
+        /** Kept in a T3 Connect session, so it can renew during an outage. Others ignore it. */
+        readonly connectApproval?: SessionStore.ConnectApproval;
       },
     ) => Effect.Effect<
       AuthAccessTokenResult,
@@ -585,12 +587,14 @@ export class EnvironmentAuth extends Context.Service<
      * The one-time credential T3 Connect hands a device. With approval required, an untrusted
      * device key gets one that waits for approval, and keeps it across retries.
      */
-    readonly issueConnectCredential: (input: {
+    readonly issueConnectCredential: <E = never>(input: {
       readonly proofKeyThumbprint: string;
       readonly requireApproval: boolean;
+      /** Runs where no device can be revoked until the credential exists, which a revoke then ends. */
+      readonly onlyIf?: Effect.Effect<unknown, E>;
     }) => Effect.Effect<
       { readonly credential: string; readonly expiresAt: DateTime.Utc },
-      ServerAuthInternalError | ManagedLimits.ManagedPolicyRefusedError
+      E | ServerAuthInternalError | ManagedLimits.ManagedPolicyRefusedError
     >;
     readonly approveConnectDevice: (
       pairingLinkId: string,
@@ -681,8 +685,10 @@ export class EnvironmentAuth extends Context.Service<
     readonly issueStartupPairingUrl: (
       baseUrl: string,
     ) => Effect.Effect<string, ServerAuthInternalError>;
+    /** With `keepLinkExpiry`, a peer link's session is verified but not renewed. */
     readonly authenticateMcpClient: (
       request: HttpServerRequest.HttpServerRequest,
+      options?: { readonly keepLinkExpiry?: boolean },
     ) => Effect.Effect<McpClientSession, ServerAuthCredentialError | ServerAuthInternalError>;
     /** Ends the MCP client session `token` belongs to. False when it is no live MCP client token. */
     readonly revokeMcpClientToken: (
@@ -786,7 +792,7 @@ const sessionCredentialFailureReason = (
   }
 };
 
-const toSessionVerificationError = (cause: SessionStore.SessionCredentialError) => {
+export const toSessionVerificationError = (cause: SessionStore.SessionCredentialError) => {
   if (!SessionStore.isSessionCredentialInvalidError(cause)) {
     return new ServerAuthSessionCredentialValidationError({ cause });
   }
@@ -1229,6 +1235,7 @@ export const make = Effect.gen(function* () {
               }
               // Only plain pairing links renew. T3 Connect, CLI, desktop and peer sessions keep
               // their own lifetimes, so unlinking Connect or rotating a credential still cuts off.
+              // During an outage, ConnectRenewal issues a new T3 Connect session instead.
               const renewable =
                 input?.proofKeyThumbprint !== undefined &&
                 grant.method === "one-time-token" &&
@@ -1252,6 +1259,9 @@ export const make = Effect.gen(function* () {
                       }
                     : {}),
                   ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
+                  ...(grant.subject === CLOUD_CONNECT_SUBJECT && input?.connectApproval
+                    ? { connectApproval: input.connectApproval }
+                    : {}),
                   replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
                   client: {
                     ...requestMetadata,
@@ -1375,8 +1385,9 @@ export const make = Effect.gen(function* () {
 
   const issueConnectCredential: EnvironmentAuth["Service"]["issueConnectCredential"] = Effect.fn(
     "EnvironmentAuth.issueConnectCredential",
-  )(function* ({ proofKeyThumbprint, requireApproval }) {
-    return yield* issueConnectCredentialLocked({ proofKeyThumbprint, requireApproval }).pipe(
+  )(function* ({ proofKeyThumbprint, requireApproval, onlyIf = Effect.void }) {
+    return yield* onlyIf.pipe(
+      Effect.andThen(issueConnectCredentialLocked({ proofKeyThumbprint, requireApproval })),
       connectTrustLock.withPermits(1),
     );
   });
@@ -1384,7 +1395,10 @@ export const make = Effect.gen(function* () {
   const issueConnectCredentialLocked = Effect.fnUntraced(function* ({
     proofKeyThumbprint,
     requireApproval,
-  }: Parameters<EnvironmentAuth["Service"]["issueConnectCredential"]>[0]) {
+  }: {
+    readonly proofKeyThumbprint: string;
+    readonly requireApproval: boolean;
+  }) {
     const mustWait =
       requireApproval &&
       !(yield* bootstrapCredentials
@@ -1748,7 +1762,10 @@ export const make = Effect.gen(function* () {
     return current.value;
   });
 
-  const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) => {
+  const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (
+    request,
+    options,
+  ) => {
     const token = parseBearerToken(request);
     if (token === null) return Effect.fail(new ServerAuthMissingCredentialError({}));
     return sessions.verify(token).pipe(
@@ -1771,7 +1788,10 @@ export const make = Effect.gen(function* () {
           if (session.peerLink !== true || session.expiresAt === undefined) return client;
           return {
             ...client,
-            linkExpiresAt: yield* renewPeerLinkSession(session.sessionId, session.expiresAt),
+            linkExpiresAt:
+              options?.keepLinkExpiry === true
+                ? DateTime.toUtc(session.expiresAt)
+                : yield* renewPeerLinkSession(session.sessionId, session.expiresAt),
           } satisfies McpClientSession;
         }),
       ),
