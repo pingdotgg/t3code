@@ -2566,6 +2566,59 @@ it.effect("restores a checkpoint before the first commit without staging its fil
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("restores line endings when the turn added a .gitattributes", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-attributes-restore-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    for (const staged of [false, true]) {
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitattributes"), "* text eol=crlf\n");
+      if (staged) yield* git(["add", ".gitattributes"]);
+      yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "turn\n");
+
+      assert.isTrue(
+        yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef, fallbackToHead: false }),
+      );
+
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(cwd, "file.txt")),
+        "unstaged\n",
+      );
+      assert.isFalse(yield* fileSystem.exists(path.join(cwd, ".gitattributes")));
+    }
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("restores an encoding whose ignored .gitattributes the turn staged", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-attributes-ignored-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const script = path.join(cwd, "script.ps1");
+    const original = Buffer.from("Get-Date\n", "utf16le");
+    yield* fileSystem.writeFileString(path.join(cwd, ".git/info/exclude"), "/.gitattributes\n");
+    yield* fileSystem.writeFileString(
+      path.join(cwd, ".gitattributes"),
+      "*.ps1 text working-tree-encoding=UTF-16LE\n",
+    );
+    yield* fileSystem.writeFile(script, original);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    yield* git(["add", "--force", ".gitattributes"]);
+    yield* fileSystem.writeFile(script, Buffer.from("turn\n", "utf16le"));
+
+    assert.isTrue(
+      yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef, fallbackToHead: false }),
+    );
+
+    assert.deepStrictEqual(Buffer.from(yield* fileSystem.readFile(script)), original);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 // Fails only on a case-insensitive volume (Windows, macOS), where Git sets core.ignorecase.
 it.effect("restores files renamed afterwards to a lowercase spelling", () =>
   Effect.gen(function* () {

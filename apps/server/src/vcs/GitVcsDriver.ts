@@ -4475,6 +4475,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // go, or clean would apply its rules. A failed listing stops the restore before it deletes any.
       const ignoredAtCheckpoint = yield* checkpointIgnores;
       const stagedIgnored = new Set<string>();
+      const stagedRules: string[] = [];
       let nestedIgnored: ReadonlySet<string> | undefined;
       const addedArgs = [
         "-c",
@@ -4501,7 +4502,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const ignored = yield* listIgnoredIndexPaths(operation, input.cwd, input.excludePaths);
         if (ignoredAtCheckpoint?.prefix) nestedIgnored = ignoredAtCheckpoint.paths;
         yield* streamLines(operation, input.cwd, addedArgs, (line) => {
-          if (!ignored.has(line) && !ignoredAtCheckpoint?.paths.has(line)) return;
+          if (!ignored.has(line) && !ignoredAtCheckpoint?.paths.has(line)) {
+            if (/(?:^"?|\/)\.gitattributes"?$/.test(line)) stagedRules.push(line);
+            return;
+          }
           if (!/(?:^"?|\/)\.git[^/]*$/i.test(line)) stagedIgnored.add(line);
         });
       }
@@ -4546,16 +4550,66 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           );
         }
       }
-      if (stagedIgnored.size > 0) {
+      const since = prepared === undefined ? undefined : Exit.getSuccess(prepared.capturedAt);
+      const addedRules: { entry: string; file: string; content: Uint8Array }[] = [];
+      if (prepared !== undefined && since !== undefined && Option.isSome(since)) {
+        const untrackedRules = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            ...longPaths,
+            "-c",
+            "core.quotePath=true",
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "--full-name",
+            `--with-tree=${commitOid}`,
+            "--",
+            ":(glob)**/.gitattributes",
+            ...excludedPathspecs(input.excludePaths),
+          ],
+          allowNonZeroExit: true,
+          outputMode: "truncate",
+        });
+        for (const entry of [...stagedRules, ...untrackedRules.stdout.split("\n")]) {
+          if (entry === "" || ignoredAtCheckpoint?.paths.has(entry)) continue;
+          const file = path.join(prepared.topLevel, unquoteGitPatchPath(entry));
+          const info = yield* fileSystem.lstat(file).pipe(Effect.option);
+          if (
+            Option.isSome(info) &&
+            info.value.type === "File" &&
+            Option.exists(info.value.birthtime, (madeAt) => madeAt.getTime() >= since.value)
+          ) {
+            const content = yield* fileSystem.readFile(file).pipe(Effect.option);
+            if (Option.isSome(content)) addedRules.push({ entry, file, content: content.value });
+          }
+        }
+      }
+      const unstage = [...stagedIgnored, ...addedRules.map(({ entry }) => entry)];
+      if (unstage.length > 0) {
         const absent = `0 ${"0".repeat(commitOid.length)}`;
         yield* execute({
           operation,
           cwd: input.cwd,
           args: [...longPaths, "update-index", "--index-info"],
-          stdin: Array.from(stagedIgnored, (entry) => `${absent}\t${entry}\n`).join(""),
+          stdin: unstage.map((entry) => `${absent}\t${entry}\n`).join(""),
           onSpawn,
         });
       }
+
+      // Checkout would apply the turn's new attributes, which clean only removes afterwards. One that
+      // was ignored or is older can be from before the turn, so it stays and still applies.
+      yield* Effect.addFinalizer((exit) =>
+        Exit.isFailure(exit)
+          ? Effect.forEach(addedRules, ({ file, content }) =>
+              fileSystem.writeFile(file, content).pipe(Effect.ignore),
+            )
+          : Effect.void,
+      );
+      yield* Effect.forEach(addedRules, ({ file }) => fileSystem.remove(file).pipe(Effect.ignore), {
+        discard: true,
+      });
 
       const { tracked, config } = yield* Effect.all(
         {
@@ -4688,7 +4742,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // The turn's ignore rules can still apply here: in a new file clean has yet to remove, or above
       // a nested workspace. A file they expose is in no checkpoint, so it stays indexed through clean.
       if (ignoredAtCheckpoint !== undefined && ignoredAtCheckpoint.paths.size > 0) {
-        const since = prepared === undefined ? undefined : Exit.getSuccess(prepared.capturedAt);
         const exposed = new Set(
           yield* Effect.filter(
             yield* listUntrackedPaths(operation, input.cwd, scope),
