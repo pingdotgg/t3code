@@ -238,6 +238,74 @@ describe("ranking what a search found", () => {
     ).toEqual([]);
   });
 
+  it("preserves full repository identity for Azure DevOps pull requests with matching short names", () => {
+    const azureDevOps = SourceControlProviderKind.make("azure-devops");
+    const orgAUpper = row({
+      provider: azureDevOps,
+      host: "dev.azure.com",
+      repository: "Web",
+      number: 7,
+      url: "https://dev.azure.com/org-a/project/_git/Web/pullrequest/7",
+    });
+    const orgALower = row({
+      provider: azureDevOps,
+      host: "DEV.AZURE.COM",
+      repository: "web",
+      number: 7,
+      url: "https://dev.azure.com/Org-A/Project/_git/web/pullrequest/7",
+    });
+    const orgALegacy = row({
+      provider: azureDevOps,
+      host: "org-a.visualstudio.com",
+      repository: "web",
+      number: 7,
+      url: "https://Org-A.visualstudio.com/Project/_git/Web/pullrequest/7",
+    });
+    const middle = row({
+      provider: azureDevOps,
+      host: "dev.azure.com",
+      repository: "other",
+      number: 8,
+      url: "https://dev.azure.com/org-a/project/_git/other/pullrequest/8",
+    });
+    const orgB = row({
+      provider: azureDevOps,
+      host: "dev.azure.com",
+      repository: "web",
+      number: 7,
+      url: "https://dev.azure.com/org-b/project/_git/web/pullrequest/7",
+    });
+
+    expect(pullRequestEntryKey(orgAUpper)).toBe("env-1:dev.azure.com:org-a/project/_git/web#7");
+    expect(pullRequestEntryKey(orgALower)).toBe(pullRequestEntryKey(orgAUpper));
+    expect(pullRequestEntryKey(orgALegacy)).toBe(pullRequestEntryKey(orgAUpper));
+    expect(pullRequestEntryKey(orgB)).toBe("env-1:dev.azure.com:org-b/project/_git/web#7");
+    expect(pullRequestEntryKey(orgAUpper)).not.toBe(pullRequestEntryKey(orgB));
+
+    const closeSweepRows = new Map(
+      [orgAUpper, middle, orgB].map((item) => [pullRequestEntryKey(item), item]),
+    );
+    expect(closeSweepRows.size).toBe(3);
+    expect(closeSweepRows.get(pullRequestEntryKey(orgAUpper))).toBe(orgAUpper);
+    expect(closeSweepRows.get(pullRequestEntryKey(orgB))).toBe(orgB);
+
+    const orgARest = row({
+      provider: azureDevOps,
+      host: "dev.azure.com",
+      repository: "Web",
+      number: 7,
+      url: "https://dev.azure.com/org-a/_apis/git/repositories/Web/pullRequests/7",
+    });
+    const orgBRest = row({
+      provider: azureDevOps,
+      host: "dev.azure.com",
+      repository: "web",
+      number: 7,
+      url: "https://dev.azure.com/org-b/_apis/git/repositories/web/pullRequests/7",
+    });
+    expect(pullRequestEntryKey(orgARest)).not.toBe(pullRequestEntryKey(orgBRest));
+  });
+
   it("matches whitespace-separated terms anywhere in a pull request", () => {
     const pr = row({ number: 42, title: "Fix bitbucket pull request commit links" });
     expect(matchesPullRequestQuery(pr, "bitbucket comm")).toBe(true);

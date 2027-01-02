@@ -372,6 +372,21 @@ export function groupPullRequestsByInvolvement<Entry extends ScopedEntry>(
 
 export function pullRequestEntryKey(entry: ScopedEntry): string {
   const scope = entry.environmentId === undefined ? "" : `${entry.environmentId}:`;
+  if (entry.provider === "azure-devops") {
+    const parsed = sourceControlClients.parseChangeRequestUrl(entry.url);
+    if (parsed?.definition.kind === "azure-devops") {
+      const { link } = parsed;
+      const canonical = sourceControlClients.canonicalRepositoryKey(
+        `${link.authority ?? link.host}/${link.repository}`,
+      );
+      const separator = canonical.indexOf("/");
+      if (separator > 0) {
+        return `${scope}${canonical.slice(0, separator)}:${canonical.slice(separator + 1)}#${link.number}`;
+      }
+    }
+    const url = entry.url.trim();
+    if (url.length > 0) return `${scope}${url.toLowerCase()}`;
+  }
   return `${scope}${entry.host.toLowerCase()}:${entry.repository.toLowerCase()}#${entry.number}`;
 }
 
