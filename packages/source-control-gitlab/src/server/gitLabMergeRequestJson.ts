@@ -895,11 +895,11 @@ export function decodeProjectMergeCapabilitiesJson(
   }
   const mergeMethod = decoded.success.merge_method?.trim().toLowerCase();
   const squashOption = decoded.success.squash_option?.trim().toLowerCase();
+  const squashRequired = squashOption === "always";
   return Result.succeed({
-    merge: squashOption !== "always" && mergeMethod === "merge",
-    rebase: squashOption !== "always" && (mergeMethod === "rebase_merge" || mergeMethod === "ff"),
-    squash:
-      squashOption === "always" || squashOption === "default_on" || squashOption === "default_off",
+    merge: !squashRequired && mergeMethod === "merge",
+    rebase: !squashRequired && (mergeMethod === "rebase_merge" || mergeMethod === "ff"),
+    squash: squashRequired || squashOption === "default_on" || squashOption === "default_off",
     ...(decoded.success.merge_trains_enabled === true ? { mergeTrainsEnabled: true } : {}),
   });
 }

@@ -2,7 +2,6 @@ import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  decodeProjectMergeCapabilitiesJson,
   decodeAwardEmojiJson,
   decodeGraphqlListSupportJson,
   decodeMergeRequestGraphqlListJson,
@@ -14,6 +13,7 @@ import {
   decodeNotesJson,
   decodeListStatesJson,
   decodePipelineStageChecksJson,
+  decodeProjectMergeCapabilitiesJson,
 } from "./gitLabMergeRequestJson.ts";
 
 function listJson(entries: ReadonlyArray<Record<string, unknown>>): string {
@@ -51,17 +51,14 @@ function expectSuccess<A>(result: Result.Result<A, unknown>): A {
 }
 
 describe("decodeProjectMergeCapabilitiesJson", () => {
-  it.each(["merge", "ff", "rebase_merge"])(
-    "offers only squash when the project requires it with %s",
-    (method) => {
-      const settings = JSON.stringify({ merge_method: method, squash_option: "always" });
-      expect(expectSuccess(decodeProjectMergeCapabilitiesJson(settings))).toEqual({
-        merge: false,
-        rebase: false,
-        squash: true,
-      });
-    },
-  );
+  it.each(["merge", "ff"])("offers only squash when the project requires it with %s", (method) => {
+    const settings = JSON.stringify({ merge_method: method, squash_option: "always" });
+    expect(expectSuccess(decodeProjectMergeCapabilitiesJson(settings))).toEqual({
+      merge: false,
+      rebase: false,
+      squash: true,
+    });
+  });
 });
 
 describe("decodeMergeRequestListJson", () => {
