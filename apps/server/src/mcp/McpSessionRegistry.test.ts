@@ -2,14 +2,34 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 import * as TestClock from "effect/testing/TestClock";
 
+import {
+  type CapturedTurn,
+  makeCapturingCodexAdapter,
+} from "../../testkit/CapturingCodexAdapter.ts";
+import { makeThread } from "../../testkit/PersistenceFixtures.ts";
+import { makeScheduledTaskServiceLayer } from "../../testkit/ScheduledTaskHarness.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -238,6 +258,33 @@ it.effect("only a trusted touch restores an expired token with its original scop
   }),
 );
 
+it.effect("a token goes idle only after the last overlapping turn ends", () =>
+  Effect.gen(function* () {
+    let timestamp = 1_000;
+    const registry = yield* makeRegistry(() => timestamp);
+    const threadId = ThreadId.make("thread-turns");
+    const issued = yield* registry.issue({
+      threadId,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    });
+    const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+
+    yield* registry.keepAliveDuring(
+      threadId,
+      Effect.gen(function* () {
+        yield* registry.keepAliveDuring(threadId, Effect.void);
+        timestamp += 101;
+        expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
+        timestamp += 101;
+      }),
+    );
+    timestamp += 100;
+    expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
+    timestamp += 101;
+    expect(yield* registry.resolve(token)).toBeUndefined();
+  }),
+);
+
 it.effect.each(["provider-session", "thread", "all"] as const)(
   "never restores an expired token after %s revocation",
   (revocation) =>
@@ -261,4 +308,90 @@ it.effect.each(["provider-session", "thread", "all"] as const)(
       yield* registry.touch(threadId);
       expect(yield* registry.resolve(token)).toBeUndefined();
     }),
+);
+
+it.effect("a running turn keeps its credential while the host sleeps past the window", () =>
+  Effect.gen(function* () {
+    // Suspend on Linux: the wall clock moves on, timers and the monotonic clock do not.
+    const awake = yield* Clock.Clock;
+    let asleepMs = 0;
+    const clock: Clock.Clock = {
+      ...awake,
+      currentTimeMillisUnsafe: () => awake.currentTimeMillisUnsafe() + asleepMs,
+      currentTimeMillis: Effect.map(awake.currentTimeMillis, (ms) => ms + asleepMs),
+    };
+    const threadId = ThreadId.make("thread:sleep");
+    const projectId = ProjectId.make("project:sleep");
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const adapter = makeCapturingCodexAdapter(turns, {
+      response: "ok",
+      modelSelection,
+      holdTurn: Effect.never,
+    });
+    const layerRegistry = McpSessionRegistry.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(HttpServer.HttpServer, fakeHttpServer),
+          Layer.succeed(ServerEnvironment.ServerEnvironment, fakeEnvironment),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const registry = yield* McpSessionRegistry.McpSessionRegistry;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const now = yield* DateTime.now;
+      const issued = yield* registry.issue({
+        threadId,
+        providerInstanceId: modelSelection.instanceId,
+      });
+      const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("seed:thread"),
+            type: "thread.created",
+            threadId,
+            occurredAt: now,
+            payload: makeThread(threadId, now, { projectId }),
+          },
+        ],
+      });
+      yield* threads.sendToThread({
+        commandId: CommandId.make("command:turn"),
+        projectId,
+        threadId,
+        messageId: MessageId.make("message:turn"),
+        text: "Work",
+        attachments: [],
+        modelSelection,
+        createdBy: "user",
+        creationSource: "web",
+        mode: "auto",
+      });
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      yield* threads
+        .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "provider-turn.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.runHead,
+        );
+
+      yield* TestClock.adjust("10 minutes");
+      expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
+      asleepMs += 25 * 60 * 60 * 1_000;
+      expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(layerRegistry, makeScheduledTaskServiceLayer({ adapters: [adapter] })),
+      ),
+      Effect.provideService(Clock.Clock, clock),
+    );
+  }),
 );

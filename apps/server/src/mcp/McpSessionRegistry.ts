@@ -34,6 +34,11 @@ export interface McpSessionRegistryShape {
     rawToken: string,
   ) => Effect.Effect<McpInvocationContext.McpThreadInvocationScope | undefined>;
   readonly touch: (threadId: ThreadId) => Effect.Effect<void>;
+  /** The thread's tokens cannot go idle while `turn` runs; their idle window restarts when it ends. */
+  readonly keepAliveDuring: <A, E, R>(
+    threadId: ThreadId,
+    turn: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E, R>;
   readonly revokeProviderSession: (providerSessionId: string) => Effect.Effect<void>;
   readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;
   readonly revokeAll: Effect.Effect<void>;
@@ -103,6 +108,8 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const environmentId = yield* environment.getEnvironmentId;
   const httpServer = yield* HttpServer.HttpServer;
   const state = yield* SynchronizedRef.make<RegistryState>({ records: new Map() });
+  // Counted, not refreshed on a timer: on Linux, timers stand still while the host sleeps.
+  const runningTurns = new Map<ThreadId, number>();
   const { now } = options;
   const currentAliveMark: Effect.Effect<AliveMark> = now
     ? Effect.sync(() => {
@@ -181,7 +188,10 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         const record = records.get(tokenHash);
         if (!record || record.expired) return [undefined, { records }] as const;
         const alive = yield* currentAliveMark;
-        if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
+        if (
+          !runningTurns.has(record.scope.thread.threadId) &&
+          idleMs(record.lastAlive, alive) > livenessWindowMs
+        ) {
           const next = new Map(records);
           next.set(tokenHash, { ...record, expired: true });
           return [undefined, { records: next }] as const;
@@ -214,6 +224,24 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     },
   );
 
+  const keepAliveDuring: McpSessionRegistryShape["keepAliveDuring"] = (threadId, turn) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        runningTurns.set(threadId, (runningTurns.get(threadId) ?? 0) + 1);
+      }).pipe(Effect.andThen(touch(threadId))),
+      () => turn,
+      () =>
+        touch(threadId).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              const remaining = (runningTurns.get(threadId) ?? 0) - 1;
+              if (remaining > 0) runningTurns.set(threadId, remaining);
+              else runningTurns.delete(threadId);
+            }),
+          ),
+        ),
+    );
+
   const revokeWhere = (predicate: (record: CredentialRecord) => boolean) =>
     SynchronizedRef.update(state, ({ records }) => ({
       records: new Map(Array.from(records).filter(([, record]) => !predicate(record))),
@@ -223,6 +251,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     issue,
     resolve,
     touch,
+    keepAliveDuring,
     revokeProviderSession: Effect.fn("McpSessionRegistry.revokeProviderSession")(
       function* (providerSessionId) {
         yield* revokeWhere((record) => record.scope.thread.providerSessionId === providerSessionId);
@@ -257,6 +286,12 @@ export const layer = Layer.effect(McpSessionRegistry, make);
 
 export const touchActiveMcpThread = (threadId: ThreadId): Effect.Effect<void> =>
   activeMcpSessionRegistry ? activeMcpSessionRegistry.touch(threadId) : Effect.void;
+
+export const keepActiveMcpThreadAliveDuring = <A, E, R>(
+  threadId: ThreadId,
+  turn: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  activeMcpSessionRegistry ? activeMcpSessionRegistry.keepAliveDuring(threadId, turn) : turn;
 
 export const __testing = {
   make: makeWithOptions,
