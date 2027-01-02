@@ -961,7 +961,7 @@ describe("antigravityStreamedFailure", () => {
       antigravityStreamedFailure(
         "⚠ Usage Limit Reached\n\nreason:RATE_LIMIT_EXCEEDED: retry shortly",
       ),
-      { class: "usage_limit", code: "RATE_LIMIT_EXCEEDED", retryable: true },
+      { class: "provider_error", code: "RATE_LIMIT_EXCEEDED", retryable: true },
     );
     assert.deepInclude(
       antigravityStreamedFailure(

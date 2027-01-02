@@ -457,7 +457,7 @@ function turnFailure(
     return reusable(
       withFailureContext(
         makeProviderFailure({
-          class: "usage_limit",
+          class: "provider_error",
           message: "Antigravity rate limit reached. Try again shortly.",
           code: "RATE_LIMIT_EXCEEDED",
           retryable: true,
@@ -695,7 +695,7 @@ export function antigravityStreamedFailure(
             : message,
         code: status,
         retryable: rateLimited || httpStatus >= 500,
-        resetAt: resetAtFrom(detailsText || message, now) ?? null,
+        resetAt: resetAtFrom(detailsText, now) ?? resetAtFrom(message, now) ?? null,
       }),
       {
         httpStatus,
@@ -745,7 +745,7 @@ export function antigravityStreamedFailure(
     if (RATE_LIMIT_EXCEEDED.test(sample)) {
       return withFailureContext(
         makeProviderFailure({
-          class: "usage_limit",
+          class: "provider_error",
           message: "Antigravity rate limit reached. Try again shortly.",
           code: "RATE_LIMIT_EXCEEDED",
           retryable: true,
