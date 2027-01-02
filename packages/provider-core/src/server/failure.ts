@@ -189,6 +189,7 @@ function curatedCauseMessages(cause: unknown): {
         case "ClaudeConversationNotFoundError":
         case "CursorModelUnavailableError":
         case "CursorSandboxUnavailableError":
+        case "CursorSignInRejectedError":
         case "CopilotSdkError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":

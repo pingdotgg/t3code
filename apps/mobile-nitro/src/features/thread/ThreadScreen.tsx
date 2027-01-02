@@ -1417,7 +1417,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             captainTitle={runningCaptain.title}
             onRemove={
               canOperate && canRemoveFromCaptain(shell.source, runningCaptain.id)
-                ? () => void moveThreadToCaptain(threadRef, { from: runningCaptain.id })
+                ? () =>
+                    void moveThreadToCaptain(threadRef, {
+                      from: {
+                        environmentId: runningCaptain.environmentId,
+                        threadId: runningCaptain.id,
+                      },
+                    })
                 : undefined
             }
             onOpenCaptain={() =>
