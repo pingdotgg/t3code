@@ -717,6 +717,22 @@ describe("lifecycle, automated-thread demotion, and project path helpers", () =>
     expect(find("acme-productions.")).toEqual(["acme-productions"]);
   });
 
+  it("matches a period as typed before ignoring it", () => {
+    const query = foldSearchQuery("acme.");
+    expect(
+      rankSearchItems(["acme-api", "acme.codes"], (title, options) =>
+        scoreSearchTerms(query, [title], options),
+      ).map(({ item }) => item),
+    ).toEqual(["acme.codes"]);
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery("log."),
+        { title: "Update changelog.md", activityAt: null },
+        0,
+      ),
+    ).not.toBeNull();
+  });
+
   it("trims home directory prefixes from project search paths without leaking usernames or dropping middle folders", () => {
     expect(projectSearchPathTerm("/Users/theo/code/t3code")).toBe("code/t3code");
     expect(projectSearchPathTerm("/Users/theo")).toBe("");

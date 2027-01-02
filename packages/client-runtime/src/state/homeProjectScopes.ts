@@ -4,7 +4,7 @@ import type {
   SidebarProjectGroupingMode,
   SidebarProjectSortOrder,
 } from "@t3tools/contracts/settings";
-import { withoutTrailingPeriod } from "@t3tools/shared/paletteSearch";
+import { filterByNameQuery } from "@t3tools/shared/paletteSearch";
 import { foldLatinDiacritics } from "@t3tools/shared/path";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -92,14 +92,16 @@ export function filterProjectScopes(
     foldLatinDiacritics(text)
       .toLowerCase()
       .replace(/[\u2018\u2019]/g, "'");
-  const query = fold(withoutTrailingPeriod(searchText.trim()));
+  const query = fold(searchText.trim());
   if (!query) return scopes;
-  return scopes.filter(
-    (scope) =>
-      fold(scope.title).includes(query) ||
+  return filterByNameQuery(
+    scopes,
+    query,
+    (scope, name) =>
+      fold(scope.title).includes(name) ||
       scope.projects.some(
         (project) =>
-          fold(project.title).includes(query) || fold(project.workspaceRoot).includes(query),
+          fold(project.title).includes(name) || fold(project.workspaceRoot).includes(name),
       ),
   );
 }

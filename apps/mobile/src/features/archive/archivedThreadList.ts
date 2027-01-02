@@ -12,7 +12,6 @@ import {
   projectSearchPathTerm,
   rankSearchItems,
   scoreThreadSearch,
-  withoutTrailingPeriod,
 } from "@t3tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -44,7 +43,7 @@ export function buildArchivedThreadGroups(input: {
   readonly searchQuery: string;
   readonly sortOrder: ArchivedThreadSortOrder;
 }): ReadonlyArray<ArchivedThreadGroup> {
-  const query = foldSearchText(withoutTrailingPeriod(input.searchQuery.trim()));
+  const query = foldSearchText(input.searchQuery.trim());
   const foldedQuery = foldSearchQuery(input.searchQuery);
   const groups: ArchivedThreadGroup[] = [];
 

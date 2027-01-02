@@ -371,12 +371,8 @@ export function foldWords(text: string): string {
     .join(" ");
 }
 
-/**
- * Dictation ends a query like a sentence: "Acme OS.". Only a period right after a word goes,
- * so "." and "..." stay searchable.
- */
-export function withoutTrailingPeriod(query: string): string {
-  return query.endsWith(".") ? query.replace(/(?<=[\p{L}\p{M}\p{N}])\.$/u, "") : query;
+function foldQueryWords(query: string): string {
+  return foldWords(unwrapQuery(query));
 }
 
 /**
@@ -384,13 +380,28 @@ export function withoutTrailingPeriod(query: string): string {
  * An exact query keeps straight double quotes around its words, so scoring sees it.
  */
 export function foldSearchQuery(query: string): string {
-  return withoutTrailingPeriod(foldMentionQuery(query));
+  const words = foldQueryWords(query);
+  return words.length > 0 && isExactQuery(query) ? `"${words}"` : words;
 }
 
-/** `foldSearchQuery` for an @ mention, where a period is part of the name ("acme.codes") or ends it. */
-export function foldMentionQuery(query: string): string {
-  const words = foldWords(unwrapQuery(query));
-  return words.length > 0 && isExactQuery(query) ? `"${words}"` : words;
+// Dictation ends a query like a sentence: "Acme OS.". Only a period right after a word goes.
+function withoutTrailingPeriod(query: string): string {
+  return query.endsWith(".") ? query.replace(/(?<=[\p{L}\p{M}\p{N}])\.$/u, "") : query;
+}
+
+/**
+ * The items matching `query` as typed ("acme." is "acme.codes"); only when none does, those
+ * matching it without the period at its end.
+ */
+export function filterByNameQuery<T>(
+  items: ReadonlyArray<T>,
+  query: string,
+  matches: (item: T, query: string) => boolean,
+): ReadonlyArray<T> {
+  const typed = items.filter((item) => matches(item, query));
+  if (typed.length > 0) return typed;
+  const trimmed = withoutTrailingPeriod(query);
+  return trimmed === query ? typed : items.filter((item) => matches(item, trimmed));
 }
 
 /** The words of a folded exact query, or null when the query is not exact. */
@@ -1018,12 +1029,16 @@ interface PreparedQueryTokens {
   readonly phraseCharMask: number;
   readonly phraseBigramMask: number;
   readonly shortKeyword: boolean;
+  /** The query without the period at its end, or null when it has none. */
+  readonly trimmed: PreparedQueryTokens | null;
 }
 
 let lastQuery: PreparedQueryTokens | undefined;
 
 function queryTokens(normalizedQuery: string): PreparedQueryTokens {
   if (lastQuery?.query !== normalizedQuery) {
+    const trimmed = withoutTrailingPeriod(normalizedQuery);
+    const trimmedTokens = trimmed === normalizedQuery ? null : queryTokens(trimmed);
     const phrase = exactPhrase(normalizedQuery);
     const wordsSource = phrase ?? normalizedQuery;
     const tokens = wordsSource.split(" ").filter((token) => token.length > 0);
@@ -1071,6 +1086,7 @@ function queryTokens(normalizedQuery: string): PreparedQueryTokens {
       phraseCharMask,
       phraseBigramMask,
       shortKeyword,
+      trimmed: trimmedTokens,
     };
   }
   return lastQuery;
@@ -1976,8 +1992,7 @@ let lastPickedQuery: { readonly input: string; readonly value: string } | undefi
 export function pickedQuery(query: string): string {
   if (lastPickedQuery?.input === query) return lastPickedQuery.value;
   // Without an exact query's quotes: the cut could keep one and drop the other.
-  const folded = foldSearchQuery(query);
-  const cut = (exactPhrase(folded) ?? folded).slice(0, THREAD_SEARCH_PICK_MAX_LENGTH);
+  const cut = foldQueryWords(query).slice(0, THREAD_SEARCH_PICK_MAX_LENGTH);
   const value = (/[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut).trim();
   lastPickedQuery = { input: query, value };
   return value;
@@ -2938,6 +2953,8 @@ export interface SearchTermsMatch {
 }
 
 const KEYWORD_QUALITY = 0.65;
+// Puts even a whole name (WHOLE_NAME) below the weakest match of the query as typed (MID_WORD).
+const TRIMMED_QUERY_WEIGHT = 0.15;
 // Below this, keyword prefixes match too much: "co" or "pro" would list most
 // settings. A short query still matches a keyword it equals ("pr").
 const KEYWORD_QUERY_MIN_LENGTH = 4;
@@ -2945,6 +2962,7 @@ const KEYWORD_QUERY_MIN_LENGTH = 4;
 /**
  * Keywords count less so hidden terms cannot lift a group above a matching name.
  * Short queries need whole keywords to avoid listing most settings for common prefixes.
+ * A period at the end is forgiven like a typo, below every match of the query as typed.
  */
 export function scoreSearchTerms(
   normalizedQuery: string,
@@ -2952,6 +2970,24 @@ export function scoreSearchTerms(
   options?: { readonly typos?: boolean },
 ): SearchTermsMatch | null {
   const queryInfo = queryTokens(normalizedQuery);
+  const match = scoreTerms(queryInfo, terms, options);
+  if (match !== null || !options?.typos || queryInfo.trimmed === null) return match;
+  const trimmed = scoreTerms(queryInfo.trimmed, terms, options);
+  return (
+    trimmed && {
+      ...trimmed,
+      score: trimmed.score * TRIMMED_QUERY_WEIGHT,
+      quality: trimmed.quality * TRIMMED_QUERY_WEIGHT,
+      groupQuality: (trimmed.groupQuality ?? trimmed.quality) * TRIMMED_QUERY_WEIGHT,
+    }
+  );
+}
+
+function scoreTerms(
+  queryInfo: PreparedQueryTokens,
+  terms: ReadonlyArray<string>,
+  options?: { readonly typos?: boolean },
+): SearchTermsMatch | null {
   const short = queryInfo.shortKeyword;
   const fields: WeightedSearchField[] = new Array(terms.length);
   for (let index = 0; index < terms.length; index++) {
@@ -2961,7 +2997,7 @@ export function scoreSearchTerms(
         : // An alias typed in full ("pr") is deliberate, above a mere name prefix.
           { value: terms[index]!, weight: short ? 0.8 : 0.6, wholeWords: short, keyword: true };
   }
-  const match = matchSearchFields(normalizedQuery, fields, options, queryInfo);
+  const match = matchSearchFields(queryInfo.query, fields, options, queryInfo);
   if (match === null) return null;
   if (match.primaryRanges.length > 0) {
     return {

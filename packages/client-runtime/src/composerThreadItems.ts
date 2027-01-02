@@ -1,11 +1,7 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
-import {
-  foldMentionQuery,
-  rankSearchItems,
-  scoreThreadSearch,
-} from "@t3tools/shared/paletteSearch";
+import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import { fileBasename } from "@t3tools/shared/path";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
@@ -30,16 +26,16 @@ export function matchComposerProjectItems(input: {
   environmentId: EnvironmentId;
   query: string;
 }) {
-  const query = foldMentionQuery(input.query);
+  const query = foldSearchQuery(input.query);
   if (query.length === 0) return [];
   const exact: ComposerProjectCandidate[] = [];
   const partial: ComposerProjectCandidate[] = [];
   for (const project of input.projects) {
     if (project.environmentId !== input.environmentId || project.archivedAt || project.isScratch)
       continue;
-    const title = foldMentionQuery(project.title);
+    const title = foldSearchQuery(project.title);
     // Match the project's own folder; its parent folders are shared with every other project.
-    const folder = foldMentionQuery(fileBasename(project.workspaceRoot));
+    const folder = foldSearchQuery(fileBasename(project.workspaceRoot));
     if (title === query || folder === query) exact.push(project);
     else if (title.includes(query) || folder.includes(query)) partial.push(project);
   }
@@ -95,7 +91,7 @@ export function matchComposerThreadItems(
   },
   resolve: M = mSource,
 ): ComposerThreadItem[] {
-  const query = foldMentionQuery(input.query);
+  const query = foldSearchQuery(input.query);
   if (query.length === 0) return [];
   // Closing an unused side chat deletes it, so only one with a message is offered.
   const isOwnSideChat = (shell: ComposerThreadCandidate) =>
@@ -170,7 +166,7 @@ export function matchComposerEnvironmentItems(
   },
   resolve: M = mSource,
 ): ComposerEnvironmentItem[] {
-  const query = foldMentionQuery(input.query);
+  const query = foldSearchQuery(input.query);
   if (query.length === 0) return [];
   const paired = new Set(input.environments.map((environment) => environment.environmentId));
   const linkedOnly = Array.from(input.linkedEnvironments, ([environmentId, label]) => ({
@@ -182,7 +178,7 @@ export function matchComposerEnvironmentItems(
     .filter(
       (environment) =>
         environment.environmentId !== input.environmentId &&
-        foldMentionQuery(environment.label).includes(query),
+        foldSearchQuery(environment.label).includes(query),
     )
     .map((environment) => ({
       id: `environment:${environment.environmentId}`,
