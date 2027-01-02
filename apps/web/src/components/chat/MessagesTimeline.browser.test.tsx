@@ -1898,7 +1898,9 @@ describe("MessagesTimeline messages", () => {
       const id = button.getAttribute("aria-describedby");
       const element = id ? document.getElementById(id) : null;
       expect(element).not.toBeNull();
-      expect(element!.getAnimations({ subtree: true })).toHaveLength(0);
+      // Before its first transition the popup has no animations either, and its parent moves it.
+      expect(element!.hasAttribute("data-starting-style")).toBe(false);
+      expect(element!.parentElement!.getAnimations({ subtree: true })).toHaveLength(0);
       return element!;
     });
     await userEvent.hover(popup);
