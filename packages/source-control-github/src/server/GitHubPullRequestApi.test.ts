@@ -4011,6 +4011,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           comments: { totalCount: 0, nodes: [] },
           reviews: { totalCount: 0, nodes: [] },
           reviewThreads: { totalCount: 0 },
+          dismissals: { filteredCount: 0 },
           mergeQueueRemovals: { filteredCount: 0 },
           commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },
         }).data.repository;

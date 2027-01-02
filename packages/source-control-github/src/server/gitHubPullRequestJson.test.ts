@@ -1255,6 +1255,7 @@ describe("pull request watch fingerprints", () => {
       readonly commentEditedAt: string | null;
       readonly reviews: number;
       readonly removals: number;
+      readonly dismissals?: number;
       readonly timelineItems: number;
     }) => ({
       state: "OPEN",
@@ -1263,6 +1264,7 @@ describe("pull request watch fingerprints", () => {
       comments: { totalCount: 1, nodes: [{ lastEditedAt: input.commentEditedAt }] },
       reviews: { totalCount: input.reviews, nodes: [] },
       reviewThreads: { totalCount: 0 },
+      dismissals: { filteredCount: input.dismissals ?? 0 },
       mergeQueueRemovals: { totalCount: input.timelineItems, filteredCount: input.removals },
       commits: {
         nodes: [
@@ -1296,6 +1298,7 @@ describe("pull request watch fingerprints", () => {
       timelineItems: 3,
     };
     const before = fingerprint(base);
+    expect(fingerprint({ ...base, dismissals: 1 }).remarks).not.toBe(before.remarks);
     const checkFinished = fingerprint({ ...base, running: 1, failed: 1 });
     const summaryEdited = fingerprint({ ...base, commentEditedAt: "2026-10-05T23:47:43Z" });
     const replied = fingerprint({ ...base, reviews: 2 });

@@ -228,6 +228,9 @@ fragment WatchFields on PullRequest {
       lastEditedAt
     }
   }
+  dismissals: timelineItems(itemTypes: [REVIEW_DISMISSED_EVENT]) {
+    filteredCount
+  }
   reviews(last: 100) {
     totalCount
     nodes {

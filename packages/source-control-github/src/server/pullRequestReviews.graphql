@@ -238,6 +238,7 @@ fragment ReviewThreadsFields on PullRequest {
     }
     nodes {
       ... on ReviewDismissedEvent {
+        createdAt
         dismissalMessage
         review {
           id
@@ -311,6 +312,7 @@ query ReviewDismissals($owner: String!, $name: String!, $number: Int!, $after: S
         }
         nodes {
           ... on ReviewDismissedEvent {
+            createdAt
             dismissalMessage
             review {
               id
@@ -443,6 +445,7 @@ fragment PullRequestConversationFields on PullRequest {
     }
     nodes {
       ... on ReviewDismissedEvent {
+        createdAt
         dismissalMessage
         review {
           id

@@ -260,6 +260,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.awaitingApproval ?? []).join("\n") === (right.awaitingApproval ?? []).join("\n") &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
+    (left.activeReviewIds ?? []).join("\n") === (right.activeReviewIds ?? []).join("\n") &&
     left.reportedPreMergeFailures?.remarkId === right.reportedPreMergeFailures?.remarkId &&
     left.reportedPreMergeFailures?.digest === right.reportedPreMergeFailures?.digest &&
     left.conflicting === right.conflicting &&
@@ -823,7 +824,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           ...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)),
         );
         for (const comment of page.comments) {
-          if (Date.parse(comment.editedAt ?? comment.createdAt) >= since) {
+          // An old review can be dismissed without a new timestamp.
+          if (
+            comment.kind === "review" ||
+            Date.parse(comment.editedAt ?? comment.createdAt) >= since
+          ) {
             pending.comments.set(comment.id, comment);
           }
         }

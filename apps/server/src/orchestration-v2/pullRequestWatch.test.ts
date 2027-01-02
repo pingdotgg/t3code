@@ -306,6 +306,37 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
+  it.each(["DISMISSED", "dismissed"])(
+    "reports %s once even for a review predating the watch",
+    (reviewState) => {
+      const review = {
+        ...remark("reviewer", "2026-10-02T11:00:00Z"),
+        kind: "review" as const,
+        reviewState: "CHANGES_REQUESTED",
+      };
+      const dismissed = { ...review, reviewState, body: "Finding fixed." };
+      const baseline = evaluatePullRequestWatch(watch({ awaitingBaseline: "all" }), detail({}), [
+        review,
+      ]);
+      const skipped = evaluatePullRequestWatch(baseline.next, detail({}), null);
+      const paginated = evaluatePullRequestWatch(skipped.next, detail({}), []);
+      const report = evaluatePullRequestWatch(paginated.next, detail({}), [dismissed]);
+      assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [dismissed] }]);
+      assert.include(
+        pullRequestWatchMessage({
+          number: 1,
+          url: "https://github.com/o/r/pull/1",
+          baseBranch: "main",
+          headSha: report.next.headSha,
+          report,
+        }).text,
+        'review dismissed: "Finding fixed."',
+      );
+      assert.deepEqual(evaluatePullRequestWatch(report.next, detail({}), [dismissed]).changes, []);
+      assert.deepEqual(evaluatePullRequestWatch(watch({}), detail({}), [dismissed]).changes, []);
+    },
+  );
+
   it("reports a conflict and new remarks on the first read while baselining checks", () => {
     const green = detail({
       checks: [check("test", "success")],
