@@ -41,14 +41,24 @@ const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   },
 };
 
-/** `https://<site>.atlassian.net/browse/<PROJECT>-<n>`, keeping the site as the workspace. */
+/**
+ * `https://<site>.atlassian.net/browse/<PROJECT>-<n>`, keeping the site as the workspace. Under
+ * `/jira` the site also links an issue as the end of a path or as a board's `selectedIssue`.
+ */
 export function parseJiraIssueUrl(url: URL) {
   const site = url.hostname.toLowerCase();
   if (url.protocol !== "https:" || !site.endsWith(`.${DESCRIPTOR.host}`)) return null;
-  const [, resource, key] = url.pathname.split("/");
-  if (resource !== "browse" || key === undefined) return null;
-  const scope = /^([A-Z][A-Z0-9_]*)-[1-9][0-9]*$/.exec(key)?.[1];
-  return scope === undefined ? null : { host: DESCRIPTOR.host, workspace: site, scope, key };
+  const path = url.pathname.split("/");
+  const named =
+    path[1] === "jira"
+      ? url.searchParams.get("selectedIssue") || path.at(-1)
+      : path[1] === "browse"
+        ? path[2]
+        : undefined;
+  const [key, scope] = /^([A-Z][A-Z0-9_]*)-[1-9][0-9]*$/.exec(named ?? "") ?? [];
+  return key === undefined || scope === undefined
+    ? null
+    : { host: DESCRIPTOR.host, workspace: site, scope, key };
 }
 
 /** No reactions or development panel: Jira Cloud's public API serves neither. */
