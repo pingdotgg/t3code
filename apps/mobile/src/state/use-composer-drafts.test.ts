@@ -98,7 +98,13 @@ const composerDraftFileMocks = vi.hoisted(() => {
       parentDirectory = null;
       uri = "file:///documents/attachment.png";
 
+      constructor(readonly source?: unknown) {}
+
       create() {}
+
+      async digest() {
+        return String(this.source).includes("edited") ? "digest-edited" : "digest-original";
+      }
 
       async copy() {}
 
@@ -199,6 +205,7 @@ import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
+  withLookalikeDigests,
   getComposerDraftAfterSelection,
   archiveCloudComposerDrafts,
   clearComposerDraftContent,
@@ -813,6 +820,45 @@ describe("mobile composer drafts", () => {
     expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe(true);
     expect(getComposerDraftSnapshot(threadKey).attachments).toEqual(images);
     expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([]);
+
+    // A file the full thread already holds needs no room, whether an option or Stop moves it.
+    const file = (id: string, name: string) => ({
+      id,
+      type: "file" as const,
+      name,
+      mimeType: "text/plain",
+      sizeBytes: 3,
+      fileUri: `file:///${id}.txt`,
+    });
+    const fullKey = "environment-1:full-files-thread";
+    const answerKey = "environment-1:full-files-question";
+    const cleanup = Promise.withResolvers<void>();
+    composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
+      cleanup.resolve();
+      return undefined;
+    });
+    appAtomRegistry.set(composerDraftsAtom, {
+      ...appAtomRegistry.get(composerDraftsAtom),
+      [fullKey]: {
+        text: "",
+        attachments: Array.from({ length: 100 }, (_, index) =>
+          file(`held-${index}`, `notes-${index}.txt`),
+        ),
+      },
+    });
+    const heldIds = () => getComposerDraftSnapshot(fullKey).attachments.map(({ id }) => id);
+    const before = heldIds();
+    const picked = await withLookalikeDigests([file("again", "notes-0.txt")]);
+    appendComposerDraftAttachments(answerKey, picked);
+    appendUnsentQuestionAttachments(fullKey, picked, { uncapped: true });
+    expect(heldIds()).toEqual(before);
+    expect(moveQuestionAttachmentsToThread(answerKey, fullKey)).toBe(true);
+    expect(heldIds()).toEqual(before);
+    await cleanup.promise;
+
+    const edited = await withLookalikeDigests([file("edited", "notes-0.txt")]);
+    appendUnsentQuestionAttachments(fullKey, edited, { uncapped: true });
+    expect(heldIds()).toEqual([...before, "edited"]);
   });
 
   it("releases a selected file when replaced by attachment", async () => {
@@ -972,17 +1018,22 @@ describe("mobile composer drafts", () => {
       [draftKey]: { text: "", attachments: [makeVideo("held")] },
     });
 
-    expect(
-      appendComposerDraftAttachments(draftKey, [makeVideo("again"), makeVideo("again-2")]),
-    ).toBe(0);
+    // An edited file can keep its name and size, so only its contents tell it from a repeat.
+    const picked = await withLookalikeDigests([
+      makeVideo("again"),
+      makeVideo("edited"),
+      makeVideo("again-2"),
+    ]);
+    expect(appendComposerDraftAttachments(draftKey, picked)).toBe(0);
     expect(appAtomRegistry.get(composerDraftsAtom)[draftKey]?.attachments).toEqual([
-      makeVideo("held"),
+      { ...makeVideo("held"), contentDigest: "digest-original" },
+      { ...makeVideo("edited"), contentDigest: "digest-edited" },
     ]);
     await cleanup.promise;
     expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(makeVideo("again").fileUri);
 
     appendComposerDraftAttachments(draftKey, [makeVideo("restored")], { restore: true });
-    expect(appAtomRegistry.get(composerDraftsAtom)[draftKey]?.attachments).toHaveLength(2);
+    expect(appAtomRegistry.get(composerDraftsAtom)[draftKey]?.attachments).toHaveLength(3);
 
     // Every native paste is named pasted-image.png, so only the bytes tell two pastes apart.
     const makePaste = (id: string, base64: string) => ({

@@ -31,6 +31,7 @@ import {
   getComposerDraftAfterSelection,
   getComposerDraftSnapshot,
   type ComposerDraftInsertion,
+  withLookalikeDigests,
 } from "./use-composer-drafts";
 import { selectDraftServerAttachments } from "./composerAttachmentLimits";
 import { startComposerDraftOperation } from "./composerDraftOperations";
@@ -67,9 +68,10 @@ export function useComposerAttachmentActions(props: {
   const append = async (
     key: string,
     operation: ComposerDraftOperationHandle,
-    prepared: ReadonlyArray<DraftComposerAttachment>,
+    picked: ReadonlyArray<DraftComposerAttachment>,
     insertion: ComposerDraftInsertion,
   ): Promise<{ readonly rejected: number; readonly problems: ReadonlyArray<string> }> => {
+    const prepared = await withLookalikeDigests(picked);
     if (operation.signal.aborted) {
       await removeFiles(prepared);
       return { rejected: 0, problems: [] };

@@ -135,6 +135,34 @@ export async function composerFilesHaveSameBytes(left: File, right: File): Promi
   return true;
 }
 
+// Two picks of one file are different File objects; each links to one whose bytes matched.
+const sameContentFiles = new WeakMap<File, File>();
+
+function contentFile(file: File): File {
+  const linked = sameContentFiles.get(file);
+  return linked ? contentFile(linked) : file;
+}
+
+/** Only true once {@link linkFilesWithSameBytes} has compared them, or for one File. */
+export function isKnownSameContent(left: File, right: File): boolean {
+  return contentFile(left) === contentFile(right);
+}
+
+/** Remembers which of `others` hold the same bytes, for moves that cannot wait for a read. */
+export async function linkFilesWithSameBytes(
+  file: File,
+  others: ReadonlyArray<File>,
+): Promise<void> {
+  for (const other of others) {
+    if (isKnownSameContent(file, other) || !(await composerFilesHaveSameBytes(file, other))) {
+      continue;
+    }
+    if (!isKnownSameContent(file, other)) {
+      sameContentFiles.set(contentFile(other), contentFile(file));
+    }
+  }
+}
+
 export async function readComposerImageBytes(file: File): Promise<void> {
   // An unreadable file keeps matching only itself.
   const bytes = await file.arrayBuffer().catch(() => null);

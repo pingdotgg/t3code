@@ -16,6 +16,7 @@ import {
   clearComposerDraft,
   getComposerDraftSnapshot,
   releaseUnusedComposerAttachmentFiles,
+  withLookalikeDigests,
 } from "./use-composer-drafts";
 
 const imagePreparations = new Map<string, Set<(threadKey: string | null) => void>>();
@@ -45,15 +46,16 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
       result: { attachments: ReadonlyArray<DraftComposerAttachment>; error: string | null },
       scope: QuestionAttachmentScope,
     ) => {
+      const attachments = await withLookalikeDigests(result.attachments);
       const target = currentDestination();
       if (target === null || (target === key && !scope.isActive())) {
-        await releaseUnusedComposerAttachmentFiles(result.attachments);
+        await releaseUnusedComposerAttachmentFiles(attachments);
         return { error: null, rejected: 0 };
       }
       const rejected =
         target === key
-          ? scope.append(result.attachments, addition)
-          : appendUnsentQuestionAttachments(target, result.attachments, { addition });
+          ? scope.append(attachments, addition)
+          : appendUnsentQuestionAttachments(target, attachments, { addition });
       return { error: result.error, rejected };
     },
     finish: () => {

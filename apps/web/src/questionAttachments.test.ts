@@ -104,6 +104,25 @@ it("keeps a download held before its attachments were set aside out of the next 
   expect(useQuestionAttachmentPreparation.getState().counts[key] ?? 0).toBe(0);
 });
 
+it("keeps every version of an edited file when an option sets the answer aside", () => {
+  const store = useComposerDraftStore.getState();
+  const thread = { environmentId, threadId };
+  const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
+  const notes = (id: string) => ({
+    type: "file" as const,
+    id,
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 3,
+    file: new File([id], "notes.txt", { type: "text/plain" }),
+  });
+  store.addFiles(thread, [notes("abc")]);
+  store.addFiles(key, [notes("def"), notes("xyz")], { allowDuplicates: true });
+
+  expect(setQuestionAttachmentsAside(key, thread, thread)).toEqual(["def", "xyz"]);
+  expect(store.getComposerDraft(thread)?.files.map(({ id }) => id)).toEqual(["abc", "def", "xyz"]);
+});
+
 // Finished attachments go to the composer's draft and images still preparing to the thread's, so
 // each needs room only for its share, unless both are one draft, as on a draft thread's route.
 it.each([

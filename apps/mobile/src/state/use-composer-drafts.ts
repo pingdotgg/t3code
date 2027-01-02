@@ -81,6 +81,7 @@ import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import {
   composerAttachmentFileReferenceKey,
   isComposerAttachmentFileRetained,
+  resolveOwnedComposerAttachmentFileUri,
 } from "../lib/composerAttachmentFiles";
 import {
   registerComposerAttachmentUnusedHandler,
@@ -1693,9 +1694,73 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
   });
 }
 
+function looksLikeSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
+  return a.mimeType === b.mimeType && a.sizeBytes === b.sizeBytes && a.name === b.name;
+}
+
+/**
+ * Await before appending picked files: an edited file can keep its name and size, so only its
+ * contents tell it from a repeat. Reads files only when a picked one looks like another. Covers
+ * every draft, because a question's files can move to the thread's draft with no time to read them.
+ */
+export async function withLookalikeDigests<T extends DraftComposerAttachment>(
+  picked: ReadonlyArray<T>,
+): Promise<ReadonlyArray<T>> {
+  const incoming = new Set<DraftComposerAttachment>(picked);
+  const files = [
+    ...Object.values(appAtomRegistry.get(composerDraftsAtom)).flatMap((draft) => draft.attachments),
+    ...picked,
+  ].filter((attachment) => attachment.type === "file");
+  const unread = files.filter(
+    (file) =>
+      file.contentDigest === undefined &&
+      files.some(
+        (other) =>
+          other !== file &&
+          (incoming.has(file) || incoming.has(other)) &&
+          looksLikeSameAttachment(other, file),
+      ),
+  );
+  if (unread.length === 0) return picked;
+  const { File, Paths } = await import("expo-file-system");
+  const digests = new Map<string, string>();
+  await Promise.all(
+    unread.map(async ({ id, fileUri }) => {
+      try {
+        const uri = resolveOwnedComposerAttachmentFileUri(fileUri, Paths.document.uri) ?? fileUri;
+        digests.set(id, await new File(uri).digest("SHA-256"));
+      } catch (error) {
+        console.warn("[composer-attachments] could not compare a file", error);
+      }
+    }),
+  );
+  const withDigest = <A extends DraftComposerAttachment>(attachment: A): A => {
+    const contentDigest = digests.get(attachment.id);
+    return contentDigest === undefined ? attachment : { ...attachment, contentDigest };
+  };
+  updateComposerDrafts((current) => {
+    const changed = Object.entries(current).filter(([, draft]) =>
+      draft.attachments.some(({ id }) => digests.has(id)),
+    );
+    if (changed.length === 0) return current;
+    return {
+      ...current,
+      ...Object.fromEntries(
+        changed.map(([key, draft]) => [
+          key,
+          { ...draft, attachments: draft.attachments.map(withDigest) },
+        ]),
+      ),
+    };
+  });
+  return picked.map(withDigest);
+}
+
 // Pasted images all share one name, so an image's bytes decide whether it is a repeat.
 function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
-  if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
+  if (!looksLikeSameAttachment(a, b)) return false;
+  // When only one has a digest both stay: a repeat can be removed, a dropped edit goes unseen.
+  if (a.type === "file" && b.type === "file") return a.contentDigest === b.contentDigest;
   if (a.type !== "image" || b.type !== "image") return true;
   if (a.contentDigest !== undefined && b.contentDigest !== undefined) {
     return a.contentDigest === b.contentDigest;

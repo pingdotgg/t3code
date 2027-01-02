@@ -4056,6 +4056,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       questionAttachmentTarget,
       attachmentTargetKey,
       attachmentDraftTarget,
+      composerDraftTarget,
       fileStagingLimit,
       indirectUploadRoute,
       existingAttachmentNames: activeEditingQueuedAttachments?.map(
