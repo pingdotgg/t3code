@@ -46,6 +46,7 @@ function LoadedMediaVideo(props: {
   const [attempt, setAttempt] = useState(0);
   // Expo's Android player also reports completed playback as idle.
   const [loadState, setLoadState] = useState<"pending" | "complete" | "error">("pending");
+  const [frameShown, setFrameShown] = useState(false);
   const player = useVideoPlayer(null, (player) => {
     player.staysActiveInBackground = false;
     player.preservesPitch = true;
@@ -87,6 +88,14 @@ function LoadedMediaVideo(props: {
     };
   }, [active, fullscreen, player, playback]);
   const { status } = useEvent(player, "statusChange", { status: player.status });
+  const loadedSource = useEvent(player, "sourceLoad");
+  // Android keeps playing the sound over a black frame when it cannot show the video; iOS draws its
+  // own audio-only graphic. Android can also play a track it reports as unsupported, so a drawn frame
+  // wins. `player.videoTrack` can stay null while a video plays, so it cannot tell the two apart.
+  const audioOnly =
+    Platform.OS === "android" &&
+    !frameShown &&
+    loadedSource?.availableVideoTracks.some((track) => track.isSupported) === false;
   const ready =
     loadState === "complete" &&
     (status === "readyToPlay" ||
@@ -129,7 +138,9 @@ function LoadedMediaVideo(props: {
         surfaceType="textureView"
         nativeControls
         contentFit="contain"
-        fullscreenOptions={{ enable: true }}
+        // Android's fullscreen is a separate native screen that cannot show the notice below.
+        fullscreenOptions={{ enable: !audioOnly }}
+        onFirstFrameRender={() => setFrameShown(true)}
         onFullscreenEnter={onFullscreenEnter}
         onFullscreenExit={onFullscreenExit}
         allowsPictureInPicture={false}
@@ -142,7 +153,10 @@ function LoadedMediaVideo(props: {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt`Retry video`}
-            onPress={() => setAttempt((value) => value + 1)}
+            onPress={() => {
+              setFrameShown(false);
+              setAttempt((value) => value + 1);
+            }}
             className="min-h-11 justify-center px-4"
           >
             <AppText className="text-sm text-white">
@@ -153,6 +167,12 @@ function LoadedMediaVideo(props: {
       ) : loadState === "pending" || status === "loading" ? (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
           <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
+        </View>
+      ) : audioOnly ? (
+        <View pointerEvents="none" className="absolute inset-x-0 top-0 items-center px-4 pt-3">
+          <AppText accessibilityLiveRegion="polite" className="text-center text-sm text-white/80">
+            <T>Audio only in this player</T>
+          </AppText>
         </View>
       ) : null}
     </View>

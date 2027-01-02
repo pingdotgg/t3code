@@ -18,6 +18,7 @@ export declare class VideoPlayerView extends View {
   pause(): void;
   copyVideoFrame(): Promise<void>;
   cancelVideoFrameCopy(): void;
+  /** Android reports a 0 x 0 size when it can only play the sound. */
   setOnReady(
     listener: ((width: number, height: number, durationSec: number) => void) | undefined,
   ): void;
