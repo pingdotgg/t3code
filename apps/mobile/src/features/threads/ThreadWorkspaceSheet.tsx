@@ -25,7 +25,7 @@ import { projectEnvironment } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
-import { useCanMoveThreadWorkspace, type useMissingWorkspace } from "./useThreadWorkspace";
+import { useScratchRecoverySupport, type useMissingWorkspace } from "./useThreadWorkspace";
 
 type WorkspaceTarget = {
   readonly environmentId: EnvironmentId;
@@ -42,9 +42,10 @@ export function MissingWorkspaceCard({
 }) {
   const gt = useGT();
   const navigation = useNavigation();
-  const permitted = useCanMoveThreadWorkspace(thread.environmentId);
+  const support = useScratchRecoverySupport(thread.environmentId);
+  const canLeaveProject = support === "all" || thread.lineage.sideChat !== true;
   const canMove =
-    permitted &&
+    support !== "none" &&
     thread.archivedAt === null &&
     thread.lineage.relationshipToParent !== "subagent" &&
     threadCanStartHandoff(thread.handoff);
@@ -75,7 +76,7 @@ export function MissingWorkspaceCard({
               )
             }
           />
-          {thread.lineage.sideChat !== true ? (
+          {canLeaveProject ? (
             <Button label={gt`Continue without project`} onPress={() => open("scratch")} />
           ) : null}
         </View>

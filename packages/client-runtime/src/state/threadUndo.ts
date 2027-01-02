@@ -32,6 +32,7 @@ export function begin(kind: string, threadKey: string) {
   notify();
   const isCurrent = () => currentActions.get(key) === token;
   return {
+    sequence: nextSequence(),
     isCurrent,
     finish: () => {
       if (isCurrent()) {

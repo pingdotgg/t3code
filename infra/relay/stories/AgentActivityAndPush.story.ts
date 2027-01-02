@@ -16,6 +16,77 @@ const decodeJson = (text: string) => JSON.parse(text) as Record<string, unknown>
 describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   const story = Story.make({ name: "agent-activity-and-push" });
 
+  it.effect("filters one device's Live Activity while keeping its widget and alerts global", () => {
+    const user = Story.User.ref("filtered");
+    const home = Story.Host.ref("home");
+    const work = Story.Host.ref("work");
+    const phone = Story.Device.ios("phone", {
+      label: "Phone",
+      pushToken: "phone-alert",
+      preferences: { liveActivityEnvironmentId: home.id },
+    });
+    const tablet = Story.Device.ios("tablet", { label: "Tablet" });
+    const expectCounts = (label: string, filtered: number, all: number) =>
+      Story.expect(label, ({ ctx }) => {
+        const props = (token: string) => {
+          const request = ctx.http.apnsRequests.find((req) => req.url.endsWith(token))!;
+          const aps = decodeJson(request.bodyText).aps as { "content-state": { props: string } };
+          return decodeJson(aps["content-state"].props);
+        };
+        expect(props("la-phone")).toMatchObject({
+          activeCount: filtered,
+          activities: Array.from({ length: filtered }, () => ({ environmentId: home.id })),
+        });
+        expect(props("la-tablet")).toMatchObject({ activeCount: all });
+      });
+    return story(
+      Story.User.link(user, home, { managedTunnelsEnabled: false }),
+      Story.User.link(user, work, { managedTunnelsEnabled: false }),
+      Story.User.registerDevice(user, phone),
+      Story.User.registerDevice(user, tablet),
+      Story.Host.publishActivity(work, "other"),
+      Story.Host.publishActivity(home, "selected"),
+      Story.do("read the widget and Live Activity together", (state) =>
+        state
+          .dpopHttp(
+            user,
+            Story.Dpop.ref("default"),
+            "GET",
+            "/v1/mobile/agent-activity?liveActivityEnvironmentId=home",
+          )
+          .pipe(Effect.asVoid),
+      ),
+      Story.response("only the Live Activity is filtered", (response) => {
+        expect(response.body).toMatchObject({
+          aggregate: { activeCount: 2 },
+          liveActivityAggregate: { activeCount: 1, activities: [{ environmentId: home.id }] },
+        });
+      }),
+      Story.User.registerLiveActivity(user, phone, "la-phone"),
+      Story.User.registerLiveActivity(user, tablet, "la-tablet"),
+      Story.drainApns(),
+      expectCounts("each device replays its own scope", 1, 2),
+      Story.External.clearRecorded("apns"),
+      Story.advance("5 seconds"),
+      Story.Host.publishActivity(home, "second"),
+      Story.drainApns(),
+      expectCounts("publishes update the two counts independently", 2, 3),
+      Story.External.clearRecorded("apns"),
+      Story.advance("5 seconds"),
+      Story.Host.publishActivity(work, "other", { phase: "waiting_for_approval" }),
+      Story.drainApns(),
+      Story.expect(
+        "an excluded approval still rings without touching the filtered card",
+        ({ ctx }) => {
+          const tokens = ctx.http.apnsRequests.map((req) => req.url.split("/").at(-1));
+          expect(tokens).toContain("phone-alert");
+          expect(tokens).toContain("la-tablet");
+          expect(tokens).not.toContain("la-phone");
+        },
+      ),
+    );
+  });
+
   it.effect(
     "keeps v1 devices iOS-only while v2 lists all platforms, rejects pruned Live Activity devices, and avoids spurious remote-starts",
     () => {
@@ -163,11 +234,10 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           expect(state.ctx.queues.fcmJobs).toEqual([]);
         }),
 
-        // Draining delivers production Live Activity update; quiet device gets nothing; redelivery is deduplicated.
+        // Draining delivers production Live Activity update; quiet device gets nothing.
         Story.drainApns(),
-        Story.expect("prod LA update delivered, quiet skipped, duplicate batch ignored", (state) =>
+        Story.expect("prod LA update delivered without an attempt row, quiet skipped", (state) =>
           Effect.gen(function* () {
-            expect(state.lastApnsBatch.length).toBeGreaterThan(0);
             const prodUpdate = state.ctx.http.apnsRequests.find((req) =>
               req.url.includes("api.push.apple.com/3/device/la-prod-token-1"),
             );
@@ -177,16 +247,11 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
             expect(
               state.ctx.http.apnsRequests.filter((req) => req.url.includes("push-quiet-1")),
             ).toHaveLength(0);
-
-            const beforeDup = state.ctx.http.apnsRequests.length;
-            yield* state.ctx.run(
-              Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
-                deliveries.processBatch(
-                  Stream.fromIterable(state.lastApnsBatch.map((body) => ({ body }))),
-                ),
+            expect(
+              yield* Effect.promise(() =>
+                state.ctx.db.select().from(RelaySchema.relayDeliveryAttempts),
               ),
-            );
-            expect(state.ctx.http.apnsRequests.length).toBe(beforeDup);
+            ).toEqual([]);
           }),
         ),
 
@@ -205,6 +270,20 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
             ctx.http.apnsRequests.filter((req) => req.url.includes("push-quiet-1")),
           ).toHaveLength(0);
         }),
+        Story.expect("redelivered jobs that alert do not ring twice", (state) =>
+          Effect.gen(function* () {
+            const sent = state.ctx.http.apnsRequests.map((req) => req.url);
+            expect(sent.some((url) => url.includes("la-prod-token-1"))).toBe(true);
+            yield* state.ctx.run(
+              Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
+                deliveries.processBatch(
+                  Stream.fromIterable(state.lastApnsBatch.map((body) => ({ body }))),
+                ),
+              ),
+            );
+            expect(state.ctx.http.apnsRequests).toHaveLength(sent.length);
+          }),
+        ),
 
         // APNs 410 Unregistered clears the dead Live Activity token in Postgres.
         Story.External.setApnsResponder((req) =>
@@ -552,6 +631,41 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       );
     },
   );
+
+  it.effect("drops a first Android alert when the machine is relinked while the job reads", () => {
+    const alice = Story.User.ref("user_relinked");
+    const box = Story.Host.ref("env-relinked");
+    const phone = Story.Device.android("android-relinked", { pushToken: "fcm-relinked" });
+    return story(
+      Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+      Story.User.registerDevice(alice, phone),
+      Story.ok(),
+      Story.drainFcm(),
+      Story.do("forget the registration's delivery, as before a first one", ({ ctx }) =>
+        Effect.promise(() => ctx.db.delete(RelaySchema.relayLiveActivities)),
+      ),
+      Story.External.clearRecorded("fcm"),
+      Story.Host.publishActivity(box, "thread-a", { phase: "completed" }),
+      Story.ok(),
+      Story.do("give the link a new key after the job lists activity", ({ ctx }) =>
+        Effect.sync(() => {
+          const query = ctx.pg.query.bind(ctx.pg);
+          ctx.pg.query = async (text, ...rest) => {
+            const result = await query<never>(text, ...rest);
+            if (text.includes("relay_agent_activity_rows") && text.startsWith("select")) {
+              ctx.pg.query = query;
+              await query("update relay_environment_links set environment_public_key = 'new key'");
+            }
+            return result;
+          };
+        }),
+      ),
+      Story.drainFcm({ processed: 1, acked: 1, retried: 0 }),
+      Story.expect("no alert for the old key's thread", ({ ctx }) => {
+        expect(ctx.http.fcmRequests).toEqual([]);
+      }),
+    );
+  });
 
   it.effect(
     "prunes expired activity rows, abandoned Live Activities, 30-day tokenless devices, and 30-day revoked links on cron",

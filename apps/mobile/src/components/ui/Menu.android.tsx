@@ -5,8 +5,9 @@ import type { PressableProps } from "react-native";
 import { isHeldPress } from "../../lib/heldPress";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import type { MenuProps } from "./Menu.types";
+import { ownedMenu } from "./ownedMenu";
 
-export function Menu(props: MenuProps) {
+function MenuContent(props: MenuProps) {
   if (props.shouldOpenOnLongPress && isValidElement(props.children)) {
     const child = props.children as ReactElement<
       Pick<PressableProps, "android_disableSound" | "onLongPress" | "onPress">
@@ -51,3 +52,5 @@ export function Menu(props: MenuProps) {
     </AndroidAnchoredMenu>
   );
 }
+
+export const Menu = ownedMenu(MenuContent);

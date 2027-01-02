@@ -171,6 +171,7 @@ const TOOL_COUNTS: Fields = {
 const CHATGPT: Fields = {
   flow: token,
   intent: token,
+  callbackMode: oneOf("server", "client"),
   outcome: token,
   durationMs: amount,
   failureStage: token,
@@ -372,12 +373,24 @@ export function projectEvent(
 ): ProjectedEvent | undefined {
   const spec = Object.hasOwn(EVENTS, event) ? EVENTS[event] : undefined;
   if (spec === undefined || (spec.fullOnly && tier !== "full")) return undefined;
+  // Minimal keeps individual failures only. A queued Full count cannot survive a downgrade.
+  const threadRead = event === "mcp.tool.invoked" && properties.tool === "t3_thread_read";
+  if (
+    threadRead &&
+    tier === "minimal" &&
+    (properties.outcome === "ok" || properties.batchSize !== undefined)
+  )
+    return undefined;
   const fields = tier === "full" ? { ...spec.fields, ...spec.full } : spec.fields;
   const kept: Record<string, unknown> = {};
   for (const [key, check] of Object.entries(fields)) {
     if (!Object.hasOwn(properties, key)) continue;
     const value = check(properties[key]);
     if (value !== undefined) kept[key] = value;
+  }
+  if (threadRead && tier === "full" && kept.delivery !== "inbound") {
+    kept.batchSize = 1;
+    delete kept.durationMs;
   }
   // Feedback text and its trace leave only in a report the user approved.
   if (event === "agent.feedback" && kept.userRequested !== true) {

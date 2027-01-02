@@ -192,11 +192,13 @@ export function ProviderInstanceDetail({
   instance,
   driverOption,
   provider,
+  badgeText,
   readOnly,
   canWriteSettings,
   projectOverride,
   secretSources,
   account,
+  codexCliSwitch,
   managedRuntime,
   acpProjects = NO_PROJECTS,
   hiddenModels,
@@ -219,6 +221,7 @@ export function ProviderInstanceDetail({
   /** Undefined for a driver this build does not know: its configuration is only preserved. */
   readonly driverOption: ProviderClientDefinition | undefined;
   readonly provider: ServerProvider | undefined;
+  readonly badgeText: string | undefined;
   readonly readOnly: boolean;
   readonly canWriteSettings: boolean;
   readonly projectOverride: ProjectOverrideControl | undefined;
@@ -229,6 +232,8 @@ export function ProviderInstanceDetail({
     /** Shown in place of the account while a key is used instead. */
     readonly keyRow: ReactNode;
   }) => ReactNode;
+  /** Moves Codex between its ChatGPT connection and the CLI's sign-in; null where neither applies. */
+  readonly codexCliSwitch: { readonly notice: ReactNode; readonly switchBack: ReactNode };
   /** Replaces the launch fields where T3 Code manages the runtime itself. */
   readonly managedRuntime: ReactNode;
   readonly acpProjects?: typeof NO_PROJECTS | undefined;
@@ -345,7 +350,7 @@ export function ProviderInstanceDetail({
   return (
     <>
       <header className="flex items-center gap-3 px-3 sm:px-4">
-        <ProviderTitleIcon instance={instance} />
+        <ProviderTitleIcon instance={instance} badgeText={badgeText} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <h2 dir="auto" className="truncate text-base font-semibold text-foreground">
@@ -442,10 +447,12 @@ export function ProviderInstanceDetail({
         {projectOverride ? (
           <p className="text-xs text-muted-foreground">
             <T>
-              The switch applies to this project. Everything below applies to the whole environment.
+              Turning it on or off applies to this project. Everything below applies to the whole
+              environment.
             </T>
           </p>
         ) : null}
+        {codexCliSwitch.notice}
 
         {projectOverride && accountRows && !resolveProviderInstanceEnabled(instance) ? (
           <Alert variant="info" role="note">
@@ -536,7 +543,13 @@ export function ProviderInstanceDetail({
 
         {advisory ? (
           <Alert variant={strongAdvisory ? "warning" : "info"} role="status">
-            {strongAdvisory ? <AlertTriangleIcon /> : <ArrowUpCircleIcon />}
+            {strongAdvisory ? (
+              <AlertTriangleIcon />
+            ) : advisory.checkFailed ? (
+              <InfoIcon />
+            ) : (
+              <ArrowUpCircleIcon />
+            )}
             <AlertTitle>{advisory.title}</AlertTitle>
             <AlertDescription>
               {advisory.detail ? (
@@ -589,6 +602,7 @@ export function ProviderInstanceDetail({
         className="has-[>[data-slot=settings-group]:empty]:hidden"
       >
         {accountRows}
+        {codexCliSwitch.switchBack}
         {driverOption ? (
           <div {...inertWhenReadOnly} className={cn("empty:hidden", inertWhenReadOnly.className)}>
             <ProviderSettingsForm

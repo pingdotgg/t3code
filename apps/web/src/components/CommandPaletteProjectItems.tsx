@@ -19,6 +19,7 @@ import {
   newThreadNoProjectIndex,
 } from "./CommandPalette.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { ProjectOfflineLabel } from "./ProjectEnvironmentBadge";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { COMMAND_PALETTE_META_ICON_CLASS, CommandPaletteMetaDot } from "./ThreadCommandSubtitle";
 import { textDirection } from "~/textDirection";
@@ -98,6 +99,10 @@ export function buildProjectSearchItems(
         />
       );
     },
+    renderTrailingContent: (project) =>
+      input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`)?.offline ? (
+        <ProjectOfflineLabel />
+      ) : null,
     icon: projectFaviconIcon(input),
     runProject: input.runProject,
     ...(input.pin ? { pin: input.pin } : {}),
@@ -107,6 +112,7 @@ export function buildProjectSearchItems(
 /** Projects to start a thread in or move one to, with the "No project" row in its place. */
 export function buildNewThreadInProjectItems(
   input: ProjectItemsInput & {
+    readonly searchScope: "group" | "project";
     readonly entries: ReadonlyArray<{
       readonly group: Pick<SidebarProjectSnapshot, "displayName" | "pinned">;
       readonly targetProject: Project;
@@ -128,7 +134,10 @@ export function buildNewThreadInProjectItems(
       .map(({ group, targetProject }) => ({ ...targetProject, displayName: group.displayName })),
     valuePrefix: "new-thread-in",
     searchTerms: (project) => {
-      const group = input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
+      const group =
+        input.searchScope === "group"
+          ? input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`)
+          : undefined;
       const location = input.locationByEnvironmentId.get(project.environmentId);
       return [
         ...(group?.memberProjects.flatMap((member) => {
@@ -145,6 +154,7 @@ export function buildNewThreadInProjectItems(
         current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
       />
     ),
+    renderTrailingContent: (project) => (project.offline ? <ProjectOfflineLabel /> : null),
     icon: projectFaviconIcon(input),
     runProject: input.runProject,
     ...(input.pin ? { pin: input.pin } : {}),
