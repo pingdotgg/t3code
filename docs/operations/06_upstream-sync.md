@@ -65,7 +65,7 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 5b    | libghostty-vt 1.0.2, and the two terminal fixes that wait for it                                            | Ported, 3 commits   |
 | 6     | Eight named small features, with the fixes that wait for them                                               | Ported, 19 commits  |
 | 7a    | Mobile settings: add, configure and remove providers, ACP agents, pairing links and clients                 | Ported, 8 commits   |
-| 7b    | Mobile settings: updates, model order, ACP sessions, text generators, automatic updates                     | Open                |
+| 7b    | Mobile settings: updates, model order, ACP sessions, text generators, speech model unload                   | Ported, 12 commits  |
 
 Some commits came forward because later fixes build on them: `#60345`, `#53260` and `#61030` in batch 1a, and `#59604`, `#63508` and `#63601` in batch 1b. Batch 1b also takes `#64395`, which adds migration `153_WorkflowStepMessage`. A commit that leaves out part of its upstream fix has a `Not ported:` line in its message.
 
@@ -217,7 +217,7 @@ Things to know about 5:
 - The shared parser refused a review comment stored as text when its file name came near 200 characters, and `#61450` brings that parser to mobile. `composerContextLegacy.ts` now shortens the label, which also fixes it on the web.
 - `#44708` changes the Legend List patch, so `pnpm-lock.yaml` has a new patch hash. Several fixes change Swift and Kotlin code, so a development client has to be rebuilt.
 - Waiting for later batches: the secret sheet half of `#61676` and `b002407c35` (`#63543`) for `#60929` in batch 6, and the provider half of `8430537c8e` (`#64390`) for the provider screens in batch 7.
-- These do not apply because the code they fix is not here: `f04f0d90b1` (grouped rows), `88314b2f63` and `0797977d0b` (row layout settings), `3f6a5ae1a3` (usage limits), `b6c202376d` (cache savings, which the usage page here does not show), `5b8ded7516` (Move to project), `1741338e68` and `a18bb574b5` (MCP servers and gateway), `c5a0f723eb` (suggested prompts), and `880f4ed84c`, `40c2f88e9d` and `2a616555ee` (`apps/mobile-nitro`). `687a77aa94` was here already. Two settings switches are features: `202d1247e8` (`#61215`, suggest the next prompt) is not taken, and `53c00a40b5` (`#61216`, unload the speech model) needs the older `c5ba8711d7` (`#41501`), which adds an HTTP endpoint for it.
+- These do not apply because the code they fix is not here: `f04f0d90b1` (grouped rows), `88314b2f63` and `0797977d0b` (row layout settings), `3f6a5ae1a3` (usage limits), `b6c202376d` (cache savings, which the usage page here does not show), `5b8ded7516` (Move to project), `1741338e68` and `a18bb574b5` (MCP servers and gateway), `c5a0f723eb` (suggested prompts), and `880f4ed84c`, `40c2f88e9d` and `2a616555ee` (`apps/mobile-nitro`). `687a77aa94` was here already. Two settings switches are features: `202d1247e8` (`#61215`, suggest the next prompt) is not taken, and `53c00a40b5` (`#61216`, unload the speech model) is in batch 7b, with the older `c5ba8711d7` (`#41501`) that adds its HTTP endpoint.
 
 Things to know about 5b:
 
@@ -259,6 +259,26 @@ Things to know about 7a:
 - With a project selected in the settings filter, a provider's page hides signing in and out, because those belong to the whole environment. Before this batch mobile showed them.
 - An Android emulator with one local server covered adding DeepSeek Harness and Grok, the check for Claude's config folder, the agent search, a saved key across a dropped connection, turning a provider off, deleting one, and creating and revoking a link, in English and Chinese. Installing a runtime, a real sign-in, a QR code, several environments at once and iOS have not been tried.
 - Left out: the **Sharing & access** redesign for several environments (`#64131`, `#64329`, `#64400`), usage access and usage sources (`#64336`, `#64367`), MCP arguments (`#64285`), and the GitHub Copilot parts.
+
+Things to know about 7b:
+
+- The commits are `#64315`, `#64335`, `#64320`, `#64378`, `#64422`, `#64437`, `#65032`, `#61216` and the mobile part of `#64362`, with three older ones they build on: `#41501` (the speech model endpoint), `#48333` (long session cursors) and `#48407` (a failed history import names its thread). `acpRegistry.ts` gains two optional fields, `longNextCursor` and `AcpRegistryOperationError.threadId`; older clients ignore them.
+- `c05761543b` (`#64332`) does not apply. It says that a vendor's installer changes the computer's shell profile, but Antigravity and the Codex runtime are verified downloads into AgentVela's own folder here.
+- There is no switch for installing provider updates automatically, because that feature is not here (`#64437`). Nor is there a "Show in Usage" row (`#65032`).
+- From the redesign of the provider settings (`#65586`) only one fix is here: a text generator whose address changes asks for its key again. The server clears a saved key when the address changes, and the forms used to say nothing.
+- From features that are not taken, only components are here: `FormEnvironments.tsx` and the `SecretValueSections` title (`#64367`), `scopedSwitch.ts` and `ScopedSwitchRow.tsx` (`#64400`), and `CatalogPicker` (`#35910`).
+- With a custom binary path set, the Antigravity card on the web no longer offers to install or reinstall the runtime, as in `v0.1.18`.
+- Translation keys here depend on `$context`, and upstream's keys are computed differently, so upstream translations are matched by their English text. Short words with several meanings then get the wrong one. About 20 keys were corrected, among them "Test", "Source", "Ready" and "Plan". Compare such words with their `$context` in every later port.
+- Three more flaws that `v0.1.18` still has are fixed here. On Android, a form lost its close button after a failed save, in about 12 sheets. A session of an agent that can resume but not load history, such as DeepSeek Harness, kept offering **Import** after it had been imported. Signing out of an ACP agent while its sessions were loading brought the old list back.
+- DeepSeek Harness lists sessions with its own code, so `#48333` had to be repeated in `packages/provider-dsh/src/server/status.ts`.
+- An Android emulator covered adding, editing, testing and removing a text generator, status checks, idle compaction, hiding and ordering models, a custom model, ACP sessions, and a real Codex update in a scratch npm folder. Unloading a speech model that is loaded, several environments at once, DeepSeek Harness sessions and iOS have not been tried on a device.
+
+These gaps are the same in `v0.1.18` and stay open:
+
+- An address that differs only by a trailing slash counts as a new one in the text generator form, so the form asks for the key again. The server treats both as the same address.
+- If another client changes a text generator's address during the few seconds the form takes to check it, the later save wins and its key is cleared.
+- On mobile, switching a text generator's key from a saved reference to an empty value keeps the reference. Removing the generator drops it.
+- Errors that the server reports for a text generator are in English in every language.
 
 Older commits that are not taken: `bb93db04cc` (`#56301`) needs the quota code this fork removed, `861a51a6c4` (`#26164`) is a feature this fork removed on purpose, `9c2f55756f` (`#51951`) belongs to Simlock, and `e1b810e48f` (`#48089`) saves little once `#47115` is in.
 
