@@ -15,7 +15,7 @@ import { PopupRequestError, PopupRpcs } from "../shared/PopupRpc.ts";
 import * as Automation from "./Automation.ts";
 import * as Connections from "./Connections.ts";
 import * as Dpop from "./Dpop.ts";
-import type * as PageEngine from "./PageEngine.ts";
+import * as PageEngine from "./PageEngine.ts";
 import * as PageEngineCdp from "./PageEngineCdp.ts";
 import * as PageEngineDom from "./PageEngineDom.ts";
 import { canServe, HOSTED_APP_ORIGIN } from "./PagePolicy.ts";
@@ -612,12 +612,21 @@ const layerWakeAlarm = Layer.effectDiscard(
   }),
 );
 
-/** Chromium has the debugger protocol; Firefox and Safari script the page instead. */
+/**
+ * Chromium has the debugger protocol; Firefox and Safari script the page instead. The Chrome Web
+ * Store lets text run as code only through that protocol, so its build leaves the other engine,
+ * which runs text itself, out of the bundle.
+ */
 const layerPageEngine: Layer.Layer<PageEngine.PageEngine, never, WebExtension.WebExtension> =
   Layer.unwrap(
     Effect.map(Effect.service(WebExtension.WebExtension), (api) =>
       api.debugger === undefined
-        ? PageEngineDom.layer
+        ? __T3_STORE_BUILD__
+          ? Layer.effect(
+              PageEngine.PageEngine,
+              Effect.die("This build needs Chromium's debugger API."),
+            )
+          : PageEngineDom.layer
         : PageEngineCdp.layer.pipe(
             Layer.provide(Layer.succeed(WebExtension.Debugger)(api.debugger)),
           ),

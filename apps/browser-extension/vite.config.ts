@@ -17,6 +17,7 @@ const releaseVersion = resolveTaggedSourceVersion(
 );
 const manifestVersion = /^\d+(\.\d+){0,3}/.exec(releaseVersion)?.[0] ?? "0.0.0";
 const versionDefine = { __T3_EXTENSION_VERSION__: JSON.stringify(releaseVersion) };
+const storeDefine = (store: boolean) => ({ __T3_STORE_BUILD__: String(store) });
 const ICONS = { 16: "favicon-16x16", 32: "favicon-32x32", 128: "icon-192x192" } as const;
 const iconPaths = Object.fromEntries(Object.keys(ICONS).map((size) => [size, `icons/${size}.png`]));
 
@@ -24,7 +25,7 @@ type Target = "chromium" | "firefox" | "safari";
 
 // Chromium drives pages through `debugger`. Firefox and Safari have no such API and inject
 // scripts instead, which takes access to the pages themselves.
-const manifest = (target: Target) => ({
+const manifest = (target: Target, store = false) => ({
   manifest_version: 3,
   name: "T3 Code",
   version: manifestVersion,
@@ -38,7 +39,8 @@ const manifest = (target: Target) => ({
     default_icon: { 16: iconPaths[16], 32: iconPaths[32] },
   },
   permissions: [
-    "activeTab",
+    // Access to every page already covers it, and the store asks for a reason per permission.
+    ...(store ? [] : ["activeTab"]),
     "alarms",
     "scripting",
     "storage",
@@ -115,7 +117,7 @@ const buildClassicBackground = (outDir: string) =>
     configFile: false,
     logLevel: "warn",
     root,
-    define: versionDefine,
+    define: { ...versionDefine, ...storeDefine(false) },
     build: {
       outDir,
       emptyOutDir: false,
@@ -128,6 +130,17 @@ const buildClassicBackground = (outDir: string) =>
     },
   });
 
+const copyPages = (out: string) => {
+  NodeFS.copyFileSync(NodePath.join(root, "src/popup.html"), NodePath.join(out, "popup.html"));
+  NodeFS.mkdirSync(NodePath.join(out, "icons"), { recursive: true });
+  for (const [size, name] of Object.entries(ICONS)) {
+    NodeFS.copyFileSync(
+      NodePath.join(root, `../../assets/prod/t3-black-web-${name}.png`),
+      NodePath.join(out, iconPaths[size]!),
+    );
+  }
+};
+
 /**
  * Completes `dist` and copies it once per browser, each with its own manifest. The server
  * ships these folders, and the zips for a browser on another machine.
@@ -138,14 +151,7 @@ const extensionTargets = (): Plugin => ({
   config: () => ({ define: versionDefine }),
   async closeBundle() {
     const dist = NodePath.join(root, TARGET_DIRECTORIES.chromium);
-    NodeFS.copyFileSync(NodePath.join(root, "src/popup.html"), NodePath.join(dist, "popup.html"));
-    NodeFS.mkdirSync(NodePath.join(dist, "icons"), { recursive: true });
-    for (const [size, name] of Object.entries(ICONS)) {
-      NodeFS.copyFileSync(
-        NodePath.join(root, `../../assets/prod/t3-black-web-${name}.png`),
-        NodePath.join(dist, iconPaths[size]!),
-      );
-    }
+    copyPages(dist);
     for (const [target, directory] of Object.entries(TARGET_DIRECTORIES) as Array<
       [Target, string]
     >) {
@@ -171,14 +177,54 @@ const extensionTargets = (): Plugin => ({
   },
 });
 
-export default defineConfig({
-  plugins: [extensionTargets()],
+const STORE_DIRECTORY = "dist-store";
+const DYNAMIC_CODE = /\beval\b|\bnew Function\b|\bAsyncFunction\b|\bimportScripts\b/;
+
+/** The Chrome Web Store's package: Chromium only, readable, and with no code made from text. */
+const storeTarget = (): Plugin => ({
+  name: "t3code:extension-store",
+  apply: "build",
+  config: () => ({ define: versionDefine }),
+  async closeBundle() {
+    if (releaseVersion.includes("-")) {
+      throw new Error(
+        `The store takes each version number once, so only a stable release goes there, not ${releaseVersion}.`,
+      );
+    }
+    const out = NodePath.join(root, STORE_DIRECTORY);
+    copyPages(out);
+    NodeFS.copyFileSync(
+      NodePath.join(root, "store/icon-128.png"),
+      NodePath.join(out, iconPaths[128]!),
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(out, "manifest.json"),
+      `${JSON.stringify(manifest("chromium", true), null, 2)}\n`,
+    );
+    for (const file of NodeFS.readdirSync(out, { recursive: true, encoding: "utf8" })) {
+      if (!file.endsWith(".js")) continue;
+      const found = DYNAMIC_CODE.exec(NodeFS.readFileSync(NodePath.join(out, file), "utf8"));
+      if (found !== null) throw new Error(`${file} holds ${found[0]}, which the store refuses.`);
+    }
+    NodeFS.writeFileSync(NodePath.join(root, "dist-store.zip"), await zipDirectory(out));
+  },
+});
+
+export default defineConfig(({ mode }) => ({
+  define: storeDefine(mode === "store"),
+  plugins: [mode === "store" ? storeTarget() : extensionTargets()],
   build: {
-    outDir: TARGET_DIRECTORIES.chromium,
+    outDir: mode === "store" ? STORE_DIRECTORY : TARGET_DIRECTORIES.chromium,
+    // Reviewers read the package.
+    minify: mode !== "store",
     emptyOutDir: true,
     target: ["chrome125", "firefox128", "safari16.4"],
     modulePreload: false,
     rollupOptions: {
+      // Nothing uses this engine in the store build, so its module goes too.
+      treeshake: {
+        moduleSideEffects: (id) => !(mode === "store" && id.endsWith("/PageEngineDom.ts")),
+      },
       input: { background: "src/background.ts", popup: "src/popup.ts" },
       output: {
         // The manifest and popup.html name these files. No hashes: the browser loads them from
@@ -193,4 +239,4 @@ export default defineConfig({
     environment: "node",
     include: ["src/**/*.test.ts"],
   },
-});
+}));
