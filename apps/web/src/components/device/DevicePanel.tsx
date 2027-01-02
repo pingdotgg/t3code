@@ -11,6 +11,7 @@ import { T, useGT, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
+import { selectIsPoppedOutForRef, usePopoutStore } from "~/popout/popoutStore";
 import {
   rightPanelHostRef,
   selectThreadRightPanelState,
@@ -209,6 +210,10 @@ export function DevicePanel(props: {
       platform: activeDevice.platform,
       name: activeDevice.name,
     });
+    if (selectIsPoppedOutForRef(usePopoutStore.getState(), "right-panel", props.threadRef)) {
+      closeSurface();
+      return;
+    }
     useRightPanelStore.getState().close(props.threadRef);
   };
 

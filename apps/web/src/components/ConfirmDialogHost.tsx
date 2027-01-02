@@ -4,9 +4,11 @@ import { useSyncExternalStore } from "react";
 import {
   completeConfirmDialogClose,
   readConfirmDialogState,
+  readConfirmDialogTargetDocument,
   respondToConfirmDialog,
-  subscribeConfirmDialogHost,
+  subscribeConfirmDialogHostForDocument,
 } from "../confirmDialog";
+import { usePortalContainer } from "./ui/portal-container";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -64,27 +66,26 @@ export function resolveConfirmDialogCopy(
 
 export function ConfirmDialogHost() {
   const m = useMessages();
-  const state = useSyncExternalStore(
-    subscribeConfirmDialogHost,
-    readConfirmDialogState,
-    readConfirmDialogState,
-  );
+  const ownerDocument = usePortalContainer()?.ownerDocument ?? document;
+  const subscribe = subscribeConfirmDialogHostForDocument(ownerDocument);
+  const state = useSyncExternalStore(subscribe, readConfirmDialogState, readConfirmDialogState);
+  const ownsState = state.status !== "idle" && readConfirmDialogTargetDocument() === ownerDocument;
 
-  const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
-  const confirmVariant = state.status === "idle" ? "default" : state.variant;
-  const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
-  const details = state.status === "idle" ? null : state.details;
+  const copy = resolveConfirmDialogCopy(ownsState ? state.message : "", m);
+  const confirmVariant = ownsState ? state.variant : "default";
+  const focusConfirm = ownsState && state.initialFocus === "confirm";
+  const details = ownsState ? state.details : null;
   const onCancel = () => respondToConfirmDialog(false);
   const onConfirm = () => respondToConfirmDialog(true);
 
   return (
     <AlertDialog
-      open={state.status === "confirming"}
+      open={ownsState && state.status === "confirming"}
       onOpenChange={(open) => {
-        if (!open) onCancel();
+        if (!open && ownsState) onCancel();
       }}
       onOpenChangeComplete={(open) => {
-        if (!open) completeConfirmDialogClose();
+        if (!open && ownsState) completeConfirmDialogClose();
       }}
     >
       <AlertDialogPopup>

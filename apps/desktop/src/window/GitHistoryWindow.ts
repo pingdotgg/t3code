@@ -116,6 +116,7 @@ export interface GitHistoryWindowsController {
     frameName: string,
     reveal: (window: Electron.BrowserWindow) => Effect.Effect<void>,
   ) => Effect.Effect<boolean>;
+  readonly getLiveWindows: () => readonly Electron.BrowserWindow[];
   readonly flushAllBounds: Effect.Effect<void>;
 }
 
@@ -283,6 +284,18 @@ export const makeGitHistoryWindowsController = Effect.fn(
         return true;
       },
     ),
+
+    getLiveWindows: () => {
+      const live: Electron.BrowserWindow[] = [];
+      for (const [frameName, child] of liveWindowsByFrame) {
+        if (child.isDestroyed()) {
+          liveWindowsByFrame.delete(frameName);
+          continue;
+        }
+        live.push(child);
+      }
+      return live;
+    },
 
     flushAllBounds: Effect.gen(function* () {
       for (const flush of pendingFlushes.values()) {

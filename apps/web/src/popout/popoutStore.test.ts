@@ -86,6 +86,22 @@ describe("popoutStore context tracking and pinning", () => {
     expect(selectIsPoppedOutForRef(unpinnedState, "terminal-drawer", THREAD_B)).toBe(true);
   });
 
+  it("retargets pinnedRef and lastActiveRef when a draft changes environment or threadId", () => {
+    const store = usePopoutStore.getState();
+    store.resetForTests();
+    const migratedRef = scopeThreadRef(EnvironmentId.make("env-2"), ThreadId.make("thread-a-new"));
+
+    store.setActiveContext("right-panel", THREAD_A);
+    store.togglePin("right-panel");
+    store.setActiveContext("terminal-drawer", THREAD_A);
+
+    store.retargetThreadRef(THREAD_A, migratedRef);
+    const next = usePopoutStore.getState();
+    expect(next.rightPanel.pinnedRef).toEqual(migratedRef);
+    expect(next.rightPanel.lastActiveRef).toEqual(migratedRef);
+    expect(next.terminalDrawer.lastActiveRef).toEqual(migratedRef);
+  });
+
   it("disables all popout selectors and window opens when isElectron is false", async () => {
     vi.resetModules();
     vi.doMock("~/env", () => ({ isElectron: false }));

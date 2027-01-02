@@ -5,6 +5,7 @@ import {
 import type { ProjectEntry } from "@t3tools/contracts";
 
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
+import { isElementOfAnyWindow, isNodeOfAnyWindow } from "~/lib/ownerWindow";
 
 interface FileSystemEntryLike {
   readonly isFile: boolean;
@@ -203,7 +204,7 @@ export function makeExternalUploadDropHandlers(host: {
     resolveDropTargetDirectory({
       composedPath: event.nativeEvent.composedPath(),
       entryKinds: host.entryKinds,
-      rootElement: event.currentTarget instanceof Element ? event.currentTarget : null,
+      rootElement: isElementOfAnyWindow(event.currentTarget) ? event.currentTarget : null,
       clientX: event.clientX,
       clientY: event.clientY,
     });
@@ -253,7 +254,7 @@ export function makeExternalUploadDropHandlers(host: {
     }) {
       if (host.dropTargetDirectory === null) return;
       if (
-        event.relatedTarget instanceof Node &&
+        isNodeOfAnyWindow(event.relatedTarget) &&
         event.currentTarget.contains(event.relatedTarget)
       ) {
         return;

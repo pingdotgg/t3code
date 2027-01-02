@@ -37,6 +37,7 @@ import {
 
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { observeResize } from "~/lib/observeResize";
+import { isElementOfAnyWindow, isHTMLElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
@@ -119,7 +120,7 @@ const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
 
 function isOwnFocusTarget(list: HTMLElement, listId: string, node: EventTarget | null) {
   return (
-    node instanceof Element &&
+    isElementOfAnyWindow(node) &&
     (list.contains(node) || node.closest(`[aria-controls="${CSS.escape(listId)}"]`) !== null)
   );
 }
@@ -248,7 +249,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
         onScrollCapture={(event) => {
           // Keeping the highlighted row in view must not close the tooltip it just opened.
           if (
-            event.target instanceof HTMLElement &&
+            isHTMLElementOfAnyWindow(event.target) &&
             event.target.scrollTop === highlightScrollTopRef.current
           ) {
             return;

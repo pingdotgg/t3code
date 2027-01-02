@@ -1,8 +1,10 @@
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { type ScopedThreadRef } from "@t3tools/contracts";
+import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "./lib/storage";
+import { selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 import {
   DEFAULT_THREAD_TERMINAL_HEIGHT,
   DEFAULT_THREAD_TERMINAL_ID,
@@ -339,10 +341,14 @@ function upsertTerminalIntoGroups(
   });
 }
 
-function setThreadTerminalOpen(state: ThreadTerminalUiState, open: boolean): ThreadTerminalUiState {
+function setThreadTerminalOpen(
+  state: ThreadTerminalUiState,
+  open: boolean,
+  initialTerminalId = DEFAULT_THREAD_TERMINAL_ID,
+): ThreadTerminalUiState {
   const normalized = normalizeThreadTerminalUiState(state);
   if (open && normalized.terminalIds.length === 0) {
-    return upsertTerminalIntoGroups(normalized, DEFAULT_THREAD_TERMINAL_ID, "new");
+    return upsertTerminalIntoGroups(normalized, initialTerminalId, "new");
   }
   if (normalized.terminalOpen === open) return normalized;
   return { ...normalized, terminalOpen: open };
@@ -697,11 +703,24 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
             get().terminalUiStateByThreadKey,
             threadRef,
           );
+          const panelTerminalIds =
+            open && terminalState.terminalIds.length === 0
+              ? selectThreadRightPanelState(
+                  useRightPanelStore.getState().byThreadKey,
+                  threadRef,
+                ).surfaces.flatMap((surface) =>
+                  surface.kind === "terminal" ? surface.terminalIds : [],
+                )
+              : [];
+          const initialTerminalId =
+            panelTerminalIds.length > 0
+              ? nextTerminalId(panelTerminalIds)
+              : DEFAULT_THREAD_TERMINAL_ID;
           updateTerminal(
             threadRef,
-            (state) => setThreadTerminalOpen(state, open),
+            (state) => setThreadTerminalOpen(state, open, initialTerminalId),
             open && terminalState.terminalIds.length === 0
-              ? { terminalId: DEFAULT_THREAD_TERMINAL_ID, suppressed: false }
+              ? { terminalId: initialTerminalId, suppressed: false }
               : undefined,
           );
         },

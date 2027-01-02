@@ -24,6 +24,7 @@ export interface PopoutStoreState {
   readonly setOpen: (kind: DesktopPopoutWindowKind, open: boolean) => void;
   readonly togglePin: (kind: DesktopPopoutWindowKind) => void;
   readonly setPinnedRef: (kind: DesktopPopoutWindowKind, ref: ScopedThreadRef | null) => void;
+  readonly retargetThreadRef: (from: ScopedThreadRef, to: ScopedThreadRef) => void;
   readonly resetForTests: () => void;
 }
 
@@ -157,6 +158,21 @@ export const usePopoutStore = create<PopoutStoreState>()(
           const current = state[field];
           if (sameRef(current.pinnedRef, ref)) return state;
           return { [field]: { ...current, pinnedRef: ref } };
+        });
+      },
+      retargetThreadRef: (from, to) => {
+        if (sameRef(from, to)) return;
+        set((state) => {
+          const updateEntry = (entry: PopoutWindowEntry): PopoutWindowEntry => {
+            const nextPinned = sameRef(entry.pinnedRef, from) ? to : entry.pinnedRef;
+            const nextActive = sameRef(entry.lastActiveRef, from) ? to : entry.lastActiveRef;
+            if (nextPinned === entry.pinnedRef && nextActive === entry.lastActiveRef) return entry;
+            return { ...entry, pinnedRef: nextPinned, lastActiveRef: nextActive };
+          };
+          const nextRight = updateEntry(state.rightPanel);
+          const nextTerminal = updateEntry(state.terminalDrawer);
+          if (nextRight === state.rightPanel && nextTerminal === state.terminalDrawer) return state;
+          return { rightPanel: nextRight, terminalDrawer: nextTerminal };
         });
       },
       resetForTests: () =>

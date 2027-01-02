@@ -7,7 +7,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
+import { getTerminalLabel, resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useRouter } from "@tanstack/react-router";
 import { msg, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
@@ -17,10 +17,12 @@ import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
 import type { DeveloperTool } from "~/components/developer-tools/toolboxStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { isPreviewAvailableFor } from "~/browser/previewRuntime";
-import { openDeviceSetupDialog } from "~/components/chat/ChatOverlayHosts";
-import { RightPanelSurfaceContent } from "~/components/chat/RightPanelSurfaceContent";
+import { DeviceSetupDialogHost, openDeviceSetupDialog } from "~/components/chat/ChatOverlayHosts";
+import { ThreadRightPanelSurfaceContent } from "~/components/chat/ThreadWorkspaceReaders";
 import { needsDeviceSetup } from "~/components/chat/useRightPanelActions";
 import { addBrowserSurface } from "~/components/preview/addBrowserSurface";
+import { dispatchPreviewAction } from "~/components/preview/previewActionBus";
+import { LinkPullRequestDialogHost } from "~/components/pullRequest/LinkPullRequestDialog";
 import { threadPullRequestPanelTarget } from "~/components/pullRequest/pullRequestDetail.logic";
 import { useThreadLinkedPullRequest } from "~/components/pullRequest/useThreadLinkedPullRequest";
 import { RightPanelTabs, type RightPanelTabsHandle } from "~/components/RightPanelTabs";
@@ -29,13 +31,16 @@ import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore, type ComposerImageAttachment } from "~/composerDraftStore";
 import { useDiffPanelStore } from "~/diffPanelStore";
 import { FileMetadataThreadProvider } from "~/hooks/FileMetadataThreadProvider";
+import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useOpenSurfaceInMainView } from "~/hooks/useOpenSurfaceInMainView";
 import { useRightPanelSurfaceClose } from "~/hooks/useRightPanelSurfaceClose";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
 import { shortcutLabelForCommand } from "~/keybindings";
+import { copyActiveReference } from "~/lib/copyThreadReference";
 import { cycleThreadTerminal } from "~/lib/cycleThreadTerminal";
+import { confirmTerminalClose } from "~/lib/terminalCloseConfirm";
 import { focusActivePanelTerminal, focusTerminal } from "~/lib/terminalFocus";
 import {
   readThreadPreviewState,
@@ -43,7 +48,7 @@ import {
   useThreadPreviewState,
 } from "~/previewStateStore";
 import {
-  selectActiveRightPanelSurface,
+  selectSelectedRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
@@ -61,7 +66,7 @@ import { readLoadedDeviceState } from "~/state/device";
 import { useProject, useQuietThreadProjection, useQuietThreadShell } from "~/state/entities";
 import { previewEnvironment } from "~/state/preview";
 import { serverEnvironment } from "~/state/server";
-import { useEnvironmentScope } from "~/state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useKnownTerminalSessions } from "~/state/terminalSessions";
 import { useTerminalUiStateStore } from "~/terminalUiStateStore";
 import { MAX_TERMINALS_PER_GROUP } from "~/types";
@@ -77,6 +82,10 @@ import {
   makePopoutShortcutContext,
   useRightPanelPopoutCommandHandler,
 } from "./SharedListRightPanelPopout";
+import { useThreadTerminalLaunchContext } from "./terminalLaunchContext";
+import { usePopoutThreadWorkspace } from "./usePopoutThreadWorkspace";
+
+const EMPTY_PENDING_FILE_SURFACES: ReadonlySet<string> = new Set();
 
 export function ThreadRightPanelPopout(props: {
   readonly threadRef: ScopedThreadRef;
@@ -102,7 +111,7 @@ export function ThreadRightPanelPopout(props: {
     selectThreadRightPanelState(state.byThreadKey, threadRef),
   );
   const activeSurface = useRightPanelStore((state) =>
-    selectActiveRightPanelSurface(state.byThreadKey, threadRef),
+    selectSelectedRightPanelSurface(state.byThreadKey, threadRef),
   );
   const previewState = useThreadPreviewState(threadRef);
   const knownTerminals = useKnownTerminalSessions({
@@ -123,16 +132,31 @@ export function ThreadRightPanelPopout(props: {
   const terminalActions = useThreadTerminalActions(threadRef);
   const storeCloseTerminal = useTerminalUiStateStore((state) => state.closeTerminal);
   const openSurfaceInMainView = useOpenSurfaceInMainView(threadRef);
-  const [pendingFileSurfaceIds, setPendingFileSurfaceIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [pendingFileSurfaceIdsByScope, setPendingFileSurfaceIdsByScope] = useState<
+    ReadonlyMap<string, ReadonlySet<string>>
+  >(() => new Map());
   const closeHandlers = useRightPanelSurfaceClose({ threadRef, terminalLabelsById });
   const getShortcutContext = useStableCallback(makePopoutShortcutContext(childDocument));
 
   const worktreePath = serverShell?.worktreePath ?? draftThread?.worktreePath ?? null;
   const workspaceRoot = worktreePath ?? project?.workspaceRoot ?? undefined;
+  const pendingFilesScopeKey = workspaceRoot ? `${environmentId}:${workspaceRoot}` : null;
+  const pendingFileSurfaceIds =
+    (pendingFilesScopeKey ? pendingFileSurfaceIdsByScope.get(pendingFilesScopeKey) : undefined) ??
+    EMPTY_PENDING_FILE_SURFACES;
   const isServerThread = serverShell !== null;
-  const diffAvailable = isServerThread && project !== null;
+  const popoutWorkspace = usePopoutThreadWorkspace({
+    threadRef,
+    serverShell,
+    runs: serverStructure?.projection.runs ?? [],
+    project,
+    serverConfig,
+    worktreePath,
+    workspaceRoot,
+    terminalActions,
+  });
+  const diffAvailable = popoutWorkspace.diffAvailable;
+  const terminalLaunchContext = useThreadTerminalLaunchContext(threadRef);
   const pullRequestsCapabilityKnown = serverConfig !== null;
   const supportsPullRequests = serverConfig?.environment.capabilities.pullRequests === true;
   const visiblePullRequests = visibleThreadPullRequests(serverShell?.pullRequests ?? []);
@@ -144,7 +168,7 @@ export function ThreadRightPanelPopout(props: {
     projectId,
     projectRepository,
     threadBranch: serverShell?.branch ?? draftThread?.branch ?? null,
-    gitStatus: null,
+    gitStatus: popoutWorkspace.gitStatus ?? null,
   });
   const pullRequestTarget = projectId
     ? threadPullRequestPanelTarget({
@@ -250,24 +274,71 @@ export function ThreadRightPanelPopout(props: {
     });
   });
 
-  const handleFilePendingChange = useStableCallback((relativePath: string, pending: boolean) => {
+  const handleFilePendingChange = (relativePath: string, pending: boolean) => {
+    if (!pendingFilesScopeKey) return;
     const id = `file:${relativePath}`;
-    setPendingFileSurfaceIds((current) => {
-      if (current.has(id) === pending) return current;
-      const next = new Set(current);
-      if (pending) next.add(id);
-      else next.delete(id);
+    setPendingFileSurfaceIdsByScope((current) => {
+      const existing = current.get(pendingFilesScopeKey);
+      if ((existing?.has(id) ?? false) === pending) return current;
+      const next = new Map(current);
+      const nextIds = new Set(existing);
+      if (pending) nextIds.add(id);
+      else nextIds.delete(id);
+      if (nextIds.size === 0) next.delete(pendingFilesScopeKey);
+      else next.set(pendingFilesScopeKey, nextIds);
       return next;
     });
+  };
+
+  const readActiveCopyTarget = useActiveCopyReferenceReader({
+    panelRef: threadRef,
+    workspaceRoot: workspaceRoot ?? null,
+    thread: serverShell
+      ? {
+          threadRef,
+          title: serverShell.title,
+          pullRequests: visiblePullRequests,
+          linkedPullRequestUrl: linkedPullRequest?.url ?? null,
+        }
+      : null,
   });
 
   useRightPanelPopoutCommandHandler((command, event) => {
+    if (command === "thread.copyReference") {
+      const target = readActiveCopyTarget();
+      if (target === null) return false;
+      if (!event.repeat) void copyActiveReference(target, { notifySuccess: true });
+      return true;
+    }
     if (command === "rightPanel.close") {
       if (!activeSurface) return false;
       if (!event.repeat && !tabsRef.current?.closeSelectedTabs()) {
         closeHandlers.closeSurface(activeSurface);
       }
       return true;
+    }
+    if (command === "preview.find") {
+      if (activeSurface?.kind !== "preview" && activeSurface?.kind !== "files") return false;
+      if (!event.repeat) dispatchPreviewAction("find", childDocument);
+      return true;
+    }
+    if (activeSurface?.kind === "preview") {
+      const previewAction =
+        command === "preview.refresh"
+          ? "refresh"
+          : command === "preview.focusUrl"
+            ? "focus-url"
+            : command === "preview.zoomIn"
+              ? "zoom-in"
+              : command === "preview.zoomOut"
+                ? "zoom-out"
+                : command === "preview.resetZoom"
+                  ? "reset-zoom"
+                  : null;
+      if (previewAction) {
+        if (!event.repeat) dispatchPreviewAction(previewAction, childDocument);
+        return true;
+      }
     }
     if (activeSurface?.kind !== "terminal") return false;
     if (command === "terminal.previous") {
@@ -288,7 +359,16 @@ export function ThreadRightPanelPopout(props: {
       return true;
     }
     if (command === "terminal.close") {
-      if (!event.repeat) closePanelTerminal(activeSurface.activeTerminalId);
+      const targetTerminalId = activeSurface.activeTerminalId;
+      if (!event.repeat) {
+        const label =
+          terminalLabelsById.get(targetTerminalId) ?? getTerminalLabel(targetTerminalId, m);
+        void confirmTerminalClose([label]).then((confirmed) => {
+          if (confirmed && readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
+            closePanelTerminal(targetTerminalId);
+          }
+        });
+      }
       return true;
     }
     return false;
@@ -374,12 +454,12 @@ export function ThreadRightPanelPopout(props: {
           if (
             needsDeviceSetup(readLoadedDeviceState(environmentId), serverConfig?.settings ?? null)
           ) {
-            openDeviceSetupDialog(threadKey);
-            focusMainWindowWorkspace();
+            openDeviceSetupDialog(threadKey, childDocument);
             return;
           }
           useRightPanelStore.getState().open(threadRef, "device");
         }}
+        onAddSideChat={popoutWorkspace.sideChatsOffered ? popoutWorkspace.openSideChat : undefined}
         onAddTool={
           isElectron
             ? (tool: DeveloperTool) => useRightPanelStore.getState().openTool(threadRef, tool)
@@ -392,8 +472,10 @@ export function ThreadRightPanelPopout(props: {
         pullRequestAvailable={supportsPullRequests && pullRequestTarget !== null}
         pullRequestsAvailable={linkedItemsAvailable}
         deviceAvailable
+        sideChatAvailable={popoutWorkspace.sideChatAvailable}
+        sideChatDisabledReason={popoutWorkspace.sideChatDisabledReason}
       >
-        <RightPanelSurfaceContent
+        <ThreadRightPanelSurfaceContent
           surface={activeSurface}
           surfaces={rightPanelState.surfaces}
           activeSurfaceId={activeSurface?.id ?? null}
@@ -403,8 +485,8 @@ export function ThreadRightPanelPopout(props: {
           composerDraftTarget={composerDraftTarget}
           keybindings={keybindings}
           configuredPreviewUrls={configuredPreviewUrls}
-          workspaceMutationId={null}
-          workspaceRevision={null}
+          workspace={popoutWorkspace.threadWorkspace}
+          filesHead={popoutWorkspace.filesHead}
           getShortcutContext={getShortcutContext}
           onSendAnnotation={(
             annotation: PreviewAnnotationPayload,
@@ -417,10 +499,10 @@ export function ThreadRightPanelPopout(props: {
               useDiffPanelStore.getState().selectToolCall(threadRef, target);
               useRightPanelStore.getState().open(threadRef, "diff");
             },
-            runShellCommand: () => undefined,
+            runShellCommand: popoutWorkspace.runShellCommand,
           }}
           terminal={{
-            launchContext: null,
+            launchContext: terminalLaunchContext,
             keybindings,
             onAddTerminalContext: (selection) =>
               routeTerminalContextToMainWindow(router, threadRef, selection),
@@ -476,6 +558,8 @@ export function ThreadRightPanelPopout(props: {
           }}
         />
       </RightPanelTabs>
+      <DeviceSetupDialogHost threadKey={threadKey} threadRef={threadRef} />
+      <LinkPullRequestDialogHost />
     </FileMetadataThreadProvider>
   );
 }

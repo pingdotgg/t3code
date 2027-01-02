@@ -1,4 +1,5 @@
 import { useState, type MouseEvent } from "react";
+import { isNodeOfAnyWindow } from "~/lib/ownerWindow";
 
 interface ArmedAction {
   readonly scopeKey: string;
@@ -21,17 +22,19 @@ export function useInlineActionConfirm(scopeKey: string) {
       element,
       ref: (node) => {
         if (node === null) return undefined;
+        const ownerDoc = node.ownerDocument;
+        const ownerWin = ownerDoc.defaultView ?? window;
         const controller = new AbortController();
         const { signal } = controller;
         const release = () => setArmed((current) => (current === entry ? null : current));
-        document.addEventListener(
+        ownerDoc.addEventListener(
           "pointerdown",
           (event) => {
-            if (event.target instanceof Node && !node.contains(event.target)) release();
+            if (isNodeOfAnyWindow(event.target) && !node.contains(event.target)) release();
           },
           { capture: true, signal },
         );
-        window.addEventListener(
+        ownerWin.addEventListener(
           "keydown",
           (event) => {
             if (event.key !== "Escape") return;
@@ -41,11 +44,11 @@ export function useInlineActionConfirm(scopeKey: string) {
           },
           { capture: true, signal },
         );
-        window.addEventListener("blur", release, { signal });
-        const timeout = window.setTimeout(release, 3000);
+        ownerWin.addEventListener("blur", release, { signal });
+        const timeout = ownerWin.setTimeout(release, 3000);
         return () => {
           controller.abort();
-          window.clearTimeout(timeout);
+          ownerWin.clearTimeout(timeout);
           release();
         };
       },

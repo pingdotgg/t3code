@@ -41,6 +41,7 @@ import {
   removeInlineContextReference,
 } from "~/lib/composerContextReferences";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
@@ -927,6 +928,7 @@ export function useComposerStash(input: {
   });
   // Capture phase while the composer is mounted, so Mod+S never reaches the browser's save
   // dialog even when a focused widget (the model picker search) stops the key.
+  const ownerWindow = useOwnerWindow();
   const embedded = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
   const readShortcutContext = useStableCallback(() => ({
@@ -944,12 +946,13 @@ export function useComposerStash(input: {
       { "composer.stash": handleStashShortcut },
       {
         capture: true,
+        targetWindow: ownerWindow,
         context: readShortcutContext,
         // A side chat's composer takes the keys pressed in its pane; the main one takes the rest.
         when: (event) => isInSideChatPane(event.target) === embedded,
       },
     );
-  }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext]);
+  }, [embedded, hiddenThread, handleStashShortcut, ownerWindow, readShortcutContext]);
 
   return {
     stashQueue,

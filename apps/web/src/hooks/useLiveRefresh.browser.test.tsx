@@ -1,5 +1,7 @@
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { PortalContainerProvider } from "~/components/ui/portal-container";
 import { act, fakeTimers, render } from "../../test/render";
 import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "./useLiveRefresh";
 
@@ -61,5 +63,45 @@ describe("useLiveRefresh", () => {
 
     expect(periodic).toHaveBeenCalledTimes(5);
     expect(untimed).not.toHaveBeenCalled();
+  });
+
+  it("tracks interaction and focus on the portaled child window", async () => {
+    const iframe = document.createElement("iframe");
+    document.body.append(iframe);
+    try {
+      const childDoc = iframe.contentDocument!;
+      const childWin = iframe.contentWindow! as Window & typeof globalThis;
+      const host = childDoc.createElement("div");
+      childDoc.body.append(host);
+      const refresh = vi.fn();
+      using _timers = fakeTimers({ now: 2_000_000 });
+
+      await using _screen = await render(
+        createPortal(
+          <PortalContainerProvider value={host}>
+            <Probe refresh={refresh} viewKey="child-window-probe" intervalMs={null} />
+          </PortalContainerProvider>,
+          host,
+        ),
+        { router: false },
+      );
+
+      // Move past the 6 minute idle threshold, then interact inside the child document.
+      await act(() => vi.advanceTimersByTime(6 * 60_000 + 1_000));
+      expect(refresh).not.toHaveBeenCalled();
+
+      await act(() => {
+        childDoc.dispatchEvent(new childWin.PointerEvent("pointerdown", { bubbles: true }));
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      await act(() => vi.advanceTimersByTime(LIVE_REFRESH_MIN_INTERVAL_MS));
+      await act(() => {
+        childWin.dispatchEvent(new childWin.Event("focus"));
+      });
+      expect(refresh).toHaveBeenCalledTimes(2);
+    } finally {
+      iframe.remove();
+    }
   });
 });

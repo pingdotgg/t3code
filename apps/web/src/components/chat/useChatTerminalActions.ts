@@ -49,6 +49,7 @@ import {
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { selectIsPoppedOutForRef, usePopoutStore } from "../../popout/popoutStore";
 import { focusPopoutWindow } from "../../popout/popoutWindows";
+import { setThreadTerminalLaunchContext } from "../../popout/terminalLaunchContext";
 import {
   ensureInitialDrawerTerminal,
   toggleDrawerTerminalPopout,
@@ -251,14 +252,16 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
           });
     const targetWorktreePath = options?.worktreePath ?? activeThread.worktreePath ?? null;
 
-    setTerminalUiLaunchContext({
+    const launchContext = {
       threadId: activeThreadId,
       cwd: targetCwd,
       worktreePath: targetWorktreePath,
-    });
+    };
+    setTerminalUiLaunchContext(launchContext);
     if (!activeThreadRef) {
       return;
     }
+    setThreadTerminalLaunchContext(activeThreadRef, launchContext);
 
     const openPanel = startPanelOpen();
     const launched = terminalActions.launchTerminal({

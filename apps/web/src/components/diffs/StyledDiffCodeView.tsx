@@ -19,13 +19,15 @@ import { DiffTextSelection } from "./diffTextSelection";
 
 const CROSS_DOCUMENT_PIERRE_CORE_CSS = wrapCoreCSS();
 
-function restoreCrossDocumentPierreCoreCss(
+export function restoreCrossDocumentPierreCoreCss(
   node: HTMLElement,
   phase: "mount" | "update" | "unmount",
 ) {
   if (phase === "unmount" || node.ownerDocument === document) return;
   const shadow = node.shadowRoot;
-  if (!shadow || shadow.querySelector("[data-pierre-core],[data-history-core]")) return;
+  if (!shadow || shadow.querySelector("[data-pierre-core],[data-core-css],[data-history-core]")) {
+    return;
+  }
   const style = node.ownerDocument.createElement("style");
   style.dataset.pierreCore = "";
   style.textContent = CROSS_DOCUMENT_PIERRE_CORE_CSS;

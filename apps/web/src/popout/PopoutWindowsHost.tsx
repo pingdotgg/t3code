@@ -10,10 +10,13 @@ import { useGT } from "gt-react";
 import { useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { ConfirmDialogHost } from "~/components/ConfirmDialogHost";
 import { PersistentThreadTerminalDrawer } from "~/components/PersistentThreadTerminals";
+import { QuitHoldOverlay } from "~/components/QuitHoldOverlay";
 import { RenderErrorBoundary } from "~/components/RenderErrorBoundary";
 import { PortalContainerProvider } from "~/components/ui/portal-container";
 import { SharedTooltipProvider } from "~/components/ui/shared-tooltip";
+import { AnchoredToastProvider, ToastProvider } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { isElectron } from "~/env";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -33,6 +36,7 @@ import {
 } from "./popoutWindows";
 import { ThreadRightPanelPopout } from "./RightPanelPopoutWindow";
 import { SharedListRightPanelPopout } from "./SharedListRightPanelPopout";
+import { useThreadTerminalLaunchContext } from "./terminalLaunchContext";
 
 function RightPanelPopoutBody(props: {
   readonly targetRef: ScopedThreadRef | null;
@@ -106,31 +110,39 @@ function PopoutPortalFrame(props: {
   return (
     <PortalContainerProvider value={childDocument.body}>
       <SharedTooltipProvider>
-        <div
-          className="flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-background text-foreground"
-          data-popout-window={kind}
-        >
-          <PopoutWindowHeader
-            kind={kind}
-            title={title}
-            pinned={pinned}
-            dockShortcutLabel={dockShortcutLabel}
-            onTogglePin={() => usePopoutStore.getState().togglePin(kind)}
-            onDockBack={() => dockBackPopoutWindow(kind)}
-          />
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <RenderErrorBoundary
-              onError={(error, info) => traceRenderError("web.popoutWindow.render", error, info)}
-              fallback={
-                <p className="p-4 text-sm text-muted-foreground">
-                  {gt("This window could not be displayed. Dock back or close and reopen it.")}
-                </p>
-              }
+        <ToastProvider activeThreadRef={targetRef}>
+          <AnchoredToastProvider activeThreadRef={targetRef}>
+            <div
+              className="flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-background text-foreground"
+              data-popout-window={kind}
             >
-              {children}
-            </RenderErrorBoundary>
-          </div>
-        </div>
+              <PopoutWindowHeader
+                kind={kind}
+                title={title}
+                pinned={pinned}
+                dockShortcutLabel={dockShortcutLabel}
+                onTogglePin={() => usePopoutStore.getState().togglePin(kind)}
+                onDockBack={() => dockBackPopoutWindow(kind)}
+              />
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <RenderErrorBoundary
+                  onError={(error, info) =>
+                    traceRenderError("web.popoutWindow.render", error, info)
+                  }
+                  fallback={
+                    <p className="p-4 text-sm text-muted-foreground">
+                      {gt("This window could not be displayed. Dock back or close and reopen it.")}
+                    </p>
+                  }
+                >
+                  {children}
+                </RenderErrorBoundary>
+              </div>
+            </div>
+            <ConfirmDialogHost />
+            <QuitHoldOverlay />
+          </AnchoredToastProvider>
+        </ToastProvider>
       </SharedTooltipProvider>
     </PortalContainerProvider>
   );
@@ -151,6 +163,7 @@ export function PopoutWindowsHost() {
   const rightPanelPinned = usePopoutStore((state) => selectIsPopoutPinned(state, "right-panel"));
   const terminalRef = usePopoutStore((state) => selectEffectivePopoutRef(state, "terminal-drawer"));
   const terminalPinned = usePopoutStore((state) => selectIsPopoutPinned(state, "terminal-drawer"));
+  const terminalLaunchContext = useThreadTerminalLaunchContext(terminalRef);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes the desktop main process popout startup state once per app boot to restore or fall back inline
   useEffect(() => {
@@ -228,7 +241,7 @@ export function PopoutWindowsHost() {
                   threadId={terminalRef.threadId}
                   active
                   composerHeight={0}
-                  launchContext={null}
+                  launchContext={terminalLaunchContext}
                   splitShortcutLabel={
                     shortcutLabelForCommand(
                       keybindings,

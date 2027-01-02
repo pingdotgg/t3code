@@ -2,6 +2,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { useRightPanelStore } from "./rightPanelStore";
 import {
   migratePersistedTerminalUiStateStoreState,
   selectThreadTerminalUiState,
@@ -289,5 +290,16 @@ describe("terminalUiStateStore actions", () => {
       { id: "group-elsewhere", terminalIds: ["elsewhere"] },
     ]);
     expect(layout().activeTerminalId).toBe("pending");
+  });
+
+  it("avoids colliding with Right Panel terminal IDs when opening an empty drawer (E4)", () => {
+    useRightPanelStore.setState({ byThreadKey: {} });
+    useRightPanelStore.getState().openTerminal(THREAD_REF, DEFAULT_THREAD_TERMINAL_ID);
+
+    useTerminalUiStateStore.getState().setTerminalOpen(THREAD_REF, true);
+
+    expect(layout().terminalIds).toEqual(["term-2"]);
+    expect(layout().activeTerminalId).toBe("term-2");
+    useRightPanelStore.setState({ byThreadKey: {} });
   });
 });

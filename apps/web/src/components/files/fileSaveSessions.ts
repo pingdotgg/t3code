@@ -19,6 +19,7 @@ import { useEffect } from "react";
 
 import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
+import { isMacPlatform } from "~/lib/utils";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
@@ -188,6 +189,10 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       }
       release();
     },
+    /** Saves one open file's draft immediately instead of waiting for the debounce. */
+    flush(target: FileSaveTarget): void {
+      sessions.get(fileSaveKey(target))?.coordinator.flush();
+    },
     /** Saves every open file's draft now instead of after the debounce. */
     flushAll(): void {
       for (const session of sessions.values()) session.coordinator.flush();
@@ -306,6 +311,40 @@ export function useFileSaveSession(
 
 export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {
   fileSaveSessions.change(target, contents);
+}
+
+function flushFileSaveSession(target: FileSaveTarget): void {
+  fileSaveSessions.flush(target);
+}
+
+export function flushAllFileSaveSessions(): void {
+  fileSaveSessions.flushAll();
+}
+
+export function flushOnFileSaveShortcut(
+  event: {
+    readonly key: string;
+    readonly metaKey: boolean;
+    readonly ctrlKey: boolean;
+    readonly altKey: boolean;
+    readonly shiftKey: boolean;
+    readonly nativeEvent?: { readonly isComposing?: boolean };
+    preventDefault(): void;
+    stopPropagation(): void;
+  },
+  target: FileSaveTarget,
+): void {
+  if (event.nativeEvent?.isComposing || event.altKey || event.shiftKey) return;
+  const mac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
+  if (
+    event.key.toLowerCase() !== "s" ||
+    !(mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+  ) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  flushFileSaveSession(target);
 }
 
 /** The person decided that their text wins, whatever the file holds by now. The question stays until the answer. */

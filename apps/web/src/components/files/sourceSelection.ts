@@ -179,7 +179,7 @@ function rowOf(node: Node) {
 
 /** The node and offset of a column in a row's text. */
 function pointInRow(row: HTMLElement, column: number): Point {
-  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+  const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
   let left = column;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const length = node.nodeValue?.length ?? 0;
@@ -287,7 +287,7 @@ export class SourceSelection {
   /** `inRow` is false for a point between rows, which is where an unmounted row leaves one. */
   #offsetOf(point: Point, side: "start" | "end", mounted: Mounted) {
     const row = rowOf(point.node);
-    const range = document.createRange();
+    const range = (row?.ownerDocument ?? point.node.ownerDocument ?? document).createRange();
     if (row) {
       range.setStart(row, 0);
       range.setEnd(point.node, point.offset);

@@ -16,6 +16,7 @@ import {
   type WordLink,
 } from "./word-protocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 
 type Opened = {
   pages: readonly WordPageSize[];
@@ -29,6 +30,7 @@ export default function WordDocument(props: {
   onError: (cause: unknown) => void;
 }) {
   const { onError, bytes, onDetails } = props;
+  const ownerWin = useOwnerWindow();
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the document worker and cancel its layout and painting requests when the document changes or unmounts.
@@ -51,7 +53,7 @@ export default function WordDocument(props: {
     ): Promise<void> => {
       const painted = await engine.call(
         "paint",
-        { index, scale, ratio: window.devicePixelRatio || 1 },
+        { index, scale, ratio: (canvas.ownerDocument.defaultView ?? window).devicePixelRatio || 1 },
         { key: `paint:${index}`, signal },
       );
       void engine
@@ -93,7 +95,9 @@ export default function WordDocument(props: {
               ),
         );
         if (!first.loading) return;
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await new Promise((resolve) =>
+          ownerWin.requestAnimationFrame(() => ownerWin.requestAnimationFrame(resolve)),
+        );
         while (!controller.signal.aborted) {
           const step = await engine.call("layout", undefined, { signal: controller.signal });
           if (!step.done) continue;
@@ -114,7 +118,7 @@ export default function WordDocument(props: {
       controller.abort();
       engine.close();
     };
-  }, [bytes, onDetails, onError]);
+  }, [bytes, onDetails, onError, ownerWin]);
   if (!opened) return <FileSurfaceLoading />;
   const follow = (link: WordLink) => {
     if (link.kind === "external") {

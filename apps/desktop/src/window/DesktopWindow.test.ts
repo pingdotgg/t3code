@@ -2189,4 +2189,133 @@ describe("DesktopWindow", () => {
         );
       }),
   );
+
+  it.effect(
+    "routes zoom/DevTools/input guards to a focused tracked pop-out while blocking reload (F1/F2)",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const popout = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          focusedWindow: popout.window,
+          platform: "darwin",
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          fakeWindow.webContentsListeners.get("did-create-window")?.(popout.window, {
+            url: "agentvela-dev://app/right-panel.html",
+            frameName: "popout-right-panel",
+          });
+
+          // Zoom and DevTools target the focused tracked pop-out; reload/forceReload are no-ops.
+          yield* desktopWindow.zoomMain("in");
+          yield* desktopWindow.runMainContentsCommand("toggleDevTools");
+          yield* desktopWindow.runMainContentsCommand("reload");
+          yield* desktopWindow.runMainContentsCommand("forceReload");
+
+          assert.deepEqual(
+            popout.setZoomLevel.mock.calls.map(([level]) => level),
+            [0.5],
+          );
+          assert.equal(fakeWindow.setZoomLevel.mock.calls.length, 0);
+          assert.equal(popout.toggleDevTools.mock.calls.length, 1);
+          assert.equal(fakeWindow.toggleDevTools.mock.calls.length, 0);
+          assert.equal(popout.reload.mock.calls.length, 0);
+          assert.equal(popout.reloadIgnoringCache.mock.calls.length, 0);
+          assert.equal(fakeWindow.reload.mock.calls.length, 0);
+          assert.equal(fakeWindow.reloadIgnoringCache.mock.calls.length, 0);
+
+          // Child before-input-event bypasses native Cmd+W and Cmd+R menu shortcuts and stops repeated Cmd+W.
+          const beforeInput = popout.webContentsListeners.get("before-input-event");
+          assert.isDefined(beforeInput);
+          const preventRepeatW = vi.fn();
+          beforeInput?.(
+            { preventDefault: preventRepeatW },
+            {
+              type: "keyDown",
+              key: "w",
+              meta: true,
+              control: false,
+              alt: false,
+              shift: false,
+              isAutoRepeat: true,
+            },
+          );
+          assert.equal(
+            vi.mocked(popout.window.webContents.setIgnoreMenuShortcuts).mock.calls.at(-1)?.[0],
+            true,
+          );
+          assert.equal(preventRepeatW.mock.calls.length, 1);
+
+          beforeInput?.(
+            { preventDefault: vi.fn() },
+            {
+              type: "keyDown",
+              key: "r",
+              meta: true,
+              control: false,
+              alt: false,
+              shift: false,
+              isAutoRepeat: false,
+            },
+          );
+          assert.equal(
+            vi.mocked(popout.window.webContents.setIgnoreMenuShortcuts).mock.calls.at(-1)?.[0],
+            true,
+          );
+
+          // Child Ctrl+wheel zoom-changed zooms the pop-out window.
+          popout.webContentsListeners.get("zoom-changed")?.({}, "out");
+          assert.deepEqual(
+            popout.setZoomLevel.mock.calls.map(([level]) => level),
+            [0.5, 0],
+          );
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect("hides live pop-out windows on close-to-tray and restores them on activate (F4)", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const popout = makeFakeBrowserWindow();
+      const popoutWindowUpdates: DesktopPopoutWindowStatePatch[] = [];
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount,
+        mainWindow,
+        popoutWindowUpdates,
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        const state = yield* DesktopState.DesktopState;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        yield* Ref.set(state.closeToTray, true);
+
+        fakeWindow.webContentsListeners.get("did-create-window")?.(popout.window, {
+          url: "agentvela-dev://app/right-panel.html",
+          frameName: "popout-right-panel",
+        });
+
+        fakeWindow.windowListeners.get("close")?.({ preventDefault: vi.fn() });
+        assert.equal(fakeWindow.hide.mock.calls.length, 1);
+        assert.equal(popout.hide.mock.calls.length, 1);
+        assert.isTrue(popoutWindowUpdates.some((patch) => patch.open === true));
+        assert.isTrue(popoutWindowUpdates.every((patch) => patch.open !== false));
+
+        yield* desktopWindow.activate;
+        assert.equal(vi.mocked(popout.window.show).mock.calls.length, 1);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });

@@ -21,7 +21,11 @@ import { getClientSettings } from "../../hooks/useSettings";
 import { type ThreadWorkspace, useThreadFilesMutationId } from "../../hooks/useWorkspaceRevision";
 import { resolveShortcutCommand } from "../../keybindings";
 import { lazyPanel } from "../../lib/lazyPanel";
-import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import {
+  isElementOfAnyWindow,
+  isHTMLElementOfAnyWindow,
+  useOwnerWindow,
+} from "../../lib/ownerWindow";
 import { FILE_PREVIEW_DIALOG_ID } from "../../lib/previewFocus";
 import { isMacPlatform } from "../../lib/utils";
 import { selectIsPoppedOutForRef, usePopoutStore } from "../../popout/popoutStore";
@@ -70,7 +74,7 @@ function readOpener(doc: Document): Opener {
 function refocusOpener({ element, focusVisible }: Opener): false {
   // Opening the file in the panel can have moved focus there already.
   if (
-    element instanceof HTMLElement &&
+    isHTMLElementOfAnyWindow(element) &&
     element.isConnected &&
     element.ownerDocument.activeElement?.matches(
       "body, [data-slot=dialog-popup], [data-slot=dialog-popup] *",

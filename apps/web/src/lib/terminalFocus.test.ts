@@ -2,6 +2,11 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+vi.mock("~/env", () => ({
+  isElectron: true,
+}));
+
+import { usePopoutStore } from "../popout/popoutStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import {
@@ -11,6 +16,7 @@ import {
   focusPanelTerminalAfterClose,
   focusTerminal,
   focusTerminalOnNavigation,
+  getTerminalFocusOwner,
   registerTerminalFocusTarget,
   restoreFocusOnThreadEnter,
 } from "./terminalFocus";
@@ -331,5 +337,80 @@ describe("focusTerminal", () => {
     focusPanelTerminalAfterClose(ref, reopenedDiffId);
     expect(focus).toHaveBeenCalledTimes(1);
     unregister();
+  });
+
+  it("does not fall through to a blurred pop-out terminal when the main window has focus (E1)", () => {
+    const ref = threadRef("blurred-popout");
+    const mainActiveEl = {
+      nodeType: 1,
+      isConnected: true,
+      closest: () => null,
+    };
+    const childTerminalEl = {
+      nodeType: 1,
+      isConnected: true,
+      closest: (selector: string) =>
+        selector === "[data-terminal-owner]" ? { dataset: { terminalOwner: "drawer" } } : null,
+    };
+    let mainFocused = true;
+    let childFocused = false;
+    const childDoc = {
+      hasFocus: () => childFocused,
+      activeElement: childTerminalEl,
+    } as unknown as Document;
+    vi.stubGlobal("document", {
+      hasFocus: () => mainFocused,
+      activeElement: mainActiveEl,
+    });
+    const unregister = registerTerminalFocusTarget({
+      threadRef: ref,
+      terminalId: "term-1",
+      element: { ownerDocument: childDoc } as unknown as HTMLElement,
+      focus: () => true,
+    });
+    try {
+      expect(getTerminalFocusOwner()).toBeNull();
+      mainFocused = false;
+      childFocused = true;
+      expect(getTerminalFocusOwner()).toBe("drawer");
+    } finally {
+      unregister();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("focuses popped-out drawer terminals and skips restoring popped-out terminals on main thread enter (E5)", () => {
+    const ref = threadRef("popout-focus");
+    useTerminalUiStateStore
+      .getState()
+      .ensureTerminal(ref, "drawer-1", { open: false, active: true });
+    usePopoutStore.getState().setActiveContext("terminal-drawer", ref);
+    usePopoutStore.getState().setOpen("terminal-drawer", true);
+    const focusDrawer = vi.fn(() => true);
+    const focusComposer = vi.fn();
+    const unregister = registerTerminalFocusTarget({
+      threadRef: ref,
+      terminalId: "drawer-1",
+      focus: focusDrawer,
+    });
+    try {
+      focusActiveDrawerTerminal(ref);
+      expect(focusDrawer).toHaveBeenCalledTimes(1);
+
+      focusDrawer.mockClear();
+      useTerminalUiStateStore.getState().setTerminalOpen(ref, true);
+      const leave = restoreFocusOnThreadEnter(ref, {
+        root: {
+          ownerDocument: Object.assign(new EventTarget(), { activeElement: null }),
+        } as unknown as HTMLElement,
+        focusComposer,
+      });
+      expect(focusDrawer).not.toHaveBeenCalled();
+      expect(focusComposer).toHaveBeenCalledTimes(1);
+      leave();
+    } finally {
+      unregister();
+      usePopoutStore.getState().setOpen("terminal-drawer", false);
+    }
   });
 });

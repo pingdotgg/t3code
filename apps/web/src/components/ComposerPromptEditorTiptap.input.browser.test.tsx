@@ -31,6 +31,7 @@ import type { Editor } from "@tiptap/core";
 import { closeHistory, redoDepth, undoDepth } from "@tiptap/pm/history";
 import { AllSelection, NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -2245,3 +2246,59 @@ it.each([
     expect(editor.state.selection.anchor).toBe(collapsed ? end : 1);
   },
 );
+
+it("preserves plain Enter vs Shift+Enter modifiers when portaled into another window", async () => {
+  const iframe = document.createElement("iframe");
+  document.body.append(iframe);
+  try {
+    const childDoc = iframe.contentDocument!;
+    const childWin = iframe.contentWindow! as Window & typeof globalThis;
+    const host = childDoc.createElement("div");
+    childDoc.body.append(host);
+    const seen: Array<{ key: string; shiftKey: boolean }> = [];
+    await using _screen = await render(
+      createPortal(
+        <Composer
+          value="hello"
+          richTextEnabled
+          skills={[]}
+          onCommandKeyDown={(key, event) => {
+            seen.push({ key, shiftKey: event.shiftKey });
+            return true;
+          }}
+        />,
+        host,
+      ),
+    );
+    const editorEl = host.querySelector<HTMLElement>('[data-testid="composer-editor"]')!;
+    expect(editorEl).not.toBeNull();
+    // Dispatch Shift+Enter first, then plain Enter from the child window's KeyboardEvent realm.
+    // Without the cross-realm KeyboardEvent guard, plain Enter would inherit shiftKey: true.
+    await act(() => {
+      editorEl.dispatchEvent(
+        new childWin.KeyboardEvent("keydown", {
+          key: "Enter",
+          code: "Enter",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      editorEl.dispatchEvent(
+        new childWin.KeyboardEvent("keydown", {
+          key: "Enter",
+          code: "Enter",
+          shiftKey: false,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(seen).toEqual([
+      { key: "Enter", shiftKey: true },
+      { key: "Enter", shiftKey: false },
+    ]);
+  } finally {
+    iframe.remove();
+  }
+});

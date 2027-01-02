@@ -2,6 +2,7 @@ import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { m } from "./i18n/messages";
+import { getActiveAppWindow, isHTMLElementOfAnyWindow, isNodeOfAnyWindow } from "./lib/ownerWindow";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -169,12 +170,14 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
   ],
 };
 
-function createIconElement(name: string, tone: "neutral" | "destructive"): SVGSVGElement | null {
+function createIconElement(
+  doc: Document,
+  name: string,
+  tone: "neutral" | "destructive",
+): SVGSVGElement | null {
   const paths = ICON_PATHS[name];
-  if (!paths || typeof document.createElementNS !== "function") {
-    return null;
-  }
-  const svg = document.createElementNS(SVG_NS, "svg");
+  if (!paths || typeof doc.createElementNS !== "function") return null;
+  const svg = doc.createElementNS(SVG_NS, "svg");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("xmlns", SVG_NS);
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -190,42 +193,34 @@ function createIconElement(name: string, tone: "neutral" | "destructive"): SVGSV
       : "size-4.5 shrink-0 text-muted-foreground sm:size-4",
   );
   for (const node of paths) {
-    const child = document.createElementNS(SVG_NS, node.tag);
-    for (const [key, value] of Object.entries(node.attrs)) {
-      child.setAttribute(key, value);
-    }
+    const child = doc.createElementNS(SVG_NS, node.tag);
+    for (const [key, value] of Object.entries(node.attrs)) child.setAttribute(key, value);
     svg.appendChild(child);
   }
   return svg;
 }
 
-function clampMenuPosition(menu: HTMLDivElement, preferredLeft: number, preferredTop: number) {
+function clampMenuPosition(
+  win: Window,
+  menu: HTMLDivElement,
+  preferredLeft: number,
+  preferredTop: number,
+) {
   const rect = menu.getBoundingClientRect();
-  const left = Math.min(
-    Math.max(4, preferredLeft),
-    Math.max(4, window.innerWidth - rect.width - 4),
-  );
-  const top = Math.min(
-    Math.max(4, preferredTop),
-    Math.max(4, window.innerHeight - rect.height - 4),
-  );
+  const left = Math.min(Math.max(4, preferredLeft), Math.max(4, win.innerWidth - rect.width - 4));
+  const top = Math.min(Math.max(4, preferredTop), Math.max(4, win.innerHeight - rect.height - 4));
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
 }
 
 function isNodeWithinMenuStack(target: EventTarget | null, menuStack: readonly HTMLDivElement[]) {
-  if (typeof Node !== "undefined" && target instanceof Node) {
+  if (isNodeOfAnyWindow(target)) {
     return menuStack.some((menu) => menu.contains(target));
   }
-  if (!target || typeof target !== "object") {
-    return false;
-  }
-
+  if (!target || typeof target !== "object") return false;
   let current: unknown = target;
   while (current && typeof current === "object") {
-    if (menuStack.includes(current as HTMLDivElement)) {
-      return true;
-    }
+    if (menuStack.includes(current as HTMLDivElement)) return true;
     current = (current as { parent?: unknown }).parent;
   }
   return false;
@@ -247,17 +242,30 @@ export function showContextMenuFallback<T extends string>(
   position?: { x: number; y: number },
   source?: ContextMenuSource,
   minWidth?: number,
+  targetDocument?: Document,
 ): Promise<T | null> {
   dismissContextMenu();
+  const doc =
+    targetDocument ??
+    (typeof window !== "undefined" ? getActiveAppWindow().document : undefined) ??
+    document;
+  const win = doc.defaultView ?? window;
+  const scheduleFrame =
+    typeof win.requestAnimationFrame === "function"
+      ? win.requestAnimationFrame.bind(win)
+      : requestAnimationFrame;
   return new Promise<T | null>((resolve) => {
-    let focusedElement = document.activeElement;
-    while (focusedElement?.shadowRoot?.activeElement) {
+    let focusedElement = doc.activeElement;
+    while (focusedElement?.shadowRoot?.activeElement)
       focusedElement = focusedElement.shadowRoot.activeElement;
-    }
-    const previouslyFocusedElement = focusedElement instanceof HTMLElement ? focusedElement : null;
-    // The button that opened this menu reports it open and names it, like the app's other menus.
+    const previouslyFocusedElement = isHTMLElementOfAnyWindow(focusedElement)
+      ? focusedElement
+      : focusedElement && typeof (focusedElement as { focus?: unknown }).focus === "function"
+        ? (focusedElement as HTMLElement)
+        : null;
     const menuButton =
-      previouslyFocusedElement?.getAttribute("aria-haspopup") === "menu"
+      typeof previouslyFocusedElement?.getAttribute === "function" &&
+      previouslyFocusedElement.getAttribute("aria-haspopup") === "menu"
         ? previouslyFocusedElement
         : null;
     const menuStack: HTMLDivElement[] = [];
@@ -268,24 +276,19 @@ export function showContextMenuFallback<T extends string>(
     const dismiss = (restoreFocus = true) => cleanup(null, restoreFocus);
 
     const cleanup = (result: T | null, restoreFocus = true) => {
-      if (isDisposed) {
-        return;
-      }
+      if (isDisposed) return;
       isDisposed = true;
-      if (activeContextMenuDismiss === dismiss) {
-        activeContextMenuDismiss = null;
-      }
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("contextmenu", onContextMenu, true);
-      document.removeEventListener("focusin", onFocusIn);
-      window.removeEventListener("blur", onWindowBlur);
+      if (activeContextMenuDismiss === dismiss) activeContextMenuDismiss = null;
+      doc.removeEventListener("keydown", onKeyDown);
+      doc.removeEventListener("pointerdown", onPointerDown, true);
+      doc.removeEventListener("contextmenu", onContextMenu, true);
+      doc.removeEventListener("focusin", onFocusIn);
+      win.removeEventListener("blur", onWindowBlur);
+      win.removeEventListener("pagehide", onWindowBlur);
       menuButton?.setAttribute("aria-expanded", "false");
       const shouldRestoreFocus =
-        restoreFocus && isNodeWithinMenuStack(document.activeElement, menuStack);
-      for (const menu of menuStack) {
-        menu.remove();
-      }
+        restoreFocus && isNodeWithinMenuStack(doc.activeElement, menuStack);
+      for (const menu of menuStack) menu.remove();
       if (shouldRestoreFocus && previouslyFocusedElement?.isConnected) {
         previouslyFocusedElement.focus({ preventScroll: true });
       }
@@ -301,15 +304,13 @@ export function showContextMenuFallback<T extends string>(
         event.metaKey
       )
         return;
-      const level = menuStack.findIndex((menu) =>
-        isNodeWithinMenuStack(document.activeElement, [menu]),
-      );
+      const level = menuStack.findIndex((menu) => isNodeWithinMenuStack(doc.activeElement, [menu]));
       if (level < 0) return;
       const menu = menuStack[level]!;
       const buttons = [...menu.querySelectorAll<HTMLButtonElement>("button")].filter(
         (button) => !button.disabled,
       );
-      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const index = buttons.indexOf(doc.activeElement as HTMLButtonElement);
       let target: HTMLButtonElement | undefined;
       switch (event.key) {
         case "ArrowDown":
@@ -396,7 +397,7 @@ export function showContextMenuFallback<T extends string>(
     ) => {
       closeMenusFromLevel(level);
 
-      const menu = document.createElement("div");
+      const menu = doc.createElement("div");
       menu.className =
         "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none [-webkit-app-region:no-drag]";
       menu.style.cssText =
@@ -417,7 +418,7 @@ export function showContextMenuFallback<T extends string>(
       );
       menu.tabIndex = -1;
 
-      const inner = document.createElement("div");
+      const inner = doc.createElement("div");
       inner.className =
         "max-h-[calc(100vh-0.5rem)] min-w-0 max-w-sm overflow-y-auto overflow-x-hidden p-1";
       inner.style.cssText =
@@ -425,7 +426,7 @@ export function showContextMenuFallback<T extends string>(
 
       for (const item of entries) {
         if (item.separatorBefore === true && inner.children.length > 0) {
-          const separator = document.createElement("div");
+          const separator = doc.createElement("div");
           separator.className = "mx-2 my-1 h-px bg-border";
           separator.style.cssText =
             "height:1px;margin:0.25rem 0.5rem;background:var(--contrast-border);";
@@ -435,7 +436,7 @@ export function showContextMenuFallback<T extends string>(
         }
 
         if (item.header === true) {
-          const header = document.createElement("div");
+          const header = doc.createElement("div");
           header.className = "px-2 py-1.5 font-medium text-muted-foreground text-xs";
           header.textContent = item.label;
           inner.appendChild(header);
@@ -446,7 +447,7 @@ export function showContextMenuFallback<T extends string>(
         const isLeafDestructive =
           !hasChildren && (item.destructive === true || item.id === ("delete" as T));
 
-        const button = document.createElement("button");
+        const button = doc.createElement("button");
         button.type = "button";
         const isDisabled = item.disabled === true;
         button.disabled = isDisabled;
@@ -474,38 +475,39 @@ export function showContextMenuFallback<T extends string>(
         if (typeof item.checked === "boolean") {
           button.setAttribute("role", "menuitemradio");
           button.setAttribute("aria-checked", item.checked ? "true" : "false");
-          const check = item.checked ? createIconElement("check", "neutral") : null;
+          const check = item.checked ? createIconElement(doc, "check", "neutral") : null;
           if (check) {
             button.appendChild(check);
           } else {
-            const spacer = document.createElement("span");
+            const spacer = doc.createElement("span");
             spacer.className = "size-4.5 shrink-0 sm:size-4";
             spacer.style.cssText = "display:inline-block;width:1rem;height:1rem;flex-shrink:0;";
             spacer.setAttribute("aria-hidden", "true");
             button.appendChild(spacer);
           }
         } else if (typeof item.iconImage === "string") {
-          const image = document.createElement("img");
+          const image = doc.createElement("img");
           image.src = item.iconImage;
           image.alt = "";
           image.className = "size-4.5 shrink-0 sm:size-4";
           button.appendChild(image);
         } else if (typeof item.icon === "string") {
-          const icon = createIconElement(item.icon, isLeafDestructive ? "destructive" : "neutral");
-          if (icon) {
-            button.appendChild(icon);
-          }
+          const icon = createIconElement(
+            doc,
+            item.icon,
+            isLeafDestructive ? "destructive" : "neutral",
+          );
+          if (icon) button.appendChild(icon);
         }
 
-        const label = document.createElement("span");
+        const label = doc.createElement("span");
         label.className = "min-w-0 flex-1 truncate";
         label.textContent = item.label;
         button.appendChild(label);
 
         if (item.detail) {
-          // The comma gives screen readers a pause between label and detail.
           button.setAttribute("aria-label", `${item.label}, ${item.detail}`);
-          const detail = document.createElement("span");
+          const detail = doc.createElement("span");
           detail.className = "ms-auto shrink-0 ps-4 text-muted-foreground text-xs";
           detail.style.cssText =
             "margin-inline-start:auto;flex-shrink:0;padding-inline-start:1rem;color:var(--contrast-muted-foreground);font-size:0.75rem;";
@@ -516,7 +518,7 @@ export function showContextMenuFallback<T extends string>(
         if (hasChildren) {
           button.setAttribute("aria-haspopup", "menu");
           button.setAttribute("aria-expanded", "false");
-          const chevron = createIconElement("chevron-right", "neutral");
+          const chevron = createIconElement(doc, "chevron-right", "neutral");
           if (chevron) {
             chevron.setAttribute(
               "class",
@@ -615,46 +617,44 @@ export function showContextMenuFallback<T extends string>(
       menu.addEventListener("mousedown", swallowThumbButton);
       menu.addEventListener("mouseup", swallowThumbButton);
 
-      document.body.appendChild(menu);
+      doc.body.appendChild(menu);
       menuStack[level] = menu;
       submenuTriggerStack[level] = parentTrigger;
 
-      requestAnimationFrame(() => {
+      scheduleFrame(() => {
         if (!parentTrigger) {
-          clampMenuPosition(menu, preferredLeft, preferredTop);
+          clampMenuPosition(win, menu, preferredLeft, preferredTop);
           return;
         }
-        // A fixed menu near the right edge shrinks to the space left; measure its real width.
         menu.style.width = "max-content";
         const { width } = menu.getBoundingClientRect();
         const roomLeft = parentTrigger.getBoundingClientRect().left - 4;
-        const roomRight = window.innerWidth - preferredLeft;
+        const roomRight = win.innerWidth - preferredLeft;
         const flipLeft = width > roomRight && roomLeft > roomRight;
-        clampMenuPosition(menu, flipLeft ? roomLeft - width : preferredLeft, preferredTop);
+        clampMenuPosition(win, menu, flipLeft ? roomLeft - width : preferredLeft, preferredTop);
       });
     };
 
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("contextmenu", onContextMenu, true);
+    doc.addEventListener("keydown", onKeyDown);
+    doc.addEventListener("pointerdown", onPointerDown, true);
+    doc.addEventListener("contextmenu", onContextMenu, true);
     openMenu(items, position?.x ?? 0, position?.y ?? 0, 0);
     menuButton?.setAttribute("aria-expanded", "true");
     activeContextMenuDismiss = dismiss;
-    // A keyboard-opened menu starts on its first action, a pointer-opened one on the menu itself.
-    // Without a source, guess from :focus-visible, which screen reader browse mode does not set.
-    // Text fields always match :focus-visible, so they say nothing about how the menu opened.
     const openedFromKeyboard =
       source === "keyboard" ||
-      (previouslyFocusedElement?.matches(":focus-visible") &&
+      (typeof previouslyFocusedElement?.matches === "function" &&
+        previouslyFocusedElement.matches(":focus-visible") &&
         !previouslyFocusedElement.matches('input, textarea, select, [contenteditable="true"]'));
     const firstAction = openedFromKeyboard
       ? menuStack[0]?.querySelector<HTMLButtonElement>("button:not(:disabled)")
       : null;
     (firstAction ?? menuStack[0])?.focus({ preventScroll: true });
-    document.addEventListener("focusin", onFocusIn);
-    window.addEventListener("blur", onWindowBlur);
+    doc.addEventListener("focusin", onFocusIn);
+    win.addEventListener("blur", onWindowBlur);
+    win.addEventListener("pagehide", onWindowBlur);
 
-    requestAnimationFrame(() => {
+    scheduleFrame(() => {
       canDismissFromPointer = true;
     });
   });

@@ -1,3 +1,564 @@
+diff --git a/dist/components/CodeView.js b/dist/components/CodeView.js
+index 0b14f541214c7319e259bc88b9747c543f295d5d..e9fd5970395d323a4efbdbe847185476bff39d08 100644
+--- a/dist/components/CodeView.js
++++ b/dist/components/CodeView.js
+@@ -21,6 +21,7 @@ import { createCodeViewHeaderFooterHostElement } from "../utils/createCodeViewHe
+ import { createWindowFromScrollPosition } from "../utils/createWindowFromScrollPosition.js";
+ import { getCodeViewItemRenderData } from "../utils/getCodeViewItemRenderData.js";
+ import { getComposedSelectionRange } from "../utils/getComposedSelectionRange.js";
++import { isElement, isNode, isSVGElement, isShadowRoot } from "../utils/isHTMLElement.js";
+ import { isStyleNode } from "../utils/isStyleNode.js";
+ import { isUserScrollInput } from "../utils/isUserScrollInput.js";
+ import { iterateOverDiff } from "../utils/iterateOverDiff.js";
+@@ -597,7 +598,7 @@ var CodeView = class CodeView {
+ 			if (selected == null || selected.collapsed) continue;
+ 			const line = getCodeLineElement(selected.startContainer);
+ 			if (line == null || !shadowRoot.contains(line) || line !== getCodeLineElement(selected.endContainer)) continue;
+-			const range = document.createRange();
++			const range = shadowRoot.ownerDocument.createRange();
+ 			range.setStart(selected.startContainer, selected.startOffset);
+ 			range.setEnd(selected.endContainer, selected.endOffset);
+ 			const text = range.toString();
+@@ -958,7 +959,7 @@ var CodeView = class CodeView {
+ 		this.queueElementForPool(element);
+ 	}
+ 	renderedItemOwnsFocus(element) {
+-		const { activeElement } = document;
++		const { activeElement } = element.ownerDocument;
+ 		return activeElement === element || element.contains(activeElement) || element.shadowRoot?.activeElement != null;
+ 	}
+ 	fixContainerFocus() {
+@@ -974,7 +975,7 @@ var CodeView = class CodeView {
+ 	handleFocusOut = (event) => {
+ 		if (this.shouldFixContainerFocus) return;
+ 		const { relatedTarget } = event;
+-		if (!(relatedTarget instanceof Node) || this.root?.contains(relatedTarget) !== true) this.focusedItemId = void 0;
++		if (!isNode(relatedTarget) || this.root?.contains(relatedTarget) !== true) this.focusedItemId = void 0;
+ 	};
+ 	renderedItemInPath(path) {
+ 		const { firstIndex, lastIndex } = this.renderState;
+@@ -997,7 +998,7 @@ var CodeView = class CodeView {
+ 		const { root } = this;
+ 		if (root == null) return false;
+ 		const rootNode = root.getRootNode();
+-		return (rootNode instanceof ShadowRoot ? rootNode.activeElement : document.activeElement) === root;
++		return (isShadowRoot(rootNode) ? rootNode.activeElement : root.ownerDocument.activeElement) === root;
+ 	}
+ 	cleanElement(element) {
+ 		const { shadowRoot } = element;
+@@ -2777,7 +2778,7 @@ function hasItemLayoutOptionChanged(previousOptions, nextOptions) {
+ 	return (previousOptions.overflow ?? "scroll") !== (nextOptions.overflow ?? "scroll") || (previousOptions.disableLineNumbers ?? false) !== (nextOptions.disableLineNumbers ?? false) || (previousOptions.disableFileHeader ?? false) !== (nextOptions.disableFileHeader ?? false) || previousOptions.unsafeCSS !== nextOptions.unsafeCSS || (previousOptions.diffStyle ?? "split") !== (nextOptions.diffStyle ?? "split") || (previousOptions.diffIndicators ?? "bars") !== (nextOptions.diffIndicators ?? "bars") || (previousOptions.hunkSeparators ?? "line-info") !== (nextOptions.hunkSeparators ?? "line-info") || (previousOptions.expandUnchanged ?? false) !== (nextOptions.expandUnchanged ?? false) || (previousOptions.collapsedContextThreshold ?? 1) !== (nextOptions.collapsedContextThreshold ?? 1);
+ }
+ function getCodeLineElement(node) {
+-	return (node instanceof Element ? node : node.parentElement)?.closest("[data-line]") ?? void 0;
++	return (isElement(node) ? node : node.parentElement)?.closest("[data-line]") ?? void 0;
+ }
+ function hasSearchIndexOptionChanged(previousOptions, nextOptions) {
+ 	return (previousOptions.diffStyle ?? "split") !== (nextOptions.diffStyle ?? "split") || (previousOptions.expandUnchanged ?? false) !== (nextOptions.expandUnchanged ?? false) || (previousOptions.collapsedContextThreshold ?? 1) !== (nextOptions.collapsedContextThreshold ?? 1);
+@@ -2786,8 +2787,8 @@ function hasCodeViewDiffEstimateOptionChanged(previousOptions, nextOptions) {
+ 	return (previousOptions.disableFileHeader ?? false) !== (nextOptions.disableFileHeader ?? false) || (previousOptions.hunkSeparators ?? "line-info") !== (nextOptions.hunkSeparators ?? "line-info") || (previousOptions.expandUnchanged ?? false) !== (nextOptions.expandUnchanged ?? false) || (previousOptions.collapsedContextThreshold ?? 1) !== (nextOptions.collapsedContextThreshold ?? 1);
+ }
+ function isPooledShadowChild(child) {
+-	if (child instanceof SVGElement) return true;
+-	return isStyleNode(child) && (child.hasAttribute("data-core-css") || child.hasAttribute("data-theme-css") || child.hasAttribute("data-unsafe-css"));
++	if (isSVGElement(child)) return true;
++	return isStyleNode(child) && (child.hasAttribute("data-core-css") || child.hasAttribute("data-pierre-core") || child.hasAttribute("data-theme-css") || child.hasAttribute("data-unsafe-css"));
+ }
+ function formatSelectedLineRange(range) {
+ 	const start = formatSelectedLinePoint(range.start, range.side);
+diff --git a/dist/components/File.js b/dist/components/File.js
+index 046839c9f260b24fcbe0e69aed9b427cacb0ed43..123111f1dc69d83edf31613049404d43bb4964d7 100644
+--- a/dist/components/File.js
++++ b/dist/components/File.js
+@@ -7,6 +7,7 @@ import { areObjectsEqual } from "../utils/areObjectsEqual.js";
+ import { getMeasuredScrollbarGutter } from "../utils/scrollbarGutter.js";
+ import { patchScrollbarGutterSize, wrapThemeCSS, wrapUnsafeCSS } from "../utils/cssWrappers.js";
+ import { areThemesEqual } from "../utils/areThemesEqual.js";
++import { isElement, isHTMLElement, isSVGElement } from "../utils/isHTMLElement.js";
+ import { isStyleNode } from "../utils/isStyleNode.js";
+ import { resolvePreferredHighlighter } from "../utils/resolvePreferredHighlighter.js";
+ import { areFileTargetsEqual } from "../utils/areFileTargetsEqual.js";
+@@ -452,21 +453,21 @@ var File = class {
+ 		if (this.fileContainer !== fileContainer) this.emitPostRender(true);
+ 		prerenderHTMLIfNecessary(fileContainer, prerenderedHTML);
+ 		for (const element of Array.from(fileContainer.shadowRoot?.children ?? [])) {
+-			if (element instanceof SVGElement) {
++			if (isSVGElement(element)) {
+ 				this.spriteSVG = hydrateSVGSpriteElement(element);
+ 				continue;
+ 			}
+-			if (!(element instanceof HTMLElement)) continue;
+-			if (element instanceof HTMLPreElement) {
++			if (!isHTMLElement(element)) continue;
++			if (element.tagName === "PRE") {
+ 				this.pre = element;
+ 				this.appliedPreAttributes = void 0;
+ 				continue;
+ 			}
+-			if (element instanceof HTMLStyleElement && element.hasAttribute("data-theme-css")) {
++			if (isStyleNode(element) && element.hasAttribute("data-theme-css")) {
+ 				this.themeCSSStyle = element;
+ 				continue;
+ 			}
+-			if (element instanceof HTMLStyleElement && element.hasAttribute("data-unsafe-css")) {
++			if (isStyleNode(element) && element.hasAttribute("data-unsafe-css")) {
+ 				this.unsafeCSSStyle = element;
+ 				this.appliedUnsafeCSS = element.textContent;
+ 				continue;
+@@ -1049,7 +1050,7 @@ var File = class {
+ 	getColumnPair(code) {
+ 		const gutter = code.children[0];
+ 		const content = code.children[1];
+-		if (!(gutter instanceof HTMLElement) || !(content instanceof HTMLElement) || gutter.dataset.gutter == null || content.dataset.content == null) return;
++		if (!isHTMLElement(gutter) || !isHTMLElement(content) || gutter.dataset.gutter == null || content.dataset.content == null) return;
+ 		return {
+ 			gutter,
+ 			content
+@@ -1105,7 +1106,7 @@ var File = class {
+ 			const tempDiv = document.createElement("div");
+ 			tempDiv.innerHTML = headerHTML;
+ 			const newHeader = tempDiv.firstElementChild;
+-			if (!(newHeader instanceof HTMLElement)) return;
++			if (!isHTMLElement(newHeader)) return;
+ 			if (this.headerElement != null) container.shadowRoot?.replaceChild(newHeader, this.headerElement);
+ 			else container.shadowRoot?.prepend(newHeader);
+ 			this.headerElement = newHeader;
+@@ -1155,7 +1156,7 @@ var File = class {
+ 	}
+ 	replaceHeaderSlotContent(element, content) {
+ 		element.replaceChildren();
+-		if (content instanceof Element) element.appendChild(content);
++		if (isElement(content)) element.appendChild(content);
+ 		else element.innerText = `${content}`;
+ 	}
+ 	createHeaderSlotElement(slot) {
+@@ -1182,7 +1183,7 @@ var File = class {
+ 	adoptReusableShellElements(fileContainer) {
+ 		const { shadowRoot } = fileContainer;
+ 		if (shadowRoot == null) return;
+-		for (const element of shadowRoot.children) if (element instanceof SVGElement) this.spriteSVG ??= element;
++		for (const element of shadowRoot.children) if (isSVGElement(element)) this.spriteSVG ??= element;
+ 		else if (isStyleNode(element) && element.hasAttribute("data-theme-css")) {
+ 			this.themeCSSStyle ??= element;
+ 			this.hasAdoptedThemeCSS = true;
+@@ -1217,7 +1218,7 @@ var File = class {
+ 	syncCodeNodeFromPre(pre) {
+ 		this.codeColumns.cleanUp();
+ 		for (const child of Array.from(pre.children)) {
+-			if (!(child instanceof HTMLElement)) continue;
++			if (!isHTMLElement(child)) continue;
+ 			if (child.hasAttribute("data-code")) {
+ 				this.code = child;
+ 				return;
+diff --git a/dist/components/FileDiff.js b/dist/components/FileDiff.js
+index fd4c349bfe9e308ff1afdb44a9cfc830c43110a6..bdb855d2c0a95ad0ccca41d54fe5c9b033a33f5f 100644
+--- a/dist/components/FileDiff.js
++++ b/dist/components/FileDiff.js
+@@ -9,6 +9,7 @@ import { i18n } from "../i18n/I18n.js";
+ import { getMeasuredScrollbarGutter } from "../utils/scrollbarGutter.js";
+ import { patchScrollbarGutterSize, wrapThemeCSS, wrapUnsafeCSS } from "../utils/cssWrappers.js";
+ import { areThemesEqual } from "../utils/areThemesEqual.js";
++import { isElement, isHTMLElement, isSVGElement } from "../utils/isHTMLElement.js";
+ import { isStyleNode } from "../utils/isStyleNode.js";
+ import { getHunkSideStartBoundary } from "../utils/getHunkSideBoundaries.js";
+ import { getExpandedRegion, getHunkLineRange, getNearestRenderableAdditionLine, getTrailingExpandedRegion, isDiffLineInCollapsedContext } from "../utils/virtualDiffLayout.js";
+@@ -452,15 +453,15 @@ var FileDiff = class {
+ 		if (this.fileContainer !== fileContainer) this.emitPostRender(true);
+ 		prerenderHTMLIfNecessary(fileContainer, prerenderedHTML);
+ 		for (const element of fileContainer.shadowRoot?.children ?? []) {
+-			if (element instanceof SVGElement) {
++			if (isSVGElement(element)) {
+ 				this.spriteSVG = hydrateSVGSpriteElement(element);
+ 				continue;
+ 			}
+-			if (!(element instanceof HTMLElement)) continue;
+-			if (element instanceof HTMLPreElement) {
++			if (!isHTMLElement(element)) continue;
++			if (element.tagName === "PRE") {
+ 				this.pre = element;
+ 				for (const code of element.children) {
+-					if (!(code instanceof HTMLElement) || code.tagName.toLowerCase() !== "code") continue;
++					if (!isHTMLElement(code) || code.tagName.toLowerCase() !== "code") continue;
+ 					if ("deletions" in code.dataset) this.codeDeletions = code;
+ 					if ("additions" in code.dataset) this.codeAdditions = code;
+ 					if ("unified" in code.dataset) this.codeUnified = code;
+@@ -471,11 +472,11 @@ var FileDiff = class {
+ 				this.headerElement = element;
+ 				continue;
+ 			}
+-			if (element instanceof HTMLStyleElement && element.hasAttribute("data-theme-css")) {
++			if (isStyleNode(element) && element.hasAttribute("data-theme-css")) {
+ 				this.themeCSSStyle = element;
+ 				continue;
+ 			}
+-			if (element instanceof HTMLStyleElement && element.hasAttribute("data-unsafe-css")) {
++			if (isStyleNode(element) && element.hasAttribute("data-unsafe-css")) {
+ 				this.unsafeCSSStyle = element;
+ 				this.appliedUnsafeCSS = element.textContent;
+ 				continue;
+@@ -1363,7 +1364,7 @@ var FileDiff = class {
+ 	adoptReusableShellElements(fileContainer) {
+ 		const { shadowRoot } = fileContainer;
+ 		if (shadowRoot == null) return;
+-		for (const element of shadowRoot.children) if (element instanceof SVGElement) this.spriteSVG ??= element;
++		for (const element of shadowRoot.children) if (isSVGElement(element)) this.spriteSVG ??= element;
+ 		else if (isStyleNode(element) && element.hasAttribute("data-theme-css")) {
+ 			this.themeCSSStyle ??= element;
+ 			this.hasAdoptedThemeCSS = true;
+@@ -1398,7 +1399,7 @@ var FileDiff = class {
+ 	syncCodeNodesFromPre(pre) {
+ 		this.codeColumns.cleanUp();
+ 		for (const child of Array.from(pre.children)) {
+-			if (!(child instanceof HTMLElement)) continue;
++			if (!isHTMLElement(child)) continue;
+ 			if (child.hasAttribute("data-unified")) this.codeUnified = child;
+ 			else if (child.hasAttribute("data-deletions")) this.codeDeletions = child;
+ 			else if (child.hasAttribute("data-additions")) this.codeAdditions = child;
+@@ -1419,7 +1420,7 @@ var FileDiff = class {
+ 			const tempDiv = document.createElement("div");
+ 			tempDiv.innerHTML = headerHTML;
+ 			const newHeader = tempDiv.firstElementChild;
+-			if (!(newHeader instanceof HTMLElement)) return;
++			if (!isHTMLElement(newHeader)) return;
+ 			if (this.headerElement != null) container.shadowRoot?.replaceChild(newHeader, this.headerElement);
+ 			else container.shadowRoot?.prepend(newHeader);
+ 			this.headerElement = newHeader;
+@@ -1473,7 +1474,7 @@ var FileDiff = class {
+ 	}
+ 	replaceHeaderSlotContent(element, content) {
+ 		element.replaceChildren();
+-		if (content instanceof Element) element.appendChild(content);
++		if (isElement(content)) element.appendChild(content);
+ 		else element.innerText = `${content}`;
+ 	}
+ 	createHeaderSlotElement(slot) {
+@@ -1673,7 +1674,7 @@ var FileDiff = class {
+ 		if (code == null) return;
+ 		const gutter = code.children[0];
+ 		const content = code.children[1];
+-		if (!(gutter instanceof HTMLElement) || !(content instanceof HTMLElement) || gutter.dataset.gutter == null || content.dataset.content == null) return;
++		if (!isHTMLElement(gutter) || !isHTMLElement(content) || gutter.dataset.gutter == null || content.dataset.content == null) return;
+ 		return {
+ 			gutter,
+ 			content
+diff --git a/dist/components/UnresolvedFile.js b/dist/components/UnresolvedFile.js
+index ccee793cce0b56e67f9014306078c3ea25852ce1..01d363f45008839bf3912f55ef1f0cdb09e16e6e 100644
+--- a/dist/components/UnresolvedFile.js
++++ b/dist/components/UnresolvedFile.js
+@@ -10,6 +10,7 @@ import { getMergeConflictActionSlotName } from "../utils/getMergeConflictActionS
+ import { buildMergeConflictMarkerRows, getMergeConflictActionAnchor, parseMergeConflictDiffFromFile } from "../utils/parseMergeConflictDiffFromFile.js";
+ import { UnresolvedFileHunksRenderer } from "../renderers/UnresolvedFileHunksRenderer.js";
+ import { areMergeConflictActionsEqual } from "../utils/areMergeConflictActionsEqual.js";
++import { isDocumentFragment, isHTMLElement } from "../utils/isHTMLElement.js";
+ import { resolveConflict } from "../utils/resolveConflict.js";
+ //#region src/components/UnresolvedFile.ts
+ let instanceId = -1;
+@@ -320,8 +321,8 @@ var UnresolvedFile = class extends FileDiff {
+ 		if (typeof this.options.mergeConflictActionsType !== "function") return;
+ 		const rendered = this.options.mergeConflictActionsType(action, this);
+ 		if (rendered == null) return;
+-		if (rendered instanceof HTMLElement) return rendered;
+-		if (typeof DocumentFragment !== "undefined" && rendered instanceof DocumentFragment) {
++		if (isHTMLElement(rendered)) return rendered;
++		if (isDocumentFragment(rendered)) {
+ 			const wrapper = document.createElement("div");
+ 			wrapper.style.display = "contents";
+ 			wrapper.appendChild(rendered);
+diff --git a/dist/components/VirtualizedFile.js b/dist/components/VirtualizedFile.js
+index 39d2805012f8f3abb5a07f41679551ca7fd5eb95..3848cdd124d131494e6c6d782333e4f55ad62655 100644
+--- a/dist/components/VirtualizedFile.js
++++ b/dist/components/VirtualizedFile.js
+@@ -6,6 +6,7 @@ import { changeMovesLines } from "../editor/textDocument.js";
+ import { areFileTargetsEqual } from "../utils/areFileTargetsEqual.js";
+ import { areGhostTextRowsEqual } from "../utils/areGhostTextRowsEqual.js";
+ import { FILE_ANNOTATION_DOM_KEY, includesFileAnnotations, shouldRenderFileAnnotations } from "../utils/includesFileAnnotations.js";
++import { isHTMLElement } from "../utils/isHTMLElement.js";
+ import { File } from "./File.js";
+ //#region src/components/VirtualizedFile.ts
+ const LAYOUT_CHECKPOINT_INTERVAL = 5e3;
+@@ -132,9 +133,9 @@ var VirtualizedFile = class extends File {
+ 		const { lineHeight } = this.metrics;
+ 		if (this.code == null) return hasHeightChange;
+ 		const content = this.code.children[1];
+-		if (!(content instanceof HTMLElement)) return hasHeightChange;
++		if (!isHTMLElement(content)) return hasHeightChange;
+ 		for (const line of content.children) {
+-			if (!(line instanceof HTMLElement)) continue;
++			if (!isHTMLElement(line)) continue;
+ 			const lineIndexAttr = line.dataset.lineIndex;
+ 			if (lineIndexAttr == null) continue;
+ 			const lineIndex = Number(lineIndexAttr);
+@@ -146,7 +147,7 @@ var VirtualizedFile = class extends File {
+ 				break;
+ 			}
+ 			let hasMetadata = false;
+-			if (line.nextElementSibling instanceof HTMLElement && ("lineAnnotation" in line.nextElementSibling.dataset || "noNewline" in line.nextElementSibling.dataset)) {
++			if (isHTMLElement(line.nextElementSibling) && ("lineAnnotation" in line.nextElementSibling.dataset || "noNewline" in line.nextElementSibling.dataset)) {
+ 				if ("noNewline" in line.nextElementSibling.dataset) hasMetadata = true;
+ 				measuredHeight += line.nextElementSibling.getBoundingClientRect().height;
+ 			}
+@@ -665,7 +666,7 @@ var VirtualizedFile = class extends File {
+ function measureFileAnnotationHeight(content) {
+ 	let height;
+ 	for (const child of content.children) {
+-		if (!(child instanceof HTMLElement)) continue;
++		if (!isHTMLElement(child)) continue;
+ 		if (child.dataset.lineAnnotation !== FILE_ANNOTATION_DOM_KEY) continue;
+ 		height = Math.max(height ?? 0, child.getBoundingClientRect().height);
+ 	}
+diff --git a/dist/components/VirtualizedFileDiff.js b/dist/components/VirtualizedFileDiff.js
+index 2a22f35cec93a35f71d2187999cc3f18e4502c4e..7d203ff3cbe46094ae02e453c848d5807f9c98d5 100644
+--- a/dist/components/VirtualizedFileDiff.js
++++ b/dist/components/VirtualizedFileDiff.js
+@@ -14,6 +14,7 @@ import { computeEstimatedDiffHeights } from "../utils/computeEstimatedDiffHeight
+ import { getDiffFileInput } from "../utils/getDiffFileInput.js";
+ import { hydratePartialDiff } from "../utils/hydratePartialDiff.js";
+ import { parseDiffFromFile } from "../utils/parseDiffFromFile.js";
++import { isHTMLElement } from "../utils/isHTMLElement.js";
+ import { FileDiff } from "./FileDiff.js";
+ //#region src/components/VirtualizedFileDiff.ts
+ const VIRTUALIZED_FILE_DIFF_LAYOUT_CHECKPOINT_INTERVAL = 3e3;
+@@ -203,10 +204,10 @@ var VirtualizedFileDiff = class extends FileDiff {
+ 		for (const codeGroup of codeGroups) {
+ 			if (codeGroup == null) continue;
+ 			const content = codeGroup.children[1];
+-			if (!(content instanceof HTMLElement)) continue;
++			if (!isHTMLElement(content)) continue;
+ 			const isDeletionsColumn = diffStyle === "split" && codeGroup === this.codeDeletions;
+ 			for (const line of content.children) {
+-				if (!(line instanceof HTMLElement)) continue;
++				if (!isHTMLElement(line)) continue;
+ 				const lineIndexAttr = line.dataset.lineIndex;
+ 				if (lineIndexAttr == null) continue;
+ 				const lineIndex = parseLineIndex(lineIndexAttr, diffStyle);
+@@ -221,7 +222,7 @@ var VirtualizedFileDiff = class extends FileDiff {
+ 					break;
+ 				}
+ 				let hasMetadata = false;
+-				if (line.nextElementSibling instanceof HTMLElement && ("lineAnnotation" in line.nextElementSibling.dataset || "noNewline" in line.nextElementSibling.dataset)) {
++				if (isHTMLElement(line.nextElementSibling) && ("lineAnnotation" in line.nextElementSibling.dataset || "noNewline" in line.nextElementSibling.dataset)) {
+ 					if ("noNewline" in line.nextElementSibling.dataset) hasMetadata = true;
+ 					measuredHeight += line.nextElementSibling.getBoundingClientRect().height;
+ 				}
+@@ -1084,9 +1085,9 @@ function measureFileAnnotationHeight(codeGroups) {
+ 	for (const codeGroup of codeGroups) {
+ 		if (codeGroup == null) continue;
+ 		const content = codeGroup.children[1];
+-		if (!(content instanceof HTMLElement)) continue;
++		if (!isHTMLElement(content)) continue;
+ 		for (const child of content.children) {
+-			if (!(child instanceof HTMLElement)) continue;
++			if (!isHTMLElement(child)) continue;
+ 			if (child.dataset.lineAnnotation !== FILE_ANNOTATION_DOM_KEY) continue;
+ 			height = Math.max(height ?? 0, child.getBoundingClientRect().height);
+ 		}
+diff --git a/dist/components/Virtualizer.js b/dist/components/Virtualizer.js
+index 1a03b92098ae10319e05009b9be370ffe298334a..17d10b562e11886e881492d884920f4ddacc632b 100644
+--- a/dist/components/Virtualizer.js
++++ b/dist/components/Virtualizer.js
+@@ -2,6 +2,7 @@ import { dequeueRender, queueRender } from "../managers/UniversalRenderingManage
+ import { createWindowFromScrollPosition } from "../utils/createWindowFromScrollPosition.js";
+ import { isUserScrollInput } from "../utils/isUserScrollInput.js";
+ import { areVirtualWindowSpecsEqual } from "../utils/areVirtualWindowSpecsEqual.js";
++import { getOwnerWindow, isDocument, isHTMLElement } from "../utils/isHTMLElement.js";
+ //#region src/components/Virtualizer.ts
+ const USER_SCROLL_EVENTS = [
+ 	"wheel",
+@@ -67,9 +68,9 @@ var Virtualizer = class Virtualizer {
+ 			threshold: INTERSECTION_OBSERVER_THRESHOLD,
+ 			rootMargin: `${this.config.intersectionObserverMargin}px 0px ${this.config.intersectionObserverMargin}px 0px`
+ 		});
+-		if (root instanceof Document) this.setupWindow();
++		if (isDocument(root)) this.setupWindow();
+ 		else this.setupElement(contentContainer);
+-		const inputTarget = root instanceof Document ? window : root;
++		const inputTarget = isDocument(root) ? getOwnerWindow(root) : root;
+ 		for (const type of USER_SCROLL_EVENTS) inputTarget.addEventListener(type, this.handleUserScrollInput, { passive: true });
+ 		if (typeof process !== "undefined" && process.env.NODE_ENV === "development") {
+ 			window.__INSTANCE = this;
+@@ -123,7 +124,7 @@ var Virtualizer = class Virtualizer {
+ 		let shouldQueueUpdate = false;
+ 		for (const entry of entries) {
+ 			const blockSize = entry.borderBoxSize[0].blockSize;
+-			if (this.root instanceof Document) {
++			if (isDocument(this.root)) {
+ 				if (blockSize !== this.scrollHeight) {
+ 					this.scrollHeightDirty = true;
+ 					shouldQueueUpdate = true;
+@@ -155,24 +156,26 @@ var Virtualizer = class Virtualizer {
+ 		if (shouldQueueUpdate) queueRender(this.computeRenderRangeAndEmit);
+ 	};
+ 	setupWindow() {
+-		if (this.root == null || !(this.root instanceof Document)) throw new Error("Virtualizer.setupWindow: Invalid setup method");
+-		window.addEventListener("scroll", this.handleWindowScroll, { passive: true });
+-		window.addEventListener("resize", this.handleWindowResize, { passive: true });
++		if (this.root == null || !isDocument(this.root)) throw new Error("Virtualizer.setupWindow: Invalid setup method");
++		const ownerWin = getOwnerWindow(this.root);
++		ownerWin.addEventListener("scroll", this.handleWindowScroll, { passive: true });
++		ownerWin.addEventListener("resize", this.handleWindowResize, { passive: true });
+ 		this.resizeObserver?.observe(this.root.documentElement);
+ 	}
+ 	setupElement(contentContainer) {
+-		if (this.root == null || this.root instanceof Document) throw new Error("Virtualizer.setupElement: Invalid setup method");
++		if (this.root == null || isDocument(this.root)) throw new Error("Virtualizer.setupElement: Invalid setup method");
+ 		this.root.addEventListener("scroll", this.handleElementScroll, { passive: true });
+ 		this.resizeObserver?.observe(this.root);
+ 		contentContainer ??= this.root.firstElementChild ?? void 0;
+-		if (contentContainer instanceof HTMLElement) {
++		if (isHTMLElement(contentContainer)) {
+ 			this.contentContainer = contentContainer;
+ 			this.resizeObserver?.observe(contentContainer);
+ 		}
+ 	}
+ 	cleanUp() {
+ 		dequeueRender(this.computeRenderRangeAndEmit);
+-		const inputTarget = this.root instanceof Document ? window : this.root;
++		const ownerWin = getOwnerWindow(this.root);
++		const inputTarget = isDocument(this.root) ? ownerWin : this.root;
+ 		for (const type of USER_SCROLL_EVENTS) inputTarget?.removeEventListener(type, this.handleUserScrollInput);
+ 		this.finishSpanScroll("cancelled");
+ 		this.resizeObserver?.disconnect();
+@@ -180,8 +183,8 @@ var Virtualizer = class Virtualizer {
+ 		this.intersectionObserver?.disconnect();
+ 		this.intersectionObserver = void 0;
+ 		this.root?.removeEventListener("scroll", this.handleElementScroll);
+-		window.removeEventListener("scroll", this.handleWindowScroll);
+-		window.removeEventListener("resize", this.handleWindowResize);
++		ownerWin.removeEventListener("scroll", this.handleWindowScroll);
++		ownerWin.removeEventListener("resize", this.handleWindowResize);
+ 		this.root = void 0;
+ 		this.contentContainer = void 0;
+ 		this.observers.clear();
+@@ -229,17 +232,17 @@ var Virtualizer = class Virtualizer {
+ 		queueRender(this.computeRenderRangeAndEmit);
+ 	}
+ 	handleWindowResize = () => {
+-		if (typeof process !== "undefined" && process.env.NODE_ENV === "development" && Virtualizer.__STOP || window.innerHeight === this.height) return;
++		if (typeof process !== "undefined" && process.env.NODE_ENV === "development" && Virtualizer.__STOP || getOwnerWindow(this.root).innerHeight === this.height) return;
+ 		this.heightDirty = true;
+ 		queueRender(this.computeRenderRangeAndEmit);
+ 	};
+ 	handleWindowScroll = () => {
+-		if (typeof process !== "undefined" && process.env.NODE_ENV === "development" && Virtualizer.__STOP || this.root == null || !(this.root instanceof Document)) return;
++		if (typeof process !== "undefined" && process.env.NODE_ENV === "development" && Virtualizer.__STOP || this.root == null || !isDocument(this.root)) return;
+ 		this.scrollDirty = true;
+ 		queueRender(this.computeRenderRangeAndEmit);
+ 	};
+ 	handleElementScroll = () => {
+-		if (typeof process !== "undefined" && process.env.NODE_ENV === "development" && Virtualizer.__STOP || this.root == null || this.root instanceof Document) return;
++		if (typeof process !== "undefined" && process.env.NODE_ENV === "development" && Virtualizer.__STOP || this.root == null || isDocument(this.root)) return;
+ 		this.scrollDirty = true;
+ 		queueRender(this.computeRenderRangeAndEmit);
+ 	};
+@@ -289,7 +292,7 @@ var Virtualizer = class Virtualizer {
+ 		const { lineIndex, lineOffset, fileElement, fileOffset, fileTypeOffset } = anchor;
+ 		if (lineIndex != null && lineOffset != null) {
+ 			const element = fileElement.shadowRoot?.querySelector(`[data-line][data-line-index="${lineIndex}"]`);
+-			if (element instanceof HTMLElement) {
++			if (isHTMLElement(element)) {
+ 				const top = getRelativeBoundingTop(element, scrollContainer);
+ 				if (top !== lineOffset) {
+ 					const scrollOffset = top - lineOffset;
+@@ -307,11 +310,13 @@ var Virtualizer = class Virtualizer {
+ 		}
+ 	}
+ 	applyScrollFix(scrollOffset) {
+-		if (this.root == null || this.root instanceof Document) window.scrollTo({
+-			top: window.scrollY + scrollOffset,
+-			behavior: "instant"
+-		});
+-		else this.root.scrollTo({
++		if (this.root == null || isDocument(this.root)) {
++			const ownerWin = getOwnerWindow(this.root);
++			ownerWin.scrollTo({
++				top: ownerWin.scrollY + scrollOffset,
++				behavior: "instant"
++			});
++		} else this.root.scrollTo({
+ 			top: this.root.scrollTop + scrollOffset,
+ 			behavior: "instant"
+ 		});
+@@ -335,7 +340,7 @@ var Virtualizer = class Virtualizer {
+ 			let bestLineIndex;
+ 			let bestLineOffset;
+ 			if (fileBottom > 0 && fileTop < viewportHeight) for (const line of fileElement.shadowRoot?.querySelectorAll("[data-line][data-line-index]") ?? []) {
+-				if (!(line instanceof HTMLElement)) continue;
++				if (!isHTMLElement(line)) continue;
+ 				const lineIndex = line.dataset.lineIndex;
+ 				if (lineIndex == null) continue;
+ 				const lineOffset = getRelativeBoundingTop(line, scrollContainer);
+@@ -365,7 +370,7 @@ var Virtualizer = class Virtualizer {
+ 	handleIntersectionChange = (entries) => {
+ 		this.scrollDirty = true;
+ 		for (const { target, isIntersecting } of entries) {
+-			if (!(target instanceof HTMLElement)) throw new Error("Virtualizer.handleIntersectionChange: target not an HTMLElement");
++			if (!isHTMLElement(target)) throw new Error("Virtualizer.handleIntersectionChange: target not an HTMLElement");
+ 			const instance = this.observers.get(target);
+ 			if (instance == null) continue;
+ 			if (isIntersecting && !this.visibleInstances.has(target)) {
+@@ -386,7 +391,7 @@ var Virtualizer = class Virtualizer {
+ 		this.scrollDirty = false;
+ 		let scrollTop = (() => {
+ 			if (this.root == null) return 0;
+-			if (this.root instanceof Document) return window.scrollY;
++			if (isDocument(this.root)) return getOwnerWindow(this.root).scrollY;
+ 			return this.root.scrollTop;
+ 		})();
+ 		scrollTop = this.clampScrollTop(scrollTop);
+@@ -404,7 +409,7 @@ var Virtualizer = class Virtualizer {
+ 		const { root } = this;
+ 		if (root == null) return;
+ 		const scrollTop = this.clampScrollTop(top);
+-		if (root instanceof Document) window.scrollTo({
++		if (isDocument(root)) getOwnerWindow(root).scrollTo({
+ 			top: scrollTop,
+ 			behavior
+ 		});
+@@ -477,7 +482,7 @@ var Virtualizer = class Virtualizer {
+ 		this.scrollHeightDirty = false;
+ 		this.scrollHeight = (() => {
+ 			if (this.root == null) return 0;
+-			if (this.root instanceof Document) return this.root.documentElement.scrollHeight;
++			if (isDocument(this.root)) return this.root.documentElement.scrollHeight;
+ 			return this.root.scrollHeight;
+ 		})();
+ 		return this.scrollHeight;
+@@ -487,7 +492,7 @@ var Virtualizer = class Virtualizer {
+ 		this.heightDirty = false;
+ 		this.height = (() => {
+ 			if (this.root == null) return 0;
+-			if (this.root instanceof Document) return globalThis.innerHeight;
++			if (isDocument(this.root)) return getOwnerWindow(this.root).innerHeight;
+ 			return this.root.getBoundingClientRect().height;
+ 		})();
+ 		return this.height;
+@@ -498,7 +503,7 @@ var Virtualizer = class Virtualizer {
+ 		this.heightDirty = true;
+ 	}
+ 	getScrollContainerElement() {
+-		return this.root == null || this.root instanceof Document ? void 0 : this.root;
++		return this.root == null || isDocument(this.root) ? void 0 : this.root;
+ 	}
+ };
+ function getRelativeBoundingTop(element, scrollContainer) {
+diff --git a/dist/dom/CodeColumns.js b/dist/dom/CodeColumns.js
+index 1bcd15868e9f401b8c1fc07ef545f82b39756e02..38b70dc5574105b839c677a6051d4f5228a979df 100644
+--- a/dist/dom/CodeColumns.js
++++ b/dist/dom/CodeColumns.js
+@@ -1,3 +1,4 @@
++import { isHTMLElement } from "../utils/isHTMLElement.js";
+ //#region src/dom/CodeColumns.ts
+ /**
+ * The code columns a component renders, by role, and their horizontal scroll
+@@ -53,7 +54,7 @@ var CodeColumns = class {
+ 	}
+ 	#handleScroll = (event) => {
+ 		const { currentTarget } = event;
+-		if (currentTarget instanceof HTMLElement) this.#scrollLefts.set(currentTarget, currentTarget.scrollLeft);
++		if (isHTMLElement(currentTarget)) this.#scrollLefts.set(currentTarget, currentTarget.scrollLeft);
+ 	};
+ };
+ //#endregion
 diff --git a/dist/dom/ColumnReconciler.js b/dist/dom/ColumnReconciler.js
 index 545a3446a17190214924f5fc445c51bb1a24db52..cff0a2f575febc75b65ceda077c1fce0f607e752 100644
 --- a/dist/dom/ColumnReconciler.js
@@ -36,10 +597,18 @@ index 545a3446a17190214924f5fc445c51bb1a24db52..cff0a2f575febc75b65ceda077c1fce0
  			element: replacement,
  			reset: true
 diff --git a/dist/editor/editor.js b/dist/editor/editor.js
-index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae9a49a779 100644
+index b4c280390b52434f63fbe7916d81b150d9006fb4..fd1c8da32093e87c8cb58e770110a1b73d2837e3 100644
 --- a/dist/editor/editor.js
 +++ b/dist/editor/editor.js
-@@ -71,6 +71,7 @@ var Editor = class {
+@@ -16,6 +16,7 @@ import { normalizeLineBreaks } from "../utils/lineEndings.js";
+ import { EditStack } from "./editStack.js";
+ import { getTextDocumentChangeTransaction } from "./textDocumentChangeTransaction.js";
+ import { TextDocument } from "./textDocument.js";
++import { getOwnerWindow, isHTMLElement } from "../utils/isHTMLElement.js";
+ import { isGutterUtilityPath } from "../utils/isGutterUtilityPath.js";
+ import { getFiletypeFromFileName } from "../utils/getFiletypeFromFileName.js";
+ import { EditStateManager, cloneEditorViewState, toManagedEditState } from "./EditStateManager.js";
+@@ -71,6 +72,7 @@ var Editor = class {
  	#popoverManager;
  	#editorEventDisposes;
  	#globalEventDisposes;
@@ -47,7 +616,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  	#selectEventDisposes;
  	#detach;
  	#inChangeCallback = false;
-@@ -95,6 +96,8 @@ var Editor = class {
+@@ -95,6 +97,8 @@ var Editor = class {
  	#deletionsColumn;
  	#overlayElement;
  	#overlayElements;
@@ -56,7 +625,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  	#caretElements;
  	#caretHighlightElements;
  	#primaryCaretElement;
-@@ -125,6 +128,7 @@ var Editor = class {
+@@ -125,6 +129,7 @@ var Editor = class {
  	#altColumnDrag;
  	#shiftKeyPressed = false;
  	#selectionStart;
@@ -64,7 +633,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  	#deletedSelectionText = "";
  	#reservedSelections;
  	#initSelections;
-@@ -536,6 +540,7 @@ var Editor = class {
+@@ -536,6 +541,7 @@ var Editor = class {
  		const fileInstance = this.#fileInstance;
  		const recycle = reason === "recycle";
  		this.#virtualizedInstance?.cancelScroll(this.#handleCaretRevealDone);
@@ -72,7 +641,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  		this.#cancelEditPrediction(true, false);
  		if (!recycle) this.#editPredictionHistory = [];
  		const editSession = this.#editSession;
-@@ -553,6 +558,7 @@ var Editor = class {
+@@ -553,6 +559,7 @@ var Editor = class {
  		}
  		this.#globalEventDisposes?.forEach((dispose) => dispose());
  		this.#globalEventDisposes = void 0;
@@ -80,7 +649,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  		this.#editorEventDisposes?.forEach((dispose) => dispose());
  		this.#editorEventDisposes = void 0;
  		if (!recycle) {
-@@ -584,6 +590,7 @@ var Editor = class {
+@@ -584,6 +591,7 @@ var Editor = class {
  		this.#contentHasFocus = false;
  		this.#overlayElement?.remove();
  		this.#overlayElement = void 0;
@@ -88,7 +657,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  		this.#resizeObserver?.disconnect();
  		this.#resizeObserver = void 0;
  		this.#fontRemeasureScheduled = false;
-@@ -657,6 +664,7 @@ var Editor = class {
+@@ -657,6 +665,7 @@ var Editor = class {
  	}
  	/** @internal */
  	__captureFocusForDOMReplacement() {
@@ -96,7 +665,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  		const contentElement = this.#contentElement;
  		const shadowActiveElement = this.#fileContainer?.shadowRoot?.activeElement;
  		if (contentElement != null && (this.#contentHasFocus || shadowActiveElement === contentElement || shadowActiveElement != null && contentElement.contains(shadowActiveElement))) {
-@@ -765,6 +773,7 @@ var Editor = class {
+@@ -765,6 +774,7 @@ var Editor = class {
  			if (this.#themeStyleElement !== void 0) shadowRoot.appendChild(this.#themeStyleElement);
  			if (this.#spriteElement !== void 0) shadowRoot.prepend(this.#spriteElement);
  		}
@@ -104,7 +673,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  		const languageId = fileOrDiff.lang ?? getFiletypeFromFileName(fileOrDiff.name);
  		const contents = "contents" in fileOrDiff ? fileOrDiff.contents : fileOrDiff.additionLines.join("");
  		if (editSession.document == null || editSession.fileInfo == null) {
-@@ -839,7 +848,9 @@ var Editor = class {
+@@ -839,7 +849,9 @@ var Editor = class {
  				this.#initSelections = void 0;
  				this.#scrollToPrimaryCaret(false, "center");
  			} else if (this.#scrollingToLine !== void 0) this.#scrollToLine(this.#scrollingToLine, this.#scrollingToLineChar, this.#scrollingToLineNoFocus);
@@ -115,7 +684,16 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  			else if (this.#selections !== void 0 && this.#selections.length > 0 && this.#contentHasFocus && !this.#retainSearchPanelFocus) this.focus({ preventScroll: true });
  			if (this.#retainSearchPanelFocus) this.#searchPanel?.focus();
  			if (restoreEditorStateOnSync) {
-@@ -1022,9 +1033,29 @@ var Editor = class {
+@@ -1002,7 +1014,7 @@ var Editor = class {
+ 	#getOwnedVerticalViewport() {
+ 		if (!this.#ownsVerticalViewport) return;
+ 		const viewport = this.#virtualizedInstance?.getEditorViewport?.();
+-		if (viewport instanceof HTMLElement) return viewport;
++		if (isHTMLElement(viewport)) return viewport;
+ 	}
+ 	#initialize() {
+ 		this.#globalStyleElement = h("style", {
+@@ -1022,9 +1034,29 @@ var Editor = class {
  		this.#tokenizer?.applyStyle();
  		this.#spriteElement = createSpriteElement();
  		this.#overlayElement = h("div", { dataset: "editorOverlay" });
@@ -146,7 +724,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  		};
  		const cancelReplacementFocus = () => {
  			if (this.#focusRequest?.restore == null) return;
-@@ -1034,12 +1065,16 @@ var Editor = class {
+@@ -1034,12 +1066,16 @@ var Editor = class {
  		const finishMouseSelection = (event) => {
  			if (event.pointerType !== "mouse") return;
  			const refocusEditor = this.#isGutterMouseDown;
@@ -164,7 +742,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  				if (!replacementFocusTargetIsContent(event)) {
  					if (this.#focusRequest != null) {
  						this.#cancelFocusRequest();
-@@ -1048,28 +1083,30 @@ var Editor = class {
+@@ -1048,28 +1084,30 @@ var Editor = class {
  					cancelReplacementFocus();
  				}
  			}, { passive: true }),
@@ -200,7 +778,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  				else if (this.#selections !== void 0 && this.#selections.length === 1) {
  					const previous = this.#selections[0];
  					if (comparePosition(previous.start, selection.start) === 0 && comparePosition(previous.end, selection.end) === 0) selection.direction = previous.direction;
-@@ -1081,20 +1118,23 @@ var Editor = class {
+@@ -1081,20 +1119,23 @@ var Editor = class {
  				if (this.#reservedSelections !== void 0) this.#updateSelections([...this.#reservedSelections.filter((reservedSelection) => !selectionIntersects(reservedSelection, selection)), selection]);
  				else this.#updateSelections([selection]);
  			}, { passive: true }),
@@ -228,7 +806,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  	#resetSelectionGesture() {
  		this.#selectEventDisposes?.forEach((dispose) => dispose());
  		this.#selectEventDisposes = void 0;
-@@ -1104,8 +1144,50 @@ var Editor = class {
+@@ -1104,8 +1145,50 @@ var Editor = class {
  		this.#altColumnDrag = void 0;
  		this.#shiftKeyPressed = false;
  		this.#selectionStart = void 0;
@@ -279,7 +857,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  	#replaceSelectEventListeners(disposes) {
  		this.#selectEventDisposes?.forEach((dispose) => dispose());
  		this.#selectEventDisposes = disposes;
-@@ -1130,6 +1212,7 @@ var Editor = class {
+@@ -1130,6 +1213,7 @@ var Editor = class {
  		this.#editorEventDisposes = [
  			addEventListener(contentEl, "focus", () => {
  				this.#contentHasFocus = true;
@@ -287,7 +865,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  				onFocus?.();
  				if (!this.#isContentMouseDown && !this.#isComposing && this.#focusRequest == null && this.#selections !== void 0 && this.#selections.length > 0) this.#setWindowSelection(this.#selections.at(-1));
  			}, { passive: true }),
-@@ -1163,6 +1246,7 @@ var Editor = class {
+@@ -1163,6 +1247,7 @@ var Editor = class {
  				this.#isContentMouseDown = true;
  				const isAltColumnDrag = e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
  				this.#selectionStart = void 0;
@@ -295,7 +873,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  				if (isAltColumnDrag) {
  					this.#altColumnDrag = {
  						pointerId: e.pointerId,
-@@ -1172,7 +1256,7 @@ var Editor = class {
+@@ -1172,7 +1257,7 @@ var Editor = class {
  					};
  					this.#reservedSelections = void 0;
  					this.#updateSelections([]);
@@ -304,7 +882,18 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  						const drag = this.#altColumnDrag;
  						if (drag === void 0 || moveEvent.pointerType !== "mouse" || moveEvent.pointerId !== drag.pointerId) return;
  						drag.clientX = moveEvent.clientX;
-@@ -1379,7 +1463,7 @@ var Editor = class {
+@@ -1323,8 +1408,8 @@ var Editor = class {
+ 				return;
+ 			}
+ 			const target = path[0];
+-			const gutterRow = target instanceof HTMLElement ? target.closest("[data-column-number]") : null;
+-			if (gutterRow instanceof HTMLElement) {
++			const gutterRow = isHTMLElement(target) ? target.closest("[data-column-number]") : null;
++			if (isHTMLElement(gutterRow)) {
+ 				if (this.#isLineSelectionEnabled()) {
+ 					this.#preserveEditorSelectionsForGutterGesture();
+ 					return;
+@@ -1379,7 +1464,7 @@ var Editor = class {
  				this.#updateSelections([selection]);
  				this.#setWindowSelection(selection);
  				this.#focus();
@@ -313,7 +902,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  					if (!this.#isGutterMouseDown) return;
  					const textDocument = this.#editSession?.document;
  					const lineIndex = resolveEditableLine(resolveGutterTarget(e.composedPath()[0], true));
-@@ -1397,6 +1481,7 @@ var Editor = class {
+@@ -1397,6 +1482,7 @@ var Editor = class {
  		this.#resizeObserver = new ResizeObserver(this.#handleLayoutResize);
  		this.#resizeObserver.observe(contentEl);
  		this.#resizeObserver.observe(contentEl.parentElement);
@@ -321,7 +910,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  		this.#computeContentOffset(contentEl);
  	}
  	#handleCustomPasteEvent = async () => {
-@@ -1852,7 +1937,9 @@ var Editor = class {
+@@ -1852,7 +1938,9 @@ var Editor = class {
  		const change = textDocument.applyEdits(edits, true, selections, nextSelections, true);
  		if (change !== void 0) this.#applyChange(change, nextSelections);
  	}
@@ -332,7 +921,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  		const lineAnnotations = this.#lineAnnotations?.length ?? 0;
  		const prevGutterWidth = this.#gutterWidthCache;
  		const prevContentWidth = this.#contentWidthCache;
-@@ -1860,12 +1947,12 @@ var Editor = class {
+@@ -1860,12 +1948,12 @@ var Editor = class {
  		this.#contentWidthCache = void 0;
  		const gutterWidthChanged = this.#getGutterWidth() !== prevGutterWidth;
  		const contentWidthChanged = this.#getContentWidth() !== prevContentWidth;
@@ -348,7 +937,16 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  		}
  		if (this.#selections !== void 0 || this.#matches !== void 0 || this.#markerRenderer !== void 0) {
  			this.#updateSelections(this.#selections ?? []);
-@@ -2013,7 +2100,13 @@ var Editor = class {
+@@ -1877,7 +1965,7 @@ var Editor = class {
+ 	};
+ 	#remeasureMetricsOnFontLoad() {
+ 		if (this.#fontRemeasureScheduled) return;
+-		const fonts = document.fonts;
++		const fonts = this.#getOwnerDocument().fonts;
+ 		if (fonts === void 0) return;
+ 		this.#fontRemeasureScheduled = true;
+ 		fonts.ready.then(() => {
+@@ -2013,7 +2101,13 @@ var Editor = class {
  			return;
  		}
  		const primaryPosition = primarySelection.direction === -1 ? primarySelection.end : primarySelection.start;
@@ -363,7 +961,16 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  		this.#focus(primaryPosition, true, restore);
  	}
  	#replacementFocusIsAvailable(contentElement) {
-@@ -2072,7 +2165,7 @@ var Editor = class {
+@@ -2037,7 +2131,7 @@ var Editor = class {
+ 		if (viewport === void 0) return;
+ 		let viewportTop;
+ 		let viewportBottom;
+-		if (viewport instanceof HTMLElement) {
++		if (isHTMLElement(viewport)) {
+ 			const viewportRect = viewport.getBoundingClientRect();
+ 			viewportTop = viewportRect.top;
+ 			viewportBottom = viewportRect.bottom;
+@@ -2072,7 +2166,7 @@ var Editor = class {
  		else this.#scrollToPrimaryCaret();
  	}
  	#setWindowSelection(selection) {
@@ -372,7 +979,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  		if (winSelection === null) return;
  		let { start, end, direction } = selection;
  		if (comparePosition(start, end) > 0) [start, end] = [end, start];
-@@ -2123,6 +2216,16 @@ var Editor = class {
+@@ -2123,6 +2217,16 @@ var Editor = class {
  			this.#scrollCaretIntoView(line, character, "nearest");
  		}
  	};
@@ -389,7 +996,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  	#focusAt(position) {
  		if (this.#focusRequest?.restore != null) this.#restoreReplacementFocus(position);
  		else this.#focus(position);
-@@ -2145,6 +2248,19 @@ var Editor = class {
+@@ -2145,6 +2249,19 @@ var Editor = class {
  			this.#scrollingToLineNoFocus = false;
  			return;
  		}
@@ -409,25 +1016,62 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  		let yFix = 0;
  		if (this.#scrollingToLine === line && this.#contentElement !== void 0) for (let i = this.#contentElement.childElementCount - 1; i >= 0; i--) {
  			const child = this.#contentElement.children[i];
-@@ -2246,7 +2362,7 @@ var Editor = class {
+@@ -2221,10 +2338,10 @@ var Editor = class {
+ 	}
+ 	#moveCaretFromReadOnlyClick = (event) => {
+ 		const target = event.composedPath()[0];
+-		const row = target instanceof HTMLElement ? target.closest("[data-line]") : null;
++		const row = isHTMLElement(target) ? target.closest("[data-line]") : null;
+ 		const shadowRoot = this.#fileContainer?.shadowRoot;
+ 		const textDocument = this.#editSession?.document;
+-		if (!(row instanceof HTMLElement) || shadowRoot == null || textDocument == null || !this.#isRendering) return;
++		if (!isHTMLElement(row) || shadowRoot == null || textDocument == null || !this.#isRendering) return;
+ 		const range = getComposedSelectionRange(shadowRoot);
+ 		if (range != null && !range.collapsed) return;
+ 		const lineNumber = getLineNumberAttr(row);
+@@ -2239,16 +2356,16 @@ var Editor = class {
+ 	};
+ 	#isDeletedLineTarget(event) {
+ 		const target = event.composedPath()[0];
+-		return target instanceof HTMLElement && target.closest("[data-line]")?.getAttribute("data-line-type") === "change-deletion";
++		return isHTMLElement(target) && target.closest("[data-line]")?.getAttribute("data-line-type") === "change-deletion";
+ 	}
+ 	#selectDeletedLines(anchorContent, focusContent, deletionsCode) {
+ 		const rows = [...deletionsCode.querySelectorAll("[data-content] > [data-line]")];
  		const anchorIndex = rows.indexOf(anchorContent);
  		const focusIndex = rows.indexOf(focusContent);
  		const [topContent, bottomContent] = focusIndex < anchorIndex ? [focusContent, anchorContent] : [anchorContent, focusContent];
 -		const winSelection = window.getSelection();
 +		const winSelection = this.#getOwnerDocument().getSelection();
  		if (winSelection !== null) {
- 			const range = document.createRange();
+-			const range = document.createRange();
++			const range = this.#getOwnerDocument().createRange();
  			range.setStart(topContent, 0);
-@@ -2273,7 +2389,7 @@ var Editor = class {
+ 			range.setEnd(bottomContent, bottomContent.childNodes.length);
+ 			winSelection.removeAllRanges();
+@@ -2266,17 +2383,17 @@ var Editor = class {
+ 		if (gutterColumn == null || contentColumn == null) return;
+ 		const index = [...gutterColumn.children].indexOf(gutterRow);
+ 		const row = contentColumn.children[index];
+-		return row instanceof HTMLElement ? row : void 0;
++		return isHTMLElement(row) ? row : void 0;
+ 	}
+ 	#beginDeletionGutterSelection(gutterRow, code, isMouse) {
+ 		const contentColumn = code.querySelector("[data-content]");
  		const anchorContent = this.#contentRowForGutterRow(gutterRow, contentColumn);
  		if (anchorContent === void 0) return false;
  		this.#selectDeletedLines(anchorContent, anchorContent, code);
 -		if (isMouse) this.#replaceSelectEventListeners([addEventListener(document, "mousemove", (moveEvent) => {
 +		if (isMouse) this.#replaceSelectEventListeners([addEventListener(this.#getOwnerDocument(), "mousemove", (moveEvent) => {
  			const moveTarget = moveEvent.composedPath()[0];
- 			const moveGutter = moveTarget instanceof HTMLElement ? moveTarget.closest("[data-column-number]") : null;
- 			if (moveGutter instanceof HTMLElement && code.contains(moveGutter)) {
-@@ -2287,7 +2403,7 @@ var Editor = class {
+-			const moveGutter = moveTarget instanceof HTMLElement ? moveTarget.closest("[data-column-number]") : null;
+-			if (moveGutter instanceof HTMLElement && code.contains(moveGutter)) {
++			const moveGutter = isHTMLElement(moveTarget) ? moveTarget.closest("[data-column-number]") : null;
++			if (isHTMLElement(moveGutter) && code.contains(moveGutter)) {
+ 				const focusContent = this.#contentRowForGutterRow(moveGutter, contentColumn);
+ 				if (focusContent !== void 0) this.#selectDeletedLines(anchorContent, focusContent, code);
+ 			}
+@@ -2287,7 +2404,7 @@ var Editor = class {
  		return this.#fileContainer?.shadowRoot?.querySelector("pre")?.hasAttribute("data-deleted-text-selection") ?? false;
  	}
  	#deletedTextForClipboard() {
@@ -436,7 +1080,92 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  	}
  	#setDeletedTextSelectionActive(active) {
  		const pre = this.#fileContainer?.shadowRoot?.querySelector("pre");
-@@ -3370,6 +3486,7 @@ var Editor = class {
+@@ -2453,9 +2570,10 @@ var Editor = class {
+ 		const { start, end } = edit.range;
+ 		if (!(comparePosition(start, end) === 0 && start.character < textDocument.getLineLength(start.line)) || prediction.response.edits[startIndex - 1]?.range.end.line === start.line || prediction.response.edits[endIndex + 1]?.range.start.line === start.line) return;
+ 		const sourceLine = this.#getLineElement(start.line);
+-		if (sourceLine === void 0) return document.createTextNode(textDocument.getLineText(start.line).slice(start.character));
++		const ownerDoc = this.#getOwnerDocument();
++		if (sourceLine === void 0) return ownerDoc.createTextNode(textDocument.getLineText(start.line).slice(start.character));
+ 		const [suffixNode, suffixOffset] = getSelectionAnchor(sourceLine, start.character);
+-		const suffixRange = document.createRange();
++		const suffixRange = ownerDoc.createRange();
+ 		suffixRange.selectNodeContents(sourceLine);
+ 		suffixRange.setStart(suffixNode, clampDomOffset(suffixNode, suffixOffset));
+ 		const suffix = suffixRange.cloneContents();
+@@ -2515,7 +2633,7 @@ var Editor = class {
+ 					if (rowIndex < 0) continue;
+ 					nextSpacers.set(lineElement, count);
+ 					const gutterRow = this.#gutterElement?.children[rowIndex];
+-					if (gutterRow instanceof HTMLElement) nextSpacers.set(gutterRow, count);
++					if (isHTMLElement(gutterRow)) nextSpacers.set(gutterRow, count);
+ 					const partner = this.#deletionsColumnPartner(rowIndex);
+ 					if (partner != null) {
+ 						nextSpacers.set(partner.content, (nextSpacers.get(partner.content) ?? 0) + count);
+@@ -2557,7 +2675,7 @@ var Editor = class {
+ 			covered += gridTrackSpan(child);
+ 			if (covered > track) {
+ 				const gutterChild = gutter.children[index];
+-				if (!(child instanceof HTMLElement) || !(gutterChild instanceof HTMLElement)) throw new Error("Editor: deletions column rows and gutter cells are out of step");
++				if (!isHTMLElement(child) || !isHTMLElement(gutterChild)) throw new Error("Editor: deletions column rows and gutter cells are out of step");
+ 				return {
+ 					content: child,
+ 					gutter: gutterChild
+@@ -2778,7 +2896,7 @@ var Editor = class {
+ 			if (isReplacement) {
+ 				element.dataset.replacement = "";
+ 				const lineElement = this.#getLineElement(start.line);
+-				if (lineElement !== void 0) element.style.setProperty("--diffs-edit-prediction-bg", getComputedStyle(lineElement).getPropertyValue("--diffs-line-bg"));
++				if (lineElement !== void 0) element.style.setProperty("--diffs-edit-prediction-bg", getOwnerWindow(lineElement).getComputedStyle(lineElement).getPropertyValue("--diffs-line-bg"));
+ 			} else {
+ 				delete element.dataset.replacement;
+ 				element.style.removeProperty("--diffs-edit-prediction-bg");
+@@ -2815,7 +2933,7 @@ var Editor = class {
+ 			if (selectionsChanged) this.#scheduleEditPrediction();
+ 			return;
+ 		}
+-		const fragment = document.createDocumentFragment();
++		const fragment = this.#getOwnerDocument().createDocumentFragment();
+ 		const renderCtx = {
+ 			fragment,
+ 			elements: /* @__PURE__ */ new Map()
+@@ -2861,7 +2979,7 @@ var Editor = class {
+ 			element.remove();
+ 			elements.delete(trackedCaret);
+ 		}
+-		const fragment = document.createDocumentFragment();
++		const fragment = this.#getOwnerDocument().createDocumentFragment();
+ 		const highlightElements = [];
+ 		for (const trackedCaret of carets) {
+ 			const { caret } = trackedCaret;
+@@ -2980,7 +3098,7 @@ var Editor = class {
+ 			const top = this.#getLineY(line) + wrapLine * lineHeight;
+ 			const lineElement = this.#getLineElement(line);
+ 			let cornerBg = "initial";
+-			if (lineElement !== void 0 && (lineElement.dataset.lineType === "change-addition" || lineElement.dataset.selectedLine !== void 0)) cornerBg = getComputedStyle(lineElement).getPropertyValue("--diffs-line-bg");
++			if (lineElement !== void 0 && (lineElement.dataset.lineType === "change-addition" || lineElement.dataset.selectedLine !== void 0)) cornerBg = getOwnerWindow(lineElement).getComputedStyle(lineElement).getPropertyValue("--diffs-line-bg");
+ 			const css = `width:${ch}px;transform:translateX(${left}px) translateY(${top}px);--diffs-selection-corner-bg:${cornerBg}`;
+ 			const dataset = {
+ 				selectionCorner: "",
+@@ -3072,7 +3190,7 @@ var Editor = class {
+ 		rangeEl.style.transform = `translateX(${left}px) translateY(${y}px)`;
+ 		if (type === "editPredictionInsertion" || type === "editPredictionReplacement") {
+ 			const lineElement = this.#getLineElement(line);
+-			if (lineElement !== void 0) rangeEl.style.setProperty("--diffs-edit-prediction-bg", getComputedStyle(lineElement).getPropertyValue("--diffs-line-bg"));
++			if (lineElement !== void 0) rangeEl.style.setProperty("--diffs-edit-prediction-bg", getOwnerWindow(lineElement).getComputedStyle(lineElement).getPropertyValue("--diffs-line-bg"));
+ 		} else rangeEl.style.removeProperty("--diffs-edit-prediction-bg");
+ 		if (rounded) addRadiusStyle(rangeEl);
+ 		renderCtx.elements.set(cacheKey, rangeEl);
+@@ -3268,7 +3386,7 @@ var Editor = class {
+ 		if (viewport == null) return void 0;
+ 		let top = 0;
+ 		let bottom;
+-		if (viewport instanceof HTMLElement) {
++		if (isHTMLElement(viewport)) {
+ 			const rect = viewport.getBoundingClientRect();
+ 			top = rect.top;
+ 			bottom = rect.bottom;
+@@ -3370,6 +3488,7 @@ var Editor = class {
  		this.#searchPanel = searchPanel;
  		this.#retainSearchPanelFocus = false;
  		searchPanel.mount();
@@ -444,6 +1173,126 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  	}
  	#searchWithNavigationTarget(textDocument, searchParams) {
  		const viewport = this.#getSearchViewportBounds();
+@@ -3734,7 +3853,7 @@ var Editor = class {
+ 			textContent: lineText
+ 		}, contentElement);
+ 		const textNode = div.firstChild;
+-		const range = document.createRange();
++		const range = this.#getOwnerDocument().createRange();
+ 		const starts = [];
+ 		try {
+ 			const divRect = div.getBoundingClientRect();
+@@ -3802,7 +3921,7 @@ function getEditSession({ type, editStateKey, owner, initialState, previousSessi
+ 	return type === "file" ? { type: "file" } : { type: "file-diff" };
+ }
+ function gridTrackSpan(child) {
+-	if (!(child instanceof HTMLElement)) return 1;
++	if (!isHTMLElement(child)) return 1;
+ 	return Number(child.dataset.bufferSize ?? 1);
+ }
+ function isValidEditPredictionPosition(document, position) {
+diff --git a/dist/editor/marker.js b/dist/editor/marker.js
+index 3b7d2521c40ab14c9816e1e6962c04aa979d387e..a00eb8b3a875312616984601e6da93fc93ba91a4 100644
+--- a/dist/editor/marker.js
++++ b/dist/editor/marker.js
+@@ -1,3 +1,4 @@
++import { isHTMLElement } from "../utils/isHTMLElement.js";
+ import { addEventListener, getLineNumberAttr, h } from "./utils.js";
+ import { selectionIntersects } from "./selection.js";
+ import { setPopoverPositionStyles } from "./popover.js";
+@@ -194,7 +195,7 @@ var MarkerRenderer = class {
+ 			const content = popover.firstElementChild;
+ 			if (content?.dataset.markerMessage !== void 0) {
+ 				if (typeof message === "string") content.textContent = message;
+-				else if (message instanceof HTMLElement) content.replaceChildren(message);
++				else if (isHTMLElement(message)) content.replaceChildren(message);
+ 				else content.innerHTML = message.html;
+ 			}
+ 			this.#positionMarkerPopover(popover, line, character);
+@@ -209,7 +210,7 @@ var MarkerRenderer = class {
+ 			},
+ 			children: [h("div", {
+ 				dataset: "markerMessage",
+-				...typeof message === "string" ? { textContent: message } : message instanceof HTMLElement ? { children: [message] } : { innerHTML: message.html }
++				...typeof message === "string" ? { textContent: message } : isHTMLElement(message) ? { children: [message] } : { innerHTML: message.html }
+ 			})]
+ 		}, overlayElement);
+ 		this.#positionMarkerPopover(this.#markerPopoverElement, line, character);
+diff --git a/dist/editor/popover.js b/dist/editor/popover.js
+index 5d9054f42771d2629f0aa85ba0dbd294c2dfdec4..831c802cdf29f773fde2de4a42345dfc81ff2e6c 100644
+--- a/dist/editor/popover.js
++++ b/dist/editor/popover.js
+@@ -1,3 +1,4 @@
++import { getOwnerWindow } from "../utils/isHTMLElement.js";
+ import { addEventListener } from "./utils.js";
+ //#region src/editor/popover.ts
+ const POPOVER_BOUNDARY_LINES = 3;
+@@ -78,12 +79,13 @@ var PopoverManager = class {
+ 		const scrollContainerRect = this.#getScrollContainerRect();
+ 		let topScreen;
+ 		let bottomScreen;
++		const ownerWin = getOwnerWindow(this.#fileContainer);
+ 		if (scrollContainerRect !== void 0) {
+ 			topScreen = scrollContainerRect.top;
+ 			bottomScreen = scrollContainerRect.bottom;
+ 		} else {
+ 			topScreen = 0;
+-			bottomScreen = window.innerHeight;
++			bottomScreen = ownerWin.innerHeight;
+ 		}
+ 		topScreen = Math.max(topScreen, codeRect.top);
+ 		bottomScreen = Math.min(bottomScreen, codeRect.bottom);
+@@ -92,7 +94,7 @@ var PopoverManager = class {
+ 		const codeScrollTop = this.#cachedCodeScrollTop;
+ 		const codeViewportWidth = this.#cachedCodeClientWidth > 0 ? this.#cachedCodeClientWidth : codeRect.width;
+ 		const leftScreen = scrollContainerRect !== void 0 ? scrollContainerRect.left : 0;
+-		const rightScreen = scrollContainerRect !== void 0 ? scrollContainerRect.right : window.innerWidth;
++		const rightScreen = scrollContainerRect !== void 0 ? scrollContainerRect.right : ownerWin.innerWidth;
+ 		const codeViewportLeft = codeScrollLeft;
+ 		const codeViewportRight = codeScrollLeft + codeViewportWidth;
+ 		const visibleLeft = Math.max(codeViewportLeft, leftScreen - codeRect.left + codeScrollLeft);
+@@ -110,9 +112,10 @@ var PopoverManager = class {
+ 		if (this.#scrollContainerSource === fileContainer) {
+ 			if (this.#scrollContainer === void 0 || this.#scrollContainer.isConnected) return this.#scrollContainer;
+ 		}
++		const ownerWin = getOwnerWindow(fileContainer);
+ 		let element = fileContainer.parentElement;
+ 		while (element !== null) {
+-			const overflowY = getComputedStyle(element).overflowY;
++			const overflowY = ownerWin.getComputedStyle(element).overflowY;
+ 			if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
+ 				this.#scrollContainer = element;
+ 				this.#scrollContainerSource = fileContainer;
+@@ -144,11 +147,12 @@ var PopoverManager = class {
+ 	}
+ 	#ensureViewportRectListeners() {
+ 		if (this.#viewportRectListenersDisposes !== void 0) return;
++		const ownerWin = getOwnerWindow(this.#fileContainer);
+ 		let repositionRafId;
+ 		const markDirty = () => {
+ 			this.#viewportRectsDirty = true;
+ 			if (!this.#hasActivePopover() || repositionRafId !== void 0) return;
+-			repositionRafId = requestAnimationFrame(() => {
++			repositionRafId = ownerWin.requestAnimationFrame(() => {
+ 				repositionRafId = void 0;
+ 				this.#updateActivePopover();
+ 			});
+@@ -156,12 +160,12 @@ var PopoverManager = class {
+ 		const scroller = this.#getScrollContainer();
+ 		const codeElement = this.#codeElement;
+ 		this.#viewportRectListenersDisposes = [
+-			scroller !== void 0 ? addEventListener(scroller, "scroll", markDirty, { passive: true }) : addEventListener(window, "scroll", markDirty, { passive: true }),
++			scroller !== void 0 ? addEventListener(scroller, "scroll", markDirty, { passive: true }) : addEventListener(ownerWin, "scroll", markDirty, { passive: true }),
+ 			...codeElement !== void 0 ? [addEventListener(codeElement, "scroll", markDirty, { passive: true })] : [],
+-			addEventListener(window, "resize", markDirty, { passive: true }),
++			addEventListener(ownerWin, "resize", markDirty, { passive: true }),
+ 			() => {
+ 				if (repositionRafId !== void 0) {
+-					cancelAnimationFrame(repositionRafId);
++					ownerWin.cancelAnimationFrame(repositionRafId);
+ 					repositionRafId = void 0;
+ 				}
+ 			}
 diff --git a/dist/editor/textMeasure.d.ts b/dist/editor/textMeasure.d.ts
 index 89e938d89eca77d351aeed65f3c5495383effd97..cde1d6ba89a97bbb1614754a48f8994388c186bd 100644
 --- a/dist/editor/textMeasure.d.ts
@@ -460,10 +1309,15 @@ index 89e938d89eca77d351aeed65f3c5495383effd97..cde1d6ba89a97bbb1614754a48f89943
     * Re-measure the '0' character width against the font that is loaded right
     * now, returning true when measurement-dependent UI should refresh.
 diff --git a/dist/editor/textMeasure.js b/dist/editor/textMeasure.js
-index 96d4fb137ea683b66381b1ce6e47e8708a89366c..13f2564897a5bf53a8f311300003b3ea875c73a5 100644
+index 96d4fb137ea683b66381b1ce6e47e8708a89366c..0d70bdcbdd6d2fb6b52d9f1e51b0e8cd5eddae97 100644
 --- a/dist/editor/textMeasure.js
 +++ b/dist/editor/textMeasure.js
-@@ -16,9 +16,10 @@ var Metrics = class {
+@@ -1,3 +1,4 @@
++import { getOwnerWindow } from "../utils/isHTMLElement.js";
+ import { getGraphemeSegmenter, h, round } from "./utils.js";
+ //#region src/editor/textMeasure.ts
+ const TEXT_WIDTH_CACHE_LIMIT = 4096;
+@@ -16,19 +17,21 @@ var Metrics = class {
  	lineHeight = 20;
  	/** Padding top of the root element. */
  	paddingTop = 0;
@@ -476,7 +1330,20 @@ index 96d4fb137ea683b66381b1ce6e47e8708a89366c..13f2564897a5bf53a8f311300003b3ea
  		this.#root = root;
  		this.#canvas ??= h("canvas", { style: { display: "none" } });
  		this.#canvasCtx ??= this.#canvas.getContext("2d") ?? void 0;
-@@ -37,9 +38,11 @@ var Metrics = class {
+ 		if (this.#canvasCtx === void 0) throw new Error("Could not get canvas context");
++		const ownerWin = getOwnerWindow(root);
+ 		const parent = root.parentElement;
+ 		if (parent !== null) {
+-			const { paddingTop } = getComputedStyle(parent);
++			const { paddingTop } = ownerWin.getComputedStyle(parent);
+ 			if (paddingTop.endsWith("px")) this.paddingTop = parseFloat(paddingTop.slice(0, -2));
+ 		}
+-		const { fontSize, fontFamily, tabSize, lineHeight } = getComputedStyle(root);
++		const { fontSize, fontFamily, tabSize, lineHeight } = ownerWin.getComputedStyle(root);
+ 		if (lineHeight.endsWith("px")) this.lineHeight = parseFloat(lineHeight.slice(0, -2));
+ 		else if (fontSize.endsWith("px")) this.lineHeight = round(parseFloat(fontSize.slice(0, -2)) * parseFloat(lineHeight));
+ 		const font = fontSize + " " + fontFamily;
+@@ -37,9 +40,11 @@ var Metrics = class {
  			this.#setCanvasFont(font);
  			this.ch = this.canvasMeasureTextWidth("0");
  			this.clearTextWidthCache();
@@ -502,7 +1369,7 @@ index 8e28854116a0f9319debe280176b6809141da7af..94ed45968823fb532916bfbac41964a9
    private selectedRangeHighlightSide;
    private selectedRangeLineNumberOnly;
 diff --git a/dist/managers/InteractionManager.js b/dist/managers/InteractionManager.js
-index fdf127abf7907e1597005a59ee5b54a9ae29fee6..b316889789dadfaa1a2dba819209cfc26813e8a2 100644
+index fdf127abf7907e1597005a59ee5b54a9ae29fee6..917289fd65a91641cdb8d5fbff5cb96a1d9e12f9 100644
 --- a/dist/managers/InteractionManager.js
 +++ b/dist/managers/InteractionManager.js
 @@ -5,6 +5,7 @@ import { hastToHtml } from "../utils/hastToHtml.js";
@@ -522,6 +1389,15 @@ index fdf127abf7907e1597005a59ee5b54a9ae29fee6..b316889789dadfaa1a2dba819209cfc2
  	selectedRange = null;
  	selectedRangeHighlightSide;
  	selectedRangeLineNumberOnly = false;
+@@ -554,7 +555,7 @@ var InteractionManager = class {
+ 				const tempDiv = document.createElement("div");
+ 				tempDiv.innerHTML = hastToHtml(createGutterUtilityElement());
+ 				const utilityButton = tempDiv.firstElementChild;
+-				if (!(utilityButton instanceof HTMLButtonElement)) throw new Error("InteractionManager.ensureGutterUtilityNode: Node element should be a button");
++				if (!isHTMLElement(utilityButton) || utilityButton.tagName !== "BUTTON") throw new Error("InteractionManager.ensureGutterUtilityNode: Node element should be a button");
+ 				utilityButton.remove();
+ 				this.gutterUtilityButton = utilityButton;
+ 			}
 @@ -630,7 +631,7 @@ var InteractionManager = class {
  		const lineIndex = this.mode === "diff" ? `${indexes[0]},${indexes[1]}` : `${indexes[0]}`;
  		const candidates = this.pre.querySelectorAll(`[data-column-number="${point.lineNumber}"][data-line-index="${lineIndex}"]`);
@@ -655,6 +1531,77 @@ index fdf127abf7907e1597005a59ee5b54a9ae29fee6..b316889789dadfaa1a2dba819209cfc2
  		const slotName = element.getAttribute("name") ?? void 0;
  		return slotName != null && slotName.startsWith("annotation-") ? slotName : void 0;
  	}
+diff --git a/dist/managers/ResizeManager.js b/dist/managers/ResizeManager.js
+index cc1fd0d72d951c1d8a435decbf7e08553302b106..28466597fc09c5cbc2211ac9fdffb18f7a511a1a 100644
+--- a/dist/managers/ResizeManager.js
++++ b/dist/managers/ResizeManager.js
+@@ -1,3 +1,4 @@
++import { isHTMLElement } from "../utils/isHTMLElement.js";
+ //#region src/managers/ResizeManager.ts
+ var ResizeManager = class ResizeManager {
+ 	static resizeObserver;
+@@ -28,14 +29,14 @@ var ResizeManager = class ResizeManager {
+ 		for (const element of pre.children) {
+ 			if (columnCount === 2) break;
+ 			const codeElement = (() => {
+-				if (element instanceof HTMLElement && element.tagName === "CODE") return element;
++				if (isHTMLElement(element) && element.tagName === "CODE") return element;
+ 			})();
+ 			if (codeElement == null) continue;
+ 			columnCount++;
+ 			let item = observedNodes.get(codeElement);
+ 			if (item != null && item.type !== "code") throw new Error("ResizeManager.setup: somehow a code node is being used for an annotation, should be impossible");
+ 			let numberElement = codeElement.firstElementChild;
+-			if (!(numberElement instanceof HTMLElement)) numberElement = null;
++			if (!isHTMLElement(numberElement)) numberElement = null;
+ 			if (item != null) {
+ 				this.observedNodes.set(codeElement, item);
+ 				observedNodes.delete(codeElement);
+@@ -77,7 +78,7 @@ var ResizeManager = class ResizeManager {
+ 			const annotationElements = pre.querySelectorAll("[data-line-annotation*=\",\"]");
+ 			const elementMap = /* @__PURE__ */ new Map();
+ 			for (const element of annotationElements) {
+-				if (!(element instanceof HTMLElement)) continue;
++				if (!isHTMLElement(element)) continue;
+ 				const lineAnnotation = element.getAttribute("data-line-annotation") ?? "";
+ 				if (!/^-?\d+,-?\d+$/.test(lineAnnotation)) {
+ 					console.error("DiffFileRenderer.setupResizeObserver: Invalid element or annotation", {
+@@ -101,7 +102,7 @@ var ResizeManager = class ResizeManager {
+ 				const [container1, container2] = pair;
+ 				const child1 = container1.firstElementChild;
+ 				const child2 = container2.firstElementChild;
+-				if (!(container1 instanceof HTMLElement) || !(container2 instanceof HTMLElement) || !(child1 instanceof HTMLElement) || !(child2 instanceof HTMLElement)) continue;
++				if (!isHTMLElement(container1) || !isHTMLElement(container2) || !isHTMLElement(child1) || !isHTMLElement(child2)) continue;
+ 				let item = observedNodes.get(child1);
+ 				if (item != null) {
+ 					if (item.type !== "annotations") throw new Error("ResizeManager.setup: an annotation child is observed as a code node");
+@@ -196,7 +197,7 @@ var ResizeManager = class ResizeManager {
+ 		const annotationUpdates = /* @__PURE__ */ new Set();
+ 		for (const entry of entries) {
+ 			const { target, borderBoxSize, contentBoxSize } = entry;
+-			if (!(target instanceof HTMLElement)) {
++			if (!isHTMLElement(target)) {
+ 				console.error("ResizeManager.handleResizeEntries: Invalid element for ResizeObserver", entry);
+ 				continue;
+ 			}
+diff --git a/dist/managers/ScrollSyncManager.js b/dist/managers/ScrollSyncManager.js
+index a80da70e3de5f90a204053698e7a563101bd8e29..6f0006da01376f84729ad78b595effea98c84202 100644
+--- a/dist/managers/ScrollSyncManager.js
++++ b/dist/managers/ScrollSyncManager.js
+@@ -1,3 +1,4 @@
++import { isHTMLElement } from "../utils/isHTMLElement.js";
+ //#region src/managers/ScrollSyncManager.ts
+ var ScrollSyncManager = class {
+ 	isDeletionsScrolling = false;
+@@ -17,7 +18,7 @@ var ScrollSyncManager = class {
+ 	}
+ 	setup(pre, codeDeletions, codeAdditions) {
+ 		if (codeDeletions == null || codeAdditions == null) for (const element of pre.children ?? []) {
+-			if (!(element instanceof HTMLElement)) continue;
++			if (!isHTMLElement(element)) continue;
+ 			if ("deletions" in element.dataset) codeDeletions = element;
+ 			else if ("additions" in element.dataset) codeAdditions = element;
+ 		}
 diff --git a/dist/rows/RowSource.js b/dist/rows/RowSource.js
 index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940411259d8 100644
 --- a/dist/rows/RowSource.js
@@ -715,6 +1662,40 @@ index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940
  function areTokensEqual(a, b) {
  	if (a === b) return true;
  	if (a.length !== b.length) return false;
+diff --git a/dist/search/SearchHighlighter.js b/dist/search/SearchHighlighter.js
+index 22d85aa225334e39ae642b0f3533b5aecaa98892..7385dcf375133f6cb401a476e7c7a7f06ba2f421 100644
+--- a/dist/search/SearchHighlighter.js
++++ b/dist/search/SearchHighlighter.js
+@@ -1,7 +1,7 @@
+ //#region src/search/SearchHighlighter.ts
+ const highlightsByDocument = /* @__PURE__ */ new WeakMap();
+ function isAlreadyRegisteredError(error) {
+-	return error instanceof Error && error.name === "InvalidModificationError";
++	return typeof error === "object" && error !== null && "name" in error && error.name === "InvalidModificationError";
+ }
+ var SearchHighlighter = class SearchHighlighter {
+ 	highlights;
+diff --git a/dist/search/SearchPanelWidget.js b/dist/search/SearchPanelWidget.js
+index 14970e0ba17385d19ae26ad01a4921f69ce1d2ff..f8c7ea4859c171e707d9dbd7deda4d726371e0d2 100644
+--- a/dist/search/SearchPanelWidget.js
++++ b/dist/search/SearchPanelWidget.js
+@@ -4,6 +4,7 @@ import { h } from "../editor/utils.js";
+ import { dequeueRender, queueRender } from "../managers/UniversalRenderingManager.js";
+ import { SVGSpriteSheet, getEditorIconSvg } from "../editor/sprite.js";
+ import { i18n } from "../i18n/I18n.js";
++import { isSVGElement } from "../utils/isHTMLElement.js";
+ import { wrapUnsafeCSS } from "../utils/cssWrappers.js";
+ import SearchPanelWidget_default from "./SearchPanelWidget2.js";
+ //#region src/search/SearchPanelWidget.ts
+@@ -344,7 +345,7 @@ var SearchPanelWidget = class {
+ 		const spriteContainer = document.createElement("div");
+ 		spriteContainer.innerHTML = SVGSpriteSheet;
+ 		const spriteElement = spriteContainer.firstElementChild;
+-		if (spriteElement instanceof SVGElement) shadowRoot.appendChild(spriteElement);
++		if (isSVGElement(spriteElement)) shadowRoot.appendChild(spriteElement);
+ 		h("style", { textContent: SearchPanelWidget_default }, shadowRoot);
+ 		if (unsafeCSS != null) h("style", { textContent: wrapUnsafeCSS(unsafeCSS) }, shadowRoot).setAttribute(UNSAFE_CSS_ATTRIBUTE, "");
+ 		this.#widgetElement = h("div", {
 diff --git a/dist/utils/getComposedSelectionRange.js b/dist/utils/getComposedSelectionRange.js
 index acdec2ce50fc47572b9fd8db7d630e08e4a54066..46ca2e5abbff92f42f9dde2ce2a5d6db0c75eb64 100644
 --- a/dist/utils/getComposedSelectionRange.js
@@ -728,17 +1709,53 @@ index acdec2ce50fc47572b9fd8db7d630e08e4a54066..46ca2e5abbff92f42f9dde2ce2a5d6db
  	if (selection == null) return;
  	return typeof selection.getComposedRanges === "function" ? getComposedRange(selection, shadowRoot) : getShadowRootRange(shadowRoot);
  }
+diff --git a/dist/utils/isGutterUtilityPath.js b/dist/utils/isGutterUtilityPath.js
+index f1a99448e5d1d4b009cfca814bb9606be4efa48b..f779dd268a06a60f9c6773f85ea1880225493b79 100644
+--- a/dist/utils/isGutterUtilityPath.js
++++ b/dist/utils/isGutterUtilityPath.js
+@@ -1,7 +1,8 @@
++import { isHTMLElement } from "./isHTMLElement.js";
+ //#region src/utils/isGutterUtilityPath.ts
+ function isGutterUtilityPath(path) {
+ 	for (const element of path) {
+-		if (!(element instanceof HTMLElement)) continue;
++		if (!isHTMLElement(element)) continue;
+ 		if (element.hasAttribute("data-utility-button") || element.hasAttribute("data-gutter-utility-slot") || element.getAttribute("slot") === "gutter-utility-slot" || element.getAttribute("name") === "gutter-utility-slot") return true;
+ 	}
+ 	return false;
 diff --git a/dist/utils/isHTMLElement.js b/dist/utils/isHTMLElement.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..ab6129b87862493e5370ad493457165ec1c5b6a0
+index 0000000000000000000000000000000000000000..9d8e136557e72e88bdf3e23521972089982d3f6a
 --- /dev/null
 +++ b/dist/utils/isHTMLElement.js
-@@ -0,0 +1,5 @@
-+// `instanceof HTMLElement` for an element of any window: one drawn into another window can be that window's class.
+@@ -0,0 +1,27 @@
++// Cross-realm DOM checks: elements drawn into a pop-out window belong to that window's classes.
++function isNode(value) {
++	return value != null && typeof value === "object" && typeof value.nodeType === "number";
++}
++function isElement(value) {
++	return value?.nodeType === 1;
++}
 +function isHTMLElement(value) {
 +	return value?.nodeType === 1 && value.namespaceURI === "http://www.w3.org/1999/xhtml";
 +}
-+export { isHTMLElement };
++function isSVGElement(value) {
++	return value?.nodeType === 1 && value.namespaceURI === "http://www.w3.org/2000/svg";
++}
++function isDocument(value) {
++	return value?.nodeType === 9;
++}
++function isDocumentFragment(value) {
++	return value?.nodeType === 11;
++}
++function isShadowRoot(value) {
++	return value?.nodeType === 11 && "host" in value;
++}
++function getOwnerWindow(node) {
++	const doc = isDocument(node) ? node : node?.ownerDocument;
++	return doc?.defaultView ?? window;
++}
++export { getOwnerWindow, isDocument, isDocumentFragment, isElement, isHTMLElement, isNode, isSVGElement, isShadowRoot };
 diff --git a/dist/utils/parsePatchFiles.js b/dist/utils/parsePatchFiles.js
 index 48568bd6f669ba4826de17ba03caad466e1f0000..f27123f7c812c728ee8393792665ba288141771c 100644
 --- a/dist/utils/parsePatchFiles.js
@@ -752,6 +1769,23 @@ index 48568bd6f669ba4826de17ba03caad466e1f0000..f27123f7c812c728ee8393792665ba28
  	const name = rawName.startsWith("\"") ? parseQuotedDiffFileName(rawName)?.fileName ?? rawName : rawName;
  	return stripGitPrefix && (name.startsWith("a/") || name.startsWith("b/")) ? name.slice(2) : name;
  }
+diff --git a/dist/utils/scrollbarGutter.js b/dist/utils/scrollbarGutter.js
+index d0cfdc2037c7d8abd6dffdf03b549722b95bc332..bae8284bf8573877c6f12bfe9980b5812f6c7c0e 100644
+--- a/dist/utils/scrollbarGutter.js
++++ b/dist/utils/scrollbarGutter.js
+@@ -1,10 +1,11 @@
+ import { DIFFS_SCROLLBAR_GUTTER_MEASURED_PROPERTY, DIFFS_SCROLLBAR_MEASURE_ATTRIBUTE } from "../constants.js";
++import { isHTMLElement } from "./isHTMLElement.js";
+ //#region src/utils/scrollbarGutter.ts
+ let measuredScrollbarGutter;
+ function getMeasuredScrollbarGutter(shadowRoot) {
+ 	if (measuredScrollbarGutter != null) return measuredScrollbarGutter;
+ 	const host = shadowRoot.host;
+-	if (typeof HTMLElement !== "undefined" && host instanceof HTMLElement && !host.isConnected) return;
++	if (isHTMLElement(host) && !host.isConnected) return;
+ 	const wrapper = document.createElement("div");
+ 	wrapper.setAttribute("data-code", "");
+ 	wrapper.setAttribute(DIFFS_SCROLLBAR_MEASURE_ATTRIBUTE, "true");
 diff --git a/package.json b/package.json
 index d1fa4d5d79ba70b6cd990b0ac9df5206fe55b58d..8762624a075174f5d9f35224cf091596d951a1a7 100644
 --- a/package.json

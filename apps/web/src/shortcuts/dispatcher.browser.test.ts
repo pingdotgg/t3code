@@ -1,6 +1,7 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { registerChildWindow } from "../lib/ownerWindow";
 import {
   dispatchMenuAction,
   hasCommandForKeyDown,
@@ -187,5 +188,53 @@ describe("command dispatcher", () => {
 
     expect(newer).toHaveBeenCalledOnce();
     expect(older).toHaveBeenCalledOnce();
+  });
+
+  it("isolates main-window scopes from child windows while dispatching targetWindow='all' and child scopes (F5)", () => {
+    const iframe = document.createElement("iframe");
+    document.body.append(iframe);
+    const childWin = iframe.contentWindow! as Window & typeof globalThis;
+    const childDoc = iframe.contentDocument!;
+    const button = childDoc.createElement("button");
+    childDoc.body.append(button);
+
+    const mainOnly = vi.fn();
+    const allWindows = vi.fn();
+    const childOnly = vi.fn();
+    using stack = new DisposableStack();
+    stack.defer(() => iframe.remove());
+    stack.defer(registerChildWindow(childWin));
+    stack.defer(registerCommands({ "chat.new": mainOnly }, { keybindings }));
+    stack.defer(
+      registerCommands({ "chat.newLocal": allWindows }, { keybindings, targetWindow: "all" }),
+    );
+    stack.defer(
+      registerCommands({ "chat.new": childOnly }, { keybindings, targetWindow: childWin }),
+    );
+
+    button.dispatchEvent(
+      new childWin.KeyboardEvent("keydown", {
+        key: "k",
+        view: childWin,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(mainOnly).not.toHaveBeenCalled();
+    expect(childOnly).toHaveBeenCalledOnce();
+
+    button.dispatchEvent(
+      new childWin.KeyboardEvent("keydown", {
+        key: "j",
+        view: childWin,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(allWindows).toHaveBeenCalledOnce();
+
+    press("k");
+    expect(mainOnly).toHaveBeenCalledOnce();
+    expect(childOnly).toHaveBeenCalledOnce();
   });
 });

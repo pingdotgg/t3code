@@ -52,6 +52,7 @@ import {
   useState,
 } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m } from "~/i18n/messages";
@@ -686,13 +687,14 @@ export function PullRequestDetailPanel({
         description: error.message,
       }),
   });
+  const ownerWindow = useOwnerWindow();
   const copyFromShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (
       !shortcutsEnabled ||
       backgroundThread ||
       event.defaultPrevented ||
       isCommandPaletteOpen() ||
-      (event.target instanceof Element && event.target.closest("[data-keybinding-capture]"))
+      (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]"))
     )
       return;
     const command = resolveShortcutCommand(event, keybindings, {
@@ -715,9 +717,9 @@ export function PullRequestDetailPanel({
   useEffect(() => {
     if (!shortcutsEnabled || backgroundThread) return;
     const onKeyDown = (event: KeyboardEvent) => copyFromShortcut(event);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [backgroundThread, shortcutsEnabled]);
+    ownerWindow.addEventListener("keydown", onKeyDown, true);
+    return () => ownerWindow.removeEventListener("keydown", onKeyDown, true);
+  }, [backgroundThread, ownerWindow, shortcutsEnabled]);
   const autoMergeKey = `${pullRequestKey}:${detail?.autoMergeMethod ?? ""}`;
   const [seenAutoMergeKey, setSeenAutoMergeKey] = useState<string | null>(null);
   if (seenAutoMergeKey !== autoMergeKey) {

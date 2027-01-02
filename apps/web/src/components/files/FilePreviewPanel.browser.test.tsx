@@ -393,14 +393,13 @@ describe("source file focus", () => {
     document.body.append(frame);
     using _frame = { [Symbol.dispose]: () => frame.remove() };
     const popoutDoc = frame.contentDocument!;
-    // As a pop-out does, so nodes keep this page's prototypes.
-    popoutDoc.createElement = document.createElement.bind(document);
-    const style = document.createElement("style");
+    const popoutWin = frame.contentWindow as Window & typeof globalThis;
+    const style = popoutDoc.createElement("style");
     style.textContent = appCss;
     popoutDoc.head.append(style);
-    const contents = "const alpha = 1;\nconst bravo = 2;\n";
+    const contents = "API_KEY=alpha\nPORT=3000\n";
     state.file = {
-      relativePath: "server.ts",
+      relativePath: ".env",
       contents,
       byteLength: contents.length,
       truncated: false,
@@ -409,7 +408,7 @@ describe("source file focus", () => {
     await using _screen = await render(
       createPortal(
         <div style={{ display: "flex", flexDirection: "column", height: "400px" }}>
-          {filePreview("server.ts")}
+          {filePreview(".env")}
         </div>,
         popoutDoc.body,
       ),
@@ -421,11 +420,19 @@ describe("source file focus", () => {
       expect(element).toBeTruthy();
       return element!;
     });
+    const gutter = popoutDoc
+      .querySelector("diffs-container")!
+      .shadowRoot!.querySelector<HTMLElement>("[data-gutter]")!;
+    const gutterBox = gutter.getBoundingClientRect();
+    const contentBox = content.getBoundingClientRect();
+    expect(gutterBox.width).toBeGreaterThan(0);
+    expect(gutterBox.right).toBeLessThanOrEqual(contentBox.left + 2);
+    expect(Math.abs(gutterBox.top - contentBox.top)).toBeLessThan(8);
+
     const line = content.querySelector<HTMLElement>('[data-line="2"]')!;
     const outer = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
     const popout = frame.getBoundingClientRect();
     const box = line.getBoundingClientRect();
-    // Past the end of the line's text, which puts the caret after its last character.
     for (const type of ["mousePressed", "mouseReleased"] as const) {
       await cdp().send("Input.dispatchMouseEvent", {
         type,
@@ -438,7 +445,39 @@ describe("source file focus", () => {
     }
     await vi.waitFor(() => expect(content.matches(":focus")).toBe(true));
     await userEvent.keyboard("xy");
-    await vi.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xy"));
+    await vi.waitFor(() => expect(content.textContent).toContain("PORT=3000xy"));
+
+    const isMac = isMacPlatform(navigator.platform);
+    await act(() => {
+      content.dispatchEvent(
+        new popoutWin.KeyboardEvent("keydown", {
+          key: "s",
+          code: "KeyS",
+          metaKey: isMac,
+          ctrlKey: !isMac,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        }),
+      );
+    });
+    await vi.waitFor(() =>
+      expect(state.writeFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          input: expect.objectContaining({
+            relativePath: ".env",
+            contents: "API_KEY=alpha\nPORT=3000xy\n",
+          }),
+        }),
+      ),
+    );
+
+    await act(() => {
+      popoutDoc.dispatchEvent(
+        new popoutWin.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    await vi.waitFor(() => expect(content.matches(":focus")).toBe(false));
   });
 
   it("does not undo a reload from disk back over the reloaded file", async () => {
@@ -738,9 +777,7 @@ describe("source file line selection", () => {
     using _frame = { [Symbol.dispose]: () => frame.remove() };
     const popout = frame.contentDocument!;
     const { PointerEvent: PopoutPointerEvent } = frame.contentWindow as Window & typeof globalThis;
-    // A thread pop-out makes its nodes with the main window's document.
-    popout.createElement = document.createElement.bind(document);
-    const container = document.createElement("div");
+    const container = popout.createElement("div");
     container.style.cssText = "display: flex; height: 600px";
     popout.body.append(container);
 

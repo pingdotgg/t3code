@@ -16,15 +16,18 @@ import {
 } from "~/components/chat/rightPanelSurfacePreload";
 import { PullRequestMarkdownPanelContext } from "~/components/pullRequest/PullRequestMarkdown";
 import { RightPanelTabs, type RightPanelTabsHandle } from "~/components/RightPanelTabs";
+import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import type { ShortcutMatchContext } from "~/keybindings";
 import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
+import { copyActiveReference } from "~/lib/copyThreadReference";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { getTerminalFocusOwner } from "~/lib/terminalFocus";
 import { registerChildWindowCommandHandler, type ChildWindowCommandHandler } from "./popoutWindows";
+import { useSharedListPopoutBridge } from "./sharedListPopoutBridge";
 import {
   PULL_REQUESTS_PANEL_REF,
-  selectActiveRightPanelSurface,
+  selectSelectedRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
   type PullRequestSurface,
@@ -42,7 +45,7 @@ export function makePopoutShortcutContext(childDoc: Document) {
     terminalFocus: getTerminalFocusOwner(childDoc) !== null,
     terminalOpen: false,
     previewFocus: isPreviewFocused(childDoc),
-    previewOpen: false,
+    previewOpen: childDoc.querySelector("[data-preview-view]") !== null,
     rightPanelOpen: true,
     editableFocus: isEditableFocused(childDoc.activeElement),
     modelPickerOpen: false,
@@ -75,8 +78,14 @@ export function SharedListRightPanelPopout(props: {
     selectThreadRightPanelState(state.byThreadKey, panelRef),
   );
   const activeSurface = useRightPanelStore((state) =>
-    selectActiveRightPanelSurface(state.byThreadKey, panelRef),
+    selectSelectedRightPanelSurface(state.byThreadKey, panelRef),
   );
+  const bridge = useSharedListPopoutBridge(panelRef);
+  const syncSelectedSurfaceInUrl = () => {
+    bridge?.syncSurfaceInUrl?.(
+      selectSelectedRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelRef),
+    );
+  };
   const surfaceEnvironmentId =
     (activeSurface && "environmentId" in activeSurface && activeSurface.environmentId
       ? (activeSurface.environmentId as EnvironmentId)
@@ -91,8 +100,21 @@ export function SharedListRightPanelPopout(props: {
       panelRef,
       surfaces.map((entry) => entry.id),
     );
+    syncSelectedSurfaceInUrl();
   };
+  const readActiveCopyTarget = useActiveCopyReferenceReader({
+    panelRef,
+    fallbackEnvironmentId: surfaceEnvironmentId,
+    fallbackIssueUrl: activeSurface?.kind === "issue" ? activeSurface.url : null,
+    thread: null,
+  });
   useRightPanelPopoutCommandHandler((command, event) => {
+    if (command === "thread.copyReference") {
+      const target = readActiveCopyTarget();
+      if (target === null) return false;
+      if (!event.repeat) void copyActiveReference(target, { notifySuccess: true });
+      return true;
+    }
     if (command !== "rightPanel.close" || !activeSurface) return false;
     if (!event.repeat && !tabsRef.current?.closeSelectedTabs()) closeSurfaces([activeSurface]);
     return true;
@@ -112,16 +134,27 @@ export function SharedListRightPanelPopout(props: {
       previewSessions={EMPTY_RECORD}
       desktopByTabId={EMPTY_RECORD}
       terminalLabelsById={EMPTY_MAP}
-      onActivate={(surface) => useRightPanelStore.getState().activateSurface(panelRef, surface.id)}
+      {...(bridge?.pullRequestStatusSeeds
+        ? { pullRequestStatusSeeds: bridge.pullRequestStatusSeeds }
+        : {})}
+      onActivate={(surface) => {
+        useRightPanelStore.getState().activateSurface(panelRef, surface.id);
+        bridge?.syncSurfaceInUrl?.(surface);
+      }}
       onCloseSurface={(surface) => closeSurfaces([surface])}
       onCloseSelectedSurfaces={closeSurfaces}
-      onCloseOtherSurfaces={(surface) =>
-        useRightPanelStore.getState().closeOtherSurfaces(panelRef, surface.id)
-      }
-      onCloseSurfacesToRight={(surface) =>
-        useRightPanelStore.getState().closeSurfacesToRight(panelRef, surface.id)
-      }
-      onCloseAllSurfaces={() => useRightPanelStore.getState().closeAllSurfaces(panelRef)}
+      onCloseOtherSurfaces={(surface) => {
+        useRightPanelStore.getState().closeOtherSurfaces(panelRef, surface.id);
+        bridge?.syncSurfaceInUrl?.(surface);
+      }}
+      onCloseSurfacesToRight={(surface) => {
+        useRightPanelStore.getState().closeSurfacesToRight(panelRef, surface.id);
+        syncSelectedSurfaceInUrl();
+      }}
+      onCloseAllSurfaces={() => {
+        useRightPanelStore.getState().closeAllSurfaces(panelRef);
+        bridge?.syncSurfaceInUrl?.(null);
+      }}
       onMoveSurfaces={(ids, targetId) =>
         useRightPanelStore.getState().moveSurfaces(panelRef, ids, targetId)
       }
@@ -149,6 +182,7 @@ export function SharedListRightPanelPopout(props: {
               <IssueDetailPanel
                 key={`${surfaceEnvironmentId}:${activeSurface.id}`}
                 environmentId={surfaceEnvironmentId}
+                listEntry={bridge?.getIssueListEntry?.(activeSurface) ?? null}
                 reference={{
                   projectId: activeSurface.projectId as ProjectId,
                   tracker: activeSurface.tracker as IssueTrackerKind,
@@ -157,22 +191,24 @@ export function SharedListRightPanelPopout(props: {
                   key: activeSurface.key,
                 }}
                 url={activeSurface.url}
-                onSelectPullRequest={(reference) =>
+                onSelectPullRequest={(reference) => {
                   useRightPanelStore.getState().openPullRequest(panelRef, {
                     projectId: reference.projectId,
                     repository: reference.repository,
                     number: reference.number,
                     ...(reference.host ? { host: reference.host } : {}),
                     environmentId: surfaceEnvironmentId,
-                  })
-                }
-                onSelectIssue={({ host, ...reference }) =>
+                  });
+                  syncSelectedSurfaceInUrl();
+                }}
+                onSelectIssue={({ host, ...reference }) => {
                   useRightPanelStore.getState().openIssue(panelRef, {
                     ...reference,
                     ...(host === undefined ? {} : { host }),
                     environmentId: surfaceEnvironmentId,
-                  })
-                }
+                  });
+                  syncSelectedSurfaceInUrl();
+                }}
               />
             ) : activeSurface.kind === "pull-request" ? (
               <PullRequestDetailPanel
@@ -186,21 +222,33 @@ export function SharedListRightPanelPopout(props: {
                     .getState()
                     .settlePullRequestReveal(panelRef, activeSurface.id, revealUrl)
                 }
-                onSelectPullRequest={(reference) =>
+                onGuideShown={bridge?.onGuideShown}
+                onSelectPullRequest={(reference) => {
                   useRightPanelStore.getState().openPullRequest(panelRef, {
                     projectId: reference.projectId,
                     repository: reference.repository,
                     number: reference.number,
                     ...(reference.host ? { host: reference.host } : {}),
                     environmentId: surfaceEnvironmentId,
-                  })
-                }
+                  });
+                  syncSelectedSurfaceInUrl();
+                }}
                 reference={{
                   projectId: activeSurface.projectId as ProjectId,
                   repository: activeSurface.repository,
                   number: activeSurface.number,
                   ...(activeSurface.host ? { host: activeSurface.host } : {}),
                 }}
+                listEntry={bridge?.getPullRequestListEntry?.(activeSurface) ?? null}
+                {...(bridge?.refreshToken !== undefined
+                  ? { refreshToken: bridge.refreshToken }
+                  : {})}
+                {...(bridge?.onPullRequestActed
+                  ? {
+                      onActed: (action, phase, reply) =>
+                        bridge.onPullRequestActed?.(activeSurface, action, phase, reply),
+                    }
+                  : {})}
                 tabOnPage={scopedThreadKey(panelRef) === scopedThreadKey(PULL_REQUESTS_PANEL_REF)}
               />
             ) : null}

@@ -13,6 +13,7 @@ import {
   DEFAULT_POPOUT_WINDOW_SIZE,
   MIN_POPOUT_WINDOW_SIZE,
   normalizePopoutWindowBounds,
+  updatePopoutWindowState,
   type DesktopPopoutWindowBounds,
   type DesktopPopoutWindowState,
   type DesktopPopoutWindowStatePatch,
@@ -27,6 +28,13 @@ export { windowFitsWithinDisplay };
 export type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;
 
 const POPOUT_BOUNDS_PERSIST_DEBOUNCE_MS = 350;
+const trackedPopoutOrToolWindows = new WeakSet<Electron.BrowserWindow>();
+
+export function isTrackedPopoutOrToolWindow(
+  window: Electron.BrowserWindow | null | undefined,
+): boolean {
+  return window != null && !window.isDestroyed() && trackedPopoutOrToolWindows.has(window);
+}
 
 function overlapArea(left: DisplayBounds, right: DisplayBounds): number {
   const width = Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x);
@@ -203,6 +211,10 @@ export interface PopoutWindowsController {
       ownerWindow: Electron.BrowserWindow,
       contents: Electron.WebContents,
     ) => void;
+    readonly installChildInputGuards?: (
+      childWindow: Electron.BrowserWindow,
+      childContents: Electron.WebContents,
+    ) => void;
     readonly isOwnerClosingOrQuitting: () => boolean;
     readonly normalBoundsOnDisplay: (
       normalBounds: DisplayBounds,
@@ -221,6 +233,11 @@ export interface PopoutWindowsController {
     frameName: string,
     reveal: (window: Electron.BrowserWindow) => Effect.Effect<void>,
   ) => Effect.Effect<boolean>;
+  readonly getLiveWindow: (kind: DesktopPopoutWindowKind) => Electron.BrowserWindow | null;
+  readonly getLiveChildWindows: () => readonly Electron.BrowserWindow[];
+  readonly isTrackedChildWindow: (window: Electron.BrowserWindow | null | undefined) => boolean;
+  readonly hideAllForTray: () => void;
+  readonly restoreTrayHidden: () => void;
   readonly flushAllBounds: Effect.Effect<void>;
 }
 
@@ -238,11 +255,21 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
     const gitHistoryController = yield* makeGitHistoryWindowsController(input);
     const liveWindows = new Map<DesktopPopoutWindowKind, Electron.BrowserWindow>();
     const pendingFlushes = new Map<DesktopPopoutWindowKind, () => Effect.Effect<void>>();
+    const latestStateByKind = new Map<DesktopPopoutWindowKind, DesktopPopoutWindowState>();
     const closingExplicitly = new WeakSet<Electron.BrowserWindow>();
+    const trayHiddenWindows = new WeakSet<Electron.BrowserWindow>();
     let startupConsumed = false;
 
-    const persistPatch = (kind: DesktopPopoutWindowKind, patch: DesktopPopoutWindowStatePatch) =>
-      input.desktopSettings.setPopoutWindowState(kind, patch).pipe(
+    const savedStateFor = (kind: DesktopPopoutWindowKind): DesktopPopoutWindowState => {
+      const cached = latestStateByKind.get(kind);
+      if (cached) return cached;
+      const settings = input.getCachedSettings();
+      return kind === "right-panel" ? settings.rightPanelWindow : settings.terminalDrawerWindow;
+    };
+
+    const persistPatch = (kind: DesktopPopoutWindowKind, patch: DesktopPopoutWindowStatePatch) => {
+      latestStateByKind.set(kind, updatePopoutWindowState(savedStateFor(kind), patch));
+      return input.desktopSettings.setPopoutWindowState(kind, patch).pipe(
         Effect.asVoid,
         Effect.catch((error) =>
           input.logWarning("failed to persist popout window state", {
@@ -251,6 +278,22 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
           }),
         ),
       );
+    };
+
+    const listLiveChildWindows = (): Electron.BrowserWindow[] => {
+      const live: Electron.BrowserWindow[] = [];
+      for (const [kind, child] of liveWindows) {
+        if (child.isDestroyed()) {
+          liveWindows.delete(kind);
+          continue;
+        }
+        live.push(child);
+      }
+      for (const child of gitHistoryController.getLiveWindows()) {
+        live.push(child);
+      }
+      return live;
+    };
 
     const trackPopoutChild = (
       kind: DesktopPopoutWindowKind,
@@ -316,12 +359,14 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
         );
 
       pendingFlushes.set(kind, flushEffect);
-      const initial = captureState();
-      void runFork(persistPatch(kind, { open: true, ...initial }));
       if (restoredSavedBounds && savedState.isMaximized) {
+        void runFork(persistPatch(kind, { open: true }));
         child.once("ready-to-show", () => {
           if (!child.isDestroyed()) child.maximize();
         });
+      } else {
+        const initial = captureState();
+        void runFork(persistPatch(kind, { open: true, ...initial }));
       }
 
       child.on("resize", schedulePersist);
@@ -354,10 +399,12 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
         getBackgroundColor,
         openExternal,
         installContextMenu,
+        installChildInputGuards,
         isOwnerClosingOrQuitting,
         normalBoundsOnDisplay,
       }) => {
         startupConsumed = false;
+        latestStateByKind.clear();
         gitHistoryController.resetForOwner();
         owner.webContents.setWindowOpenHandler(({ url, frameName }) => {
           const matched = matchChildToolWindow({
@@ -388,11 +435,7 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
               }),
             };
           }
-          const settings = input.getCachedSettings();
-          const saved =
-            matched.kind === "right-panel"
-              ? settings.rightPanelWindow
-              : settings.terminalDrawerWindow;
+          const saved = savedStateFor(matched.kind);
           const displays = input.readDisplays();
           const initialBounds = resolveInitialPopoutWindowBounds(matched.kind, saved, displays);
           return {
@@ -419,8 +462,14 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
             applicationUrl,
           });
           if (!matched) return;
+          trackedPopoutOrToolWindows.add(child);
+          child.once("closed", () => {
+            trackedPopoutOrToolWindows.delete(child);
+            trayHiddenWindows.delete(child);
+          });
           lockChildContents(child, details.url);
           installContextMenu(child, child.webContents);
+          installChildInputGuards?.(child, child.webContents);
           if (matched.type === "git-history") {
             gitHistoryController.trackCreatedWindow({
               frameName: details.frameName,
@@ -430,11 +479,7 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
             return;
           }
           if (matched.type === "popout") {
-            const settings = input.getCachedSettings();
-            const saved =
-              matched.kind === "right-panel"
-                ? settings.rightPanelWindow
-                : settings.terminalDrawerWindow;
+            const saved = savedStateFor(matched.kind);
             const displays = input.readDisplays();
             const restoredSaved =
               saved.bounds !== null &&
@@ -488,6 +533,34 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
       }),
 
       revealChildWindow: gitHistoryController.revealChildWindow,
+
+      getLiveWindow: (kind) => {
+        const live = liveWindows.get(kind) ?? null;
+        return live && !live.isDestroyed() ? live : null;
+      },
+
+      getLiveChildWindows: listLiveChildWindows,
+
+      isTrackedChildWindow: (candidate) =>
+        candidate != null && !candidate.isDestroyed() && listLiveChildWindows().includes(candidate),
+
+      hideAllForTray: () => {
+        for (const child of listLiveChildWindows()) {
+          if (child.isVisible()) {
+            trayHiddenWindows.add(child);
+            child.hide();
+          }
+        }
+      },
+
+      restoreTrayHidden: () => {
+        for (const child of listLiveChildWindows()) {
+          if (!trayHiddenWindows.has(child)) continue;
+          trayHiddenWindows.delete(child);
+          if (typeof child.showInactive === "function") child.showInactive();
+          else child.show();
+        }
+      },
 
       flushAllBounds: Effect.gen(function* () {
         for (const flush of pendingFlushes.values()) {

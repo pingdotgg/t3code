@@ -23,10 +23,12 @@ import {
   readThreadPreviewState,
   useThreadPreviewState,
 } from "../previewStateStore";
+import { selectIsPoppedOutForRef, usePopoutStore } from "../popout/popoutStore";
 import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanelSurface,
+  selectSelectedRightPanelSurface,
   useRightPanelStore,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -79,10 +81,14 @@ function readActiveCopyReferenceTarget(
   const registry = options?.registry ?? appAtomRegistry;
   const resolve = options?.resolve ?? m;
   const { panelRef, fallbackEnvironmentId, fallbackIssueUrl, workspaceRoot, thread } = input;
-  const activeSurface = selectActiveRightPanelSurface(
-    useRightPanelStore.getState().byThreadKey,
+  const isPanelPoppedOut = selectIsPoppedOutForRef(
+    usePopoutStore.getState(),
+    "right-panel",
     panelRef,
   );
+  const activeSurface = isPanelPoppedOut
+    ? selectSelectedRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelRef)
+    : selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelRef);
   const panelEnvironmentId =
     panelRef && !isSentinelPanelEnvironmentId(panelRef.environmentId)
       ? panelRef.environmentId
@@ -190,8 +196,13 @@ export function useActiveCopyReferenceTarget(
 ): ActiveReferenceCopyTarget | null {
   const messages = useMessages();
   const { panelRef, fallbackEnvironmentId, fallbackIssueUrl, workspaceRoot, thread } = input;
+  const isPanelPoppedOut = usePopoutStore((state) =>
+    selectIsPoppedOutForRef(state, "right-panel", panelRef),
+  );
   const activeSurface = useRightPanelStore((state) =>
-    selectActiveRightPanelSurface(state.byThreadKey, panelRef),
+    isPanelPoppedOut
+      ? selectSelectedRightPanelSurface(state.byThreadKey, panelRef)
+      : selectActiveRightPanelSurface(state.byThreadKey, panelRef),
   );
   const previewState = useThreadPreviewState(activeSurface?.kind === "preview" ? panelRef : null);
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(

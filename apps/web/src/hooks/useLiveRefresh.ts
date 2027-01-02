@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useId } from "react";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 
 export const LIVE_REFRESH_MIN_INTERVAL_MS = 10_000;
 
@@ -45,6 +46,7 @@ const lastRefreshedAtByView = new Map<string, number>();
 
 let lastInteractedAt = 0;
 const interactionWatchers = new Set<() => void>();
+const interactionWatchersByDoc = new WeakMap<Document, Set<() => void>>();
 const INTERACTION_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
 const noteInteraction = () => {
   const now = Date.now();
@@ -53,19 +55,29 @@ const noteInteraction = () => {
   if (wasIdle) for (const resume of interactionWatchers) resume();
 };
 
-function watchInteraction(resume: () => void): () => void {
+function watchInteraction(doc: Document, resume: () => void): () => void {
   if (interactionWatchers.size === 0) {
     lastInteractedAt = Date.now();
-    for (const event of INTERACTION_EVENTS) {
-      document.addEventListener(event, noteInteraction, { passive: true });
-    }
   }
   interactionWatchers.add(resume);
+  let docWatchers = interactionWatchersByDoc.get(doc);
+  if (!docWatchers) {
+    docWatchers = new Set();
+    interactionWatchersByDoc.set(doc, docWatchers);
+    for (const event of INTERACTION_EVENTS) {
+      doc.addEventListener(event, noteInteraction, { passive: true });
+    }
+  }
+  docWatchers.add(resume);
   return () => {
     interactionWatchers.delete(resume);
-    if (interactionWatchers.size > 0) return;
+    const currentDocWatchers = interactionWatchersByDoc.get(doc);
+    if (!currentDocWatchers) return;
+    currentDocWatchers.delete(resume);
+    if (currentDocWatchers.size > 0) return;
+    interactionWatchersByDoc.delete(doc);
     for (const event of INTERACTION_EVENTS) {
-      document.removeEventListener(event, noteInteraction);
+      doc.removeEventListener(event, noteInteraction);
     }
   };
 }
@@ -91,6 +103,7 @@ export function useLiveRefresh(
     intervalMs = LIVE_REFRESH_INTERVAL_MS,
     refreshOnShow = false,
   } = options;
+  const ownerWindow = useOwnerWindow();
   const runRefresh = useEffectEvent((viewId: string, now: number) => {
     if (refresh === null) return;
     lastRefreshedAtByView.set(viewId, now);
@@ -102,8 +115,9 @@ export function useLiveRefresh(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh interval tied to page visibility and user interaction listeners
   useEffect(() => {
     if (!enabled) return;
+    const ownerDocument = ownerWindow.document;
     const read = (now: number) => runRefresh(viewId, now);
-    const visible = () => document.visibilityState === "visible";
+    const visible = () => ownerDocument.visibilityState === "visible";
     const onArrival = () => {
       const now = Date.now();
       if (now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS) return;
@@ -132,7 +146,7 @@ export function useLiveRefresh(
       syncTimer();
     };
 
-    const stopWatchingInteraction = watchInteraction(() => {
+    const stopWatchingInteraction = watchInteraction(ownerDocument, () => {
       onArrival();
       syncTimer();
     });
@@ -144,13 +158,13 @@ export function useLiveRefresh(
       }
     } else onArrival();
     syncTimer();
-    window.addEventListener("focus", onArrival);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    ownerWindow.addEventListener("focus", onArrival);
+    ownerDocument.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("focus", onArrival);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      ownerWindow.removeEventListener("focus", onArrival);
+      ownerDocument.removeEventListener("visibilitychange", onVisibilityChange);
       stopWatchingInteraction();
     };
-  }, [enabled, viewId, intervalMs, refreshOnShow]);
+  }, [enabled, viewId, intervalMs, refreshOnShow, ownerWindow]);
 }

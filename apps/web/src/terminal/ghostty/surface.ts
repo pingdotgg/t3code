@@ -1350,7 +1350,7 @@ export class GhosttyTerminalSurface {
       } else {
         // Clear after plain non-mac Ctrl+C so the next press sends SIGINT.
         this.clearSelectionAfterCopy = !event.shiftKey && !isMacPlatform(navigator.platform);
-        const clipboard = navigator.clipboard;
+        const clipboard = (this.win.navigator ?? navigator).clipboard;
         if (typeof clipboard?.writeText === "function") {
           // Defer fallback writes until native copy can claim the token; browsers may omit copy events.
           const token = ++this.copyShortcutToken;
@@ -1387,14 +1387,15 @@ export class GhosttyTerminalSurface {
     if (isTerminalPasteShortcut(event)) {
       const gesture = { code: event.code, readText: "" };
       this.pasteShortcutGesture = gesture;
-      const clipboard = navigator.clipboard;
+      const ownerNavigator = this.win.navigator ?? navigator;
+      const clipboard = ownerNavigator.clipboard;
       if (typeof clipboard?.readText === "function") {
         // Firefox and Safari lack clipboard-read permission and prompt even when
         // native paste arrives later. Only permission-aware browsers use the fallback.
         const token = ++this.pasteShortcutToken;
         window.setTimeout(async () => {
           try {
-            const permission = await navigator.permissions.query({
+            const permission = await ownerNavigator.permissions.query({
               name: "clipboard-read" as PermissionName,
             });
             if (permission.state === "denied") return;
@@ -2338,7 +2339,7 @@ export class GhosttyTerminalSurface {
   private requestRender(): void {
     if (this.disposed || !this.visible || !this.hasSize) return;
     if (this.deferSynchronizedRender() || this.frame !== 0) return;
-    this.frame = window.requestAnimationFrame(() => {
+    this.frame = this.win.requestAnimationFrame(() => {
       this.frame = 0;
       this.renderFrame();
     });
@@ -2347,7 +2348,7 @@ export class GhosttyTerminalSurface {
   private cancelRender(): void {
     this.cancelSynchronizedRenderTimer();
     if (this.frame !== 0) {
-      window.cancelAnimationFrame(this.frame);
+      this.win.cancelAnimationFrame(this.frame);
       this.frame = 0;
     }
     if (this.cursorTimer !== null) {
@@ -2369,7 +2370,7 @@ export class GhosttyTerminalSurface {
     }
     // A frame queued before the opening marker would now consume partial rows.
     if (this.frame !== 0) {
-      window.cancelAnimationFrame(this.frame);
+      this.win.cancelAnimationFrame(this.frame);
       this.frame = 0;
     }
     if (this.cursorTimer !== null) {
@@ -2389,7 +2390,7 @@ export class GhosttyTerminalSurface {
   private renderFrame(): void {
     if (this.disposed || !this.visible) return;
     if (this.frame !== 0) {
-      window.cancelAnimationFrame(this.frame);
+      this.win.cancelAnimationFrame(this.frame);
       this.frame = 0;
     }
     // Read layout only here: every DOM write below comes after the last layout read.

@@ -2,15 +2,8 @@ import { Spinner } from "~/components/ui/spinner";
 
 import { Toast } from "@base-ui/react/toast";
 import { msg, useGT } from "gt-react";
-import {
-  useEffect,
-  useState,
-  type CSSProperties,
-  type ComponentPropsWithoutRef,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
-import { type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
+import { useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { type ScopedThreadRef } from "@t3tools/contracts";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -35,80 +28,19 @@ import {
   shouldRenderThreadScopedToast,
 } from "./toast.logic";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+import { usePortalContainer } from "./portal-container";
 import { SharedTooltipTrigger } from "./shared-tooltip";
+import {
+  anchoredToastManager,
+  threadToastVisibleTimeoutRemainingMs,
+  toastManager,
+  type ThreadToastData,
+} from "./toastManager";
 
-export type ThreadToastData = {
-  threadRef?: ScopedThreadRef | null;
-  threadId?: ThreadId | null;
-  leadingIcon?: ReactNode;
-  tooltipStyle?: boolean;
-  onClose?: (() => void) | undefined;
-  dismissAfterVisibleMs?: number;
-  fullDescription?: boolean;
-  hideCopyButton?: boolean;
-  additionalActions?: ReadonlyArray<{
-    id: string;
-    props: ComponentPropsWithoutRef<"button">;
-  }>;
-  secondaryActionProps?: ComponentPropsWithoutRef<"button">;
-  secondaryActionVariant?:
-    | "default"
-    | "destructive"
-    | "destructive-outline"
-    | "ghost"
-    | "link"
-    | "outline"
-    | "secondary";
-  expandableContent?: ReactNode;
-  expandableLabels?: { expand?: string; collapse?: string };
-  expandableDescriptionTrigger?: boolean;
-  actionLayout?: "inline" | "stacked-end";
-  actionVariant?:
-    | "default"
-    | "destructive"
-    | "destructive-outline"
-    | "ghost"
-    | "link"
-    | "outline"
-    | "secondary";
-};
+export type { ThreadToastData };
 
-type BaseToastManager = ReturnType<typeof Toast.createToastManager<ThreadToastData>>;
-type ToastManagerListener = Parameters<BaseToastManager[" subscribe"]>[0];
-type ToastManagerEvent = Parameters<ToastManagerListener>[0];
-
-/**
- * base-ui's manager drops events while no provider is subscribed. App services raise toasts
- * from before the first render (and while the root error view replaces the providers), so hold
- * those until a provider listens.
- */
-function createBufferedToastManager(): BaseToastManager {
-  const manager = Toast.createToastManager<ThreadToastData>();
-  const listeners = new Set<ToastManagerListener>();
-  const pending: ToastManagerEvent[] = [];
-  manager[" subscribe"]((event) => {
-    if (listeners.size === 0) {
-      pending.push(event);
-      return;
-    }
-    for (const listener of listeners) listener(event);
-  });
-  return {
-    ...manager,
-    " subscribe"(listener) {
-      listeners.add(listener);
-      for (const event of pending.splice(0)) listener(event);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
-
-const toastManager = createBufferedToastManager();
-const anchoredToastManager = createBufferedToastManager();
 type ToastId = ReturnType<typeof toastManager.add>;
-const threadToastVisibleTimeoutRemainingMs = new Map<ToastId, number>();
 
 const TOAST_ICONS = {
   error: CircleAlertIcon,
@@ -508,6 +440,11 @@ type ToastPosition =
 
 interface ToastProviderProps extends Toast.Provider.Props {
   position?: ToastPosition;
+  activeThreadRef?: ScopedThreadRef | null;
+}
+
+interface AnchoredToastProviderProps extends Toast.Provider.Props {
+  activeThreadRef?: ScopedThreadRef | null;
 }
 
 function useActiveThreadRefFromRoute(): ScopedThreadRef | null {
@@ -535,10 +472,11 @@ function ThreadToastVisibleAutoDismiss({
   toastId: ToastId;
   dismissAfterVisibleMs: number | undefined;
 }) {
+  const ownerWindow = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismiss timer that pauses on visibilitychange, focus and blur so it only counts visible time
   useEffect(() => {
     if (!dismissAfterVisibleMs || dismissAfterVisibleMs <= 0) return;
-    if (typeof window === "undefined" || typeof document === "undefined") return;
+    const ownerDocument = ownerWindow.document;
 
     let remainingMs = threadToastVisibleTimeoutRemainingMs.get(toastId) ?? dismissAfterVisibleMs;
     let startedAtMs: number | null = null;
@@ -547,7 +485,7 @@ function ThreadToastVisibleAutoDismiss({
 
     const clearTimer = () => {
       if (timeoutId === null) return;
-      window.clearTimeout(timeoutId);
+      ownerWindow.clearTimeout(timeoutId);
       timeoutId = null;
     };
 
@@ -574,7 +512,7 @@ function ThreadToastVisibleAutoDismiss({
       }
       startedAtMs = Date.now();
       clearTimer();
-      timeoutId = window.setTimeout(() => {
+      timeoutId = ownerWindow.setTimeout(() => {
         remainingMs = 0;
         startedAtMs = null;
         closeToast();
@@ -582,7 +520,10 @@ function ThreadToastVisibleAutoDismiss({
     };
 
     const syncTimer = () => {
-      const shouldRun = document.visibilityState === "visible" && document.hasFocus();
+      const shouldRun =
+        !ownerWindow.closed &&
+        ownerDocument.visibilityState === "visible" &&
+        ownerDocument.hasFocus();
       if (shouldRun) {
         start();
         return;
@@ -591,34 +532,58 @@ function ThreadToastVisibleAutoDismiss({
     };
 
     syncTimer();
-    document.addEventListener("visibilitychange", syncTimer);
-    window.addEventListener("focus", syncTimer);
-    window.addEventListener("blur", syncTimer);
+    ownerDocument.addEventListener("visibilitychange", syncTimer);
+    ownerWindow.addEventListener("focus", syncTimer);
+    ownerWindow.addEventListener("blur", syncTimer);
 
     return () => {
-      document.removeEventListener("visibilitychange", syncTimer);
-      window.removeEventListener("focus", syncTimer);
-      window.removeEventListener("blur", syncTimer);
+      ownerDocument.removeEventListener("visibilitychange", syncTimer);
+      ownerWindow.removeEventListener("focus", syncTimer);
+      ownerWindow.removeEventListener("blur", syncTimer);
       pause();
       clearTimer();
     };
-  }, [dismissAfterVisibleMs, toastId]);
+  }, [dismissAfterVisibleMs, ownerWindow, toastId]);
 
   return null;
 }
 
-function ToastProvider({ children, position = "top-right", ...props }: ToastProviderProps) {
+function ToastProvider({
+  children,
+  position = "top-right",
+  activeThreadRef,
+  ...props
+}: ToastProviderProps) {
+  const portalContainer = usePortalContainer();
+  const ownerDocument = portalContainer?.ownerDocument ?? document;
   return (
-    <Toast.Provider toastManager={toastManager} {...props}>
+    <Toast.Provider toastManager={toastManager.forDocument(ownerDocument)} {...props}>
       {children}
-      <Toasts position={position} />
+      <Toasts
+        position={position}
+        portalContainer={portalContainer}
+        ownerDocument={ownerDocument}
+        activeThreadRef={activeThreadRef}
+      />
     </Toast.Provider>
   );
 }
 
-function Toasts({ position }: { position: ToastPosition }) {
+function Toasts({
+  position,
+  portalContainer,
+  ownerDocument,
+  activeThreadRef: activeThreadRefOverride,
+}: {
+  position: ToastPosition;
+  portalContainer: HTMLElement | undefined;
+  ownerDocument: Document;
+  activeThreadRef: ScopedThreadRef | null | undefined;
+}) {
   const { toasts } = Toast.useToastManager<ThreadToastData>();
-  const activeThreadRef = useActiveThreadRefFromRoute();
+  const routeThreadRef = useActiveThreadRefFromRoute();
+  const activeThreadRef =
+    activeThreadRefOverride !== undefined ? activeThreadRefOverride : routeThreadRef;
   const gt = useGT();
   const isTop = position.startsWith("top");
   const visibleToasts = toasts.filter((toast) =>
@@ -630,14 +595,18 @@ function Toasts({ position }: { position: ToastPosition }) {
   useEffect(() => {
     const activeToastIds = new Set(toasts.map((toast) => toast.id));
     for (const toastId of threadToastVisibleTimeoutRemainingMs.keys()) {
-      if (!activeToastIds.has(toastId)) {
+      const toastOwner = toastManager.ownerDocumentOf(toastId);
+      if (
+        (toastOwner === undefined || toastOwner === ownerDocument) &&
+        !activeToastIds.has(toastId)
+      ) {
         threadToastVisibleTimeoutRemainingMs.delete(toastId);
       }
     }
-  }, [toasts]);
+  }, [ownerDocument, toasts]);
 
   return (
-    <Toast.Portal data-slot="toast-portal">
+    <Toast.Portal container={portalContainer} data-slot="toast-portal">
       <Toast.Viewport
         aria-label={gt("Notifications", { $context: "screen reader name of the toast area" })}
         className={cn(
@@ -767,18 +736,32 @@ function Toasts({ position }: { position: ToastPosition }) {
   );
 }
 
-function AnchoredToastProvider({ children, ...props }: Toast.Provider.Props) {
+function AnchoredToastProvider({
+  children,
+  activeThreadRef,
+  ...props
+}: AnchoredToastProviderProps) {
+  const portalContainer = usePortalContainer();
+  const ownerDocument = portalContainer?.ownerDocument ?? document;
   return (
-    <Toast.Provider toastManager={anchoredToastManager} {...props}>
+    <Toast.Provider toastManager={anchoredToastManager.forDocument(ownerDocument)} {...props}>
       {children}
-      <AnchoredToasts />
+      <AnchoredToasts portalContainer={portalContainer} activeThreadRef={activeThreadRef} />
     </Toast.Provider>
   );
 }
 
-function AnchoredToasts() {
+function AnchoredToasts({
+  portalContainer,
+  activeThreadRef: activeThreadRefOverride,
+}: {
+  portalContainer: HTMLElement | undefined;
+  activeThreadRef: ScopedThreadRef | null | undefined;
+}) {
   const { toasts } = Toast.useToastManager<ThreadToastData>();
-  const activeThreadRef = useActiveThreadRefFromRoute();
+  const routeThreadRef = useActiveThreadRefFromRoute();
+  const activeThreadRef =
+    activeThreadRefOverride !== undefined ? activeThreadRefOverride : routeThreadRef;
   const gt = useGT();
   const visibleToasts = toasts.filter(
     (toast) =>
@@ -789,7 +772,7 @@ function AnchoredToasts() {
   return (
     // Chromium exposes clickable or focusable empty divs, which NVDA browse mode reads as blank lines.
     // React marks portal containers and onClick elements clickable; onClickCapture is delegated only.
-    <Toast.Portal data-slot="toast-portal-anchored" role="none">
+    <Toast.Portal container={portalContainer} data-slot="toast-portal-anchored" role="none">
       <Toast.Viewport
         aria-label={undefined}
         className="outline-none"

@@ -299,6 +299,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
   const toggleRightPanelMaximized = () => {
     if (!activeThreadRef) return;
+    if (selectIsPoppedOutForRef(usePopoutStore.getState(), "right-panel", activeThreadRef)) return;
     if (!rightPanelOpen) {
       // A closed panel opens straight into maximized.
       requestWorkspaceFocus({ area: "panel" });

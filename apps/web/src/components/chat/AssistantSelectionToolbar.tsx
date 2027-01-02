@@ -125,7 +125,8 @@ function SelectionToolbar({
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
-    const windowViewport = { width: window.innerWidth, height: window.innerHeight };
+    const ownerWin = toolbar.ownerDocument.defaultView ?? window;
+    const windowViewport = { width: ownerWin.innerWidth, height: ownerWin.innerHeight };
     // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
     // an earlier position near the right edge would wrap them sooner.
     toolbar.style.left = "0px";
@@ -148,9 +149,11 @@ function SelectionToolbar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
     if (!viewport) return;
+    const ownerDoc = viewport.ownerDocument;
+    const ownerWin = ownerDoc.defaultView ?? window;
     const clear = () => setSelection(null);
     const update = (release: SelectionPoint | null) => {
-      const nativeSelection = window.getSelection();
+      const nativeSelection = ownerWin.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
       if (!captured || !messageId) {
@@ -165,14 +168,17 @@ function SelectionToolbar({
       }
       // A selection can cross blocks with different clipping ancestors.
       const common = captured.range.commonAncestorContainer;
-      const walker = document.createTreeWalker(common, NodeFilter.SHOW_TEXT);
+      const walker = ownerDoc.createTreeWalker(common, NodeFilter.SHOW_TEXT);
       let node = common.nodeType === Node.TEXT_NODE ? common : walker.nextNode();
       let visible = false;
       for (; node && !visible; node = walker.nextNode()) {
         if (!captured.range.intersectsNode(node)) continue;
-        if (node.parentElement && getComputedStyle(node.parentElement).userSelect === "none")
+        if (
+          node.parentElement &&
+          ownerWin.getComputedStyle(node.parentElement).userSelect === "none"
+        )
           continue;
-        const fragment = document.createRange();
+        const fragment = ownerDoc.createRange();
         fragment.selectNodeContents(node);
         if (node === captured.range.startContainer) {
           fragment.setStart(node, captured.range.startOffset);
@@ -217,11 +223,11 @@ function SelectionToolbar({
     });
     actionsRef.current = actions;
     // Cite belongs to whichever visible timeline owns the selection; Tab stays foreground-only.
-    if (!hiddenThread) document.addEventListener("keydown", handleKeyDown, true);
-    document.addEventListener("selectionchange", actions.selectionChanged);
+    if (!hiddenThread) ownerDoc.addEventListener("keydown", handleKeyDown, true);
+    ownerDoc.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
-      document.removeEventListener("keydown", handleKeyDown, true);
-      document.removeEventListener("selectionchange", actions.selectionChanged);
+      ownerDoc.removeEventListener("keydown", handleKeyDown, true);
+      ownerDoc.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();
       actionsRef.current = null;
     };
@@ -247,7 +253,7 @@ function SelectionToolbar({
       };
     }
     if (tooLong || !onCite?.(selection.citation, sourceAnchor)) return false;
-    window.getSelection()?.removeAllRanges();
+    (viewport?.ownerDocument.defaultView ?? window).getSelection()?.removeAllRanges();
     dismiss();
     return true;
   };
@@ -266,7 +272,7 @@ function SelectionToolbar({
           variant="glass"
           onClick={() => {
             translate.open(selection.citation.text);
-            window.getSelection()?.removeAllRanges();
+            (viewport?.ownerDocument.defaultView ?? window).getSelection()?.removeAllRanges();
             dismiss();
           }}
         >
@@ -275,6 +281,6 @@ function SelectionToolbar({
         </Button>
       )}
     </AssistantSelectionMenu>,
-    document.body,
+    viewport?.ownerDocument.body ?? document.body,
   );
 }

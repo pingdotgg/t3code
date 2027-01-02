@@ -58,6 +58,7 @@ import {
 import { trackHostComposition } from "../preview/GuestInput.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
+import { isPopoutMirroredWebContents } from "../preview/PopoutBrowserMirror.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -378,7 +379,9 @@ export const make = Effect.gen(function* () {
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
-    Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
+    Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)).pipe(
+      Effect.tap(() => Effect.sync(() => popoutController.restoreTrayHidden())),
+    ),
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
@@ -413,15 +416,24 @@ export const make = Effect.gen(function* () {
   const zoomWindow = Effect.fn("desktop.window.zoomWindow")(function* (
     window: Electron.BrowserWindow,
     direction: MainWindowZoomDirection,
+    isMain = true,
   ) {
     const webContents = window.webContents;
     webContents.setZoomLevel(
       direction === "reset" ? 0 : webContents.getZoomLevel() + (direction === "in" ? 0.5 : -0.5),
     );
-    if (environment.platform === "darwin") syncMacosWindowButtons(window);
-    // App zoom propagates to guests; restore each preview's own zoom.
-    yield* previewManager.reapplyZoom();
+    if (isMain && environment.platform === "darwin") syncMacosWindowButtons(window);
+    if (isMain) {
+      // App zoom propagates to guests; restore each preview's own zoom.
+      yield* previewManager.reapplyZoom();
+    }
   });
+
+  const getFocusedTrackedChild = Effect.map(electronWindow.focusedMainOrFirst, (focused) =>
+    Option.isSome(focused) && popoutController.isTrackedChildWindow(focused.value)
+      ? focused.value
+      : null,
+  );
 
   const createWindow = Effect.fn("desktop.window.createWindow")(function* (): Effect.fn.Return<
     Option.Option<Electron.BrowserWindow>,
@@ -623,8 +635,20 @@ export const make = Effect.gen(function* () {
       contents.on("context-menu", (event, params) => {
         event.preventDefault();
         if (contents.isDestroyed() || ownerWindow.isDestroyed()) return;
+        const rightPanelPopout = isBrowserContents
+          ? popoutController.getLiveWindow("right-panel")
+          : null;
+        const mirroredInPopout =
+          isBrowserContents &&
+          rightPanelPopout !== null &&
+          !rightPanelPopout.isDestroyed() &&
+          isPopoutMirroredWebContents(contents.id);
+        const popupWindow = mirroredInPopout ? rightPanelPopout : ownerWindow;
         // Right-clicking a guest may leave native editing roles targeting the host renderer.
-        contents.focus();
+        // Skip focusing the hidden main-window guest when mirroring into the pop-out window.
+        if (!mirroredInPopout) {
+          contents.focus();
+        }
 
         const menuTemplate: Electron.MenuItemConstructorOptions[] = [];
 
@@ -698,34 +722,67 @@ export const make = Effect.gen(function* () {
           menuTemplate.push({ type: "separator" });
         }
 
-        menuTemplate.push(
-          {
-            role: "cut",
-            label: m(msg("Cut", { $context: "Edit menu item" })),
-            enabled: params.editFlags.canCut,
-          },
-          {
-            role: "copy",
-            label: m(msg("Copy", { $context: "Edit menu item" })),
-            enabled: params.editFlags.canCopy,
-          },
-          {
-            role: "paste",
-            label: m(msg("Paste", { $context: "Edit menu item" })),
-            enabled: params.editFlags.canPaste,
-          },
-          {
-            role: "selectAll",
-            label: m(msg("Select All", { $context: "Edit menu item" })),
-            enabled: params.editFlags.canSelectAll,
-          },
-        );
+        if (mirroredInPopout) {
+          menuTemplate.push(
+            {
+              label: m(msg("Cut", { $context: "Edit menu item" })),
+              enabled: params.editFlags.canCut,
+              click: () => {
+                if (!contents.isDestroyed()) contents.cut();
+              },
+            },
+            {
+              label: m(msg("Copy", { $context: "Edit menu item" })),
+              enabled: params.editFlags.canCopy,
+              click: () => {
+                if (!contents.isDestroyed()) contents.copy();
+              },
+            },
+            {
+              label: m(msg("Paste", { $context: "Edit menu item" })),
+              enabled: params.editFlags.canPaste,
+              click: () => {
+                if (!contents.isDestroyed()) contents.paste();
+              },
+            },
+            {
+              label: m(msg("Select All", { $context: "Edit menu item" })),
+              enabled: params.editFlags.canSelectAll,
+              click: () => {
+                if (!contents.isDestroyed()) contents.selectAll();
+              },
+            },
+          );
+        } else {
+          menuTemplate.push(
+            {
+              role: "cut",
+              label: m(msg("Cut", { $context: "Edit menu item" })),
+              enabled: params.editFlags.canCut,
+            },
+            {
+              role: "copy",
+              label: m(msg("Copy", { $context: "Edit menu item" })),
+              enabled: params.editFlags.canCopy,
+            },
+            {
+              role: "paste",
+              label: m(msg("Paste", { $context: "Edit menu item" })),
+              enabled: params.editFlags.canPaste,
+            },
+            {
+              role: "selectAll",
+              label: m(msg("Select All", { $context: "Edit menu item" })),
+              enabled: params.editFlags.canSelectAll,
+            },
+          );
+        }
 
         void runPromise(
           electronMenu.popupTemplate({
-            window: ownerWindow,
+            window: popupWindow,
             template: menuTemplate,
-            ...(params.frame ? { frame: params.frame } : {}),
+            ...(!mirroredInPopout && params.frame ? { frame: params.frame } : {}),
           }),
         );
       });
@@ -738,6 +795,84 @@ export const make = Effect.gen(function* () {
       installContextMenu(window, contents, true);
       void runPromise(previewManager.prepareWebview(contents));
     });
+
+    const quitShortcutHandler = makeQuitShortcutHandler({
+      platform: environment.platform,
+      getMode: () =>
+        runPromise(
+          Effect.map(
+            clientSettings.get,
+            Option.match({
+              onNone: () => DEFAULT_CLIENT_SETTINGS.confirmQuit,
+              onSome: (settings) => settings.confirmQuit,
+            }),
+          ),
+        ),
+      watchKeyHold: environment.platform === "darwin" ? watchMacKeyHold : undefined,
+      notify: (hint) => {
+        if (!window.isDestroyed()) {
+          window.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
+        }
+      },
+      // Hold focus until shortcut release so remaining repeats cannot reach the next app.
+      concealWindow: () => {
+        concealPendingQuitWindow(window);
+        for (const child of popoutController.getLiveChildWindows()) {
+          concealPendingQuitWindow(child);
+        }
+      },
+      quit: () => {
+        void runPromise(electronApp.quit);
+      },
+    });
+    const altMenuTap =
+      environment.platform === "darwin"
+        ? undefined
+        : makeAltMenuTap(() => {
+            if (window.isDestroyed()) return;
+            Electron.Menu.getApplicationMenu()?.popup({
+              window,
+              x: 0,
+              y:
+                environment.platform === "win32"
+                  ? WINDOWS_TITLEBAR_HEIGHT
+                  : WORKSPACE_TOPBAR_HEIGHT,
+            });
+          });
+    if (altMenuTap) {
+      window.on("blur", altMenuTap.reset);
+    }
+
+    const installWindowInputGuards = (
+      targetWindow: Electron.BrowserWindow,
+      { isChild }: { readonly isChild: boolean },
+    ): void => {
+      targetWindow.webContents.on("before-input-event", (event, input) => {
+        quitShortcutHandler(event, input);
+        if (targetWindow.isDestroyed()) return;
+        if (!isChild) altMenuTap?.onKey(input);
+        const modifier = environment.platform === "darwin" ? input.meta : input.control;
+        const lowerKey = input.key.toLowerCase();
+        // Cmd/Ctrl+W reaches the renderer; on portal-backed child windows Cmd/Ctrl+R also bypasses
+        // native reload so it reaches preview.refresh without destroying the React portal.
+        targetWindow.webContents.setIgnoreMenuShortcuts(
+          modifier &&
+            !input.alt &&
+            !input.shift &&
+            (lowerKey === "w" || (isChild && lowerKey === "r")),
+        );
+        // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
+        if (input.type !== "keyDown" || !input.isAutoRepeat) return;
+        if (modifier && !input.alt && !input.shift && lowerKey === "w") {
+          event.preventDefault();
+        }
+      });
+      // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
+      targetWindow.webContents.on("zoom-changed", (_event, direction) => {
+        if (targetWindow.isDestroyed()) return;
+        runFork(zoomWindow(targetWindow, direction, !isChild));
+      });
+    };
 
     popoutController.installForOwner({
       owner: window,
@@ -752,6 +887,9 @@ export const make = Effect.gen(function* () {
       installContextMenu: (childWindow, childContents) => {
         if (isWsl) WslImagePaste.trackWslImagePaste(childContents);
         installContextMenu(childWindow, childContents);
+      },
+      installChildInputGuards: (childWindow) => {
+        installWindowInputGuards(childWindow, { isChild: true });
       },
       isOwnerClosingOrQuitting: () => mainWindowClosing || runSync(Ref.get(desktopState.quitting)),
       normalBoundsOnDisplay: normalBoundsOnWindowDisplay,
@@ -787,47 +925,6 @@ export const make = Effect.gen(function* () {
       }
     });
 
-    const quitShortcutHandler = makeQuitShortcutHandler({
-      platform: environment.platform,
-      getMode: () =>
-        runPromise(
-          Effect.map(
-            clientSettings.get,
-            Option.match({
-              onNone: () => DEFAULT_CLIENT_SETTINGS.confirmQuit,
-              onSome: (settings) => settings.confirmQuit,
-            }),
-          ),
-        ),
-      watchKeyHold: environment.platform === "darwin" ? watchMacKeyHold : undefined,
-      notify: (hint) => {
-        if (!window.isDestroyed()) {
-          window.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
-        }
-      },
-      // Hold focus until shortcut release so remaining repeats cannot reach the next app.
-      concealWindow: () => concealPendingQuitWindow(window),
-      quit: () => {
-        void runPromise(electronApp.quit);
-      },
-    });
-    const altMenuTap =
-      environment.platform === "darwin"
-        ? undefined
-        : makeAltMenuTap(() => {
-            if (window.isDestroyed()) return;
-            Electron.Menu.getApplicationMenu()?.popup({
-              window,
-              x: 0,
-              y:
-                environment.platform === "win32"
-                  ? WINDOWS_TITLEBAR_HEIGHT
-                  : WORKSPACE_TOPBAR_HEIGHT,
-            });
-          });
-    if (altMenuTap) {
-      window.on("blur", altMenuTap.reset);
-    }
     // A focused Browser page receives the keys instead of the app page.
     window.webContents.on("did-attach-webview", (_event, contents) => {
       contents.on("before-input-event", (inputEvent, input) => {
@@ -845,24 +942,7 @@ export const make = Effect.gen(function* () {
         });
       }
     });
-    window.webContents.on("before-input-event", (event, input) => {
-      quitShortcutHandler(event, input);
-      if (window.isDestroyed()) return;
-      altMenuTap?.onKey(input);
-      // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
-      window.webContents.setIgnoreMenuShortcuts(
-        (environment.platform === "darwin" ? input.meta : input.control) &&
-          !input.alt &&
-          !input.shift &&
-          input.key.toLowerCase() === "w",
-      );
-      // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
-      if (input.type !== "keyDown" || !input.isAutoRepeat) return;
-      const modifier = environment.platform === "darwin" ? input.meta : input.control;
-      if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
-        event.preventDefault();
-      }
-    });
+    installWindowInputGuards(window, { isChild: false });
     window.webContents.on("input-event", (_event, input) => {
       if (window.isDestroyed()) return;
       if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
@@ -871,11 +951,6 @@ export const make = Effect.gen(function* () {
       } else if (input.type === "gestureScrollEnd") {
         window.webContents.send(TRACKPAD_SCROLL_END_CHANNEL);
       }
-    });
-    // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
-    window.webContents.on("zoom-changed", (_event, direction) => {
-      if (window.isDestroyed()) return;
-      runFork(zoomWindow(window, direction));
     });
 
     // The renderer titles the window after the open thread; only a blank title
@@ -908,6 +983,7 @@ export const make = Effect.gen(function* () {
       event.preventDefault();
       if (environment.platform !== "linux") {
         window.hide();
+        popoutController.hideAllForTray();
         return;
       }
       if (trayHostCheck === "pending") return;
@@ -919,6 +995,7 @@ export const make = Effect.gen(function* () {
           if (canHide && (yield* shouldHideOnClose)) {
             trayHostCheck = "none";
             window.hide();
+            popoutController.hideAllForTray();
             return;
           }
           // Hidden without an icon, the app would run with no way to see or stop it.
@@ -1349,7 +1426,10 @@ export const make = Effect.gen(function* () {
     }),
     dispatchMenuAction: Effect.fn("desktop.window.dispatchMenuAction")(function* (action, options) {
       yield* Effect.annotateCurrentSpan({ action });
-      yield* dispatchRendererEvent(MENU_ACTION_CHANNEL, action, options);
+      const focusedChild = action === "paste-as-text" ? yield* getFocusedTrackedChild : null;
+      const resolvedOptions =
+        focusedChild !== null ? { ...options, reveal: options?.reveal ?? false } : options;
+      yield* dispatchRendererEvent(MENU_ACTION_CHANNEL, action, resolvedOptions);
     }),
     dispatchSnapShotEvent: Effect.fn("desktop.window.dispatchSnapShotEvent")(function* (event) {
       yield* Effect.annotateCurrentSpan({
@@ -1362,12 +1442,23 @@ export const make = Effect.gen(function* () {
     }),
     zoomMain: Effect.fn("desktop.window.zoomMain")(function* (direction) {
       yield* Effect.annotateCurrentSpan({ direction });
+      const focusedChild = yield* getFocusedTrackedChild;
+      if (focusedChild !== null) {
+        yield* zoomWindow(focusedChild, direction, false);
+        return;
+      }
       const window = yield* electronWindow.main;
       if (Option.isNone(window) || window.value.isDestroyed()) return;
-      yield* zoomWindow(window.value, direction);
+      yield* zoomWindow(window.value, direction, true);
     }),
     runMainContentsCommand: Effect.fn("desktop.window.runMainContentsCommand")(function* (command) {
       yield* Effect.annotateCurrentSpan({ command });
+      const focusedChild = yield* getFocusedTrackedChild;
+      if (focusedChild !== null) {
+        // Portal-backed child windows cannot safely reload themselves or main.
+        if (command === "toggleDevTools") focusedChild.webContents.toggleDevTools();
+        return;
+      }
       // A focused OAuth popup must not receive the app's Reload command.
       const window = yield* electronWindow.main;
       if (Option.isNone(window) || window.value.isDestroyed()) return;

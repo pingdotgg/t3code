@@ -9,6 +9,7 @@ import {
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
 import { PopoutBrowserCanvas } from "./PopoutBrowserCanvas";
+import { PopoutBrowserViewport, type PopoutBrowserDeviceEmulation } from "./PopoutBrowserViewport";
 import { observeResize } from "../lib/observeResize";
 
 export function BrowserSurfaceSlot(props: {
@@ -19,6 +20,7 @@ export function BrowserSurfaceSlot(props: {
   readonly layoutVersion?: string | number;
   readonly className?: string;
   readonly fitSourceContent?: boolean;
+  readonly deviceEmulation?: PopoutBrowserDeviceEmulation | undefined;
   /** Page overlays (find bar, agent cursor) that must paint above the webview. */
   readonly children?: ReactNode;
 }) {
@@ -30,6 +32,7 @@ export function BrowserSurfaceSlot(props: {
     layoutVersion,
     className,
     fitSourceContent = false,
+    deviceEmulation,
     children,
   } = props;
   const presentationRef = useRef({ visible, cornerRadius, zIndex });
@@ -136,7 +139,17 @@ export function BrowserSurfaceSlot(props: {
         // accessibility tree; the webview cannot move into the sheet without losing its guest.
         aria-owns={lifted !== null && visible ? browserSurfaceElementId(tabId) : undefined}
       >
-        {hostedInChildWindow ? <PopoutBrowserCanvas tabId={tabId} visible={visible} /> : null}
+        {hostedInChildWindow ? (
+          deviceEmulation && !fitSourceContent && deviceEmulation.viewport._tag !== "fill" ? (
+            <PopoutBrowserViewport
+              runtimeTabId={tabId}
+              visible={visible}
+              deviceEmulation={deviceEmulation}
+            />
+          ) : (
+            <PopoutBrowserCanvas tabId={tabId} visible={visible} />
+          )
+        ) : null}
       </div>
       {lifted === null
         ? children

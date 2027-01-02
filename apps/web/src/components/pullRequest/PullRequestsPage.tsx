@@ -112,6 +112,7 @@ import { copyActiveReference } from "~/lib/copyThreadReference";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
 import { focusPopoutWindow } from "~/popout/popoutWindows";
 import { useSharedListPanelShortcuts, useSharedListPopout } from "~/popout/useSharedListPopout";
+import { useRegisterSharedListPopoutBridge } from "~/popout/sharedListPopoutBridge";
 import {
   PULL_REQUESTS_PANEL_REF,
   isRightPanelOpen,
@@ -1615,6 +1616,62 @@ export function PullRequestsPage() {
     selectSurfaceInUrl(null);
   };
 
+  const handlePullRequestActed = (
+    surface: PullRequestSurface,
+    action?: PullRequestAction,
+    phase: "sent" | "done" | "failed" = "done",
+    reply?: PullRequestSummary,
+  ) => {
+    const acted = heldPullRequestsBySurface.get(pullRequestListEntryId(surface));
+    const targetEnvironmentId =
+      (surface.environmentId as EnvironmentId | undefined) ?? panelEnvironmentId;
+    if (reply !== undefined) {
+      if (acted !== undefined) {
+        if (action !== undefined) overrideEntry(acted, action, reply);
+        detailOverrideTokens.current.delete(pullRequestEntryKey(acted));
+      }
+      return;
+    }
+    const stateOnly =
+      action !== undefined &&
+      acted !== undefined &&
+      pullRequestOverrideAfterAction(acted, action, new Date(), 0) !== null;
+    if (stateOnly) {
+      const key = pullRequestEntryKey(acted);
+      if (phase === "sent" && action !== "merge") {
+        detailOverrideTokens.current.set(key, overrideEntry(acted, action));
+      }
+      if (phase === "failed" && action !== "merge") {
+        revertOverride(key, detailOverrideTokens.current.get(key) ?? null);
+      }
+      if (phase !== "sent") detailOverrideTokens.current.delete(key);
+      if (phase === "done" && action === "merge") {
+        overrideEntry(acted, action);
+        if (targetEnvironmentId !== null) refreshListAndStats(undefined, targetEnvironmentId);
+      }
+      return;
+    }
+    if (phase === "done" && targetEnvironmentId !== null) {
+      refreshListAndStats(undefined, targetEnvironmentId);
+    }
+  };
+
+  useRegisterSharedListPopoutBridge(
+    rightPanelRef,
+    rightPanelRef
+      ? {
+          pullRequestStatusSeeds: listedPullRequestTabStatuses,
+          refreshToken: detailRefreshToken,
+          getPullRequestListEntry: (surface) =>
+            listedPullRequestsBySurface.get(pullRequestListEntryId(surface)) ?? null,
+          onPullRequestActed: handlePullRequestActed,
+          onGuideShown,
+          syncSurfaceInUrl: (surface) =>
+            selectSurfaceInUrl(surface?.kind === "pull-request" ? surface : null),
+        }
+      : null,
+  );
+
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   useSharedListPanelShortcuts({
     keybindings,
@@ -1737,40 +1794,9 @@ export function PullRequestsPage() {
               }
               refreshToken={detailRefreshToken}
               tabOnPage
-              onActed={(action, phase = "done", reply) => {
-                // From every row held, not the ones on screen: a pull request closed from an open
-                // list has left the screen, and reopening it has to find it anyway.
-                const acted = heldPullRequestsBySurface.get(
-                  pullRequestListEntryId(renderedPullRequestSurface),
-                );
-                if (reply !== undefined) {
-                  if (acted !== undefined) {
-                    if (action !== undefined) overrideEntry(acted, action, reply);
-                    detailOverrideTokens.current.delete(pullRequestEntryKey(acted));
-                  }
-                  return;
-                }
-                const stateOnly =
-                  action !== undefined &&
-                  acted !== undefined &&
-                  pullRequestOverrideAfterAction(acted, action, new Date(), 0) !== null;
-                if (stateOnly) {
-                  const key = pullRequestEntryKey(acted);
-                  if (phase === "sent" && action !== "merge") {
-                    detailOverrideTokens.current.set(key, overrideEntry(acted, action));
-                  }
-                  if (phase === "failed" && action !== "merge") {
-                    revertOverride(key, detailOverrideTokens.current.get(key) ?? null);
-                  }
-                  if (phase !== "sent") detailOverrideTokens.current.delete(key);
-                  if (phase === "done" && action === "merge") {
-                    overrideEntry(acted, action);
-                    refreshListAndStats(undefined, panelEnvironmentId);
-                  }
-                  return;
-                }
-                if (phase === "done") refreshListAndStats(undefined, panelEnvironmentId);
-              }}
+              onActed={(action, phase, reply) =>
+                handlePullRequestActed(renderedPullRequestSurface, action, phase, reply)
+              }
             />
           </RightPanelTabs>
         ) : null}

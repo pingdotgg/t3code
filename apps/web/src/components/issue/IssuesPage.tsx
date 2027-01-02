@@ -68,6 +68,7 @@ import {
 import { IssueFilterMenu } from "./IssueFilterMenu";
 import { focusPopoutWindow } from "~/popout/popoutWindows";
 import { useSharedListPopout } from "~/popout/useSharedListPopout";
+import { useRegisterSharedListPopoutBridge } from "~/popout/sharedListPopoutBridge";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
@@ -489,6 +490,29 @@ export function IssuesPage() {
           }
         : clearedSelection,
     );
+
+  useRegisterSharedListPopoutBridge(
+    rightPanelRef,
+    rightPanelRef
+      ? {
+          getIssueListEntry: (surface) =>
+            groups
+              .flatMap((group) => group.rows)
+              .find(
+                (row) =>
+                  row.environmentId ===
+                    ((surface.environmentId as EnvironmentId | undefined) ?? panelEnvironmentId) &&
+                  issueEntryKey(row) ===
+                    issueEntryKey({
+                      ...surface,
+                      host: surface.host ?? row.host,
+                      projectId: surface.projectId as ProjectId,
+                    }),
+              ) ?? null,
+          syncSurfaceInUrl: selectSurfaceInUrl,
+        }
+      : null,
+  );
 
   const selectEntry = (entry: Omit<IssueRowTarget, "host"> & { readonly host?: string }) => {
     if (rightPanelRef === null) return;

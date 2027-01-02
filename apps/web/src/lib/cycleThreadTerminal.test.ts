@@ -1,8 +1,13 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
+
+vi.mock("~/env", () => ({
+  isElectron: true,
+}));
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import { usePopoutStore } from "../popout/popoutStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { cycleThreadTerminal } from "./cycleThreadTerminal";
 import { registerTerminalFocusTarget } from "./terminalFocus";
@@ -90,4 +95,40 @@ it("cycles panel terminal surfaces and splits without changing the drawer", () =
   ).toBe("drawer");
   panels.close(ref);
   expect(cycleThreadTerminal(ref, "right-panel", "next")).toBe(false);
+});
+
+it("cycles popped-out drawer and right-panel terminals even when inline state is closed (E5)", () => {
+  const ref = setup();
+  const drawer = useTerminalUiStateStore.getState();
+  drawer.newTerminal(ref, "d1");
+  drawer.newTerminal(ref, "d2");
+  drawer.setTerminalOpen(ref, false);
+
+  const panels = useRightPanelStore.getState();
+  panels.openTerminal(ref, "p1");
+  panels.openTerminal(ref, "p2");
+  panels.close(ref);
+
+  usePopoutStore.getState().setActiveContext("terminal-drawer", ref);
+  usePopoutStore.getState().setOpen("terminal-drawer", true);
+  usePopoutStore.getState().setActiveContext("right-panel", ref);
+  usePopoutStore.getState().setOpen("right-panel", true);
+
+  try {
+    expect(cycleThreadTerminal(ref, "drawer", "next")).toBe(true);
+    expect(
+      selectThreadTerminalUiState(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+        ref,
+      ).activeTerminalId,
+    ).toBe("d1");
+
+    expect(cycleThreadTerminal(ref, "right-panel", "next")).toBe(true);
+    const panelState = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+    const active = panelState.surfaces.find((s) => s.id === panelState.activeSurfaceId);
+    expect(active).toMatchObject({ kind: "terminal", activeTerminalId: "p1" });
+  } finally {
+    usePopoutStore.getState().setOpen("terminal-drawer", false);
+    usePopoutStore.getState().setOpen("right-panel", false);
+  }
 });

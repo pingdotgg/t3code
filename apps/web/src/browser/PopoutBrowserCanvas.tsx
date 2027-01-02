@@ -3,11 +3,22 @@ import type {
   DesktopPopoutBrowserInputEvent,
   DesktopPopoutInputModifier,
 } from "@t3tools/contracts";
-import { type ClipboardEvent, type KeyboardEvent, type MouseEvent, useEffect, useRef } from "react";
+import { useGT } from "gt-react";
+import {
+  type ClipboardEvent,
+  type CompositionEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  useEffect,
+  useRef,
+} from "react";
 
 import { cn, isMacPlatform } from "~/lib/utils";
 
 import { useBrowserSurfaceStore } from "./browserSurfaceStore";
+
+const INPUT_SENTINEL = "\u200b";
 
 const SPECIAL_KEY_CODES: Readonly<Record<string, string>> = {
   " ": "Space",
@@ -21,6 +32,19 @@ const SPECIAL_KEY_CODES: Readonly<Record<string, string>> = {
 function electronKeyCodeOf(key: string): string | null {
   if (key === "Unidentified" || key === "Process" || key === "Dead") return null;
   return SPECIAL_KEY_CODES[key] ?? key;
+}
+
+function isSingleCodePoint(key: string): boolean {
+  return key.length > 0 && Array.from(key).length === 1;
+}
+
+function isInputEventLike(event: Event): event is InputEvent {
+  return "isComposing" in event || "inputType" in event;
+}
+
+function resetHiddenTextarea(textarea: HTMLTextAreaElement): void {
+  textarea.value = INPUT_SENTINEL;
+  textarea.setSelectionRange(INPUT_SENTINEL.length, INPUT_SENTINEL.length);
 }
 
 function modifiersOf(event: {
@@ -113,18 +137,31 @@ export function PopoutBrowserCanvas(props: {
   readonly className?: string;
 }) {
   const { tabId, visible, className } = props;
+  const gt = useGT();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const composingRef = useRef(false);
+  const keySentRef = useRef(false);
+  const forwardedKeysRef = useRef(new Set<string>());
 
   const sendInput = (input: DesktopPopoutBrowserInputEvent) => {
     void window.desktopBridge?.popoutWindows?.sendBrowserInput(tabId, input);
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the popout canvas to the desktop guest frame stream while visible
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the popout canvas to the desktop guest frame stream while visible and unhidden
   useEffect(() => {
     const canvas = canvasRef.current;
     const bridge = window.desktopBridge?.popoutWindows;
     if (!canvas || !bridge || !visible) return;
+    const ownerDoc = canvas.ownerDocument;
     const painter = createPreviewFramePainter(canvas);
+    let streaming = false;
+    const syncStream = () => {
+      const shouldStream = !ownerDoc.hidden;
+      if (shouldStream === streaming) return;
+      streaming = shouldStream;
+      void bridge.setBrowserStream(tabId, shouldStream);
+    };
     const unsubscribe = bridge.onBrowserFrame((frame) => {
       if (frame.tabId !== tabId) return;
       const bytes = frame.jpeg.buffer.slice(
@@ -133,11 +170,16 @@ export function PopoutBrowserCanvas(props: {
       ) as ArrayBuffer;
       painter.paint(bytes);
     });
-    void bridge.setBrowserStream(tabId, true);
+    syncStream();
+    ownerDoc.addEventListener("visibilitychange", syncStream);
     return () => {
+      ownerDoc.removeEventListener("visibilitychange", syncStream);
       painter.stop();
       unsubscribe();
-      void bridge.setBrowserStream(tabId, false);
+      if (streaming) {
+        streaming = false;
+        void bridge.setBrowserStream(tabId, false);
+      }
     };
   }, [tabId, visible]);
 
@@ -170,7 +212,16 @@ export function PopoutBrowserCanvas(props: {
     if (!canvas) return;
     const point = mapGuestPoint(canvas, tabId, event.clientX, event.clientY);
     if (!point) return;
-    if (action === "mouseDown") canvas.focus({ preventScroll: true });
+    if (action === "mouseDown") {
+      event.preventDefault();
+      const input = inputRef.current;
+      if (input) {
+        resetHiddenTextarea(input);
+        input.focus({ preventScroll: true });
+      } else {
+        canvas.focus({ preventScroll: true });
+      }
+    }
     const button =
       action === "mouseDown" || action === "mouseUp" ? mouseButtonOf(event.button) : undefined;
     sendInput({
@@ -183,7 +234,16 @@ export function PopoutBrowserCanvas(props: {
     });
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLCanvasElement>) => {
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      composingRef.current ||
+      event.key === "Process" ||
+      event.key === "Dead"
+    ) {
+      return;
+    }
     const primaryMod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
     const lower = event.key.toLowerCase();
     if (primaryMod && !event.altKey && !event.shiftKey) {
@@ -204,27 +264,70 @@ export function PopoutBrowserCanvas(props: {
     const keyCode = electronKeyCodeOf(event.key);
     if (!keyCode) return;
     const modifiers = modifiersOf(event);
+    forwardedKeysRef.current.add(keyCode);
     sendInput({ type: "key", action: "rawKeyDown", keyCode, modifiers });
-    if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+    keySentRef.current = true;
+    queueMicrotask(() => {
+      keySentRef.current = false;
+    });
+    if (!event.ctrlKey && !event.metaKey) {
       if (event.key === "Enter") {
         sendInput({ type: "key", action: "char", keyCode: "\r", modifiers });
-      } else if (event.key.length === 1) {
-        sendInput({ type: "key", action: "char", keyCode: event.key, modifiers });
+      } else if (isSingleCodePoint(event.key)) {
+        if (event.key.length > 1) {
+          sendInput({ type: "paste", text: event.key });
+        } else {
+          sendInput({ type: "key", action: "char", keyCode: event.key, modifiers });
+        }
       }
     }
     event.preventDefault();
     event.stopPropagation();
   };
 
-  const handleKeyUp = (event: KeyboardEvent<HTMLCanvasElement>) => {
+  const handleKeyUp = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || composingRef.current) return;
     const keyCode = electronKeyCodeOf(event.key);
-    if (!keyCode) return;
+    if (!keyCode || !forwardedKeysRef.current.delete(keyCode)) return;
     sendInput({ type: "key", action: "keyUp", keyCode, modifiers: modifiersOf(event) });
     event.preventDefault();
     event.stopPropagation();
   };
 
-  const handlePaste = (event: ClipboardEvent<HTMLCanvasElement>) => {
+  const handleCompositionStart = () => {
+    composingRef.current = true;
+    keySentRef.current = false;
+  };
+
+  const handleCompositionEnd = (event: CompositionEvent<HTMLTextAreaElement>) => {
+    composingRef.current = false;
+    const textarea = event.currentTarget;
+    const text = (event.data || textarea.value).replace(/^\u200b/, "");
+    resetHiddenTextarea(textarea);
+    if (text.length > 0) sendInput({ type: "paste", text });
+  };
+
+  const handleInput = (event: FormEvent<HTMLTextAreaElement>) => {
+    const native = event.nativeEvent;
+    if (composingRef.current || (isInputEventLike(native) && native.isComposing)) return;
+    const textarea = event.currentTarget;
+    const inputType = isInputEventLike(native) ? native.inputType : "";
+    if (keySentRef.current) {
+      keySentRef.current = false;
+    } else if (inputType === "deleteContentBackward") {
+      sendInput({ type: "key", action: "rawKeyDown", keyCode: "Backspace" });
+      sendInput({ type: "key", action: "keyUp", keyCode: "Backspace" });
+    } else if (inputType === "deleteContentForward") {
+      sendInput({ type: "key", action: "rawKeyDown", keyCode: "Delete" });
+      sendInput({ type: "key", action: "keyUp", keyCode: "Delete" });
+    } else {
+      const text = textarea.value.replace(/^\u200b/, "");
+      if (text.length > 0) sendInput({ type: "paste", text });
+    }
+    resetHiddenTextarea(textarea);
+  };
+
+  const handlePaste = (event: ClipboardEvent<HTMLElement>) => {
     const text = event.clipboardData.getData("text/plain");
     if (text.length === 0) return;
     event.preventDefault();
@@ -232,21 +335,48 @@ export function PopoutBrowserCanvas(props: {
     sendInput({ type: "paste", text });
   };
 
+  const handleBlur = () => {
+    composingRef.current = false;
+    keySentRef.current = false;
+    forwardedKeysRef.current.clear();
+  };
+
   return (
-    <canvas
-      ref={canvasRef}
-      tabIndex={0}
-      data-popout-browser-canvas={tabId}
-      className={cn("block h-full w-full bg-muted/35 object-contain outline-none", className)}
-      onMouseDown={(event) => sendMouse("mouseDown", event)}
-      onMouseUp={(event) => sendMouse("mouseUp", event)}
-      onMouseMove={(event) => sendMouse("mouseMove", event)}
-      onMouseEnter={(event) => sendMouse("mouseEnter", event)}
-      onMouseLeave={(event) => sendMouse("mouseLeave", event)}
-      onContextMenu={(event) => event.preventDefault()}
-      onKeyDown={handleKeyDown}
-      onKeyUp={handleKeyUp}
-      onPaste={handlePaste}
-    />
+    <div className="relative h-full w-full">
+      <textarea
+        ref={inputRef}
+        defaultValue={INPUT_SENTINEL}
+        data-popout-browser-input={tabId}
+        aria-label={gt("Browser page")}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        className="pointer-events-none absolute top-0 left-0 size-px opacity-0"
+        onKeyDown={handleKeyDown}
+        onKeyUp={handleKeyUp}
+        onPaste={handlePaste}
+        onCompositionStart={handleCompositionStart}
+        onCompositionEnd={handleCompositionEnd}
+        onInput={handleInput}
+        onBlur={handleBlur}
+      />
+      <canvas
+        ref={canvasRef}
+        tabIndex={-1}
+        data-popout-browser-canvas={tabId}
+        className={cn("block h-full w-full bg-muted/35 object-contain outline-none", className)}
+        onMouseDown={(event) => sendMouse("mouseDown", event)}
+        onMouseUp={(event) => sendMouse("mouseUp", event)}
+        onMouseMove={(event) => sendMouse("mouseMove", event)}
+        onMouseEnter={(event) => sendMouse("mouseEnter", event)}
+        onMouseLeave={(event) => sendMouse("mouseLeave", event)}
+        onContextMenu={(event) => event.preventDefault()}
+        onKeyDown={handleKeyDown}
+        onKeyUp={handleKeyUp}
+        onPaste={handlePaste}
+        onBlur={handleBlur}
+      />
+    </div>
   );
 }

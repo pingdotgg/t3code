@@ -228,7 +228,8 @@ function PullRequestRowImpl({
         onClick={() => onSelect(entry)}
         onPointerEnter={() => onIntent?.(entry)}
         onPointerLeave={(event) => {
-          if (event.currentTarget !== document.activeElement) onIntent?.(null);
+          if (event.currentTarget !== event.currentTarget.ownerDocument.activeElement)
+            onIntent?.(null);
         }}
         onFocus={() => onIntent?.(entry)}
         onBlur={(event) => {

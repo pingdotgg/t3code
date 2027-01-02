@@ -22,6 +22,7 @@ import {
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
+import { isHTMLElementOfAnyWindow } from "~/lib/ownerWindow";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -990,7 +991,7 @@ function useChatMarkdownState(
   };
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
   const handleCopy = (event: ReactClipboardEvent<HTMLElement>) => {
-    const selection = window.getSelection();
+    const selection = (event.currentTarget.ownerDocument.defaultView ?? window).getSelection();
     if (!selection || selection.isCollapsed || !event.clipboardData) return;
     const payload = chatMarkdownClipboardPayload(selection);
     if (!payload) return;
@@ -1763,8 +1764,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
               openMarkdownMedia(
                 href,
                 undefined,
-                event.target instanceof HTMLImageElement
-                  ? event.target
+                isHTMLElementOfAnyWindow(event.target) && event.target.tagName === "IMG"
+                  ? (event.target as HTMLImageElement)
                   : event.currentTarget.querySelector("img"),
               );
               return;

@@ -3,6 +3,7 @@ import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { parseUrl } from "@t3tools/shared/url";
 
 import { markdownMathRanges, markdownTree } from "./markdown/wordsHast";
+import { isElementOfAnyWindow, isTextNodeOfAnyWindow } from "./lib/ownerWindow";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
@@ -1437,13 +1438,14 @@ function sanitizedHtmlFrom(container: Element): string {
 
 const TABLE_CONTAINERS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR"]);
 
-function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
-  return node instanceof Element && (node.tagName === "OL" || node.tagName === "UL");
+function isList(node: Node | null): node is HTMLOListElement | HTMLUListElement {
+  return isElementOfAnyWindow(node) && (node.tagName === "OL" || node.tagName === "UL");
 }
 
 // GitHub alert callouts render as a wrapper div and copy as a quote with their marker.
 const isQuote = (node: Node | null): node is Element =>
-  node instanceof Element && (node.tagName === "BLOCKQUOTE" || node.hasAttribute(ALERT_ATTRIBUTE));
+  isElementOfAnyWindow(node) &&
+  (node.tagName === "BLOCKQUOTE" || node.hasAttribute(ALERT_ATTRIBUTE));
 
 function enclosingQuotes(from: Element | null): Element[] {
   const quotes: Element[] = [];
@@ -1455,18 +1457,24 @@ function enclosingQuotes(from: Element | null): Element[] {
 }
 
 function enclosingWrappers(node: Node, range: Range): Element[] {
-  const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
+  const ref = (isElementOfAnyWindow(node) ? node : node.parentElement)?.closest(
+    "[data-footnote-ref]",
+  );
   if (ref) return [ref];
   if (isList(node) && node.parentElement?.hasAttribute("data-footnotes")) {
     return [node, node.parentElement];
   }
   // Blocks copied within one quote or callout, nested quotes included, keep their `>` markers.
   if (isList(node) || isQuote(node)) return [node, ...enclosingQuotes(node.parentElement)];
-  if (node instanceof HTMLLIElement && [...range.cloneContents().children].some(startsLine)) {
+  if (
+    isElementOfAnyWindow(node) &&
+    node.tagName === "LI" &&
+    [...range.cloneContents().children].some(startsLine)
+  ) {
     const quotes = enclosingQuotes(node.parentElement);
     if (quotes.length > 0) return [node, ...quotes];
   }
-  if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
+  if (!isElementOfAnyWindow(node) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {
     if (!TABLE_CONTAINERS.has(current.tagName)) return [];
@@ -1490,15 +1498,15 @@ function emptyListBoundary(
   side: "start" | "end",
 ): Element | null {
   const next = (node: Node) => (side === "start" ? node.nextSibling : node.previousSibling);
-  if (node instanceof Text && offset !== (side === "start" ? node.length : 0)) return null;
+  if (isTextNodeOfAnyWindow(node) && offset !== (side === "start" ? node.length : 0)) return null;
 
   let boundary: Element | null = null;
   let remaining = node.childNodes[side === "start" ? offset : offset - 1] ?? null;
   while (node !== ancestor && node.parentNode) {
     for (let sibling = remaining; sibling; sibling = next(sibling)) {
-      if (sibling instanceof Text && !sibling.data.trim()) continue;
+      if (isTextNodeOfAnyWindow(sibling) && !sibling.data.trim()) continue;
       if (
-        sibling instanceof Element &&
+        isElementOfAnyWindow(sibling) &&
         isSkippedElement(sibling, Boolean(sibling.parentElement?.closest("td, th"))) &&
         !sibling.hasAttribute("data-markdown-copy") &&
         !sibling.hasAttribute("data-markdown-details")
@@ -1508,19 +1516,19 @@ function emptyListBoundary(
       return boundary;
     }
     // A block copied from its attribute, like a diagram, holds only skipped chrome yet is selected.
-    if (node instanceof Element && node.hasAttribute("data-markdown-copy")) return boundary;
-    if (node instanceof Element && node.tagName === "LI" && isList(node.parentNode)) {
+    if (isElementOfAnyWindow(node) && node.hasAttribute("data-markdown-copy")) return boundary;
+    if (isElementOfAnyWindow(node) && node.tagName === "LI" && isList(node.parentNode)) {
       boundary = node;
     } else if (boundary && isList(node)) {
       boundary = node;
     } else if (
-      node instanceof Element &&
+      isElementOfAnyWindow(node) &&
       ((node.tagName === "TD" || node.tagName === "TH") && node.parentElement?.tagName === "TR"
         ? hasTableContent(node)
         : TABLE_CONTAINERS.has(node.tagName) && (boundary !== null || hasTableContent(node)))
     ) {
       boundary = node;
-    } else if (node instanceof Element && startsLine(node) && !node.closest("table")) {
+    } else if (isElementOfAnyWindow(node) && startsLine(node) && !node.closest("table")) {
       // A triple-click ends at the start of the next block; cloned, it copies as an empty shell.
       boundary = node;
     }
@@ -1570,9 +1578,9 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   const rowPadding: Array<[Element, Element]> = [];
   for (const [depth, source] of chain.entries()) {
     clone = clone?.firstChild ?? null;
-    if (!(clone instanceof Element) || !(source instanceof Element)) continue;
+    if (!isElementOfAnyWindow(clone) || !isElementOfAnyWindow(source)) continue;
     const firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset];
-    if (source.tagName === "TR" && firstCopied instanceof Element) {
+    if (source.tagName === "TR" && isElementOfAnyWindow(firstCopied)) {
       rowPadding.push([clone, firstCopied]);
     }
     if (source.tagName === "LI" && clone.tagName === "LI") {
@@ -1615,7 +1623,7 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     if (cells.length === 1) container.replaceChildren(...cells[0]!.childNodes);
   }
   // Copied without its table, a cell's checkbox would be skipped instead of copied as its marker.
-  const ancestorElement = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+  const ancestorElement = isElementOfAnyWindow(ancestor) ? ancestor : ancestor.parentElement;
   if (!ancestorElement?.closest("table") || container.querySelector(":scope > table")) return;
   for (const box of container.querySelectorAll(
     'input[type="checkbox"]:not(li > input, li > p > input)',

@@ -351,4 +351,66 @@ describe("PopoutWindows security boundary and display restore", () => {
         }).pipe(Effect.provide(settingsLayer));
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
   );
+
+  it.effect(
+    "preserves isMaximized when restoring a saved maximized pop-out and uses fresh bounds on same-session reopen (F4)",
+    () =>
+      Effect.gen(function* () {
+        const settings = makeInMemoryDesktopSettings();
+        settings.write({
+          rightPanelWindow: {
+            open: false,
+            bounds: { x: 100, y: 120, width: 900, height: 760 },
+            isMaximized: true,
+          },
+        });
+        // Freeze the cached settings snapshot to verify PopoutWindows tracks live updates synchronously.
+        const staleSnapshot = settings.read();
+        const controller = yield* makePopoutWindowsController({
+          desktopSettings: settings.service,
+          readDisplays: () => [PRIMARY_DISPLAY],
+          getCachedSettings: () => staleSnapshot,
+          logWarning: () => Effect.void,
+        });
+
+        const owner = makeFakeBrowserWindow("agentvela://app/env-1/thread-1");
+        controller.installForOwner({
+          owner,
+          applicationUrl: "agentvela://app",
+          iconOption: {},
+          getBackgroundColor: () => "#101418",
+          openExternal: () => undefined,
+          installContextMenu: () => undefined,
+          isOwnerClosingOrQuitting: () => false,
+          normalBoundsOnDisplay: (normalBounds) => normalBounds,
+        });
+
+        // Restoring a maximized window starts unmaximized until ready-to-show; must not clobber isMaximized: true.
+        const child = makeFakeBrowserWindow("agentvela://app/right-panel.html", {
+          bounds: { x: 100, y: 120, width: 900, height: 760 },
+          maximized: false,
+        });
+        owner.webContents.emit("did-create-window", child, {
+          url: "agentvela://app/right-panel.html",
+          frameName: "popout-right-panel",
+        });
+        assert.equal(settings.read().rightPanelWindow.isMaximized, true);
+        assert.equal(settings.read().rightPanelWindow.open, true);
+
+        // Move/resize, close, and reopen in the same session: new bounds must be used even though staleSnapshot never changed.
+        child.setBoundsForTest({ x: 320, y: 180, width: 1050, height: 820 });
+        child.close();
+        const reopened = owner.readWindowOpenHandler()!({
+          url: "agentvela://app/right-panel.html",
+          frameName: "popout-right-panel",
+        });
+        assert.equal(reopened.action, "allow");
+        if (reopened.action === "allow") {
+          assert.equal(reopened.overrideBrowserWindowOptions?.x, 320);
+          assert.equal(reopened.overrideBrowserWindowOptions?.y, 180);
+          assert.equal(reopened.overrideBrowserWindowOptions?.width, 1050);
+          assert.equal(reopened.overrideBrowserWindowOptions?.height, 820);
+        }
+      }),
+  );
 });

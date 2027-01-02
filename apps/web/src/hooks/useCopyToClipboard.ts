@@ -7,21 +7,31 @@ import {
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
+import {
+  getActiveAppWindow,
+  getRegisteredChildWindows,
+  registerChildWindow,
+} from "../lib/ownerWindow";
 import { useStableCallback } from "./useStableCallback";
 
-const childWindows = new Set<Window>();
-
-/** Pop-outs run main-window code, but Chromium refuses the clipboard to an unfocused document. */
 export function registerClipboardWindow(child: Window): () => void {
-  childWindows.add(child);
-  return () => {
-    childWindows.delete(child);
-  };
+  return registerChildWindow(child);
 }
 
 function focusedChildWindow(): Window | undefined {
-  for (const child of childWindows) if (child.document.hasFocus()) return child;
-  return undefined;
+  for (const child of getRegisteredChildWindows()) {
+    if (typeof child.document?.hasFocus === "function" && child.document.hasFocus()) return child;
+  }
+  if (
+    typeof window === "undefined" ||
+    (typeof document !== "undefined" &&
+      typeof document.hasFocus === "function" &&
+      document.hasFocus())
+  ) {
+    return undefined;
+  }
+  const active = getActiveAppWindow();
+  return active !== window ? active : undefined;
 }
 
 /** The navigator of the window the user is in: the main one or a registered pop-out. */
