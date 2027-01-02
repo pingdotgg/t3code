@@ -1162,6 +1162,7 @@ function startAnnotation(
     const existing = selected.get(element);
     if (existing) {
       removeSelected(existing);
+      if (editorExpanded) syncStyleControls();
     } else {
       if (!additive) {
         for (const target of Array.from(selected.values())) removeSelected(target);
@@ -1622,6 +1623,7 @@ function startAnnotation(
       });
     const removeTarget = (target: SelectedElement): boolean => {
       removeSelected(target);
+      if (editorExpanded) syncStyleControls();
       updateStatus();
       return true;
     };
