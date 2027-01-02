@@ -483,6 +483,12 @@ export const make = Effect.gen(function* () {
         work: OrchestrationV2RestartCancelledBackgroundWork,
       ) => {
         if (providerThreadId == null) return;
+        if (
+          work.kind === "subagent" &&
+          projection.providerThreads.find((thread) => thread.id === providerThreadId)
+            ?.providerSubagentsMaySurviveRestart
+        )
+          return;
         const existing = cancelledBackgroundWork.get(providerThreadId);
         if (existing === undefined) cancelledBackgroundWork.set(providerThreadId, [work]);
         else existing.push(work);
@@ -1370,12 +1376,6 @@ export const make = Effect.gen(function* () {
         });
       }
       for (const [providerThreadId, work] of cancelledBackgroundWork) {
-        // A lost connection ends local tracking, but the provider may still deliver the result.
-        if (
-          projection.providerThreads.find((thread) => thread.id === providerThreadId)
-            ?.backgroundTasksMaySurviveRestart
-        )
-          continue;
         const noteRun = latestStartedRun(projection.runs, providerThreadId);
         if (noteRun === undefined) continue;
         // Use a separate event; stale run snapshots can overwrite intervening lifecycle changes.

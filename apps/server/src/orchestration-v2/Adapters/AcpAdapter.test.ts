@@ -3799,23 +3799,30 @@ describe("AcpAdapter", () => {
       yield* receive("approval");
       yield* acp.harness.session.leaveApprovalsOpen!;
       yield* receive("during-quit");
+      for (const id of ["first", "second"]) {
+        yield* transport.onIncomingRequest!(id, "session/request_permission", {
+          sessionId: SESSION_ID,
+          subject: { type: "command", cwd: "/tmp", command: "build" },
+        });
+      }
+      yield* transport.onOutgoingResponse!("first");
       yield* Scope.close(scope, Exit.void);
       assert.isFalse(closed);
-      assert.deepEqual(acp.harness.session.providerSession.unansweredAcpApprovals, {
-        sessionId: SESSION_ID,
-        toolCallIds: ["approval", "during-quit"],
-      });
+      const saved = acp.harness.session.providerSession.unansweredAcpApprovals;
+      assert.equal(saved?.sessionId, SESSION_ID);
+      assert.deepEqual(saved?.toolCallIds.slice(0, 2), ["approval", "during-quit"]);
+      assert.lengthOf(saved!.toolCallIds, 3);
       assert.isTrue(transport.withholdInterruptedReply!("approval"));
       assert.isFalse(transport.withholdInterruptedReply!("another-request"));
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(["before", "after"] as const)(
-    "holds an approval reissued %s the resumed turn starts even in full access",
+  it.effect.each(["before", "after", "before-v2"] as const)(
+    "holds an approval reissued in full access (%s)",
     (timing) =>
       Effect.gen(function* () {
         const runtime = {
-          initializeResult: acpInit({ protocolVersion: 1 }),
+          initializeResult: acpInit({ protocolVersion: timing === "before-v2" ? 2 : 1 }),
           onPrompt: () => Effect.never,
         };
         const ask = (agent: FakeAcpRuntimeController, toolCallId: string, sessionId = SESSION_ID) =>
@@ -3840,19 +3847,31 @@ describe("AcpAdapter", () => {
         const acp = yield* openAcpHarness({
           initialNativeThreadId: SESSION_ID,
           requireExistingSession: true,
+          continuation: timing === "before-v2",
+          flavor: { followAgentWorkState: true },
           runtimeMode: "full-access",
           resumeFromSession: original.harness.session.providerSession,
           runtime,
         });
-        assert.isTrue(acp.thread.currentProviderThread().backgroundTasksMaySurviveRestart);
-        assert.isTrue(yield* Effect.isFailure(ask(acp.controller(), "reissued", "other-session")));
-        // As on a new session, an unrelated call without a turn has no approval context.
-        assert.isTrue(yield* Effect.isFailure(ask(acp.controller(), "new-before-prompt")));
+        assert.isTrue(acp.thread.currentProviderThread().providerSubagentsMaySurviveRestart);
+        if (timing !== "before-v2") {
+          assert.isTrue(
+            yield* Effect.isFailure(ask(acp.controller(), "reissued", "other-session")),
+          );
+          // As on a new session, an unrelated call without a turn has no approval context.
+          assert.isTrue(yield* Effect.isFailure(ask(acp.controller(), "new-before-prompt")));
+        }
         const repeat = ask(acp.controller(), "reissued").pipe(
           Effect.forkScoped({ startImmediately: true }),
         );
-        const early = timing === "before" ? yield* repeat : undefined;
+        const early = timing !== "after" ? yield* repeat : undefined;
         const turn = yield* acp.thread.startTurn("continue");
+        if (timing === "after") {
+          assert.deepEqual(acp.harness.session.providerSession.unansweredAcpApprovals, {
+            sessionId: SESSION_ID,
+            toolCallIds: ["reissued"],
+          });
+        }
         const reply = early ?? (yield* repeat);
         const request = yield* turn
           .awaitRequest()
@@ -3874,6 +3893,7 @@ describe("AcpAdapter", () => {
           outcome: "selected",
           optionId: "no",
         });
+        assert.isUndefined(acp.harness.session.providerSession.unansweredAcpApprovals);
         assert.deepEqual((yield* ask(acp.controller(), "fresh")).outcome, {
           outcome: "selected",
           optionId: "yes",

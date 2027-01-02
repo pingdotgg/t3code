@@ -1419,8 +1419,23 @@ interface AcpDeliveredInstructions {
   readonly runtimeInstructions?: AcpInstructionDelivery;
 }
 
-const instructionDigest = (text: string) =>
+const textDigest = (text: string) =>
   NodeCrypto.createHash("sha256").update(text).digest("base64url");
+
+function permissionIdentity(request: ReturnType<typeof unknownRecord>): string {
+  const subject = unknownRecord(request?.subject);
+  const nativeId =
+    unknownRecord(request?.toolCall ?? subject?.toolCall)?.toolCallId ?? subject?.toolCallId;
+  if (typeof nativeId === "string") return nativeId;
+  // RPC ids change on reconnect. Keep the command itself out of storage.
+  const key =
+    subject?.type === "command" &&
+    typeof subject.cwd === "string" &&
+    typeof subject.command === "string"
+      ? `command:${subject.cwd.length}:${subject.cwd}${subject.command}`
+      : `title:${typeof request?.title === "string" ? request.title : ""}`;
+  return `permission:${textDigest(key)}`;
+}
 
 // Few states exist, so each block is built and hashed once per process instead of on every send.
 const instructionStateDigests = new Map<string, string>();
@@ -1428,7 +1443,7 @@ const instructionStateDigest = (state: T3AcpInstructionState) => {
   const key = JSON.stringify(state);
   let digest = instructionStateDigests.get(key);
   if (digest === undefined) {
-    digest = instructionDigest(t3AcpInstructions(state));
+    digest = textDigest(t3AcpInstructions(state));
     instructionStateDigests.set(key, digest);
   }
   return digest;
@@ -1451,7 +1466,7 @@ function nativeThreadId(
 }
 
 function makeProviderThread(input: {
-  readonly backgroundTasksMaySurviveRestart?: boolean;
+  readonly providerSubagentsMaySurviveRestart?: boolean;
   readonly driver: ProviderDriverKind;
   readonly providerInstanceId: ProviderInstanceId;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
@@ -1464,7 +1479,7 @@ function makeProviderThread(input: {
   readonly now: DateTime.Utc;
 }): OrchestrationV2ProviderThread {
   return {
-    ...(input.backgroundTasksMaySurviveRestart && { backgroundTasksMaySurviveRestart: true }),
+    ...(input.providerSubagentsMaySurviveRestart && { providerSubagentsMaySurviveRestart: true }),
     id: input.idAllocator.derive.providerThread({
       driver: input.driver,
       providerInstanceId: input.providerInstanceId,
@@ -3259,7 +3274,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             : flavor.extractSubagentUpdate?.(tool);
         let turnAttached = yield* Deferred.make<ActiveAcpTurn["providerTurnId"] | null>();
         const firstAttachment = turnAttached;
-        const backgroundTasksMaySurviveRestart = flavor.backgroundTasksEndWithProcess !== true;
+        const providerSubagentsMaySurviveRestart = flavor.backgroundTasksEndWithProcess !== true;
         const activeSessionId = yield* Ref.make<string | null>(null);
         // Tracks a session reopened via `session/resume` until its first non-continuation prompt.
         const resumedSessionAwaitingFirstPrompt = yield* Ref.make<string | null>(null);
@@ -3439,7 +3454,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let hashedRuntimeInstructions = { text: "", digest: "" };
         const runtimeInstructionDigest = (text: string) => {
           if (hashedRuntimeInstructions.text !== text) {
-            hashedRuntimeInstructions = { text, digest: instructionDigest(text) };
+            hashedRuntimeInstructions = { text, digest: textDigest(text) };
           }
           return hashedRuntimeInstructions.digest;
         };
@@ -4196,24 +4211,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
         const previous = input.resumeFromSession;
-        const unanswered = new Set(
-          backgroundTasksMaySurviveRestart &&
-            previous?.driver === driver &&
-            previous.providerInstanceId === options.instanceId &&
-            previous.unansweredAcpApprovals?.sessionId === input.initialNativeThreadId
-            ? previous.unansweredAcpApprovals?.toolCallIds
-            : undefined,
-        );
-        type Permission = { readonly sessionId: unknown; readonly toolCallId: unknown };
+        const unanswered = [
+          ...(providerSubagentsMaySurviveRestart &&
+          previous?.driver === driver &&
+          previous.providerInstanceId === options.instanceId &&
+          previous.unansweredAcpApprovals?.sessionId === input.initialNativeThreadId
+            ? (previous.unansweredAcpApprovals?.toolCallIds ?? [])
+            : []),
+        ];
+        const consumeOne = (keys: string[], key: string) => {
+          const index = keys.indexOf(key);
+          if (index < 0) return false;
+          keys.splice(index, 1);
+          return true;
+        };
+        // Match each replay once. Two identical commands can have separate approval cards.
+        let notReissued: string[] = [];
+        type Permission = { readonly sessionId: unknown; readonly toolCallId: string };
         type AgentRequests = Map<string, Permission | null>;
         let quittingSessionId: string | null = null;
         const rememberPermission = (permission: Permission | null) => {
-          if (
-            quittingSessionId !== null &&
-            permission?.sessionId === quittingSessionId &&
-            typeof permission.toolCallId === "string"
-          ) {
-            unanswered.add(permission.toolCallId);
+          if (quittingSessionId !== null && permission?.sessionId === quittingSessionId) {
+            if (!consumeOne(notReissued, permission.toolCallId))
+              unanswered.push(permission.toolCallId);
           }
         };
         let openAgentRequests: AgentRequests = new Map();
@@ -4467,7 +4487,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Shutdown can interrupt a permission between decoding it and creating its card.
             onIncomingRequest: (requestId, method, payload) =>
               promptInactivityTimeoutMillis === undefined &&
-              !(backgroundTasksMaySurviveRestart && method === "session/request_permission")
+              !(providerSubagentsMaySurviveRestart && method === "session/request_permission")
                 ? Effect.void
                 : Effect.sync(() => {
                     if (method !== "session/request_permission") {
@@ -4475,12 +4495,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       return;
                     }
                     const request = unknownRecord(payload);
-                    const subject = unknownRecord(request?.subject);
                     const permission = {
                       sessionId: request?.sessionId,
-                      toolCallId:
-                        unknownRecord(request?.toolCall ?? subject?.toolCall)?.toolCallId ??
-                        subject?.toolCallId,
+                      toolCallId: permissionIdentity(request),
                     };
                     agentRequests.set(requestId, permission);
                     if (serverShuttingDown && agentRequests === openAgentRequests)
@@ -4502,16 +4519,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   updated,
                 ] as const;
               }).pipe(Effect.flatten, Effect.andThen(closeAgentRequest(agentRequests, requestId))),
-            onOutgoingResponse: (requestId) =>
-              Ref.modify(nativeResponseAcknowledgements, (current) => {
-                const permission = agentRequests.get(requestId);
-                if (
-                  agentRequests === openAgentRequests &&
-                  permission?.sessionId === (quittingSessionId ?? input.initialNativeThreadId) &&
-                  typeof permission?.toolCallId === "string"
-                ) {
-                  unanswered.delete(permission.toolCallId);
-                }
+            onOutgoingResponse: Effect.fn("AcpAdapter.onOutgoingResponse")(function* (
+              requestId: string,
+            ) {
+              const permission = agentRequests.get(requestId);
+              if (
+                agentRequests === openAgentRequests &&
+                permission != null &&
+                permission.sessionId === (quittingSessionId ?? input.initialNativeThreadId) &&
+                consumeOne(unanswered, permission.toolCallId) &&
+                !serverShuttingDown
+              ) {
+                yield* emitProviderEvent({
+                  type: "provider_session.updated",
+                  driver,
+                  providerSession: sessionSnapshot(),
+                });
+              }
+              yield* Ref.modify(nativeResponseAcknowledgements, (current) => {
                 const entry = current.get(requestId);
                 if (entry === undefined || entry.generation !== runtimeGeneration) {
                   return [Effect.void, current] as const;
@@ -4522,7 +4547,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   Deferred.succeed(entry.acknowledgement, undefined).pipe(Effect.asVoid),
                   updated,
                 ] as const;
-              }).pipe(Effect.flatten, Effect.andThen(closeAgentRequest(agentRequests, requestId))),
+              }).pipe(Effect.flatten, Effect.andThen(closeAgentRequest(agentRequests, requestId)));
+            }),
             ...(nativeLogging?.requestLogger === undefined
               ? {}
               : { requestLogger: nativeLogging.requestLogger }),
@@ -10066,10 +10092,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 flavor.answerablePermissionOptions === undefined
                   ? params
                   : { ...params, options: flavor.answerablePermissionOptions(params) };
+              const reissued =
+                params.sessionId === input.initialNativeThreadId &&
+                unanswered.includes(
+                  openAgentRequests.get(transportRequestId)?.toolCallId ??
+                    params.toolCall.toolCallId,
+                );
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
-              ) => (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
+              ) => {
+                const decision = (flavor.permissionDisposition ?? acpPermissionDisposition)(
+                  policy,
+                  request,
+                );
+                return reissued && decision === "allow" ? "ask" : decision;
+              };
               // Kiro leaves the kind off the permission request for a `tool_call` it already
               // sent, so policy takes it and the call's changed paths from that tool. Tool ids
               // are only unique within a session and these are the root session's tools, so
@@ -10091,9 +10129,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   : undefined;
               // A daemon can repeat a permission as soon as session/load returns, before
               // the resumed turn has somewhere to show it. Bind it only to that first turn.
-              const reissued =
-                params.sessionId === input.initialNativeThreadId &&
-                unanswered.has(params.toolCall.toolCallId);
               let resumedTurn: ActiveAcpTurn["providerTurnId"] | undefined;
               if (
                 trackedTurn === null &&
@@ -10132,7 +10167,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       response: { outcome: { outcome: "cancelled" as const } },
                     };
                   }
-                  const currentDisposition = dispositionFor(
+                  const disposition = dispositionFor(
                     context?.input.runtimePolicy ?? latestRuntimePolicy,
                     policyRequest(
                       params.sessionId === (yield* Ref.get(activeSessionId))
@@ -10140,9 +10175,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         : undefined,
                     ),
                   );
-                  // An approval from an earlier prompt must not inherit a later turn's grants.
-                  const disposition =
-                    reissued && currentDisposition === "allow" ? "ask" : currentDisposition;
                   if (disposition !== "ask") {
                     const optionId =
                       disposition === "allow"
@@ -11236,6 +11268,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         yield* Ref.set(activeSelection, input.modelSelection);
         yield* Ref.set(activeInteractionMode, input.runtimePolicy.interactionMode);
         const createdAt = yield* DateTime.now;
+        const sessionSnapshot = (): OrchestrationV2ProviderSession => {
+          const sessionId = quittingSessionId ?? input.initialNativeThreadId;
+          return sessionId != null && unanswered.length > 0
+            ? {
+                ...providerSession,
+                unansweredAcpApprovals: { sessionId, toolCallIds: [...unanswered] },
+              }
+            : providerSession;
+        };
         let providerSession: OrchestrationV2ProviderSession = {
           id: input.providerSessionId,
           driver,
@@ -11283,7 +11324,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             },
             updatedAt,
           };
-          yield* emitProviderEvent({ type: "provider_session.updated", driver, providerSession });
+          yield* emitProviderEvent({
+            type: "provider_session.updated",
+            driver,
+            providerSession: sessionSnapshot(),
+          });
         });
         reportStartupPhase = Effect.fn("AcpAdapter.reportStartupPhase")(function* (
           requested: string | undefined,
@@ -11302,7 +11347,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ...(phase === undefined ? {} : { startupPhase: phase }),
             updatedAt,
           };
-          yield* emitProviderEvent({ type: "provider_session.updated", driver, providerSession });
+          yield* emitProviderEvent({
+            type: "provider_session.updated",
+            driver,
+            providerSession: sessionSnapshot(),
+          });
         });
         reportRuntimeGone = Effect.suspend(() =>
           providerSession.startupPhase === undefined ? reportStartupPhase(undefined) : Effect.void,
@@ -14162,7 +14211,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const leaveSessionOpen =
               serverShuttingDown &&
               (openTurn !== null ||
-                unanswered.size > 0 ||
+                unanswered.length > 0 ||
                 openAgentRequests.size > 0 ||
                 (yield* sessionHasPendingBackgroundWork));
             if (sessionCapabilities?.close != null && !leaveSessionOpen) {
@@ -14253,18 +14302,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           driver,
           providerSessionId: input.providerSessionId,
           get providerSession() {
-            // The transport can receive permissions until its scope closes. Snapshot them
-            // when the manager reads the released session, after that close.
-            if (quittingSessionId !== null && unanswered.size > 0) {
-              return {
-                ...providerSession,
-                unansweredAcpApprovals: {
-                  sessionId: quittingSessionId,
-                  toolCallIds: [...unanswered],
-                },
-              };
-            }
-            return providerSession;
+            return sessionSnapshot();
           },
           canResumeAfterRestart: canLoadSession || canResumeSession,
           ...(flavor.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: flavor.idleTimeoutMs }),
@@ -14294,7 +14332,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     (yield* Ref.get(loadingSessionId)) ??
                     input.initialNativeThreadId ??
                     null;
-                  if (quittingSessionId !== input.initialNativeThreadId) unanswered.clear();
+                  if (quittingSessionId !== input.initialNativeThreadId) unanswered.length = 0;
+                  notReissued = [...unanswered];
                   for (const permission of openAgentRequests.values())
                     rememberPermission(permission);
                 }),
@@ -14349,7 +14388,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     });
                   }
                   const created = makeProviderThread({
-                    backgroundTasksMaySurviveRestart,
+                    providerSubagentsMaySurviveRestart,
                     driver,
                     providerInstanceId: options.instanceId,
                     idAllocator,
@@ -14435,7 +14474,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   // The load itself can report a compaction, so the record may already be lost.
                   resumedProviderThread = withDeliveredInstructions({
                     ...threadInput.providerThread,
-                    backgroundTasksMaySurviveRestart,
+                    providerSubagentsMaySurviveRestart,
                     ...(pendingBackgroundTasks === undefined ? {} : { pendingBackgroundTasks }),
                     providerSessionId: input.providerSessionId,
                     status: "idle" as const,
@@ -15272,7 +15311,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   itemIdentityVersion = 2;
                   const now = yield* DateTime.now;
                   const providerThread = makeProviderThread({
-                    backgroundTasksMaySurviveRestart,
+                    providerSubagentsMaySurviveRestart,
                     driver,
                     providerInstanceId: options.instanceId,
                     idAllocator,

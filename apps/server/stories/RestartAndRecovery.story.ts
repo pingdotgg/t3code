@@ -32,7 +32,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
   const externalWorkStory = Story.make({
     name: "external-work",
     continueThreadsAfterServerUpdate: true,
-    providers: { codex: { backgroundTasksMaySurviveRestart: true } },
+    providers: { codex: { providerSubagentsMaySurviveRestart: true } },
   });
 
   it.effect(
@@ -57,6 +57,26 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       );
     },
   );
+
+  it.effect("recovers a local command alongside an external subagent", () => {
+    const thread = Thread.ref("mixed-work");
+    return externalWorkStory(
+      Story.runningTurn(thread, "audit"),
+      Story.emit(
+        Provider.backgroundTasks(thread, [
+          { taskId: "external-review", kind: "subagent", awaited: true },
+          { taskId: "local-build", kind: "command", description: "local-build", awaited: true },
+        ]),
+      ),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /local-build/),
+      Story.projection(thread, (p) => {
+        assert.notInclude(p.messages.at(-1)?.text ?? "", "external-review");
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+    );
+  });
 
   it.effect.each(["startup", "shutdown"] as const)(
     "does not redispatch external background work after %s",

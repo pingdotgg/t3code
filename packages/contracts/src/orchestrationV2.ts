@@ -1395,7 +1395,7 @@ export const OrchestrationV2CheckpointScope = Schema.Struct({
 export type OrchestrationV2CheckpointScope = typeof OrchestrationV2CheckpointScope.Type;
 
 export const OrchestrationV2ProviderSession = Schema.Struct({
-  // Transport request ids change on reconnect. Match reissued permissions by native tool call.
+  // Transport request ids change on reconnect. Keep native tool ids or a digest for idless permissions.
   unansweredAcpApprovals: Schema.optionalKey(
     Schema.Struct({
       sessionId: Schema.String,
@@ -1594,7 +1594,7 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
     }),
   ),
   /** Losing the connection does not establish that the provider stopped its workers. */
-  backgroundTasksMaySurviveRestart: Schema.optionalKey(Schema.Boolean),
+  providerSubagentsMaySurviveRestart: Schema.optionalKey(Schema.Boolean),
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
