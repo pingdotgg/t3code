@@ -67,6 +67,38 @@ describe("pull request review drafts", () => {
     }
   });
 
+  it("warns once per run of refused saves when the browser cannot store comments", async () => {
+    let full = true;
+    const stored = createMemoryStorage();
+    vi.stubGlobal("localStorage", {
+      ...stored,
+      setItem: (name: string, value: string) => {
+        if (full) throw new DOMException("full", "QuotaExceededError");
+        stored.setItem(name, value);
+      },
+    });
+    vi.resetModules();
+    try {
+      const { toastManager } = await import("../ui/toast");
+      using toast = vi.spyOn(toastManager, "add");
+      const { usePullRequestReviewStore: store } = await import("./pullRequestReviewStore");
+      store.getState().addComment("review-a", comment("first"));
+      store.getState().addComment("review-a", comment("second"));
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+      expect(toast.mock.calls[0]?.[0]).toMatchObject({ type: "error", title: "Draft not saved" });
+      expect(store.getState().drafts["review-a"]).toHaveLength(2);
+
+      full = false;
+      store.getState().addComment("review-a", comment("third"));
+      full = true;
+      store.getState().addComment("review-a", comment("fourth"));
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledTimes(2));
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("syncs review drafts across tabs without overwriting another tab's saves", async () => {
     const storageKey = "t3code:pull-request-review-drafts:v1";
     const sharedStorage = createMemoryStorage();

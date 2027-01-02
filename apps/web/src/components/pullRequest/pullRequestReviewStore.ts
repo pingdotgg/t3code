@@ -1,10 +1,12 @@
+import { createDraftSaveReporter } from "@t3tools/client-runtime/state/saved-drafts";
 import { type PullRequestRef, PullRequestReviewCommentDraft } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { persist, type PersistStorage } from "zustand/middleware";
 
 import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
-import { resolveStorage } from "../../lib/storage";
+import { warnDraftNotSaved } from "../../lib/draftSaveWarning";
+import { resolveStorage, type StateStorage } from "../../lib/storage";
 import { randomUUID } from "../../lib/utils";
 
 export type PendingReviewComment = PullRequestReviewCommentDraft & { readonly id: string };
@@ -97,12 +99,30 @@ function restoreReviewDrafts(persisted: unknown) {
   return { restored, unrestored };
 }
 
-function browserStorage() {
+const reportDraftSave = createDraftSaveReporter(warnDraftNotSaved);
+
+function browserStorage(): StateStorage | undefined {
+  let browser: Storage;
   try {
-    return typeof localStorage !== "undefined" ? localStorage : undefined;
+    if (typeof localStorage === "undefined") return undefined;
+    browser = localStorage;
   } catch {
     return undefined;
   }
+  return {
+    getItem: (name) => browser.getItem(name),
+    setItem: (name, value) => {
+      try {
+        browser.setItem(name, value);
+      } catch (error) {
+        // `resolveStorage` keeps the value in memory, which a reload clears.
+        reportDraftSave(false);
+        throw error;
+      }
+      reportDraftSave(true);
+    },
+    removeItem: (name) => browser.removeItem(name),
+  };
 }
 
 const storage = resolveStorage(browserStorage());

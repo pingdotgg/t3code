@@ -123,9 +123,9 @@ import {
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
-import { getMessages, msg } from "gt-react";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 import { createComposerDraftImageStorage } from "./lib/composerDraftImageStorage";
+import { warnDraftNotSaved } from "./lib/draftSaveWarning";
 import { createDeferredStorage, createMemoryStorage, mergeTabRecord } from "./lib/storage";
 import { getDefaultServerModel } from "./providerModels";
 import {
@@ -288,19 +288,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
 
 /** Set while a new picture is tried. If it does not fit, it is dropped and the text is saved alone. */
 let tryingNewPicture = false;
-const reportDraftSave = createDraftSaveReporter(() => {
-  // A static import closes a cycle through lib/utils that stops the app from starting.
-  void Promise.all([getMessages(), import("./components/ui/toast")]).then(([m, { toastManager }]) =>
-    toastManager.add({
-      type: "error",
-      title: m(msg("Draft not saved")),
-      description: m(
-        msg("Storage may be full. Copy your text before you reload or close T3 Code."),
-      ),
-      timeout: 0,
-    }),
-  );
-});
+const reportDraftSave = createDraftSaveReporter(warnDraftNotSaved);
 
 const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPersistState>>(
   {
