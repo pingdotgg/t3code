@@ -1700,14 +1700,15 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     detailReadVersions([detail(target), detailAnswers(target)]),
   );
   const previewPersistence = persistQuery(PullRequestPreview);
-  const previewQuery = (label: string) =>
+  const previewQuery = (label: string, options?: { readonly mergeQueue: true }) =>
     normalizePullRequestQuery(
       actionPatchedQuery(
         createEnvironmentRpcQueryAtomFamily(runtime, {
           label,
           persistence: previewPersistence,
           tag: WS_METHODS.pullRequestsPreview,
-          execute: (input) => routedRequest(WS_METHODS.pullRequestsPreview, input),
+          execute: (input) =>
+            routedRequest(WS_METHODS.pullRequestsPreview, { ...input, ...options }),
           staleTimeMs: 60_000,
           refreshTrigger: refRefreshTrigger,
         }),
@@ -1746,6 +1747,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   // Hover cards read their own atoms, so a pending or failed hover read never decides where a
   // click on the same link goes.
   const previewCard = previewQuery("environment-data:pull-requests:preview-card");
+  // Read after the card shows: finding out queue membership can take more host reads.
+  const previewQueue = previewQuery("environment-data:pull-requests:preview-queue", {
+    mergeQueue: true,
+  });
   const labelCandidateQueries = writableQueryFamily(
     createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:label-candidates",
@@ -2018,6 +2023,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     detailReadVersion,
     preview,
     previewCard,
+    previewQueue,
     checks,
     activity,
     artifacts: createEnvironmentRpcQueryAtomFamily(runtime, {

@@ -2284,6 +2284,43 @@ layer("GitHubPullRequestApi.layer", (it) => {
     },
   });
 
+  it.effect.each([
+    { host: "preview-new.example.com", queued: true },
+    { host: "preview-old.example.com", queued: false },
+  ])("previews a pull request on $host when its schema cannot be probed", ({ host, queued }) =>
+    Effect.gen(function* () {
+      mockedMeta.mockReturnValue(
+        Effect.fail(
+          new GitHubRequestPolicy.GitHubApiResponseError({
+            host,
+            operation: "getGitHubVersion",
+            status: 403,
+          }),
+        ),
+      );
+      const rejected = (message: string) => ({ errors: [{ message }] });
+      route(
+        ["__type(name:", rejected("introspection is disabled")],
+        ["query PullRequestPreviewLegacy(", coreResponse()],
+        [
+          "query PullRequestPreview(",
+          !queued
+            ? rejected("Field 'isInMergeQueue' doesn't exist on type 'PullRequest'")
+            : coreResponse({ isInMergeQueue: queued }),
+        ],
+      );
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const read = api.getPullRequestPreview({ ...pullRequestInput, host });
+
+      expect(yield* read).toMatchObject({ title: "Pull request 7", state: "open" });
+      const first = mockedExecute.mock.calls.length;
+      expect((yield* read).isInMergeQueue).toBe(queued);
+      expect(first).toBe(queued ? 1 : 2);
+      // The rejected field is remembered, so only the first preview asks twice.
+      expect(mockedExecute).toHaveBeenCalledTimes(first + 1);
+    }),
+  );
+
   it.effect.each([true, false])(
     "detects the PR schema when a proxy blocks /meta (legacy: %s)",
     (legacy) =>

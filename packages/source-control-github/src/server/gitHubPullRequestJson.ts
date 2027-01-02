@@ -85,6 +85,7 @@ import type {
   PullRequestMergeRules,
   PullRequestRefUpdateRule,
   PullRequestPreview as PullRequestPreviewQuery,
+  PullRequestPreviewLegacy,
   PullRequestSubject,
   RepositoryAuthors,
   RepositoryLabels,
@@ -306,11 +307,13 @@ const RawPullRequestFileSchema = Schema.Struct({
 });
 
 export function toPullRequestPreview(
-  result: PullRequestPreviewQuery.Result,
+  result: PullRequestPreviewQuery.Result | PullRequestPreviewLegacy.Result,
 ): Omit<PullRequestPreview, "projectId" | "repository"> | null {
   const pullRequest = result.repository?.pullRequest;
   if (pullRequest == null) return null;
   return {
+    // A server without the field has no merge queues.
+    isInMergeQueue: false,
     ...pullRequest,
     author: toActor(pullRequest.author),
     state: toState(pullRequest),
@@ -446,6 +449,7 @@ export interface GitHubPullRequestListItem {
 }
 
 export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
+  readonly isInMergeQueue?: boolean;
   readonly isCrossRepository?: boolean;
   readonly headRepositoryOwner: string | null;
   readonly headRepositoryNameWithOwner?: string | null;
@@ -983,6 +987,7 @@ function toDetail(raw: DetailFields): GitHubPullRequestDetail {
     mergedAt: trimmed(raw.mergedAt),
     closedAt: trimmed(raw.closedAt),
     checks: toChecks(raw.statusCheckRollup),
+    ...(raw.isInMergeQueue === undefined ? {} : { isInMergeQueue: raw.isInMergeQueue }),
     ...autoMergeFields(raw),
   };
 }

@@ -296,6 +296,7 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly autoMergeEnabled?: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
   readonly unresolvedThreadsBlockMerge?: boolean;
+  readonly isInMergeQueue?: boolean | undefined;
   readonly mergeQueue?: PullRequestMergeQueueEntry;
   readonly workflowApprovalsRequired?: number;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
@@ -420,6 +421,8 @@ export interface PullRequestProviderApi {
    * permission read. It must still refuse a number that is not a change request.
    */
   readonly readersMayComment?: true;
+  /** Change requests here can wait in a merge queue. List rows do not say whether one does. */
+  readonly mergeQueues?: true;
   readonly mergeMessageRewrite?: (message: string) => string;
   /** Use matching checkout keys instead of `owner/name`. */
   readonly repositoryKey?: (input: { readonly canonicalKey: string }) => string;
@@ -526,8 +529,9 @@ export interface PullRequestProviderApi {
     readonly number?: number;
   }) => Effect.Effect<void>;
 
+  /** Leaves `isInMergeQueue` out when it takes more reads, unless `mergeQueue` asks for them. */
   readonly getChangeRequestPreview?: (
-    input: ProviderRepositoryRef & { readonly number: number },
+    input: ProviderRepositoryRef & { readonly number: number; readonly mergeQueue?: boolean },
   ) => Effect.Effect<
     Omit<PullRequestPreview, "projectId" | "repository">,
     PullRequestProviderError

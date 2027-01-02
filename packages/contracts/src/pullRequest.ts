@@ -554,6 +554,13 @@ export const PullRequestLinkedThreadsResult = Schema.Struct({
 });
 export type PullRequestLinkedThreadsResult = typeof PullRequestLinkedThreadsResult.Type;
 
+export const PullRequestPreviewInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  /** Find out queue membership too, which can take host reads that a plain preview never waits for. */
+  mergeQueue: Schema.optional(Schema.Boolean),
+});
+export type PullRequestPreviewInput = typeof PullRequestPreviewInput.Type;
+
 export const PullRequestPreview = Schema.Struct({
   projectId: ProjectId,
   repository: TrimmedNonEmptyString,
@@ -563,6 +570,8 @@ export const PullRequestPreview = Schema.Struct({
   author: Schema.NullOr(PullRequestActor),
   state: PullRequestState,
   isDraft: Schema.Boolean,
+  /** Absent means the read did not report queue membership, not that it is out of the queue. */
+  isInMergeQueue: Schema.optional(Schema.Boolean),
   createdAt: IsoDateTime,
   updatedAt: Schema.optional(IsoDateTime),
   observedAt: Schema.optional(Schema.Finite),
@@ -751,6 +760,8 @@ export const PullRequestDetail = Schema.Struct({
   autoMergeMethod: Schema.optional(PullRequestMergeMethod),
   /** The host refuses an immediate merge until every thread is resolved; auto-merge can still be armed. */
   unresolvedThreadsBlockMerge: Schema.optional(Schema.Boolean),
+  /** Absent when queue membership could not be established. */
+  isInMergeQueue: Schema.optional(Schema.Boolean),
   /** Set while the pull request waits in the host's merge queue; it also counts as auto-merge. */
   mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),

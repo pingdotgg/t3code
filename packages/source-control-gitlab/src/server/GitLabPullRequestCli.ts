@@ -431,7 +431,7 @@ export class GitLabPullRequestCli extends Context.Service<
 
     readonly getMergeRequestPreview: (
       input: ProviderRepositoryRef & { readonly number: number },
-    ) => Effect.Effect<GitLabMergeRequestListItem, GitLabPullRequestCliError>;
+    ) => Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError>;
 
     readonly getMergeRequestDetail: (input: {
       readonly cwd: string;
@@ -548,13 +548,14 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly repository: string;
     }) => Effect.Effect<GitLabProjectMergeCapabilities, GitLabPullRequestCliError>;
 
+    /** Null confirms no active entry. Undefined means the scan reached its page limit. */
     readonly getMergeTrainEntry: (input: {
       readonly cwd: string;
       readonly host?: string | undefined;
       readonly repository: string;
       readonly number: number;
       readonly targetBranch: string;
-    }) => Effect.Effect<PullRequestMergeQueueEntry | undefined, GitLabPullRequestCliError>;
+    }) => Effect.Effect<PullRequestMergeQueueEntry | null | undefined, GitLabPullRequestCliError>;
 
     readonly getFileRevisions: (input: {
       readonly cwd: string;
@@ -2827,8 +2828,8 @@ export const make = Effect.gen(function* () {
             cause: decoded.failure,
           });
         }
-        if (decoded.success.matched) return decoded.success.entry;
-        if (decoded.success.rawCount < MAX_PAGE_SIZE) return undefined;
+        if (decoded.success.matched) return decoded.success.entry ?? null;
+        if (decoded.success.rawCount < MAX_PAGE_SIZE) return null;
         offset += decoded.success.rawCount;
       }
       return undefined;

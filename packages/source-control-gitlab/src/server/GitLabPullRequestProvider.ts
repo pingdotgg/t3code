@@ -304,17 +304,7 @@ export const make = Effect.gen(function* () {
     readonly repository: string;
   }) => Cache.get(projectMergeCapabilities, projectMergeKey(input));
 
-  const mergeTrainsOn = (input: {
-    readonly cwd: string;
-    readonly host: string;
-    readonly repository: string;
-  }) =>
-    recoverRead(
-      projectMerge(input).pipe(Effect.map((caps) => caps.mergeTrainsEnabled === true)),
-      false,
-    );
-
-  const withMergeTrain = <
+  const withMergeTrain = Effect.fnUntraced(function* <
     T extends {
       readonly state: string;
       readonly baseBranch: string;
@@ -328,28 +318,30 @@ export const make = Effect.gen(function* () {
       readonly number: number;
     },
     mergeRequest: T,
-    mergeTrainsEnabled?: boolean,
-  ) =>
-    mergeRequest.state !== "open" || mergeRequest.autoMergeEnabled !== true
-      ? Effect.succeed(mergeRequest)
-      : (mergeTrainsEnabled === undefined
-          ? mergeTrainsOn(input)
-          : Effect.succeed(mergeTrainsEnabled)
-        ).pipe(
-          Effect.flatMap((enabled) =>
-            enabled
-              ? recoverRead(
-                  cli.getMergeTrainEntry({ ...input, targetBranch: mergeRequest.baseBranch }),
-                  undefined,
-                )
-              : Effect.undefined,
-          ),
-          Effect.map((mergeQueue) =>
-            mergeQueue === undefined
-              ? mergeRequest
-              : { ...mergeRequest, autoMergeEnabled: true, mergeQueue },
-          ),
-        );
+    projectCapabilities?: { readonly mergeTrainsEnabled?: boolean },
+  ) {
+    if (
+      mergeRequest.state !== "open" ||
+      mergeRequest.autoMergeEnabled === false ||
+      projectCapabilities?.mergeTrainsEnabled === false
+    ) {
+      return { ...mergeRequest, isInMergeQueue: false };
+    }
+    if (mergeRequest.autoMergeEnabled === undefined) return mergeRequest;
+
+    const capabilities =
+      projectCapabilities ?? (yield* recoverRead(projectMerge(input), undefined));
+    if (capabilities?.mergeTrainsEnabled === undefined) return mergeRequest;
+    if (!capabilities.mergeTrainsEnabled) return { ...mergeRequest, isInMergeQueue: false };
+
+    const entry = yield* recoverRead(
+      cli.getMergeTrainEntry({ ...input, targetBranch: mergeRequest.baseBranch }),
+      undefined,
+    );
+    if (entry === undefined) return mergeRequest;
+    if (entry === null) return { ...mergeRequest, isInMergeQueue: false };
+    return { ...mergeRequest, isInMergeQueue: true, mergeQueue: entry };
+  });
 
   // REST omits line counts; the CLI recovers optional stats failures per batch.
   const mergeRequestWithStats = (
@@ -380,6 +372,7 @@ export const make = Effect.gen(function* () {
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("gitlab"),
     capabilities: CAPABILITIES,
+    mergeQueues: true,
     mergeMessageRewrite: removeAgentCredits,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
 
@@ -464,7 +457,13 @@ export const make = Effect.gen(function* () {
     },
 
     getChangeRequestPreview: (input) =>
-      cli.getMergeRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
+      cli.getMergeRequestPreview(input).pipe(
+        Effect.filterOrElse(
+          (mergeRequest) => mergeRequest.autoMergeEnabled === true && input.mergeQueue !== true,
+          (mergeRequest) => withMergeTrain(input, mergeRequest),
+        ),
+        Effect.mapError(fail("getChangeRequestPreview")),
+      ),
 
     getChangeRequestSummary: (input) =>
       Effect.all(
@@ -492,12 +491,13 @@ export const make = Effect.gen(function* () {
       Effect.all([mergeRequestWithStats(input, mergeRequestDetail(input)), projectMerge(input)], {
         concurrency: 2,
       }).pipe(
-        Effect.flatMap(([mergeRequest, { mergeTrainsEnabled, ...mergeCapabilities }]) =>
-          Effect.map(
-            withMergeTrain(input, mergeRequest, mergeTrainsEnabled === true),
+        Effect.flatMap(([mergeRequest, capabilities]) => {
+          const { mergeTrainsEnabled: _, ...mergeCapabilities } = capabilities;
+          return Effect.map(
+            withMergeTrain(input, mergeRequest, capabilities),
             (enriched) => [enriched, mergeCapabilities] as const,
-          ),
-        ),
+          );
+        }),
         Effect.mapError(fail("getChangeRequest")),
         Effect.map(([mergeRequest, mergeCapabilities]): ProviderChangeRequestDetail => ({
           ...mergeRequest,
@@ -762,7 +762,9 @@ export const make = Effect.gen(function* () {
         if (summary !== undefined || !mergeTrainsEnabled) return summary;
         const mr = yield* cli.getMergeRequestDetail({ ...input, maintainerEdits: false }).pipe(
           Effect.flatMap((detail) =>
-            withMergeTrain(input, detail, true).pipe(Effect.orElseSucceed(() => detail)),
+            withMergeTrain(input, detail, { mergeTrainsEnabled }).pipe(
+              Effect.orElseSucceed(() => detail),
+            ),
           ),
           Effect.orElseSucceed(() => undefined),
         );

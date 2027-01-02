@@ -34,6 +34,7 @@ import {
   type PullRequestCommentUpdateInput,
   type PullRequestDetail,
   type PullRequestPreview,
+  type PullRequestPreviewInput,
   type PullRequestChecks,
   type PullRequestDiffFileContentsInput,
   type PullRequestDiffFileContentsResult,
@@ -286,7 +287,7 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<A, E, R>;
     readonly detail: (input: PullRequestRef) => Effect.Effect<PullRequestDetail, PullRequestError>;
     readonly preview: (
-      input: PullRequestRef,
+      input: PullRequestPreviewInput,
     ) => Effect.Effect<PullRequestPreview, PullRequestError>;
     readonly checks: (
       input: PullRequestRef,
@@ -713,6 +714,7 @@ function withRateLimitBackoff(
       ? {}
       : { readsPublicHostWithoutCheckout: api.readsPublicHostWithoutCheckout }),
     ...(api.batchesReads === undefined ? {} : { batchesReads: api.batchesReads }),
+    ...(api.mergeQueues === undefined ? {} : { mergeQueues: api.mergeQueues }),
     getViewer:
       options?.viewerAllowsPause === true
         ? interactive("getViewer", api.getViewer)
@@ -2251,16 +2253,16 @@ const make = Effect.gen(function* () {
         .slice(0, DETAIL_CACHE_CAPACITY / 2)
         .map((entry) => {
           // Reads of a repository with its own account are cached under that account.
-          const scope =
-            projects.find(
-              (project) =>
-                project.project.id === entry.projectId &&
-                project.host === entry.host.toLowerCase() &&
-                project.repository.toLowerCase() === entry.repository.toLowerCase(),
-            )?.credentialScope ?? "";
+          const listed = projects.find(
+            (project) =>
+              project.project.id === entry.projectId &&
+              project.host === entry.host.toLowerCase() &&
+              project.repository.toLowerCase() === entry.repository.toLowerCase(),
+          );
+          const scope = listed?.credentialScope ?? "";
           return [
             refCacheKey(scope === "" ? entry : { ...entry, [credentialNamespace]: scope }),
-            previewFields(entry),
+            previewFields(entry, listed?.api.mergeQueues ? undefined : false),
           ] as const;
         })
         .toReversed();
@@ -2577,6 +2579,8 @@ const make = Effect.gen(function* () {
             ...(changeRequest.unresolvedThreadsBlockMerge === undefined
               ? {}
               : { unresolvedThreadsBlockMerge: changeRequest.unresolvedThreadsBlockMerge }),
+            isInMergeQueue:
+              changeRequest.isInMergeQueue ?? (project.api.mergeQueues ? undefined : false),
             ...(changeRequest.mergeQueue === undefined
               ? {}
               : { mergeQueue: changeRequest.mergeQueue }),
@@ -2600,7 +2604,10 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const previewFields = (value: PullRequestPreview): PullRequestPreview => ({
+  const previewFields = (
+    value: PullRequestPreview,
+    fallbackMembership: boolean | undefined,
+  ): PullRequestPreview => ({
     projectId: value.projectId,
     repository: value.repository,
     number: value.number,
@@ -2609,6 +2616,7 @@ const make = Effect.gen(function* () {
     author: value.author,
     state: value.state,
     isDraft: value.isDraft,
+    isInMergeQueue: value.isInMergeQueue ?? fallbackMembership,
     createdAt: value.createdAt,
   });
   const previewUncached: PullRequestService["Service"]["preview"] = (input) =>
@@ -2619,14 +2627,14 @@ const make = Effect.gen(function* () {
           repository: project.repository,
           host: project.host,
           number: input.number,
+          ...(input.mergeQueue === undefined ? {} : { mergeQueue: input.mergeQueue }),
         }).pipe(
           Effect.mapError(toPullRequestError("preview")),
           Effect.map((value) =>
-            previewFields({
-              ...value,
-              projectId: project.project.id,
-              repository: project.repository,
-            }),
+            previewFields(
+              { ...value, projectId: project.project.id, repository: project.repository },
+              project.api.mergeQueues ? undefined : false,
+            ),
           ),
         ),
       ),
@@ -4419,17 +4427,30 @@ const make = Effect.gen(function* () {
         Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
     },
   );
-  const preview: PullRequestService["Service"]["preview"] = (input) => {
+  const preview: PullRequestService["Service"]["preview"] = Effect.fnUntraced(function* (input) {
     const key = refCacheKey(input);
-    return Cache.getSuccess(detailCache, key).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Cache.get(previewCache, key),
-          onSome: (detail) => Effect.succeed(previewFields(detail)),
-        }),
-      ),
-    );
-  };
+    const queueRequested = input.mergeQueue === true;
+    const detail = yield* Cache.getSuccess(detailCache, key);
+    if (Option.isSome(detail)) {
+      const { value } = detail;
+      const preview = previewFields(value, value.mergeQueue === undefined ? undefined : true);
+      if (!queueRequested || preview.state !== "open" || preview.isInMergeQueue !== undefined) {
+        return preview;
+      }
+    }
+    if (!queueRequested) return yield* Cache.get(previewCache, key);
+    const held = yield* Cache.getSuccess(previewCache, key);
+    if (
+      Option.isSome(held) &&
+      (held.value.state !== "open" || held.value.isInMergeQueue !== undefined)
+    ) {
+      return held.value;
+    }
+    // Apart from the cached preview, so a failure here leaves that one to open the link with.
+    const read = yield* previewUncached(input);
+    yield* Cache.set(previewCache, key, read);
+    return read;
+  });
   const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
     if (typeof mode === "object") return activityUncached(input, mode);
     const key = refCacheKey(input);

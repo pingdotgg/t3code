@@ -562,19 +562,32 @@ query PullRequestCheckContextsLegacy(
 query PullRequestPreview($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      number
-      title
-      url
-      state
-      isDraft
-      createdAt
-      author {
-        login
-        avatarUrl
-        ... on User {
-          name
-        }
-      }
+      ...PullRequestPreviewFields
+      isInMergeQueue
+    }
+  }
+}
+
+query PullRequestPreviewLegacy($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      ...PullRequestPreviewFields
+    }
+  }
+}
+
+fragment PullRequestPreviewFields on PullRequest {
+  number
+  title
+  url
+  state
+  isDraft
+  createdAt
+  author {
+    login
+    avatarUrl
+    ... on User {
+      name
     }
   }
 }

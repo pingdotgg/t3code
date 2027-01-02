@@ -949,11 +949,11 @@ describe("review decisions", () => {
               truncated: false,
               cursorAdvance: 2,
             }),
-          ...overrides,
           getMergeRequestDetail: () => Effect.succeed(detail),
           getListStates,
           listMergeRequestStats: () =>
             Effect.succeed([{ repository: "acme/web", number: 7, additions: 40, deletions: 2 }]),
+          ...overrides,
         }),
       ),
     );
@@ -1083,5 +1083,122 @@ describe("review decisions", () => {
       ]);
       expect(summary.reviewDecision).toBeUndefined();
     }),
+  );
+
+  it.effect("reads the merge train of a preview only when asked, apart from the preview", () =>
+    Effect.gen(function* () {
+      let limited = false;
+      const provider = yield* providerWith(() => Effect.die("a preview needs no list state"), {
+        getMergeRequestPreview: () => Effect.succeed({ ...detail, autoMergeEnabled: true }),
+        getProjectMergeCapabilities: () =>
+          Effect.succeed({ merge: true, squash: true, rebase: false, mergeTrainsEnabled: true }),
+        getMergeTrainEntry: () =>
+          limited
+            ? Effect.fail(
+                new GitLabCli.GitLabCliRateLimitError({
+                  operation: "execute",
+                  command: "glab",
+                  cwd: "/w",
+                  cause: null,
+                }),
+              )
+            : Effect.succeed({ state: "queued", position: 1 }),
+      });
+      const preview = provider.getChangeRequestPreview!;
+
+      expect((yield* preview({ ...reference, mergeQueue: true })).isInMergeQueue).toBe(true);
+      limited = true;
+      expect(yield* preview(reference)).toMatchObject({ title: detail.title });
+      expect((yield* preview(reference)).isInMergeQueue).toBeUndefined();
+      // Still reported, so the host's requests pause.
+      const error = yield* Effect.flip(preview({ ...reference, mergeQueue: true }));
+      expect(error.reason).toBe("rate-limited");
+    }),
+  );
+
+  it.effect.each(["getProjectMergeCapabilities", "getMergeTrainEntry"] as const)(
+    "leaves merge train membership unknown when %s fails",
+    (operation) =>
+      Effect.gen(function* () {
+        const readError = new GitLabPullRequestCli.GitLabMergeRequestReadError({
+          command: "glab",
+          cwd: "/w",
+          operation,
+          cause: null,
+        });
+        const readDetail = () => Effect.succeed({ ...detail, autoMergeEnabled: true });
+        const provider = yield* providerWith(() => Effect.die("a preview needs no list state"), {
+          getMergeRequestPreview: readDetail,
+          getMergeRequestDetail: readDetail,
+          getProjectMergeCapabilities: () =>
+            operation === "getProjectMergeCapabilities"
+              ? Effect.fail(readError)
+              : Effect.succeed({
+                  merge: true,
+                  squash: true,
+                  rebase: false,
+                  mergeTrainsEnabled: true,
+                }),
+          getMergeTrainEntry: () =>
+            operation === "getMergeTrainEntry"
+              ? Effect.fail(readError)
+              : Effect.die("a failed project read cannot reach the train"),
+        });
+        const preview = yield* provider.getChangeRequestPreview!({
+          ...reference,
+          mergeQueue: true,
+        });
+        expect(preview).not.toHaveProperty("isInMergeQueue");
+        if (operation === "getMergeTrainEntry") {
+          expect(yield* provider.getChangeRequest(reference)).not.toHaveProperty("isInMergeQueue");
+        }
+      }),
+  );
+
+  it.effect.each([
+    {
+      autoMerge: true,
+      enabled: true,
+      entry: { state: "queued" as const, position: 1 },
+      queued: true,
+    },
+    { autoMerge: true, enabled: true, entry: null, queued: false },
+    { autoMerge: true, enabled: true, entry: undefined, queued: undefined },
+    { autoMerge: true, enabled: false, entry: undefined, queued: false },
+    { autoMerge: true, enabled: undefined, entry: undefined, queued: undefined },
+    { autoMerge: undefined, enabled: true, entry: undefined, queued: undefined },
+  ])(
+    "reports membership $queued from auto-merge $autoMerge, project flag $enabled, and entry $entry",
+    ({ autoMerge, enabled, entry, queued }) =>
+      Effect.gen(function* () {
+        const readDetail = () =>
+          Effect.succeed({
+            ...detail,
+            ...(autoMerge === undefined ? {} : { autoMergeEnabled: autoMerge }),
+          });
+        const provider = yield* providerWith(() => Effect.die("a preview needs no list state"), {
+          getMergeRequestPreview: readDetail,
+          getMergeRequestDetail: readDetail,
+          getProjectMergeCapabilities: () =>
+            Effect.succeed({
+              merge: true,
+              squash: true,
+              rebase: false,
+              ...(enabled === undefined ? {} : { mergeTrainsEnabled: enabled }),
+            }),
+          getMergeTrainEntry: () =>
+            enabled === true && autoMerge === true
+              ? Effect.succeed(entry)
+              : Effect.die("a train read needs both auto-merge and enabled trains"),
+        });
+        const preview = yield* provider.getChangeRequestPreview!({
+          ...reference,
+          mergeQueue: true,
+        });
+        expect(preview.isInMergeQueue).toBe(queued);
+        const read = yield* provider.getChangeRequest(reference);
+        expect(read.isInMergeQueue).toBe(queued);
+        expect(read.mergeQueue).toEqual(entry ?? undefined);
+      }),
   );
 });
