@@ -3022,10 +3022,12 @@ const make = Effect.gen(function* () {
         if (type === "SymbolicLink" || (type === "File" && !eligibleFile)) continue;
         const stat = yield* fs.lstat(target);
         if (stat.type === "SymbolicLink") continue;
+        // Most files are kept, so only a removal candidate pays for resolving its path.
+        if (stat.type === "File" && !(eligibleFile && expired(stat))) continue;
         if ((yield* fs.realPath(target)) !== target) continue;
         if (stat.type === "Directory" && rotatedLogs) {
           yield* visit(target);
-        } else if (stat.type === "File" && eligibleFile && expired(stat)) {
+        } else if (stat.type === "File") {
           if (owners) {
             expiredLogs.push(target);
             for (const owner of owners) logOwners.set(owner.threadId, owner);

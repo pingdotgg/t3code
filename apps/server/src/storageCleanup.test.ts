@@ -3981,6 +3981,8 @@ describe("storage cleanup reports and local file policies", () => {
         for (const file of [screenshot, video, currentLog, rotatedLog]) {
           yield* fs.utimes(file, 1, 1);
         }
+        yield* fs.writeFileString(`${config.browserArtifactsDir}/fresh.png`, "fresh");
+        yield* fs.writeFileString(`${currentLog}.3`, "fresh");
         const artifactBytes =
           (yield* allocatedBytes(fs, screenshot)) + (yield* allocatedBytes(fs, video));
         const logBytes = yield* allocatedBytes(fs, rotatedLog);
@@ -4002,7 +4004,8 @@ describe("storage cleanup reports and local file policies", () => {
           },
         ]);
         expect(report.bytesFreed).toBe(artifactBytes + logBytes);
-        expect(yield* fs.readDirectory(config.browserArtifactsDir)).toEqual([]);
+        expect(yield* fs.readDirectory(config.browserArtifactsDir)).toEqual(["fresh.png"]);
+        expect(yield* fs.readFileString(`${currentLog}.3`)).toBe("fresh");
         expect(yield* fs.readFileString(currentLog)).toBe("current");
         expect(yield* fs.exists(rotatedLog)).toBe(false);
         expect(yield* fs.exists(`${currentLog}.2`)).toBe(false);
