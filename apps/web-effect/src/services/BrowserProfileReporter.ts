@@ -5,9 +5,11 @@ import { type ClientSettings } from "@t3tools/contracts/settings";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import { isElectron } from "../lib/desktop.ts";
 import * as Environments from "./Environments.ts";
 import * as SettingsCoreApi from "./SettingsCoreApi.ts";
 
@@ -15,6 +17,7 @@ export interface ProfileReport {
   readonly profiles: ClientSettings["browserProfiles"];
   readonly defaultProfileId: ClientSettings["browserDefaultProfileId"];
   readonly recordingFrameRate: ClientSettings["browserRecordingFrameRate"];
+  readonly defaultViewport: ClientSettings["browserDefaultViewport"] | undefined;
 }
 
 export interface ReportedProfileEntry {
@@ -46,7 +49,8 @@ const sameBrowserProfiles = (left: ProfileReport["profiles"], right: ProfileRepo
 const sameReportInput = (left: ProfileReport, right: ProfileReport) =>
   sameBrowserProfiles(left.profiles, right.profiles) &&
   left.defaultProfileId === right.defaultProfileId &&
-  left.recordingFrameRate === right.recordingFrameRate;
+  left.recordingFrameRate === right.recordingFrameRate &&
+  Equal.equals(left.defaultViewport, right.defaultViewport);
 
 /**
  * apps/web's takeDueProfileReports: the targets, keyed by live session generation, that need
@@ -164,6 +168,8 @@ export const layer = Layer.effectDiscard(
         profiles: client.browserProfiles,
         defaultProfileId: client.browserDefaultProfileId,
         recordingFrameRate: client.browserRecordingFrameRate,
+        // Only the desktop app can set it, so a browser client's Fill must not replace its choice.
+        defaultViewport: isElectron ? client.browserDefaultViewport : undefined,
       })),
       Stream.changesWith(sameReportInput),
     );

@@ -152,6 +152,9 @@ export interface SavedRowActions<M> {
 }
 
 const ROUTE_DRAG_TYPE = "application/x-t3-environment-route";
+// Discovery can move a different route under a stationary pointer, so a drop only counts in the
+// order its drag started from.
+const ROUTE_ORDER_DRAG_TYPE = "application/x-t3-environment-route-order";
 
 /** `order` with the route at `from` moved to `to`. */
 export const movedRoute = (order: ReadonlyArray<string>, from: number, to: number) => {
@@ -609,7 +612,9 @@ const RoutesPanel = <M>(
             .dropTarget({ accepts: [ROUTE_DRAG_TYPE], dropEffect: "move" })
             .on("drop", ({ data }) => {
               const from = order.indexOf(data[ROUTE_DRAG_TYPE] ?? "");
-              return from === -1 || from === index
+              return from === -1 ||
+                from === index ||
+                data[ROUTE_ORDER_DRAG_TYPE] !== order.join("\n")
                 ? undefined
                 : actions.onReorderRoutes(movedRoute(order, from, index));
             })
@@ -677,7 +682,10 @@ const RoutesPanel = <M>(
                 .class(
                   "flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
                 )
-                .draggable({ [ROUTE_DRAG_TYPE]: route.routeId }, { effectAllowed: "move" })
+                .draggable(
+                  { [ROUTE_DRAG_TYPE]: route.routeId, [ROUTE_ORDER_DRAG_TYPE]: order.join("\n") },
+                  { effectAllowed: "move" },
+                )
                 .on("keydown", ({ key }) =>
                   key === "ArrowUp"
                     ? move(index - 1)

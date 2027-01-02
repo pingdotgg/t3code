@@ -3,11 +3,11 @@ import * as Component from "effect/ui/Component";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { DesktopCliCommandStateSchema, type DesktopCliCommandState } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { ipcErrorMessage } from "@t3tools/shared/ipcError";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -52,9 +52,9 @@ class RunCliAction extends Command.Service<RunCliAction>()("desktop-cli/RunCliAc
               DesktopCliCommandRowMessage.FailedRunCliAction({
                 action,
                 error:
-                  (error._tag === "DesktopHostCallError"
-                    ? thrownErrorMessage(error.cause, messagesFor(locale))
-                    : null) ?? messagesFor(locale)(msg("Something went wrong.")),
+                  error._tag === "DesktopHostCallError" && error.cause instanceof Error
+                    ? ipcErrorMessage(error.cause)
+                    : messagesFor(locale)(msg("Something went wrong.")),
               }),
           }),
         );

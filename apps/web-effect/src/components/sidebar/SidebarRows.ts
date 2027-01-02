@@ -630,6 +630,8 @@ function rowSurface(
       (press) =>
         treeKeyOf(threadKey(thread.ref))(press) ??
         (press.composing ||
+        // Enter held to save a rename keeps repeating on the row, which takes focus back.
+        (press.repeat && press.key === "Enter") ||
         !(
           // As apps/web, a modified Enter, Space or F2 belongs to a shortcut, not the row.
           ((press.key === "Enter" || press.key === " " || press.key === "F2") &&

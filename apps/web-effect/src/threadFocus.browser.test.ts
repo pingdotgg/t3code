@@ -7,7 +7,7 @@ import {
 import { expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppNoDeps, appHostLayer } from "./components/App.ts";
 import { AppRoute } from "./routes.ts";
@@ -284,4 +284,48 @@ it.live("closing the panel returns focus to the control focus entered it from, a
     yield* step(() => expect.poll(() => rightPanel()?.hasAttribute("inert")).toBe(true));
     yield* step(() => expect.poll(() => document.activeElement).toBe(sidebarRow()));
   }).pipe(Effect.provide(panelOpenOnLauncher)),
+);
+
+it.live(
+  "on a phone the open sidebar keeps the panel's New shortcut from opening its menu behind it, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      yield* step(() => page.viewport(390, 800));
+      yield* Effect.addFinalizer(() => step(() => page.viewport(1280, 800)));
+      yield* mountApp;
+      const sheet = () => document.querySelector("dialog[data-sheet]");
+      yield* step(() => expect.poll(sheet, SETUP).not.toBeNull());
+      const backdrop = () => document.querySelector("[data-phone-sidebar-backdrop]");
+      const menu = () => document.querySelector('[data-slot="menu-popup"][data-open]');
+      // A panel already open when the sidebar opens stays under it.
+      pressMod(document.body, "b");
+      yield* step(() => expect.poll(backdrop).not.toBeNull());
+      pressMod(document.body, "t");
+      yield* step(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+      expect(menu()).toBeNull();
+      pressMod(document.body, "b");
+      yield* step(() => expect.poll(backdrop).toBeNull());
+      pressMod(document.body, "t");
+      yield* step(() => expect.poll(menu).not.toBeNull());
+    }).pipe(
+      Effect.provide(
+        makeBrowserApp({
+          url: "/local/thread-1",
+          primary: {
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Timeline thread" })],
+            },
+          },
+          storage: {
+            local: savedRightPanels({
+              "local:thread-1": {
+                surfaces: [{ id: "files", kind: "files" }],
+                activeSurfaceId: "files",
+                isOpen: true,
+              },
+            }),
+          },
+        }).pipe(Layer.merge(appHostLayer)),
+      ),
+    ),
 );
