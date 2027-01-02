@@ -1,9 +1,10 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ReactNode } from "react";
-import { act } from "react";
+import { act, useReducer } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Alert } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -18,6 +19,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     updateSettings: vi.fn(),
     alert: vi.fn<typeof Alert.alert>(),
     targets: [] as ReturnType<typeof environment>[],
+    rerender: () => {},
     readOnly: new Set<string>(),
     projectSelected: false,
   },
@@ -166,21 +168,24 @@ vi.mock("./components/SettingsSelectRow", () => ({
 }));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
 vi.mock("./settings-environment-filter", () => ({
-  useSettingsEnvironmentFilter: () => ({
-    selectedTargets: mocks.targets,
-    projectGroups: [
-      {
-        key: "project",
-        label: "Project",
-        members: mocks.targets.flatMap(({ environmentId }) =>
-          ["project", "second-checkout"].map((id) => ({
-            project: { environmentId, id, workspaceRoot: `/work/${id}` },
-          })),
-        ),
-      },
-    ],
-    selectedProjectKey: mocks.projectSelected ? "project" : null,
-  }),
+  useSettingsEnvironmentFilter: () => {
+    [, mocks.rerender] = useReducer((count: number) => count + 1, 0);
+    return {
+      selectedTargets: mocks.targets,
+      projectGroups: [
+        {
+          key: "project",
+          label: "Project",
+          members: mocks.targets.flatMap(({ environmentId }) =>
+            ["project", "second-checkout"].map((id) => ({
+              project: { environmentId, id, workspaceRoot: `/work/${id}` },
+            })),
+          ),
+        },
+      ],
+      selectedProjectKey: mocks.projectSelected ? "project" : null,
+    };
+  },
 }));
 
 import {
@@ -270,6 +275,27 @@ describe("SettingsServerControlsRouteScreen", () => {
         patch: { branchNamingMode: "custom", branchNameInstructions: "Use issue IDs." },
       },
     });
+  });
+
+  it("keeps text whose save failed when text is typed for another environment", async () => {
+    const [local, remote] = [environment("local", "Local"), environment("remote", "Remote")];
+    const show = (target: typeof local) =>
+      act(async () => {
+        mocks.targets = [target];
+        mocks.rerender();
+      });
+    mocks.targets = [local];
+    const prefix = () => mocks.worktree.texts!.field("branchNamePrefix");
+    act(() => root.render(<SettingsWorktreesRouteScreen />));
+    act(() => prefix().setText("feat/"));
+    mocks.updateSettings.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("offline")));
+    await show(remote);
+    expect(mocks.alert).toHaveBeenCalledOnce();
+    act(() => prefix().setText("fix/"));
+    await show(local);
+
+    expect(prefix().text).toBe("feat/");
+    expect(mocks.worktree.texts!.changed).toBe(true);
   });
 
   // regression: #18381 branch naming text saves when you leave the screen

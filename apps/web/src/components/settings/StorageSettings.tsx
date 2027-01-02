@@ -58,19 +58,18 @@ import { useSearchableSetting } from "./settingsSearch";
 import {
   useClearScopedSettings,
   useScopedSettings,
-  useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
+import { useScopedTextSetting } from "./useScopedTextSetting";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 
 export function WorktreesDirectoryRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const { connectedEnvironments, targets } = useSettingsScope();
+  const { connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const mixed = useScopedSettingsMixed(["worktreesDirectory"]);
+  const directory = useScopedTextSetting("worktreesDirectory");
   const edited = useRef(false);
   const draft = useRef("");
   if (
@@ -80,7 +79,6 @@ export function WorktreesDirectoryRow() {
     )
   )
     return null;
-  const scopeKey = targets.map((target) => target.environmentId).join(",");
 
   return (
     <SettingsRow
@@ -89,22 +87,22 @@ export function WorktreesDirectoryRow() {
       serverScoped
       settingKeys={["worktreesDirectory"]}
       resetAction={
-        mixed || settings.worktreesDirectory !== "" ? (
+        directory.mixed || settings.worktreesDirectory !== "" ? (
           <SettingResetButton
             ariaLabel={gt`Reset worktree location to default`}
-            onClick={() => updateSettings({ worktreesDirectory: "" })}
+            onClick={() => directory.reset("")}
           />
         ) : null
       }
       control={
         <Input
-          key={`${scopeKey}:${mixed}:${settings.worktreesDirectory}`}
+          key={directory.fieldKey}
           aria-label={gt`Worktree location`}
           autoCapitalize="none"
           spellCheck={false}
-          placeholder={mixed ? gt`Mixed` : gt`Default`}
+          placeholder={directory.mixed ? gt`Mixed` : gt`Default`}
           dir="ltr"
-          defaultValue={mixed ? "" : settings.worktreesDirectory}
+          defaultValue={directory.text}
           onFocus={(event) => {
             draft.current = event.target.value;
           }}
@@ -114,9 +112,7 @@ export function WorktreesDirectoryRow() {
             event.target.value = draft.current;
           }}
           onBlur={(event) => {
-            const value = event.target.value.trim();
-            if (edited.current && (mixed || value !== settings.worktreesDirectory))
-              updateSettings({ worktreesDirectory: value });
+            directory.commit(event.target.value, edited.current);
             edited.current = false;
           }}
         />
