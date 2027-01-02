@@ -21,8 +21,10 @@ import {
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
 import {
+  environmentsWithInstanceBadgeAtom,
   providerUpdateCandidatesByEnvironmentAtom,
   providersByEnvironmentIgnoringCheckedAtAtom,
+  uncheckedProvidersByEnvironmentAtom,
 } from "./server";
 import { usePreparedConnection } from "./session";
 
@@ -73,9 +75,18 @@ export function useEnvironmentProvidersIgnoringCheckedAt() {
   return useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
 }
 
+export function useEnvironmentsWithInstanceBadge() {
+  return useAtomValue(environmentsWithInstanceBadgeAtom);
+}
+
 /** One-click provider update targets per environment, ignoring checkedAt-only refreshes. */
 export function useProviderUpdateCandidates() {
   return useAtomValue(providerUpdateCandidatesByEnvironmentAtom);
+}
+
+/** Providers T3 Code could update, by environment, whose latest version it could not look up. */
+export function useUncheckedProviders() {
+  return useAtomValue(uncheckedProvidersByEnvironmentAtom);
 }
 
 export function readEnvironmentProviders(environmentId: EnvironmentId) {

@@ -2,11 +2,12 @@ import type { AgentMcpServer, McpServerConfig } from "@t3tools/contracts/agentTo
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
-import { environmentWriteFailure, matrixCount } from "./environmentMatrix.ts";
+import { environmentWriteFailure, matrixColumnWidth, matrixCount } from "./environmentMatrix.ts";
 import { draftProblem, initialDraft } from "./mcpServerForm.ts";
 import { environmentFormChoice, settleFormSave, toggleFormEnvironment } from "./environmentForm.ts";
 import {
@@ -69,6 +70,15 @@ const copy = (name: string): AgentMcpServer => ({
 });
 
 describe("tools matrix", () => {
+  it("never narrows the labelled columns below what larger text needs", () => {
+    // A 393 pt iPhone's list with two environments, at the default size and two steps above it.
+    const normal = matrixColumnWidth(353, 2, 1)!;
+    const larger = matrixColumnWidth(353, 2, 1.235);
+    expect(normal).toBe(76);
+    // Plain rows (null) are fine too; a column must keep the 56 pt minimum scaled with the text.
+    expect(larger ?? Infinity).toBeGreaterThanOrEqual(56 * 1.235);
+  });
+
   it("lists a server once across environments and keeps a project's own apart", () => {
     const projectId = ProjectId.make("p1");
     const environments = [
@@ -270,16 +280,17 @@ describe("tools matrix", () => {
       },
     );
     const row = buildToolRows([legacy], [], null).find(({ key }) => key === "linear-docs")!;
-    const patches: unknown[] = [];
+    let saved = legacy.settings!;
     await writeToolAction("agent-off", row, row.cells, () => ({
       signOut: async () => AsyncResult.success(undefined),
-      save: async (patch) => {
-        patches.push(patch);
+      save: async (change) => {
+        saved = applyServerSettingsPatch(
+          saved,
+          typeof change === "function" ? change(saved) : change,
+        );
         return AsyncResult.success(undefined);
       },
     }));
-    expect(patches.at(-1)).toEqual({
-      disabledAgentMcpServers: ["other", "Linear Docs", "linear-docs"],
-    });
+    expect(saved.disabledAgentMcpServers).toEqual(["other", "Linear Docs", "linear-docs"]);
   });
 });

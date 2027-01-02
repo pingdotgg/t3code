@@ -20,12 +20,14 @@ import {
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import {
+  type ProviderInstanceConfig,
   type ProviderInstanceId,
   ProviderDriverKind,
   withProviderUsageAccess,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
+import { codexCliSwitch } from "@t3tools/client-runtime/codex-cli-switch";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -53,7 +55,7 @@ import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
-import { useCloudLinkState } from "../../cloud/cloudLinkState";
+import { useCloudLinkState, useCloudLinkStatePoll } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -75,14 +77,11 @@ import {
   groupWelcomeAgents,
   isBrokenVersion,
   isFirstClassAgentDriver,
+  welcomeGuidesSignIn,
   welcomeAgentState,
   welcomeOffersPhone,
 } from "../../onboarding/welcomePage.logic";
-import {
-  openSetupAgent,
-  setUpInstance,
-  welcomeSetupStep,
-} from "../../onboarding/welcomeSetup.logic";
+import { openSetupAgent, welcomeSetupStep } from "../../onboarding/welcomeSetup.logic";
 import {
   StoredWelcomeImportSelection,
   type WelcomeImportSelection,
@@ -105,10 +104,7 @@ import {
 import { terminalEnvironment } from "../../state/terminal";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  managedInstanceLocks,
-  withProviderEnabled,
-} from "@t3tools/client-runtime/provider-instance-settings";
+import { withProviderEnabled } from "@t3tools/client-runtime/provider-instance-settings";
 import { getProviderSummary } from "@t3tools/client-runtime/provider-status";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
@@ -308,7 +304,9 @@ export function WelcomePage({
   };
   const cancelable = onCancel !== undefined;
   const cancel = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    if (event.key !== "Escape" || event.defaultPrevented || event.repeat) return;
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (isImporting || holdPageRef.current) return;
     onCancel?.();
   });
@@ -570,7 +568,7 @@ const isImportSource = Schema.is(AgentSessionSource);
 
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 
-/** The headline, with Set up all, and the agents: one first-class agent open at a time. */
+/** The headline, with Set up all, and the agents: one guided agent open at a time. */
 function AgentsSection({
   environmentId,
   label,
@@ -587,8 +585,9 @@ function AgentsSection({
 }) {
   const { serverConfig, checking, readyCount, firstClass, found, available } =
     useWelcomeAgents(environmentId);
+  const guided = [...firstClass, ...found.filter(welcomeGuidesSignIn)];
+  const unguided = found.filter((provider) => !welcomeGuidesSignIn(provider));
   const gt = useGT();
-  const m = useMessages();
   const managedPolicy = useManagedPolicy(environmentId);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -614,8 +613,20 @@ function AgentsSection({
   const acpAllowed = isManagedDriverAllowed(serverConfig?.managedPolicy, ACP_REGISTRY_DRIVER_KIND);
   const settings = serverConfig?.settings;
   const stateOf = (provider: ServerProvider) => welcomeAgentState(provider, settings);
+  /** A ChatGPT account instance on the CLI; null for the others, and where it has to stay. */
+  const onCodexCli = (provider: ServerProvider, instance: ProviderInstanceConfig | undefined) => {
+    const offer =
+      instance &&
+      codexCliSwitch({
+        instanceId: provider.instanceId,
+        instance,
+        provider,
+        policy: managedPolicy,
+      });
+    return offer?.kind === "ready" ? offer.next : null;
+  };
   const setupModeLocked = (provider: ServerProvider) =>
-    managedInstanceLocks(managedPolicy, provider.driver, m)?.configKeys.has("setupMode") ?? false;
+    onCodexCli(provider, settings?.providerInstances[provider.instanceId]) === null;
   const stepOf = (provider: ServerProvider) => {
     const step = welcomeSetupStep(provider, settings, setupModeLocked(provider));
     // With no sign-in command to type, such as Antigravity on an older server, Settings signs in.
@@ -625,7 +636,7 @@ function AgentsSection({
       ? "done"
       : step;
   };
-  // Other rows keep their instance's mode; only a first-class row's Set up changes it.
+  // Other rows keep their instance's mode; only a guided row's Set up changes it.
   const terminalStepOf = (provider: ServerProvider) => {
     const step = welcomeSetupStep(provider, settings, true);
     return (step === "terminalInstall" || step === "terminalSignIn") &&
@@ -666,9 +677,10 @@ function AgentsSection({
     const result = await persistProviderInstance({
       operation: "upsert",
       instanceId: provider.instanceId,
-      instance: setUp
-        ? setUpInstance(instance, setupModeLocked(provider))
-        : withProviderEnabled(instance, true),
+      instance: withProviderEnabled(
+        (setUp ? onCodexCli(provider, instance) : null) ?? instance,
+        true,
+      ),
     });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
@@ -698,20 +710,20 @@ function AgentsSection({
     setupModeLocked,
     turnOn: (provider) => turnOn(provider, true),
     finished: (instanceId) =>
-      firstClass.some(
+      guided.some(
         (provider) => provider.instanceId === instanceId && stepOf(provider) === "done",
-      ),
+      ) || unguided.some((provider) => provider.instanceId === instanceId),
     onCancel: closeTerminalFor,
   });
   const canSetUp = canManageProviders && serverConfig !== null;
-  const toSetUp = firstClass.filter((provider) => stepOf(provider) !== "done");
+  const toSetUp = guided.filter((provider) => stepOf(provider) !== "done");
   const needsWork = (instanceId: ProviderInstanceId) =>
     toSetUp.some((provider) => provider.instanceId === instanceId);
   const openId = openSetupAgent(setup.queue, needsWork);
 
   // A chat banner's Set up opens this page to set up its agent; that waits for the agent's status.
   const bannerSetupStartedRef = useRef(false);
-  const bannerAgentListed = firstClass.some((provider) => provider.instanceId === setupInstanceId);
+  const bannerAgentListed = guided.some((provider) => provider.instanceId === setupInstanceId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the Set up a chat banner asked for once the agent's status has loaded
   useEffect(() => {
     if (bannerSetupStartedRef.current || setupInstanceId === undefined) return;
@@ -814,10 +826,11 @@ function AgentsSection({
       />
       <div className="mt-10 border-t border-border/60">
         <WelcomeSection title={gt`Agents`}>
-          {firstClass.map((provider) => (
+          {guided.map((provider) => (
             <SetupAgentRow
               key={provider.instanceId}
               environmentId={environmentId}
+              environmentLabel={label}
               provider={provider}
               settings={settings}
               phase={stepOf(provider)}
@@ -838,7 +851,7 @@ function AgentsSection({
               settingsLink={(actionLabel) => settingsAction(provider, actionLabel)}
             />
           ))}
-          {found.map((provider) => (
+          {unguided.map((provider) => (
             <AgentRow
               key={provider.instanceId}
               provider={provider}
@@ -1301,13 +1314,8 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
   const linkState = useCloudLinkState(environmentId);
-  const refreshLinkState = useEffectEvent(linkState.refresh);
   // The server rechecks the tunnel every 30 s; read its latest result while this panel is open.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 30 s interval that refreshes the cloud link reachability while mounted
-  useEffect(() => {
-    const interval = window.setInterval(() => refreshLinkState(), 30_000);
-    return () => window.clearInterval(interval);
-  }, []);
+  useCloudLinkStatePoll(linkState.refresh, 30_000);
   const link = linkState.data;
   // The phone reaches this computer through its tunnel; older servers leave that flag out.
   const shared =
@@ -2083,8 +2091,9 @@ function ProjectPathText({
 }) {
   const { name, parent } = splitOnboardingProjectPath(path);
   return (
-    <span className={cn("flex min-w-0 items-baseline font-mono", className)}>
-      {parent.length > 0 ? <span className="truncate">{parent}</span> : null}
+    // The parent takes only leftover width, so a wrapping row breaks on the folder name alone.
+    <span className={cn("flex min-w-0 grow items-baseline font-mono", className)}>
+      {parent.length > 0 ? <span className="w-0 max-w-max grow truncate">{parent}</span> : null}
       <span className="max-w-full shrink-0 truncate">{name}</span>
     </span>
   );
@@ -2114,7 +2123,7 @@ function ImportCandidateRow({
     >
       <Checkbox checked={checked} onCheckedChange={(value) => onCheckedChange(value === true)} />
       <SharedTooltipTrigger
-        render={<span className="flex min-w-0 flex-1 items-baseline gap-2 truncate" />}
+        render={<span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 truncate" />}
         label={candidate.path}
         variant="path"
       >

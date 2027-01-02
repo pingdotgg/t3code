@@ -1,3 +1,4 @@
+import { pullRequestFallbackEnvironment } from "@t3tools/client-runtime/pull-request-environment-fallback";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_ACTIVITY_FILTER,
@@ -26,7 +27,7 @@ import {
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestActivity,
   PullRequestComment,
@@ -76,6 +77,8 @@ import {
 } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { workspaceConnections } from "../../state/threadList.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
@@ -86,7 +89,7 @@ import {
 } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { projectAtomOrNone } from "../../state/threads.ts";
+import { environmentProjects, projectAtomOrNone } from "../../state/threads.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -175,7 +178,6 @@ type Rows = {
   header: {
     readonly pr: PullRequestHeaderIdentity;
     readonly section: Section;
-    readonly nowMs: number;
   };
   status: {
     readonly pr: PullRequestDetail;
@@ -198,12 +200,10 @@ type Rows = {
   eventComment: {
     readonly comment: PullRequestComment;
     readonly pr: PullRequestDetail;
-    readonly nowMs: number;
     readonly expanded: boolean;
   };
   eventDiscussion: {
     readonly thread: PullRequestConversationThread;
-    readonly nowMs: number;
   };
   eventCommit: {
     readonly commit: PullRequestCommit;
@@ -320,6 +320,8 @@ function FilesHeading(props: Rows["filesHeading"]) {
   );
 }
 
+const ARTIFACT_HEIGHT = 384;
+
 function HtmlArtifact({
   target,
   number,
@@ -340,7 +342,11 @@ function HtmlArtifact({
   const html = AsyncResult.getOrElse(result, () => null)?.html;
   const preview = approved === html;
   const source = useMemo(
-    () => (html === undefined ? null : { html: pullRequestArtifactDocument(html, preview) }),
+    // Viewport units are 0 in Nitro's Android web view, so the page needs the height in px.
+    () =>
+      html === undefined
+        ? null
+        : { html: pullRequestArtifactDocument(html, preview, `${ARTIFACT_HEIGHT}px`) },
     [html, preview],
   );
   return (
@@ -367,7 +373,7 @@ function HtmlArtifact({
             javaScriptEnabled={preview}
             ephemeral
             nested
-            layout={{ height: 384 }}
+            layout={{ height: ARTIFACT_HEIGHT }}
           />
         </>
       )}
@@ -496,7 +502,6 @@ function EventCommentRow(props: Rows["eventComment"]) {
       params={overview.params}
       pr={props.pr}
       permissions={overview.permissions}
-      nowMs={props.nowMs}
       expanded={props.expanded}
       onToggleExpanded={toggleExpanded}
     />
@@ -506,9 +511,7 @@ function EventCommentRow(props: Rows["eventComment"]) {
 function EventDiscussionRow(props: Rows["eventDiscussion"]) {
   const overview = useContext(OverviewContext);
   if (overview === null) return null;
-  return (
-    <TimelineDiscussionRow thread={props.thread} params={overview.params} nowMs={props.nowMs} />
-  );
+  return <TimelineDiscussionRow thread={props.thread} params={overview.params} />;
 }
 
 function EventCommitRow(props: Rows["eventCommit"]) {
@@ -603,9 +606,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.settings?.environmentId === right.data.settings?.environmentId &&
     left.data.settings?.kind === right.data.settings?.kind,
   header: (left, right) =>
-    left.data.pr === right.data.pr &&
-    left.data.section === right.data.section &&
-    left.data.nowMs === right.data.nowMs,
+    left.data.pr === right.data.pr && left.data.section === right.data.section,
   status: (left, right) =>
     left.data.pr === right.data.pr && left.data.activity === right.data.activity,
   labels: (left, right) => left.data.pr === right.data.pr,
@@ -626,14 +627,15 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   eventComment: (left, right) =>
     left.data.comment === right.data.comment &&
     left.data.pr === right.data.pr &&
-    left.data.nowMs === right.data.nowMs &&
     left.data.expanded === right.data.expanded,
-  eventDiscussion: (left, right) =>
-    left.data.thread === right.data.thread && left.data.nowMs === right.data.nowMs,
+  eventDiscussion: (left, right) => left.data.thread === right.data.thread,
   eventCommit: (left, right) => left.data.commit === right.data.commit,
   note: (left, right) => left.data.message === right.data.message,
   guideNotice: (left, right) =>
     left.data.notice.kind === right.data.notice.kind &&
+    left.data.notice.title === right.data.notice.title &&
+    left.data.notice.description === right.data.notice.description &&
+    left.data.notice.action === right.data.notice.action &&
     left.data.compact === right.data.compact &&
     left.data.canWrite === right.data.canWrite &&
     left.data.startedAt === right.data.startedAt,
@@ -664,7 +666,7 @@ function sameListItem<Key extends keyof Rows & string>(
 const renderers: ListRenderers<Rows> = {
   loading: ({ item }) => <PullRequestOverviewLoading summary={item.data.summary} />,
   message: ({ item }) => <PullRequestMessage {...item.data} />,
-  header: ({ item }) => <PullRequestHeader pr={item.data.pr} nowMs={item.data.nowMs} />,
+  header: ({ item }) => <PullRequestHeader pr={item.data.pr} />,
   status: ({ item }) => <PullRequestStatusCard pr={item.data.pr} activity={item.data.activity} />,
   labels: ({ item }) => <PullRequestLabels pr={item.data.pr} />,
   agent: ({ item }) => <AgentRow pr={item.data.pr} />,
@@ -799,6 +801,26 @@ function useMaintainerEdits(
   };
 }
 
+/** apps/mobile's usePullRequestEnvironmentFallback: moves the open screen to a machine that answers. */
+function useEnvironmentFallback(params: DetailRoutes["PullRequest"]) {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const focused = useIsFocused();
+  const projects = useAtomValue(environmentProjects.projectsAtom);
+  const ready = useAtomValue(workspaceConnections.isReadyAtom);
+  const environments = useAtomValue(workspaceConnections.environmentsAtom);
+  const fallback =
+    ready && focused ? pullRequestFallbackEnvironment(params, projects, environments) : null;
+  const environmentId = fallback?.environmentId;
+  const projectId = fallback?.projectId;
+  useEffect(() => {
+    if (environmentId === undefined || projectId === undefined) return;
+    navigation.setParams({
+      environmentId: EnvironmentId.make(environmentId),
+      projectId: ProjectId.make(projectId),
+    });
+  }, [environmentId, projectId, navigation]);
+}
+
 export function PullRequestScreen() {
   const theme = useTheme();
   const m = useMessages();
@@ -806,6 +828,7 @@ export function PullRequestScreen() {
   const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequest"];
+  useEnvironmentFallback(params);
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const activityResult = useAtomValue(pullRequests.activity(target));
@@ -936,7 +959,6 @@ export function PullRequestScreen() {
 
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
-    const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
     const submit = (next: Array<ListItem<Rows>>) => {
       const changed =
         rows.itemCount !== next.length ||
@@ -1025,7 +1047,7 @@ export function PullRequestScreen() {
         ]);
       }
       const items: Array<ListItem<Rows>> = [
-        { type: "header", key: "header", data: { pr: identity, section, nowMs: nowMinuteMs } },
+        { type: "header", key: "header", data: { pr: identity, section } },
       ];
       if (detailError) {
         items.push({
@@ -1055,9 +1077,7 @@ export function PullRequestScreen() {
       return submit(items);
     }
 
-    const items: Array<ListItem<Rows>> = [
-      { type: "header", key: "header", data: { pr, section, nowMs: nowMinuteMs } },
-    ];
+    const items: Array<ListItem<Rows>> = [{ type: "header", key: "header", data: { pr, section } }];
     if (section === "overview") {
       if (stackState.stack !== null)
         items.push({
@@ -1103,7 +1123,6 @@ export function PullRequestScreen() {
             data: {
               comment: event.comment,
               pr,
-              nowMs: nowMinuteMs,
               expanded: expanded.has(`comment:${event.comment.id}`),
             },
           });
@@ -1111,7 +1130,7 @@ export function PullRequestScreen() {
           items.push({
             type: "eventDiscussion",
             key: event.key,
-            data: { thread: event.thread, nowMs: nowMinuteMs },
+            data: { thread: event.thread },
           });
         } else {
           items.push({

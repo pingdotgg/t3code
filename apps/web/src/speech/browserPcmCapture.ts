@@ -48,13 +48,22 @@ export function createBrowserPcmCapture(
   let feed: ((pcm: Float32Array) => void) | undefined;
   let recordingStarted: (() => void) | undefined;
   let muteTimeout: ReturnType<typeof setTimeout> | undefined;
+  let checkingMute = false;
+  let onRecord: (() => void) | undefined;
   let stopped:
     | { readonly resolve: () => void; readonly reject: (error: Error) => void }
     | undefined;
 
+  const saveRecording = (recorded: Float32Array<ArrayBuffer>[]) => {
+    if (!recorded.length) return;
+    recordingUri = URL.createObjectURL(new Blob(recorded, { type: "application/octet-stream" }));
+  };
+
   const cleanupCapture = () => {
     clearTimeout(muteTimeout);
     muteTimeout = undefined;
+    checkingMute = false;
+    onRecord = undefined;
     worklet?.disconnect();
     worklet?.port.close();
     worklet = undefined;
@@ -111,26 +120,41 @@ export function createBrowserPcmCapture(
         const onTrackSilenced = () => {
           clearTimeout(muteTimeout);
           muteTimeout = undefined;
+          checkingMute = false;
           if (captureSignal.aborted) return;
           input.onError({
             ...translatableMessage(msg("The microphone disconnected.")),
             code: "microphone-disconnected",
           });
         };
+        let recording = false;
         const onTrackMuted = () => {
-          muteTimeout ??= setTimeout(onTrackSilenced, MUTE_GRACE_MS);
+          // Until recording starts no samples arrive that could show the flag is wrong.
+          if (!recording || muteTimeout !== undefined) return;
+          muteTimeout = setTimeout(() => {
+            muteTimeout = undefined;
+            checkingMute = true;
+            // Only the audio thread knows when sound was captured; a busy page gets chunks late.
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
+            worklet?.port.postMessage("check-sound");
+          }, MUTE_GRACE_MS);
+        };
+        onRecord = () => {
+          recording = true;
+          // No event fires for a state the track already had.
+          if (captured.getTracks().some((track) => track.muted)) onTrackMuted();
         };
         for (const track of captured.getTracks()) {
           track.addEventListener("ended", onTrackSilenced, { once: true });
-          // A muted track stays live but delivers only silence.
+          // A muted track stays live and usually delivers only silence, but Windows can flag a
+          // microphone that still delivers sound.
           track.addEventListener("mute", onTrackMuted);
           track.addEventListener("unmute", () => {
             clearTimeout(muteTimeout);
             muteTimeout = undefined;
+            checkingMute = false;
           });
-          // No event fires for a state the track already had when the stream arrived.
           if (track.readyState === "ended") onTrackSilenced();
-          else if (track.muted) onTrackMuted();
         }
         const context = new AudioContext();
         audioContext = context;
@@ -140,8 +164,13 @@ export function createBrowserPcmCapture(
         worklet = node;
         node.port.onmessage = ({
           data,
-        }: MessageEvent<Float32Array<ArrayBuffer> | number | "stopped">) => {
+        }: MessageEvent<Float32Array<ArrayBuffer> | number | "stopped" | "sound" | "silence">) => {
           if (captureSignal.aborted) return;
+          if (data === "sound" || data === "silence") {
+            if (checkingMute && data === "silence") onTrackSilenced();
+            checkingMute = false;
+            return;
+          }
           if (data === "stopped") {
             stopped?.resolve();
             return;
@@ -150,8 +179,9 @@ export function createBrowserPcmCapture(
             input.onLevel(data);
             return;
           }
-          if (feed) feed(data);
-          else chunks.push(data);
+          // Kept while streaming too, so a failed stream still leaves the recording to send.
+          chunks.push(data);
+          feed?.(data);
         };
         node.onprocessorerror = () => {
           const error = translatableError(msg("Microphone processing failed."));
@@ -179,6 +209,7 @@ export function createBrowserPcmCapture(
     record: () => {
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
       worklet?.port.postMessage("start");
+      onRecord?.();
       recordingStarted?.();
       recordingStarted = undefined;
     },
@@ -199,10 +230,7 @@ export function createBrowserPcmCapture(
       worklet.port.postMessage("stop");
       try {
         await pending;
-        if (!feed && chunks.length) {
-          const blob = new Blob(chunks, { type: "application/octet-stream" });
-          recordingUri = URL.createObjectURL(blob);
-        }
+        if (!feed) saveRecording(chunks);
       } finally {
         clearTimeout(timeout);
         cleanupCapture();
@@ -232,13 +260,21 @@ export function createBrowserPcmCapture(
         let destination: PreparedBrowserTranscription | undefined;
         const pending = prepare(options, canStream, recording.promise)
           .then((prepared) => {
-            options.signal.throwIfAborted();
             destination = prepared;
             if (canStream() && prepared.streaming) {
-              streaming = prepared.streaming;
+              const recorded = chunks;
+              const { finish } = prepared.streaming;
+              streaming = {
+                ...prepared.streaming,
+                // Copying the whole recording would delay every Stop, so only a failure does it.
+                finish: (finishOptions) =>
+                  finish(finishOptions).catch((error: unknown) => {
+                    if (!finishOptions.signal.aborted) saveRecording(recorded);
+                    throw error;
+                  }),
+              };
               feed = prepared.streaming.feed;
-              for (const chunk of chunks) feed(chunk);
-              chunks = [];
+              for (const chunk of recorded) feed(chunk);
             }
             return prepared;
           })

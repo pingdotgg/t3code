@@ -372,7 +372,7 @@ export const make = Effect.gen(function* () {
             Effect.option,
           );
         const target = yield* readProject(":fullpath");
-        if (Option.isNone(target)) return true;
+        if (Option.isNone(target)) return null;
         if (target.value.path_with_namespace.toLowerCase() === repository.toLowerCase()) {
           return true;
         }
@@ -397,6 +397,7 @@ export const make = Effect.gen(function* () {
             ...(input.draft === true ? { draft: true } : {}),
           })
           .pipe(
+            Effect.map((created) => (created === undefined ? undefined : toChangeRequest(created))),
             Effect.mapError(
               (error) =>
                 new SourceControlProviderError({

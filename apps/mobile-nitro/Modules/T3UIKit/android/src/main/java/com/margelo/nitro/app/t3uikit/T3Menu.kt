@@ -25,8 +25,11 @@ import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.margelo.nitro.navigation.AndroidNavigationChrome
 import org.json.JSONObject
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -84,6 +87,8 @@ internal class T3Menu private constructor(
   private var heightAnimator: ValueAnimator? = null
 
   private fun show(sections: List<T3MenuSection>) {
+    // Otherwise the keyboard returns to a page's field as the menu closes. A composer keeps it.
+    anchor.rootView.findFocus()?.let(KeyboardInsetHostView::pageAround)?.releaseKeyboard()
     val display = Rect()
     anchor.getWindowVisibleDisplayFrame(display)
     val location = IntArray(2)
@@ -115,11 +120,23 @@ internal class T3Menu private constructor(
     val spaceBelow = display.bottom - anchorBottom - gap - edge
     val spaceAbove = anchorTop - display.top - gap - edge
     above = firstHeight > spaceBelow && spaceAbove > spaceBelow
-    maxCardHeight = min(contentHeight, if (above) spaceAbove else spaceBelow)
+    // Fits on neither side: it covers its row and uses the whole window, also over a keyboard.
+    val bars = ViewCompat.getRootWindowInsets(anchor)?.getInsets(WindowInsetsCompat.Type.systemBars())
+    val windowTop = max(display.top, bars?.top ?: 0) + edge
+    val windowBottom = max(display.bottom, anchor.rootView.height - (bars?.bottom ?: 0)) - edge
+    val covers = firstHeight > max(spaceBelow, spaceAbove)
+    if (covers) above = false
+    maxCardHeight =
+      min(contentHeight, if (covers) windowBottom - windowTop else if (above) spaceAbove else spaceBelow)
 
     val anchorStart = location[0] + if (gravity == Gravity.START) 0 else anchor.width - cardWidth
     val x = anchorStart.coerceIn(display.left + edge, display.right - edge - cardWidth)
-    val cardTop = if (above) anchorTop - gap - maxCardHeight else anchorBottom + gap
+    val cardTop =
+      when {
+        covers -> min(anchorBottom + gap, windowBottom - maxCardHeight).coerceAtLeast(windowTop)
+        above -> anchorTop - gap - maxCardHeight
+        else -> anchorBottom + gap
+      }
 
     card.background = GradientDrawable().apply {
       cornerRadius = dp(20f).toFloat()
@@ -149,6 +166,8 @@ internal class T3Menu private constructor(
     popup.height = maxCardHeight + 2 * shadowMargin
     popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
     popup.isOutsideTouchable = true
+    // Otherwise the keyboard closes, and the composer slides away from the menu it opened.
+    popup.inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
     popup.isClippingEnabled = false
     popup.animationStyle = 0
     popup.setOnDismissListener {
@@ -158,7 +177,8 @@ internal class T3Menu private constructor(
     popup.showAtLocation(anchor, Gravity.NO_GRAVITY, x - shadowMargin, cardTop - shadowMargin)
 
     card.pivotX = if (gravity == Gravity.START) 0f else cardWidth.toFloat()
-    card.pivotY = if (above) min(firstHeight, maxCardHeight).toFloat() else 0f
+    val cardHeight = min(firstHeight, maxCardHeight)
+    card.pivotY = if (above) cardHeight.toFloat() else (anchorBottom - cardTop).coerceIn(0, cardHeight).toFloat()
     card.alpha = 0f
     card.scaleX = 0.88f
     card.scaleY = 0.88f
@@ -435,7 +455,7 @@ internal class T3Menu private constructor(
     private const val ICON_PAD = 3f
     private val EMPHASIZED_ACCELERATE = PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
 
-    /** Opens [sections] under [anchor], or over it when there is more room above. */
+    /** Opens [sections] under [anchor], above it, or over it when neither side has the room. */
     fun show(
       anchor: View,
       sections: List<T3MenuSection>,

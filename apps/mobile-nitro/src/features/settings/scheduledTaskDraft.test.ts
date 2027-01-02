@@ -17,7 +17,7 @@ import {
   rebaseScheduledTaskEditorSession,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
-import { scheduleFromDraft } from "./scheduledTaskForm.ts";
+import { scheduleFromDraft } from "@t3tools/client-runtime/scheduled-task-schedule";
 
 const projectA = ProjectId.make("project-a");
 const projectB = ProjectId.make("project-b");
@@ -137,6 +137,25 @@ describe("scheduledTaskDraft", () => {
       prompt: "Check all open tickets",
       title: "Review issues",
       enabled: false,
+    });
+  });
+
+  it("keeps a value put back to what the form opened with once it was changed elsewhere", () => {
+    const opened = editorSession(task);
+    const elsewhere = {
+      ...task,
+      title: "Morning report",
+      runtimeMode: "approval-required",
+    } satisfies ScheduledTask;
+    const edited = rebaseScheduledTaskEditorSession(
+      { ...opened, draft: { ...opened.draft, title: "Team summary" } },
+      elsewhere,
+    );
+    const restored = { ...edited, draft: { ...edited.draft, title: opened.draft.title } };
+    // Any task's run sends the list again.
+    expect(rebaseScheduledTaskEditorSession(restored, { ...elsewhere }).draft).toMatchObject({
+      title: opened.draft.title,
+      runtimeMode: "approval-required",
     });
   });
 

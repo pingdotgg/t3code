@@ -4,6 +4,7 @@ import type { SecretProviderConfig, SecretProviderKind } from "@t3tools/contract
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import {
   invalidSecretReferenceText,
+  secretReferenceText,
   supportsSecretReferences,
 } from "@t3tools/client-runtime/secret-request";
 import { useAtomValue } from "@effect/atom-react";
@@ -75,10 +76,7 @@ export function SecretSourceSelect(props: {
   const gt = useGT();
   const { value, sources } = props;
   const known = value === null || sources.some((source) => source.id === value);
-  const title =
-    value === null
-      ? gt({ context: "secret source: a value typed in directly" })`Value`
-      : (sources.find((source) => source.id === value)?.label ?? value);
+  const title = sources.find((source) => source.id === value)?.label ?? value;
   return (
     <Select
       value={value ?? STORED_VALUE}
@@ -89,16 +87,26 @@ export function SecretSourceSelect(props: {
       }
       {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
     >
-      <SelectTrigger
-        size="sm"
-        className="w-auto min-w-0 shrink-0"
-        aria-label={gt`${{ label: props.label }} source`}
-        title={title}
-      >
-        <SelectValue>
-          <SourceIcon icon={value === null ? TypeIcon : known ? OnePasswordIcon : KeyRoundIcon} />
-        </SelectValue>
-      </SelectTrigger>
+      <SharedTooltipTrigger
+        render={
+          <SelectTrigger
+            size="sm"
+            className="w-auto min-w-0 shrink-0"
+            aria-label={gt`${{ label: props.label }} source`}
+          >
+            <SelectValue>
+              <SourceIcon
+                icon={value === null ? TypeIcon : known ? OnePasswordIcon : KeyRoundIcon}
+              />
+            </SelectValue>
+          </SelectTrigger>
+        }
+        label={
+          value === null
+            ? gt`Typed in here. Click to read it from a secret provider.`
+            : gt`Read from ${{ source: title }}. Click to change.`
+        }
+      />
       <SelectPopup align="start" alignItemWithTrigger={false}>
         <SelectItem value={STORED_VALUE}>
           <SourceLabel
@@ -283,7 +291,10 @@ export function SecretSourceInput({
                 if (pendingProvider === null && secret !== undefined) onSecretChange(undefined);
                 return;
               }
-              const decoded = decodeSecretReference({ provider, reference: next });
+              const decoded = decodeSecretReference({
+                provider,
+                reference: secretReferenceText(next),
+              });
               if (
                 Option.isNone(decoded) ||
                 definition?.isReference(decoded.value.reference) === false

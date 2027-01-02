@@ -1,5 +1,6 @@
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Dialog from "../../components/ui/Dialog";
 import { TextInputWrapper } from "expo-paste-input";
@@ -10,6 +11,7 @@ import {
   type ComposerMediaSource,
 } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { UserInputQuestion } from "@t3tools/contracts/providerRuntime";
 import { useAtomValue } from "@effect/atom-react";
@@ -17,7 +19,6 @@ import { View, type TextInputInstance } from "react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
-import { useThreadSelection } from "../../state/use-thread-selection";
 import { useNavigation } from "@react-navigation/native";
 import { useMessages, useGT } from "gt-react-native";
 
@@ -37,6 +38,8 @@ import {
 } from "../../state/question-attachment-preparation";
 
 export function QuestionAttachments(props: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
   requestId: string;
   question: UserInputQuestion;
   questions: ReadonlyArray<UserInputQuestion>;
@@ -47,7 +50,7 @@ export function QuestionAttachments(props: {
 }) {
   const m = useMessages();
   const gt = useGT();
-  const { selectedThread } = useThreadSelection();
+  const { environmentId, threadId } = props;
   const navigation = useNavigation();
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
@@ -87,13 +90,13 @@ export function QuestionAttachments(props: {
   const append = (
     key: string,
     attachments: Parameters<typeof appendComposerDraftAttachments>[1],
+    addition: AttachmentAddition,
   ) => {
-    if (!selectedThread) return 0;
     const current = appAtomRegistry.get(composerDraftsAtom);
     const otherCount = props.questions.reduce((count, question) => {
       const target = questionAttachmentDraftKey(
-        selectedThread.environmentId,
-        selectedThread.id,
+        environmentId,
+        threadId,
         props.requestId,
         question.id,
       );
@@ -101,14 +104,15 @@ export function QuestionAttachments(props: {
     }, 0);
     return appendComposerDraftAttachments(key, attachments, {
       maxAttachments: Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - otherCount),
+      addition,
     });
   };
   const paste = useNativePaste((uris) => {
     const scope = pickerScope.current;
-    if (!selectedThread || props.disabled || !configs.get(selectedThread.environmentId)) return;
+    if (props.disabled || !configs.get(environmentId)) return;
     const key = questionAttachmentDraftKey(
-      selectedThread.environmentId,
-      selectedThread.id,
+      environmentId,
+      threadId,
       props.requestId,
       props.question.id,
     );
@@ -118,7 +122,7 @@ export function QuestionAttachments(props: {
       .then((result) =>
         preparation.complete(result, {
           isActive: () => scope.active,
-          append: (attachments) => append(key, attachments),
+          append: (attachments, addition) => append(key, attachments, addition),
         }),
       )
       .then(({ error, rejected }) => {
@@ -133,8 +137,7 @@ export function QuestionAttachments(props: {
       )
       .finally(preparation.finish);
   });
-  if (!selectedThread || props.question.allowCustomAnswer === false) return null;
-  const { environmentId, id: threadId } = selectedThread;
+  if (props.question.allowCustomAnswer === false) return null;
   const capabilities = configs.get(environmentId)?.environment.capabilities;
   const canAttach = capabilities !== undefined;
   const key = questionAttachmentDraftKey(
@@ -153,7 +156,7 @@ export function QuestionAttachments(props: {
         maxUploadBytes: capabilities?.fileAttachments?.maxUploadBytes,
         resizeImages: await loadResizeImageAttachments(),
         isActive: () => scope.active,
-        append: (attachments) => append(key, attachments),
+        append: (attachments, addition) => append(key, attachments, addition),
       });
       if (result.error || result.rejected > 0)
         Dialog.alert(gt`Could not attach file`, result.error ?? gt`Too many attachments.`);
@@ -216,7 +219,9 @@ export function QuestionAttachments(props: {
             focusedRef.current = false;
             onInputFocusChange?.(false);
           }}
-          placeholder={gt`Or type a custom answer`}
+          placeholder={
+            props.question.options.length === 0 ? gt`Type your answer` : gt`Or type a custom answer`
+          }
           className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
         />
       </TextInputWrapper>

@@ -26,7 +26,7 @@ describe("recording compositor", () => {
     source.height = 180;
     paintSource(source, "#f00");
     const sourceStream = source.captureStream(30);
-    const compositor = await createRecordingCompositor(
+    const compositor = createRecordingCompositor(
       sourceStream,
       { showKeyPresses: false, showMousePresses: false, frameRate: 30 },
       () => () => {},
@@ -35,6 +35,7 @@ describe("recording compositor", () => {
     output.muted = true;
     output.srcObject = compositor.stream;
     try {
+      await compositor.ready;
       await output.play();
       await vi.waitFor(() => {
         expect([output.videoWidth, output.videoHeight]).toEqual([320, 180]);

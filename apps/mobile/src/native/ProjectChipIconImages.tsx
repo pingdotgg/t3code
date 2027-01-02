@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { Component, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { Component, useSyncExternalStore, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import Svg, { parse, Rect, SvgAst, Text, type JsxAST } from "react-native-svg";
 import { inlineStyles } from "react-native-svg/css";
@@ -159,11 +159,11 @@ function captureTile(svg: Svg, tile: PendingTile) {
 }
 
 function GlyphCapture(props: { readonly tile: PendingTile }) {
-  const started = useRef(false);
   const capture = (svg: Svg | null) => {
-    if (!svg || started.current) return;
-    started.current = true;
-    requestAnimationFrame(() => captureTile(svg, props.tile));
+    if (!svg) return;
+    const frame = requestAnimationFrame(() => captureTile(svg, props.tile));
+    // The tile stays pending: when Android recreates the activity, the new root captures it.
+    return () => cancelAnimationFrame(frame);
   };
   return (
     <View

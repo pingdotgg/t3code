@@ -230,7 +230,10 @@ describe("EventSink run outcomes", () => {
 
       yield* Effect.gen(function* () {
         const sink = yield* EventSink.EventSinkV2;
-        yield* sink.write({
+        const eventStore = yield* EventStore.EventStoreV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        // Seed the store and its sequence without warming the sink's lineage cache.
+        const stored = yield* eventStore.append({
           events: [
             thread(parentId, {
               parentThreadId: null,
@@ -245,6 +248,8 @@ describe("EventSink run outcomes", () => {
             runEvent("run.created", "running"),
           ],
         });
+        yield* projections.applyStoredEvents(stored);
+        yield* eventStore.publishCommitted(stored);
         const terminal = yield* sink
           .write({ events: [runEvent("run.updated", "completed")] })
           .pipe(Effect.forkScoped);

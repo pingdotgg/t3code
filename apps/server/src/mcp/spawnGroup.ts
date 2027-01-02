@@ -14,19 +14,6 @@ import type { McpInvocationScope } from "./McpInvocationContext.ts";
 type Threads = ThreadManagement.ThreadManagementService["Service"];
 
 /**
- * Puts a thread this machine just created in `group`. The command id is the thread's, so it joins
- * a launch group once, and never again after the user moves it.
- */
-export const joinSpawnGroup = (threads: Threads, threadId: ThreadId, group: ThreadGroup) =>
-  threads.dispatch({
-    type: "thread.group.set",
-    commandId: CommandId.make(`spawn-group:child:${threadId}`),
-    threadId,
-    group,
-    expectedGroup: null,
-  });
-
-/**
  * The launches in flight for one parent. A launch enters before it reads the parent, so one that
  * still waits on its claim counts. The parent leaves a group made here only when the last launch
  * ends and no thread joined that group. A launch that succeeds beside one that fails keeps the
@@ -71,15 +58,23 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
     return Effect.forEach(
       empty,
       (group) =>
-        threads
-          .dispatch({
-            type: "thread.group.set",
-            commandId: CommandId.make(`spawn-group:undo:${NodeCrypto.randomUUID()}`),
-            threadId: parentId,
-            group: null,
-            expectedGroup: group,
-          })
-          .pipe(Effect.ignore),
+        // A launch here can save its thread and still fail, so `joined` may miss one.
+        threads.getShellSnapshot({ groupId: group.id }).pipe(
+          Effect.flatMap(({ threads: members }) =>
+            members.some((member) => member.id !== parentId)
+              ? Effect.void
+              : threads.dispatch({
+                  type: "thread.group.set",
+                  commandId: CommandId.make(`spawn-group:undo:${NodeCrypto.randomUUID()}`),
+                  threadId: parentId,
+                  group: null,
+                  expectedGroup: group,
+                  // A thread can join after the read above.
+                  onlyIfAlone: true,
+                }),
+          ),
+          Effect.ignore,
+        ),
       { discard: true },
     ).pipe(
       Effect.ensuring(
@@ -93,10 +88,35 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
   });
 
 /**
- * Groups a thread that `parentId` just launched, while Thread groups is on. An ungrouped parent
- * joins a new group first, so racing launches share it, and leaves it if no thread joins.
- * Never call it for a retry. A linked launch cannot tell, so it passes `once`, a key that lets
- * the parent's command run one time per launched thread.
+ * Runs a launch on this machine, whose `thread.create` groups the thread. It counts as in flight,
+ * so a linked launch that fails meanwhile cannot take the parent out of the group this one joins.
+ */
+export const besideLinkedLaunches = <A, E, R>(
+  threads: Threads,
+  parentId: ThreadId,
+  launch: Effect.Effect<A, E, R>,
+  joinedGroup: (result: A) => ThreadGroup | null | undefined,
+) =>
+  Effect.acquireUseRelease(
+    enterBatch(parentId),
+    (batch) =>
+      (batch.undoing === undefined
+        ? launch
+        : Deferred.await(batch.undoing).pipe(Effect.andThen(launch))
+      ).pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            const group = joinedGroup(result);
+            if (group) batch.joined.add(group.id);
+          }),
+        ),
+      ),
+    (batch) => leaveBatch(threads, parentId, batch),
+  );
+
+/**
+ * Groups a thread launched on a linked machine. An ungrouped parent joins a new group first, so
+ * racing launches share it. A retry looks like a first launch, so `once` is one key per thread.
  */
 export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(function* <E, R>(
   scope: McpInvocationScope,
