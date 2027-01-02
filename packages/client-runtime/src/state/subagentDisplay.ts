@@ -99,6 +99,8 @@ export function resolveSubagentMetadata(
       | Pick<OrchestrationProjectShell, "id" | "title" | "workspaceRoot">
       | null
       | undefined;
+    /** Leaves out the child's project, and the folder that is only its root: the caller names it where it matters. */
+    readonly omitsProject?: boolean | undefined;
   },
   resolve: M = mSource,
 ) {
@@ -135,6 +137,7 @@ export function resolveSubagentMetadata(
   const workspace = [
     ...(input.parentThread &&
     input.childProject &&
+    input.omitsProject !== true &&
     input.childProject.id !== input.parentThread.projectId
       ? [
           {
@@ -143,7 +146,10 @@ export function resolveSubagentMetadata(
           },
         ]
       : []),
-    ...(parentWorkspace && childWorkspace && parentWorkspace !== childWorkspace
+    ...(parentWorkspace &&
+    childWorkspace &&
+    parentWorkspace !== childWorkspace &&
+    (input.omitsProject !== true || input.childThread?.branch || input.childThread?.worktreePath)
       ? [
           {
             label: input.childThread?.branch

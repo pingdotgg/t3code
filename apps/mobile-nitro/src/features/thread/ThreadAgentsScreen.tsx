@@ -5,6 +5,7 @@ import {
   captainRequestText,
   captainRowThreadKey,
   captainRowRemoval,
+  captainRowProjectTitles,
   captainCounts,
   captainCountsText,
   captainThreadModel,
@@ -44,11 +45,13 @@ import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   captainRequestsAtom,
   captainRequestThreadsAtom,
+  linkedRowThreadsAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
@@ -250,6 +253,8 @@ type AgentTreeContext = {
   readonly requestByThread: ReadonlyMap<string, CaptainRequest>;
   readonly canMoveThreads: boolean;
   readonly modelNamedOnce: boolean;
+  /** The name of the project each row names. Null outside a captain's list. */
+  readonly rowProjectTitles: ReadonlyMap<string, string> | null;
   readonly onOpen: (target: SubagentThreadTarget, title: string) => void;
   readonly onShowRequest: (request: CaptainRequest) => void;
   readonly onOpenPullRequest: (
@@ -385,6 +390,7 @@ function AgentRowBody(props: {
     tree.parentShell?.captain && row.childShell !== null
       ? threadPrBadge({ environmentId, pullRequests: row.childShell.pullRequests ?? [] })
       : null;
+  const projectTitle = tree.rowProjectTitles?.get(row.key);
   const own = resolveSubagentRowPresentation(displaySubagent, target !== null, m);
   const presentation =
     request === undefined
@@ -435,12 +441,13 @@ function AgentRowBody(props: {
               childShell: row.childShell,
               projectsById: tree.projectsById,
               modelNamedOnce: tree.modelNamedOnce,
+              omitsProject: tree.rowProjectTitles !== null,
             }}
           />
         </>
       }
       footer={
-        presentation.detail || pr !== null ? (
+        presentation.detail || pr !== null || projectTitle !== undefined ? (
           <View layout={{ gap: 4 }}>
             {presentation.detail ? (
               <Text
@@ -451,21 +458,40 @@ function AgentRowBody(props: {
                 {presentation.detail}
               </Text>
             ) : null}
-            {pr === null || row.childShell === null ? null : (
-              <Pressable
-                onPress={() => tree.onOpenPullRequest(pr, row.childShell!.projectId)}
-                layout={{
-                  alignSelf: "flex-start",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 4,
-                }}
-              >
-                <Icon name={pr.icon} size={12} color={prColor(theme, pr)} />
-                <Text fontSize={13} color={prColor(theme, pr)}>
-                  {`#${pr.number}`}
-                </Text>
-              </Pressable>
+            {pr === null && projectTitle === undefined ? null : (
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                {projectTitle === undefined ? null : (
+                  // The line under the title has no room left for it.
+                  <View
+                    layout={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}
+                  >
+                    <Icon name="folder" size={11} color={theme.iconMuted} />
+                    <Text
+                      fontSize={13}
+                      color={theme.muted}
+                      numberOfLines={1}
+                      layout={{ flexShrink: 1, minWidth: 0 }}
+                    >
+                      {projectTitle}
+                    </Text>
+                  </View>
+                )}
+                {pr === null || row.childShell === null ? null : (
+                  <Pressable
+                    onPress={() => tree.onOpenPullRequest(pr, row.childShell!.projectId)}
+                    layout={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4,
+                    }}
+                  >
+                    <Icon name={pr.icon} size={12} color={prColor(theme, pr)} />
+                    <Text fontSize={13} color={prColor(theme, pr)}>
+                      {`#${pr.number}`}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
             )}
           </View>
         ) : null
@@ -655,6 +681,12 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   };
 
   const canMoveThreads = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  const projectRows = [
+    ...overview.rows,
+    ...[...overview.workflowMemberDescendants.values()].flat(),
+  ];
+  const linkedThreads = useAtomValue(linkedRowThreadsAtom(isCaptain ? projectRows : []));
   const sharedModel = isCaptain
     ? sharedCaptainModel(
         overview.rows.map((row) =>
@@ -676,6 +708,15 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     requestByThread,
     canMoveThreads,
     modelNamedOnce: sharedModel !== null,
+    rowProjectTitles: parent?.captain
+      ? captainRowProjectTitles(
+          { rows: projectRows, captain: parent, linkedThreads, projects: allProjects },
+          {
+            sidebarProjectGroupingMode: projectGroupingMode,
+            sidebarProjectGroupingOverrides: {},
+          },
+        )
+      : null,
     onOpen: open,
     onOpenPullRequest: (pr, projectId) => {
       const target = {

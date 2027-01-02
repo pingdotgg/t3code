@@ -7,6 +7,7 @@ import {
   captainRequestText,
   captainRowThreadKey,
   captainRowRemoval,
+  captainRowProjectTitles,
   captainCounts,
   captainCountsText,
   captainThreadModel,
@@ -47,6 +48,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SheetPane } from "../../components/ui/SheetPane";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.types";
@@ -60,9 +62,11 @@ import {
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
   captainRequestsAtom,
   captainRequestThreadsAtom,
+  linkedRowThreadsAtom,
   environmentThreadDetails,
   environmentThreadShells,
   threadFamilies,
@@ -412,6 +416,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   >({});
 
   const canMoveThreads = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const projectGroupingSettings = useMobileProjectGroupingSettings();
+  const projectRows = [
+    ...overview.rows,
+    ...[...overview.workflowMemberDescendants.values()].flat(),
+  ];
+  const linkedThreads = useAtomValue(linkedRowThreadsAtom(captain ? projectRows : []));
   const sharedModel = captain
     ? sharedCaptainModel(
         overview.rows.map((row) =>
@@ -434,6 +444,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     requestByThread,
     canMoveThreads,
     modelNamedOnce: sharedModel !== null,
+    rowProjectTitles: captain
+      ? captainRowProjectTitles(
+          { rows: projectRows, captain, linkedThreads, projects: allProjects },
+          projectGroupingSettings,
+        )
+      : null,
     onOpen: openChildThread,
     onOpenPullRequest: (url, projectId) => {
       const open = () =>
@@ -577,6 +593,8 @@ type AgentTreeContext = {
   readonly onOpenPullRequest: (url: string, projectId: ProjectId) => void;
   readonly canMoveThreads: boolean;
   readonly modelNamedOnce: boolean;
+  /** The name of the project each row names. Null outside a captain's list. */
+  readonly rowProjectTitles: ReadonlyMap<string, string> | null;
   readonly onDelete: (child: OrchestrationV2ThreadShell) => void;
 };
 
@@ -714,6 +732,7 @@ function AgentRowBody(props: {
   const pr = tree.parentShell?.captain
     ? presentThreadLinkedPullRequests(row.childShell?.pullRequests ?? [], messages)
     : null;
+  const projectTitle = tree.rowProjectTitles?.get(row.key);
   const own = resolveSubagentRowPresentation(displaySubagent, target !== null, messages);
   const presentation =
     request === undefined
@@ -769,12 +788,13 @@ function AgentRowBody(props: {
               childShell: row.childShell,
               projectsById: tree.projectsById,
               modelNamedOnce: tree.modelNamedOnce,
+              omitsProject: tree.rowProjectTitles !== null,
             }}
           />
         </>
       }
       footer={
-        presentation.detail || pr !== null ? (
+        presentation.detail || pr !== null || projectTitle !== undefined ? (
           <>
             {presentation.detail ? (
               <Text
@@ -788,18 +808,35 @@ function AgentRowBody(props: {
                 {presentation.detail}
               </Text>
             ) : null}
-            {pr === null || row.childShell === null ? null : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={resolveThreadPrBadgeAction(pr, messages).accessibilityLabel}
-                hitSlop={8}
-                className="mt-1 self-start active:opacity-60"
-                onPress={() => tree.onOpenPullRequest(pr.url, row.childShell!.projectId)}
-              >
-                <Text textRole="label" className={cn("font-mono", pr.textClassName)}>
-                  #{pr.number}
-                </Text>
-              </Pressable>
+            {pr === null && projectTitle === undefined ? null : (
+              <View className="mt-1 flex-row items-center gap-3">
+                {projectTitle === undefined ? null : (
+                  // The line under the title has no room left for it.
+                  <View className="shrink flex-row items-center gap-1.5">
+                    <SymbolView name="folder" size={11} tintColorClassName="accent-icon-muted" />
+                    <Text
+                      textRole="label"
+                      numberOfLines={1}
+                      className="shrink text-foreground-muted"
+                    >
+                      {projectTitle}
+                    </Text>
+                  </View>
+                )}
+                {pr === null || row.childShell === null ? null : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={resolveThreadPrBadgeAction(pr, messages).accessibilityLabel}
+                    hitSlop={8}
+                    className="active:opacity-60"
+                    onPress={() => tree.onOpenPullRequest(pr.url, row.childShell!.projectId)}
+                  >
+                    <Text textRole="label" className={cn("font-mono", pr.textClassName)}>
+                      #{pr.number}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
             )}
           </>
         ) : null

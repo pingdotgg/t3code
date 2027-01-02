@@ -7,6 +7,7 @@ import {
   captainRowThreadKey,
   captainThreadModel,
   captainRowRemoval,
+  captainRowProjects,
   groupCaptainThreads,
   pickCaptainRequest,
   sharedCaptainModel,
@@ -14,6 +15,14 @@ import {
   type CaptainThreadGroup,
   type CaptainThreadModel,
 } from "@t3tools/client-runtime/state/captain";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import {
+  resolveProjectDisplayTitle,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { promptTitle } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
@@ -45,6 +54,7 @@ import { useState, type ComponentType, type ReactNode } from "react";
 
 import { useCaptainActivityStore } from "~/captainActivityStore";
 import { useMoveToCaptain } from "~/hooks/useMoveToCaptain";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { openSideThread } from "~/lib/sideChatPane";
@@ -53,7 +63,9 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   useDescendantSubagentShells,
   useHiddenThreadKeys,
+  useProjects,
   useQuietThreadProjection,
+  useQuietThreadShellSelector,
   useReopenedRemoteTasks,
 } from "~/state/entities";
 import { useEnvironmentProvidersIgnoringCheckedAt } from "~/state/environments";
@@ -63,6 +75,7 @@ import {
   environmentThreadShells,
   captainRequestsAtom,
   captainRequestThreadsAtom,
+  linkedRowThreadsAtom,
   threadEnvironment,
   threadFamilies,
 } from "~/state/threads";
@@ -71,6 +84,7 @@ import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 import { CircleAlertFilledIcon, CircleCheckFilledIcon, CircleHelpFilledIcon } from "../Icons";
+import { ProjectFavicon } from "../ProjectFavicon";
 import { RelativeTime } from "../RelativeTime";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
@@ -102,6 +116,8 @@ const GROUP_ICON: Record<
   done: { icon: CircleCheckFilledIcon, className: "text-success-foreground" },
   stopped: { icon: CircleSlashIcon, className: "text-muted-foreground" },
 };
+
+const selectProjectId = (shell: EnvironmentThreadShell | null) => shell?.projectId ?? null;
 
 const rowTitle = (row: ThreadSubagentOverviewRow) =>
   formatSubagentDisplayTitle(
@@ -154,6 +170,31 @@ function ModelName({ model: { label, provider } }: { readonly model: CaptainThre
       )}
       <span className="truncate">{label}</span>
     </span>
+  );
+}
+
+/** The project a thread is in, where its captain's threads are in several. */
+function ProjectName({
+  project,
+  name,
+  iconOnly,
+}: {
+  readonly project: EnvironmentProject;
+  readonly name: string;
+  /** Beside a model and a pull request there is no room for the name. */
+  readonly iconOnly: boolean;
+}) {
+  return (
+    <SharedTooltipTrigger
+      // A long name gives way before the model does.
+      render={<span className="inline-flex min-w-3 shrink-[9999] items-center gap-1" />}
+      label={name}
+    >
+      <ProjectFavicon project={project} className="size-3 shrink-0" />
+      <span className={iconOnly ? "sr-only" : "truncate"} dir={textDirection(name)}>
+        {name}
+      </span>
+    </SharedTooltipTrigger>
   );
 }
 
@@ -294,6 +335,20 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
       );
     }
   }
+  const rows = [...listed.values()].flat();
+  const projectId = useQuietThreadShellSelector(threadRef, selectProjectId);
+  const projects = useProjects();
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const linkedThreads = useAtomValue(linkedRowThreadsAtom(rows));
+  const rowProjects =
+    projectId === null
+      ? null
+      : captainRowProjects({
+          rows,
+          captain: { environmentId, projectId },
+          linkedThreads,
+          projects,
+        });
   const sharedModel = sharedCaptainModel([...models.values()]);
   const folded = foldSearchQuery(query ?? "");
   const matches = (row: ThreadSubagentOverviewRow) =>
@@ -480,6 +535,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                   const title = rowTitle(row);
                   const { icon: Icon, className } = GROUP_ICON[group];
                   const model = sharedModel === null ? (models.get(row.key) ?? null) : null;
+                  const project = rowProjects?.get(row.key);
                   const state = rowState(group, row, environmentId);
                   const link = resolveThreadCurrentPullRequestLink(
                     row.childShell?.pullRequests ?? [],
@@ -515,15 +571,39 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                           >
                             {title}
                           </span>
-                          {model === null && state === null && link === null ? null : (
+                          {project === undefined &&
+                          model === null &&
+                          state === null &&
+                          link === null ? null : (
                             <span
                               className={cn(
                                 "flex h-4 min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground tabular-nums",
                                 link !== null && "pe-16",
                               )}
                             >
+                              {project === undefined ? null : (
+                                <ProjectName
+                                  project={project}
+                                  name={resolveProjectDisplayTitle(
+                                    project,
+                                    projects,
+                                    groupingSettings,
+                                  )}
+                                  iconOnly={model !== null && link !== null}
+                                />
+                              )}
+                              {project === undefined || model === null ? null : (
+                                <span aria-hidden className="shrink-0">
+                                  ·
+                                </span>
+                              )}
                               {model === null ? null : <ModelName model={model} />}
-                              {model === null || state === null ? null : <span aria-hidden>·</span>}
+                              {(project === undefined && model === null) ||
+                              state === null ? null : (
+                                <span aria-hidden className="shrink-0">
+                                  ·
+                                </span>
+                              )}
                               {state === null ? null : <span className="shrink-0">{state}</span>}
                             </span>
                           )}

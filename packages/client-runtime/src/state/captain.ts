@@ -22,6 +22,7 @@ import type { LinkRequestItem } from "../linkRequest.ts";
 import type { SecretRequestItem } from "../secretRequest.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
+  type EnvironmentProject,
   type EnvironmentThreadShell,
   type EnvironmentThreadStructure,
   resolveThreadWorkingStartedAt,
@@ -32,6 +33,11 @@ import type {
   ThreadPendingUserInput,
 } from "./threadRequests.ts";
 import { type CaptainMove, type CaptainMoveClient, sendCaptainMoves } from "./captainMoves.ts";
+import {
+  findSameRepositoryFolderProject,
+  resolveProjectDisplayTitle,
+  type ProjectGroupingSettings,
+} from "./projectGrouping.ts";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "./runtime.ts";
 import { resolveSubagentMetadata } from "./subagentDisplay.ts";
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
@@ -1070,6 +1076,80 @@ export interface CaptainThreadModel {
   /** Undefined while its machine's providers are unknown. */
   readonly provider: ServerProvider | undefined;
 }
+
+type CaptainProjectRow = Pick<
+  ThreadSubagentOverviewRow,
+  "key" | "childShell" | "childThreadId" | "subagent" | "rawSubagent"
+>;
+
+/** The threads a captain runs on other machines. Its rows for them carry no shell. */
+export function createLinkedRowThreadsAtom(input: {
+  readonly threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>;
+}) {
+  const family = Atom.family((keys: string) =>
+    Atom.make((get) =>
+      (JSON.parse(keys) as string[]).flatMap(
+        (key) => get(input.threadShellAtom(parseThreadKey(key))) ?? [],
+      ),
+    ).pipe(Atom.withLabel(`captain-linked-threads:${keys}`)),
+  );
+  return (rows: ReadonlyArray<CaptainProjectRow>) =>
+    family(
+      JSON.stringify(
+        rows.flatMap((row) => {
+          const remote = (row.rawSubagent ?? row.subagent)?.remoteChild;
+          return row.childThreadId !== null || remote === undefined ? [] : threadKey(remote);
+        }),
+      ),
+    );
+}
+
+/**
+ * The project each row names, by row key. Empty while a captain and its threads are in one: the
+ * same folder of one repository is one project, whichever machine it is on.
+ */
+export function captainRowProjects<P extends EnvironmentProject>(input: {
+  readonly rows: ReadonlyArray<CaptainProjectRow>;
+  readonly captain: Pick<EnvironmentThreadShell, "environmentId" | "projectId">;
+  readonly linkedThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly projects: ReadonlyArray<P>;
+}): ReadonlyMap<string, P> {
+  const { captain, linkedThreads, projects } = input;
+  const named = new Map<string, P>();
+  const projectOf = (thread: Pick<EnvironmentThreadShell, "environmentId" | "projectId">) =>
+    projects.find(
+      ({ id, environmentId }) => id === thread.projectId && environmentId === thread.environmentId,
+    );
+  const home = projectOf(captain);
+  if (home === undefined) return named;
+  let spans = home.isScratch === true;
+  for (const row of input.rows) {
+    const key = captainRowThreadKey(row, captain.environmentId);
+    const thread =
+      row.childShell === null
+        ? linkedThreads.find(
+            ({ environmentId, id }) => threadKey({ environmentId, threadId: id }) === key,
+          )
+        : { environmentId: captain.environmentId, projectId: row.childShell.projectId };
+    const project = thread && projectOf(thread);
+    if (project === undefined || project.isScratch) continue;
+    named.set(row.key, project);
+    spans ||= project !== home && findSameRepositoryFolderProject(home, [project]) === undefined;
+  }
+  return spans ? named : new Map();
+}
+
+/** The same rows with the name each project has in the thread list. */
+export const captainRowProjectTitles = (
+  input: Parameters<typeof captainRowProjects>[0],
+  settings: ProjectGroupingSettings,
+): ReadonlyMap<string, string> =>
+  new Map(
+    Array.from(captainRowProjects(input), ([key, project]) => [
+      key,
+      resolveProjectDisplayTitle(project, input.projects, settings),
+    ]),
+  );
 
 /** The model a captain's thread runs on, by the name its picker has. */
 export function captainThreadModel(
