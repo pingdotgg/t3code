@@ -15,6 +15,7 @@ import {
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
+import { shortcutLabel } from "../keyboard/shortcutLabel.ts";
 import { ActionRow, ChoiceMenuRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
@@ -65,16 +66,16 @@ export function KeyboardScreen() {
           title={m(msg("Open command palette"))}
           onPress={() => openCommandPalette()}
         />
-        <GroupedRow title={m(msg("Command palette"))} detail="⌘K" />
-        <GroupedRow title={m(msg("New thread"))} detail="⌘N" />
-        <GroupedRow title={m(msg("Back"))} detail="⌘[" />
-        <GroupedRow title={m(msg("Jump to thread"))} detail="⌘1–9" />
-        <GroupedRow title={m(msg("Open files"))} detail="⇧⌘F" />
-        <GroupedRow title={m(msg("Open terminal"))} detail="⇧⌘T" />
-        <GroupedRow title={m(msg("Review changes"))} detail="⇧⌘R" />
-        <GroupedRow title={m(msg("Copy PR link or thread"))} detail="⇧⌘C" />
-        <GroupedRow title={m(msg("Next machine"))} detail="⇧⌘H" />
-        <GroupedRow title={m(msg("Arrange threads"))} detail="⌥⌘O" />
+        <GroupedRow title={m(msg("Command palette"))} detail={shortcutLabel("K")} />
+        <GroupedRow title={m(msg("New thread"))} detail={shortcutLabel("N")} />
+        <GroupedRow title={m(msg("Back"))} detail={shortcutLabel("[")} />
+        <GroupedRow title={m(msg("Jump to thread"))} detail={shortcutLabel("1–9")} />
+        <GroupedRow title={m(msg("Open files"))} detail={shortcutLabel("F", "shift")} />
+        <GroupedRow title={m(msg("Open terminal"))} detail={shortcutLabel("T", "shift")} />
+        <GroupedRow title={m(msg("Review changes"))} detail={shortcutLabel("R", "shift")} />
+        <GroupedRow title={m(msg("Copy PR link or thread"))} detail={shortcutLabel("C", "shift")} />
+        <GroupedRow title={m(msg("Next machine"))} detail={shortcutLabel("H", "shift")} />
+        <GroupedRow title={m(msg("Arrange threads"))} detail={shortcutLabel("O", "option")} />
       </GroupedSection>
     </SettingsPage>
   );

@@ -98,6 +98,7 @@ import {
   nextPaletteIndex,
 } from "./commandPaletteItems.ts";
 import { type HardwareKeyboardCommand, threadJumpIndex } from "./hardwareKeyboardCommands.ts";
+import { shortcutLabel } from "./shortcutLabel.ts";
 
 export const PALETTE_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -250,7 +251,7 @@ function PaletteRowView(props: PaletteListRow["item"]) {
         ) : null}
         {index < 9 ? (
           <Text fontSize={14} color={muted} textAlign="end" layout={{ minWidth: 32 }}>
-            {`⌘${index + 1}`}
+            {shortcutLabel(String(index + 1))}
           </Text>
         ) : null}
       </Pressable>
