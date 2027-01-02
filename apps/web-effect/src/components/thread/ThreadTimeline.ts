@@ -272,7 +272,9 @@ interface TimelineLayout {
 const isOwnMessage = (row: ThreadRow | undefined) =>
   row?._tag === "UserMessage" && row.attribution === null;
 
-const isOwnSteer = (row: ThreadRow | undefined) =>
+const isOwnSteer = (
+  row: ThreadRow | undefined,
+): row is Extract<ThreadRow, { readonly _tag: "UserMessage" }> =>
   row?._tag === "UserMessage" &&
   row.attribution === null &&
   (row.intent === "steer" || row.intent === "promoted_queued_to_steer");
@@ -315,7 +317,10 @@ function timelineLayout(rows: ReadonlyArray<ThreadRow>): TimelineLayout {
   const groupedWithNext = new Set<string>();
   const groupedWithPrevious = new Set<string>();
   rows.forEach((row, at) => {
-    if (isOwnSteer(row) && isOwnSteer(rows[at - 1])) continuesSteer.add(row.id);
+    const previous = rows[at - 1];
+    // A read steer's label does not cover an unread one below it.
+    if (isOwnSteer(row) && isOwnSteer(previous) && (!row.unread || previous.unread))
+      continuesSteer.add(row.id);
     if (!isOwnMessage(row)) return;
     if (isOwnMessage(rows[at + 1])) groupedWithNext.add(row.id);
     if (isOwnMessage(rows[at - 1])) groupedWithPrevious.add(row.id);

@@ -632,3 +632,37 @@ it.effect("keeps a cited plan the reader collapsed collapsed when its row remoun
     ),
   ),
 );
+
+it.effect("an unread steer below a read one keeps its own label, as apps/web (#69916)", () =>
+  Effect.gen(function* () {
+    const steer = (id: string, unread: boolean) =>
+      ThreadRow.UserMessage({
+        id,
+        messageId: id,
+        runId: null,
+        text: `steer ${id}`,
+        createdAt: "2026-11-01T12:00:00.000Z",
+        attachments: [],
+        images: [],
+        context: [],
+        guest: null,
+        attribution: null,
+        sender: null,
+        intent: "steer",
+        rewind: null,
+        unread,
+      });
+    const play = yield* HtmlPlay.make(HostedTimeline, {
+      ...props,
+      rows: [steer("read", false), steer("pending", true)],
+      scrollRequest: { rowId: null, nonce: 0 },
+    });
+    yield* play.expect(Locator.text("Steer · waiting to be read")).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.merge(Confirmations.layer, ImageLightbox.layer).pipe(
+        Layer.provideMerge(makePlayApp({ url: "/" })),
+      ),
+    ),
+  ),
+);
