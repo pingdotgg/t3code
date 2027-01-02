@@ -1,3 +1,4 @@
+import { tappedImageIndex } from "@t3tools/client-runtime/markdown-images";
 import { withHttpsScheme } from "@t3tools/client-runtime/pull-request-references";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import {
@@ -6,10 +7,11 @@ import {
 } from "@t3tools/client-runtime/pull-request-markdown";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { videoMimeType } from "@t3tools/shared/video";
 
 import type { ImageGalleryItem } from "../../routes.ts";
 import type { AssetUrlState } from "../../state/assets.ts";
-import { markdownParts } from "../markdown/markdownDocument.ts";
+import { extractInlineMarkdownImageUrls, markdownParts } from "../markdown/markdownDocument.ts";
 
 export const WEB_URL = /^(?:https?:)?\/\//i;
 
@@ -84,6 +86,11 @@ export function forgeImageGallery(
         : { title, url: source.url },
     );
   };
+  const addWritten = (href: string, alt?: string) => {
+    const url = resolveUrl(href);
+    const isVideo = videoMimeType({ name: url.split(/[?#]/)[0]!, mimeType: "" }) !== null;
+    if (WEB_URL.test(url) && !isVideo) add(url, alt);
+  };
   const visit = (list: ReadonlyArray<PullRequestBodySegment>) => {
     for (const seg of list) {
       if (seg.kind === "attachment" && seg.media !== "video") {
@@ -91,9 +98,9 @@ export function forgeImageGallery(
       } else if (seg.kind === "markdown") {
         // GitHub writes a dropped image as an `<img>` tag, which stays in the markdown.
         for (const part of markdownParts(seg.text)) {
-          if (part.kind !== "image") continue;
-          const url = resolveUrl(part.image.url);
-          if (WEB_URL.test(url)) add(url, part.image.alt);
+          if (part.kind === "image") addWritten(part.image.url, part.image.alt);
+          else if (part.kind === "markdown")
+            for (const href of extractInlineMarkdownImageUrls(part.text)) addWritten(href);
         }
       } else if (seg.kind === "table") {
         for (const row of seg.rows) {
@@ -111,5 +118,5 @@ export function forgeGalleryIndex(
   gallery: { items: ReadonlyArray<unknown>; indexByUrl: ReadonlyMap<string, number> },
   url: string,
 ) {
-  return gallery.items.length > 1 ? gallery.indexByUrl.get(url) : undefined;
+  return gallery.items.length > 1 ? tappedImageIndex(gallery.indexByUrl, url) : undefined;
 }

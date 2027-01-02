@@ -11,7 +11,7 @@ import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplat
 import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
-import { renderedImageDestination } from "@t3tools/client-runtime/markdown-images";
+import { tappedImageIndex } from "@t3tools/client-runtime/markdown-images";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import {
@@ -792,7 +792,7 @@ function openImageInPreview(
   },
   thumbnail?: NativeView | null,
 ) {
-  const index = gallery.indexByUrl.get(url);
+  const index = tappedImageIndex(gallery.indexByUrl, url);
   if (gallery.items.length > 1 && index !== undefined) {
     openImagePreview(
       navigation,
@@ -842,7 +842,6 @@ interface MessageMarkdownProps {
 const EMPTY_MEDIA_STATE = {
   gallery: { items: [], indexByUrl: new Map<string, number>() } as MessageImageGallery,
   inlineAssets: [] as ReadonlyArray<InlineAssetEntry>,
-  inlineHrefs: new Set<string>(),
   videoLinks: null,
 };
 
@@ -956,7 +955,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
   );
 
-  const { gallery, inlineAssets, inlineHrefs, videoLinks } = useMemo(() => {
+  const { gallery, inlineAssets, videoLinks } = useMemo(() => {
     if (!text.includes("![") && !/<img\b/i.test(text)) return EMPTY_MEDIA_STATE;
     const parts = markdownParts(text);
     const images: MarkdownImage[] = [];
@@ -965,13 +964,14 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       string,
       Extract<ResolvedMessageMedia, { kind: "direct-video" | "environment-video" }>
     >();
-    const inlineHrefs = new Set<string>();
+    const seenNested = new Set<string>();
     for (const part of parts) {
       if (part.kind === "image") {
         images.push(part.image);
       } else if (part.kind === "markdown") {
         for (const href of extractInlineMarkdownImageUrls(part.text)) {
-          if (inlineHrefs.has(href) || videos.has(href)) continue;
+          if (seenNested.has(href)) continue;
+          seenNested.add(href);
           const resolved = resolveMessageMedia(href, "", mediaContext);
           if (resolved.kind === "direct-video" || resolved.kind === "environment-video") {
             videos.set(href, resolved);
@@ -989,14 +989,6 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
             });
           }
           if (resolved.kind === "environment-image" || resolved.kind === "direct-image") {
-            // A direct image the renderer reports as written needs no mapping, nor a remount.
-            if (
-              resolved.kind === "environment-image" ||
-              resolved.forgeResource !== undefined ||
-              renderedImageDestination(href) !== href
-            ) {
-              inlineHrefs.add(href);
-            }
             images.push({ url: href, alt: "" });
           }
         }
@@ -1005,7 +997,6 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     return {
       gallery: buildMessageImageGallery(images, mediaContext),
       inlineAssets: nestedAssets,
-      inlineHrefs,
       videoLinks: videos.size ? inlineVideoLinks(text, videos) : null,
     };
   }, [text, mediaContext]);
@@ -1144,7 +1135,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         : undefined,
     [threadRef.environmentId, sourceThreadId, sourceItemId],
   );
-  if (inlineHrefs.size > 0) {
+  if (inlineAssets.length > 0) {
     return (
       <InlineResolvedMarkdown
         mathScrollKey={mathScrollKey}
@@ -1152,8 +1143,6 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
         inlineAssets={inlineAssets}
-        inlineHrefs={inlineHrefs}
-        galleryIndex={gallery.indexByUrl}
         onLinkPress={openInlineLink}
         linkMenusJson={linkMenusJson}
         onCite={props.onCite}

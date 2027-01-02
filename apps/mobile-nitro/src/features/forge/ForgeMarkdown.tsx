@@ -1,6 +1,7 @@
 import { changeRequestMediaHost } from "@t3tools/client-runtime/source-control-clients";
 import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
+import { tappedImageIndex } from "@t3tools/client-runtime/markdown-images";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import {
   expandGithubEmojiAliasesInMarkdown,
@@ -305,6 +306,24 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     [segments, location, resolveUrl],
   );
 
+  const onImagePress = useCallback(
+    (href: string) => {
+      const index = tappedImageIndex(gallery.indexByUrl, resolveUrl(href));
+      const item = index === undefined ? undefined : gallery.items[index];
+      if (location === null || item === undefined) {
+        onLinkPress(href);
+        return;
+      }
+      openImagePreview(navigation, {
+        environmentId: location.environmentId,
+        title: item.title,
+        items: gallery.items,
+        initialIndex: index,
+      });
+    },
+    [gallery, location, navigation, onLinkPress, resolveUrl],
+  );
+
   const renderImage = useCallback(
     (image: MarkdownImage) => {
       const url = resolveUrl(image.url);
@@ -326,6 +345,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
       variant: "forge" as const,
       text: segment.text,
       onLinkPress,
+      onImagePress,
       onTaskListItemPress: props.onTaskListItemPress,
       renderImage,
     };
@@ -351,8 +371,6 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
             ])}
             environmentId={location.environmentId}
             inlineAssets={Array.from(assets.values())}
-            inlineHrefs={new Set(assets.keys())}
-            galleryIndex={gallery.indexByUrl}
             {...markdown}
           />
         );

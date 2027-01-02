@@ -1,8 +1,5 @@
 import { appLinkIcon } from "@t3tools/client-runtime/app-links";
-import {
-  markdownImageDestinations,
-  markdownMediaDestination,
-} from "@t3tools/client-runtime/markdown-images";
+import { markdownMediaDestination } from "@t3tools/client-runtime/markdown-images";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { splitCodexArtifactTemplateMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
@@ -1164,7 +1161,11 @@ function mediaMarkdown(alt: string, destination: string, kind: "image" | "link")
   return `${kind === "image" ? "!" : ""}[${escapedAlt}](<${destination}>)`;
 }
 
-/** Replace only resolved destinations before splitting out block images. Convert all HTML images at native render. */
+/**
+ * Rewrites image destinations using `replacements`
+ * (e.g. substituting local host paths in lists/tables/blockquotes with signed server asset URLs),
+ * and turns every HTML `<img>` into a Markdown image, which the native renderer would show as text.
+ */
 export function rewriteInlineMarkdownImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
@@ -1237,7 +1238,7 @@ export function rewriteInlineMarkdownImageUrls(
       const tag = ch === "<" ? htmlImgTagAt(line, pos) : null;
       if (tag !== null) {
         const parsed = parseHtmlImgTag(tag);
-        if (parsed !== null && (replacements.size === 0 || replacements.has(parsed.url))) {
+        if (parsed !== null) {
           out += source.slice(cursor, pos);
           const destination = markdownMediaDestination(replacements.get(parsed.url) ?? parsed.url);
           out += mediaMarkdown(parsed.alt, destination, "image");
@@ -1261,27 +1262,13 @@ export function rewriteInlineMarkdownImageUrls(
     out += markdown.slice(cursor, start) + rewritten;
     cursor = start + line.length;
   });
-  return cursor === 0 ? markdown : out + markdown.slice(cursor);
+  const result = cursor === 0 ? markdown : out + markdown.slice(cursor);
+  return videos?.size && (hasHtmlImage || replacements.size)
+    ? rewriteInlineMarkdownImageUrls(result, replacements)
+    : result;
 }
 
 const NO_REPLACEMENTS: ReadonlyMap<string, string> = new Map();
-
-export function inlineImageLinks(
-  markdown: string,
-  signedByHref: ReadonlyMap<string, string>,
-  inlineHrefs: ReadonlySet<string>,
-  galleryIndex: ReadonlyMap<string, number>,
-) {
-  const { replacements, originalHref } = markdownImageDestinations(
-    signedByHref,
-    inlineHrefs,
-    galleryIndex,
-  );
-  return {
-    text: replacements.size ? rewriteInlineMarkdownImageUrls(markdown, replacements) : markdown,
-    originalHref,
-  };
-}
 
 /** Native callbacks identify a link only by its rendered destination. */
 export function inlineVideoLinks<T extends { readonly name: string }>(

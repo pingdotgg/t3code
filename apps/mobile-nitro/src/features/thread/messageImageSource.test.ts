@@ -1,3 +1,4 @@
+import { hrefsBySignedUrl, tappedImageIndex } from "@t3tools/client-runtime/markdown-images";
 import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
@@ -6,8 +7,8 @@ import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUr
 import { galleryAssetUrl } from "../forge/forgeMediaSource.ts";
 import {
   extractInlineMarkdownImageUrls,
-  inlineImageLinks,
   markdownParts,
+  rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
 import { buildMessageImageGallery, resolveMessageMedia } from "./messageImageSource.ts";
 
@@ -210,17 +211,14 @@ describe("buildMessageImageGallery", () => {
     ]);
     const images = extractInlineMarkdownImageUrls(text).map((url) => ({ url, alt: "" }));
     const { indexByUrl } = buildMessageImageGallery(images, baseContext);
-    const inline = markdownParts(text).flatMap((part) =>
-      part.kind === "markdown" ? extractInlineMarkdownImageUrls(part.text) : [],
-    );
-    const links = inlineImageLinks(text, signed, new Set(inline), indexByUrl);
-    const [block, list] = markdownParts(links.text);
+    const [block, list] = markdownParts(rewriteInlineMarkdownImageUrls(text, signed));
     if (block?.kind !== "image" || list?.kind !== "markdown") {
       throw new Error("Expected image and list");
     }
     const taps = [block.image.url, ...extractInlineMarkdownImageUrls(list.text)];
     expect(taps).toEqual(["https://env/signed/0", ...signed.values()]);
-    expect(taps.map((url) => indexByUrl.get(links.originalHref(url)))).toEqual([0, 0, 1]);
+    const hrefs = hrefsBySignedUrl(signed);
+    expect(taps.map((url) => tappedImageIndex(indexByUrl, hrefs.get(url)!))).toEqual([0, 0, 1]);
   });
 
   it("keeps a direct fallback for every forge image when signing fails", () => {
