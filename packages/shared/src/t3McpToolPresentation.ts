@@ -576,6 +576,11 @@ type SummaryInput = Readonly<Record<string, unknown>>;
 const asSummaryInput = (input: unknown): SummaryInput | undefined =>
   typeof input === "object" && input !== null ? (input as SummaryInput) : undefined;
 
+export function readScheduledTaskId(input: unknown): unknown {
+  const fields = asSummaryInput(input);
+  return fields?.scheduledTaskId ?? asSummaryInput(fields?.args)?.scheduledTaskId;
+}
+
 /** Action tools present each call as the single-purpose tool its action replaced. */
 const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefined>> = {
   preview_act: (action) => `preview_${action}`,
@@ -608,10 +613,7 @@ export function resolveT3McpToolDefinition(
   ) {
     return T3_MCP_TOOLS.t3_thread_configuration!;
   }
-  if (
-    name === "schedule_task" &&
-    (fields?.scheduledTaskId ?? asSummaryInput(fields?.args)?.scheduledTaskId) != null
-  ) {
+  if (name === "schedule_task" && readScheduledTaskId(input) != null) {
     return T3_MCP_TOOLS.update_scheduled_task!;
   }
   const action = fields?.action;
