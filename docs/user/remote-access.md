@@ -48,6 +48,8 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.
 
+**No project** threads are not balanced by default. To balance them too, pick **Auto balance** under **Run on** in a **No project** draft. Later drafts keep that choice until you pick a machine. When the desktop app creates a draft to open a link in its built-in browser, the draft stays on the machine that opened the browser tab.
+
 ## Desktop-managed SSH
 
 Choose **Settings → Environments → Add environment → SSH** and enter a host or SSH alias. For Duo or 2FA on macOS/Linux enable SSH `ControlMaster` and connect from a terminal first.

@@ -167,7 +167,10 @@ export function DesktopWebLinkCoordinator() {
     }
     const project = await openScratchProject(environmentId, gt`Could not open the link`);
     if (!project) return null;
-    const opened = await openThread(scopeProjectRef(project.environmentId, project.id));
+    // The browser tab opens on this machine, so the draft stays with it.
+    const opened = await openThread(scopeProjectRef(project.environmentId, project.id), {
+      environmentSelection: "manual",
+    });
     if (!opened) {
       reportFailure(url);
       return null;
