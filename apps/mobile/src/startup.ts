@@ -1,4 +1,3 @@
-import { letFibersGoFirst, runWhenFibersWait } from "@t3tools/client-runtime/platform";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import {
   holdUpdateGroupsForLaunch,
@@ -29,6 +28,7 @@ import {
   openLaunchPaintGateInBackground,
   shutLaunchPaintGate,
 } from "./lib/launchPaintGate";
+import { letFibersGoFirst, runWhenFibersWait } from "./lib/fiberScheduling";
 import { whenLaunchSplashHidden } from "./lib/launch-splash";
 import { readLaunchURL } from "./lib/launchURL";
 import { readLaunchThreadRowSync } from "./persistence/mobile-database";

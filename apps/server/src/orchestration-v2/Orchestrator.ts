@@ -7699,8 +7699,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         ? command.checksPending
                         : existing.snapshot?.checksState === "pending" ||
                           existing.endedWatch?.checksPending === true) && { checksPending: true }),
+                      // A caller that read the host says what it found; the clients' watch buttons
+                      // only know the link's last sync.
                       ...(command.type === "thread.pull-request.watch" &&
-                        command.checksUnknown && { checksUnknown: true }),
+                        (command.checksUnknown ??
+                          (command.checksPending === undefined &&
+                            existing.snapshot?.checksState == null)) && { checksUnknown: true }),
                       ...(existing.endedWatch?.checksAwaitedSince !== undefined && {
                         checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
                       }),
