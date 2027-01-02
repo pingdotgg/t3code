@@ -102,6 +102,7 @@ describe("thread workflows", () => {
       }),
     ).toBe(true);
     expect(threadSupportsProviderHandoff({ ...projection, providerThreads: [] })).toBe(false);
+    expect(threadSupportsProviderHandoff(null)).toBe(true);
   });
 
   it("keeps provider switching after the next-turn selection moved to another provider", () => {

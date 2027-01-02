@@ -206,10 +206,11 @@ export function threadCanSteer(
   });
 }
 
+/** A thread whose detail has not loaded stays switchable; the server decides the handoff on send. */
 export function threadSupportsProviderHandoff(
   projection: ProviderSessionSource | null | undefined,
 ): boolean {
-  if (projection == null) return false;
+  if (projection == null) return true;
   const session = resolveThreadProviderSession(projection);
   if (session !== null) {
     return session.capabilities.sessions.supportsProviderSwitchingViaHandoff;
