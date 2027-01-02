@@ -393,8 +393,10 @@ interface TerminalSessionState {
 
 interface SharedQuery {
   readonly sequence: number;
-  readonly kind: string;
-  answeredBy?: string;
+  readonly key: string;
+  answered: boolean;
+  /** Viewers whose reply arrived, passed on or not. */
+  readonly repliedBy: string[];
 }
 
 interface TerminalGrid {
@@ -683,52 +685,70 @@ function recordOmittedQueries(session: TerminalSessionState, sequence: number, d
   session.omittedQueries = queries;
 }
 
-const QUERY_KINDS: ReadonlyArray<{
-  readonly kind: string;
-  readonly query: RegExp;
-  readonly reply: RegExp;
-}> = [
-  { kind: "cursor", query: /^\x1b\[\??6n$/, reply: /^\x1b\[\??[\d;]+R$/ },
-  { kind: "status", query: /^\x1b\[5n$/, reply: /^\x1b\[[03]n$/ },
-  { kind: "attributes", query: /^\x1b\[[>=]?[\d;]*c$/, reply: /^\x1b(?:\[[?>][\d;]*c$|P!\|)/ },
-  { kind: "mode", query: /^\x1b\[\??\d+\$p$/, reply: /^\x1b\[\??\d+;\d+\$y$/ },
-  { kind: "keyboard", query: /^\x1b\[\?u$/, reply: /^\x1b\[\?\d+u$/ },
-  { kind: "version", query: /^\x1b\[>\d*q$/, reply: /^\x1bP>\|/ },
-  { kind: "setting", query: /^\x1bP\$q/, reply: /^\x1bP[01]\$r/ },
-  { kind: "capability", query: /^\x1bP\+q/, reply: /^\x1bP[01]\+r/ },
-  { kind: "color", query: /^\x1b\](?:4|1[0-2]);.*\?/s, reply: /^\x1b\](?:4;\d+|1[0-2]);rgb:/ },
+// Each pair's group names the same subject, such as the mode, so a reply finds its own query.
+const QUERY_REPLIES: ReadonlyArray<{ readonly query: RegExp; readonly reply: RegExp }> = [
+  { query: /^\x1b\[(\??)6n$/, reply: /^\x1b\[(\??)[\d;]+R$/ },
+  { query: /^\x1b\[()5n$/, reply: /^\x1b\[()[03]n$/ },
+  { query: /^\x1b(?:\[()[\d;]*c|Z)$/, reply: /^\x1b\[()\?[\d;]*c$/ },
+  { query: /^\x1b\[(>)[\d;]*c$/, reply: /^\x1b\[(>)[\d;]*c$/ },
+  { query: /^\x1b\[()=[\d;]*c$/, reply: /^\x1bP()!\|/ },
+  { query: /^\x1b\[(\??\d+)\$p$/, reply: /^\x1b\[(\??\d+);\d+\$y$/ },
+  { query: /^\x1b\[()\?u$/, reply: /^\x1b\[()\?\d+u$/ },
+  { query: /^\x1b\[()>\d*q$/, reply: /^\x1bP()>\|/ },
+  { query: /^\x1bP()\$q/, reply: /^\x1bP()[01]\$r/ },
+  { query: /^\x1b\](1[0-2]);\?/, reply: /^\x1b\](1[0-2]);rgb:/ },
+  { query: /^\x1b\]4;(\d+);\?/, reply: /^\x1b\]4;(\d+);rgb:/ },
 ];
+
+function queryKey(side: "query" | "reply", data: string): string | undefined {
+  for (const [index, pair] of QUERY_REPLIES.entries()) {
+    const match = pair[side].exec(data);
+    if (match) return `${index}:${match[1] ?? ""}`;
+  }
+  return undefined;
+}
 
 function recordSharedQueries(
   session: TerminalSessionState,
   sequence: number,
   queries: ReadonlyArray<string>,
 ) {
-  for (const { kind, query } of QUERY_KINDS) {
-    if (queries.some((data) => query.test(data))) session.sharedQueries.push({ sequence, kind });
+  for (const query of queries) {
+    const key = queryKey("query", query);
+    if (key) session.sharedQueries.push({ sequence, key, answered: false, repliedBy: [] });
   }
   session.sharedQueries.splice(0, session.sharedQueries.length - MAX_SHARED_QUERIES);
 }
 
-/** Removes the replies in `data` whose query another viewer already answered. */
+/**
+ * Removes the replies in `data` whose query was already answered. A viewer replies in order, so a
+ * reply belongs to the oldest matching query it was handed and has not replied to. A reply without
+ * one passes. Replies the caller drops still count, or the viewer's next one would match too early.
+ */
 function dropAnsweredReplies(
   session: TerminalSessionState,
   viewerId: string,
-  delivered: number,
+  delivered: DeliveredOutput | undefined,
   data: string,
+  accepted: boolean,
 ): string {
-  if (session.sharedQueries.length === 0) return data;
+  if (session.sharedQueries.length === 0) return accepted ? data : "";
   // Android batches replies. ESC \ ends one; any other ESC starts the next.
   return data
     .split(/(?=\x1b(?!\\))/)
     .filter((reply) => {
-      const kind = QUERY_KINDS.find((entry) => entry.reply.test(reply))?.kind;
-      const asked = session.sharedQueries.filter(
-        (query) => query.kind === kind && query.sequence <= delivered,
+      const key = queryKey("reply", reply);
+      const query = session.sharedQueries.find(
+        (asked) =>
+          asked.key === key &&
+          !asked.repliedBy.includes(viewerId) &&
+          (delivered === undefined ||
+            (asked.sequence > delivered.since && asked.sequence <= delivered.sequence)),
       );
-      const answeredBy = asked.at(-1)?.answeredBy;
-      if (answeredBy !== undefined && answeredBy !== viewerId) return false;
-      for (const query of asked) query.answeredBy ??= viewerId;
+      if (!query) return accepted;
+      query.repliedBy.push(viewerId);
+      if (!accepted || query.answered) return false;
+      query.answered = true;
       return true;
     })
     .join("");
@@ -780,6 +800,8 @@ function cursorPositionReport(session: TerminalSessionState): string | null {
 interface DeliveredOutput {
   readonly sequence: number;
   readonly generation: string | null;
+  /** Its last snapshot, which carries no queries, so it answers only later ones. */
+  readonly since: number;
 }
 
 function omittedQueriesFor(
@@ -1826,7 +1848,7 @@ const UNKEPT_SEQUENCE_START = /\u001b(?!\[[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))
 const MAX_HELD_SEQUENCE_LENGTH = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
 // ESC and four intermediates: libghostty ignores every intermediate past the fourth.
 const MAX_HELD_ESCAPE_LENGTH = 5;
-const MAX_SHARED_QUERIES = 64;
+const MAX_SHARED_QUERIES = 128;
 const MAX_OMITTED_QUERIES_LENGTH = 4096;
 const CURSOR_QUERY = "\u001b[6n";
 // Leads the held text of a string or CSI that outgrew its limit and stays out of history. Only its
@@ -4891,7 +4913,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         const { sequence, sessionGeneration } = event.snapshot;
         const next =
           sequence !== undefined && sessionGeneration !== undefined
-            ? { sequence, generation: sessionGeneration }
+            ? { sequence, generation: sessionGeneration, since: sequence }
             : undefined;
         const resends =
           next !== undefined &&
@@ -4900,7 +4922,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         if (resends) snapshotted = next;
         else delivered = next;
       } else if (event.type === "cleared" && event.sequence !== undefined) {
-        delivered = { sequence: event.sequence, generation: null };
+        delivered = {
+          sequence: event.sequence,
+          generation: null,
+          since: delivered?.since ?? event.sequence,
+        };
       } else if (event.type === "cleared" || event.type === "closed") {
         delivered = undefined;
       } else if (delivered && "sequence" in event && event.sequence !== undefined) {
@@ -5038,7 +5064,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
+    const accepted = !input.reply || acceptsQueryReply(sessionKey, viewerId);
     const isReply = input.reply === true || input.replyUnlessAnswered === true;
     const delivered =
       viewerId === undefined
@@ -5046,9 +5072,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
     const data =
       isReply && viewerId !== undefined
-        ? dropAnsweredReplies(session, viewerId, delivered?.sequence ?? Infinity, input.data)
+        ? dropAnsweredReplies(session, viewerId, delivered, input.data, accepted)
         : input.data;
-    if (isReply && !data) return;
+    if (!accepted || (isReply && !data)) return;
     // Every viewer's emulator answers the queries it was handed, and older mobile clients send
     // replies as unmarked writes, so any write retires them; a viewer that missed them must not
     // answer again.

@@ -943,8 +943,36 @@ it.layer(
       yield* phone("\x1b[?12;2$y\x1bP1$r0m\x1b\\");
       yield* web("desktop", "\x1b[?12;2$y");
       yield* web("desktop", "\x1bP1$r0m\x1b\\");
+      yield* ask(`${cursorQuery}\x1b[18t`);
+      yield* web("desktop", "\x1b[2;4R");
+      yield* web("browser", "\x1b[2;4R");
       yield* phone(`\x1b[2;4R${grid}`);
-      expect(process.writes.slice(2)).toEqual(["\x1b[?12;2$y\x1bP1$r0m\x1b\\", grid]);
+      expect(process.writes.splice(2)).toEqual(["\x1b[?12;2$y\x1bP1$r0m\x1b\\", "\x1b[2;4R", grid]);
+
+      // The phone's late answer to one query must not stand in for the next.
+      yield* ask("\x1b[6n\x1b[?12$p");
+      yield* web("desktop", "\x1b[3;1R");
+      yield* web("desktop", "\x1b[?12;1$y");
+      yield* ask("\x1b[6n\x1b[?25$p");
+      yield* phone("\x1b[3;2R\x1b[?12;2$y");
+      yield* web("desktop", "\x1b[4;1R");
+      yield* web("desktop", "\x1b[?25;1$y");
+      yield* phone("\x1b[4;2R\x1b[?25;2$y");
+      expect(process.writes.splice(2)).toEqual([
+        "\x1b[3;1R",
+        "\x1b[?12;1$y",
+        "\x1b[4;1R",
+        "\x1b[?25;1$y",
+      ]);
+
+      // The browser replied to only some queries, and takes over once the desktop leaves.
+      yield* web("browser", "\x1b[3;3R");
+      yield* web("browser", "\x1b[4;3R");
+      stopDesktop();
+      yield* ask(cursorQuery);
+      yield* web("browser", "\x1b[5;3R");
+      yield* phone("\x1b[5;2R");
+      expect(process.writes.splice(2)).toEqual(["\x1b[5;3R"]);
     }),
   );
 
