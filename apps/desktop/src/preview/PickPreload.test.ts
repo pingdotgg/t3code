@@ -530,3 +530,74 @@ it.each(["shift-click", "erase"] as const)(
     }
   },
 );
+
+it.each(["shift-click", "erase"] as const)(
+  "preserves a focused style draft when removing a later selected element via %s",
+  (removal) => {
+    const first = document.body.appendChild(document.createElement("div"));
+    const second = document.body.appendChild(document.createElement("div"));
+    first.style.padding = "0px";
+    second.style.padding = "8px";
+    first.getBoundingClientRect = () => new DOMRect(10, 10, 200, 100);
+    second.getBoundingClientRect = () => new DOMRect(250, 10, 50, 50);
+    const pointHits = new Map<string, Element>([
+      ["20,20", first],
+      ["260,20", second],
+    ]);
+    document.elementsFromPoint = (x, y) => {
+      const hit = pointHits.get(`${x},${y}`);
+      return hit ? [hit] : [];
+    };
+    const shadowRoot = startAnnotation();
+    try {
+      const click = (clientX: number, clientY: number, shiftKey = false) =>
+        document.body.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            button: 0,
+            clientX,
+            clientY,
+            shiftKey,
+            bubbles: true,
+          }),
+        );
+      click(20, 20);
+      click(260, 20, true);
+
+      const expand = shadowRoot.querySelector<HTMLButtonElement>(
+        'button[aria-label="Expand annotation editor"]',
+      );
+      const paddingInput = Array.from(shadowRoot.querySelectorAll<HTMLLabelElement>("label"))
+        .find((label) => label.firstElementChild?.textContent === "Padding")
+        ?.querySelector<HTMLInputElement>("input");
+      if (!expand || !paddingInput) {
+        throw new Error("style controls not found");
+      }
+
+      expand.click();
+      expect(paddingInput.value).toBe("0px");
+
+      if (removal === "erase") {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", code: "KeyE" }));
+      }
+      paddingInput.focus();
+      paddingInput.value = "24px";
+      paddingInput.dispatchEvent(new Event("input"));
+      expect(shadowRoot.activeElement).toBe(paddingInput);
+
+      if (removal === "shift-click") {
+        click(260, 20, true);
+      } else {
+        click(260, 20);
+      }
+
+      expect(paddingInput.value).toBe("24px");
+      paddingInput.dispatchEvent(new Event("change"));
+      expect(first.style.getPropertyValue("padding")).toBe("24px");
+      expect(second.style.getPropertyValue("padding")).toBe("8px");
+    } finally {
+      for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+      first.remove();
+      second.remove();
+    }
+  },
+);

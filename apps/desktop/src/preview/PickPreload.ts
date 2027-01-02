@@ -1161,8 +1161,9 @@ function startAnnotation(
   const toggleSelected = (element: Element, additive: boolean): void => {
     const existing = selected.get(element);
     if (existing) {
+      const wasFirst = selected.values().next().value === existing;
       removeSelected(existing);
-      if (editorExpanded) syncStyleControls();
+      if (wasFirst && editorExpanded) syncStyleControls();
     } else {
       if (!additive) {
         for (const target of Array.from(selected.values())) removeSelected(target);
@@ -1622,8 +1623,9 @@ function startAnnotation(
         return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
       });
     const removeTarget = (target: SelectedElement): boolean => {
+      const wasFirst = selected.values().next().value === target;
       removeSelected(target);
-      if (editorExpanded) syncStyleControls();
+      if (wasFirst && editorExpanded) syncStyleControls();
       updateStatus();
       return true;
     };
