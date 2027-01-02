@@ -1734,8 +1734,6 @@ function ChatsContent() {
   };
   // Android keeps Environment and Project in this menu; iOS shows them as chips above the list.
   const headerFilterGroups = Platform.OS === "android" && environmentCount > 0 ? chipGroups : [];
-  const searchHistory = preferences.threadSearchHistory;
-  const showSearchRecents = searchOpen && query === "" && searchHistory.length > 0;
   const openEnvironments = () =>
     openAppLink({ kind: "settings", screen: { name: "Environments" } });
   const openAddEnvironment = () =>
@@ -1932,19 +1930,14 @@ function ChatsContent() {
             : {})}
         />
       )}
-      {showSearchRecents ? (
-        <View
-          layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-          style={{ background: inSidebar ? theme.drawer : theme.screen }}
-        >
-          <ThreadSearchRecents
-            searches={searchHistory}
-            sidebarPane={inSidebar}
-            onSelect={searchField.setText}
-            onClear={() => void savePreferences({ threadSearchHistory: [] })}
-          />
-        </View>
-      ) : null}
+      <ThreadSearchRecents
+        active={searchOpen}
+        hasQuery={searchQuery !== ""}
+        searches={preferences.threadSearchHistory}
+        sidebarPane={inSidebar}
+        onSelect={searchField.setText}
+        onClear={() => void savePreferences({ threadSearchHistory: [] })}
+      />
       {selectionMode ? (
         <ThreadListSelectionBar
           plan={bulkPlan}

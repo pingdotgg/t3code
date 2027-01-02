@@ -72,6 +72,7 @@ import { EXCLUDE_NUL_FILES, isNulFile, isNulFileFailure } from "./gitNulFiles.ts
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
+import { settleCheckout, startedOnlyGit } from "./settleCheckout.ts";
 import { decodeUtf16, utf16ReviewDiff } from "./utf16ReviewDiff.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
@@ -5112,6 +5113,45 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   };
 
+  // Puts `copyPath` in the index's place under index.lock, unless the index changed since
+  // `expectedKey`. Returns the new index's key.
+  const replaceIndex = <E>(
+    copyPath: string,
+    indexPath: string,
+    expectedKey: string,
+    onFailure: (cause: unknown) => E,
+  ) => {
+    const lockPath = `${indexPath}.lock`;
+    let heldLock: string | undefined;
+    return Effect.try({
+      // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
+      try: () => {
+        const lock = NodeFS.openSync(lockPath, "wx");
+        try {
+          try {
+            heldLock = indexLockIdentity(NodeFS.fstatSync(lock, { bigint: true }));
+          } finally {
+            NodeFS.closeSync(lock);
+          }
+          if (lockedIndexKey(indexPath) !== expectedKey) return undefined;
+          // Rename the copy to keep its timestamp and avoid a shared inode.
+          NodeFS.renameSync(copyPath, indexPath);
+          return lockedIndexKey(indexPath);
+        } finally {
+          NodeFS.rmSync(lockPath, { force: true });
+          heldLock = undefined;
+        }
+      },
+      catch: onFailure,
+    }).pipe(
+      Effect.ensuring(
+        Effect.suspend(() =>
+          heldLock === undefined ? Effect.void : releaseIndexLock(lockPath, heldLock),
+        ),
+      ),
+    );
+  };
+
   // Refresh a private copy so status reads can save stale stat data without holding index.lock
   // while Git re-hashes files. Hard links and byte-identical swaps can both wake the index watcher.
   let indexRefreshCopies = 0;
@@ -5208,36 +5248,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             recordRefreshedIndexKey(indexPath, original.key, recordedAtSec);
             return;
           }
-          const lockPath = `${indexPath}.lock`;
-          let heldLock: string | undefined;
-          yield* Effect.try({
-            // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
-            try: () => {
-              const lock = NodeFS.openSync(lockPath, "wx");
-              try {
-                try {
-                  heldLock = indexLockIdentity(NodeFS.fstatSync(lock, { bigint: true }));
-                } finally {
-                  NodeFS.closeSync(lock);
-                }
-                // Rename the file Git wrote to keep its timestamp and avoid a shared inode.
-                if (lockedIndexKey(indexPath) === original.key) {
-                  NodeFS.renameSync(copyPath, indexPath);
-                  recordRefreshedIndexKey(indexPath, lockedIndexKey(indexPath), recordedAtSec);
-                }
-              } finally {
-                NodeFS.rmSync(lockPath, { force: true });
-                heldLock = undefined;
-              }
-            },
-            catch: saveFailed,
-          }).pipe(
-            Effect.ensuring(
-              Effect.suspend(() =>
-                heldLock === undefined ? Effect.void : releaseIndexLock(lockPath, heldLock),
-              ),
-            ),
-          );
+          const key = yield* replaceIndex(copyPath, indexPath, original.key, saveFailed);
+          if (key !== undefined) recordRefreshedIndexKey(indexPath, key, recordedAtSec);
         }),
       ({ copyPath }) =>
         removeIndexRefreshCopy(copyPath).pipe(
@@ -11192,6 +11204,54 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return patterns.stdout;
   });
 
+  // False when Git has to re-read the files.
+  const settleNewWorktree = Effect.fn("GitVcsDriver.createWorktree.settle")(
+    function* (worktreePath: string, tracePath: string, commands: number) {
+      if (!startedOnlyGit(yield* fileSystem.readFileString(tracePath), commands)) return false;
+      const index = yield* runGitStdout("GitVcsDriver.createWorktree.indexPath", worktreePath, [
+        "rev-parse",
+        "--git-path",
+        "index",
+      ]);
+      const indexPath = path.resolve(worktreePath, index.trim());
+      const failed = (cause: unknown) =>
+        new GitCommandError({
+          operation: "GitVcsDriver.createWorktree.settle",
+          command: "swap settled index",
+          cwd: worktreePath,
+          detail: "Failed to save the settled worktree index.",
+          cause,
+        });
+      const now = yield* Clock.currentTimeMillis;
+      return yield* Effect.acquireUseRelease(
+        Effect.sync(() => indexRefreshCopyPath(indexPath, now, ++indexRefreshCopies)),
+        (copyPath) =>
+          Effect.gen(function* () {
+            const { key, mtimeNs } = yield* Effect.tryPromise({
+              try: () => indexFileStamp(indexPath),
+              catch: failed,
+            });
+            const indexSecond = Number(mtimeNs / 1_000_000_000n);
+            if (
+              !(yield* settleCheckout({ root: worktreePath, indexPath, indexSecond, copyPath }))
+            ) {
+              return false;
+            }
+            return (yield* replaceIndex(copyPath, indexPath, key, failed)) !== undefined;
+          }),
+        (copyPath) =>
+          removeIndexRefreshCopy(copyPath).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+          ),
+      );
+    },
+    Effect.timeoutOption(WORKTREE_INDEX_REFRESH_TIMEOUT_MS),
+    Effect.map(Option.getOrElse(() => false)),
+    Effect.catch((cause) =>
+      Effect.logDebug("new worktree files could not be settled", { cause }).pipe(Effect.as(false)),
+    ),
+  );
+
   // A checkout stamps most files in the second it writes the index, and Git re-reads every file
   // stamped in the index's own second or later ("racily clean") on each status, diff and add.
   // T3's own git calls never rewrite a worktree's index, so refresh it once.
@@ -11812,6 +11872,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let createdBranch = false;
     let claimed = false;
     let pickedPath: string | undefined;
+    let settled = false;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
     const { worktreePath, cloned } = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
@@ -11885,6 +11946,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (commitSha === early.commitSha && (yield* taken))
             return { worktreePath, cloned: null };
         }
+        // Git on Windows records other stat data than Node reads, and macOS is untested. The cache
+        // drops its copy of a checkout whose files and index disagree.
+        const tracePath =
+          hostPlatform === "linux" && !fastCheckout
+            ? yield* fileSystem
+                .makeTempFileScoped({ prefix: "t3code-git-trace2-" })
+                .pipe(Effect.orElseSucceed(() => undefined))
+            : undefined;
+        const traceEnv = tracePath === undefined ? {} : { GIT_TRACE2_EVENT: tracePath };
+        const checkoutOptions = {
+          ...checkoutProgressOptions,
+          env: { ...checkoutProgressOptions.env, ...traceEnv },
+        };
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
           input.cwd,
@@ -11908,7 +11982,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             // Hooks and filter drivers may print without bound; only progress lines are read.
             appendTruncationMarker: true,
             keepLineCallbacksAfterTruncation: true,
-            ...(sparsePatterns === null ? checkoutProgressOptions : {}),
+            ...(sparsePatterns === null ? checkoutOptions : { env: traceEnv }),
           },
         );
         const sparseCheckout =
@@ -11920,7 +11994,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   "GitVcsDriver.createWorktree.sparseCheckout",
                   worktreePath,
                   ["sparse-checkout", "set", "--no-cone", "--stdin"],
-                  { stdin: sparsePatterns, writesSharedConfig: true },
+                  { stdin: sparsePatterns, writesSharedConfig: true, env: traceEnv },
                 );
                 yield* executeGitWithStableDiagnostics(
                   "GitVcsDriver.createWorktree.checkout",
@@ -11931,7 +12005,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     timeoutMs: null,
                     appendTruncationMarker: true,
                     keepLineCallbacksAfterTruncation: true,
-                    ...checkoutProgressOptions,
+                    ...checkoutOptions,
                   },
                 );
               }).pipe(
@@ -11969,6 +12043,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ? checkoutCache.schedule(worktreePath, cacheGeneration, checkoutWorkers)
               : Effect.void,
           ),
+          // Before anyone is told of the folder, so that nothing else writes to it.
+          Effect.tap(
+            tracePath === undefined
+              ? Effect.void
+              : // A sparse worktree takes three commands.
+                settleNewWorktree(worktreePath, tracePath, sparsePatterns === null ? 1 : 3).pipe(
+                  Effect.map((result) => {
+                    settled = result;
+                  }),
+                ),
+          ),
           Effect.tap(
             onWorktreeClaimed
               ? Effect.uninterruptible(
@@ -11985,6 +12070,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
         return { worktreePath, cloned };
       }).pipe(
+        Effect.scoped,
         Effect.onError((cause) =>
           newRefName && createdBranch && !claimed
             ? // A failed hook keeps its worktree, as Git does; only a cancel abandons it.
@@ -12028,7 +12114,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Git re-reads only the files a cloned checkout had to write, so its refresh can come later.
     // A full checkout refreshes before the worktree is returned: a refresh holds index.lock, so
     // it would race the setup script's and the agent's own git commands.
-    if (cloned?.wroteFiles !== false) {
+    if (!settled && cloned?.wroteFiles !== false) {
       yield* refreshNewWorktreeIndex(
         worktreePath,
         options?.refreshIndexBeforeReturning === true ? "now" : cloned ? "later" : "started",
