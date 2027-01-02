@@ -54,6 +54,19 @@ export const captainMenuState = (
       ? false
       : undefined;
 
+/**
+ * The text that confirms deleting these threads. Gives no count: shells leave out older settled
+ * threads. Threads a captain runs on linked machines are kept.
+ */
+export const threadDeletionMessage = (
+  message: string,
+  threads: ReadonlyArray<Pick<EnvironmentThreadShell, "captain">>,
+  resolve: M,
+): string =>
+  threads.some((thread) => thread.captain)
+    ? `${message}\n${resolve(msg("Deleting a captain also deletes the threads it runs on the same machine."))}`
+    : message;
+
 export type ListedCaptain = Pick<EnvironmentThreadShell, "environmentId" | "id" | "title">;
 
 type MovableThread = Pick<

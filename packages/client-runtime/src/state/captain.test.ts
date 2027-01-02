@@ -1,7 +1,8 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupCaptainThreads } from "./captain.ts";
+import { groupCaptainThreads, threadDeletionMessage } from "./captain.ts";
 import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
 
 const environmentId = EnvironmentId.make("here");
@@ -57,5 +58,20 @@ describe("a captain's threads by group", () => {
       done: ["own-done"],
       stopped: ["own-idle"],
     });
+  });
+});
+
+describe("the text that confirms deleting threads", () => {
+  const plain = { captain: null };
+  const captain = { captain: { promotedAt: "2026-04-10T12:00:00.000Z" } };
+  const warning = "Deleting a captain also deletes the threads it runs on the same machine.";
+
+  it("says that a captain's threads go too, also when it is one of several", () => {
+    expect(threadDeletionMessage("Gone.", [captain], mSource)).toBe(`Gone.\n${warning}`);
+    expect(threadDeletionMessage("Gone.", [plain, captain], mSource)).toBe(`Gone.\n${warning}`);
+  });
+
+  it("stays the same for other threads", () => {
+    expect(threadDeletionMessage("Gone.", [plain], mSource)).toBe("Gone.");
   });
 });

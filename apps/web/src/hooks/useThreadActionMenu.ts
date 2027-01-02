@@ -76,6 +76,7 @@ import {
   captainMenuState,
   captainOfMenu,
   linkedCaptainOf,
+  threadDeletionMessage,
 } from "@t3tools/client-runtime/state/captain";
 import { captainRefOf, readCaptainsFor, useMoveToCaptain } from "./useMoveToCaptain";
 import { useSetThreadCaptain } from "./useSetThreadCaptain";
@@ -504,7 +505,11 @@ export function useThreadActionMenu(input: {
               api.dialogs.confirm(
                 [
                   m(msg`Delete thread "${{ title: thread.title }}"?`),
-                  m(msg("This permanently clears conversation history for this thread.")),
+                  threadDeletionMessage(
+                    m(msg("This permanently clears conversation history for this thread.")),
+                    [thread],
+                    m,
+                  ),
                 ].join("\n"),
                 { variant: "destructive" },
               ),

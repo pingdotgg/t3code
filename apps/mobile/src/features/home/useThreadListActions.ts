@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { threadDeletionMessage } from "@t3tools/client-runtime/state/captain";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -270,8 +271,12 @@ function confirmThreadDeletion(
 ) {
   if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, "delete"))) return;
   const title = m(msg("Delete thread?"));
-  const message = m(
-    msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
+  const message = threadDeletionMessage(
+    m(
+      msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
+    ),
+    [thread],
+    m,
   );
   Dialog.confirm({
     title,
@@ -1673,7 +1678,7 @@ export function useThreadListActions(): {
                 },
               )}`,
             ),
-      message:
+      message: threadDeletionMessage(
         only !== null
           ? m(
               msg`“${{ title: only.title }}” will be permanently deleted, including its terminal history.`,
@@ -1687,6 +1692,9 @@ export function useThreadListActions(): {
                 },
               )}`,
             ),
+        targets,
+        m,
+      ),
       confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
       destructive: true,
       onCancel: () => {
