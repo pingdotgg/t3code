@@ -2482,6 +2482,18 @@ it("a captain's thread list counts the thread moved to it, not that thread's old
   await expect.element(list.getByRole("heading")).toHaveTextContent("1 thread");
 });
 
+// regression: #71889
+it("a captain whose newest rows are all hidden work opens with the last message", async () => {
+  const captain = {
+    ...threadWithHistory("busy-captain", 1),
+    captain: true as const,
+    earlierItems: 1,
+  };
+  using _environment = installFakeEnvironment([captain]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await expect.element(page.getByText("busy-captain: question 0")).toBeVisible();
+});
+
 // regression: #71667
 it("a captain's turn end is announced, and its steps are not at the default level", async () => {
   const history = threadWithHistory("heard-captain", 1);
