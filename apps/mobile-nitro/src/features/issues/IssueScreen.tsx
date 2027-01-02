@@ -1,9 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
+import {
+  beginIssueCommentPost,
+  clearIssueCommentDraftsEnvironment,
+  createIssueCommentPager,
+  editIssueCommentDraft,
+  finishIssueCommentPost,
+  issueCommentDraftAtom,
+} from "@t3tools/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   IssueActor,
   IssueComment,
@@ -15,11 +23,13 @@ import type {
   IssueSummary,
 } from "@t3tools/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
+import { clearWhenEnvironmentRemoved } from "../../connection/environmentOwnedData.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import {
   SplitInspector,
@@ -86,6 +96,49 @@ type Rows = {
   event: { readonly event: IssueEvent; readonly sentence: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
 };
+
+clearWhenEnvironmentRemoved((environmentId) =>
+  clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId),
+);
+
+/** Reads the unsent comment here, so typing does not redraw the issue's rows. */
+function IssueCommentComposer(props: {
+  readonly environmentId: EnvironmentId;
+  readonly issueUrl: string;
+  readonly placeholder: string;
+  readonly bottomInset: number;
+  readonly onSend: (body: string) => Promise<string | null>;
+}) {
+  const draftAtom = issueCommentDraftAtom(props.environmentId, props.issueUrl);
+  const { body: draft, posting } = useAtomValue(draftAtom);
+  const typed = useRef(draft);
+  return (
+    <CommentComposer
+      placeholder={props.placeholder}
+      bottomInset={props.bottomInset}
+      savedDraft={draft}
+      posting={posting}
+      onDraftChange={(body) => {
+        typed.current = body;
+        editIssueCommentDraft(appAtomRegistry, draftAtom, { body });
+      }}
+      onSend={async (body) => {
+        typed.current = body;
+        const pending = beginIssueCommentPost(appAtomRegistry, draftAtom, body);
+        if (pending === null) return null;
+        const failure = await props.onSend(body);
+        Atom.batch(() => {
+          finishIssueCommentPost(appAtomRegistry, draftAtom, pending, failure === null);
+          // The saved draft takes no edits during a post, so what was typed meanwhile goes in now.
+          if (typed.current !== body) {
+            editIssueCommentDraft(appAtomRegistry, draftAtom, { body: typed.current });
+          }
+        });
+        return failure;
+      }}
+    />
+  );
+}
 
 const IssueContext = createContext<{
   readonly params: IssueParams;
@@ -1063,7 +1116,10 @@ function IssueRoute(props: {
             // Native keyboard avoidance: the composer (last child) rides the keyboard.
             <KeyboardInset layout={{ flex: 1 }}>
               {list}
-              <CommentComposer
+              <IssueCommentComposer
+                key={detail.url}
+                environmentId={target.environmentId}
+                issueUrl={detail.url}
                 placeholder={
                   access?.comment === true
                     ? m(msg("Leave a comment"))
