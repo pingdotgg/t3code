@@ -1672,6 +1672,74 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
     }),
   );
 
+  it.effect("readThread's default view includes what a captain told the user", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-mcp-captain-read");
+      const runId = RunId.make("run-mcp-captain-read");
+      const sentMessage = "I can get code written and report back to you here.";
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      yield* store.apply({
+        id: EventId.make("event-mcp-captain-read-thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...idleThreadProjection(makeShell({ threadId, title: "Captain" })).thread,
+          captain: { promotedAt: DateTime.formatIso(now) },
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("event-mcp-captain-read-run"),
+        type: "run.created",
+        threadId,
+        occurredAt: now,
+        payload: makeRun({ id: runId, threadId, ordinal: 1, status: "running" }),
+      });
+      const rows = [
+        makeTimelineRow({
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: TurnItemId.make("captain-read-asked"),
+          runId,
+          title: null,
+          content: {
+            messageId: MessageId.make("captain-read-asked"),
+            text: "What can you help me with?",
+          },
+        }),
+        makeDynamicToolTimelineRow({
+          position: 1,
+          sourceThreadId: threadId,
+          sourceItemId: TurnItemId.make("captain-read-told"),
+          runId,
+          toolName: "mcp__t3-code__message_user",
+          toolInput: { message: sentMessage },
+          toolOutput: { sentMessage },
+        }),
+      ];
+      for (const { item } of rows) {
+        yield* store.apply({
+          id: EventId.make(`event-${item.id}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: item,
+        });
+      }
+
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const scope = { ...makeScope(), thread: { ...makeScope().thread!, threadId } };
+      const activity = yield* service.readThread(scope, { threadId, view: "activity" });
+      expect(activity.items).toHaveLength(2);
+      const { items } = yield* service.readThread(scope, { threadId });
+      expect(items.map((item) => item.text)).toEqual([
+        "What can you help me with?",
+        expect.stringContaining(sentMessage),
+      ]);
+    }).pipe(Effect.provide(layerService({}))),
+  );
+
   it.effect("provider-run subagents are read-only to sends; delegate_task children are not", () =>
     Effect.gen(function* () {
       const otherParentId = ThreadId.make("thread-mcp-other-parent");
