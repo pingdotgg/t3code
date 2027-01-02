@@ -184,6 +184,8 @@ import {
   requireThreadScope,
   threadLinkFor,
 } from "./McpInvocationContext.ts";
+import * as AgentMcpServers from "./AgentMcpServers.ts";
+import { resolveAgentTools } from "./resolveAgentTools.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -1940,6 +1942,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const sql = yield* SqlClient.SqlClient;
+  const agentMcpServers = yield* Effect.serviceOption(AgentMcpServers.AgentMcpServers);
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -3731,6 +3734,14 @@ const make = Effect.gen(function* () {
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
         .filter(Boolean);
+      // Config files are read only on request: most lookups are for a model.
+      const mcpServers =
+        input.mcpServers === true && Option.isSome(agentMcpServers)
+          ? {
+              tools: resolveAgentTools(settings, parent?.thread.projectId ?? null),
+              byInstance: yield* agentMcpServers.value.namesByInstance(cwd),
+            }
+          : undefined;
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3745,7 +3756,14 @@ const make = Effect.gen(function* () {
           ) ?? [],
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
+        ...(mcpServers === undefined
+          ? {}
+          : { mcpServers: mcpServers.tools.servers.map((server) => server.name) }),
         providers: providers.map((provider) => {
+          // What the user turned off in Settings no thread loads.
+          const ownMcpServers = mcpServers?.byInstance
+            .get(provider.instanceId)
+            ?.filter((name) => !mcpServers.tools.disabledAgentMcpServers?.includes(name));
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
           const constraints = providerConstraints(
             enabledForCaller(provider) ? provider : { ...provider, enabled: false },
@@ -3803,6 +3821,7 @@ const make = Effect.gen(function* () {
             provider.supportedRuntimeModes.length === 0
               ? {}
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
+            ...(ownMcpServers === undefined ? {} : { mcpServers: ownMcpServers }),
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],

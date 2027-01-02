@@ -775,7 +775,7 @@ describe("orchestrator MCP toolkit", () => {
 
         const messageReadsBeforeCapabilities = messageReads.length;
         const tableReadsBeforeCapabilities = projectionTableReads.length;
-        const capabilities = yield* invoke("orchestrator_capabilities", {}).pipe(
+        const capabilities = yield* invoke("orchestrator_capabilities", { mcpServers: true }).pipe(
           Effect.withTracer(tracer),
         );
         expect(capabilities.isError).not.toBe(true);

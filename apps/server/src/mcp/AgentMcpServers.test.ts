@@ -422,3 +422,75 @@ it.effect("expands ~/ in an instance CLAUDE_CONFIG_DIR as Claude's launch does",
     assert.deepStrictEqual(names, ["custom-home"]);
   }),
 );
+
+it.effect("names each instance's own servers, so two instances of one agent stay apart", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
+    const write = Effect.fn(function* (file: string, json: unknown) {
+      yield* fs.makeDirectory(path.dirname(path.join(home, file)), { recursive: true });
+      yield* fs.writeFileString(path.join(home, file), JSON.stringify(json));
+    });
+    const slack = { mcpServers: { slack: { command: "slack-mcp" } } };
+    yield* write("work/.gemini/config/mcp_config.json", slack);
+    yield* write("opencode-a/opencode.json", {
+      mcp: { slack: { type: "local", command: ["slack-mcp"] }, old: { type: "local" } },
+    });
+    // A later file turns off what an earlier one set up, as OpenCode merges them.
+    yield* write("opencode-a/opencode.jsonc", { mcp: { old: { enabled: false } } });
+    yield* write("opencode-b/opencode.json", {});
+    yield* write(".claude.json", {
+      mcpServers: { notes: { command: "notes-mcp" }, off: { command: "off", disabled: true } },
+      projects: {
+        "/repo": { mcpServers: { here: { command: "here" } } },
+        "/other": { mcpServers: { elsewhere: { command: "elsewhere" } } },
+      },
+    });
+    const instance = (driver: string, name?: string, value?: string) => ({
+      driver: ProviderDriverKind.make(driver),
+      enabled: true,
+      ...(name === undefined || value === undefined
+        ? {}
+        : { environment: [{ name, value: path.join(home, value), sensitive: false }] }),
+    });
+    const names = yield* AgentMcpServers.AgentMcpServers.pipe(
+      Effect.flatMap((agentServers) => agentServers.namesByInstance("/repo")),
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      Effect.provideService(HostProcess.Environment, {}),
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(
+        AgentMcpServers.layer.pipe(
+          Layer.provide(
+            ServerSettings.ServerSettingsService.layerTest({
+              providerInstances: {
+                [ProviderInstanceId.make("claudeAgent")]: instance("claudeAgent"),
+                [ProviderInstanceId.make("codex")]: { ...instance("codex"), enabled: false },
+                [ProviderInstanceId.make("agy_work")]: instance("antigravity", "HOME", "work"),
+                [ProviderInstanceId.make("agy_home")]: instance("antigravity", "HOME", "private"),
+                [ProviderInstanceId.make("opencode_a")]: instance(
+                  "opencode",
+                  "OPENCODE_CONFIG_DIR",
+                  "opencode-a",
+                ),
+                [ProviderInstanceId.make("opencode_b")]: instance(
+                  "opencode",
+                  "OPENCODE_CONFIG_DIR",
+                  "opencode-b",
+                ),
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+    const of = (id: string) => names.get(ProviderInstanceId.make(id));
+    assert.deepStrictEqual(of("claudeAgent"), ["here", "notes"]);
+    assert.deepStrictEqual(of("agy_work"), ["slack"]);
+    assert.deepStrictEqual(of("agy_home"), []);
+    assert.deepStrictEqual(of("opencode_a"), ["slack"]);
+    assert.deepStrictEqual(of("opencode_b"), []);
+    // A disabled instance runs no thread, so nothing is read for it.
+    assert.strictEqual(of("codex"), undefined);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

@@ -883,6 +883,11 @@ export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
       description: "Re-probe provider model catalogs.",
     }),
   ),
+  mcpServers: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Also list MCP server names, to pick who gets work that needs one.",
+    }),
+  ),
 });
 export type OrchestratorMcpCapabilitiesInput = typeof OrchestratorMcpCapabilitiesInput.Type;
 
@@ -910,6 +915,11 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
   omittedModels: Schema.optional(NonNegativeInt),
   runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),
+  /**
+   * With `mcpServers`: the servers this instance's own user config gives its threads. Absent
+   * where T3 does not read the agent's config, which says nothing about what it has.
+   */
+  mcpServers: Schema.optional(Schema.Array(Schema.String)),
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
   constraints: Schema.Array(Schema.String),
@@ -1129,6 +1139,8 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   providers: Schema.Array(OrchestratorMcpProviderCapability),
+  /** With `mcpServers`: the servers set up in T3 Code, which threads on every provider get. */
+  mcpServers: Schema.optional(Schema.Array(Schema.String)),
   features: Schema.Struct({
     appOwnedSubagents: Schema.Boolean,
     asyncPolling: Schema.Boolean,
