@@ -560,7 +560,9 @@ const make = Effect.gen(function* () {
 
   // A removed worktree can leave its folder behind, even with a partial `.git` (only
   // `info/exclude`). Git then answers for a repository around it.
-  const hasCheckoutMetadata = Effect.fnUntraced(function* (worktreePath: string) {
+  const hasCheckoutMetadata = Effect.fn("WorktreeMcpService.hasCheckoutMetadata")(function* (
+    worktreePath: string,
+  ) {
     const dotGit = path.join(worktreePath, ".git");
     const entry = yield* fileSystem
       .stat(dotGit)
