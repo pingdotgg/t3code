@@ -5,6 +5,8 @@ import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { unlockOpenDocument } from "./openDocumentEncryption";
 import { describe, expect, it, vi } from "vite-plus/test";
+import * as env from "~/env";
+import { saveAssetDownload } from "./fileSurfaceChrome";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import {
   remapFileCommentAnnotations,
@@ -2733,4 +2735,37 @@ describe("unlockOpenDocument", () => {
       code: "password-incorrect",
     });
   });
+});
+
+it("buffers desktop downloads into a blob so the app scheme never navigates away", async () => {
+  using _desktop = vi.spyOn(env, "isElectron", "get").mockReturnValue(true);
+  const fetchSpy = vi.fn(async () => new Response(new Uint8Array([4, 5, 6])));
+  vi.stubGlobal("fetch", fetchSpy);
+  const clicked: Array<{ href: string; download: string }> = [];
+  vi.stubGlobal("document", {
+    createElement: () => {
+      const anchor = {
+        href: "",
+        download: "",
+        click: () => clicked.push({ href: anchor.href, download: anchor.download }),
+      };
+      return anchor;
+    },
+  });
+
+  try {
+    await saveAssetDownload({
+      prepareUrl: async () => "https://example.test/api/assets/download/report.pdf",
+      fileName: "docs/report.pdf",
+      unavailableMessage: "unavailable",
+      loadFailedMessage: "failed",
+    });
+
+    expect(fetchSpy).toHaveBeenCalledWith("https://example.test/api/assets/download/report.pdf");
+    expect(clicked).toHaveLength(1);
+    expect(clicked[0]!.href.startsWith("blob:")).toBe(true);
+    expect(clicked[0]!.download).toBe("report.pdf");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
