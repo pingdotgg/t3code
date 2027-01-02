@@ -14021,7 +14021,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * Marks a thread's move in the captain's chat. Undoing a move its agent has not heard of takes
-   * the marker of that move away instead, so nobody hears of either.
+   * the marker of that move away instead, so nobody hears of either. A thread that did more work
+   * before it came back is news all the same.
    */
   const emitCaptainThreadNotice = Effect.fnUntraced(function* (
     command: Extract<
@@ -14045,6 +14046,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         item.captainThread.said === undefined &&
         item.status !== "cancelled",
     );
+    const untold =
+      last?.type === "system_notice" &&
+      last.captainThread?.told === false &&
+      last.captainThread.taken !== taken
+        ? last
+        : undefined;
+    // A captain that takes the thread itself counts as told, and "Gave back" must not outlast that.
+    // The runs of a thread on another machine are not here.
+    const workedUntil =
+      untold && taken && !command.byCaptain && thread.environmentId === undefined
+        ? yield* withdrawnNoticeEnd(thread.id)
+        : undefined;
     yield* emit(
       events,
       command,
@@ -14053,10 +14066,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: captainThreadId,
       occurredAt: now,
       payload:
-        last?.type === "system_notice" &&
-        last.captainThread?.told === false &&
-        last.captainThread.taken !== taken
-          ? { ...last, status: "cancelled", updatedAt: now }
+        untold && !(workedUntil && DateTime.isGreaterThan(workedUntil, untold.updatedAt))
+          ? { ...untold, status: "cancelled", updatedAt: now }
           : captainThreadNotice(command, captainThreadId, thread, taken, now),
     });
   });
