@@ -5423,7 +5423,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["completed-gap", "streaming-delta"] as const)(
+  it.effect.each(["completed-gap", "streaming-delta", "overlapping-delta"] as const)(
     "resumes %s text across reconnect",
     (mode) =>
       Effect.gen(function* () {
@@ -5447,11 +5447,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ...promptSeq("<any>", PROMPT_ID),
                 delta("Before"),
                 ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
-                  content: [{ type: "text", text: "" }],
+                  content: [
+                    { type: "text", text: mode === "overlapping-delta" ? "Before gap and" : "" },
+                  ],
                   finish: undefined,
                 }),
                 ...openRequests(),
-                delta(" and after."),
+                ...(mode === "overlapping-delta"
+                  ? [
+                      delta(" an"),
+                      delta("d after"),
+                      delta(" that."),
+                      textEnded("msg_assistant_gap", "Before gap and after that."),
+                    ]
+                  : [delta(" and after.")]),
                 execOk(),
               ],
         );
@@ -5469,7 +5478,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             harness
               .eventsOf("turn_item.updated")
               .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem.text] : [])),
-            ["Before", "Before", "Before and after.", "Before and after."],
+            mode === "overlapping-delta"
+              ? [
+                  "Before",
+                  "Before gap and",
+                  "Before gap and",
+                  "Before gap and after",
+                  "Before gap and after that.",
+                  "Before gap and after that.",
+                ]
+              : ["Before", "Before", "Before and after.", "Before and after."],
           );
         }
       }),
@@ -5653,6 +5671,66 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           .at(-1);
       assert.deepInclude(last("assistant_message"), { text: "Answer", status: "completed" });
       assert.deepInclude(last("reasoning"), { text: "Thinking", status: "completed" });
+    }),
+  );
+
+  it.effect.each([
+    {
+      loss: "reconnecting fails",
+      recovered: "Values: 10",
+      deltas: [" 10 20", " 30"],
+      restarted: undefined,
+      kept: "Values: 10 10 20 30",
+    },
+    {
+      loss: "a restarted server lost the block",
+      recovered: "Values: 10 20",
+      deltas: [" 10"],
+      restarted: "",
+      kept: "Values: 10 20 10",
+    },
+    {
+      loss: "a restarted server has the same unfinished text",
+      recovered: "Values: 10 20",
+      deltas: [" 10"],
+      restarted: "Values: 10 20",
+      kept: "Values: 10 20 10",
+    },
+  ])("keeps new text that looks replayed when $loss", ({ recovered, deltas, restarted, kept }) =>
+    Effect.gen(function* () {
+      const delta = (text: string) =>
+        ev("session.text.delta", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_assistant_gap",
+          ordinal: 0,
+          delta: text,
+        });
+      const open = (text: string) => ({ content: [{ type: "text", text }], finish: undefined });
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        delta("Values:"),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, open(recovered)),
+        ...openRequests(),
+        ...deltas.map(delta),
+        ...(restarted === undefined
+          ? [
+              { type: "runtime_exit" as const, status: "success" as const },
+              out("event.subscribe"),
+              ...req("session.active", undefined, { status: 401, body: { message: "No" } }),
+            ]
+          : reconnected({}, undefined, open(restarted))),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "provider_session.updated",
+        () => reconnectsOf(harness).length === 2,
+      );
+      yield* TestClock.adjust("2 seconds");
+      assert.equal(
+        (yield* turn.awaitTerminal()).status,
+        restarted === undefined ? "failed" : "interrupted",
+      );
+      assert.deepEqual(asstTexts(harness), [kept]);
     }),
   );
 
