@@ -59,7 +59,7 @@ Choose **Settings → Environments → Add environment → SSH** and enter a hos
 
 On desktop use **Servers** or **Forwarded ports** in the command palette to forward a remote port to localhost. On mobile long-press a localhost link or choose **Open on this device**. Turning off **Settings → Sharing & access → Preview tunnel** on the host disables both. Streamed tabs still work.
 
-While you control a streamed tab, text you copy or cut goes to your clipboard. Text a page copies after you click it, such as with a Copy button, waits for you to choose **Copy**.
+While you control a streamed tab, text you copy or cut goes to your clipboard. If your browser blocks that, choose **Copy** on the message that appears. Text a page copies after you click it, such as with a Copy button, waits for you to choose **Copy**.
 
 ### Browser host setup
 
