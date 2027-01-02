@@ -50,6 +50,7 @@ vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
   ENVIRONMENT_MACHINE_SYMBOLS: {},
 }));
+vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
 vi.mock("../../components/ui/Menu", () => ({
   Menu: ({
     actions,
@@ -75,6 +76,8 @@ vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
   useSelectWorkspaceDetail: () => vi.fn(),
 }));
 vi.mock("../../state/threads", () => ({ threadFamilies: {} }));
+vi.mock("../../state/cloudLink", () => ({ cloudLinkStateAtom: () => null }));
+vi.mock("./settings-navigation", () => ({ pushSettingsPage: () => {} }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn() }));
 vi.mock("../voice-input/useVoiceInputController", () => ({
   useVoiceInputController: () => ({ blocksSubmission: false }),
@@ -134,6 +137,7 @@ vi.mock("../../lib/modelOptions", () => ({
 }));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: () => true,
+  useEnvironmentScope: () => true,
   usePreparedConnection: () => ({ _tag: "None" }),
 }));
 vi.mock("../../state/server", () => ({
