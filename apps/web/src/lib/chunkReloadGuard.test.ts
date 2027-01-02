@@ -152,6 +152,8 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
       dispatchPreloadError(page, sharedError);
       shared.reject(sharedError);
       await requiredPromise;
+      // Boot decides whether to show an error as soon as the required import rejects.
+      expect(chunkLoadState.reloadScheduled).toBe(true);
       await vi.runAllTimersAsync();
 
       expect(reload).toHaveBeenCalledTimes(1);
