@@ -42,7 +42,12 @@ function matchSupportedLocale(tag: string, supported: ReadonlyArray<string>): st
     return candidate === normalized || candidate === base;
   });
   if (exact || TRADITIONAL_CHINESE.test(normalized)) return exact;
-  return supported.find((locale) => locale.toLowerCase() === language);
+  // A regional catalog is still the language's catalog: pt-PT devices load pt-BR,
+  // the only Portuguese catalog, instead of falling through to the next language.
+  return (
+    supported.find((locale) => locale.toLowerCase() === language) ??
+    supported.find((locale) => locale.toLowerCase().split("-")[0] === language)
+  );
 }
 
 /** Saved setting to active locale; "system" and unknown values follow the host's languages. */
