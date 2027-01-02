@@ -76,6 +76,7 @@ exit 7
   let checksum = NodeCrypto.createHash("sha256").update(archive).digest("hex");
   const requests: Array<string> = [];
   const failures: Array<number> = [];
+  let onStalledDownload: (() => void) | undefined;
   const server = NodeHttp.createServer((request, response) => {
     requests.push(request.url ?? "");
     const failure = failures.shift();
@@ -83,6 +84,9 @@ exit 7
       response.writeHead(failure).end("upstream timed out");
     } else if (request.url === `/v${VERSION}/SHA256SUMS`) {
       response.end(`${checksum}  ${archiveName}\n`);
+    } else if (request.url === `/v${VERSION}/${archiveName}` && onStalledDownload) {
+      response.writeHead(200, { "Content-Length": archive.length });
+      response.write(archive.subarray(0, 1), onStalledDownload);
     } else if (request.url === `/v${VERSION}/${archiveName}`) {
       response.writeHead(200, { "Content-Length": archive.length }).end(archive);
     } else {
@@ -105,6 +109,10 @@ exit 7
     requests,
     corruptChecksum: () => {
       checksum = "0".repeat(64);
+    },
+    /** Every later download sends one byte, calls back and then hangs. */
+    stallDownloads: (onStalled: () => void) => {
+      onStalledDownload = onStalled;
     },
     failNextRequests: (...statuses: Array<number>) => {
       failures.push(...statuses);
@@ -363,6 +371,26 @@ fs.readFileSync = (file, ...rest) => {
           yield* fs.readDirectory(path.join(root, "other-home/runtime/versions")),
           [],
         );
+
+        for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+          const interruptedHome = path.join(root, `interrupted-${signal}`);
+          yield* Effect.promise(async () => {
+            const interrupted = NodeChildProcess.spawn(process.execPath, [launcher], {
+              env: { ...env, T3CODE_HOME: interruptedHome },
+              stdio: "ignore",
+            });
+            release.stallDownloads(() => interrupted.kill(signal));
+            assert.deepStrictEqual(await NodeEvents.EventEmitter.once(interrupted, "exit"), [
+              null,
+              signal,
+            ]);
+          });
+          assert.deepStrictEqual(
+            yield* fs.readDirectory(path.join(interruptedHome, "runtime/versions")),
+            [],
+            signal,
+          );
+        }
       }),
   );
 });

@@ -13,6 +13,7 @@ const { version } = JSON.parse(
 const SUPPORTED = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"];
 // Well inside launchd's 20 s ExitTimeOut, which SIGKILLs only the launcher and orphans the runtime.
 const TERMINATE_GRACE_MS = 5_000;
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 function t3Home() {
   const raw = (process.env.T3CODE_HOME || "").trim();
@@ -92,12 +93,22 @@ async function install(dir, key) {
 
   // Stage beside the destination and rename atomically to avoid half-installed versions.
   fs.mkdirSync(path.dirname(dir), { recursive: true });
-  const staging = fs.mkdtempSync(`${dir}.staging-`);
+  // The server's runtime cleanup removes old folders that start with `.staging-`.
+  const staging = fs.mkdtempSync(path.join(path.dirname(dir), `.staging-${version}-`));
+  const interrupt = (signal) => {
+    try {
+      fs.rmSync(staging, { recursive: true, force: true });
+    } catch {}
+    // The listener is gone by now, so this ends the process the way the signal would have.
+    process.kill(process.pid, signal);
+  };
   try {
     const file = path.join(staging, archive);
-    if ((await download(`${base}/v${version}/${archive}`, file)) !== line[1].toLowerCase()) {
-      throw new Error(`checksum mismatch for ${archive}`);
-    }
+    for (const signal of STOP_SIGNALS) process.once(signal, interrupt);
+    const checksum = await download(`${base}/v${version}/${archive}`, file);
+    // The steps below block the event loop, where a listener would only delay the signal.
+    for (const signal of STOP_SIGNALS) process.off(signal, interrupt);
+    if (checksum !== line[1].toLowerCase()) throw new Error(`checksum mismatch for ${archive}`);
     // Windows' own tar.exe reads zip; a Git-for-Windows tar on PATH cannot.
     const tar =
       process.platform === "win32" ? `${process.env.SystemRoot}\\System32\\tar.exe` : "tar";
@@ -199,7 +210,7 @@ async function main() {
     process.on("disconnect", () => child.connected && child.disconnect());
   }
   let force;
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  for (const signal of STOP_SIGNALS) {
     process.on(signal, () => {
       if (!ipc && signal === "SIGINT") return;
       child.kill(signal);
