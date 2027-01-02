@@ -5002,7 +5002,6 @@ function claudeReplacementReason(
       return "tools";
     }
   }
-  if (next.turn.resume) return "restart";
   if (live.query.lostStdioRoute?.()) return "tools";
   if (live.selection.queryIdentity === next.selection.queryIdentity) return "restart";
   return live.selection.apiModelId !== next.selection.apiModelId ||
