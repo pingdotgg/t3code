@@ -2503,5 +2503,96 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           assert.isTrue(yield* fileSystem.exists(path.join(worktree, "b", "b.ts")));
         }),
       ),
+
+  it.effect("moves a repository with a submodule when the server has GIT_CONFIG", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { root, laptop, box, outDir } = yield* repos;
+        const baseUrl = yield* serveGitRoot(root);
+        const sub = yield* makeHttpSubmodule(root, baseUrl, "gitconfig-sub", {
+          "sub.ts": "export const sub = 1;\n",
+        });
+
+        yield* sh(laptop, ["submodule", "add", "--quiet", sub.url, "vendor/sub"]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "Add submodule"]);
+        const subSha = yield* sh(path.join(laptop, "vendor/sub"), ["rev-parse", "HEAD"]);
+
+        // git config --blob refuses to run alongside GIT_CONFIG ("only one config file at a
+        // time"), so the move must clear it for the .gitmodules read.
+        const emptyConfig = path.join(root, "empty.gitconfig");
+        yield* fileSystem.writeFileString(emptyConfig, "");
+        const previous = process.env.GIT_CONFIG;
+        process.env.GIT_CONFIG = emptyConfig;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (previous === undefined) delete process.env.GIT_CONFIG;
+            else process.env.GIT_CONFIG = previous;
+          }),
+        );
+
+        const packed = yield* handoff.pack({
+          cwd: laptop,
+          handoffId: "gitconfig-sub",
+          outDir,
+        });
+        const worktree = path.join(root, "wt-gitconfig-sub");
+        yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "gitconfig-sub",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.equal(
+          yield* sh(path.join(worktree, "vendor/sub"), ["rev-parse", "HEAD"]),
+          subSha,
+        );
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktree, "vendor/sub", "sub.ts")),
+          "export const sub = 1;\n",
+        );
+      }),
+    ),
+  );
+
+  it.effect("builds on the branch's own remote when the server has GIT_CONFIG", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { root, laptop, box, outDir, origin } = yield* repos;
+        const fork = path.join(root, "fork.git");
+        yield* sh(root, ["clone", "--quiet", "--bare", origin, fork]);
+        yield* sh(laptop, ["remote", "add", "fork", fork]);
+        yield* sh(laptop, ["checkout", "--quiet", "-b", "feat"]);
+        yield* fileSystem.writeFileString(path.join(laptop, "forked.ts"), "export const f = 1;\n");
+        yield* sh(laptop, ["add", "."]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "on the fork"]);
+        yield* sh(laptop, ["push", "--quiet", "-u", "fork", "feat"]);
+
+        // git config --get reads only GIT_CONFIG when it is set, so the branch's configured
+        // remote is invisible unless the reader clears it. The move must build on fork, not
+        // fall back to origin.
+        const emptyConfig = path.join(root, "empty.gitconfig");
+        yield* fileSystem.writeFileString(emptyConfig, "");
+        const previous = process.env.GIT_CONFIG;
+        process.env.GIT_CONFIG = emptyConfig;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (previous === undefined) delete process.env.GIT_CONFIG;
+            else process.env.GIT_CONFIG = previous;
+          }),
+        );
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "fork", outDir });
+        assert.equal(packed.baseRemoteUrl, fork);
+      }),
+    ),
   );
 });
