@@ -28,6 +28,7 @@ const INLINE_CONTROL_PADDING = 8;
 // Large enough that what shrinks at 1 keeps every pixel until this has none left.
 const GIVES_WAY_FIRST = 100_000;
 const LABEL_BEFORE_SUFFIX = { flexShrink: 1000 };
+const WHOLE_LABEL_SLOT = { overflow: "scroll" } as const;
 export function ComposerInlineControl(props: {
   readonly size?: "regular" | "large";
   readonly accessibilityHint?: string;
@@ -68,6 +69,17 @@ export function ComposerInlineControl(props: {
       : props.emphasized || props.selected
         ? "text-foreground"
         : "text-foreground-muted",
+  );
+  const label = (
+    <Animated.View
+      className="shrink"
+      style={props.suffixKeepsWidth ? LABEL_BEFORE_SUFFIX : undefined}
+      entering={animatesLabel && !reducedMotion ? INLINE_CONTROL_LABEL_ENTERING : undefined}
+    >
+      <Text className={labelClassName} numberOfLines={1} ellipsizeMode={props.labelEllipsizeMode}>
+        {props.label}
+      </Text>
+    </Animated.View>
   );
   return (
     <Animated.View
@@ -115,30 +127,27 @@ export function ComposerInlineControl(props: {
         ) : null}
         {props.iconOnly ? null : props.labelGivesWay ? (
           // A label too wide for its slot wraps below the strut's line, which the slot clips.
-          <View className="-ml-2 h-[44px] min-w-0 shrink flex-row flex-wrap items-center overflow-hidden">
+          // Scrolling overflow clips too, and is what has Yoga measure the label at its full
+          // width: otherwise it is squeezed into the slot and never wraps.
+          <View
+            className="-ml-2 h-[44px] min-w-0 shrink flex-row flex-wrap items-center"
+            style={WHOLE_LABEL_SLOT}
+          >
             <View className="h-[44px] w-0" />
             <Text className={cn("ml-2", labelClassName)} numberOfLines={1}>
               {props.label}
             </Text>
           </View>
+        ) : props.suffix ? (
+          // Their own row: Yoga settles two shrink priorities in one container, not three. A
+          // margin, not a gap, which stops this row shrinking once the label has no width left.
+          <View className="min-w-0 shrink flex-row items-center">
+            {label}
+            <View className="ml-2 min-w-0 shrink">{props.suffix}</View>
+          </View>
         ) : (
-          <Animated.View
-            className="shrink"
-            style={props.suffixKeepsWidth ? LABEL_BEFORE_SUFFIX : undefined}
-            entering={animatesLabel && !reducedMotion ? INLINE_CONTROL_LABEL_ENTERING : undefined}
-          >
-            <Text
-              className={labelClassName}
-              numberOfLines={1}
-              ellipsizeMode={props.labelEllipsizeMode}
-            >
-              {props.label}
-            </Text>
-          </Animated.View>
+          label
         )}
-        {!props.iconOnly && props.suffix ? (
-          <View className="min-w-0 shrink">{props.suffix}</View>
-        ) : null}
         {!props.iconOnly && props.detail ? (
           // Its gap goes with it, or a detail with no room left would still take it from the label.
           <View className="-ml-2 min-w-0 overflow-hidden" style={{ flexShrink: GIVES_WAY_FIRST }}>

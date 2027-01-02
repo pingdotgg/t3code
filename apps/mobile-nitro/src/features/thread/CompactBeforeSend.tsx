@@ -101,7 +101,9 @@ const COUNT_SLOT = {
   minWidth: 0,
   // The gap goes with the count, or the collapsed control would keep it beside the icon.
   marginLeft: -GAP,
-  overflow: "hidden",
+  // Clips like "hidden", and has the count measured at its full width: otherwise it is squeezed
+  // into the slot and never wraps.
+  overflow: "scroll",
 } as const;
 const STRUT = { width: 0, height: HEIGHT } as const;
 const COUNT = { marginLeft: GAP } as const;
