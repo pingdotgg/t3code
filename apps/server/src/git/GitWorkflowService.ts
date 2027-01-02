@@ -88,6 +88,8 @@ export class GitWorkflowService extends Context.Service<
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
     /** The checkout's own HEAD file, inside a linked worktree's admin directory when there is one. */
     readonly headPath: (cwd: string) => Effect.Effect<string | null, never>;
+    /** Where the branch's remote-tracking ref is, or will be after its first push. */
+    readonly trackingRefPath: (cwd: string) => Effect.Effect<string | null, never>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly autoPullDefaultBranch: (
       cwd: string,
@@ -501,6 +503,46 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         })
         .pipe(
           Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() || null : null)),
+          Effect.orElseSucceed(() => null),
+        );
+    }),
+    trackingRefPath: Effect.fn("GitWorkflowService.trackingRefPath")(function* (cwd) {
+      return yield* git
+        .execute({
+          operation: "GitWorkflowService.trackingRefPath",
+          cwd,
+          args: [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "refs/remotes",
+            "--symbolic-full-name",
+            "HEAD",
+            "@{upstream}",
+          ],
+          allowNonZeroExit: true,
+        })
+        .pipe(
+          Effect.flatMap(({ stdout }) => {
+            // Without an upstream Git fails on the last argument, after printing the others.
+            const match = /^([^]+)\nrefs\/heads\/(.+)\n(?:refs\/remotes\/(.+))?/.exec(stdout);
+            // Git echoes that argument when the upstream is configured but its ref is missing.
+            if (match && stdout.endsWith("\n@{upstream}\n")) {
+              return git
+                .execute({
+                  operation: "GitWorkflowService.trackingRefPath",
+                  cwd,
+                  args: ["for-each-ref", "--format=%(upstream)", `refs/heads/${match[2]}`],
+                })
+                .pipe(
+                  Effect.map((upstream) => {
+                    const remoteRef = /^refs\/remotes\/(.+)/.exec(upstream.stdout)?.[1];
+                    return `${match[1]}/${remoteRef ?? `origin/${match[2]}`}`;
+                  }),
+                );
+            }
+            return Effect.succeed(match && `${match[1]}/${match[3] ?? `origin/${match[2]}`}`);
+          }),
           Effect.orElseSucceed(() => null),
         );
     }),

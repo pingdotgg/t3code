@@ -2360,6 +2360,46 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([
+    { child: "also let go", listed: {} },
+    { child: "still running", listed: { [CHILD]: { type: "running" } } },
+  ])(
+    "starts the next turn once OpenCode has let go of a stopped one without an event, its subagent $child",
+    ({ listed }) =>
+      Effect.gen(function* () {
+        const { harness, thread, session } = yield* openResumed([
+          ...promptSeq(),
+          execStart(),
+          ...subagentStart(SESSION, "call-child", CHILD, "Sleep", false),
+          execStart(CHILD),
+          modelSel(CHILD, "started"),
+          ...interruptSeq(),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          ...activeSeq(listed),
+          ...activeSeq(listed),
+          ...promptSeq(),
+          // The missing end can still arrive, and belongs to the stopped turn.
+          execInt(),
+          execStart(),
+          execOk(),
+        ]);
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/started",
+        );
+        yield* turn.interrupt();
+        assert.isTrue(Exit.isFailure(yield* thread.startTurn("hi").pipe(Effect.exit)));
+        const next = yield* thread.turn("hi");
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        assert.equal(next.terminal.status, "completed");
+        assert.equal(
+          yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
+          CHILD in listed,
+        );
+      }),
+  );
+
   it.effect("keeps a turn open on Stop while its prompt has not started", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([
@@ -2561,7 +2601,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
         ),
         ...activeSeq({ [SESSION]: { type: "running" } }),
-        ...interruptSeq(),
+        ...req(
+          "session.interrupt",
+          { sessionID: SESSION },
+          { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
+        ),
       ]);
       yield* thread.startTurn("hi").pipe(Effect.ignore);
       assert.equal(
@@ -2572,7 +2616,34 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("marks the prompt dropped when a turn ends because OpenCode is still stopping", () =>
+  it.effect.each([
+    {
+      when: "the interrupt fails",
+      stop: req(
+        "session.interrupt",
+        { sessionID: SESSION },
+        { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
+      ),
+    },
+    {
+      when: "the last check fails",
+      stop: [
+        ...interruptSeq(),
+        ...req("session.active", undefined, {
+          status: 502,
+          body: { _tag: "UnknownError", message: "bad gateway" },
+        }),
+      ],
+    },
+    {
+      when: "the last check stalls",
+      stop: [...interruptSeq(), ...req("session.active", undefined, "<hang>")],
+    },
+    {
+      when: "the run outlasts the wait",
+      stop: [...interruptSeq(), ...activeSeq({ [SESSION]: { type: "running" } })],
+    },
+  ])("marks the prompt dropped when OpenCode is still stopping and $when", ({ stop }) =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
         ...req(
@@ -2581,13 +2652,49 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
         ),
         ...activeSeq({ [SESSION]: { type: "running" } }),
-        ...interruptSeq(),
+        ...stop,
       ]);
       yield* thread.startTurn("hi").pipe(Effect.ignore);
       yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 1);
-      const { terminal } = yield* thread.turn("hi");
+      const next = yield* thread.turn("hi").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("5 seconds");
+      const { terminal } = yield* Fiber.join(next);
       assert.equal(terminal.failure?.message, OPENCODE_2_STILL_STOPPING);
       assert.isTrue(terminal.promptDropped);
+    }),
+  );
+
+  it.effect("sends the next prompt once OpenCode has stopped the run it still had", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["ended"]);
+      const { harness, thread } = yield* openResumed(
+        [
+          ...req(
+            "session.prompt",
+            { sessionID: SESSION, text: "<any>" },
+            { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
+          ),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          ...interruptSeq(),
+          ev("session.execution.interrupted", { sessionID: SESSION }, "ended"),
+          modelSel(SESSION, "ended"),
+          ...req("session.switchModel"),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+        ],
+        { replayGate: gate },
+      );
+      yield* thread.startTurn("hi").pipe(Effect.ignore);
+      const next = yield* thread.turn("hi").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 second");
+      gate.release("ended");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/ended",
+      );
+      yield* TestClock.adjust("50 millis");
+      assert.equal((yield* Fiber.join(next)).terminal.status, "completed");
     }),
   );
 

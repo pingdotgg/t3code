@@ -9,6 +9,7 @@ import { replaceTextRange } from "@t3tools/shared/composerTrigger";
 
 import {
   VoiceTranscriptionError,
+  voiceConnectionLost,
   type PreparedVoiceTranscription,
   type VoiceTranscriber,
 } from "./transcription.ts";
@@ -434,6 +435,7 @@ export class VoiceInputController {
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
   private finishing = false;
+  private dropUpload: (() => void) | null = null;
   private retryExport: { uri: string; attachmentFailure: VoiceInputFailure } | null = null;
   private retryRecording: {
     uri: string | null;
@@ -601,6 +603,12 @@ export class VoiceInputController {
     }
   }
 
+  /** The connection was lost or replaced. The recording stays; nothing waits for the old one. */
+  connectionChanged(): void {
+    this.transcription?.streaming?.cancel?.();
+    this.dropUpload?.();
+  }
+
   stop(): Promise<void> {
     if (this.state.phase !== "recording") return Promise.resolve();
     return this.finishRecording(false, null);
@@ -714,7 +722,7 @@ export class VoiceInputController {
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
       const transcription = this.transcription;
-      const recordingUri = this.recordingUri;
+      let recordingUri = this.recordingUri;
       if (this.recordingHandler && recordingUri && this.transcriptionAbortController) {
         if (this.dependencies.readDraft()?.ownerKey !== this.capturedDraft?.ownerKey) {
           this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
@@ -756,20 +764,32 @@ export class VoiceInputController {
       const signal = this.transcriptionAbortController.signal;
       const capturedDraft = this.capturedDraft;
       let transcript: string;
-      // A live start that resolved without text leaves the recorded file as the only source.
+      // Only a recording sent whole can be sent again.
       let fromFile = false;
       try {
         const live = this.liveTranscription ? await this.liveTranscription : null;
         if (live && "error" in live) throw live.error;
-        fromFile = live?.text == null && !transcription.streaming;
         transcript =
           knownTranscript ??
           live?.text ??
-          (await runTranscriptionOperation(() =>
-            transcription.streaming
-              ? transcription.streaming.finish({ signal })
-              : transcription.transcribe(recordingUri!, { signal }),
-          ));
+          (await runTranscriptionOperation(async () => {
+            try {
+              // A retry already has its file; its stream failed before.
+              if (transcription.streaming && !completedUri)
+                return await transcription.streaming.finish({ signal });
+            } catch (error) {
+              // The web recorder saves a streamed recording only once its stream has failed.
+              recordingUri ??= this.dependencies.recorder.uri;
+              if (signal.aborted || !recordingUri) throw error;
+            }
+            fromFile = true;
+            return Promise.race([
+              transcription.transcribe(recordingUri!, { signal }),
+              new Promise<never>((_, reject) => {
+                this.dropUpload = () => reject(voiceConnectionLost());
+              }),
+            ]);
+          }));
       } catch (error) {
         if (this.isCurrent(operationToken)) {
           if (
@@ -870,6 +890,7 @@ export class VoiceInputController {
       }
     } finally {
       this.finishing = false;
+      this.dropUpload = null;
       await this.releaseResources(pendingRelease);
     }
   }
