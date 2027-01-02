@@ -172,6 +172,7 @@ import {
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { onDragEndInAnyWindow } from "../../threadPopoutStore";
+import { CaptainWorkerBar } from "./CaptainWorkerBar";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
@@ -540,6 +541,11 @@ export interface ChatComposerHandle {
 export interface ChatComposerProps {
   /** Shown as a side chat or workflow thread in another thread's panel. */
   embedded: boolean;
+  /** The captain that runs this thread, named on top of the composer. */
+  captainTitle: string | null;
+  onAskCaptain: () => void;
+  /** Absent when the captain cannot give this thread back. */
+  onRemoveFromCaptain: (() => void) | undefined;
   /** Runs on each edit of the message, but not of an answer to a question. */
   onPromptEdit: () => void;
   composerDraftTarget: ScopedThreadRef | DraftId;
@@ -811,6 +817,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerDraftTarget,
     environmentId,
     embedded,
+    captainTitle,
+    onAskCaptain,
+    onRemoveFromCaptain,
     canOperateThread,
     attachmentUploadsCapabilityKnown,
     supportsAttachmentUploads,
@@ -5348,6 +5357,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               composerProviderState.composerSurfaceClassName,
             )}
           >
+            {captainTitle === null ? null : (
+              <CaptainWorkerBar
+                captainTitle={captainTitle}
+                onAsk={onAskCaptain}
+                onRemove={onRemoveFromCaptain}
+              />
+            )}
             {showCollapsedMobilePromptRow ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2">
                 <button
