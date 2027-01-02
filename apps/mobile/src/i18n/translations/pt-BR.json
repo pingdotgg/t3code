@@ -5804,6 +5804,7 @@
   "758c8f730c4e347f": "Threads arquivadas não podem receber mensagens. Desarquive a thread para enviar isto.",
   "464f5bbba5191b93": "Algumas mensagens da fila não puderam ser carregadas",
   "b46a3ef705cfc770": "Os registros ilegíveis e os arquivos de anexo continuam salvos. As outras mensagens ainda podem ser enviadas.",
+  "c2108e5087452046": "Não foi possível ler seus rascunhos salvos. Copie seu texto e depois reinicie o T3 Code ou instale a atualização mais recente.",
   "a2727c6c78833ec4": "Não foi possível preservar as mensagens da fila.",
   "c10c63f28bc019af": "Não foi possível restaurar as mensagens da fila.",
   "25ea9413fd563724": "Falha ao parear com o ambiente.",

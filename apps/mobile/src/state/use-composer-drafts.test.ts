@@ -1897,6 +1897,23 @@ describe("mobile composer drafts", () => {
     expect(showDialog).toHaveBeenCalledOnce();
   });
 
+  // regression: #71746 a failed load was reported as full storage
+  it("does not blame storage when the saved drafts cannot be read", async () => {
+    vi.useFakeTimers();
+    showDialog.mockClear();
+    composerDraftFileMocks.setReadError(new Error("storage unavailable"));
+
+    setComposerDraftText("environment-1:thread-1", "typed after a failed read");
+    await vi.advanceTimersByTimeAsync(200);
+    vi.useRealTimers();
+
+    await vi.waitFor(() => expect(showDialog).toHaveBeenCalledOnce());
+    expect(showDialog).toHaveBeenCalledWith(
+      "Draft not saved",
+      expect.stringContaining("Your saved drafts could not be read."),
+    );
+  });
+
   // regression: #71746 a damaged drafts file stopped every later draft from being saved
   it("saves new drafts across restarts when the drafts file is damaged", async () => {
     const draftKey = "environment-1:thread-1";
