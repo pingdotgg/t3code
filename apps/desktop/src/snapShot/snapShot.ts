@@ -76,10 +76,10 @@ export function snapShotShortcutSystemConflict(shortcut: SnapShotKeyChord): stri
     shortcut.shiftKey,
   ].filter(Boolean).length;
   if (modifierCount !== 1) return null;
-  if (shortcut.shiftKey) {
+  const key = shortcut.key.toLowerCase();
+  if (shortcut.shiftKey && !/^f(?:[1-9]|1\d|2[0-4])$/.test(key)) {
     return "Shift combinations are used for typing and text selection. Add another modifier.";
   }
-  const key = shortcut.key.toLowerCase();
   if (shortcut.modKey) {
     const action = COMMON_MOD_ACTIONS[key];
     return action ? `This shortcut is ${action} in most apps.` : null;
