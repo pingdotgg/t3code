@@ -140,6 +140,99 @@ describe("ProviderContinuationService", () => {
     }).pipe(Effect.provide(harnessLayer("continuation-message-text")), Effect.scoped),
   );
 
+  it.effect("sends an unread report once, and only for an agent that completed", () =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const completed = NodeId.make("node:unread-completed");
+      const cutOff = NodeId.make("node:unread-cut-off");
+      const nested = NodeId.make("node:unread-nested");
+      const waiting = NodeId.make("node:unread-waiting");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("evt:unread-roster"),
+            type: "provider-thread.updated",
+            threadId,
+            driver,
+            occurredAt: now,
+            payload: {
+              id: providerThreadId,
+              driver,
+              providerInstanceId: instanceId,
+              providerSessionId: null,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+              handoffIds: [],
+              forkedFrom: null,
+              pendingBackgroundTasks: [
+                { taskId: "export", kind: "command", parentTaskId: waiting },
+                { taskId: "server", kind: "command" },
+              ],
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      yield* sink.write({
+        events: [completed, cutOff, nested, waiting].map((id) => ({
+          id: EventId.make(`evt:${id}`),
+          type: "subagent.updated" as const,
+          threadId,
+          nodeId: id,
+          occurredAt: now,
+          payload: {
+            id,
+            threadId,
+            runId: null,
+            parentNodeId: id === nested ? completed : NodeId.make("node:unread-root"),
+            origin: "provider_native" as const,
+            createdBy: "agent" as const,
+            driver,
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: { driver, nativeId: id, strength: "strong" as const },
+            prompt: "Export",
+            title: "Export",
+            model: null,
+            status: id === cutOff ? ("cancelled" as const) : ("completed" as const),
+            result: "42 rows exported.",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        })),
+      });
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      const handled = yield* awaitEvent(
+        (event) => event.type === "message.updated" && event.payload.text === "Last request.",
+      );
+      const wake = { threadId, providerThreadId, driver, delivery: "message_text" as const };
+      for (const unreadReportOf of [cutOff, nested, waiting, completed, completed])
+        yield* requests.offer({ ...wake, detail: null, unreadReportOf });
+      yield* requests.offer({ ...wake, detail: "Last request." });
+      yield* Fiber.join(handled);
+
+      const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+      const reports = projection.messages.filter(({ text }) => text.includes("42 rows exported."));
+      assert.lengthOf(reports, 1);
+      assert.equal(
+        reports[0]?.id,
+        `message:unread-report:${completed}:${DateTime.toEpochMillis(now)}`,
+      );
+      assert.equal(reports[0]?.createdBy, "agent");
+      assert.lengthOf(projection.messages, 2);
+    }).pipe(Effect.provide(harnessLayer("continuation-unread-report")), Effect.scoped),
+  );
+
   it.effect("shortens an over-limit buffered wake and still refuses an over-limit prompt", () =>
     Effect.gen(function* () {
       yield* createThread(threadId);

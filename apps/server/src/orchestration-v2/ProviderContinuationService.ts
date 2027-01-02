@@ -1,9 +1,10 @@
-import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, type NodeId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -11,6 +12,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
@@ -22,12 +24,14 @@ import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./Notificati
 import { forkParked } from "../serverActivation.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
+const UNREAD_REPORT_INLINE_BYTES = 16_000;
 
-// The provider already has a buffered wake's text, so the stored copy can be cut to fit a message.
-function bufferedWakeText(text: string): string {
+const collapseWhitespace = (text: string) => text.replace(/\s+/g, " ").trim();
+
+function shortenToFit(text: string, reason = ""): string {
   const expanded = expandAssistantCitationsForProvider(text);
   if (expanded.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS) return text;
-  const note = `\n\n[Shortened from ${expanded.length.toLocaleString("en-US")} characters. The agent received the full text.]`;
+  const note = `\n\n[Shortened from ${expanded.length.toLocaleString("en-US")} characters.${reason}]`;
   return `${graphemePrefix(expanded, PROVIDER_SEND_TURN_MAX_INPUT_CHARS - note.length)}${note}`;
 }
 
@@ -166,8 +170,93 @@ export const layer = Layer.effectDiscard(
       );
     });
 
+    // The ids name one completion, so the command receipt drops a repeat after another restart.
+    const unreadReport = Effect.fn("ProviderContinuationService.unreadReport")(function* (
+      { threadId, providerThreadId }: ProviderContinuationRequests.ProviderContinuationRequest,
+      subagentId: NodeId,
+    ) {
+      const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"], {
+        subagentIds: [subagentId],
+      });
+      const agent = subagents.find((candidate) => candidate.id === subagentId);
+      if (
+        agent?.status !== "completed" ||
+        !agent.result?.trim() ||
+        agent.completedAt === null ||
+        agent.workflow !== undefined
+      )
+        return undefined;
+      // A nested agent reports to the agent that started it.
+      const parents = yield* threads.getThreadRecords(threadId, ["subagents"], {
+        subagentIds: [agent.parentNodeId],
+      });
+      if (parents.subagents.some((parent) => parent.id === agent.parentNodeId)) return undefined;
+      // Claude also completes an agent that only waits for its own background command, and wakes it
+      // later. The command was then still listed when the agent completed.
+      const { completedAt } = agent;
+      const listed = yield* threads
+        .streamStoredEventsFrom({
+          threadId,
+          throughSequence: yield* threads.getThreadEventSequence(threadId),
+          eventType: "provider-thread.updated",
+        })
+        .pipe(
+          Stream.filterMap(({ event }) =>
+            event.type === "provider-thread.updated" &&
+            event.payload.id === providerThreadId &&
+            !DateTime.isGreaterThan(event.occurredAt, completedAt)
+              ? Result.succeed(event.payload.pendingBackgroundTasks ?? [])
+              : Result.failVoid,
+          ),
+          Stream.runLast,
+        );
+      const isWaiting = Option.getOrElse(listed, () => []).some(
+        ({ parentTaskId }) =>
+          parentTaskId !== undefined && parentTaskId === agent.nativeTaskRef?.nativeId,
+      );
+      if (isWaiting) return undefined;
+      const title = collapseWhitespace(agent.title ?? "") || undefined;
+      const result = collapseWhitespace(agent.result);
+      // A crash can save the result before the agent's own thread has it.
+      const isInThread =
+        Buffer.byteLength(agent.result) > UNREAD_REPORT_INLINE_BYTES &&
+        agent.childThreadId !== null &&
+        (yield* threads.getThreadRecords(agent.childThreadId, ["turnItems"], {
+          turnItemTypes: ["assistant_message"],
+        })).turnItems.some(
+          (item) => item.type === "assistant_message" && collapseWhitespace(item.text) === result,
+        );
+      const job = collapseWhitespace(agent.prompt || (agent.title ?? ""));
+      const report = isInThread
+        ? `Read its report with t3_thread_read {"threadId":"${agent.childThreadId}"}`
+        : `Its report:\n${agent.result}`;
+      return {
+        messageId: MessageId.make(
+          `message:unread-report:${subagentId}:${DateTime.toEpochMillis(agent.completedAt)}`,
+        ),
+        // The notice names no run, and a newer one can start just before a crash, unseen by T3.
+        detail: shortenToFit(
+          `[T3 Code: automated notice, not the user.] Background agent${title ? ` "${title}"` : ""} finished this job before the previous session ended: "${graphemePrefix(job, 200)}". If you gave it another job after that one, the notice that it didn't finish is about the newer job, and this is not its result. Otherwise ignore that notice, and do not resume or repeat the agent. ${report}`,
+        ),
+        notification: backgroundWorkNotification([
+          {
+            kind: "subagent",
+            label: title,
+            outcome: "completed",
+            childThreadId: agent.childThreadId ?? undefined,
+          },
+        ]),
+      };
+    });
+
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
-      function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
+      function* (offered: ProviderContinuationRequests.ProviderContinuationRequest) {
+        const unread =
+          offered.unreadReportOf === undefined
+            ? undefined
+            : yield* unreadReport(offered, offered.unreadReportOf);
+        if (offered.unreadReportOf !== undefined && unread === undefined) return;
+        const request = { ...offered, ...unread };
         // The interrupted turn is already cancelled, so a result sent now would start in its place.
         if (request.delegatedCompletion !== undefined) {
           yield* outbox.awaitRestartContinuations(request.threadId);
@@ -281,7 +370,11 @@ export const layer = Layer.effectDiscard(
             commandId,
             threadId: request.threadId,
             messageId,
-            text: request.delivery === "message_text" ? detail : bufferedWakeText(detail),
+            // The provider already has a buffered wake's text, so the stored copy can be cut.
+            text:
+              request.delivery === "message_text"
+                ? detail
+                : shortenToFit(detail, " The agent received the full text."),
             notification: request.notification ?? {
               source: { kind: "background_task" },
               outcome: "updated",

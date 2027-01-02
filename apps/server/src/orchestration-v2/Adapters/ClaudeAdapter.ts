@@ -18450,6 +18450,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ) {
                     return;
                   }
+                  // Claude lost the end of this agent with its last process. T3 may have the report.
+                  if (
+                    message.type === "system" &&
+                    message.subtype === "task_notification" &&
+                    text(field(message, "reason")) === "unfinished_at_resume"
+                  ) {
+                    yield* continuationRequests.offer({
+                      threadId: turnInput.threadId,
+                      providerThreadId: turnInput.providerThread.id,
+                      driver: CLAUDE_PROVIDER,
+                      detail: null,
+                      delivery: "message_text",
+                      unreadReportOf: idAllocator.derive.nodeFromProviderItem({
+                        driver: CLAUDE_PROVIDER,
+                        nativeItemId: `task:${message.task_id}`,
+                      }),
+                    });
+                    // The notice knows less than T3, so a completed agent keeps its outcome.
+                    const known = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
+                    if (known?.task.status === "completed") return;
+                  }
                   // Tracked as frames arrive: handling can hold a start back, or replay an old one.
                   if (message.type === "system" && message.subtype === "task_started") {
                     if (message.is_backgrounded === false && !isClaudeNonSubagentTask(message)) {
