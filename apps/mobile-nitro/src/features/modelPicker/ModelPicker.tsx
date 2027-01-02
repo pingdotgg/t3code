@@ -13,6 +13,7 @@ import {
   createModelFavoriteWrites,
   favoriteModelPatch,
   shownModelFavorites,
+  soleSelectableModel,
 } from "@t3tools/client-runtime/provider-models";
 import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -915,16 +916,25 @@ function ModelPickerContent() {
         selection,
       );
     };
+    const pickModel = (option: ModelOption) => {
+      if (target === null) return false;
+      if (!isDraftTarget(target) && isQueuedRunEditSaving(target)) return false;
+      if (option.key !== current?.key) applySelection(restoreOptions(option));
+      return true;
+    };
     actionsRef.current = {
-      selectRail: (id) => appAtomRegistry.set(railAtom, id),
+      selectRail: (id) => {
+        appAtomRegistry.set(railAtom, id);
+        // The options below edit the selected model, so opening a provider with one model selects it.
+        if (runtimeMode === undefined) return;
+        const model = soleSelectableModel(
+          groups.find((group) => group.providerKey === id)?.models ?? [],
+        );
+        if (model) pickModel(model);
+      },
       selectModel: (key) => {
         const option = options.find((candidate) => candidate.key === key);
-        if (!option || target === null) return;
-        if (!isDraftTarget(target) && isQueuedRunEditSaving(target)) return;
-        if (key !== current?.key) {
-          applySelection(restoreOptions(option));
-        }
-        uikit().dismissSheet();
+        if (option && pickModel(option)) uikit().dismissSheet();
       },
       selectNoModel: () => {
         draftTarget?.noModel?.onSelect();

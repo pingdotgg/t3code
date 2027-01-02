@@ -690,7 +690,8 @@ export interface ChatComposerProps {
   onProviderModelSelect: (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    /** `selection` keeps its own options instead of the ones remembered for the model. */
+    options?: { focusComposer?: boolean; selection?: ModelSelection },
   ) => void;
   onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;

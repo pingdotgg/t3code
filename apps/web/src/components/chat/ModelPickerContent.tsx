@@ -6,6 +6,7 @@ import {
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts/keybindings";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
@@ -72,6 +73,7 @@ import {
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { providerModelKey, sortProviderModelItems } from "@t3tools/client-runtime/model-ordering";
+import { soleSelectableModel } from "@t3tools/client-runtime/provider-models";
 import { hasRuntimeModelCatalog } from "../../providerModels";
 
 type ModelPickerItem = {
@@ -354,7 +356,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   activeInstanceId: ProviderInstanceId;
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
-  onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
+  /** `replaced` is the selection this model's tab replaced; adding the model brings it back. */
+  onToggleModel?: (
+    instanceId: ProviderInstanceId,
+    model: string,
+    replaced: ModelSelection | null,
+  ) => void;
+  /** The single selection, with its options. Needed with `onToggleModel`. */
+  modelSelection?: ModelSelection;
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -399,6 +408,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     [view, props.preparing],
   );
   const highlightedModelKeyRef = useRef<string | null>(null);
+  /** The selection an opened one-model tab replaced, until the next pick. */
+  const replacedByTabRef = useRef<ModelSelection | null>(null);
   const { favorites, toggle: toggleFavorite } = useEnvironmentModelFavorites(
     props.environmentId,
     props.preparing,
@@ -553,8 +564,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
     if (!resolvedModel) return null;
+    const replaced = replacedByTabRef.current;
+    replacedByTabRef.current = null;
     if (additive && onToggleModel) {
-      onToggleModel(instanceId, resolvedModel);
+      const isActive = modelPickerModelKey(instanceId, resolvedModel) === activeModelKey;
+      onToggleModel(instanceId, resolvedModel, isActive ? replaced : null);
     } else {
       onInstanceModelChange(instanceId, resolvedModel);
     }
@@ -642,6 +656,26 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     return out;
   })();
+
+  const announceModel = (slug: string, instanceId: ProviderInstanceId) => {
+    const name = flatModels.find(
+      (item) => item.slug === slug && item.instanceId === instanceId,
+    )?.name;
+    announce(gt`Model: ${{ name: name ?? slug }}`, "model-picker");
+  };
+
+  // The effort column edits the selected model, so opening a provider with one model selects it.
+  // The provider shortcuts pass through tabs on the way to another, so they only browse.
+  const handleRailSelect = (instanceId: ProviderInstanceId | "favorites") => {
+    handleSelectInstance(instanceId);
+    if (!props.docked || props.selectedModels !== undefined) return;
+    const model = soleSelectableModel(flatModels.filter((item) => item.instanceId === instanceId));
+    if (!model || modelPickerModelKey(model.instanceId, model.slug) === activeModelKey) return;
+    const selectedSlug = handleModelSelect(model.slug, model.instanceId);
+    if (selectedSlug === null) return;
+    replacedByTabRef.current = props.modelSelection ?? null;
+    announceModel(selectedSlug, model.instanceId);
+  };
 
   const subProvidersByInstance = new Map(
     instanceEntries.flatMap((entry) =>
@@ -975,11 +1009,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       return;
     }
     const selectedSlug = handleModelSelect(model.slug, model.instanceId);
-    if (selectedSlug === null) return;
-    const name = flatModels.find(
-      (item) => item.slug === selectedSlug && item.instanceId === model.instanceId,
-    )?.name;
-    announce(gt`Model: ${{ name: name ?? selectedSlug }}`, "model-picker");
+    if (selectedSlug !== null) announceModel(selectedSlug, model.instanceId);
   };
 
   return (
@@ -1007,7 +1037,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         {showSidebar && (
           <ModelPickerSidebar
             selectedInstanceId={selectedInstanceId}
-            onSelectInstance={handleSelectInstance}
+            onSelectInstance={handleRailSelect}
             onFocusSearch={focusSearchInput}
             instanceEntries={sidebarInstanceEntries}
             badgeTextByInstanceId={badgeTextByInstanceId}

@@ -287,7 +287,7 @@ export function ComposerModelPicker({
   ...pickerProps
 }: Omit<
   ComponentProps<typeof ProviderModelPicker>,
-  "selectedModels" | "onToggleModel" | "onInstanceModelChange"
+  "selectedModels" | "onToggleModel" | "modelSelection" | "onInstanceModelChange"
 > & {
   readonly multipleModelsEnabled: boolean;
   readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -298,11 +298,15 @@ export function ComposerModelPicker({
   readonly onProviderModelSelect: (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    options?: { focusComposer?: boolean; selection?: ModelSelection },
   ) => void;
 }) {
   const { instanceEntries, modelOptionsByInstance } = pickerProps;
-  const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
+  const toggleModel = (
+    instanceId: ProviderInstanceId,
+    model: string,
+    replaced: ModelSelection | null,
+  ) => {
     const current = multipleModelSelections ?? [selectedModelSelection];
     const entry = instanceEntries.find((entry) => entry.instanceId === instanceId);
     const matchesModel = (selection: ModelSelection) => {
@@ -314,6 +318,10 @@ export function ComposerModelPicker({
       });
       return (resolvedModel?.slug ?? selection.model) === model;
     };
+    if (replaced) {
+      onMultipleModelSelectionsChange([replaced, ...current]);
+      return;
+    }
     const exists = current.some(matchesModel);
     const next = exists
       ? current.filter((selection) => !matchesModel(selection))
@@ -333,6 +341,7 @@ export function ComposerModelPicker({
       const remaining = next[0] ?? selectedModelSelection;
       onProviderModelSelect(remaining.instanceId, remaining.model, {
         focusComposer: false,
+        selection: remaining,
       });
     }
   };
@@ -345,6 +354,7 @@ export function ComposerModelPicker({
               ? { selectedModels: multipleModelSelections }
               : {}),
             onToggleModel: toggleModel,
+            modelSelection: selectedModelSelection,
           }
         : {})}
       onInstanceModelChange={(instanceId, model) => {
