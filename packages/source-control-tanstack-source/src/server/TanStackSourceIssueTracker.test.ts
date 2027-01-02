@@ -161,6 +161,51 @@ describe("TanStackSourceIssueTracker", () => {
     });
   });
 
+  it.effect("names the created issue when its labels or assignees are refused", () => {
+    const refusing = (refused: string) =>
+      TanStackSourceIssueTracker.make.pipe(
+        Effect.provideService(
+          TanStackSourceApi.TanStackSourceApi,
+          TanStackSourceApi.TanStackSourceApi.of({
+            request: (input) =>
+              input.path.endsWith(refused)
+                ? Effect.fail(
+                    new TanStackSourceApi.TanStackSourceApiError({
+                      host: input.host,
+                      operation: input.operation,
+                      status: 401,
+                      reason: "unauthenticated",
+                      detail: "Sign in again.",
+                    }),
+                  )
+                : Effect.succeed('{"number":7}'),
+            response: () => Effect.die("unused"),
+          }),
+        ),
+      );
+    return Effect.gen(function* () {
+      for (const refused of ["/labels", "/assignees"]) {
+        const issues = yield* refusing(refused);
+        const error = yield* Effect.flip(
+          issues.create!({
+            ...target,
+            title: "Title",
+            body: "",
+            labels: ["bug"],
+            assignees: ["bob"],
+          }),
+        );
+        // "unauthenticated" would replace the detail with a sign-in notice.
+        assert.strictEqual(error.reason, "failed");
+        assert.include(
+          error.detail,
+          "Created https://source.tanstack.com/@TanStack/ai/issues/7, but could not set",
+        );
+        assert.include(error.detail, "Sign in again.");
+      }
+    });
+  });
+
   it.effect("sends nothing for a key that is not an issue number", () => {
     const { tracker, paths } = withApi({ "/user": { username: "alice" } });
     return Effect.gen(function* () {
