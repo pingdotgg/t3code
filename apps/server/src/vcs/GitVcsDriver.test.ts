@@ -1821,6 +1821,7 @@ it.effect.each([
   "local",
   "mixed",
   "unreadable capture reflog",
+  "truncated capture reflog",
   "pre-capture reflog",
   "branch switch",
   "pre-1973",
@@ -1835,6 +1836,7 @@ it.effect.each([
       const reflogScopes: string[] = [];
       let failCaptureReflog = mode === "unreadable capture reflog";
       let staleCommitOid: string | undefined;
+      let truncatedCommitOid: string | undefined;
       const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) => {
@@ -1852,17 +1854,32 @@ it.effect.each([
                 );
               }
               return liveProcess.run(input).pipe(
-                Effect.map((result) =>
-                  staleCommitOid === undefined
-                    ? result
-                    : {
-                        ...result,
-                        stdout: result.stdout.replace(
-                          new RegExp(`^(${staleCommitOid} HEAD@\\{)\\d+(\\})`, "m"),
-                          "$11700000005$2",
-                        ),
-                      },
-                ),
+                Effect.map((result) => {
+                  if (staleCommitOid !== undefined) {
+                    return {
+                      ...result,
+                      stdout: result.stdout.replace(
+                        new RegExp(`^(${staleCommitOid} HEAD@\\{)\\d+(\\})`, "m"),
+                        "$11700000005$2",
+                      ),
+                    };
+                  }
+                  if (truncatedCommitOid !== undefined) {
+                    const marker = `${truncatedCommitOid} HEAD@{`;
+                    const lineStart = result.stdout.indexOf(marker);
+                    if (lineStart !== -1) {
+                      const subjectStart = result.stdout.indexOf("pull: Fast-forward", lineStart);
+                      if (subjectStart !== -1) {
+                        return {
+                          ...result,
+                          stdout: result.stdout.slice(0, subjectStart + "pull: Fast-".length),
+                          stdoutTruncated: true,
+                        };
+                      }
+                    }
+                  }
+                  return result;
+                }),
               );
             }
             const scope = input.args.includes("--all")
@@ -1952,6 +1969,31 @@ it.effect.each([
           ]);
           yield* git(["reset", "--hard", imported]);
         }
+        if (mode === "truncated capture reflog") {
+          const baseHead = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+          yield* fs.writeFileString(path.join(cwd, "upstream.txt"), "upstream\n");
+          yield* git(["add", "upstream.txt"]);
+          const tree = (yield* git(["write-tree"])).stdout.trim();
+          const upstream = (yield* git([
+            "commit-tree",
+            tree,
+            "-p",
+            baseHead,
+            "-m",
+            "upstream",
+          ])).stdout.trim();
+          yield* git([
+            "update-ref",
+            "--create-reflog",
+            "-m",
+            "fetch origin: fast-forward",
+            "refs/remotes/origin/main",
+            upstream,
+          ]);
+          yield* git(["update-ref", "-m", "pull: Fast-forward", "HEAD", upstream]);
+          yield* git(["read-tree", "-u", "-m", baseHead, upstream]);
+          truncatedCommitOid = upstream;
+        }
         yield* fs.writeFileString(path.join(cwd, "local.txt"), "local\n");
         yield* git(["add", "local.txt"]);
         yield* git(["commit", "-m", "local"]);
@@ -1968,6 +2010,9 @@ it.effect.each([
         assert.isUndefined(range.localCreatedCommits);
       } else if (mode === "pre-capture reflog") {
         assert.isFalse(range.localCreatedCommits?.has(endHead) ?? false);
+      } else if (mode === "truncated capture reflog") {
+        assert.isTrue(range.localCreatedCommits?.has(endHead));
+        assert.isFalse(range.localCreatedCommits?.has(truncatedCommitOid ?? "") ?? false);
       } else {
         assert.isTrue(range.localCreatedCommits?.has(endHead));
       }
@@ -1990,6 +2035,7 @@ it.effect.each([
           "branch switch": [],
           "pre-1973": [],
           "unreadable capture reflog": ["HEAD"],
+          "truncated capture reflog": ["HEAD", "refs", "worktree HEADs"],
           "pre-capture reflog": ["HEAD"],
           mixed: ["HEAD", "refs", "worktree HEADs"],
         }[mode],

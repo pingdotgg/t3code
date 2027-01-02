@@ -1731,16 +1731,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ],
       allowNonZeroExit: true,
     }).pipe(
-      Effect.map((result) =>
-        result.exitCode !== 0
-          ? []
-          : result.stdout.split("\n").flatMap((line) => {
-              const [, to, at, reason] = /^([0-9a-f]+) HEAD@\{(\d+)\} (.*)$/.exec(line) ?? [];
-              return to === undefined || at === undefined || reason === undefined
-                ? []
-                : [{ to, at, reason }];
-            }),
-      ),
+      Effect.map((result) => {
+        if (result.exitCode !== 0) return [];
+        const lines = result.stdout.split("\n");
+        // Truncated stdout may end inside the final record, cutting a move subject such as "pull: Fast-forward".
+        if (result.stdoutTruncated) lines.pop();
+        return lines.flatMap((line) => {
+          const [, to, at, reason] = /^([0-9a-f]+) HEAD@\{(\d+)\} (.*)$/.exec(line) ?? [];
+          return to === undefined || at === undefined || reason === undefined
+            ? []
+            : [{ to, at, reason }];
+        });
+      }),
       Effect.orElseSucceed(() => []),
     );
 
