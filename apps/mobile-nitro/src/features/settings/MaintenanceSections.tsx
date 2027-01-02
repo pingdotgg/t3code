@@ -39,11 +39,11 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { alert, confirm, dismissKeyboard } from "../../ui/uikit.ts";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
-import { ActionRow, ChoiceMenuRow, FieldRow, SettingsPage } from "./controls.tsx";
+import { ActionRow, ChoiceMenuRow, FieldRow, SettingsPage, ValueRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { useGuardedDraft } from "./useGuardedDraft.ts";
 import {
@@ -311,20 +311,22 @@ function LastCleanupRow(props: { readonly environment: SettingsTarget; readonly 
   const query = useAtomValue(serverEnvironment.storageCleanupReport({ environmentId, input: {} }));
   const report = AsyncResult.isSuccess(query) ? query.value : null;
   return (
-    <GroupedRow
+    <ValueRow
       icon={props.icon}
-      title={label}
-      detail={
+      label={label}
+      value={
         AsyncResult.isFailure(query)
           ? m(msg("Unavailable"))
           : AsyncResult.isSuccess(query)
             ? storageCleanupRunLabel(report, nowMs, m)
             : m(msg("Loading…"))
       }
-      chevron={report !== null}
       {...(report === null
         ? {}
-        : { onPress: () => alert(label, storageCleanupRunDetails(report, nowMs, m)) })}
+        : {
+            chevron: "right",
+            onPress: () => alert(label, storageCleanupRunDetails(report, nowMs, m)),
+          })}
     />
   );
 }
