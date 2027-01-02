@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { CommandId, MessageId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
@@ -12,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -23,16 +25,19 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlitePersistence from "../../src/persistence/Sqlite.ts";
 import * as PreviewAgentActivity from "../../src/preview/PreviewAgentActivity.ts";
 import * as EffectWorker from "../../src/orchestration-v2/EffectWorker.ts";
+import * as CaptainReplyReactor from "../../src/orchestration-v2/CaptainReplyReactor.ts";
 import * as EventSink from "../../src/orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../../src/orchestration-v2/ProjectionStore.ts";
 import * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../src/orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "../../src/orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderRuntimeRecoveryService from "../../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderReplayHarness from "../ProviderReplayHarness.ts";
 import * as Calls from "./Calls.ts";
 import { isRecord } from "./Match.ts";
 import { makeProviderOps, type ProviderOps } from "./ProviderOps.ts";
 import { describeStep, renderReport, StepFailed, type StepReport, StoryFailure } from "./Report.ts";
-import type { ProviderEventBuilder } from "./ProviderEvents.ts";
+import type { BuiltProviderEvents, ProviderEventBuilder } from "./ProviderEvents.ts";
 import type { Step, Steps } from "./Step.ts";
 import * as StubAdapter from "./StubAdapter.ts";
 import { type CommandContext, projectionOf } from "./ThreadCommands.ts";
@@ -54,9 +59,14 @@ export interface StoryOptions extends Pick<
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
-  readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
+  readonly settings?: {
+    readonly backgroundCompactionEnabled?: boolean;
+    readonly captainsEnabled?: boolean;
+  };
   /** Effect types the story makes fail on purpose; any other failed effect fails the story. */
   readonly expectedFailedEffects?: ReadonlyArray<string>;
+  /** Starts the reactor that wakes a captain, as server.ts does. */
+  readonly captainReactor?: boolean;
 }
 
 export interface StoryRunner<Key extends string> {
@@ -79,6 +89,7 @@ const run = Effect.fn("Story.run")(function* (
     name,
     defaultModel,
     expectedFailedEffects = [],
+    captainReactor = false,
     providers,
     settings,
     ...harnessOptions
@@ -138,8 +149,19 @@ const run = Effect.fn("Story.run")(function* (
     runtime,
     ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
   );
+  const sessions = Context.get(runtime, ProviderSessionManager.ProviderSessionManagerV2);
   const sql = Context.get(runtime, SqlClient.SqlClient);
   const previewActivity = Context.get(runtime, PreviewAgentActivity.PreviewAgentActivity);
+
+  if (captainReactor) {
+    const reactor = yield* Layer.build(
+      CaptainReplyReactor.layer.pipe(
+        Layer.provide(ProjectionStore.layer),
+        Layer.provide(Layer.merge(Layer.succeedContext(runtime), NodeCrypto.layer)),
+      ),
+    ).pipe(Effect.orDie);
+    yield* Context.get(reactor, CaptainReplyReactor.CaptainReplyReactor).start();
+  }
 
   const recorded: Array<OrchestrationV2StoredEvent> = [];
   let recordedSignal = Deferred.makeUnsafe<void>();
@@ -435,6 +457,16 @@ const run = Effect.fn("Story.run")(function* (
         );
         return yield* settle;
       }
+      case "CloseSession": {
+        const turn = turns.get(resolve(step.threadId));
+        if (turn === undefined) {
+          return yield* new StepFailed({ message: `no turn has started on ${step.threadId}` });
+        }
+        yield* sessions
+          .close(turn.providerSessionId)
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        return yield* settle;
+      }
       case "FailWrites": {
         if (step.failing === "refused") {
           yield* sql`CREATE TRIGGER story_fail_writes BEFORE INSERT ON orchestration_events
@@ -470,6 +502,42 @@ const run = Effect.fn("Story.run")(function* (
           .reconcile(step.trigger)
           .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
         if (step.trigger === "startup") yield* orchestrator.recoverDelegatedTasks;
+        return yield* settle;
+      }
+      case "RestartWhileLocked": {
+        const queued: Array<readonly [StubAdapter.StubTurn, BuiltProviderEvents]> = [];
+        for (const event of step.events) {
+          const turn = turns.get(resolve(event.threadId));
+          if (turn === undefined) {
+            return yield* new StepFailed({ message: `no turn has started on ${event.threadId}` });
+          }
+          touched.add(resolve(event.threadId));
+          queued.push([
+            turn,
+            yield* event.build(turn, { orchestrator, nextMessageId: commandContext.nextMessageId }),
+          ]);
+        }
+        const locked = yield* Deferred.make<void>();
+        const unlock = yield* Deferred.make<void>();
+        const lock = yield* sql
+          .withTransaction(
+            Deferred.succeed(locked, undefined).pipe(Effect.andThen(Deferred.await(unlock))),
+          )
+          .pipe(Effect.orDie, Effect.forkScoped);
+        yield* Deferred.await(locked);
+        const passTurns = Effect.repeat(Effect.yieldNow, { times: 1_000 });
+        for (const [turn, { events }] of queued) yield* Queue.offerAll(turn.session, events);
+        yield* passTurns;
+        const shutdown = yield* sessions.shutdown.pipe(Effect.forkScoped);
+        yield* passTurns;
+        yield* Deferred.succeed(unlock, undefined);
+        yield* Fiber.join(lock);
+        yield* Fiber.join(shutdown);
+        for (const trigger of ["shutdown", "startup"] as const) {
+          yield* recovery
+            .reconcile(trigger)
+            .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        }
         return yield* settle;
       }
     }
