@@ -1,19 +1,21 @@
 import {
   EnvironmentId,
   MessageId,
-  ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ShellStreamItem,
-  OrchestrationV2ThreadStreamItem,
   RunId,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ShellStreamItem,
+  OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
-  type ServerConfigStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfigStreamEvent } from "@t3tools/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -24,7 +26,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { createEnvironmentCatalogAtoms } from "../src/state/connections.ts";
 import {
@@ -521,7 +525,8 @@ const measureConfigCheckStampCacheWrites = Effect.fn("reactivityBenchmark.config
           yield* Effect.addFinalizer(() => Effect.sync(unmount));
 
           yield* awaitAtom(state.atomRegistry, configAtom, (r) => AsyncResult.isSuccess(r));
-          yield* TestClock.adjust("1 second");
+          // The first save after connecting, which is not part of the count.
+          yield* TestClock.adjust("4 seconds");
           const savesBefore = state.storage.counters.serverConfigSaves;
           const providerInstanceId = state.host(host).serverConfig.providers[0]!.instanceId;
 

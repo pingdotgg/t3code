@@ -7,6 +7,8 @@ export type ComposerSlashCommand = "model" | "plan" | "default";
 export interface ComposerTrigger {
   kind: ComposerTriggerKind;
   query: string;
+  /** What to search for while no result shows that `query`, typed on across a space, is still a name. */
+  searchQuery?: string;
   rangeStart: number;
   rangeEnd: number;
 }
@@ -86,24 +88,27 @@ function isPathWord(
 }
 
 // News style writes millions, billions and trillions as `$40mn`, `£1.2bn` and `$3tn`.
-const AMOUNT = String.raw`[0-9][0-9,._]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
+// The lookahead stops a long run of separators from being retried at every length.
+const NUMBER = String.raw`\p{Nd}[\p{Nd},._٫٬]*(?![\p{Nd},._٫٬])`;
+const AMOUNT = String.raw`${NUMBER}(?:[kK]|[mMbBtT]n?|[eE]\p{Nd}+)?`;
 const CURRENCY_AMOUNT_QUERY = new RegExp(
-  String.raw`^\.?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?(?:\+[A-Za-z]*|%)?(?:\/(?:[0-9]+(?:\.[0-9]+)?)?[A-Za-z]*)*[.,;:!?\p{Pe}*~"'«“‘‹’”»›…]*$`,
+  String.raw`^[.٫]?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?(?:\+[\p{L}\p{M}]*|%)?(?:\/\p{Sc}?(?:${NUMBER})?[\p{L}\p{M}]*)*[.,;:!?\p{Pe}*~"'«“‘‹’”»›…]*$`,
   "u",
 );
 
 /**
  * `$5`, `€9.99` and `$10k` are money, not skills, as are prices as prose writes them
- * (`$5-10`, `$1,000+`, `$5+tax`, `$20/month`, `$3/1M`, `$8/user/month`) and the punctuation after
- * one (`$10k.`, `($5)`). Partial forms (`$5-`, `$20/`) match so the menu doesn't flash.
+ * (`$5-10`, `$1,000+`, `$5+tax`, `$20/month`, `$3/1M`, `$3/$15`, `$8/user/month`) and the
+ * punctuation after one (`$10k.`, `($5)`). Partial forms (`$5-`, `$20/`) match so the menu doesn't
+ * flash.
  */
 function isCurrencyAmountQuery(query: string): boolean {
   return CURRENCY_AMOUNT_QUERY.test(query);
 }
 
 /** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
-function isLineReferenceQuery(query: string): boolean {
-  return /[^:]:\d+(?:-\d+)?[^\w/\\]*$/u.test(query);
+export function isLineReferenceQuery(query: string): boolean {
+  return /[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*$/u.test(query);
 }
 
 // Pull request chips also start right after full-width punctuation, as in `请看，#123`.
@@ -152,10 +157,10 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
   };
 }
 
-// File chips also start right after full-width punctuation, as in `请看，@src`, so a later
-// `，@` begins the next mention while full-width marks inside a file name stay in the query.
+// File chips also start after a word-leading `(` or full-width punctuation, as in `请看，@src`,
+// so a later `，@` begins the next mention while full-width marks inside a file name stay in the query.
 const PATH_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
+  String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
   "u",
 );
 
@@ -164,6 +169,10 @@ function detectComposerPathTrigger(token: string, tokenStart: number, cursor: nu
   if (!match) return null;
   const query = match[1] ?? "";
   if (isLineReferenceQuery(query)) return null;
+  // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
+  if (token[match.index - 1] === "(" && query.split(")").length > query.split("(").length) {
+    return null;
+  }
   return {
     kind: "path" as const,
     query,
@@ -244,6 +253,15 @@ export function isSlashCommand(message: {
 /** `/clear` as the whole message arms a fresh session instead of sending. */
 export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
+}
+
+/**
+ * `/captain [prompt]` as the whole message: the thread becomes a captain, or starts as one, and
+ * the prompt is sent to it.
+ */
+export function parseCaptainCommand(text: string): { prompt: string } | null {
+  const match = /^\/captain(?=\s|$)([\s\S]*)$/i.exec(text.trim());
+  return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }
 
 export function isForkComposerCommand(text: string): boolean {

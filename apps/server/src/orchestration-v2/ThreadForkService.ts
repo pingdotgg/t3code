@@ -1,5 +1,5 @@
+import { ContextTransferId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ContextTransferId,
   OrchestrationV2Actor,
   OrchestrationV2AppThread,
   OrchestrationV2ContextSourcePoint,
@@ -11,8 +11,7 @@ import {
   OrchestrationV2ThreadProjection,
   sideChatContextThreadId,
   ThreadGroup,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -110,17 +109,23 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         launchedFrom: _launchedFrom,
         workflowRun: _workflowRun,
         handoff: _handoff,
+        movedFrom: _movedFrom,
+        settleOnMerge: _settleOnMerge,
         movedSubagentBranches: _movedSubagentBranches,
         // The source's rewind is not the fork's to wait on.
         rollbackRequestId: _rollbackRequestId,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
+        // The threads a captain runs stay with it, and a fork starts by talking normally.
+        captain,
+        takenOver: _takenOver,
         ...inherited
       } = input.sourceProjection.thread;
       const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         ...(input.group === undefined ? {} : { group: input.group }),
+        ...(captain ? { captainEndedAt: DateTime.formatIso(input.createdAt) } : {}),
         // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
           ({ watch: _watch, endedWatch: _endedWatch, reviewTarget: _reviewTarget, ...link }) =>
@@ -130,10 +135,11 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         creationSource: input.creationSource,
         id: input.targetThreadId,
         title: input.title ?? `${input.sourceProjection.thread.title} fork`,
-        // The source's title job and rename stay with the source thread.
+        // The source's title job and rename stay with the source thread. An agent's title is a
+        // chosen name; the one a client sends is a stand-in ("X fork") the first message replaces.
         titleRegeneration: null,
         lastTitleRegeneration: null,
-        titleRenamed: false,
+        titleRenamed: input.createdBy === "agent" && input.title !== undefined,
         activeProviderThreadId: null,
         lineage: {
           parentThreadId: input.sourceProjection.thread.id,
@@ -165,6 +171,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         autoSettleDisabledAt: null,
         // A guest link belongs to the thread it was made for.
         guestShare: null,
+        lastResultAt: null,
         lastVisitedAt: null,
         // A fork is a new thread; it does not inherit how often the source was opened.
         opens: null,

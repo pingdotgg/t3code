@@ -43,12 +43,19 @@ import {
 } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 
+import {
+  inlineCodeDelimiters,
+  isClosingFence,
+  parseOpeningFence,
+} from "@t3tools/shared/composerCodeFence";
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 import { contentColumn, indentWidth, nextOrderedMarkerText } from "./listContinuation.ts";
 import {
+  inlineMarkdownUnitMarks,
   MARKDOWN_SOURCE_MARK,
   parseInlineMarkdown,
   RICH_TEXT_DELIMITERS,
+  RULE_LINE,
   type RichTextMark,
 } from "./richText.ts";
 import {
@@ -419,6 +426,8 @@ export const ComposerCodeBlockExtension = CodeBlock.extend({
       language: { default: "" },
       fence: { default: "```" },
       close: { default: "\n```" },
+      // Adjacent fences and a single blank body line both have empty textContent.
+      hasBodyLine: { default: true, rendered: false },
     };
   },
   addKeyboardShortcuts() {
@@ -470,7 +479,7 @@ function codeBlockSource(
   }
   // Close before a following block so rebuilding does not absorb it as code.
   if (!close && followed) close = `\n${fence}`;
-  return { open: `${fence}${language}${content ? "\n" : ""}`, content, close };
+  return { open: `${fence}${language}${content || attrs.hasBodyLine ? "\n" : ""}`, content, close };
 }
 
 const ComposerListItemExtension = ListItem.extend({
@@ -627,26 +636,117 @@ function parseTaskPrefix(head: string): { prefix: TaskLinePrefix; markerLength: 
   };
 }
 
-export function parseOpeningFence(line: string): { fence: string; language: string } | null {
-  // Unlike `.`, `[^\n]` accepts the stored \r in CRLF lines.
-  const match = /^(`{3,}|~{3,})([^\n]*)$/.exec(line);
-  if (!match) return null;
-  const fence = match[1]!;
-  const language = match[2]!;
-  if (fence.startsWith("`") && language.includes("`")) return null;
-  return { fence, language };
-}
+// The owner may be offscreen or edited since recording started. Use the Markdown that will be rebuilt.
+export function richTextAppendBoundary(
+  text: string,
+  transcript: string,
+): "line" | "mark" | "space" | undefined {
+  const start = text.lastIndexOf("\n") + 1;
+  const line = text.slice(start);
+  const block = parseOpeningFence(line) || RULE_LINE.test(line);
+  const bareMarker = parseListPrefix(line)?.markerLength === line.length && !/[ \t]$/.test(line);
+  if (!block && !bareMarker && !/[*_~`]$/.test(line)) return;
 
-export function isClosingFence(line: string, fence: string): boolean {
-  const match = /^(`{3,}|~{3,})[ \t]*\r?$/.exec(line);
-  if (!match) return false;
-  const run = match[1]!;
-  return run[0] === fence[0] && run.length >= fence.length;
+  // Match the editor's column-zero fences. Markdown also accepts indented openers.
+  let fence: string | undefined;
+  for (const previous of text.slice(0, start).split("\n")) {
+    if (!fence) fence = parseOpeningFence(previous)?.fence;
+    else if (isClosingFence(previous, fence)) fence = undefined;
+  }
+  if (fence) return isClosingFence(line, fence) ? "line" : undefined;
+  if (block) return "line";
+  if (bareMarker) return "space";
+
+  // The sent message also recognizes underscore emphasis. Only force a space if the mark would break.
+  const underscores = line.endsWith("_");
+  if (inlineMarkdownUnitMarks(line, underscores).at(-1) !== null) return;
+  const joined = inlineMarkdownUnitMarks(line + transcript.slice(0, 2), underscores);
+  return joined[line.length - 1] === null ? "mark" : "space";
 }
 
 type ListLinePrefix =
   | ({ kind: "task" } & TaskLinePrefix)
   | { kind: "bullet" | "ordered"; indent: string; marker: string; space: string };
+
+function trackDiffHunk(lineAt: (index: number) => string | undefined) {
+  // Context consumes a line from both ranges. Additions and deletions consume one.
+  let oldLeft = 0;
+  let newLeft = 0;
+  let blankIsContext = false;
+  const take = (line: string) => {
+    if (line === "" || line.startsWith(" ")) {
+      oldLeft -= 1;
+      newLeft -= 1;
+    } else if (line.startsWith("-")) oldLeft -= 1;
+    else if (line.startsWith("+")) newLeft -= 1;
+    else return line.startsWith("\\ ");
+    return true;
+  };
+  // Git reads an empty line as context, because copying often drops its only space. One also
+  // follows a cut-off hunk, so it is context only when the lines from it use up both ranges exactly.
+  const completesFrom = (start: number) => {
+    const left = [oldLeft, newLeft] as const;
+    let fits = true;
+    for (let index = start; fits && (oldLeft > 0 || newLeft > 0); index += 1) {
+      const source = lineAt(index);
+      fits =
+        source !== undefined &&
+        (source.includes("\n") ? source.split("\n").every(take) : take(source)) &&
+        oldLeft >= 0 &&
+        newLeft >= 0;
+    }
+    [oldLeft, newLeft] = left;
+    return fits;
+  };
+  const consume = (line: string, index: number, alone: boolean) => {
+    const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: |$)/.exec(line);
+    if (header) {
+      oldLeft = Number(header[1] ?? 1);
+      newLeft = Number(header[2] ?? 1);
+      blankIsContext = false;
+      return true;
+    }
+    if (oldLeft + newLeft <= 0) return false;
+    if (line === "" && !blankIsContext) blankIsContext = alone && completesFrom(index);
+    if ((line === "" && !blankIsContext) || !take(line)) oldLeft = newLeft = 0;
+    else if (oldLeft + newLeft >= 0) return true;
+    return false;
+  };
+  return (index: number) => {
+    const source = lineAt(index);
+    if (source === undefined) return false;
+    if (!source.includes("\n")) return consume(source, index, true);
+    // Editable math can hold several patch lines in a single paragraph.
+    return source.split("\n").every((line) => consume(line, index, false));
+  };
+}
+
+/** Reads only the empty and diff-like lines around each position, so typing a list marker never walks the draft. */
+function dropDiffHunkLines(doc: ProseMirrorNode, positions: Set<number>): void {
+  // Any other block ends a hunk.
+  const lineAt = (index: number) => {
+    const node = doc.maybeChild(index);
+    return node?.type.name === "paragraph" ? paragraphText(node) : undefined;
+  };
+  let scanned = 0;
+  for (const pos of [...positions].sort((a, b) => a - b)) {
+    const $pos = doc.resolve(pos);
+    if ($pos.depth !== 0 || $pos.index() < scanned) continue;
+    let header = $pos.index() - 1;
+    while (header >= scanned && /^(?:$|[ +\-\\])/.test(lineAt(header) ?? ".")) header -= 1;
+    scanned = $pos.index() + 1;
+    if (header < 0 || !lineAt(header)?.startsWith("@@ ")) continue;
+    const inHunk = trackDiffHunk(lineAt);
+    let index = header;
+    let linePos = $pos.posAtIndex(header);
+    while (inHunk(index)) {
+      positions.delete(linePos);
+      linePos += doc.child(index).nodeSize;
+      index += 1;
+    }
+    scanned = Math.max(scanned, index);
+  }
+}
 
 function parseListPrefix(line: string): { prefix: ListLinePrefix; markerLength: number } | null {
   const task = parseTaskPrefix(line);
@@ -725,6 +825,8 @@ function listNormalizationPlugin(isComposing: () => boolean) {
       if (isComposing() || transactions.some((tr) => tr.getMeta("composition") != null))
         return null;
 
+      if (!pending.size) return null;
+      dropDiffHunkLines(state.doc, pending);
       const tr = state.tr;
       for (const pos of [...pending].sort((a, b) => b - a)) {
         pending.delete(pos);
@@ -804,7 +906,7 @@ function paragraphText(node: ProseMirrorNode): string {
 }
 
 /** Rebuilding from Markdown merges adjacent lists of one type whose markers share a delimiter. */
-function joinCompatibleLists(tr: Transaction, pos: number): void {
+export function joinCompatibleLists(tr: Transaction, pos: number): void {
   const $pos = tr.doc.resolve(pos);
   const before = $pos.nodeBefore;
   const after = $pos.nodeAfter;
@@ -1037,12 +1139,18 @@ export function buildTiptapContent(
     | { line: DocLine }
   )[] = [];
   const restoreSources = (line: string) =>
-    line.split(sentinel).reduce((joined, piece, index) => {
-      if (index === 0) return piece;
-      atomIndex += 1;
-      return joined + atomSources[atomIndex - 1]! + piece;
-    }, "");
+    line.includes(sentinel) ? line.replaceAll(sentinel, () => atomSources[atomIndex++]!) : line;
 
+  // A hunk looks ahead of the line being built, so its lines get their atom sources up front.
+  let sourceIndex = 0;
+  const lineSources = blockSyntax
+    ? sourceLines.map((line) =>
+        line.includes(sentinel)
+          ? line.replaceAll(sentinel, () => atomSources[sourceIndex++]!)
+          : line,
+      )
+    : sourceLines;
+  const inHunk = trackDiffHunk((index) => lineSources[index]);
   for (let index = 0; index < sourceLines.length; index += 1) {
     const line = sourceLines[index]!;
     if (index === 0 && literal) {
@@ -1051,9 +1159,13 @@ export function buildTiptapContent(
       });
       continue;
     }
+    if (blockSyntax && inHunk(index)) {
+      entries.push({ line: { list: null, inline: buildInline(line) } });
+      continue;
+    }
     const opening = blockSyntax ? parseOpeningFence(line) : null;
     if (!opening) {
-      if (blockSyntax && /^([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/.test(line)) {
+      if (blockSyntax && RULE_LINE.test(line)) {
         entries.push({ rule: line });
         continue;
       }
@@ -1091,7 +1203,7 @@ export function buildTiptapContent(
     entries.push({
       code: {
         type: "codeBlock",
-        attrs: { language, fence: opening.fence, close },
+        attrs: { language, fence: opening.fence, close, hasBodyLine: body.length > 0 },
         ...(content ? { content: [{ type: "text", text: content }] } : {}),
       },
     });
@@ -1221,6 +1333,18 @@ export function buildTiptapContent(
   flushQuote();
   flushLists();
   return blocks;
+}
+
+/** Text appended to such a value belongs on the next line, or it breaks the divider or reopens the block. */
+export function endsWithDividerOrClosedCodeBlock(value: string): boolean {
+  const lastLine = value.slice(value.lastIndexOf("\n") + 1);
+  if (!RULE_LINE.test(lastLine) && !isClosingFence(lastLine, lastLine.slice(0, 3))) return false;
+  // Only the whole document tells them from a deleted `---` in a diff or a line of code.
+  const last = buildTiptapContent(value, () => null).at(-1);
+  return (
+    last?.type === "horizontalRule" ||
+    (last?.type === "codeBlock" && (last.attrs as { close: string }).close !== "")
+  );
 }
 
 export function buildDocJson(
@@ -1450,6 +1574,8 @@ function normalizeInlineContent(content: Fragment) {
   return { children, orderedMarks };
 }
 
+const SINGLE_TICK = { open: RICH_TEXT_DELIMITERS.code, close: RICH_TEXT_DELIMITERS.code };
+
 function appendInlineRuns(
   container: ProseMirrorNode,
   contentStart: number,
@@ -1466,6 +1592,7 @@ function appendInlineRuns(
     while (index < left.length && left[index] === right[index]) index += 1;
     return index;
   };
+  let code = SINGLE_TICK;
   let inlineOffset = 0;
   children.forEach((child, index) => {
     const pmPos = contentStart + inlineOffset;
@@ -1475,16 +1602,29 @@ function appendInlineRuns(
       return;
     }
     const marks = orderedMarks[index]!;
-    const open = marks
-      .slice(commonLength(marks, orderedMarks[index - 1] ?? []))
-      .map((mark) => RICH_TEXT_DELIMITERS[mark])
+    const source = child.isText ? child.text! : readAtomSource(child);
+    const opening = marks.slice(commonLength(marks, orderedMarks[index - 1] ?? []));
+    if (opening.includes("code")) {
+      // A single code span can cross text nodes and inline chips.
+      const depth = marks.indexOf("code");
+      let span = source;
+      for (let next = index + 1; next < children.length; next++) {
+        if (commonLength(marks, orderedMarks[next]!) <= depth) break;
+        const node = children[next]!;
+        span += node.isText ? node.text! : readAtomSource(node);
+      }
+      // Only an edge backtick or a lone interior backtick conflicts with a single-tick span.
+      const needsFence = span.startsWith("`") || span.endsWith("`") || /[^`]`[^`]/.test(span);
+      code = needsFence ? inlineCodeDelimiters(span) : SINGLE_TICK;
+    }
+    const open = opening
+      .map((mark) => (mark === "code" ? code.open : RICH_TEXT_DELIMITERS[mark]))
       .join("");
     const close = marks
       .slice(commonLength(marks, orderedMarks[index + 1] ?? []))
       .reverse()
-      .map((mark) => RICH_TEXT_DELIMITERS[mark])
+      .map((mark) => (mark === "code" ? code.close : RICH_TEXT_DELIMITERS[mark]))
       .join("");
-    const source = child.isText ? child.text! : readAtomSource(child);
     const docLen = child.isText ? source.length : 1;
     const mdText = open + source + close;
     acc.runs.push({
@@ -1516,8 +1656,8 @@ function appendInlineRuns(
   }
 }
 
-const LIST_NODE_NAMES = new Set(["taskList", "bulletList", "orderedList"]);
-const LIST_ITEM_NODE_NAMES = new Set(["taskItem", "listItem"]);
+export const LIST_NODE_NAMES = new Set(["taskList", "bulletList", "orderedList"]);
+export const LIST_ITEM_NODE_NAMES = new Set(["taskItem", "listItem"]);
 
 // Tiptap leaves indent and marker attributes unchanged when moving items; rebuilding would undo the move.
 function alignListItemWithSiblings(tr: Transaction, itemType: string): void {
@@ -1655,6 +1795,23 @@ export function splitOrLiftListItem(editor: Editor, prepare: Command): boolean {
     const task = checkbox > 0 && $pos.parentOffset >= checkbox;
     const emptyTask = task && checkbox === $pos.parent.content.size;
     const empty = emptyItem || emptyTask;
+    const item = $pos.node(-1);
+    const box = $pos.parent.textContent.slice(0, checkbox);
+    if (
+      !empty &&
+      tr.selection.empty &&
+      $pos.parentOffset === checkbox &&
+      (item.attrs.checked || /x/i.test(box))
+    ) {
+      const text = box ? tr.doc.type.schema.text(box.replace(/x/i, " ")) : null;
+      const line = $pos.parent.type.create(null, text);
+      tr.insert(
+        $pos.before(-1),
+        item.type.create({ ...item.attrs, checked: false }, line),
+      ).scrollIntoView();
+      alignListItemWithSiblings(tr, itemType);
+      return true;
+    }
     // Lift before clearing the checkbox: liftListItem reads positions through tr.mapping.
     const before = empty && $pos.sameParent(tr.selection.$to) ? $pos : null;
     const moved =
@@ -1725,8 +1882,12 @@ function backspaceAcrossList(editor: Editor): boolean {
   const itemType = listItemTypeAt($from);
   if (itemType && $from.index(-1) === 0) {
     const lift: Command = ({ commands, tr }) => {
+      const before = tr.selection.$from;
       const moved = commands.liftListItem(itemType);
-      if (moved) alignListItemWithSiblings(tr, itemType);
+      if (moved) {
+        alignListItemWithSiblings(tr, itemType);
+        if (before.depth > tr.selection.$from.depth) renumberAdoptedOrderedList(tr, before);
+      }
       return moved;
     };
     // can() skips the schema check and can accept tasks with no parent list to lift into.
@@ -1884,7 +2045,23 @@ export function serializeSelection(doc: ProseMirrorNode, from: number, to: numbe
       depth -= 1;
     }
   }
-  return serializeEditorDoc(doc.type.create(null, content)).value;
+  const { runs, value } = serializeEditorDoc(doc.type.create(null, content));
+  // Nothing of the first block is selected when the selection starts at its end, so skip its markers.
+  const { parent, parentOffset } = $from;
+  const start =
+    parent.isTextblock && parentOffset > 0 && parentOffset === parent.content.size
+      ? (runs.find((run) => run.kind === "break")?.mdStart ?? 0)
+      : 0;
+  if (!endsBeforeMarkedText(doc.resolve(to))) return value.slice(start);
+  // Nothing of the last block is selected, so keep the line break before it but not its markers.
+  const lineBreak = runs.findLast((run) => run.kind === "break");
+  return value.slice(start, lineBreak ? lineBreak.mdStart + lineBreak.mdLen : undefined);
+}
+
+function endsBeforeMarkedText($to: ResolvedPos): boolean {
+  const { parent } = $to;
+  if (!parent.isTextblock || parent.content.size === 0 || $to.parentOffset > 0) return false;
+  return $to.depth > 1 || parent.type.name !== "paragraph";
 }
 
 // Docs are immutable, and one keystroke serializes the same doc from the marker
@@ -2004,6 +2181,7 @@ export function skillChipReplacements(
   });
   const map = serializeEditorDoc(doc);
   let end = 0;
+  let runIndex = 0;
   for (const segment of splitPromptIntoComposerSegments(map.value, map.contextReferences)) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
@@ -2011,15 +2189,23 @@ export function skillChipReplacements(
     const atom = atomJsonForSegment(segment, chips);
     const type = atom && schema.nodes[atom.type];
     if (!atom || !type) continue;
+    // Segments and runs are both contiguous in Markdown order, so only this run can hold the token.
+    while (runIndex < map.runs.length) {
+      const { mdStart, mdLen } = map.runs[runIndex]!;
+      if (mdStart + mdLen > start) break;
+      runIndex += 1;
+    }
+    const run = map.runs[runIndex];
     // Only text needs converting; an existing chip is a token run.
-    const run = map.runs.find(
-      (candidate) =>
-        candidate.kind === "text" &&
-        candidate.nodeName !== "codeBlock" &&
-        start >= candidate.mdStart + candidate.openLen &&
-        end <= candidate.mdStart + candidate.openLen + candidate.docLen,
-    );
-    if (!run) continue;
+    if (
+      !run ||
+      run.kind !== "text" ||
+      run.nodeName === "codeBlock" ||
+      start < run.mdStart + run.openLen ||
+      end > run.mdStart + run.openLen + run.docLen
+    ) {
+      continue;
+    }
     const from = run.pmPos + (start - run.mdStart - run.openLen);
     replacements.push({
       from,

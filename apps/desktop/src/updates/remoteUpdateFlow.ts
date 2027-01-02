@@ -1,4 +1,5 @@
-import type { DesktopUpdateRemoteOutcome, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
+import type { DesktopUpdateRemoteOutcome } from "@t3tools/contracts/resourceTelemetry";
 
 export type RemoteDesktopUpdateStep =
   | { readonly action: "check" }
@@ -17,7 +18,7 @@ export interface RemoteDesktopUpdateAttempts {
   readonly downloads: number;
 }
 
-const MAX_REMOTE_UPDATE_CHECKS = 2;
+export const MAX_REMOTE_UPDATE_CHECKS = 2;
 export const MAX_REMOTE_UPDATE_DOWNLOADS = 3;
 
 function isInstallableDesktopUpdateState(state: DesktopUpdateState): boolean {

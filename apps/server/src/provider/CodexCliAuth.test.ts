@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, type ProviderAuthState } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -24,7 +25,7 @@ const isAlive = (pid: number) => {
 };
 
 const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
-  scenario: "complete" | "hang" | "deviceCodeDisabled" | "rejectApiKey",
+  scenario: "complete" | "hang" | "deviceCodeDisabled" | "rejectApiKey" | "redirect",
   options: { readonly missingBinary?: boolean } = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -42,6 +43,7 @@ const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
   const controller = yield* makeCodexCliAuth({
     instanceId,
     credentialKey: "codex:test",
+    authFile: path.join(dir, "auth.json"),
     launch: {
       binaryPath: options.missingBinary ? path.join(dir, "missing-codex") : binaryPath,
       homePath: dir,
@@ -90,7 +92,7 @@ it.live.each([
     {
       type: "browser",
       id: "browser",
-      url: "https://auth.openai.com/oauth/authorize?state=s",
+      url: "https://auth.openai.com/oauth/authorize?state=s&redirect_uri=http://localhost:1455/auth/callback",
       requiresConsent: false,
       acceptsCallback: false,
     },
@@ -205,5 +207,30 @@ it.live("reports a missing Codex binary as not installed", () =>
     yield* h.controller.start("owner");
     const failed = yield* h.phase("failed");
     assert.strictEqual(failed.message, "Codex is not installed. Install Codex, then sign in.");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.live("rejects stale state and off-listener redirects before accepting a valid retry", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness("redirect");
+    const { flowId } = yield* h.controller.start(
+      "owner",
+      undefined,
+      "chatgpt-browser",
+      undefined,
+      "client",
+    );
+    const { interaction } = yield* h.phase("waiting");
+    if (interaction?.type !== "browser") return assert.fail("Expected a browser sign-in");
+    assert.isTrue(interaction.acceptsCallback);
+    const redirect = new URL(interaction.url).searchParams.get("redirect_uri");
+    const submit = (query: string) =>
+      h.controller.complete("owner", { flowId: flowId!, callbackUrl: `${redirect}?${query}` });
+    assert.strictEqual((yield* Effect.result(submit("state=wrong&code=ok")))._tag, "Failure");
+    assert.strictEqual((yield* Effect.result(submit("state=s&code=external")))._tag, "Failure");
+    assert.strictEqual(h.changed(), 0);
+    yield* submit("state=s&code=ok");
+    assert.strictEqual((yield* h.phase("succeeded")).credentialOwner, "provider");
+    assert.strictEqual(h.changed(), 1);
   }).pipe(Effect.scoped, provide),
 );

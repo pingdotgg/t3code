@@ -57,7 +57,11 @@ function sameFilter(a: NavigationFilter, b: NavigationFilter): boolean {
     a.title === b.title &&
     a.group === b.group &&
     a.on === b.on &&
-    a.subtitle === b.subtitle
+    a.subtitle === b.subtitle &&
+    a.systemImage === b.systemImage &&
+    a.destructive === b.destructive &&
+    a.disabled === b.disabled &&
+    a.keepsMenuOpen === b.keepsMenuOpen
   );
 }
 
@@ -184,6 +188,8 @@ export function NavigationBar(props: {
     readonly onChange: (text: string) => void;
     /** Waits this long after the last keystroke, for searches that ask the server. */
     readonly debounceMs?: number;
+    /** Reports a blank field without the wait, so typing again at once cannot keep the old search. */
+    readonly clearsAtOnce?: boolean;
     /** Called with true when the field opens and false when it closes. */
     readonly onActiveChange?: (active: boolean) => void;
     /** Called with the field's text when the keyboard's Search key is pressed. */
@@ -231,6 +237,8 @@ export function NavigationBar(props: {
    */
   readonly confirm?: {
     readonly label: string;
+    /** Goes on to another page, so it isn't drawn as a checkmark, which says it is done. */
+    readonly forward?: boolean;
     readonly onPress: () => void;
     readonly disabled?: boolean;
     readonly busyLabel?: string | undefined;
@@ -292,7 +300,13 @@ export function NavigationBar(props: {
     ...(props.menusFirst === true ? [] : inlineMenuActions),
     ...(confirm === undefined || confirm.disabled === true || confirm.busyLabel !== undefined
       ? []
-      : [{ id: CONFIRM_ACTION, title: confirm.label, systemImage: "checkmark" }]),
+      : [
+          {
+            id: CONFIRM_ACTION,
+            title: confirm.label,
+            systemImage: confirm.forward === true ? "arrow.right" : "checkmark",
+          },
+        ]),
     ...(hasInspectorClose
       ? [{ id: "inspector-close", title: m(msg("Close")), systemImage: "xmark" }]
       : []),
@@ -338,7 +352,9 @@ export function NavigationBar(props: {
       ? undefined
       : (text: string) => {
           if (timer.current !== null) clearTimeout(timer.current);
-          if (search.debounceMs === undefined) return search.onChange(text);
+          if (search.debounceMs === undefined || (search.clearsAtOnce && !text.trim())) {
+            return search.onChange(text);
+          }
           timer.current = setTimeout(() => search.onChange(text), search.debounceMs);
         };
   const baseMinimization = props.minimization ?? "never";
@@ -452,7 +468,10 @@ export function NavigationBar(props: {
 export interface SearchField {
   readonly attach: (view: NavigationBarItems) => void;
   readonly detach: (view: NavigationBarItems) => void;
-  /** Fills the open search field, which then reports the text like typing would. */
+  /**
+   * Fills the search field, which then reports the text like typing would. A closed Android field
+   * takes and reports it on opening.
+   */
   readonly setText: (text: string) => void;
 }
 
@@ -483,6 +502,7 @@ export function filterGroup<Value extends string>(
   options: ReadonlyArray<{
     readonly value: Value;
     readonly label: string;
+    readonly subtitle?: string | undefined;
     readonly systemImage?: string;
   }>,
   selected: Value,
@@ -493,6 +513,7 @@ export function filterGroup<Value extends string>(
     items: options.map((option) => ({
       id: id(option.value),
       title: option.label,
+      subtitle: option.subtitle,
       systemImage: option.systemImage,
       group: title,
       on: option.value === selected,

@@ -1,21 +1,22 @@
-import {
-  SecretProviderId,
-  SecretProviderKind,
-  SecretRequestError,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   detectPastedSecret,
   detectPastedSecrets,
   pastedSecretsInEdit,
+  removePastedSecrets,
+  secretForUrl,
+  secretForUrlOrSaved,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestLink,
   secretRequestPrivacyNote,
+  secretRequestReasonLinks,
   secretRequestReasonParts,
   configuredSecretSources,
 } from "./secretRequest.ts";
@@ -99,6 +100,17 @@ describe("secretRequestLink", () => {
     ["Paste the code the CLI printed.", undefined],
   ])("finds the one link in a reason: %s", (reason, href) => {
     expect(secretRequestLink({ reason })?.href).toBe(href);
+  });
+});
+
+describe("secretRequestReasonLinks", () => {
+  it("lists each distinct link once, without the sentence around it", () => {
+    expect(
+      secretRequestReasonLinks(
+        "Open https://a.dev/x?s=1, or [help](https://b.dev/y). Then reload https://a.dev/x?s=1.",
+      ),
+    ).toEqual(["https://a.dev/x?s=1", "https://b.dev/y"]);
+    expect(secretRequestReasonLinks("Paste the code.")).toEqual([]);
   });
 });
 
@@ -338,5 +350,89 @@ describe("pastedSecretsInEdit", () => {
     expect(pastedSecretsInEdit(key.slice(0, -1), key)).toBeNull();
     expect(pastedSecretsInEdit(`${key} more`, key)).toBeNull();
     expect(pastedSecretsInEdit("", "a pasted sentence that is long but plain")).toBeNull();
+  });
+
+  it("takes every copy of a pasted key out of a draft that changed since", () => {
+    const next = `${key} first\nintro\n${key}`;
+    const paste = pastedSecretsInEdit(`${key} first\n`, next)!;
+    expect(removePastedSecrets(next, next, paste)).toEqual({ text: " first\nintro\n", caret: 13 });
+    expect(removePastedSecrets(`intro, spoken\n${key} now`, next, paste)).toEqual({
+      text: "intro, spoken\n now",
+      caret: 14,
+    });
+    expect(removePastedSecrets("intro", next, paste)).toBeNull();
+    expect(removePastedSecrets(`${key} ${key}Longer`, next, paste)).toBeNull();
+
+    const short = `sk_test_${key.slice(4, 28)}`;
+    const both = `${short}\n${short}ABC`;
+    const two = pastedSecretsInEdit("", both)!;
+    expect(removePastedSecrets(both, both, two)).toMatchObject({ text: "" });
+    expect(removePastedSecrets(`${short}ABC`, both, two)).toBeNull();
+  });
+});
+
+describe("saving an entry with a secret", () => {
+  const url = "https://hub.test";
+  const moved = "https://other.test";
+  const reference = { provider: SecretProviderId.make("work"), reference: "op://Work/Hub/key" };
+  const typed = "typed-fixture";
+  const marker = "marker-fixture";
+  it.each([
+    {
+      secret: marker,
+      to: url,
+      entered: "",
+      value: marker,
+      stored: true,
+      leftBehind: false,
+      refused: false,
+    },
+    {
+      secret: marker,
+      to: moved,
+      entered: "",
+      value: "",
+      stored: false,
+      leftBehind: true,
+      refused: false,
+    },
+    {
+      secret: marker,
+      to: moved,
+      entered: typed,
+      value: typed,
+      stored: false,
+      leftBehind: true,
+      refused: false,
+    },
+    {
+      secret: reference,
+      to: url,
+      entered: reference,
+      value: reference,
+      stored: false,
+      leftBehind: false,
+      refused: false,
+    },
+    {
+      secret: reference,
+      to: moved,
+      entered: reference,
+      value: reference,
+      stored: false,
+      leftBehind: true,
+      refused: true,
+    },
+  ])(
+    "keeps a saved secret only for its own address: %#",
+    ({ secret, to, entered, ...expected }) => {
+      expect(secretForUrl({ url, secret }, to, entered)).toEqual(expected);
+    },
+  );
+
+  it("keeps a reference that a form for several environments can't show", () => {
+    const saved = { url, secret: reference };
+    expect(secretForUrlOrSaved(saved, url, "").value).toEqual(reference);
+    expect(secretForUrlOrSaved(saved, moved, "")).toMatchObject({ value: "", leftBehind: true });
   });
 });

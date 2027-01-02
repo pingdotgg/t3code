@@ -3,16 +3,17 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type {
-  DeviceServiceState,
-  EnvironmentId,
-  PreviewSessionSnapshot,
-  ScopedThreadRef,
-  ServerConfig,
-  ThreadId,
-} from "@t3tools/contracts";
-import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { rendersServerTabNatively } from "../../browser/previewRuntime";
 import { getClientSettings } from "../../hooks/useSettings";
 import {
   browserMiniPlayerSource,
@@ -38,6 +39,8 @@ import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";
 import { readEnvironmentSupportsServerBrowser } from "../../state/entities";
+import { previewEnvironment } from "../../state/preview";
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentServerConfigsAtom } from "../../state/server";
 
@@ -77,8 +80,10 @@ export function revealServerTabs(
   }
 }
 
-const isHiddenFromPanel = (session: PreviewSessionSnapshot, closingTabIds: ReadonlySet<string>) =>
-  (session.runtime === "server" && session.reveal === false) || closingTabIds.has(session.tabId);
+export const isHiddenFromPanel = (
+  session: PreviewSessionSnapshot,
+  closingTabIds: ReadonlySet<string>,
+) => (session.runtime === "server" && session.reveal === false) || closingTabIds.has(session.tabId);
 
 /** The tab the browser shortcut opens: never one an agent keeps in the background or one closing. */
 export function panelBrowserTabId(
@@ -173,7 +178,13 @@ function freshlyRevealedServerTabs(
   });
 }
 
-function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void {
+type IsOffscreen = (host: ScopedThreadRef) => boolean;
+
+function followThread(
+  threadKey: string,
+  threadRef: ScopedThreadRef,
+  isOffscreen?: IsOffscreen,
+): () => void {
   const atom = previewStateAtom(threadKey);
   let previous = appAtomRegistry.get(atom);
   return appAtomRegistry.subscribe(atom, (next) => {
@@ -185,6 +196,32 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
       revealServerTabs(threadRef, revealed, {
         autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
       });
+      for (const session of revealed) {
+        if (
+          !session.revealRequest?.force ||
+          next.desktopByTabId[session.tabId]?.pictureInPicture ||
+          !rendersServerTabNatively(
+            threadRef.environmentId,
+            appAtomRegistry.get(primaryEnvironmentIdAtom),
+            session,
+          ) ||
+          !isOffscreen?.(rightPanelHostRef(threadRef))
+        )
+          continue;
+        void runAtomCommand(
+          appAtomRegistry,
+          previewEnvironment.reportStatus,
+          {
+            environmentId: threadRef.environmentId,
+            input: {
+              threadId: threadRef.threadId,
+              tabId: session.tabId,
+              offscreenRevealId: session.revealRequest.id,
+            },
+          },
+          { reportFailure: false },
+        );
+      }
     }
     if (
       before.sessions !== next.sessions ||
@@ -507,11 +544,12 @@ export function startEnvironmentDeviceWatches(deps: {
  * agent device access is enabled (or that currently float a device): an agent
  * in a background thread can open either.
  */
-export function startAgentOpenedPreviews(): () => void {
+export function startAgentOpenedPreviews(isOffscreen?: IsOffscreen): () => void {
   const followed = new Map<string, () => void>();
   const followNewThreads = (refs: ReadonlyMap<string, ScopedThreadRef>) => {
     for (const [threadKey, threadRef] of refs) {
-      if (!followed.has(threadKey)) followed.set(threadKey, followThread(threadKey, threadRef));
+      if (!followed.has(threadKey))
+        followed.set(threadKey, followThread(threadKey, threadRef, isOffscreen));
     }
   };
   const stopIndex = appAtomRegistry.subscribe(previewThreadRefsAtom, followNewThreads, {

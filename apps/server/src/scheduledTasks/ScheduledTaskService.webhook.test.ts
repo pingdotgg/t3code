@@ -2,12 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "@effect/vitest";
-import {
-  type ManagedPolicyDocument,
-  ScheduledTaskUpsertInput,
-  SecretRequestError,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -711,6 +709,41 @@ it.effect("guards bad-signature floods separately from valid run admission", () 
     }),
   ),
 );
+
+it.effect("counts a failed persisted webhook only once when release is retried", () => {
+  const workers = new Map<string, Effect.Effect<void>>();
+  return withService(
+    ({ service, sql, launches }) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* webhookTaskInput({
+            schedule: {
+              type: "webhook",
+              dedupe: { coalesceKey: "{{headers.content-type}}", coalesceWindowSeconds: 10 },
+            },
+          }),
+        );
+        yield* service.triggerWebhook(requestFor(task));
+        yield* sql`CREATE TRIGGER fail_release BEFORE UPDATE OF last_run_status ON scheduled_tasks
+          WHEN OLD.last_run_status = 'running'
+          BEGIN SELECT RAISE(ABORT, 'disk full'); END`;
+        yield* TestClock.adjust("11 seconds");
+        yield* waitForSpan(
+          workers.get("webhook-coalescing")!,
+          "ScheduledTaskService.dispatchPendingWebhook",
+        );
+        yield* Queue.take(launches);
+        assert.equal((yield* service.list()).tasks[0]!.runCount, 1);
+        yield* sql`DROP TRIGGER fail_release`;
+        yield* workers.get("scheduled-tasks")!;
+        const [recovered] = (yield* service.list()).tasks;
+        assert.equal(recovered?.lastRunStatus, "failed");
+        assert.equal(recovered?.runCount, 1);
+        assert.equal(yield* Queue.size(launches), 0);
+      }),
+    { workers, failLaunches: { remaining: 1 } },
+  );
+});
 
 it.effect("start failures release both replay keys and relay claims for redelivery", () =>
   withService(

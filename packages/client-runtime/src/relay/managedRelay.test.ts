@@ -1,7 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  type RelayDpopAccessTokenScope,
   RelayEnvironmentConnectScope,
   RelayEnvironmentStatusScope,
+  RelayMobileRegistrationScope,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -320,5 +322,96 @@ describe("ManagedRelayClient", () => {
         },
       ]);
     }).pipe(Effect.provide(layerManagedRelayTest(fetchFn, undefined, accessTokenStore)));
+  });
+
+  it.effect("exchanges tokens for different scopes side by side, and shares each of them", () => {
+    const exchanges: Array<{ readonly scope: string; readonly answer: (ok: boolean) => void }> = [];
+    const arrivals = Array.from({ length: 4 }, () => Promise.withResolvers<void>());
+    const arrival = (index: number) => Effect.promise(() => arrivals[index]!.promise);
+    const saves: Array<number> = [];
+    const fetchFn = ((input, init) => {
+      if (!String(input).endsWith("/v1/client/dpop-token")) {
+        return Promise.resolve(
+          Response.json({
+            environmentId: "env-1",
+            endpoint: {
+              httpBaseUrl: "https://desktop.example.test/",
+              wsBaseUrl: "wss://desktop.example.test/ws",
+              providerKind: "cloudflare_tunnel",
+            },
+            status: "online",
+            checkedAt: "2026-09-04T00:00:00.000Z",
+          }),
+        );
+      }
+      const body =
+        init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : String(init?.body);
+      const scope = new URLSearchParams(body).get("scope") ?? "";
+      return new Promise<Response>((resolve) => {
+        exchanges.push({
+          scope,
+          answer: (ok) =>
+            resolve(
+              ok
+                ? Response.json({
+                    access_token: `token-${exchanges.length}`,
+                    issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+                    token_type: "DPoP",
+                    expires_in: 1_800,
+                    scope,
+                  })
+                : new Response("unavailable", { status: 503 }),
+            ),
+        });
+        arrivals[exchanges.length - 1]!.resolve();
+      });
+    }) satisfies typeof globalThis.fetch;
+
+    return Effect.gen(function* () {
+      const relayClient = yield* ManagedRelay.ManagedRelayClient;
+      const request = (...scopes: ReadonlyArray<RelayDpopAccessTokenScope>) =>
+        relayClient
+          .getEnvironmentStatus({
+            clerkToken: clerkToken("user-1", "session-1"),
+            scopes,
+            environmentId: EnvironmentId.make("env-1"),
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+      const first = yield* request(RelayEnvironmentStatusScope, RelayEnvironmentConnectScope);
+      const covered = yield* request(RelayEnvironmentConnectScope);
+      const other = yield* request(RelayMobileRegistrationScope);
+      yield* arrival(1);
+      expect(exchanges.map(({ scope }) => scope)).toEqual([
+        `${RelayEnvironmentStatusScope} ${RelayEnvironmentConnectScope}`,
+        RelayMobileRegistrationScope,
+      ]);
+      exchanges[1]!.answer(true);
+      yield* Fiber.join(other);
+
+      // Whoever started an exchange can give up without failing the others that wait for it. If it
+      // fails, they ask once themselves.
+      yield* Fiber.interrupt(first);
+      exchanges[0]!.answer(false);
+      yield* arrival(2);
+      expect(exchanges[2]!.scope).toBe(RelayEnvironmentConnectScope);
+
+      // What an exchange under way brings after a sign-out is not kept.
+      yield* relayClient.resetTokenCache;
+      exchanges[2]!.answer(true);
+      yield* Fiber.join(covered);
+      const next = yield* request(RelayEnvironmentConnectScope);
+      yield* arrival(3);
+      expect(saves).toEqual([1]);
+      exchanges[3]!.answer(true);
+      yield* Fiber.join(next);
+    }).pipe(
+      Effect.provide(
+        layerManagedRelayTest(fetchFn, undefined, {
+          load: Effect.succeed([]),
+          save: (entries) => Effect.sync(() => void saves.push(entries.length)),
+          clear: Effect.void,
+        }),
+      ),
+    );
   });
 });

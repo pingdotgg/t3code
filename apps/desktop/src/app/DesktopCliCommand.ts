@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.access has no execute check.
 import * as NodeFSP from "node:fs/promises";
 
-import type { DesktopCliCommandState } from "@t3tools/contracts";
+import type { DesktopCliCommandState } from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -16,7 +17,13 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { pathSetup, readUserLoginShell } from "@t3tools/shared/shell";
+import {
+  pathSetup,
+  readUserLoginShell,
+  readWindowsRegistryPath,
+  resolveCommandPaths,
+  WindowsPathRegistry,
+} from "@t3tools/shared/shell";
 
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
@@ -271,6 +278,7 @@ export const make = Effect.gen(function* () {
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const userPathStore = yield* WindowsUserPathStore;
+  const windowsPathRegistry = yield* WindowsPathRegistry;
   const path = environment.path;
   const windows = environment.platform === "win32";
   const launcher = DesktopCliShim.launcherPath(environment);
@@ -309,7 +317,7 @@ export const make = Effect.gen(function* () {
     // Another T3 home's link is marked too, so compare where it leads, not the marker alone.
     function* (candidate: string) {
       const [resolved, ours] = yield* Effect.all([fs.realPath(candidate), fs.realPath(launcher)]);
-      if (resolved !== ours) return false;
+      if (windows ? !sameWindowsPath(resolved, ours) : resolved !== ours) return false;
       const info = yield* fs.stat(candidate);
       if (info.type !== "File" || Number(info.size) > 16_384) return false;
       return (yield* fs.readFileString(candidate)).includes(DesktopCliShim.MARKER);
@@ -374,6 +382,23 @@ export const make = Effect.gen(function* () {
   );
 
   const firstOnPath = Effect.gen(function* () {
+    if (windows) {
+      // A new terminal gets the machine and user PATH. The desktop's own PATH is no substitute when
+      // they cannot be read: it has folders that only shell discovery added.
+      const registryPath = yield* readWindowsRegistryPath({ ...env, PATH: "" }).pipe(
+        Effect.provideService(WindowsPathRegistry, windowsPathRegistry),
+      );
+      if (registryPath === undefined) return Option.none<string>();
+      const [first] = yield* resolveCommandPaths("t3", {
+        env: { ...env, PATH: registryPath },
+        until: () => true,
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(FileSystem.FileSystem, fs),
+      );
+      return Option.fromUndefinedOr(first);
+    }
     for (const directory of pathEntries(env.PATH, ":")) {
       const candidate = path.join(directory, "t3");
       if (yield* isExecutableFile(candidate)) return Option.some(candidate);
@@ -382,7 +407,6 @@ export const make = Effect.gen(function* () {
   });
 
   const foreignFirstOnPath = Effect.gen(function* () {
-    if (windows) return Option.none<string>();
     const first = yield* firstOnPath;
     if (Option.isNone(first) || (yield* runsOurLauncher(first.value))) return Option.none<string>();
     return first;
@@ -517,14 +541,13 @@ export const make = Effect.gen(function* () {
       windows || (Option.isSome(found) && (yield* leadsHere(found.value)))
         ? found
         : Option.none<string>();
-    const shadowedBy = (yield* foreignFirstOnPath).pipe(
-      Option.filter((first) => first !== Option.getOrUndefined(found)),
-    );
-    const shadow = Option.isSome(shadowedBy) ? { shadowedBy: shadowedBy.value } : {};
     const first = yield* firstOnPath;
-    const onPath = windows
-      ? Option.isSome(installed)
-      : Option.isSome(first) && (yield* runsOurLauncher(first.value));
+    const runsOurs = Option.isSome(first) && (yield* runsOurLauncher(first.value));
+    const shadowedBy = runsOurs
+      ? Option.none<string>()
+      : first.pipe(Option.filter((candidate) => candidate !== Option.getOrUndefined(found)));
+    const shadow = Option.isSome(shadowedBy) ? { shadowedBy: shadowedBy.value } : {};
+    const onPath = windows ? Option.isSome(installed) && Option.isNone(shadowedBy) : runsOurs;
     // Only a folder missing from PATH, with no other t3 first: with one, the added folder (last
     // on PATH) would still not run this t3.
     const setup =
@@ -570,6 +593,12 @@ export const make = Effect.gen(function* () {
     if (Option.isSome(distro)) return yield* runInWsl(distro.value, "install");
     yield* ensureLauncher;
     if (windows) {
+      const shadowedBy = yield* foreignFirstOnPath;
+      if (Option.isSome(shadowedBy)) {
+        return yield* fail(
+          `Another t3 at ${shadowedBy.value} runs first in a new terminal. Remove it, or run the launcher directly at ${launcher}.`,
+        );
+      }
       // PATH would split the folder at the `;`, leaving two wrong entries behind.
       if (binDirectory.includes(";")) {
         return yield* fail(
@@ -608,6 +637,8 @@ export const make = Effect.gen(function* () {
           .writeFileString(ownedPathMarker, `${binDirectory}\n`)
           .pipe(Effect.mapError(() => fail("Added t3 to your PATH but could not record it.")));
         yield* fs.remove(pendingPathMarker).pipe(Effect.ignore);
+        // All known by now, so PATH is not searched a second time.
+        return { supported: true, installedPath: launcher, onPath: true, launcherPath: launcher };
       }
       return yield* state;
     }

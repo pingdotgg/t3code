@@ -9,7 +9,7 @@ import {
   sameProjects,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -17,7 +17,8 @@ import { environmentShell, environmentSnapshotAtom, expectsPrimaryEnvironment } 
 import { parseScopedProjectKey } from "@t3tools/client-runtime/environment";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
 
@@ -25,6 +26,7 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: environmentSnapshotAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
+  connectionStateAtom: environmentCatalog.stateAtom,
 });
 
 // Share one lookup across sidebar rows, thread chips and headers without rebuilding it on thread updates.
@@ -63,7 +65,7 @@ const EMPTY_ICON_FALLBACKS_BY_KEY_ATOM = Atom.make<
 >(new Map()).pipe(Atom.withLabel("web-project-icon-fallbacks:empty"));
 
 export function useProjectIconFallbacks(
-  project: EnvironmentProject | null,
+  project: Pick<EnvironmentProject, "environmentId" | "id"> | null,
   settings: ProjectGroupingSettings,
 ) {
   const key = project ? `${project.environmentId}:${project.id}` : null;

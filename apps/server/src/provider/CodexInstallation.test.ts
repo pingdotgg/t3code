@@ -14,8 +14,11 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as CodexInstallation from "./CodexInstallation.ts";
 
 const archive = Buffer.from(
@@ -387,7 +390,7 @@ it.effect("rejects corrupted downloads without publishing a runtime", () =>
     });
     yield* installation.start;
     const state = yield* terminalState(installation);
-    expect(state.phase).toBe("failed");
+    expect(state).toMatchObject({ phase: "failed", canRemove: false });
     expect(state.message).toContain("SHA-256");
     expect(yield* fs.exists(`${installation.managedDirectory}/active.json`)).toBe(false);
     expect(yield* fs.exists(`${installation.managedDirectory}/0.156.1`)).toBe(false);
@@ -403,7 +406,10 @@ it.effect("cancels an in-flight download and cleans the staging directory", () =
     const { installation, fs } = yield* makeHarness({ body });
     const started = yield* installation.start;
     yield* Deferred.await(downloading);
-    expect((yield* installation.cancel(started.operationId!)).phase).toBe("cancelled");
+    expect(yield* installation.cancel(started.operationId!)).toMatchObject({
+      phase: "cancelled",
+      canRemove: false,
+    });
     expect(
       (yield* fs.readDirectory(installation.managedDirectory)).filter((name) =>
         name.startsWith(".install-"),
@@ -516,6 +522,7 @@ it.effect("keeps the managed install when an update fails its published checksum
     expect(yield* terminalState(h.installation)).toMatchObject({
       phase: "failed",
       installedVersion: "0.156.1",
+      canRemove: true,
       message: expect.stringContaining("SHA-256"),
     });
     expect((yield* h.installation.resolve()).version).toBe("0.156.1");

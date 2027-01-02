@@ -1,11 +1,12 @@
 import { useEffect } from "react";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import { inlineContextReferenceReplacement } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/text-paste";
@@ -135,6 +136,7 @@ it.each(["available", "full", "duplicate"] as const)(
       <>
         <Harness
           input={{
+            isPasteAsTextShortcutTaken: () => false,
             activeThreadId: threadId,
             activePendingProgress: null,
             activePendingIsResponding: false,
@@ -232,6 +234,7 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     return ids;
   };
   const input = {
+    isPasteAsTextShortcutTaken: () => false,
     activeThreadId: ThreadId.make("thread"),
     activePendingProgress: null,
     activePendingIsResponding: false,
@@ -296,6 +299,7 @@ it("keeps a file whose bytes differ from a held file with the same name, type an
   await using _screen = await render(
     <Harness
       input={{
+        isPasteAsTextShortcutTaken: () => false,
         activeThreadId: ThreadId.make("thread"),
         activePendingProgress: null,
         activePendingIsResponding: false,
@@ -357,6 +361,7 @@ it("keeps an edited copy of a file restored after reload without its bytes", asy
   await using _screen = await render(
     <Harness
       input={{
+        isPasteAsTextShortcutTaken: () => false,
         activeThreadId: ThreadId.make("thread"),
         activePendingProgress: null,
         activePendingIsResponding: false,
@@ -403,6 +408,7 @@ it("names folded pastes from the draft's current files", async () => {
   let rejectNext = false;
   const added: string[] = [];
   const input = {
+    isPasteAsTextShortcutTaken: () => false,
     activeThreadId: ThreadId.make("thread"),
     activePendingProgress: null,
     activePendingIsResponding: false,
@@ -511,6 +517,7 @@ it("falls back to local file paths when files exceed attachment limits", async (
     failedEntries: [],
   }));
   const input = {
+    isPasteAsTextShortcutTaken: () => false,
     activeThreadId: threadId,
     activePendingProgress: null,
     activePendingIsResponding: false,
@@ -632,6 +639,87 @@ it("falls back to local file paths when files exceed attachment limits", async (
   );
 });
 
+it.each([
+  ["a file whose local path cannot be used", "archive.7z"],
+  ["an edited copy of a held file", "notes.txt"],
+] as const)("keeps %s ahead of a file added after it", async (_case, name) => {
+  const target = DraftId.make(`intake-order-${name}`);
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  const limit = 1024 * 1024;
+  const fallback = deferred<void>();
+  const archive = oversizedFile("archive.7z", PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1);
+  const promptRef = { current: "" };
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={{
+        isPasteAsTextShortcutTaken: () => false,
+        activeThreadId: ThreadId.make("thread"),
+        activePendingProgress: null,
+        activePendingIsResponding: false,
+        pendingUserInputs: [],
+        supportsQuestionAttachments: false,
+        isLiteralPendingAnswer: false,
+        projectSelectionRequired: false,
+        questionAttachmentTarget: null,
+        attachmentTargetKey: target,
+        attachmentDraftTarget: target,
+        fileStagingLimit: PROVIDER_SEND_TURN_MAX_FILE_BYTES + limit,
+        indirectUploadRoute: null,
+        promptRef,
+        composerImagesRef: { current: [] },
+        composerFilesRef: { current: [] },
+        composerEditorRef: { current: null },
+        isRevertingCheckpointRef: { current: false },
+        setThreadError: () => {},
+        countReservedAttachments: () => 0,
+        addComposerImage: (image) => [image.id],
+        addComposerImagesToDraft: () => [],
+        addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
+        removeComposerImageFromDraft: () => {},
+        insertAttachmentReferences: (references, selection) => {
+          const prompt = promptRef.current;
+          const end = { start: prompt.length, end: prompt.length };
+          const edit = inlineContextReferenceReplacement(prompt, selection ?? end, references);
+          promptRef.current = prompt.slice(0, edit.start) + edit.text + prompt.slice(edit.end);
+          return true;
+        },
+        createLocalFileFallbackPathResolver: () => (file) =>
+          file === archive ? "/Users/test/Downloads/archive.7z" : null,
+        insertLocalFileFallbackPaths: async (entries) => {
+          await fallback.promise;
+          return { insertedCount: 0, failedEntries: entries };
+        },
+      }}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+  const text = (fileName: string, content: string) =>
+    new File([content], fileName, { type: "text/plain" });
+  const later = text("later.txt", "later");
+  if (name === "archive.7z") {
+    const slow = intake.addComposerAttachments([archive]);
+    await act(() => intake.addComposerAttachments([later]));
+    fallback.resolve();
+    await act(() => slow);
+  } else {
+    await act(() => intake.addComposerAttachments([text(name, "old!")]));
+    const held = store.getComposerDraft(target)!.files[0]!;
+    await act(() => intake.addComposerAttachments([text(name, "new!"), later]));
+    store.removeFile(target, held.id);
+  }
+
+  expect(store.getComposerDraft(target)?.files.map((file) => file.name)).toEqual([
+    name,
+    "later.txt",
+  ]);
+  const chips = collectComposerContextReferences(promptRef.current).map(({ label }) => label);
+  expect(chips.slice(-2)).toEqual([name, "later.txt"]);
+});
+
 it("adds a pasted file whose held match was removed while a path fallback ran", async () => {
   const target = DraftId.make("intake-distinct-files-removed");
   const store = useComposerDraftStore.getState();
@@ -644,6 +732,7 @@ it("adds a pasted file whose held match was removed while a path fallback ran", 
   await using _screen = await render(
     <Harness
       input={{
+        isPasteAsTextShortcutTaken: () => false,
         activeThreadId: ThreadId.make("thread"),
         activePendingProgress: null,
         activePendingIsResponding: false,

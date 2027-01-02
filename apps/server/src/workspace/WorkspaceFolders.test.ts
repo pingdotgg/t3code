@@ -4,7 +4,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EventId, ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
+import { EventId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -102,6 +103,25 @@ const makeTempDir = Effect.gen(function* () {
   );
 });
 
+it("keeps a tracked Windows repository once even when discovery uses different casing", () => {
+  const found = { path: "C:\\work\\Api", name: "Api", discovered: true };
+  const tracked = { path: "c:\\work\\api", name: "Backend" };
+  assert.deepEqual(WorkspaceFolders.mergeProjectFolders([found], [tracked]), [found]);
+
+  const others = Array.from({ length: PROJECT_TRACKED_FOLDERS_MAX }, (_, i) => ({
+    path: `C:\\work\\repo${i}`,
+    name: `repo${i}`,
+    discovered: true,
+  }));
+  assert.deepEqual(
+    WorkspaceFolders.mergeProjectFolders(
+      [...others, found],
+      [tracked, { ...found, discovered: false }],
+    ),
+    [...others.slice(0, -1), tracked],
+  );
+});
+
 it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
   it.effect("keeps sibling repositories when an entry vanishes during a directory listing", () =>
     Effect.gen(function* () {
@@ -183,19 +203,34 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
-  it.effect("skips Git probes under regular files at both discovery depths", () =>
+  it.effect("skips regular files and links outside the project at both discovery depths", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* makeTempDir;
+      const tmp = yield* makeTempDir;
+      const root = path.join(tmp, "project");
       const repo = path.join(root, "src", "api");
       yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
       const files = [path.join(root, "README"), path.join(root, "src", "main.ts")];
       for (const file of files) yield* fs.writeFileString(file, "");
+      const drive = path.join(tmp, "drive");
+      yield* fs.makeDirectory(path.join(drive, "checkout", ".git"), { recursive: true });
+      const links = [path.join(root, "external"), path.join(root, "src", "checkout")] as const;
+      yield* fs.symlink(drive, links[0]);
+      yield* fs.symlink("../../drive/checkout", links[1]);
+      const internal = path.join(root, "src", "internal");
+      yield* fs.makeDirectory(path.join(root, "deep", "nested", "repo", ".git"), {
+        recursive: true,
+      });
+      yield* fs.symlink("../deep/nested/repo", internal);
       const probes = new Set<string>();
       const found = yield* WorkspaceFolders.discoverFolders(root).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
+          readDirectoryEntries: (directory) => {
+            probes.add(directory);
+            return fs.readDirectoryEntries(directory);
+          },
           stat: (target) => {
             probes.add(target);
             return fs.stat(target);
@@ -204,9 +239,12 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       );
       assert.deepEqual(
         found.map((folder) => folder.path),
-        [repo],
+        [repo, internal],
       );
-      for (const file of files) assert.isFalse(probes.has(path.join(file, ".git")));
+      for (const target of [...files, ...links]) {
+        assert.isFalse(probes.has(target), target);
+        assert.isFalse(probes.has(path.join(target, ".git")), target);
+      }
     }),
   );
 

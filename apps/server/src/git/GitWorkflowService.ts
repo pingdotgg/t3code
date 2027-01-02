@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import {
   GitManagerError,
   GitCommandError,
@@ -15,7 +16,6 @@ import {
   type VcsListRefsInput,
   type VcsListRefsResult,
   type GitManagerServiceError,
-  type VcsError,
   type GitPreparePullRequestThreadInput,
   type GitPreparePullRequestThreadResult,
   type GitPullRequestRefInput,
@@ -27,10 +27,11 @@ import {
   type VcsStatusLocalResult,
   type VcsStatusRemoteResult,
   type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
+import type { VcsError } from "@t3tools/contracts/vcs";
 
-import { trimAsciiWhitespace } from "@t3tools/contracts";
 import * as GitManager from "./GitManager.ts";
+import { gitBool } from "../vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspaceLease.ts";
@@ -38,6 +39,12 @@ import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspace
 export interface GitWorkflowCheckoutOptions {
   /** Runs inside the checkout lease before changing HEAD. */
   readonly beforeCheckout?: Effect.Effect<void, GitCommandError>;
+}
+
+interface BlockingBranch {
+  readonly name: string;
+  /** `same`: it has the requested name. `nested`: one of the two names is a parent path of the other. */
+  readonly relation: "same" | "nested";
 }
 
 export class GitWorkflowService extends Context.Service<
@@ -81,6 +88,8 @@ export class GitWorkflowService extends Context.Service<
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
     /** The checkout's own HEAD file, inside a linked worktree's admin directory when there is one. */
     readonly headPath: (cwd: string) => Effect.Effect<string | null, never>;
+    /** Where the branch's remote-tracking ref is, or will be after its first push. */
+    readonly trackingRefPath: (cwd: string) => Effect.Effect<string | null, never>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly autoPullDefaultBranch: (
       cwd: string,
@@ -107,11 +116,20 @@ export class GitWorkflowService extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
+    readonly prepareWorktreeCheckout: GitVcsDriver.GitVcsDriver["Service"]["prepareWorktreeCheckout"];
     readonly updateWorktreeSubmodules: (input: {
       readonly cwd: string;
       readonly worktreePath: string;
     }) => Effect.Effect<void, GitCommandError>;
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
+    /** The listed branch that keeps Git from creating `branch`, if any. */
+    readonly findBlockingBranch: (input: {
+      readonly cwd: string;
+      readonly branch: string;
+      readonly localBranchNames: ReadonlyArray<string>;
+      /** Compare names exactly, even in a repository that ignores case. */
+      readonly exactCase: boolean;
+    }) => Effect.Effect<BlockingBranch | undefined>;
     readonly fetchRemote: (input: {
       readonly cwd: string;
       readonly remoteName: string;
@@ -153,9 +171,12 @@ export class GitWorkflowService extends Context.Service<
       remoteName: string,
     ) => Effect.Effect<string | null, GitCommandError>;
     readonly removeWorktree: GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"];
-    readonly pruneWorktrees: (input: {
-      readonly cwd: string;
-    }) => Effect.Effect<void, GitCommandError>;
+    readonly pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"];
+    readonly removeKeepingHead: GitVcsDriver.GitVcsDriver["Service"]["removeKeepingHead"];
+    readonly findSavedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["findSavedWorktreeHead"];
+    readonly holdsDeletedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["holdsDeletedWorktreeHead"];
+    readonly restoreDeletedWorktree: GitVcsDriver.GitVcsDriver["Service"]["restoreDeletedWorktree"];
+    readonly forgetWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["forgetWorktreeHead"];
     readonly deleteLocalBranch: (
       input: GitVcsDriver.GitDeleteLocalBranchInput,
     ) => Effect.Effect<void, GitCommandError>;
@@ -175,6 +196,21 @@ export class GitWorkflowService extends Context.Service<
     }) => Effect.Effect<{ readonly branch: string }, GitManagerServiceError>;
   }
 >()("t3/git/GitWorkflowService") {}
+
+function blockingBranch(
+  branch: string,
+  names: ReadonlyArray<string>,
+  key: (name: string) => string,
+): BlockingBranch | undefined {
+  const wanted = key(branch);
+  const same = names.find((name) => key(name) === wanted);
+  if (same !== undefined) return { name: same, relation: "same" };
+  const nested = names.find((name) => {
+    const existing = key(name);
+    return existing.startsWith(`${wanted}/`) || wanted.startsWith(`${existing}/`);
+  });
+  return nested === undefined ? undefined : { name: nested, relation: "nested" };
+}
 
 function nonRepositoryLocalStatus(): VcsStatusLocalResult {
   return {
@@ -227,6 +263,7 @@ type GitWorkflowManager = Pick<
   | "preparePullRequestThread"
   | "runStackedAction"
   | "createWorktree"
+  | "prepareWorktreeCheckout"
   | "updateWorktreeSubmodules"
 >;
 
@@ -469,6 +506,46 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           Effect.orElseSucceed(() => null),
         );
     }),
+    trackingRefPath: Effect.fn("GitWorkflowService.trackingRefPath")(function* (cwd) {
+      return yield* git
+        .execute({
+          operation: "GitWorkflowService.trackingRefPath",
+          cwd,
+          args: [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "refs/remotes",
+            "--symbolic-full-name",
+            "HEAD",
+            "@{upstream}",
+          ],
+          allowNonZeroExit: true,
+        })
+        .pipe(
+          Effect.flatMap(({ stdout }) => {
+            // Without an upstream Git fails on the last argument, after printing the others.
+            const match = /^([^]+)\nrefs\/heads\/(.+)\n(?:refs\/remotes\/(.+))?/.exec(stdout);
+            // Git echoes that argument when the upstream is configured but its ref is missing.
+            if (match && stdout.endsWith("\n@{upstream}\n")) {
+              return git
+                .execute({
+                  operation: "GitWorkflowService.trackingRefPath",
+                  cwd,
+                  args: ["for-each-ref", "--format=%(upstream)", `refs/heads/${match[2]}`],
+                })
+                .pipe(
+                  Effect.map((upstream) => {
+                    const remoteRef = /^refs\/remotes\/(.+)/.exec(upstream.stdout)?.[1];
+                    return `${match[1]}/${remoteRef ?? `origin/${match[2]}`}`;
+                  }),
+                );
+            }
+            return Effect.succeed(match && `${match[1]}/${match[3] ?? `origin/${match[2]}`}`);
+          }),
+          Effect.orElseSucceed(() => null),
+        );
+    }),
     pullCurrentBranch: Effect.fn("GitWorkflowService.pullCurrentBranch")(function (cwd) {
       return withPullCheckoutLease(
         "GitWorkflowService.pullCurrentBranch",
@@ -543,6 +620,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         Effect.andThen(gitManager.createWorktree(input, options)),
       );
     }),
+    prepareWorktreeCheckout: gitManager.prepareWorktreeCheckout,
     updateWorktreeSubmodules: Effect.fn("GitWorkflowService.updateWorktreeSubmodules")(
       function (input) {
         return ensureGitCommand("GitWorkflowService.updateWorktreeSubmodules", input.cwd).pipe(
@@ -554,6 +632,25 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       return ensureGitCommand("GitWorkflowService.listLocalBranchNames", cwd).pipe(
         Effect.andThen(git.listLocalBranchNames(cwd)),
       );
+    }),
+    findBlockingBranch: Effect.fn("GitWorkflowService.findBlockingBranch")(function* (input) {
+      const exact = blockingBranch(input.branch, input.localBranchNames, (name) => name);
+      if (exact !== undefined || input.exactCase) return exact;
+      const otherCase = blockingBranch(input.branch, input.localBranchNames, (name) =>
+        name.toLowerCase(),
+      );
+      if (otherCase === undefined) return undefined;
+      // Reftable keeps branches out of the file system, so names differing in case never collide.
+      const [ignoreCase, refStorage] = yield* Effect.all(
+        [
+          git.readConfigValue(input.cwd, "core.ignoreCase"),
+          git.readConfigValue(input.cwd, "extensions.refStorage"),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(Effect.orElseSucceed(() => [null, null] as const));
+      return ignoreCase !== null && gitBool(ignoreCase) && refStorage?.toLowerCase() !== "reftable"
+        ? otherCase
+        : undefined;
     }),
     fetchRemote: Effect.fn("GitWorkflowService.fetchRemote")(function (input) {
       return ensureGitCommand("GitWorkflowService.fetchRemote", input.cwd).pipe(
@@ -617,6 +714,23 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     pruneWorktrees: Effect.fn("GitWorkflowService.pruneWorktrees")(function (input) {
       return ensureGitCommand("GitWorkflowService.pruneWorktrees", input.cwd).pipe(
         Effect.andThen(git.pruneWorktrees(input)),
+      );
+    }),
+    removeKeepingHead: Effect.fn("GitWorkflowService.removeKeepingHead")(function (input, removal) {
+      return ensureGitCommand("GitWorkflowService.removeKeepingHead", input.path).pipe(
+        Effect.andThen(git.removeKeepingHead(input, removal)),
+      );
+    }),
+    findSavedWorktreeHead: Effect.fn("GitWorkflowService.findSavedWorktreeHead")(function (input) {
+      return ensureGitCommand("GitWorkflowService.findSavedWorktreeHead", input.cwd).pipe(
+        Effect.andThen(git.findSavedWorktreeHead(input)),
+      );
+    }),
+    holdsDeletedWorktreeHead: git.holdsDeletedWorktreeHead,
+    restoreDeletedWorktree: git.restoreDeletedWorktree,
+    forgetWorktreeHead: Effect.fn("GitWorkflowService.forgetWorktreeHead")(function (input) {
+      return ensureGitCommand("GitWorkflowService.forgetWorktreeHead", input.cwd).pipe(
+        Effect.andThen(git.forgetWorktreeHead(input)),
       );
     }),
     deleteLocalBranch: Effect.fn("GitWorkflowService.deleteLocalBranch")(function (input) {
@@ -684,6 +798,7 @@ export const layerGitOnly = Layer.effect(
       preparePullRequestThread: () => unsupported("preparePullRequestThread"),
       runStackedAction: () => unsupported("runStackedAction"),
       createWorktree: (input, options) => git.createWorktree(input, options),
+      prepareWorktreeCheckout: git.prepareWorktreeCheckout,
       updateWorktreeSubmodules: (input) => git.updateWorktreeSubmodules(input.worktreePath),
     });
   }),

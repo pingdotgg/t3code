@@ -2,22 +2,27 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
   EnvironmentId,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type AntigravitySettings,
-  type ProviderInstallState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ProviderUsageAccess,
+} from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { AntigravitySettings } from "@t3tools/contracts/settings";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { collectLimitNotices } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -25,6 +30,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
@@ -56,6 +62,7 @@ import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failu
 import { resolveProviderCompatibility } from "../providerCompatibility.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
+import { makeProviderInstanceRegistry } from "../ProviderInstanceRegistry.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 
 const hostPlatform = HostProcess.Platform.defaultValue();
@@ -141,6 +148,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly defaultChatModel?: string;
     /** Whether the user allows usage reads. Absent leaves the driver default. */
     readonly usageAccess?: Effect.Effect<boolean>;
+    /** Creates the instance through the registry with this saved answer. */
+    readonly savedUsageAccess?: ProviderUsageAccess;
     /** Write a Google token so `agy usage` would run if the driver probed. */
     readonly signedIn?: boolean;
     /** Version reported by the acquired executable for usage-probe tests. */
@@ -345,11 +354,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       }),
     );
   }
-  const instance = yield* AntigravityDriver.create({
+  const createInput = {
     instanceId,
     displayName: "Google test account",
     enabled: true,
-    ...(options.usageAccess !== undefined ? { usageAccess: options.usageAccess } : {}),
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
       { name: "PATH", value: instancePath },
@@ -363,7 +371,31 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       { name: "BROWSER", value: "must-not-run" },
       ...(options.environment ?? []),
     ].map((variable) => ({ ...variable, sensitive: false })),
-  }).pipe(
+  };
+  const { savedUsageAccess } = options;
+  const create =
+    savedUsageAccess === undefined
+      ? AntigravityDriver.create({
+          ...createInput,
+          ...(options.usageAccess !== undefined ? { usageAccess: options.usageAccess } : {}),
+        })
+      : Effect.gen(function* () {
+          const { instanceId: _instanceId, ...entry } = createInput;
+          const { registry } = yield* makeProviderInstanceRegistry({
+            drivers: [AntigravityDriver],
+            configMap: {
+              [instanceId]: {
+                ...entry,
+                driver: AntigravityDriver.driverKind,
+                config: { ...entry.config, enabled: true },
+                usageAccess: savedUsageAccess,
+              },
+            },
+          });
+          const created = yield* registry.getInstance(instanceId);
+          return created ?? (yield* Effect.die("The registry did not create Antigravity."));
+        });
+  const instance = yield* create.pipe(
     Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
     Effect.provideService(
@@ -437,6 +469,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 const layerTest = ProviderHostLive.layer.pipe(
+  Layer.provideMerge(SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) })),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(layerDeps),
 );
@@ -788,6 +821,37 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         }),
     );
   }
+
+  it.effect.skipIf(windowsHost)(
+    "says the configuration blocks Google sign-in instead of asking to retry (#69771)",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const gateway = yield* h.makeExecutable("runtime gateway");
+        // Output and exit code of `agy acp --login` 1.6.6 with AGY_LLM_GATEWAY_URL set.
+        yield* h.fs.writeFileString(
+          gateway.executablePath,
+          [
+            "#!/bin/sh",
+            `printf '\\n%s\\n\\n' "interactive Google sign-in isn't available in this configuration"`,
+            "exit 1",
+            "",
+          ].join("\n"),
+        );
+        h.controls.selected = gateway;
+        const auth = h.instance.auth;
+        if (!auth) return yield* Effect.die("Antigravity does not expose sign-in.");
+        yield* auth.start("owner");
+        const failed = yield* auth.subscribe("owner").pipe(
+          Stream.filter((state) => state.phase === "failed"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        expect(failed.message).toMatch(/configuration/i);
+        expect(failed.message).not.toContain("Start sign-in again");
+        yield* h.assertClosed;
+      }),
+  );
 
   it.effect.skipIf(windowsHost)(
     "closes refresh processes and clears account metadata when Google sign-in is required",
@@ -1537,6 +1601,28 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(snapshot.usageLimits?.needsUsageAccess).toBe(true);
       expect(snapshot.auth.email).toBeUndefined();
       expect(h.launches.filter((launch) => launch.args.includes("usage"))).toEqual([]);
+      yield* h.assertClosed;
+    }),
+  );
+
+  it.effect.skipIf(windowsHost)("shows no limits notice after the user turns usage off", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ savedUsageAccess: "denied" });
+      const provider = yield* h.instance.snapshot.refresh;
+      expect(provider).toMatchObject({ enabled: true, installed: true });
+      expect(
+        collectLimitNotices(
+          new Map([
+            [
+              EnvironmentId.make("env-a"),
+              {
+                entry: { target: { label: "Laptop" } },
+                serverConfig: { providers: [provider] },
+              },
+            ],
+          ]),
+        ),
+      ).toEqual([]);
       yield* h.assertClosed;
     }),
   );

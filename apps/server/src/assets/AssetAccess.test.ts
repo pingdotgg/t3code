@@ -6,15 +6,16 @@ import {
   AssetCreateUrlInput,
   AssetCreateUrlResult,
   AssetPreviewTypeValidationError,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@t3tools/contracts/assets";
+import {
   CommandId,
   EventId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon";
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
@@ -27,7 +28,10 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
@@ -1272,14 +1276,24 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-deep-" });
-      const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
-      yield* fileSystem.makeDirectory(directory, { recursive: true });
-      const filePath = path.join(directory, "diagram.png");
-      yield* fileSystem.writeFileString(filePath, "png bytes");
+      // Keep the full path in the signed URL without exceeding the host's filesystem limit.
+      const filePath = path.join(
+        root,
+        ...Array.from({ length: 16 }, () => "d".repeat(200)),
+        "diagram.png",
+      );
+      const image = path.join(root, "diagram.png");
+      yield* fileSystem.writeFileString(image, "png bytes");
       const input = yield* decodeCreateUrlInput({
         resource: { _tag: "workspace-file", threadId: "thread-1", path: filePath },
       });
-      const result = yield* issueAssetUrl({ ...input, workspaceRoot: root });
+      const result = yield* issueAssetUrl({ ...input, workspaceRoot: root }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          realPath: (target) => fileSystem.realPath(target === filePath ? image : target),
+        }),
+      );
+      expect(result.relativeUrl.length).toBeGreaterThan(4096);
       yield* decodeCreateUrlResult(result);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -1574,6 +1588,47 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("issues external project favicon URLs even when the workspace root is missing", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-asset-favicon-missing-root-",
+      });
+      const missingRoot = path.join(tempDir, "deleted-project");
+      const externalIcon = path.join(tempDir, "custom.png");
+      const nonImageFile = path.join(tempDir, "notes.txt");
+      yield* fileSystem.writeFile(externalIcon, screenshotPng);
+      yield* fileSystem.writeFileString(nonImageFile, "not an image");
+      const canonicalExternalIcon = yield* fileSystem.realPath(externalIcon);
+
+      const issued = yield* issueAssetUrl({
+        resource: { _tag: "project-favicon", cwd: missingRoot, path: externalIcon },
+        projectFaviconPath: externalIcon,
+      });
+      expect(issued.sourcePath).toBe(externalIcon);
+      expect(issued.relativeUrl).toMatch(/\/v[0-9a-f]{64}-custom\.png$/);
+      const suffix = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const separator = suffix.indexOf("/");
+      expect(yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1))).toEqual({
+        kind: "file",
+        path: canonicalExternalIcon,
+      });
+
+      const nonImageError = yield* issueAssetUrl({
+        resource: { _tag: "project-favicon", cwd: missingRoot },
+        projectFaviconPath: nonImageFile,
+      }).pipe(Effect.flip);
+      expect(nonImageError._tag).toBe("AssetPreviewTypeValidationError");
+
+      const missingError = yield* issueAssetUrl({
+        resource: { _tag: "project-favicon", cwd: missingRoot },
+        projectFaviconPath: path.join(tempDir, "missing.png"),
+      }).pipe(Effect.flip);
+      expect(missingError._tag).toBe("AssetWorkspaceRootNormalizationError");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("serves a host's credentialed media through that host's driver", () => {
     const fetched: Array<{
       url: string;
@@ -1649,12 +1704,24 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
   it.effect("sends the client to media its host's driver will not fetch", () => {
     const url = `https://gitlab.example.test/team/app/uploads/${"0".repeat(32)}/demo.mp4`;
     const media = sourceControlDefinitions.mediaUrl(url)!;
+    let unsatisfiable = false;
     const layerDrivers = Layer.succeed(
       BuiltInDrivers.SourceControlDrivers,
       BuiltInDrivers.fromInstances([
         fakeSourceControlDriverInstance(media.definition.kind, {
           pullRequests: null,
-          fetchMedia: () => Effect.succeed(null),
+          fetchMedia: () =>
+            Effect.succeed(
+              unsatisfiable
+                ? HttpClientResponse.fromWeb(
+                    HttpClientRequest.get(url),
+                    new Response(null, {
+                      status: 416,
+                      headers: { "content-range": "bytes */10", "content-length": "99" },
+                    }),
+                  )
+                : null,
+            ),
         }),
       ]),
     );
@@ -1665,6 +1732,14 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       );
       expect(response.status).toBe(302);
       expect(response.headers.location).toBe(url);
+      unsatisfiable = true;
+      const range = yield* sourceControlMediaResponse(
+        { url: media.fetchUrl, cwd: "/repo", repository: "team/app", expiresAt: 0 },
+        { range: "bytes=10-" },
+      );
+      expect(range.status).toBe(416);
+      expect(range.headers["content-range"]).toBe("bytes */10");
+      expect(range.headers["content-length"]).toBeUndefined();
     }).pipe(
       Effect.provide(Layer.mergeAll(layerTest, layerDrivers, layerNoRepositoryIdentities)),
       Effect.scoped,

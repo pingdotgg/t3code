@@ -68,16 +68,35 @@ function niriCaptureNode(node: KdlNode, appId: string) {
   );
 }
 
+const HYPRLAND_MODIFIER_ALIASES = new Map([
+  ["mod1", "alt"],
+  ["mod4", "meta"],
+  ["win", "meta"],
+  ["logo", "meta"],
+]);
+
+// Hyprland also accepts `_` between modifiers, but key names such as Super_L contain it.
+function normalizeHyprlandKeys(mods: string, key?: string) {
+  const parts = key === undefined ? mods.trim().split(/[\s+]+/) : [mods, key];
+  const keyToken = (parts.pop() ?? "").trim();
+  const tokens = parts
+    .join(" ")
+    .split(/[\s+_]+/)
+    .filter(Boolean)
+    .map((token) => HYPRLAND_MODIFIER_ALIASES.get(token.toLowerCase()) ?? token);
+  return [...tokens, keyToken].join("+");
+}
+
 function hyprlandBinds(source: string, lua: boolean) {
   const bindings: { start: number; end: number; keys: string; action: string }[] = [];
   let start = 0;
   for (const line of source.split(/(?<=\n)/)) {
     const legacy =
       !lua && /^\s*bind([a-z]*)\s*=\s*([^,]*),\s*([^,]*),\s*(.*?)\s*(?:#.*)?$/.exec(line.trimEnd());
-    const modern = lua && /^\s*hl\.bind\(\s*(["'])(.*?)\1\s*,(.*)$/.exec(line.trimEnd());
+    const modern = lua && /^\s*hl\.bind\s*\(\s*(["'])(.*?)\1\s*,(.*)$/.exec(line.trimEnd());
     const global =
       modern &&
-      /^\s*hl\.dsp\.global\(\s*(["'])(.*?)\1\s*\)\s*\)\s*;?\s*(?:--.*)?$/.exec(modern[3]!);
+      /^\s*hl\.dsp\.global\s*\(\s*(["'])(.*?)\1\s*\)\s*\)\s*;?\s*(?:--.*)?$/.exec(modern[3]!);
     if (legacy) {
       // The d flag inserts a description field before the dispatcher.
       const fields = legacy[4]!.split(",");
@@ -85,7 +104,7 @@ function hyprlandBinds(source: string, lua: boolean) {
       bindings.push({
         start,
         end: start + line.length,
-        keys: `${legacy[2]!.trim().replace(/\s+/g, "+")}+${legacy[3]!.trim()}`,
+        keys: normalizeHyprlandKeys(legacy[2]!, legacy[3]!),
         action:
           fields[dispatcher]?.trim() === "global"
             ? fields
@@ -99,7 +118,7 @@ function hyprlandBinds(source: string, lua: boolean) {
       bindings.push({
         start,
         end: start + line.length,
-        keys: modern[2]!,
+        keys: normalizeHyprlandKeys(modern[2]!),
         action: global ? global[2]! : "",
       });
     start += line.length;
@@ -183,11 +202,19 @@ export function editCaptureConfig(
     : hyprlandBinds(source, format === "hyprland-lua").filter(
         (bind) => bind.action === `${appId}:capture-window`,
       );
+  if (operation === "remove") {
+    let shortcut = existing[0]?.keys ?? requestedKeys ?? "Ctrl+Shift+2";
+    try {
+      shortcut = captureConfigKeys(shortcut).label;
+    } catch {
+      // Hand-written bindings may use keys install rejects, such as Mod, $mainMod, or Print.
+    }
+    return { after: removeNodes(source, existing), shortcut };
+  }
   const keys = captureConfigKeys(requestedKeys ?? existing[0]?.keys).label;
-  if (operation === "install" && existing.length === 1 && sameKeys(existing[0]!.keys, keys))
+  if (existing.length === 1 && sameKeys(existing[0]!.keys, keys))
     return { after: source, shortcut: keys };
   let after = removeNodes(source, existing);
-  if (operation === "remove") return { after, shortcut: keys };
   const conflict = niri
     ? niriConfigConflict(after, appId, keys)
     : hyprlandBinds(after, format === "hyprland-lua").some((bind) => sameKeys(bind.keys, keys));
