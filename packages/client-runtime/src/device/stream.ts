@@ -155,6 +155,12 @@ const SEMU_MAGIC = 0x53454d55;
 const SEMU_HEADER_BYTES = 16;
 const SEMU_FLAG_KEY = 1;
 const SOFT_DECODE_QUEUE = 8;
+// How long an AVCC decoder may stay behind before a new subscription replaces it.
+// Ten seconds of 60 fps video held back by the host takes a healthy one about two.
+const DECODE_CATCH_UP_MS = 5_000;
+// A full queue that stops moving for this long is stuck, and one that has not
+// been full for this long has caught up.
+const DECODE_STALL_MS = 2_000;
 // expo-device-hub 0.15.3 serve-emu input.js MAX_TEXT_BYTES limits packets to 300 UTF-8 bytes.
 const ANDROID_MAX_TEXT_BYTES = 300;
 // The pinned hub queue depth is 128; the client does not read queue rejections.
@@ -411,6 +417,23 @@ const IOS_ORIENTATIONS: ReadonlyArray<DeviceScreenSize["orientation"]> = [
   "landscape_right",
 ];
 
+/** Whether the decoder takes a frame off its queue within `ms` and before an abort. */
+function nextDequeue(decoder: VideoDecoder, ms: number, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    const settle = (dequeued: boolean) => {
+      clearTimeout(timer);
+      decoder.removeEventListener("dequeue", onDequeue);
+      signal.removeEventListener("abort", onAbort);
+      resolve(dequeued);
+    };
+    const onDequeue = () => settle(true);
+    const onAbort = () => settle(false);
+    const timer = setTimeout(onAbort, ms);
+    decoder.addEventListener("dequeue", onDequeue);
+    signal.addEventListener("abort", onAbort);
+  });
+}
+
 export function createDeviceStreamClient(
   target: DeviceStreamTarget,
   output: HTMLCanvasElement | DeviceFrameSink,
@@ -444,6 +467,7 @@ export function createDeviceStreamClient(
   let awaitingKeyframe = true;
   let screen: DeviceScreenSize | null = null;
   let firstFrame = false;
+  let firstFrameRetried = false;
   let configuring = false;
   let mjpeg = false;
   // Without WebCodecs an iOS feed tries WebRTC before MJPEG and drops to MJPEG once if a
@@ -531,6 +555,7 @@ export function createDeviceStreamClient(
   const frameReceived = () => {
     if (firstFrame) return;
     firstFrame = true;
+    firstFrameRetried = false;
     clearFrameTimer();
     setStatus("streaming");
   };
@@ -678,15 +703,9 @@ export function createDeviceStreamClient(
       if (!isKey) return;
       awaitingKeyframe = false;
     }
-    if (videoDecoder.decodeQueueSize > SOFT_DECODE_QUEUE) {
-      if (!avcc) {
-        recoverDecoder();
-        return;
-      }
-      // Native IDRs are spaced by frame count, so an idle simulator may take
-      // minutes to produce one. A new AVCC subscription forces a fresh IDR.
-      controller?.abort();
-      closeDecoder();
+    // AVCC waits for its decoder in readIosVideo instead.
+    if (!avcc && videoDecoder.decodeQueueSize > SOFT_DECODE_QUEUE) {
+      recoverDecoder();
       return;
     }
     try {
@@ -739,6 +758,32 @@ export function createDeviceStreamClient(
       controller === videoController;
     let retryDetail: string | undefined;
     let leaseEnd: string | undefined;
+    let behindSince: number | null = null;
+    let lastFullAt = 0;
+    /**
+     * One read can hold many frames, and the queue cannot shrink until this
+     * loop yields, so a full queue alone does not mean the decoder is slow.
+     * Resolves false when it is stuck or has not caught up in time.
+     */
+    const decoderCaughtUp = async (): Promise<boolean> => {
+      const queued = () => videoDecoder?.decodeQueueSize ?? 0;
+      // A slow decoder also dips below the limit between frames, so one dip is not enough.
+      if (
+        queued() === 0 ||
+        (queued() <= SOFT_DECODE_QUEUE && performance.now() - lastFullAt > DECODE_STALL_MS)
+      )
+        behindSince = null;
+      while (videoDecoder && queued() > SOFT_DECODE_QUEUE) {
+        lastFullAt = performance.now();
+        behindSince ??= lastFullAt;
+        const remaining = behindSince + DECODE_CATCH_UP_MS - lastFullAt;
+        if (remaining <= 0) return false;
+        const wait = Math.min(remaining, DECODE_STALL_MS);
+        if (!(await nextDequeue(videoDecoder, wait, videoController.signal))) return false;
+        if (!isCurrent()) return false;
+      }
+      return true;
+    };
     try {
       const response = await fetch(httpUrl(videoPath), {
         signal: videoController.signal,
@@ -843,6 +888,19 @@ export function createDeviceStreamClient(
             }
             case "keyframe":
             case "delta":
+              if (!(await decoderCaughtUp())) {
+                if (!isCurrent()) return;
+                // Native IDRs are spaced by frame count, so an idle simulator may take
+                // minutes to produce one. A new AVCC subscription forces a fresh IDR.
+                videoController.abort();
+                closeDecoder();
+                // The wait used up time the replacement needs, so it gets one full deadline.
+                if (!firstFrame && !firstFrameRetried) {
+                  firstFrameRetried = true;
+                  clearFrameTimer();
+                }
+                break;
+              }
               decode(chunk.type === "keyframe", chunk.payload);
               break;
             case "end": {
@@ -1378,6 +1436,7 @@ export function createDeviceStreamClient(
     if (!stopped) return;
     stopped = false;
     generation++;
+    firstFrameRetried = false;
     configuring = false;
     iosInputAdmitted = false;
     iosInputUnavailable = false;

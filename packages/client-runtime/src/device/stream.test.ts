@@ -298,7 +298,7 @@ function recoveryFixture(
   }
   vi.stubGlobal("WebSocket", Socket);
   const decoders: Decoder[] = [];
-  class Decoder {
+  class Decoder extends EventTarget {
     static isConfigSupported = vi.fn(async () => ({ supported: true }));
     state = "unconfigured";
     decodeQueueSize = 0;
@@ -315,6 +315,7 @@ function recoveryFixture(
     decode = vi.fn();
     readonly callbacks: { output: (frame: VideoFrame) => void; error: () => void };
     constructor(callbacks: { output: (frame: VideoFrame) => void; error: () => void }) {
+      super();
       this.callbacks = callbacks;
       decoders.push(this);
     }
@@ -453,6 +454,35 @@ describe("shared device stream readiness and recovery", () => {
       [0x03, { type: "begin", x: 0.25, y: 0.5 }],
       [0x04, { button: "back" }],
     ]);
+    client.stop();
+  });
+
+  it("waits for the iOS decoder when frames arrive in one burst, and reconnects if it stays behind", async () => {
+    const { client, videoBodies, decoders } = recoveryFixture("ios", false);
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    videoBodies[0]!.enqueue(new Uint8Array(envelope(1, [1, 0x64, 0, 0x1f])));
+    await vi.advanceTimersByTimeAsync(0);
+    const decoder = decoders[0]!;
+    decoder.decode.mockImplementation(() => void decoder.decodeQueueSize++);
+    const drain = async () => {
+      decoder.decodeQueueSize = 0;
+      decoder.dispatchEvent(new Event("dequeue"));
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    const burst = new Uint8Array(Array.from({ length: 20 }, () => envelope(2, [2])).flat());
+    videoBodies[0]!.enqueue(burst);
+    await vi.advanceTimersByTimeAsync(0);
+    await drain();
+    await drain();
+    expect(decoder.decode).toHaveBeenCalledTimes(20);
+    expect(videoBodies).toHaveLength(1);
+
+    await drain();
+    videoBodies[0]!.enqueue(burst);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(decoder.state).toBe("closed");
+    expect(videoBodies).toHaveLength(2);
     client.stop();
   });
 });
