@@ -166,11 +166,11 @@ export function ThreadDetailsMachineLoad({
     (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
   );
   // Out of view nothing polls, so a return starts a new read. The last sample stays up until that
-  // read answers, or the card would collapse and reappear on every return.
+  // read answers, or the card would collapse and reappear on every return. A failed read drops it.
   const [lastSample, setLastSample] = useState<HostResourcesSnapshot | null>(null);
-  if (result._tag === "Success" && result.value !== lastSample) setLastSample(result.value);
   const sample =
-    result._tag === "Success" ? result.value : result._tag === "Initial" ? lastSample : null;
+    result._tag === "Initial" ? lastSample : result._tag === "Success" ? result.value : null;
+  if (sample !== lastSample) setLastSample(sample);
   // A reconnecting query keeps its last sample, also briefly after it reconnects. Live gauges
   // stay hidden until a sample newer than the one held when the connection dropped arrives.
   const [staleSample, setStaleSample] = useState<typeof sample>(null);
