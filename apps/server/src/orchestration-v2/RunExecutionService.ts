@@ -1,4 +1,4 @@
-import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { makeAssistantStreamingFilter, streamedThreadId } from "./assistantStreaming.ts";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -80,12 +80,25 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
 
+interface ChildCall {
+  readonly id: NodeId;
+  /** Null for a call made by a child, which belongs to the run that owns that child. */
+  readonly runId: OrchestrationV2Run["id"] | null;
+  readonly startedAt: OrchestrationV2Subagent["startedAt"];
+  readonly active: boolean;
+}
+
 export interface ProviderEventRoutingState {
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
+  /** The latest call to each child, by any run. While it is active, its run takes in what the child starts. */
+  readonly latestCalls: ReadonlyMap<ThreadId, ChildCall>;
   // After root settlement, new children belong to the live run unless their coordinator still holds this run open.
   readonly rootTurnEnded: boolean;
   readonly workflowMemberParents: ReadonlyMap<ThreadId, ThreadId>;
-  readonly ownedProviderThreadIds: ReadonlySet<ProviderThreadId>;
+  /** Each with the child it was reported for, when known. */
+  readonly ownedProviderThreadIds: ReadonlyMap<ProviderThreadId, ThreadId | null>;
+  /** Provider threads of children handed to another run, which this run's older calls still name. */
+  readonly releasedProviderThreadIds: ReadonlySet<ProviderThreadId>;
   readonly ownedProviderTurns: ReadonlyMap<ProviderTurnId, ProviderThreadId>;
   readonly inheritedBackgroundTurnItems: ReadonlyMap<TurnItemId, InheritedBackgroundTurnItemRoute>;
   readonly rootProviderTurnId: ProviderTurnId | null;
@@ -176,10 +189,27 @@ export function selectInheritedBackgroundTurnItems(input: {
 
 type SubagentTurnItem = Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }>;
 
+// How long a released session's own process gets to exit after it refused an interrupt.
+const RELEASED_PROCESS_EXIT_WAIT = Duration.seconds(3);
+
 // Tool calls that only a live provider process can end.
 const processBoundToolCallTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
   "command_execution",
   "dynamic_tool",
+]);
+
+// Rows an agent's call creates. Other rows, such as a compaction, are not introduced by its text.
+const agentCallTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+  "command_execution",
+  "dynamic_tool",
+  "file_change",
+  "file_search",
+  "web_search",
+  "subagent",
+  "approval_request",
+  "user_input_request",
+  "todo_list",
+  "proposed_plan",
 ]);
 
 type WorktreeHandoffTool = {
@@ -221,12 +251,6 @@ function isRunOwnedSubagentTerminalStatus(
   status: ProviderTerminalEvent["status"],
 ): status is RunOwnedSubagentTerminalStatus {
   return status === "interrupted" || status === "failed" || status === "cancelled";
-}
-
-function streamedThreadId(event: ProviderAdapter.ProviderAdapterEvent): ThreadId | null {
-  if (event.type === "message.updated") return event.message.threadId;
-  if (event.type === "turn_item.updated") return event.turnItem.threadId;
-  return null;
 }
 
 function childTurnsContinue(terminal: ProviderTerminalEvent): boolean {
@@ -460,12 +484,16 @@ export function makeProviderEventRoutingState(input: {
 }): ProviderEventRoutingState {
   return {
     ownedThreadIds: new Set([input.identity.threadId, ...(input.relatedThreadIds ?? [])]),
+    latestCalls: new Map(),
     rootTurnEnded: false,
     workflowMemberParents: new Map(),
-    ownedProviderThreadIds: new Set([
-      input.identity.providerThreadId,
-      ...(input.relatedProviderThreadIds ?? []),
-    ]),
+    ownedProviderThreadIds: new Map(
+      [input.identity.providerThreadId, ...(input.relatedProviderThreadIds ?? [])].map((id) => [
+        id,
+        null,
+      ]),
+    ),
+    releasedProviderThreadIds: new Set(),
     ownedProviderTurns:
       input.providerTurnId === null
         ? new Map()
@@ -524,6 +552,85 @@ export function makeProviderSnapshotFilter(
   };
 }
 
+function releaseChildThread(
+  state: ProviderEventRoutingState,
+  childThreadId: ThreadId,
+  providerThreadId: ProviderThreadId | null,
+): ProviderEventRoutingState {
+  const ownedThreadIds = new Set(state.ownedThreadIds);
+  ownedThreadIds.delete(childThreadId);
+  const ownedProviderThreadIds = new Map(state.ownedProviderThreadIds);
+  const releasedProviderThreadIds = new Set(state.releasedProviderThreadIds);
+  const ownedProviderTurns = new Map(state.ownedProviderTurns);
+  // Claude reports a child's provider thread without naming it on the child or its call.
+  const childProviderThreadIds = new Set(
+    [...ownedProviderThreadIds].flatMap(([id, threadId]) =>
+      threadId === childThreadId ? [id] : [],
+    ),
+  );
+  if (providerThreadId !== null) childProviderThreadIds.add(providerThreadId);
+  for (const id of childProviderThreadIds) {
+    ownedProviderThreadIds.delete(id);
+    releasedProviderThreadIds.add(id);
+  }
+  for (const [turnId, id] of ownedProviderTurns) {
+    if (childProviderThreadIds.has(id)) ownedProviderTurns.delete(turnId);
+  }
+  return {
+    ...state,
+    ownedThreadIds,
+    ownedProviderThreadIds,
+    releasedProviderThreadIds,
+    ownedProviderTurns,
+  };
+}
+
+/** Whether `call` was made before the latest known call to the same child. */
+function isOlderCall(
+  call: OrchestrationV2Subagent,
+  latest: ChildCall | undefined,
+  runId: OrchestrationV2Run["id"],
+): boolean {
+  // One record that changes runs is a resume, never an older call.
+  if (latest === undefined || latest.id === call.id) return false;
+  if (call.startedAt === null || latest.startedAt === null) {
+    return latest.runId === runId && call.runId !== runId;
+  }
+  return DateTime.isLessThan(call.startedAt, latest.startedAt);
+}
+
+function withLatestCall(
+  state: ProviderEventRoutingState,
+  call: OrchestrationV2Subagent,
+  runId: OrchestrationV2Run["id"],
+): ProviderEventRoutingState {
+  // A workflow's coordinator lists its members, so they are taken in by that list instead.
+  if (
+    call.origin !== "provider_native" ||
+    call.childThreadId === null ||
+    call.workflow !== undefined
+  ) {
+    return state;
+  }
+  const latest = state.latestCalls.get(call.childThreadId);
+  const active = isOrchestrationV2WorkActive(call.status);
+  if (
+    isOlderCall(call, latest, runId) ||
+    (latest?.id === call.id && latest.runId === call.runId && latest.active === active)
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    latestCalls: new Map(state.latestCalls).set(call.childThreadId, {
+      id: call.id,
+      runId: call.runId,
+      startedAt: call.startedAt,
+      active,
+    }),
+  };
+}
+
 export function routeProviderEvent(
   event: ProviderAdapter.ProviderAdapterEvent,
   input: ProviderEventRouteIdentity,
@@ -537,9 +644,12 @@ export function routeProviderEvent(
   // thread reported. Only an active root turn adopts those rows, never a lingering run.
   const adoptsEarlierPlan = (threadId: ThreadId): boolean =>
     threadId === input.threadId && !state.rootTurnEnded;
-  const addProviderThread = (providerThreadId: ProviderThreadId): ProviderEventRoutingState => ({
+  const addProviderThread = (
+    providerThreadId: ProviderThreadId,
+    threadId = state.ownedProviderThreadIds.get(providerThreadId) ?? null,
+  ): ProviderEventRoutingState => ({
     ...state,
-    ownedProviderThreadIds: new Set([...state.ownedProviderThreadIds, providerThreadId]),
+    ownedProviderThreadIds: new Map(state.ownedProviderThreadIds).set(providerThreadId, threadId),
   });
   const addProviderTurn = (
     providerTurnId: ProviderTurnId,
@@ -558,16 +668,32 @@ export function routeProviderEvent(
       if (event.appThread.id === input.threadId) {
         return [true, state];
       }
+      const parentThreadId = event.appThread.lineage.parentThreadId;
+      const parentCall =
+        parentThreadId === null ? undefined : state.latestCalls.get(parentThreadId);
       const isOwnedSubagent =
         event.appThread.lineage.relationshipToParent === "subagent" &&
-        event.appThread.lineage.parentThreadId !== null &&
-        ownsThread(event.appThread.lineage.parentThreadId) &&
+        parentThreadId !== null &&
+        ownsThread(parentThreadId) &&
         (!state.rootTurnEnded ||
           event.runId === input.runId ||
-          state.workflowMemberParents.get(event.appThread.id) ===
-            event.appThread.lineage.parentThreadId);
+          // Not every provider names the run, and no newer run owns a parent this run still calls.
+          (event.runId === undefined &&
+            parentCall?.active === true &&
+            (parentCall.runId === null || ownsRun(parentCall.runId))) ||
+          state.workflowMemberParents.get(event.appThread.id) === parentThreadId);
       if (!isOwnedSubagent) {
-        return [false, state];
+        // The run whose active call has the parent takes this child in with this event.
+        // Without such a call no other run may know the child, so it stays here.
+        return parentThreadId !== null &&
+          !ownsThread(parentThreadId) &&
+          parentCall?.active === true &&
+          ownsChildThread(event.appThread.id)
+          ? [
+              false,
+              releaseChildThread(state, event.appThread.id, event.appThread.activeProviderThreadId),
+            ]
+          : [false, state];
       }
       return [
         true,
@@ -583,7 +709,15 @@ export function routeProviderEvent(
       const belongs =
         state.ownedProviderThreadIds.has(event.providerThread.id) ||
         (event.providerThread.appThreadId !== null && ownsThread(event.providerThread.appThreadId));
-      return belongs ? [true, addProviderThread(event.providerThread.id)] : [false, state];
+      return belongs
+        ? [
+            true,
+            addProviderThread(
+              event.providerThread.id,
+              event.providerThread.appThreadId ?? undefined,
+            ),
+          ]
+        : [false, state];
     }
     case "provider_turn.updated": {
       const isRoot = event.providerTurn.runAttemptId === input.attemptId;
@@ -611,30 +745,28 @@ export function routeProviderEvent(
           state.inheritedBackgroundTurnItems
             .values()
             .some((item) => item.nodeId === event.node.id && item.runId === event.node.runId));
-      if (!belongs || event.node.providerThreadId === null) {
+      if (
+        !belongs ||
+        event.node.providerThreadId === null ||
+        state.releasedProviderThreadIds.has(event.node.providerThreadId)
+      ) {
         return [belongs, state];
       }
       return [true, addProviderThread(event.node.providerThreadId)];
     }
     case "subagent.updated": {
       const moved = event.subagent;
+      const called = withLatestCall(state, moved, input.runId);
       if (
         moved.origin === "provider_native" &&
         moved.threadId === input.threadId &&
         moved.runId !== null &&
         !ownsRun(moved.runId) &&
         moved.childThreadId !== null &&
-        ownsChildThread(moved.childThreadId)
+        ownsChildThread(moved.childThreadId) &&
+        !isOlderCall(moved, state.latestCalls.get(moved.childThreadId), input.runId)
       ) {
-        const ownedThreadIds = new Set(state.ownedThreadIds);
-        ownedThreadIds.delete(moved.childThreadId);
-        const ownedProviderThreadIds = new Set(state.ownedProviderThreadIds);
-        if (moved.providerThreadId !== null) ownedProviderThreadIds.delete(moved.providerThreadId);
-        const ownedProviderTurns = new Map(state.ownedProviderTurns);
-        for (const [turnId, threadId] of ownedProviderTurns) {
-          if (threadId === moved.providerThreadId) ownedProviderTurns.delete(turnId);
-        }
-        return [false, { ...state, ownedThreadIds, ownedProviderThreadIds, ownedProviderTurns }];
+        return [false, releaseChildThread(called, moved.childThreadId, moved.providerThreadId)];
       }
       const belongs = ownsRun(event.subagent.runId) || ownsChildThread(event.subagent.threadId);
       const coordinator = event.subagent;
@@ -647,10 +779,10 @@ export function routeProviderEvent(
         coordinator.childThreadId !== null &&
         !ownsThread(coordinator.childThreadId)
           ? {
-              ...state,
+              ...called,
               ownedThreadIds: new Set([...state.ownedThreadIds, coordinator.childThreadId]),
             }
-          : state;
+          : called;
       if (
         !ownsRun(coordinator.runId) ||
         coordinator.workflow === undefined ||
@@ -863,7 +995,10 @@ export interface RunExecutionServiceV2StartRootRunInput {
 type RunBaselineInput = Pick<
   RunExecutionServiceV2StartRootRunInput,
   "appThread" | "run" | "checkpointScope"
-> & { readonly sourceOrdinalWithinScope?: number | undefined };
+> & {
+  readonly sourceOrdinalWithinScope?: number | undefined;
+  readonly folders?: ProviderAdapter.ProviderAdapterRuntimeWorkspace["folders"];
+};
 
 export interface RunExecutionServiceV2Shape {
   readonly startRootRun: (
@@ -955,6 +1090,8 @@ export const layer: Layer.Layer<
         readonly rootNode: OrchestrationV2ExecutionNode;
         readonly checkpointScope: OrchestrationV2CheckpointScope;
         readonly providerThread: OrchestrationV2ProviderThread;
+        /** Set when the roster in `providerThread` was changed for this write. */
+        readonly loadedFromBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
         readonly attempt: OrchestrationV2RunAttempt;
         readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
         readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
@@ -1093,11 +1230,15 @@ export const layer: Layer.Layer<
             : [];
         // The run settles now; turn-end checkpoint capture follows on this thread's effect lane.
         const persistedStatus = input.terminal.status;
-        // Omit delegatedCompletion; the startup snapshot must not overwrite newer acknowledgements, successors, or Stop barriers.
-        const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
-          input.run;
+        // The startup snapshot must not overwrite newer acknowledgements, successors, or Stop
+        // barriers, nor the task a captain that took over the thread gave this run.
+        const {
+          delegatedCompletion: _delegatedCompletion,
+          delegatedTaskId: _delegatedTaskId,
+          ...runWithoutDelegation
+        } = input.run;
         const finalizedRun: OrchestrationV2Run = {
-          ...runWithoutDelegatedCompletion,
+          ...runWithoutDelegation,
           status: persistedStatus,
           completedAt,
           ...(input.terminal.status === "completed" && input.terminal.permissionDenied === true
@@ -1358,6 +1499,9 @@ export const layer: Layer.Layer<
                 }
               : {}),
             keepStoredContextUsage: true,
+            // An older run can store the end of its background work after this run read the roster.
+            loadedFromBackgroundTasks:
+              input.loadedFromBackgroundTasks ?? input.providerThread.pendingBackgroundTasks ?? [],
           });
           if (!result.committed) {
             if (restoredHandoffEvents.length > 0) {
@@ -1400,6 +1544,7 @@ export const layer: Layer.Layer<
           ordinalWithinScope: Math.max(0, input.run.ordinal - 1),
           sourceOrdinalWithinScope: input.sourceOrdinalWithinScope,
           thread: input.appThread,
+          folders: input.folders,
         })
         .pipe(
           Effect.catchCause((cause) =>
@@ -1608,7 +1753,7 @@ export const layer: Layer.Layer<
         >(new Set(inheritedBackgroundTurnItemsById.keys()));
         const openRunOwnedSubagents = yield* Ref.make(emptyOpenRunOwnedSubagentProjection());
         // Open tool calls on the root thread, to end from their stored rows if the runtime is lost.
-        const openRootToolCalls = new Set<TurnItemId>();
+        const openRootToolCalls = new Map<TurnItemId, NodeId | null>();
         // The last stored root snapshot still reports background work, by flag or task roster.
         let rootSnapshotPendingWork = false;
         // Owned child threads whose last snapshot reported pending work, such as a queued native
@@ -1879,6 +2024,7 @@ export const layer: Layer.Layer<
             ),
         );
         // Runs for every provider event, including streamed text updates; avoid a per-event span.
+        // Failure recovery needs the last committed set of open tools and child work.
         const trackChildLifecycle = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
           deliverable: boolean,
@@ -1985,15 +2131,8 @@ export const layer: Layer.Layer<
                 }
                 return next;
               });
-              if (
-                event.turnItem.threadId === input.run.threadId &&
-                processBoundToolCallTypes.has(event.turnItem.type)
-              ) {
-                if (isSettledTurnItemStatus(event.turnItem.status)) {
-                  openRootToolCalls.delete(event.turnItem.id);
-                } else {
-                  openRootToolCalls.add(event.turnItem.id);
-                }
+              if (isSettledTurnItemStatus(event.turnItem.status)) {
+                openRootToolCalls.delete(event.turnItem.id);
               }
             }
             if (
@@ -2025,7 +2164,7 @@ export const layer: Layer.Layer<
               });
             }
           }
-        });
+        }, eventSink.afterProviderCommit);
         const agentTurnsSettled = Effect.gen(function* () {
           if (!(yield* Ref.get(rootTerminalSeen))) {
             return false;
@@ -2096,6 +2235,10 @@ export const layer: Layer.Layer<
         // Held text writes nothing, so its item would take a position only
         // when finally written, behind every item that began after it.
         const reservedHeldTurnItemIds = new Set<TurnItemId>();
+        const storedCallIds = new Set<TurnItemId>();
+        // Text items the provider has not closed, by thread, as of the last event read from the
+        // stream. The filter cannot answer this: it has not seen snapshots still queued.
+        const openTextItems = new Map<TurnItemId, ThreadId>();
         // Ends once the root turn and the children it drives settle. Background commands such
         // as a dev server keep this consumer alive afterwards and must not pin preview focus.
         const endPreviewActivity = yield* previewAgentActivity.begin(input.run.threadId);
@@ -2152,15 +2295,20 @@ export const layer: Layer.Layer<
           const previous = yield* Ref.get(eventRouting);
           const [accepted, routing] = routeProviderEvent(event, routeIdentity, previous);
           yield* Ref.set(eventRouting, routing);
+          const moved =
+            event.type === "subagent.updated"
+              ? { id: event.subagent.id, childThreadId: event.subagent.childThreadId }
+              : event.type === "app_thread.created"
+                ? { id: null, childThreadId: event.appThread.id }
+                : null;
           if (
-            event.type === "subagent.updated" &&
-            event.subagent.childThreadId !== null &&
-            previous.ownedThreadIds.has(event.subagent.childThreadId) &&
-            !routing.ownedThreadIds.has(event.subagent.childThreadId)
+            moved !== null &&
+            moved.childThreadId !== null &&
+            previous.ownedThreadIds.has(moved.childThreadId) &&
+            !routing.ownedThreadIds.has(moved.childThreadId)
           ) {
-            const moved = event.subagent;
             const detached = yield* Ref.modify(openRunOwnedSubagents, (current) => {
-              const subagentIds = new Set([moved.id]);
+              const subagentIds = new Set(moved.id === null ? [] : [moved.id]);
               for (const subagent of current.subagents.values()) {
                 if (subagent.threadId === moved.childThreadId) subagentIds.add(subagent.id);
               }
@@ -2170,11 +2318,13 @@ export const layer: Layer.Layer<
                 ),
               );
               const turnItems = new Map(current.turnItems);
-              turnItems.delete(moved.id);
+              if (moved.id !== null) turnItems.delete(moved.id);
               const detachedItems = new Set(
                 [...current.childTurnItems.values(), ...current.turnItems.values()]
                   .filter(
-                    (item) => item.threadId === moved.childThreadId || item.nodeId === moved.id,
+                    (item) =>
+                      item.threadId === moved.childThreadId ||
+                      (moved.id !== null && item.nodeId === moved.id),
                   )
                   .map((item) => item.id),
               );
@@ -2419,6 +2569,28 @@ export const layer: Layer.Layer<
           idleFlushWake = undefined;
           return wake === undefined ? Effect.void : Fiber.interrupt(wake.fiber);
         });
+        // Untraced: shares its callers' per-event and per-tick boundary.
+        const storeReleased = Effect.fnUntraced(function* (
+          released: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
+        ) {
+          const rootSettled = yield* Ref.get(rootRunFinalized);
+          for (const event of released) {
+            // Settling the root run closed its messages; only children may still stream.
+            if (rootSettled && streamedThreadId(event) === input.run.threadId) continue;
+            // The held text's child may have been handed to another run since it arrived.
+            if (!routeProviderEvent(event, routeIdentity, yield* Ref.get(eventRouting))[0])
+              continue;
+            // A failed write fails ingestion like any provider write.
+            yield* ingestDelivered(event, event);
+            yield* trackChildLifecycle(event, true);
+          }
+        });
+        // Later updates of a call's row release nothing, so its progress does not break up paragraphs.
+        const startsAgentCall = (item: OrchestrationV2TurnItem) =>
+          responseStreamingMode === "paragraph" &&
+          agentCallTypes.has(item.type) &&
+          !storedCallIds.has(item.id) &&
+          !inheritedBackgroundTurnItemsById.has(item.id);
         // Per-tick ingestion avoids adding a span for every idle wake.
         const flushIdleSnapshots = Effect.fnUntraced(function* (wokeAt: number | "view") {
           // A tick means its timer slept until `wokeAt`, but the wall clock can still read up
@@ -2436,17 +2608,7 @@ export const layer: Layer.Layer<
               ? usage.finish()
               : usage.takeDue(now);
           if (pending) yield* flushUsage(pending);
-          const rootSettled = yield* Ref.get(rootRunFinalized);
-          for (const event of assistantStreaming.takeIdleFlushes(now)) {
-            // Settling the root run closed its messages; only children may still stream.
-            if (rootSettled && streamedThreadId(event) === input.run.threadId) continue;
-            // The held text's child may have been handed to another run since it arrived.
-            if (!routeProviderEvent(event, routeIdentity, yield* Ref.get(eventRouting))[0])
-              continue;
-            // A failed write fails ingestion like any provider write.
-            yield* ingestDelivered(event, event);
-            yield* trackChildLifecycle(event, true);
-          }
+          yield* storeReleased(assistantStreaming.takeIdleFlushes(now));
           yield* scheduleIdleFlush;
         });
         // Untraced: DelegateLaunches.finish already has a span.
@@ -2507,8 +2669,12 @@ export const layer: Layer.Layer<
             // BackgroundCompactionService starts from committed running-turn usage. A held
             // threshold crossing could otherwise go unseen until the turn has ended.
             const tokenUsage = event.providerTurn.tokenUsage;
+            // A queued update has already waited for its deadline or a command barrier.
+            // Never put it back into the separate ten-second usage buffer.
+            const batched = yield* EventSink.inProviderBatch;
             let crossesCompactionTrigger = false;
             if (
+              !batched &&
               input.session.prepareCompaction !== undefined &&
               event.providerTurn.status === "running" &&
               tokenUsage !== undefined &&
@@ -2527,12 +2693,21 @@ export const layer: Layer.Layer<
               crossesCompactionTrigger = trigger !== undefined && trigger !== compactionTrigger;
               compactionTrigger = trigger;
             }
-            const immediate = viewers.isViewed(input.run.threadId) || crossesCompactionTrigger;
+            const immediate =
+              batched || viewers.isViewed(input.run.threadId) || crossesCompactionTrigger;
             const { flush, hold } = usage.offer(event, now, immediate);
             if (flush) yield* flushUsage(flush);
             if (hold) return yield* scheduleIdleFlush;
           }
           let storedEventCount = 0;
+          // The words before a call belong above its row, so they are stored first.
+          if (
+            event.type === "turn_item.updated" &&
+            !idleFlushClosed &&
+            startsAgentCall(event.turnItem)
+          ) {
+            yield* storeReleased(assistantStreaming.takeThread(event.turnItem.threadId, now));
+          }
           const deliveredEvent = assistantStreaming.filter(event, now);
           const startedRootTurn =
             event.type === "provider_turn.updated" &&
@@ -2603,7 +2778,18 @@ export const layer: Layer.Layer<
               });
             }
           } else if (deliveredEvent) {
+            // Before the write: a failed start can end this fiber right after it.
+            if (
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === input.run.threadId &&
+              processBoundToolCallTypes.has(event.turnItem.type) &&
+              !isSettledTurnItemStatus(event.turnItem.status)
+            ) {
+              openRootToolCalls.set(event.turnItem.id, event.turnItem.nodeId);
+            }
             storedEventCount = yield* ingestDelivered(event, deliveredEvent);
+            if (event.type === "turn_item.updated" && agentCallTypes.has(event.turnItem.type))
+              storedCallIds.add(event.turnItem.id);
           } else if (
             event.type === "turn_item.updated" &&
             (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning") &&
@@ -2664,6 +2850,14 @@ export const layer: Layer.Layer<
             // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
               Stream.tap(() => Queue.offer(eventArrivals, undefined)),
+              // The session manager already handled these. They carry no run state or writes.
+              Stream.filter(
+                (event) =>
+                  event.type !== "command_output.delta" &&
+                  event.type !== "background_work.lost" &&
+                  event.type !== "prompt_suggestion.updated" &&
+                  event.type !== "provider_session.updated",
+              ),
               Stream.mapEffect(withMessageMediaSizes),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
@@ -2677,23 +2871,48 @@ export const layer: Layer.Layer<
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
             }),
-            // A streamed snapshot the filter will hold back writes nothing, so it stays out of
-            // the shared commit. Only a hint: ingestion decides again when the snapshot runs.
+            // Keep state transitions that release other work ordered outside the shared commit.
             // Untraced: it runs for every snapshot.
             Effect.fnUntraced(function* (
               event: ProviderAdapter.ProviderAdapterEvent | { readonly type: "idle_flush" },
             ) {
               if (event.type === "idle_flush") return false;
+              if (
+                event.type === "turn_item.updated" &&
+                (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
+              ) {
+                if (event.turnItem.streaming)
+                  openTextItems.set(event.turnItem.id, event.turnItem.threadId);
+                else openTextItems.delete(event.turnItem.id);
+              }
               // A write that may be held must not hold the shared commit with it.
               if (yield* rootTurnReportedEnded) return false;
-              // Tool lifecycles commit as worker mutations. Waiting on the stream's
-              // earlier items here also keeps starts and completions in order.
-              if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
+              // The first root report takes the command lock and proves ownership outside the batch.
+              if (event.type === "provider_turn.updated") {
+                return (
+                  rootTurnOwnershipChecked &&
+                  event.providerTurn.runAttemptId === input.attempt.id &&
+                  event.providerTurn.providerThreadId === input.providerThread.id &&
+                  event.providerTurn.tokenUsage !== undefined &&
+                  event.providerTurn.id === (yield* Ref.get(latestRootProviderTurn))?.id &&
+                  // Compaction must see the exact threshold crossing. Its existing usage
+                  // checkpoints already coalesce counters on both sides of that transition.
+                  !(input.session.prepareCompaction && (yield* backgroundCompactionEnabled))
+                );
+              }
               if (event.type === "turn_item.updated") {
+                // A pending request must show its questions or approval choices immediately.
                 if (
-                  processBoundToolCallTypes.has(event.turnItem.type) &&
-                  (isSettledTurnItemStatus(event.turnItem.status) ||
-                    !(yield* Ref.get(activeBackgroundTurnItems)).has(event.turnItem.id))
+                  event.turnItem.type === "user_input_request" ||
+                  event.turnItem.type === "approval_request"
+                )
+                  return false;
+                // May release held text, which a retried shared commit would find already
+                // counted as delivered.
+                if (
+                  openTextItems.size > 0 &&
+                  startsAgentCall(event.turnItem) &&
+                  Array.from(openTextItems.values()).includes(event.turnItem.threadId)
                 )
                   return false;
                 // Completing an inherited item revokes its route. A later replay must not
@@ -2703,10 +2922,8 @@ export const layer: Layer.Layer<
                   isSettledTurnItemStatus(event.turnItem.status)
                 )
                   return false;
-                // The first held snapshot of a turn item still reserves its position.
-                if (!reservedHeldTurnItemIds.has(event.turnItem.id)) return true;
               }
-              return !assistantStreaming.holds(event, DateTime.toEpochMillis(yield* DateTime.now));
+              return true;
             }),
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
           )
@@ -2806,7 +3023,7 @@ export const layer: Layer.Layer<
                     cause,
                   });
                   // An adapter fails its stream when its runtime is gone. A failed write, or a session T3
-                  // released or saw end, leaves work that can still report or that the releaser settles.
+                  // released or saw end, can leave work that still reports or that the releaser settles.
                   const streamError =
                     isRunExecutionIngestError(squashed) &&
                     isProviderEventStreamError(squashed.cause)
@@ -2888,14 +3105,77 @@ export const layer: Layer.Layer<
                       : undefined;
                   // After a failed write, the interrupt above ends the open turn's tool calls unrecorded.
                   // A turn that had already ended keeps its background work for the next run to track.
+                  // A session T3 released takes that interrupt too, and its releaser only ends the tool
+                  // calls of a process-bound runtime.
+                  const releasedWithOpenToolCalls =
+                    streamError?.raisedByT3 === true &&
+                    openRootTurnId !== null &&
+                    openRootToolCalls.size > 0 &&
+                    input.session.backgroundTasksEndWithProcess !== true;
+                  // A process T3 owns takes all of that work with it. Its kill can trail the release,
+                  // and a refused interrupt is the first sign of it.
+                  const processExited =
+                    releasedWithOpenToolCalls && input.session.processExit !== undefined
+                      ? yield* input.session.processExit.pipe(
+                          Effect.as(true),
+                          Effect.raceFirst(
+                            interruptUnconfirmed
+                              ? Effect.sleep(RELEASED_PROCESS_EXIT_WAIT).pipe(Effect.as(false))
+                              : Effect.succeed(false),
+                          ),
+                        )
+                      : false;
+                  // An interrupt ends the turn, not the native tasks the provider still reports running.
+                  const survivesRelease =
+                    releasedWithOpenToolCalls &&
+                    !processExited &&
+                    input.session.backgroundTaskProbeAfterStop !== undefined
+                      ? yield* (
+                          input.session
+                            .backgroundTaskProbeAfterStop(providerThread)
+                            // A failed probe cannot confirm that the work ended.
+                            .pipe(Effect.catchCause(() => Effect.succeed(() => true)))
+                        )
+                      : undefined;
+                  const rosteredTaskIds = new Set(
+                    (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
+                  );
+                  // A process that may go on keeps the work of a turn it never confirmed stopping.
+                  // The provider stops its listed tasks apart from the turn, so one it no longer
+                  // reports has ended either way.
+                  const endedWithRelease = (item: OrchestrationV2TurnItem) => {
+                    if (processExited) return true;
+                    const nativeId = item.nativeItemRef?.nativeId;
+                    if (!interruptUnconfirmed) {
+                      return nativeId == null || survivesRelease?.(nativeId) !== true;
+                    }
+                    return (
+                      nativeId != null &&
+                      rosteredTaskIds.has(nativeId) &&
+                      survivesRelease?.(nativeId) === false
+                    );
+                  };
                   const toolCallsLost =
-                    runtimeLost || (streamError === undefined && openRootTurnId !== null);
+                    runtimeLost ||
+                    (streamError === undefined && openRootTurnId !== null) ||
+                    (releasedWithOpenToolCalls &&
+                      (processExited ||
+                        !interruptUnconfirmed ||
+                        (survivesRelease !== undefined && rosteredTaskIds.size > 0)));
                   let toolCallsReadFailureLogged = false;
                   // Read again on each write retry: the database that failed the run may fail this too.
                   const loadLostToolCalls = toolCallsLost
                     ? loadLostRootToolCalls.pipe(
+                        Effect.map((toolCalls) =>
+                          releasedWithOpenToolCalls
+                            ? toolCalls.filter(endedWithRelease)
+                            : toolCalls,
+                        ),
                         Effect.catchCauseIf(
-                          (loadCause) => !Cause.hasInterruptsOnly(loadCause),
+                          // An unavailable database goes to the write retry: settling without these leaves
+                          // them running for good. An unreadable row would hold up the run forever.
+                          (loadCause) =>
+                            !Cause.hasInterruptsOnly(loadCause) && !isStorageUnavailable(loadCause),
                           (loadCause) => {
                             if (toolCallsReadFailureLogged) return Effect.succeed([]);
                             toolCallsReadFailureLogged = true;
@@ -2950,17 +3230,35 @@ export const layer: Layer.Layer<
                       checkpointScope: input.checkpointScope,
                       // Work the provider never confirmed stopping stays listed, so Stop can reach it
                       // again. Unlike the ended items, the provider's next roster replaces the list.
+                      // A released session reports no roster again, so its ended work leaves the list.
                       providerThread:
-                        interruptUnconfirmed && !runtimeLost && lostToolCalls.length > 0
-                          ? {
-                              ...providerThread,
-                              pendingBackgroundTasks: derivePendingBackgroundWork({
-                                latestRun: { ...input.run, status: "failed" },
-                                providerThreads: [providerThread],
-                                turnItems: lostToolCalls,
-                              }),
-                            }
-                          : providerThread,
+                        lostToolCalls.length === 0
+                          ? providerThread
+                          : releasedWithOpenToolCalls
+                            ? {
+                                ...providerThread,
+                                pendingBackgroundTasks: (
+                                  providerThread.pendingBackgroundTasks ?? []
+                                ).filter(
+                                  (task) =>
+                                    !lostToolCalls.some(
+                                      (item) =>
+                                        task.taskId ===
+                                        (item.nativeItemRef?.nativeId || String(item.id)),
+                                    ),
+                                ),
+                              }
+                            : interruptUnconfirmed && streamError === undefined
+                              ? {
+                                  ...providerThread,
+                                  pendingBackgroundTasks: derivePendingBackgroundWork({
+                                    latestRun: { ...input.run, status: "failed" },
+                                    providerThreads: [providerThread],
+                                    turnItems: lostToolCalls,
+                                  }),
+                                }
+                              : providerThread,
+                      loadedFromBackgroundTasks: providerThread.pendingBackgroundTasks ?? [],
                       attempt: input.attempt,
                       writeIfRunCurrent: {
                         activeAttemptId: input.attempt.id,
@@ -3073,6 +3371,7 @@ export const layer: Layer.Layer<
         const { providerEventFiber, appContext, providerThread, shouldStart } = prepared;
         const turnInput = {
           appThread: input.appThread,
+          responseStreamingMode,
           threadId: input.run.threadId,
           runId: input.run.id,
           runOrdinal: input.run.ordinal,
@@ -3146,7 +3445,39 @@ export const layer: Layer.Layer<
                             ),
                     ),
                   );
+        // A failed start ends ingestion, but commands its agent began can still be running.
+        const toolCallEnds =
+          input.session.subscribeEvents === undefined
+            ? { events: Stream.empty, close: Effect.void }
+            : yield* input.session.subscribeEvents((event) =>
+                event.type === "node.updated"
+                  ? !isOpenExecutionNodeStatus(event.node.status)
+                  : event.type === "turn_item.updated" &&
+                    processBoundToolCallTypes.has(event.turnItem.type) &&
+                    isSettledTurnItemStatus(event.turnItem.status),
+              );
+        const storeToolCallEnds = Effect.suspend(() =>
+          openRootToolCalls.size === 0
+            ? Effect.void
+            : toolCallEnds.events.pipe(
+                // Adapters send an item's node before the item, whose end closes this listener.
+                Stream.filter((event) =>
+                  event.type === "node.updated"
+                    ? openRootToolCalls.values().some((nodeId) => nodeId === event.node.id)
+                    : event.type === "turn_item.updated" &&
+                      openRootToolCalls.delete(event.turnItem.id),
+                ),
+                Stream.mapEffect((event) => ingestDelivered(event, event)),
+                Stream.takeUntil(() => openRootToolCalls.size === 0),
+                Stream.runDrain,
+              ),
+        ).pipe(Effect.ensuring(toolCallEnds.close), Effect.ignoreCause({ log: true }));
         yield* Effect.andThen(shouldStart, startTurn).pipe(
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)
+              ? toolCallEnds.close
+              : Effect.void,
+          ),
           // An interrupted send may have arrived, so only an error counts as a refusal.
           Effect.onExit((exit) =>
             Deferred.succeed(
@@ -3169,7 +3500,11 @@ export const layer: Layer.Layer<
               cause,
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
+              Effect.andThen(eventSink.flushProviderEvents([input.run.threadId])),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
+              // From here a refused write is skipped, so it cannot end the listener below.
+              Effect.andThen(Ref.set(rootRunFinalized, true)),
+              Effect.andThen(Effect.forkIn(storeToolCallEnds, scope)),
               Effect.andThen(Ref.get(latestProviderThread)),
               Effect.flatMap((providerThread) =>
                 Ref.get(latestTurnItemOrdinal).pipe(

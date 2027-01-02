@@ -29,8 +29,17 @@ if [[ "$target" == web-ios || "$target" == all ]]; then
 
   curl -fsSL --retry 3 "https://release.files.ghostty.org/libghostty-vt/$version/ghostty-vt-$version.xcframework.zip" -o "$scratch/ios.zip"
   echo "$(sed -n 's/^sha256=//p' "$ios")  $scratch/ios.zip" | sha256sum -c -
-  unzip -q "$scratch/ios.zip" 'ghostty-vt.xcframework/ios-*' -d "$scratch/ios"
-  diff -r --exclude Info.plist "$scratch/ios/ghostty-vt.xcframework" "$module/Vendor/libghostty-vt/ghostty-vt.xcframework" ||
+  unzip -q "$scratch/ios.zip" 'ghostty-vt.xcframework/ios-*' ghostty-vt.xcframework/Info.plist -d "$scratch/ios"
+  # The vendor script drops the macOS library with PlistBuddy, which Linux lacks. plistlib writes the same bytes.
+  python3 -I -c '
+import plistlib, sys
+with open(sys.argv[1], "rb") as file:
+    plist = plistlib.load(file)
+plist["AvailableLibraries"] = [library for library in plist["AvailableLibraries"] if library["SupportedPlatform"] != "macos"]
+with open(sys.argv[1], "wb") as file:
+    plistlib.dump(plist, file)
+' "$scratch/ios/ghostty-vt.xcframework/Info.plist"
+  diff -r "$scratch/ios/ghostty-vt.xcframework" "$module/Vendor/libghostty-vt/ghostty-vt.xcframework" ||
     differs "$module/Vendor/libghostty-vt" "Run scripts/vendor-libghostty-vt-ios.sh."
 
   cp -R "$web" "$scratch/web"
