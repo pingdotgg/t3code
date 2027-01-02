@@ -658,12 +658,7 @@ function threadCardStatus(
         ? (thread.latestRun?.completedAt ?? null)
         : (workingSince ?? resolveThreadWorkingStartedAt(thread)),
     showsTimer: busy,
-    muteTitle:
-      status === "ready" &&
-      recede &&
-      !multiSelected &&
-      !syncing &&
-      thread.titleRegeneration == null,
+    muteTitle: status === "ready" && recede && !multiSelected && thread.titleRegeneration == null,
     // The card dims while its thread is busy.
     fade: busy && !selected && !thread.captain,
     // Busy rows already fade, and rows that ask for something stay clear.
