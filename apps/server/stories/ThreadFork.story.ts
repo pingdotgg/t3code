@@ -1,6 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
+import * as NodeUtil from "node:util";
 
 describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
   const story = Story.make({ name: "thread-fork", threadGroupsEnabled: true });
@@ -331,6 +334,8 @@ describe("Regressions: Fork Recovery", () => {
     () => {
       const parent = Thread.ref("fork-fallback-parent");
       const child = Thread.ref("fork-fallback-child");
+      const reason = `native session expired. Authorization: Bearer example-token ${"x".repeat(5_000)}`;
+      const logs: string[] = [];
       return story(
         Story.runningTurn(parent, "gather requirements"),
         Story.emit(Provider.assistantMessage(parent, "REQUIREMENT_ALPHA")),
@@ -342,14 +347,30 @@ describe("Regressions: Fork Recovery", () => {
         // Native fork fails across all retries because the source session is gone; server falls back with inline history.
         ...Array.from({ length: 4 }, () => [
           Story.call(Provider.forkThread, { threadId: child }),
-          Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
+          Story.fail(Provider.forkThread, Provider.forkError(reason)),
           Story.advance("1 second"),
         ]).flat(),
         Story.call(Provider.forkThread, { threadId: child }),
-        Story.fail(Provider.forkThread, Provider.forkError("native session expired")),
+        Story.fail(Provider.forkThread, Provider.forkError(reason)),
         Story.turnStarts(child, /REQUIREMENT_ALPHA[\s\S]*implement alpha/),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
+      ).pipe(
+        Effect.provide(
+          Logger.layer([
+            Logger.make(({ message }) => {
+              logs.push(NodeUtil.inspect(message, { depth: null, maxStringLength: null }));
+            }),
+          ]),
+        ),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            const warning = logs.find((log) => log.includes("in a fresh native session")) ?? "";
+            assert.include(warning, "native session expired");
+            assert.notInclude(warning, "example-token");
+            assert.notInclude(warning, "x".repeat(4_096));
+          }),
+        ),
       );
     },
   );
