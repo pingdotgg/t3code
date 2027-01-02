@@ -3,6 +3,7 @@ import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { composerModelSelectionOverride } from "@t3tools/client-runtime/state/composer-dispatch";
 import { isBackgroundWorkRefusal } from "@t3tools/client-runtime/state/thread-execution";
 import * as Dialog from "../components/ui/Dialog";
 import {
@@ -1069,6 +1070,14 @@ export function createThreadOutboxDelivery(): {
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
     }
     if (!hasAccess()) return;
+    // Preserve an omitted follow-up model across delivery. Catalog-required option adjustments
+    // still need to reach the provider, as do explicit picks stored in older outbox records.
+    const modelSelection =
+      queuedMessage.dispatchMode === "queue" &&
+      !queuedMessage.compactBeforeSend &&
+      queuedMessage.modelSelection === undefined
+        ? composerModelSelectionOverride(sendSettings.modelSelection, thread.modelSelection)
+        : sendSettings.modelSelection;
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: {
@@ -1088,7 +1097,7 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        modelSelection: sendSettings.modelSelection,
+        ...(modelSelection === undefined ? {} : { modelSelection }),
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,

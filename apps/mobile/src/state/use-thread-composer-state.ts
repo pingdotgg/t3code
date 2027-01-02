@@ -120,6 +120,7 @@ import { setThreadCaptain } from "../features/threads/threadCaptainActions";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
+  composerModelSelectionOverride,
   resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -993,6 +994,10 @@ export function useThreadComposerState(input: {
       followUpDispatchMode === null &&
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
+    const queuedModelSelection =
+      followUpDispatchMode === "queue"
+        ? composerModelSelectionOverride(modelSelection, thread.modelSelection)
+        : modelSelection;
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
@@ -1004,7 +1009,7 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      modelSelection,
+      ...(queuedModelSelection === undefined ? {} : { modelSelection: queuedModelSelection }),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend

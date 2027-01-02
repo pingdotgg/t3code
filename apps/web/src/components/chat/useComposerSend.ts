@@ -130,6 +130,7 @@ import {
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
+  composerModelSelectionOverride,
   FORK_UNAVAILABLE,
   type ComposerDispatchMode,
   type ForkLatest,
@@ -1775,6 +1776,10 @@ export function useComposerSend(input: ComposerSendInput) {
         baseBranchForWorktree === undefined && !sendQueuesBehindSetup && isCurrentRouteThread()
           ? beginWorktreeSetup({ environmentId, threadId: threadIdForSend }, true)
           : undefined;
+      const modelSelection =
+        isServerThread && turnDispatchMode === "queue" && !compactBeforeSend
+          ? composerModelSelectionOverride(ctxSelectedModelSelection, activeThread.modelSelection)
+          : ctxSelectedModelSelection;
       const launch = startThreadTurn({
         environmentId,
         input: {
@@ -1790,7 +1795,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ),
             }),
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...(modelSelection === undefined ? {} : { modelSelection }),
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,

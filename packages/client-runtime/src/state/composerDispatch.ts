@@ -1,9 +1,11 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
   parseCaptainCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { msg } from "gt-i18n";
 
@@ -16,6 +18,14 @@ export type ForkLatest = (consumeCommand: () => boolean) => Promise<void>;
 
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;
+
+/** An omitted model lets the server use the thread's selection when a queued turn starts. */
+export function composerModelSelectionOverride(
+  selection: ModelSelection | undefined,
+  threadSelection: ModelSelection,
+): ModelSelection | undefined {
+  return selection && !modelSelectionsEqual(selection, threadSelection) ? selection : undefined;
+}
 
 export function resolveComposerDispatchMode(input: {
   readonly running: boolean;
