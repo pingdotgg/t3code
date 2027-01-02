@@ -17,6 +17,7 @@ import {
   type IssueSummary,
   type IssueCandidatesInput,
   type ThreadIssueLink,
+  threadIssueKeyOf,
 } from "@t3tools/contracts/issue";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Arr from "effect/Array";
@@ -117,7 +118,13 @@ export function clearIssueCommentDraftsEnvironment(
 }
 
 /** Typed but unsaved text; a field is absent while it matches the tracker's. */
-type IssueEdit = { readonly title?: string | undefined; readonly body?: string | undefined };
+type IssueEdit = {
+  readonly title?: string | undefined;
+  readonly body?: string | undefined;
+  // Kept with the text, so a view reopened during a save stays locked until it ends.
+  readonly savingTitle?: true | undefined;
+  readonly savingBody?: true | undefined;
+};
 
 const noIssueEdit: IssueEdit = {};
 const issueEdits = Atom.make(new Map<string, IssueEdit>()).pipe(Atom.keepAlive);
@@ -127,7 +134,7 @@ const issueEditFamily = Atom.family((key: string) =>
     (context, change: IssueEdit) => {
       const edits = new Map(context.get(issueEdits));
       const next = { ...edits.get(key), ...change };
-      if (next.title === undefined && next.body === undefined) edits.delete(key);
+      if (Object.values(next).every((value) => value === undefined)) edits.delete(key);
       else edits.set(key, next);
       context.set(issueEdits, edits);
     },
@@ -141,7 +148,7 @@ const issueEditFamily = Atom.family((key: string) =>
 export function issueEditAtom(environmentId: EnvironmentId, issue: IssueRef) {
   return issueEditFamily(
     commentDraftEnvironmentPrefix(environmentId) +
-      JSON.stringify([issue.projectId, issue.tracker, issue.host, issue.scope, issue.key]),
+      JSON.stringify([issue.projectId, threadIssueKeyOf({ ...issue, host: issue.host ?? "" })]),
   );
 }
 

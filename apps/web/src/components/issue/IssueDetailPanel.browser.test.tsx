@@ -1,6 +1,7 @@
 import "~/index.css";
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { issueEditAtom } from "@t3tools/client-runtime/state/issues";
 import type { IssueDetail } from "@t3tools/contracts/issue";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -249,7 +250,9 @@ describe("IssueDetailPanel", () => {
     const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
     state.update.mockClear().mockImplementationOnce(() => saved.promise);
     await using _screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+      <RegistryContext value={AtomRegistry.make()}>
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
+      </RegistryContext>,
     );
     const input = page.getByRole("textbox", { name: "Issue title" });
     const editDescriptionButton = page.getByRole("button", { name: "Edit description" });
@@ -372,6 +375,55 @@ describe("IssueDetailPanel", () => {
     await expect.element(page.getByRole("button", { name: "Edit title" })).toBeInTheDocument();
     expect(title.query()).toBeNull();
     expect(body.query()).toBeNull();
+  });
+
+  it("keeps an edit locked when the panel is left and reopened during its save", async () => {
+    setComments([]);
+    const registry = AtomRegistry.make();
+    const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+    state.update.mockClear().mockImplementationOnce(() => saved.promise);
+    const panel = (scope: string) => (
+      <RegistryContext value={registry}>
+        <IssueDetailPanel environmentId={"env-1" as never} reference={{ ...reference, scope }} />
+      </RegistryContext>
+    );
+    const body = page.getByRole("textbox", { name: "Description" });
+    {
+      await using _screen = await render(panel(reference.scope));
+      await userEvent.click(page.getByRole("button", { name: "Edit description" }));
+      await body.fill("A long rewrite");
+      await userEvent.click(page.getByRole("button", { name: "Save" }));
+      await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+    }
+    // A chat link names the same repository in another case.
+    await using _screen = await render(panel(reference.scope.toUpperCase()));
+    await expect.element(body).toHaveValue("A long rewrite");
+    await expect.element(body).toBeDisabled();
+    await act(async () => saved.resolve(AsyncResult.success(undefined)));
+    await expect.element(page.getByRole("button", { name: "Edit description" })).toBeVisible();
+    expect(body.query()).toBeNull();
+  });
+
+  it("hides a kept edit while the issue is read-only", async () => {
+    setComments([]);
+    const registry = AtomRegistry.make();
+    const environmentId = EnvironmentId.make("env-1");
+    registry.set(issueEditAtom(environmentId, reference), { title: "Half a title", body: "Half" });
+    const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
+    const setWritable = (writable: boolean) =>
+      registry.set(detailAtom as never, AsyncResult.success({ ...detail, writable }) as never);
+    setWritable(false);
+    await using _screen = await render(
+      <RegistryContext value={registry}>
+        <IssueDetailPanel environmentId={environmentId} reference={reference} />
+      </RegistryContext>,
+    );
+    const title = page.getByRole("textbox", { name: "Issue title" });
+    await expect.element(page.getByText("Read-only")).toBeVisible();
+    expect(title.query()).toBeNull();
+    expect(page.getByRole("textbox", { name: "Description" }).query()).toBeNull();
+    await act(() => setWritable(true));
+    await expect.element(title).toHaveValue("Half a title");
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {

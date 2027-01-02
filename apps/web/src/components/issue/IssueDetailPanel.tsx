@@ -504,12 +504,11 @@ export function IssueDetailPanel({
   const editAtom = issueEditAtom(environmentId, reference);
   const typedTitle = useAtomValue(editAtom, (edit) => edit.title);
   const typedBody = useAtomValue(editAtom, (edit) => edit.body !== undefined);
-  const [opened, setOpened] = useState({ title: false, body: false });
-  const editing = {
-    title: opened.title || typedTitle !== undefined,
-    body: opened.body || typedBody,
+  const saving = {
+    title: useAtomValue(editAtom, (edit) => edit.savingTitle === true),
+    body: useAtomValue(editAtom, (edit) => edit.savingBody === true),
   };
-  const [saving, setSaving] = useState({ title: false, body: false });
+  const [opened, setOpened] = useState({ title: false, body: false });
   const [changingState, setChangingState] = useState(false);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const panelRef = threadRef ?? listPanelRef;
@@ -595,6 +594,10 @@ export function IssueDetailPanel({
   const { blocked } = access;
   const canComment = access.comment;
   const canEdit = access.edit;
+  const editing = {
+    title: opened.title || (canEdit && (typedTitle !== undefined || saving.title)),
+    body: opened.body || (canEdit && (typedBody || saving.body)),
+  };
   const canLabel = access.labels;
   const canAssign = access.assignees;
   const canReact = access.react;
@@ -648,10 +651,10 @@ export function IssueDetailPanel({
   };
 
   const save = async (field: "title" | "body", value: string) => {
-    setSaving((current) => ({ ...current, [field]: true }));
-    const saved = registry.get(editAtom)[field];
+    const savingField = field === "title" ? "savingTitle" : "savingBody";
+    registry.set(editAtom, { [savingField]: true });
     const result = await update({ environmentId, input: { ...reference, [field]: value } });
-    setSaving((current) => ({ ...current, [field]: false }));
+    registry.set(editAtom, { [savingField]: undefined });
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
@@ -664,8 +667,6 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
-    // The panel was left and reopened while saving, and has newer text.
-    if (registry.get(editAtom)[field] !== saved) return;
     // The disabled input drops focus to body while saving; don't steal it if the user moved on.
     const active = document.activeElement;
     if (
