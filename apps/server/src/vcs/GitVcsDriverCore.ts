@@ -835,24 +835,16 @@ function parseUpstreamRefByFirstSeparator(
   };
 }
 
-function parseTrackingBranchByUpstreamRef(stdout: string, upstreamRef: string): string | null {
-  for (const line of stdout.split("\n")) {
-    const trimmedLine = trimAsciiWhitespace(line);
-    if (trimmedLine.length === 0) {
-      continue;
-    }
-    const [branchNameRaw, upstreamBranchRaw = ""] = trimmedLine.split("\t");
-    const branchName = branchNameRaw ?? "";
-    const candidateUpstreamRef = upstreamBranchRaw;
-    if (branchName.length === 0 || candidateUpstreamRef.length === 0) {
-      continue;
-    }
-    if (candidateUpstreamRef === upstreamRef) {
-      return branchName;
-    }
-  }
+// Both names GitManager gives a fork pull request's branch.
+export function isPullRequestWorktreeLocalBranchName(branch: string): boolean {
+  return /^t3code[/-]pr-\d+[/-]/u.test(branch);
+}
 
-  return null;
+function parseTrackingBranches(stdout: string, upstreamRef: string): ReadonlyArray<string> {
+  return stdout.split("\n").flatMap((line) => {
+    const [branch = "", upstream = ""] = trimAsciiWhitespace(line).split("\t");
+    return upstream === upstreamRef ? [branch] : [];
+  });
 }
 
 function deriveLocalBranchNameFromRemoteRef(branchName: string): string | null {
@@ -13252,43 +13244,50 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { concurrency: "unbounded" },
       );
 
-      const localTrackingBranch =
+      const [localTrackedBranchCandidate, trackingBranches] =
         remoteExists && !localInputExists
-          ? yield* executeGit(
-              "GitVcsDriver.switchRef.localTrackingBranch",
-              input.cwd,
-              // `:short` prefixes a name a tag shares with `heads/`, so names are unambiguous here.
-              ["for-each-ref", "--format=%(refname:lstrip=2)\t%(upstream)", "refs/heads"],
-              {
-                timeoutMs: 5_000,
-                allowNonZeroExit: true,
-              },
-            ).pipe(
-              Effect.map((result) =>
-                result.exitCode === 0
-                  ? parseTrackingBranchByUpstreamRef(result.stdout, `refs/remotes/${input.refName}`)
-                  : null,
-              ),
+          ? yield* Effect.all(
+              [
+                executeGit("GitVcsDriver.switchRef.remoteNames", input.cwd, ["remote"], {
+                  timeoutMs: 5_000,
+                  allowNonZeroExit: true,
+                }).pipe(
+                  Effect.map((result) => {
+                    const remoteNames =
+                      result.exitCode === 0 ? parseRemoteNames(result.stdout) : [];
+                    return (
+                      parseRemoteRefWithRemoteNames(input.refName, remoteNames)?.branchName ??
+                      deriveLocalBranchNameFromRemoteRef(input.refName)
+                    );
+                  }),
+                ),
+                executeGit(
+                  "GitVcsDriver.switchRef.localTrackingBranch",
+                  input.cwd,
+                  // `:short` prefixes a name a tag shares with `heads/`, so names are unambiguous here.
+                  ["for-each-ref", "--format=%(refname:lstrip=2)\t%(upstream)", "refs/heads"],
+                  {
+                    timeoutMs: 5_000,
+                    allowNonZeroExit: true,
+                  },
+                ).pipe(
+                  Effect.map((result) =>
+                    result.exitCode === 0
+                      ? parseTrackingBranches(result.stdout, `refs/remotes/${input.refName}`)
+                      : [],
+                  ),
+                ),
+              ],
+              { concurrency: "unbounded" },
             )
-          : null;
-
-      const localTrackedBranchCandidate =
-        remoteExists && !localInputExists && !localTrackingBranch
-          ? yield* executeGit("GitVcsDriver.switchRef.remoteNames", input.cwd, ["remote"], {
-              timeoutMs: 5_000,
-              allowNonZeroExit: true,
-            }).pipe(
-              Effect.map((result) => {
-                const remoteNames = result.exitCode === 0 ? parseRemoteNames(result.stdout) : [];
-                return (
-                  parseRemoteRefWithRemoteNames(input.refName, remoteNames)?.branchName ??
-                  deriveLocalBranchNameFromRemoteRef(input.refName)
-                );
-              }),
-            )
-          : null;
+          : [null, []];
+      // Other branches can track the ref as their base, so only its own or its pull request's counts.
+      const localTrackingBranch =
+        trackingBranches.find((branch) => branch === localTrackedBranchCandidate) ??
+        trackingBranches.find(isPullRequestWorktreeLocalBranchName) ??
+        null;
       const localTrackedBranchTargetExists =
-        localTrackedBranchCandidate !== null
+        localTrackedBranchCandidate !== null && !localTrackingBranch
           ? yield* executeGit(
               "GitVcsDriver.switchRef.localTrackedBranchTargetExists",
               input.cwd,
@@ -13301,7 +13300,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : false;
 
       const newTrackingBranch =
-        localTrackedBranchCandidate !== null && !localTrackedBranchTargetExists
+        localTrackedBranchCandidate !== null &&
+        !localTrackingBranch &&
+        !localTrackedBranchTargetExists
           ? localTrackedBranchCandidate
           : null;
 

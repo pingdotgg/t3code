@@ -9013,6 +9013,61 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect.each(["missing", "present"] as const)(
+      "a remote switch ignores other local branches that track it (own branch %s)",
+      (own) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const remote = yield* makeTmpDir("git-remote-");
+          yield* git(remote, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", "origin", remote]);
+          yield* git(cwd, ["push", "origin", "HEAD:refs/heads/develop"]);
+          yield* git(cwd, ["fetch", "origin"]);
+          yield* git(cwd, ["checkout", "-b", "a-feature", "origin/develop"]);
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "Feature work"]);
+          if (own === "present") {
+            yield* git(cwd, ["branch", "develop", "origin/develop"]);
+            yield* git(cwd, ["branch", "--track", "t3code/pr-5/develop", "origin/develop"]);
+          }
+          yield* git(cwd, ["checkout", initialBranch]);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          const result = yield* driver.switchRef({ cwd, refName: "origin/develop" });
+
+          assert.equal(result.refName, "develop");
+          assert.equal(yield* git(cwd, ["symbolic-ref", "HEAD"]), "refs/heads/develop");
+          assert.equal(
+            yield* git(cwd, ["rev-parse", "HEAD"]),
+            yield* git(cwd, ["rev-parse", "origin/develop"]),
+          );
+          assert.equal(
+            yield* git(cwd, ["rev-parse", "--abbrev-ref", "@{upstream}"]),
+            "origin/develop",
+          );
+        }),
+    );
+
+    it.effect("a remote switch opens the branch of a fork pull request", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const fork = yield* makeTmpDir("git-remote-");
+        yield* git(fork, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "contributor", fork]);
+        yield* git(cwd, ["push", "contributor", "HEAD:refs/heads/develop"]);
+        yield* git(cwd, ["fetch", "contributor"]);
+        yield* git(cwd, ["branch", "--track", "a-feature", "contributor/develop"]);
+        yield* git(cwd, ["branch", "--track", "t3code/pr-5/develop", "contributor/develop"]);
+        yield* git(cwd, ["branch", "--track", "develop", initialBranch]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const result = yield* driver.switchRef({ cwd, refName: "contributor/develop" });
+
+        assert.equal(result.refName, "t3code/pr-5/develop");
+      }),
+    );
+
     it.effect("rejects a missing branch without restoring a matching dirty file", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -9103,11 +9158,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const remote = yield* makeTmpDir("git-remote-");
           yield* git(remote, ["init", "--bare"]);
           yield* git(cwd, ["remote", "add", "origin", remote]);
-          yield* git(cwd, ["push", "origin", "HEAD:refs/heads/feature", "HEAD:refs/heads/-M"]);
-          // Git refuses such branch names, but update-ref writes them, here tracking origin/feature.
+          yield* git(cwd, ["push", "origin", "HEAD:refs/heads/-M"]);
+          // Git refuses such branch names, but update-ref writes them.
           yield* git(cwd, ["update-ref", "refs/heads/-f", "HEAD"]);
-          yield* git(cwd, ["config", "branch.-f.remote", "origin"]);
-          yield* git(cwd, ["config", "branch.-f.merge", "refs/heads/feature"]);
           yield* git(cwd, ["branch", "keep"]);
           yield* writeTextFile(cwd, "README.md", "uncommitted work\n");
           // With the previous branch deleted, git would create it again for `@{-1}`.
@@ -9118,7 +9171,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const worktrees = yield* makeTmpDir("git-worktrees-");
 
           yield* driver.switchRef({ cwd, refName: "-f" }).pipe(Effect.flip);
-          yield* driver.switchRef({ cwd, refName: "origin/feature" }).pipe(Effect.flip);
+          yield* driver.switchRef({ cwd, refName: "origin/-M" }).pipe(Effect.flip);
           yield* driver.createRef({ cwd, refName: "--list" }).pipe(Effect.flip);
           yield* driver.createRef({ cwd, refName: "@{-1}" }).pipe(Effect.flip);
           for (const [refName, newRefName] of [
