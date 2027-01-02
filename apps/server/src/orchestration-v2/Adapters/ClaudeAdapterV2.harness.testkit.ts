@@ -39,41 +39,26 @@ export { ClaudeSdkFrames as F } from "./ClaudeSdkFrames.testkit.ts";
 
 export const layerAdapterTest = AdapterHarness.testLayer();
 
-export const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
-export const AUTO_COMPACT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
-  autoCompactWindow: "300000",
-});
-export const ALIAS_CUSTOM_MODEL_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
-  customModels: ["haiku", "sonnet"],
-});
-export const CLAUDE_TEST_MODEL_SELECTION: ModelSelection = {
+const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
+const CLAUDE_TEST_MODEL_SELECTION: ModelSelection = {
   instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
   model: "claude-sonnet-4-6",
   options: [{ id: "effort", value: "ultrathink" }],
 };
-export const CLAUDE_TEST_RESTART_MODEL_SELECTION: ModelSelection = {
-  ...CLAUDE_TEST_MODEL_SELECTION,
-  model: "claude-haiku-4-5-20251001",
-  options: [{ id: "thinking", value: false }],
-};
-export const CLAUDE_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+const CLAUDE_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: "/workspace",
 });
 export const NATIVE_SESSION = "11111111-1111-4111-8111-111111111111";
-export const WAKE_TASK_ID = "bdqirlcyw";
-export const WAKE_TOOL_USE_ID = "toolu_01Rs6JNNf5SqHRxpq5DeJHrW";
-export const WAKE_TASK_DESCRIPTION = "Background sleep test";
-export const WAKE_SUMMARY = 'Background command "Background sleep test" completed (exit code 0)';
-export const WAKE_ASSISTANT_TEXT = "WAKE_DONE";
+const WAKE_TASK_ID = "bdqirlcyw";
+const WAKE_TOOL_USE_ID = "toolu_01Rs6JNNf5SqHRxpq5DeJHrW";
+const WAKE_TASK_DESCRIPTION = "Background sleep test";
+const WAKE_SUMMARY = 'Background command "Background sleep test" completed (exit code 0)';
 
-export const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 export const providerThreadJson = Schema.fromJsonString(
   Schema.toCodecJson(OrchestrationV2ProviderThread),
 );
-export const encodeProviderThreadJson = Schema.encodeEffect(providerThreadJson);
-export const decodeProviderThreadJson = Schema.decodeUnknownEffect(providerThreadJson);
 
 export const wakeTaskStarted = F.taskStarted({
   taskId: WAKE_TASK_ID,
@@ -82,17 +67,10 @@ export const wakeTaskStarted = F.taskStarted({
   isBackgrounded: true,
   taskType: "local_bash",
 });
-export const turnOneResult = F.result({ result: "Kicked off the build in the background." });
 export const wakeNotification = F.taskNotification({
   taskId: WAKE_TASK_ID,
   toolUseId: WAKE_TOOL_USE_ID,
   summary: WAKE_SUMMARY,
-});
-export const wakeAssistant = F.assistantText(WAKE_ASSISTANT_TEXT);
-export const wakeTurnInit = F.init();
-export const wakeResult = F.result({
-  result: WAKE_ASSISTANT_TEXT,
-  origin: { kind: "task-notification" },
 });
 
 export interface ClaudeHarnessOptions {
@@ -349,11 +327,6 @@ export const makeClaudeHarness = Effect.fn("ClaudeAdapterV2.test.makeHarness")(f
 
 export type ClaudeHarness = Effect.Success<ReturnType<typeof makeClaudeHarness>>;
 
-export const yieldTicks = (ticks: number): Effect.Effect<void> =>
-  Effect.gen(function* () {
-    for (let tick = 0; tick < ticks; tick++) yield* Effect.yieldNow;
-  });
-
 export const subagentStarted = (input: {
   readonly taskId: string;
   readonly toolUseId?: string;
@@ -405,32 +378,4 @@ export const subagentAssistant = (input: {
     );
   }
   return frames;
-};
-
-export const subagentRouting = (
-  events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
-  toolUseIds: ReadonlyArray<string>,
-) => {
-  const childThreadId = events.find((e) => e.type === "subagent.updated")?.subagent.childThreadId;
-  const toolThreadIds = new Map<string, Set<ThreadId | undefined>>();
-  for (const id of toolUseIds) toolThreadIds.set(id, new Set());
-  for (const e of events) {
-    if (e.type !== "turn_item.updated") continue;
-    const nativeId = e.turnItem.nativeItemRef?.nativeId;
-    if (typeof nativeId === "string" && toolThreadIds.has(nativeId)) {
-      toolThreadIds.get(nativeId)!.add(e.turnItem.threadId);
-    }
-  }
-  const assistantTexts = (threadId: ThreadId | null | undefined) => [
-    ...new Map(
-      events.flatMap((e) =>
-        e.type === "message.updated" &&
-        e.message.role === "assistant" &&
-        e.message.threadId === threadId
-          ? [[e.message.id, e.message.text] as const]
-          : [],
-      ),
-    ).values(),
-  ];
-  return { childThreadId, toolThreadIds, assistantTexts };
 };

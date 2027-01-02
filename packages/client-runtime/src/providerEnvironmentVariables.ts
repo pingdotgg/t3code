@@ -36,7 +36,7 @@ export const makeEnvironmentDraftRow = (): EnvironmentDraftRow => ({
 });
 
 // A blank row is skipped; any other row with a bad name, or a saved secret with no name, holds back every edit.
-export function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
+function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
   const name = row.name.trim();
   if (ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) return false;
   return (
