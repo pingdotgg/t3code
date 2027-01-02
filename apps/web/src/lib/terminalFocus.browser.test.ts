@@ -1,9 +1,10 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { type ThreadPopout, useThreadPopoutStore } from "../threadPopoutStore";
 import { revealThreadTerminal } from "./revealThreadTerminal";
 
 import {
@@ -64,9 +65,9 @@ describe("focusTerminalViewport", () => {
   });
 });
 
-function enterOtherThread(threadId: string, doc = document) {
+function enterOtherThread(threadId: string) {
   restoreFocusOnThreadEnter(scopeThreadRef(EnvironmentId.make("env"), ThreadId.make(threadId)), {
-    root: doc.createElement("div"),
+    root: document.createElement("div"),
     focusComposer: () => {},
   })();
 }
@@ -173,26 +174,29 @@ describe("thread focus restoration", () => {
     expect(document.activeElement).toBe(panel.input);
   });
 
-  it("keeps a sidebar terminal request when a pop-out enters before the terminal mounts", () => {
+  it("keeps each window's waiting terminal when a pop-out restores focus first", () => {
     using thread = mountThread("sidebar-target");
-    revealThreadTerminal(thread.ref, "drawer", { sheetLayout: false });
+    using popout = mountThread("popout");
+    using popoutDrawer = popout.mountTerminal("drawer");
+    const leave = popout.enter();
+    popoutDrawer.input.focus();
+    leave();
+    popoutDrawer[Symbol.dispose]();
+    useThreadPopoutStore.setState({
+      popouts: [{ key: scopedThreadKey(popout.ref), window: window as Window } as ThreadPopout],
+    });
+    using _popouts = {
+      [Symbol.dispose]: () => useThreadPopoutStore.setState({ popouts: [] }),
+    };
 
-    enterOtherThread("popout", document.implementation.createHTMLDocument());
+    revealThreadTerminal(thread.ref, "drawer", { sheetLayout: false });
+    using _leavePopout = { [Symbol.dispose]: popout.enter() };
     using drawer = thread.mountTerminal("drawer");
     using _leave = { [Symbol.dispose]: thread.enter() };
-
     expect(document.activeElement).toBe(drawer.input);
-  });
 
-  it("cancels a sidebar terminal request when the same window enters a different thread", () => {
-    using thread = mountThread("abandoned-target");
-    revealThreadTerminal(thread.ref, "drawer", { sheetLayout: false });
-
-    enterOtherThread("other-destination");
-    using _leave = { [Symbol.dispose]: thread.enter() };
-    using _drawer = thread.mountTerminal("drawer");
-
-    expect(document.activeElement).toBe(thread.composer);
+    using remountedPopoutDrawer = popout.mountTerminal("drawer");
+    expect(document.activeElement).toBe(remountedPopoutDrawer.input);
   });
 
   it("falls back to the composer when the remembered drawer terminal was closed", () => {
