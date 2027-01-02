@@ -11206,8 +11206,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // False when Git has to re-read the files.
   const settleNewWorktree = Effect.fn("GitVcsDriver.createWorktree.settle")(
-    function* (worktreePath: string, tracePath: string) {
-      if (!startedOnlyGit(yield* fileSystem.readFileString(tracePath))) return false;
+    function* (worktreePath: string, tracePath: string, commands: number) {
+      if (!startedOnlyGit(yield* fileSystem.readFileString(tracePath), commands)) return false;
       const index = yield* runGitStdout("GitVcsDriver.createWorktree.indexPath", worktreePath, [
         "rev-parse",
         "--git-path",
@@ -12047,9 +12047,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           Effect.tap(
             tracePath === undefined
               ? Effect.void
-              : Effect.map(settleNewWorktree(worktreePath, tracePath), (result) => {
-                  settled = result;
-                }),
+              : // A sparse worktree takes three commands.
+                settleNewWorktree(worktreePath, tracePath, sparsePatterns === null ? 1 : 3).pipe(
+                  Effect.map((result) => {
+                    settled = result;
+                  }),
+                ),
           ),
           Effect.tap(
             onWorktreeClaimed

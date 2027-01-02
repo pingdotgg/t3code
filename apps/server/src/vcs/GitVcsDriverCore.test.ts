@@ -55,6 +55,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { settleCheckout, startedOnlyGit } from "./settleCheckout.ts";
 import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
 import { REMOVAL_MARK, undoStoppedRemoval } from "./worktreeRemoval.ts";
 
@@ -1047,9 +1048,8 @@ it.effect("starts a worktree from a branch that shares its name with a tag", () 
   ).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-  "shows an edit in a new worktree's first second without Git re-reading its files",
-  () =>
+describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("settling new worktrees", () => {
+  it.effect("shows an edit in a new worktree's first second without Git re-reading its files", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -1083,7 +1083,76 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "M same-size.txt");
       }),
     ).pipe(Effect.provide(layerTest)),
-);
+  );
+
+  it.effect.each(["post-checkout", "post-index-change"])(
+    "leaves a new worktree's file times to Git when it ran a %s hook",
+    (hook) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const worktrees = yield* makeTmpDir("git-worktrees-");
+          // Settled files carry a whole second. Git's own times do not.
+          const nanoseconds = (name: string) =>
+            NodeFS.statSync(path.join(worktrees, name, "README.md"), { bigint: true }).mtimeNs %
+            1_000_000_000n;
+          const create = (name: string) =>
+            driver.createWorktree({
+              cwd,
+              path: path.join(worktrees, name),
+              refName: initialBranch,
+              newRefName: name,
+            });
+
+          yield* create("without-hook");
+          const hookPath = path.join(cwd, ".git", "hooks", hook);
+          yield* fileSystem.makeDirectory(path.dirname(hookPath), { recursive: true });
+          yield* fileSystem.writeFileString(hookPath, "#!/bin/sh\nexit 0\n");
+          yield* fileSystem.chmod(hookPath, 0o755);
+          yield* create("with-hook");
+
+          assert.equal(nanoseconds("without-hook"), 0n);
+          assert.notEqual(nanoseconds("with-hook"), 0n);
+        }),
+      ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "settles a new worktree only on a whole Git trace, and leaves Git right when cancelled",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const root = path.join(yield* makeTmpDir("git-worktrees-"), "new");
+          const tracePath = path.join(path.dirname(root), "trace");
+          yield* git(cwd, ["worktree", "add", "--detach", root], { GIT_TRACE2_EVENT: tracePath });
+
+          const lines = (yield* fileSystem.readFileString(tracePath)).trimEnd().split("\n");
+          const accepted = (end: number) => startedOnlyGit(lines.slice(0, end).join("\n"), 1);
+          assert.isTrue(accepted(lines.length));
+          for (let end = 0; end < lines.length; end++) assert.isFalse(accepted(end));
+
+          const indexPath = yield* git(root, ["rev-parse", "--git-path", "index"]);
+          const copyPath = `${indexPath}.copy`;
+          const indexSecond = Math.floor(NodeFS.statSync(indexPath).mtimeMs / 1000);
+          const settling = yield* settleCheckout({ root, indexPath, indexSecond, copyPath }).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Fiber.interrupt(settling);
+
+          assert.isFalse(yield* fileSystem.exists(copyPath));
+          assert.equal(yield* git(root, ["status", "--porcelain"]), "");
+        }),
+      ).pipe(Effect.provide(layerTest)),
+  );
+});
 
 it.effect(
   "follows a checkout of an existing branch made outside the driver after refs were cached",

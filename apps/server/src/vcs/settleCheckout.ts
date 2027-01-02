@@ -4,10 +4,16 @@ import * as Effect from "effect/Effect";
 
 import { rawAsset } from "../rawAsset.ts";
 
-// A hook or filter can leave something running that still writes to the files.
-/** Whether a trace2 event log shows that Git finished and started no program but itself. */
-export const startedOnlyGit = (trace: string) =>
-  trace.includes('"event":"atexit"') && !/"event":"child_start".*"argv":\["(?!git")/.test(trace);
+const countEvents = (trace: string, event: string) => trace.split(`"event":"${event}"`).length - 1;
+
+/**
+ * Whether the trace2 log of `commands` Git runs shows that they started no program but Git: a hook
+ * or filter can leave something running that still writes to the files. Every process must have
+ * logged its end, as a log cut short, such as by a full disk, can lack a hook.
+ */
+export const startedOnlyGit = (trace: string, commands: number) =>
+  !/"event":"child_start".*"argv":\["(?!git")/.test(trace) &&
+  countEvents(trace, "atexit") === countEvents(trace, "child_start") + commands;
 
 // Git re-reads a file stamped in its index's own second or later, as an edit in that second can
 // keep the size and time. This dates a new checkout's files the second before and writes an index
