@@ -67,7 +67,7 @@ const makeHandlers = Effect.sync(() => {
           };
         }
         const threads = yield* ThreadManagementService.ThreadManagementService;
-        yield* threads
+        const { alreadyOpen } = yield* threads
           .askCaptainUser({
             threadId: thread.threadId,
             commandId: yield* newCommandId(),
@@ -77,8 +77,7 @@ const makeHandlers = Effect.sync(() => {
           .pipe(Effect.mapError(dispatchFailure));
         return {
           sentMessage: input.message,
-          message:
-            "Sent to the user with your question. Continue any work that does not depend on the answer. If there is none, update your status if it is no longer true and end your turn without another message.",
+          message: `${alreadyOpen ? "Sent to the user. This question was still open from before, so no second card was added; answering another question does not close it." : "Sent to the user with your question."} Continue any work that does not depend on the answer. If there is none, update your status if it is no longer true and end your turn without another message.`,
         };
       }),
     ),

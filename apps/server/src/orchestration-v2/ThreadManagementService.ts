@@ -631,13 +631,16 @@ export interface ThreadManagementServiceShape {
     boolean,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
-  /** Asks a captain's user something its turn does not wait for. */
+  /**
+   * Asks a captain's user something its turn does not wait for. `alreadyOpen` when the same
+   * question still waits for them, so its card stays and no second one opens.
+   */
   readonly askCaptainUser: (input: {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly question: string;
     readonly choices: ReadonlyArray<string>;
-  }) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
+  }) => Effect.Effect<{ readonly alreadyOpen: boolean }, Orchestrator.OrchestratorV2Error>;
   /** Shows the user where a captain's work stands, on its card in the thread lists. */
   readonly setCaptainStatus: (input: {
     readonly threadId: ThreadId;
@@ -1359,7 +1362,12 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.askCaptainUser",
   )(function* (input) {
     const type = "captain_question.record";
-    yield* orchestrator.dispatch({ type, runId: yield* activeCaptainRun(input, type), ...input });
+    const { storedEvents } = yield* orchestrator.dispatch({
+      type,
+      runId: yield* activeCaptainRun(input, type),
+      ...input,
+    });
+    return { alreadyOpen: storedEvents.length === 0 };
   });
 
   const setCaptainStatus: ThreadManagementServiceShape["setCaptainStatus"] = Effect.fn(

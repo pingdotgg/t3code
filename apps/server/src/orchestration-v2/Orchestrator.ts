@@ -15517,9 +15517,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         { readonly type: "captain_question.record" }
       >,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
       const projection = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs", "nodes", "attempts", "providerTurns"])
+        .getThreadRecords(
+          command.threadId,
+          ["runs", "nodes", "attempts", "providerTurns", "runtimeRequests", "turnItems"],
+          {
+            runtimeRequestStatuses: ["pending"],
+            turnItemTypes: ["user_input_request"],
+            turnItemStatuses: ["waiting"],
+          },
+        )
         .pipe(
           Effect.mapError(
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
@@ -15539,6 +15548,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: "Cannot ask the user without an active captain turn.",
         });
+      }
+      for (const item of projection.turnItems) {
+        if (item.type !== "user_input_request" || item.responseMode !== "message") continue;
+        if (!projection.runtimeRequests.some((request) => request.id === item.requestId)) continue;
+        const [asked] = item.questions;
+        if (asked?.question !== command.question) continue;
+        // The user may be answering this card, so an identical question leaves it as it is.
+        if (
+          asked.options.length === command.choices.length &&
+          asked.options.every((option, index) => option.label === command.choices[index])
+        ) {
+          return;
+        }
+        yield* dispatchRuntimeRequestRespond(
+          {
+            type: "runtime-request.respond",
+            commandId: command.commandId,
+            threadId: command.threadId,
+            requestId: item.requestId,
+            decision: "cancel",
+          },
+          events,
+          effects,
+        );
       }
       const now = yield* DateTime.now;
       const requestId = RuntimeRequestId.make(`runtime-request:captain:${command.commandId}`);
@@ -22770,7 +22803,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchCaptainStatusRecord(command, events);
         break;
       case "captain_question.record":
-        yield* dispatchCaptainQuestionRecord(command, events);
+        yield* dispatchCaptainQuestionRecord(command, events, effects);
         break;
       case "secret_request.record":
         yield* dispatchSecretRequestRecord(command, events);
@@ -22989,6 +23022,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          // The card of a question that is still open stays as it is.
+          command.type === "captain_question.record" ||
           // A claim released before, or one that no longer matches, changes nothing.
           command.type === "thread.delegated-from.release" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),

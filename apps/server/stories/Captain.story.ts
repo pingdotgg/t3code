@@ -206,6 +206,23 @@ describe("Spec: Captains", () => {
           1,
         );
       }),
+      // New choices make the open card outdated, so the new one takes its place.
+      Story.when(Thread.askUser(captain, "Announce it now?", ["Today", "Next week"])),
+      Story.projection(captain, (projection) => {
+        const pending = projection.runtimeRequests.filter(
+          (request) => request.status === "pending",
+        );
+        assert.lengthOf(pending, 1);
+        const card = projection.turnItems.find(
+          (item) => item.type === "user_input_request" && item.requestId === pending[0]?.id,
+        );
+        assert.deepStrictEqual(
+          card?.type === "user_input_request"
+            ? card.questions[0]?.options.map((option) => option.label)
+            : null,
+          ["Today", "Next week"],
+        );
+      }),
     ),
   );
 
