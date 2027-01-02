@@ -353,6 +353,7 @@ const {
   beginQueuedRunEdit,
   composerDraftKey,
   installMovedThreadDrafts,
+  removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   selectComposerModel,
 } = await import("./threadRun.ts");
@@ -483,4 +484,22 @@ it("returns the picked model with the edit's text when the run starts", () => {
 
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
   expect(setComposerModelSelection).toHaveBeenCalledWith(target, pickedModel);
+});
+
+it("returns an edit that only removed an image when the run starts", () => {
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
+  const target = { ...ref, threadId: ThreadId.make("image-removal") };
+  const image = { type: "image" as const, id: "image", name: "a.png", mimeType: "image/png" };
+  beginQueuedRunEdit(target, {
+    runId,
+    messageId: MessageId.make("message"),
+    originalText: "original",
+    existingAttachments: [{ ...image, sizeBytes: 1 }],
+    modelSelection: threadModel,
+    followsThreadSelection: true,
+  });
+  removeQueuedRunEditAttachment(target, image.id);
+
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
+  expect(readComposerDraft(composerDraftKey(target)).text).toBe("original");
 });

@@ -272,6 +272,8 @@ export interface QueuedRunEdit {
   readonly followsThreadSelection: boolean;
   /** Picked while editing; the thread's own model stays as it is. */
   readonly pickedModel?: ModelSelection;
+  /** Removing one of the message's attachments changes it even when the draft looks untouched. */
+  readonly removedExistingAttachment?: true;
 }
 
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
@@ -409,7 +411,11 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     !draftImportsPending(key);
   const exit = resolveQueuedEditExit({
     editChanged:
-      modelChanged || draft.text !== edit.originalText || attachments.length > 0 || pasting,
+      modelChanged ||
+      draft.text !== edit.originalText ||
+      attachments.length > 0 ||
+      pasting ||
+      edit.removedExistingAttachment === true,
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
       (recoveredText.trim() !== "" || attachments.length > 0 || pasting) && threadDraftEmpty,
@@ -550,6 +556,7 @@ export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: stri
   );
   queuedRunEdits.update(threadKey(ref), (edit) => ({
     ...edit,
+    removedExistingAttachment: true,
     existingAttachments: edit.existingAttachments.filter(
       (attachment) => attachment.id !== attachmentId,
     ),
