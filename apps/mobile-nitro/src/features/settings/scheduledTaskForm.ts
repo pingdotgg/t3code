@@ -1,5 +1,5 @@
 import { clockOptions } from "@t3tools/client-runtime/clock-format";
-import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
+import { toAsciiDecimal, toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -88,7 +88,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
 }
 
 export function parseIntervalMinutes(value: string): number {
-  return Number(toAsciiDigits(value.trim()).replace(/[,\u066b]/, "."));
+  return Number(toAsciiDecimal(value));
 }
 
 /** The schedule to save, or null when the draft is not a valid schedule. */

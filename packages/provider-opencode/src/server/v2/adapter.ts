@@ -381,6 +381,8 @@ interface ThreadState {
     | {
         call: SubagentCall;
         readonly appThread: OrchestrationV2AppThread;
+        /** The run that took this thread in. A later call to a subagent above it does not move it. */
+        readonly runId: RunId | null;
         turns: number;
         prompt: string | undefined;
         queued: string | undefined;
@@ -3083,9 +3085,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
       // A call to a running child steers that run; OpenCode reports it once for all its calls.
       if (previous?.active !== undefined) call.run = previous.subagent?.turns;
+      // A nested call's own turn has no run; the run that has the caller's thread takes this one in.
+      const runId = call.turn.input.runId ?? call.state.subagent?.runId ?? null;
       const subagent = {
         call,
         appThread,
+        runId,
         turns: previous?.subagent?.turns ?? 0,
         prompt: call.prompt,
         queued: undefined,
@@ -3102,8 +3107,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       threads.set(childId, child);
       childOwners.set(childId, rootOf(call.state));
       call.child = child;
-      // A nested call's own turn has no run; the outermost call's run is the one that shows it.
-      const runId = callsAbove(childId).at(-1)?.turn.input.runId ?? null;
       yield* emit({
         type: "app_thread.created",
         driver,

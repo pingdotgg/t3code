@@ -118,11 +118,17 @@ const makeServerConfig = (
   settings: Record<string, unknown> = {},
   scratchWorkspaceRoot?: string,
   peerLinks = false,
+  threadWorkspaceMoves = false,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, issues: supportsIssues, peerLinks },
+      capabilities: {
+        ...descriptor.capabilities,
+        issues: supportsIssues,
+        peerLinks,
+        threadWorkspaceMoves,
+      },
     },
     auth,
     cwd: "/workspace/render",
@@ -642,6 +648,8 @@ export function installFakeEnvironment(
     readonly scratchWorkspaceRoot?: string;
     /** Lets threads move to linked machines. */
     readonly peerLinks?: boolean;
+    /** Lets threads change their folder or project. */
+    readonly threadWorkspaceMoves?: boolean;
     /** Groups the project with its copy on another machine. */
     readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
   },
@@ -654,6 +662,7 @@ export function installFakeEnvironment(
       options?.settings,
       options?.scratchWorkspaceRoot,
       options?.peerLinks,
+      options?.threadWorkspaceMoves,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
@@ -702,11 +711,20 @@ export function installFakeEnvironment(
   };
 }
 
+/** Starts a turn on an idle thread, as the server reports it on the shell stream. */
+export function startThread(id: ThreadId): void {
+  replaceThread({ ...threads.find((candidate) => candidate.id === id)!, working: true });
+}
+
 /** Ends a working thread's turn, as the server reports it on the shell stream. */
 export function finishThread(id: ThreadId): void {
-  if (shellSubscriber === null) throw new Error("No shell subscription");
   const { working: _, ...thread } = threads.find((candidate) => candidate.id === id)!;
-  threads = threads.map((candidate) => (candidate.id === id ? thread : candidate));
+  replaceThread(thread);
+}
+
+function replaceThread(thread: FakeThread): void {
+  if (shellSubscriber === null) throw new Error("No shell subscription");
+  threads = threads.map((candidate) => (candidate.id === thread.id ? thread : candidate));
   sequence += 1;
   Effect.runSync(
     Queue.offer(shellSubscriber, {

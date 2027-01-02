@@ -8396,6 +8396,7 @@
   "f207560eef7a6e83": "Wird importiert…",
   "cc8e87df9bd2d18f": [{ "i": 1, "v": "v" }, " wird geprüft"],
   "2ece3d2e0fae668d": ["Import aus ", { "i": 1, "v": "v" }, " fehlgeschlagen"],
+  "d11061045c66dec5": "Wähle einen Buchstaben, eine Ziffer oder eine Funktionstaste mit Ctrl, Alt oder Super.",
   "ed54c0ae91cde3e2": "Die Änderungen konnten nicht vorbereitet werden. Hilfe findest du unter „Erweitert“.",
   "0a3b48e9d137869d": "Tastenkürzel gespeichert",
   "427e93936e9b1b90": ["Verwende ", ["shortcut"], " aus einer anderen App."],
