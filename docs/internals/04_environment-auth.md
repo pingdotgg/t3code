@@ -21,6 +21,11 @@ login nor a socket handshake authorizes an RPC. Check each method in
   a check may rely on it, [before the check expires](../../packages/client-runtime/src/connection/driver.ts)
   (`ATTEMPT_CHECK_TTL_MS`) and on the same network.
   Plain pairings renew in place. CLI and Connect sessions cannot self-renew.
+- **A full disk must not lock paired devices out.** Reconnecting may be the only way to free space.
+  When there is no room to save a used DPoP proof, the server remembers it in memory and still
+  rejects its reuse, but a restart forgets it, so that proof could be used again until its time
+  window ends (about 10 minutes at most). A renewal that cannot extend the session issues a token
+  that ends no later than the session's existing deadline. Any other write failure still fails the request.
 - Saving or using a secret reference requires `providers:manage` in addition to the method grant.
   Hide the picker without it. Plain typed answers need only the method grant.
 - Saving project scripts requires both `settings:write` and
