@@ -2423,6 +2423,8 @@ interface ActiveAcpSubagent {
   readonly assistantMessages: Map<string, string>;
   // Messages whose latest text waits for a delayed flush.
   readonly pendingAssistantMessages: Set<string>;
+  /** Tool counts when the current reply without a message ID began, and when it last got text. */
+  readonly unnamedReply: { startedAtTool: number; lastTool: number };
   readonly childItemOrdinals: Map<string, number>;
   nextChildOrdinal: number;
   terminalStatusProjected: boolean;
@@ -5132,11 +5134,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           messageId?: string | null,
         ) {
           if (text.length === 0 && mode === "append") return;
-          const nativeItemId = `${subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id}:message:${messageId ?? "result"}`;
+          const taskId = subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id;
+          const unnamed = subagent.unnamedReply;
+          const toolCount = subagent.toolState.tools.size;
+          // Without a message ID, a new tool separates replies unless it would split code.
+          if (!messageId && unnamed.lastTool !== toolCount) {
+            const current = subagent.assistantMessages.get(
+              `${taskId}:text:${unnamed.startedAtTool}`,
+            );
+            if (!acpUnnamedTextEndsInsideCode(current ?? "")) unnamed.startedAtTool = toolCount;
+            unnamed.lastTool = toolCount;
+          }
+          const nativeItemId = messageId
+            ? `${taskId}:message:${messageId}`
+            : `${taskId}:text:${unnamed.startedAtTool}`;
           const previous = subagent.assistantMessages.get(nativeItemId);
           const messageText = mode === "replace" ? text : `${previous ?? ""}${text}`;
           subagent.assistantMessages.set(nativeItemId, messageText);
           subagent.assistantText = messageText;
+          // The server orders rows by first arrival, so only later chunks may wait for a flush.
           if (mode === "append" && previous !== undefined) {
             if (subagent.pendingAssistantMessages.has(nativeItemId)) return;
             subagent.pendingAssistantMessages.add(nativeItemId);
@@ -5981,6 +5997,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             assistantText: "",
             assistantMessages: new Map(),
             pendingAssistantMessages: new Set(),
+            unnamedReply: { startedAtTool: 0, lastTool: 0 },
             childItemOrdinals: new Map(),
             nextChildOrdinal: 101,
             terminalStatusProjected: false,

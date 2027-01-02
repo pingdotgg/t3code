@@ -2204,6 +2204,58 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    {
+      name: "on their own side of a tool call",
+      updates: [
+        u.msg("Checking."),
+        u.tc("read", "Read a.txt", "read", "in_progress"),
+        u.msg("Found "),
+        u.done("read"),
+        u.msg("it."),
+        u.tc("edit", "Edit a.txt", "edit", "in_progress"),
+        u.msg("Fixed."),
+      ],
+      expected: ["Checking.", "dynamic_tool", "Found it.", "dynamic_tool", "Fixed."],
+    },
+    {
+      name: "whole when a tool starts inside code",
+      updates: [
+        u.msg("Run:\n```bash\necho "),
+        u.tc("read", "Read a.txt", "read", "in_progress"),
+        u.msg("ok\n"),
+        u.done("read"),
+        u.msg("```\nDone."),
+      ],
+      expected: ["Run:\n```bash\necho ok\n```\nDone.", "dynamic_tool"],
+    },
+  ])("keeps unnamed child messages $name", ({ updates, expected }) =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        flavor: { extractSubagentUpdate: makeBgSubagentExtractor(() => "spawn", "child") },
+        runtime: {
+          onPrompt: Effect.fn("child.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              u.tc("tool-call-generic-1", "Delegate", "other", "in_progress"),
+            );
+            for (const update of updates) yield* ctrl.emitSessionUpdate(update, "child");
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("check");
+      const child = acp.eventsOf("subagent.updated").at(-1)?.subagent.childThreadId;
+      // The server positions child rows by first arrival, not by the adapter's ordinal.
+      const rows = new Map<string, string>();
+      for (const item of acp.items()) {
+        if (item.threadId !== child) continue;
+        if (item.type === "assistant_message") rows.set(item.id, item.text);
+        if (item.type === "dynamic_tool") rows.set(item.id, item.type);
+      }
+      assert.deepEqual([...rows.values()], expected);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps Devin parent paragraphs intact while projecting native child work", () =>
     Effect.gen(function* () {
       const childMeta = { "cognition.ai/subagent_context": { parentAgentId: "child-a" } };
