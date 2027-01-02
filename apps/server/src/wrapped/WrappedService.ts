@@ -158,11 +158,8 @@ const make = Effect.gen(function* () {
       AND task.completed_at < ${WRAPPED_UNTIL}
   `;
 
-  const readPendingLegacyTranscript = sql<{ readonly pending: number }>`
-    SELECT 1 AS pending
-    FROM orchestration_v2_legacy_imports
-    WHERE transcript_imported_at IS NULL
-    LIMIT 1
+  const readPendingLegacyTranscript = sql`
+    SELECT 1 FROM orchestration_v2_legacy_imports WHERE transcript_imported_at IS NULL LIMIT 1
   `;
 
   let cached: {
@@ -172,13 +169,13 @@ const make = Effect.gen(function* () {
   } | null = null;
   let inflight: {
     readonly key: string;
-    readonly hasPendingLegacyTranscripts: boolean;
+    readonly pending: boolean;
     readonly deferred: Deferred.Deferred<WrappedHistory, WrappedReadError>;
   } | null = null;
 
   const compute = Effect.fn("WrappedService.compute")(function* (
     aliases: ReadonlyMap<string, string>,
-    hasPendingLegacyTranscripts: boolean,
+    pending: boolean,
   ) {
     const resolveModel = makeModelResolver(aliases, yield* providers.getProviders);
     const [promptRows, settledRows, turnRows, taskRows, rateTable] = yield* Effect.all([
@@ -351,7 +348,7 @@ const make = Effect.gen(function* () {
       models,
       namesRetired: 1,
       // Omit countsPaths too so older clients do not save a partial migration as final.
-      ...(hasPendingLegacyTranscripts ? {} : { countsPaths: 1, threadsRestored: 1 }),
+      ...(pending ? {} : { countsPaths: 1, threadsRestored: 1 }),
       marksServerReplies: 1,
     } satisfies WrappedHistory;
   });
@@ -374,23 +371,18 @@ const make = Effect.gen(function* () {
     }
 
     // Check strictly before reading projections so completed transcripts are visible after a 0-row result.
-    const hasPendingLegacyTranscripts =
+    const pending =
       (yield* readPendingLegacyTranscript.pipe(readOnly, Effect.mapError(readFailed))).length > 0;
 
     const deferred = yield* Effect.uninterruptible(
       Effect.gen(function* () {
-        if (
-          inflight !== null &&
-          inflight.key === key &&
-          (hasPendingLegacyTranscripts || !inflight.hasPendingLegacyTranscripts)
-        ) {
+        if (inflight !== null && inflight.key === key && (pending || !inflight.pending))
           return inflight.deferred;
-        }
         const created = Deferred.makeUnsafe<WrappedHistory, WrappedReadError>();
-        const entry = { key, hasPendingLegacyTranscripts, deferred: created };
+        const entry = { key, pending, deferred: created };
         inflight = entry;
         // Detach so caller interruption cannot stall other concurrent waiters.
-        yield* compute(aliases, hasPendingLegacyTranscripts).pipe(
+        yield* compute(aliases, pending).pipe(
           Effect.tap((value) =>
             Effect.gen(function* () {
               if (value.spend === undefined || value.threadsRestored !== 1) return;

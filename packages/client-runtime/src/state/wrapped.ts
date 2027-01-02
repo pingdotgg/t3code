@@ -228,27 +228,23 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
             usage: null,
             hasUnreadAgents: false,
           });
-          // The story keeps the report it starts with, so an outdated or migrating year waits
-          // for the read that replaces it.
-          const canReplace = session !== null && session._tag !== "Failure";
-          const isMigrating =
-            canReplace &&
-            history.threadsRestored !== 1 &&
-            Option.exists(
-              AsyncResult.value(
-                get(options.server.legacyThreadMigration({ environmentId, input: {} })),
-              ),
-              (migration) => migration?.status === "running",
-            );
+          // The story keeps the report it starts with, so an outdated year waits for the
+          // read that replaces it.
           const isReplacing =
-            canReplace &&
-            (isMigrating ||
-              (result.waiting &&
-                (history.marksServerReplies !== 1 ||
-                  history.threadsRestored !== 1 ||
-                  history.countsPaths !== 1 ||
-                  history.namesRetired !== 1 ||
-                  (history.spend !== undefined && history.spend.byQuarterHour === undefined))));
+            session !== null &&
+            session._tag !== "Failure" &&
+            (result.waiting
+              ? history.marksServerReplies !== 1 ||
+                history.threadsRestored !== 1 ||
+                history.countsPaths !== 1 ||
+                history.namesRetired !== 1 ||
+                (history.spend !== undefined && history.spend.byQuarterHour === undefined)
+              : history.threadsRestored !== 1 &&
+                Option.getOrNull(
+                  AsyncResult.value(
+                    get(options.server.legacyThreadMigration({ environmentId, input: {} })),
+                  ),
+                )?.status === "running");
           return isReplacing ? "loading" : "ready";
         }
         if (session === null) {

@@ -1063,24 +1063,13 @@ function hiddenTagsOf(settings: ThreadListSettings): ReadonlyArray<string> | nul
   return tags.length > 0 ? tags : null;
 }
 
-const hasCompleteWrappedHistory = ({
-  fromThreads,
-  namesRetired,
-  countsPaths,
-  threadsRestored,
-  spend,
-}: WrappedHistory) =>
-  fromThreads !== 1 &&
-  namesRetired === 1 &&
-  countsPaths === 1 &&
-  threadsRestored === 1 &&
-  spend?.byDay !== undefined &&
-  spend.items.every(({ d }) => d !== undefined);
-
-const isFinalWrappedHistory = (history: WrappedHistory) =>
-  hasCompleteWrappedHistory(history) &&
-  history.marksServerReplies === 1 &&
-  history.spend?.byQuarterHour !== undefined;
+const hasCompleteWrappedHistory = (history: WrappedHistory) =>
+  history.fromThreads !== 1 &&
+  history.namesRetired === 1 &&
+  history.countsPaths === 1 &&
+  history.threadsRestored === 1 &&
+  history.spend?.byDay !== undefined &&
+  history.spend.items.every(({ d }) => d !== undefined);
 
 /**
  * The config subscription's options come from `EnvironmentServers.layer`, which takes the
@@ -1500,16 +1489,6 @@ export function createServerEnvironmentAtoms<R, E>(
     ).pipe(
       Atom.withEquality(Equal.equals),
       Atom.withLabel(`environment-data:server:legacy-thread-migration:${environmentId}`),
-    ),
-  );
-  const legacyThreadMigrationStatusFamily = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) =>
-      Option.match(AsyncResult.value(get(legacyThreadMigrationFamily(environmentId))), {
-        onNone: () => null,
-        onSome: (migration) => migration?.status ?? null,
-      }),
-    ).pipe(
-      Atom.withLabel(`environment-data:server:legacy-thread-migration-status:${environmentId}`),
     ),
   );
   const databaseStorage = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
@@ -1974,8 +1953,16 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetWrappedHistory,
       persistence: persistQuery(WrappedHistory),
       staleTimeMs: 0,
-      isFinal: isFinalWrappedHistory,
-      refreshTrigger: ({ environmentId }) => legacyThreadMigrationStatusFamily(environmentId),
+      isFinal: (history) =>
+        hasCompleteWrappedHistory(history) &&
+        history.marksServerReplies === 1 &&
+        history.spend?.byQuarterHour !== undefined,
+      refreshTrigger: ({ environmentId }) =>
+        Atom.make(
+          (get) =>
+            Option.getOrNull(AsyncResult.value(get(legacyThreadMigrationFamily(environmentId))))
+              ?.status ?? null,
+        ),
       execute: (input, _emit, saved) => {
         const complete = Option.filter(saved, hasCompleteWrappedHistory);
         return Option.isSome(complete) &&
