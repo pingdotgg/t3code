@@ -1,19 +1,26 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerTelemetryStatus } from "@t3tools/contracts/server";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
+import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import * as DelegatedTaskAnalytics from "./DelegatedTaskAnalytics.ts";
 
@@ -91,24 +98,46 @@ it.effect("remembers only recent finished tasks", () =>
 
 it.effect("retries a refused task, but sends none that finished before a tier raise", () =>
   Effect.gen(function* () {
-    const attempts = yield* Queue.unbounded<unknown>();
+    const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
+    const attempts = yield* Queue.unbounded<readonly [task: unknown, queued: boolean]>();
     const events = yield* Queue.unbounded<never>();
-    const status = yield* SubscriptionRef.make<ServerTelemetryStatus>({
-      effectiveTier: "off",
-      configuredTier: "off",
-    });
-    let accepts = false;
+    let refuseNext = false;
     let lookups = 0;
 
+    const analytics = yield* Layer.build(
+      AnalyticsService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-" }),
+            Layer.succeed(HostProcess.Environment, env),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(request, new Response(null, { status: 204 })),
+                ),
+              ),
+            ),
+            ManagedPolicy.layerTest(),
+            ServerSettings.layerTest({ telemetryTier: "minimal" }),
+          ),
+        ),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ).pipe(Effect.map(Context.get(AnalyticsService.AnalyticsService)));
     yield* Layer.build(
       layerWith(
         events,
         {
-          ...makeTestAnalytics((_event, properties) =>
-            Queue.offer(attempts, properties?.durationSeconds).pipe(Effect.map(() => accepts)),
-          ),
-          status: SubscriptionRef.get(status),
-          statusChanges: SubscriptionRef.changes(status),
+          ...analytics,
+          record: (event, properties, occurredAt) =>
+            Effect.suspend(() => {
+              if (!refuseNext) return analytics.record(event, properties, occurredAt);
+              refuseNext = false;
+              return Effect.succeed(false);
+            }).pipe(
+              Effect.tap((queued) => Queue.offer(attempts, [properties?.durationSeconds, queued])),
+            ),
         },
         () => {
           lookups += 1;
@@ -119,27 +148,29 @@ it.effect("retries a refused task, but sends none that finished before a tier ra
       yield* Queue.offerAll(events, ids.map(finished));
       return yield* Queue.takeN(attempts, attempted);
     });
-    const setTier = Effect.fnUntraced(function* (tier: "minimal" | "full") {
-      yield* TestClock.adjust("50 seconds");
-      yield* SubscriptionRef.set(status, { effectiveTier: tier, configuredTier: tier });
-      // Lets the change be handled before the next task.
-      yield* TestClock.adjust("1 second");
-    });
 
-    // A refused event is tried again without a second lookup.
-    expect(yield* send([1, 1], 2)).toEqual([1, 1]);
+    yield* TestClock.adjust("5 seconds");
+    expect(yield* send([1], 1)).toEqual([[1, false]]);
+    // The desktop shell answers. Nothing reads the status until the retry itself does.
+    delete env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
+    expect(yield* send([1], 1)).toEqual([[1, false]]);
     expect(lookups).toBe(1);
 
-    yield* setTier("minimal");
-    accepts = true;
-    // Task 1 finished while off. Task 60 is counted once.
-    expect(yield* send([1, 60, 60, 61], 2)).toEqual([60, 61]);
+    // Refused once at the same tier: sent on the next update, then counted.
+    refuseNext = true;
+    expect(yield* send([6, 6, 6, 7], 3)).toEqual([
+      [6, false],
+      [6, true],
+      [7, true],
+    ]);
+    expect(lookups).toBe(3);
 
-    accepts = false;
-    expect(yield* send([62], 1)).toEqual([62]);
-    yield* setTier("full");
-    accepts = true;
-    // Task 62 was refused at Minimal, and 63 is first seen after the raise.
-    expect(yield* send([62, 63, 200], 1)).toEqual([200]);
+    yield* TestClock.adjust("5 seconds");
+    yield* analytics.setTier({ tier: "full", raise: true });
+    // Task 8 finished at Minimal and is not remembered, like one whose id was let go.
+    expect(yield* send([8, 11], 2)).toEqual([
+      [8, false],
+      [11, true],
+    ]);
   }),
 );

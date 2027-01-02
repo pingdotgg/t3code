@@ -160,10 +160,13 @@ export class AnalyticsService extends Context.Service<
     /**
      * Whether the event was queued to send. False when telemetry is off or the event is not
      * sent at the current tier. Only the fields `eventProjection.ts` lists for the tier are kept.
+     * A caller that can report something late passes when it happened (epoch ms): it is refused
+     * when the tier has been raised since.
      */
     readonly record: (
       event: string,
       properties?: Readonly<Record<string, unknown>>,
+      occurredAt?: number,
     ) => Effect.Effect<boolean>;
 
     /** Queues an `error.reported` at Full, once per fingerprint per hour. */
@@ -303,6 +306,8 @@ export const make = Effect.gen(function* () {
   const revoked = { all: 0, full: 0 };
   const revokedSince = (before: typeof revoked, tier: SendingTier) =>
     revoked.all !== before.all || (tier === "full" && revoked.full !== before.full);
+  // When the tier was last raised. A late report from before then is not sent at the new tier.
+  let raisedAt = Number.NEGATIVE_INFINITY;
   // Owners that stay observed, such as a connected client's. Set below.
   let observeOwnersAgain: Effect.Effect<void> = Effect.void;
 
@@ -316,6 +321,9 @@ export const make = Effect.gen(function* () {
     const status = resolveStatus(configuredTier ?? previous.configuredTier);
     const tier = sendingTelemetryTier(status);
     const resumed = sendingTelemetryTier(previous) === "off" && tier !== "off";
+    if (isTelemetryTierBelow(sendingTelemetryTier(previous), tier)) {
+      raisedAt = yield* Clock.currentTimeMillis;
+    }
     if (isTelemetryTierBelow(tier, sendingTelemetryTier(previous))) {
       revoked.full += 1;
       if (tier === "off") revoked.all += 1;
@@ -458,9 +466,11 @@ export const make = Effect.gen(function* () {
   });
 
   const record: AnalyticsService["Service"]["record"] = Effect.fn("AnalyticsService.record")(
-    function* (event, properties) {
+    function* (event, properties, occurredAt) {
+      // Resolving the tier can itself apply a raise, so the age is checked after it.
       const tier = yield* sendingTier;
       if (tier === "off") return false;
+      if (occurredAt !== undefined && occurredAt <= raisedAt) return false;
       const projected = projectEvent(tier, event, properties);
       if (projected === undefined) return false;
       const before = { ...revoked };

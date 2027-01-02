@@ -4,10 +4,7 @@
  * @module DelegatedTaskAnalytics
  */
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import { sendingTelemetryTier } from "@t3tools/contracts/server";
-import { isTelemetryTierBelow, type TelemetryTier } from "@t3tools/contracts/settings";
 import { scrubModelId } from "@t3tools/shared/telemetryScrub";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -40,22 +37,8 @@ const make = Effect.gen(function* () {
   // event is kept so the next update retries it without another lookup.
   const recent = new Map<
     string,
-    "queued" | { readonly finishedAt: number | undefined; readonly properties: EventProperties }
+    "queued" | { readonly finishedAt: number; readonly properties: EventProperties }
   >();
-  // Tasks finished before the tier was last raised are never sent at the higher tier.
-  let raisedAt: number | undefined;
-  let lastTier: TelemetryTier | undefined;
-  yield* analytics.statusChanges.pipe(
-    Stream.runForEach((status) =>
-      Effect.gen(function* () {
-        const tier = sendingTelemetryTier(status);
-        if (lastTier !== undefined && isTelemetryTierBelow(lastTier, tier))
-          raisedAt = yield* Clock.currentTimeMillis;
-        lastTier = tier;
-      }),
-    ),
-    Effect.forkScoped,
-  );
 
   const eventProperties = Effect.fnUntraced(function* (task: SubagentEvent["payload"]) {
     const parent = yield* orchestrator.getThreadShell(task.threadId);
@@ -101,17 +84,18 @@ const make = Effect.gen(function* () {
       if (task.origin !== "app_owned" || !FINAL_STATUSES.has(task.status)) return;
       const last = recent.get(task.id);
       if (last === "queued") return;
-      const finishedAt =
-        task.completedAt === null ? undefined : DateTime.toEpochMillis(task.completedAt);
-      if (raisedAt !== undefined && (finishedAt === undefined || finishedAt <= raisedAt)) return;
-      // A continued task finishes again at another time, so its kept event no longer fits.
-      const properties =
-        last !== undefined && last.finishedAt === finishedAt
-          ? last.properties
-          : yield* eventProperties(task);
-      const queued = yield* analytics.record("mcp.delegated_task.finished", properties);
+      const finish = last ?? {
+        // With no finish time, any raise of the tier counts as later.
+        finishedAt: task.completedAt === null ? 0 : DateTime.toEpochMillis(task.completedAt),
+        properties: yield* eventProperties(task),
+      };
+      const queued = yield* analytics.record(
+        "mcp.delegated_task.finished",
+        finish.properties,
+        finish.finishedAt,
+      );
       // Only after recording: a failed lookup leaves the next final update to report it.
-      recent.set(task.id, queued ? "queued" : { finishedAt, properties });
+      recent.set(task.id, queued ? "queued" : finish);
       if (recent.size > MAX_RECENT_TASKS) recent.delete(recent.keys().next().value!);
     },
     (effect) => effect.pipe(Effect.ignoreCause),
