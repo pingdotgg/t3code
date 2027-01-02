@@ -328,3 +328,83 @@ it.effect("a new project goes in the folder set for Add project, as apps/web", (
     ),
   ),
 );
+
+it.effect(
+  "search finds a delegated task whose parent moved to another machine, but not one still under its parent",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.type(search, "refit");
+      yield* play.expect(option(/^Refit the kitchen/)).toExist();
+      yield* play.expect(option(/^Refit the garage/)).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/",
+            primary: {
+              shell: {
+                threads: [
+                  thread({
+                    id: "moved-parent",
+                    projectId: "proj-1",
+                    title: "Plan the house",
+                    updatedAt: at("2026-01-01T01:00:00.000Z"),
+                    handoff: {
+                      state: "departed",
+                      handoffId: "handoff-1",
+                      environmentId: buildBox,
+                      label: "Build box",
+                      threadId: ThreadId.make("continued"),
+                    },
+                  }),
+                  thread({
+                    id: "staying-parent",
+                    projectId: "proj-1",
+                    title: "Plan the yard",
+                    updatedAt: at("2026-01-01T02:00:00.000Z"),
+                  }),
+                ],
+              },
+            },
+            saved: [
+              {
+                environmentId: buildBox,
+                label: "Build box",
+                shell: {
+                  projects: [
+                    project({ id: "proj-box", title: "infra", workspaceRoot: "/srv/infra" }),
+                  ],
+                  threads: [
+                    thread({
+                      id: "left-task",
+                      projectId: "proj-box",
+                      title: "Refit the kitchen",
+                      updatedAt: at("2026-01-01T00:30:00.000Z"),
+                      delegatedFrom: {
+                        environmentId: PRIMARY_ENVIRONMENT_ID,
+                        threadId: ThreadId.make("moved-parent"),
+                        title: "Plan the house",
+                      },
+                    }),
+                    thread({
+                      id: "kept-task",
+                      projectId: "proj-box",
+                      title: "Refit the garage",
+                      updatedAt: at("2026-01-01T00:20:00.000Z"),
+                      delegatedFrom: {
+                        environmentId: PRIMARY_ENVIRONMENT_ID,
+                        threadId: ThreadId.make("staying-parent"),
+                        title: "Plan the yard",
+                      },
+                    }),
+                  ],
+                },
+              },
+            ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);

@@ -660,10 +660,12 @@ export function groupPullRequestCount(members: ReadonlyArray<SidebarThread>): nu
 
 /**
  * client-runtime's `filterSearchableThreads` past what the shells already leave out: remote
- * delegates and the copies a move to another machine left behind do not flood search.
+ * delegates and the copies a move to another machine left behind do not flood search. An
+ * unsettled delegate whose parent moved away has no other place, so search finds it.
  */
 export const isSearchableThread = (thread: SidebarThread) =>
-  thread.delegated !== true && thread.handoff?.state !== "departed";
+  (thread.delegated !== true || (thread.parentMoved === true && thread.settled !== true)) &&
+  thread.handoff?.state !== "departed";
 
 /**
  * What a thread is ranked by in the sidebar filter and palette, as client-runtime's

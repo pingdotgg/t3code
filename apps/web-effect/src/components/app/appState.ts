@@ -2,7 +2,7 @@ import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "@t3tools/client-runtime/state/threa
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 
@@ -184,14 +184,56 @@ export function mergeShells(
     items: ReadonlyArray<A>,
     env: EnvironmentEntry,
   ) => (env.primary ? items : items.map((item) => ({ ...item, environmentLabel: env.label })));
+  const parentMoved = parentMovedOf(ordered.map(({ shell }) => shell));
   return {
     projects: ordered.flatMap(({ env, shell }) => label(shell.projects, env)),
-    threads: ordered.flatMap(({ env, shell }) => label(shown(shell.threads), env)),
+    threads: ordered.flatMap(({ env, shell }) => label(parentMoved(shown(shell.threads)), env)),
     archivedThreads: ordered.flatMap(({ env, shell }) =>
-      label(shown(shell.archivedThreads ?? []), env),
+      label(parentMoved(shown(shell.archivedThreads ?? [])), env),
     ),
     tagFilter: filter,
   };
+}
+
+/**
+ * client-runtime's delegatingParent across the shells: a delegated task whose parent departed,
+ * or that a continuation names as its source, is marked `parentMoved`. A side chat's departed
+ * parent leaves it too; the shells don't carry a subagent's parent, so that chain ends there.
+ */
+function parentMovedOf(shells: ReadonlyArray<ShellState>) {
+  const byKey = new Map<string, ThreadItem>();
+  const continued = new Set<string>();
+  for (const shell of shells) {
+    for (const thread of [...shell.threads, ...(shell.unlistedThreads ?? [])]) {
+      byKey.set(threadKey(threadRefOf(thread)), thread);
+      if (thread.movedFrom !== undefined) continued.add(threadKey(thread.movedFrom));
+    }
+    for (const thread of shell.archivedThreads ?? []) {
+      byKey.set(threadKey(threadRefOf(thread)), thread);
+    }
+  }
+  const leftByMove = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    const visited = new Set<ThreadId>();
+    let current: ThreadId | undefined = threadId;
+    while (current !== undefined && !visited.has(current)) {
+      visited.add(current);
+      const key = threadKey({ environmentId, threadId: current });
+      if (continued.has(key)) return true;
+      const thread = byKey.get(key);
+      if (thread === undefined) return false;
+      if (thread.handoff?.state === "departed") return true;
+      current = thread.sideChatParentId;
+    }
+    return false;
+  };
+  return (threads: ReadonlyArray<ThreadItem>) =>
+    threads.map((thread) =>
+      thread.delegatedFromEnvironmentId !== undefined &&
+      thread.delegatedFromThreadId !== undefined &&
+      leftByMove(thread.delegatedFromEnvironmentId, thread.delegatedFromThreadId)
+        ? { ...thread, parentMoved: true }
+        : thread,
+    );
 }
 
 /** Whether a listed row from one environment's shell stays listed across every shell. */

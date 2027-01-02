@@ -206,6 +206,8 @@ export const ThreadItem = Schema.Struct({
   movedFrom: Schema.optional(OrchestrationV2MovedFrom),
   /** A task a linked environment delegated here; it opens from under its parent there. */
   delegated: Schema.optional(Schema.Boolean),
+  /** Its delegating thread moved away, so search finds it on its own (client-runtime's `parentMoved`). */
+  parentMoved: Schema.optional(Schema.Boolean),
   /** client-runtime threadAwaitsAdoption: moved here over a limited link, not yet taken over. */
   awaitsAdoption: Schema.optional(Schema.Boolean),
   /** The latest run was a scheduled check that said nothing, so it never reads as unread. */
