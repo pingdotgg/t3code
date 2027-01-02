@@ -1,4 +1,5 @@
-import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
+import { toAsciiDecimal, toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -87,7 +88,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
 }
 
 export function parseIntervalMinutes(value: string): number {
-  return Number(toAsciiDigits(value.trim()).replace(/[,\u066b]/, "."));
+  return Number(toAsciiDecimal(value));
 }
 
 /** The schedule to save, or null when the draft is not a valid schedule. */
@@ -201,6 +202,7 @@ export function formatTime(value: string): string {
     hour: "numeric",
     minute: "2-digit",
     timeZone: "UTC",
+    ...clockOptions(),
   });
 }
 
@@ -209,7 +211,11 @@ export function formatRunAtDate(value: Date): string {
 }
 
 export function formatRunAtTime(value: Date): string {
-  return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return value.toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+    ...clockOptions(),
+  });
 }
 
 export function describeSchedule(
@@ -334,7 +340,11 @@ export function formatNextScheduledTaskRun(
     );
   }
 
-  const time = next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = next.toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+    ...clockOptions(),
+  });
   if (days === 1) return resolve(msg`Next run tomorrow at ${{ time }}`);
   if (days <= 7) {
     return resolve(

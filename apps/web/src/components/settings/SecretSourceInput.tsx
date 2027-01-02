@@ -4,6 +4,7 @@ import type { SecretProviderConfig, SecretProviderKind } from "@t3tools/contract
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import {
   invalidSecretReferenceText,
+  secretReferenceText,
   supportsSecretReferences,
 } from "@t3tools/client-runtime/secret-request";
 import { useAtomValue } from "@effect/atom-react";
@@ -290,7 +291,10 @@ export function SecretSourceInput({
                 if (pendingProvider === null && secret !== undefined) onSecretChange(undefined);
                 return;
               }
-              const decoded = decodeSecretReference({ provider, reference: next });
+              const decoded = decodeSecretReference({
+                provider,
+                reference: secretReferenceText(next),
+              });
               if (
                 Option.isNone(decoded) ||
                 definition?.isReference(decoded.value.reference) === false

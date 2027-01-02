@@ -254,7 +254,6 @@ export const make = Effect.gen(function* () {
     capabilities: CAPABILITIES,
     servesHost,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
-    readsPublicHostWithoutCheckout: true,
 
     getViewer: () => api.getViewer().pipe(Effect.mapError(fail("getViewer"))),
 
