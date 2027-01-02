@@ -1,3 +1,6 @@
+import { filesOmittedFromViewedRead } from "@t3tools/client-runtime/pull-request-files-viewed";
+import type { PullRequestFilesViewedResult } from "@t3tools/contracts/pullRequest";
+
 export interface ViewedPress {
   readonly viewed: boolean;
   readonly version: number;
@@ -15,10 +18,16 @@ export interface ViewedState {
 export function viewedOverlay(
   presses: Readonly<Record<string, ViewedPress>>,
   reads: number,
+  answer: PullRequestFilesViewedResult | null,
 ): Record<string, boolean> {
+  const omitted = filesOmittedFromViewedRead(answer);
   const overlay: Record<string, boolean> = Object.create(null);
   for (const [path, press] of Object.entries(presses))
-    if (press.awaitingReadAfter === undefined || press.awaitingReadAfter === reads)
+    if (
+      press.awaitingReadAfter === undefined ||
+      press.awaitingReadAfter === reads ||
+      (press.viewed && omitted(path))
+    )
       overlay[path] = press.viewed;
   return overlay;
 }

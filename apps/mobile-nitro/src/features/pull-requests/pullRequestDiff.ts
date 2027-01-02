@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { filesOmittedFromViewedRead } from "@t3tools/client-runtime/pull-request-files-viewed";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
@@ -129,15 +130,21 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const [state, setState] = useState<ViewedState>({ key, presses: new Map(), error: null });
   const presses = state.key === key ? state.presses : null;
   const error = state.key === key ? state.error : null;
+  const omitted = useMemo(() => filesOmittedFromViewedRead(server), [server]);
   const isViewed = useCallback(
     (path: string) => {
       const press = presses?.get(path);
       // A read completed by the time the write lands may predate it; the next one is the host's word.
-      if (press && (press.readsAtWrite === undefined || press.readsAtWrite === reads))
+      if (
+        press &&
+        (press.readsAtWrite === undefined ||
+          press.readsAtWrite === reads ||
+          (press.viewed && omitted(path)))
+      )
         return press.viewed;
       return server?.files.some((file) => file.path === path && file.state === "viewed") ?? false;
     },
-    [presses, reads, server],
+    [omitted, presses, reads, server],
   );
   const canToggle = supported && allowed && server !== null;
   const toggle = useCallback(

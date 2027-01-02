@@ -1,3 +1,4 @@
+import { filesOmittedFromViewedRead } from "@t3tools/client-runtime/pull-request-files-viewed";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -97,9 +98,10 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
   const settle = (scope: FilesViewedScope, answer: PullRequestFilesViewedResult | null) => {
     if (answer === null) return;
     const pending = new Set([...scope.queued.keys(), ...scope.sentBy.keys()]);
+    const omitted = filesOmittedFromViewedRead(answer);
     const answered = new Set<string>();
     for (const path of scope.answeredFrom) {
-      if (pending.has(path)) continue;
+      if (pending.has(path) || (scope.overlay.get(path) && omitted(path))) continue;
       answered.add(path);
       scope.answeredFrom.delete(path);
     }

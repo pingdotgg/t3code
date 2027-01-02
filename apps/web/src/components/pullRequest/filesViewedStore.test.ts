@@ -120,6 +120,24 @@ describe("createFilesViewedStore", () => {
     release();
   });
 
+  it("keeps saved marks a truncated read leaves out until a read lists them", async () => {
+    using t = setup();
+    const scope = t.store.scope(first);
+    const release = scope.subscribe(() => {});
+    for (const path of ["a.ts", "b.ts", "c.ts"]) scope.setViewed(path, true);
+    await vi.advanceTimersByTimeAsync(400);
+    t.settles[0]?.(AsyncResult.success(undefined));
+    await vi.advanceTimersByTimeAsync(0);
+
+    t.answerFor(first, { files: [{ path: "a.ts", state: "dismissed" }], truncated: true });
+    expect([...scope.getSnapshot().keys()]).toEqual(["b.ts", "c.ts"]);
+    t.answerFor(first, { files: [{ path: "b.ts", state: "dismissed" }], truncated: true });
+    expect([...scope.getSnapshot().keys()]).toEqual(["c.ts"]);
+    t.answerFor(first, { files: [], truncated: false });
+    expect(scope.getSnapshot().size).toBe(0);
+    release();
+  });
+
   it("puts a failed press back and reports it", async () => {
     using t = setup();
     const scope = t.store.scope(first);

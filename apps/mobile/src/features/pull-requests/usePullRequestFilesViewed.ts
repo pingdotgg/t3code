@@ -38,7 +38,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
   const markedPaths = marked.key === scopeKey ? marked.paths : null;
   const presses = state.key === scopeKey ? state.presses : {};
   const error = state.key === scopeKey ? state.error : null;
-  const overlay = viewedOverlay(presses, reads);
+  const overlay = viewedOverlay(presses, reads, query.data);
   const update = (change: (current: ViewedState) => ViewedState) =>
     setState((current) =>
       change(current.key === scopeKey ? current : { key: scopeKey, presses: {}, error: null }),
