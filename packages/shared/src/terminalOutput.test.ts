@@ -45,6 +45,9 @@ describe("appendTerminalOutput", () => {
     ],
     ["title with a return inside", "a\u001b]0;x\ry\u0007b", "ab"],
     ["unterminated title", "ok\u001b]0;title\nafter", "ok\nafter"],
+    ["single-line non-Sixel DCS", "A\n\u001bP$qm\u001b\\B\n", "A\nB\n"],
+    ["multiline non-Sixel DCS", "A\n\u001bP$q\ndata\u001b\\B\n", "A\n\ndataB\n"],
+    ["unterminated non-Sixel DCS", "A\n\u001bP$q\nnormal log\n", "A\n\nnormal log\n"],
     ["interrupted escape", "a\u001b[1;\u001b[32mb\u001b[0m", "a\u001b[32mb\u001b[0m"],
     ["redraw inside a cut-off escape", "50%\u001b[1\r\u001b]0;zsh\u0007\u001b[K100%\n", "100%\n"],
     ["cursor movement between rows", "a: 10%\n\u001b[1A\u001b[2Ka: 90%\n", "a: 10%\na: 90%\n"],
@@ -65,6 +68,15 @@ describe("appendTerminalOutput", () => {
     );
     expect(feed(Array.from({ length: 50 }, () => "\u001b[32m|\u001b[0m\b")).text).toBe(
       "\u001b[0;32m|\u001b[0m",
+    );
+  });
+
+  it("strips complete multiline Sixel images in one write", () => {
+    expect(normalizeTerminalOutput("A\n\u001bP0;0;0q#0;2;0;0;0\n#0!5~-\u001b\\B\n").text).toBe(
+      "A\nB\n",
+    );
+    expect(normalizeTerminalOutput("A\n\u001bP0;0;0q\nnormal log line\u001b\\B\n").text).toBe(
+      "A\n\nnormal log lineB\n",
     );
   });
 
