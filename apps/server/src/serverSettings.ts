@@ -798,18 +798,15 @@ function mergeSkippedEntries(
   ]);
 }
 
-/**
- * Top-level settings of the stored file that `settings` does not hold: those only a newer build
- * knows, and a retired source control key until the load that moves it, which tries again after a
- * failure.
- */
-function unknownSettings(stored: unknown, movedSourceControl: boolean): Record<string, unknown> {
+/** Keys a load moves into current settings, so a save must not bring them back. */
+const RETIRED_SETTINGS_KEYS: ReadonlySet<string> = new Set(["providers", "bitbucket", "github"]);
+
+/** Top-level settings of the stored file that only a newer build knows. */
+function unknownSettings(stored: unknown): Record<string, unknown> {
   if (!isPlainRecord(stored)) return {};
-  const moved = (key: string) =>
-    key === "providers" || (movedSourceControl && (key === "bitbucket" || key === "github"));
   return Object.fromEntries(
     Object.entries(stored).filter(
-      ([key]) => !Object.hasOwn(ServerSettings.fields, key) && !moved(key),
+      ([key]) => !Object.hasOwn(ServerSettings.fields, key) && !RETIRED_SETTINGS_KEYS.has(key),
     ),
   );
 }
@@ -934,25 +931,6 @@ const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
 const legacyGitHubTokenSecretName = (host: string) =>
   `github-token-${Buffer.from(host.trim().toLowerCase(), "utf8").toString("base64url")}`;
 
-/** Fills in what was saved under a retired key. Anything set since wins, host by host. */
-function withLegacyHostSettings(
-  legacy: Readonly<Record<string, unknown>>,
-  current: Readonly<Record<string, unknown>> = {},
-): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...legacy, ...current };
-  const byHost = (record: Record<string, unknown>) =>
-    Object.fromEntries(
-      Object.entries(record).map(([host, value]) => [host.trim().toLowerCase(), value]),
-    );
-  for (const field of ["hosts", "tokens"]) {
-    const [before, since] = [legacy[field], current[field]];
-    if (isPlainRecord(before) && isPlainRecord(since)) {
-      next[field] = { ...byHost(before), ...byHost(since) };
-    }
-  }
-  return next;
-}
-
 function migrateLegacySourceControlSettings(
   settings: ServerSettings,
   legacy: {
@@ -965,27 +943,20 @@ function migrateLegacySourceControlSettings(
 } {
   const sourceControlHosts = { ...settings.sourceControlHosts };
   const secretMoves: Array<{ readonly from: string; readonly to: string }> = [];
-  if (legacy.bitbucket !== undefined) {
-    const current = sourceControlHosts.bitbucket;
-    sourceControlHosts.bitbucket = withLegacyHostSettings(legacy.bitbucket, current);
+  if (legacy.bitbucket !== undefined && sourceControlHosts.bitbucket === undefined) {
+    sourceControlHosts.bitbucket = legacy.bitbucket;
     for (const [field, from] of Object.entries(LEGACY_BITBUCKET_SECRET_NAMES)) {
-      if (legacy.bitbucket[field] !== SECRET_REDACTED || current?.[field] !== undefined) continue;
+      if (legacy.bitbucket[field] !== SECRET_REDACTED) continue;
       secretMoves.push({
         from,
         to: sourceControlHostSecretName({ kind: "bitbucket", field, serverHost: null }),
       });
     }
   }
-  if (legacy.github !== undefined) {
-    const current = sourceControlHosts.github;
-    sourceControlHosts.github = withLegacyHostSettings(legacy.github, current);
-    const savedSince = new Set(
-      Object.keys(isPlainRecord(current?.tokens) ? current.tokens : {}).map((host) =>
-        host.trim().toLowerCase(),
-      ),
-    );
+  if (legacy.github !== undefined && sourceControlHosts.github === undefined) {
+    sourceControlHosts.github = legacy.github;
     for (const [serverHost, value] of readSecretFieldValues(legacy.github.tokens)) {
-      if (serverHost === null || value !== SECRET_REDACTED || savedSince.has(serverHost)) continue;
+      if (serverHost === null || value !== SECRET_REDACTED) continue;
       secretMoves.push({
         from: legacyGitHubTokenSecretName(serverHost),
         to: sourceControlHostSecretName({ kind: "github", field: "tokens", serverHost }),
@@ -1293,7 +1264,6 @@ const make = Effect.gen(function* () {
     function* (
       settings: ServerSettings,
       skippedProviderInstances: SkippedProviderInstances = EMPTY_SKIPPED_PROVIDER_INSTANCES,
-      movedSourceControl = false,
     ) {
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
       const stored = yield* readStoredSettings;
@@ -1301,7 +1271,7 @@ const make = Effect.gen(function* () {
         managed.keepStored === undefined
           ? stripped
           : managed.keepStored(stripped, settings, stored, (key) => ATOMIC_SETTINGS_KEYS.has(key));
-      const unknown = unknownSettings(stored, movedSourceControl);
+      const unknown = unknownSettings(stored);
       const sparseSettingsJson =
         skippedProviderInstances.ids.length === 0 && Object.keys(unknown).length === 0
           ? yield* encodeServerSettingsJson(sparseSettings)
@@ -1511,7 +1481,7 @@ const make = Effect.gen(function* () {
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
     ) {
-      yield* writeSettingsAtomically(migrated, skippedProviderInstances, hasLegacySourceControl);
+      yield* writeSettingsAtomically(migrated, skippedProviderInstances);
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
