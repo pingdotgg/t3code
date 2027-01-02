@@ -63,6 +63,7 @@ import {
   setNewChatTarget,
   setSentOverSuggestion,
   waitForComposerDraftsLoaded,
+  whenThreadDraftFilesRestored,
 } from "./composerDrafts.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
@@ -890,8 +891,7 @@ export async function returnChatToDraft(chat: QueuedNewChat, threadId: ThreadId)
 }
 
 /** Gives drafts what the app did not finish giving them before it was closed. */
-async function resumeReturned(): Promise<void> {
-  await waitForComposerDraftsLoaded();
+function resumeReturned(): void {
   for (const chat of returned.chats) {
     if (chat.returnedTo === undefined) continue;
     const key = chatThreadKey({ ...chat, threadId: chat.returnedTo });
@@ -1143,7 +1143,13 @@ export function startThreadOutbox(): Promise<boolean> {
         if (pendingDiskCleanup) await writeOutbox(restored).catch(() => undefined);
         if (savedChats.length > 0) publishOutbox(restored.chats);
         if (savedReplies.length > 0) publishReplies(restored.replies);
-        if (returned.chats.length > 0 || returned.replies.length > 0) await resumeReturned();
+        if (returned.chats.length > 0 || returned.replies.length > 0) {
+          // Unread drafts must not stop the outbox. Once they are read, a thread's own files go
+          // back first, or the returned message's would replace them.
+          await waitForComposerDraftsLoaded().then(resumeReturned, () =>
+            whenThreadDraftFilesRestored(resumeReturned),
+          );
+        }
       }
       appAtomRegistry.subscribe(
         unsentAtom,

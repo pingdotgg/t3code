@@ -115,6 +115,12 @@ const pendingImportsAtom = Atom.make<ReadonlyArray<PendingImport>>([]).pipe(Atom
 export const attachmentImportKeysAtom = Atom.map(pendingImportsAtom, (imports) =>
   imports.flatMap(({ key, kind }) => (kind === "other" ? [] : [key])),
 );
+/** Drafts being edited in place by work that a move would cancel. */
+export const draftEditsPendingAtom = Atom.family((key: string) =>
+  Atom.map(pendingImportsAtom, (imports) =>
+    imports.some((pending) => pending.key === key && pending.kind === "other"),
+  ),
+);
 const draftImportsPendingAtom = Atom.family((key: string) =>
   Atom.map(pendingImportsAtom, (imports) => imports.some((pending) => pending.key === key)),
 );

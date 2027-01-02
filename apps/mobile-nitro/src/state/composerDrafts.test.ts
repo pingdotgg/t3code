@@ -16,6 +16,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 const {
+  disk,
   writeDocumentFile,
   showAlert,
   removeCacheFiles,
@@ -26,6 +27,7 @@ const {
   setComposerModelSelection,
   selectThreadModel,
 } = vi.hoisted(() => ({
+  disk: { failing: false },
   unreadableDraft: {
     text: "Saved by another build",
     context: { version: 999 },
@@ -63,8 +65,9 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "00000000-0000-4000-8000-000000000001",
   t3Platform: () => ({
-    readDocumentFile: async () =>
-      JSON.stringify({
+    readDocumentFile: async () => {
+      if (disk.failing) throw new Error("unreadable");
+      return JSON.stringify({
         version: 1,
         unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
         drafts: {
@@ -80,8 +83,17 @@ vi.mock("../platform/native.ts", () => ({
           "env:typing": { text: "Unsent draft" },
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
+          "gone:thread": {
+            text: "From a removed environment",
+            files: {
+              environmentId: "gone",
+              attachments: savedNewChat("", "gone").newChatPicks.attachments,
+            },
+          },
+          "gone:unread": unreadableDraft,
         },
-      }),
+      });
+    },
     writeDocumentFile,
     removeCacheFiles,
     keepCacheFiles,
@@ -116,30 +128,58 @@ const {
   addComposerDraftRecord,
   clearComposerDraft,
   composerDraftContext,
+  composerDraftsReadyAtom,
   flushComposerDrafts,
   keepUnsentMessage,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
+  threadDraftFilesRestoredAtom,
   waitForComposerDraftsLoaded,
+  whenComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
+const { appAtomRegistry } = await import("./registry.ts");
 
-it("moves saved drafts' files out of the cache, and tries again after a failed copy", async () => {
-  // Written by a build that left them in the cache, one of them in a draft this build cannot read.
-  await waitForComposerDraftsLoaded();
-  // One copy for the readable drafts and one for the draft this build cannot read.
-  await new Promise<void>((resolve) => {
-    const copied = () => keepCacheFiles.mock.calls.length >= 2 && resolve();
-    keepCacheFiles.mockImplementation(async () => void queueMicrotask(copied));
-    copied();
-  });
-  expect(keepCacheFiles.mock.calls.flatMap(([paths]) => paths).sort()).toEqual([
-    "composer-attachments/new.txt",
-    "composer-attachments/old.txt",
-    "composer-attachments/unread.txt",
-  ]);
+it("never overwrites saved drafts it could not read, and reads them and keeps their files on the next try", async () => {
+  disk.failing = true;
+  setComposerDraftText("env:early", "Typed early");
+  await flushComposerDrafts();
+  await expect(waitForComposerDraftsLoaded()).rejects.toThrow("unreadable");
+  expect(writeDocumentFile).not.toHaveBeenCalled();
+  expect(appAtomRegistry.get(composerDraftsReadyAtom)).toBe(false);
+  const whenLoaded = vi.fn(() =>
+    setComposerDraftText("env:typing", `${readComposerDraft("env:typing").text}, then answers`),
+  );
+  whenComposerDraftsLoaded(whenLoaded);
+  for (const clear of environmentClears) await clear("gone");
+  await flushComposerDrafts();
+  expect(whenLoaded).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(showAlert).toHaveBeenCalledOnce());
 
+  disk.failing = false;
+  await flushComposerDrafts();
+  expect(appAtomRegistry.get(composerDraftsReadyAtom)).toBe(true);
+  expect(whenLoaded).toHaveBeenCalledOnce();
+  expect(readComposerDraft("gone:thread").text).toBe("");
+  const written = writeDocumentFile.mock.lastCall?.[1];
+  expect(written).toContain("Unsent draft, then answers");
+  expect(written).toContain("Typed early");
+  expect(written).not.toContain("From a removed environment");
+  expect(written).not.toContain("gone:unread");
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/gone.txt");
+  // An earlier build left these files in the cache, one of them in a draft this build cannot read.
+  await vi.waitFor(() =>
+    expect(keepCacheFiles.mock.calls.flatMap(([paths]) => paths).sort()).toEqual([
+      "composer-attachments/new.txt",
+      "composer-attachments/old.txt",
+      "composer-attachments/unread.txt",
+    ]),
+  );
+  setComposerDraftText("env:typing", "Unsent draft");
+});
+
+it("tries again after a failed copy of a draft's files out of the cache", async () => {
   const target = {
     threadId: ThreadId.make("kept"),
     environmentId: EnvironmentId.make("env"),
@@ -302,7 +342,13 @@ it("drops a removed environment's unsent new chat, picks and files included", as
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/thread/Composer.tsx", () => ({
+  queueComposerDraft: (to: typeof ref, text: string) =>
+    setComposerDraftText(`${to.environmentId}:${to.threadId}`, text),
+}));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: { cancel: vi.fn(), cancelPendingSend: vi.fn() },
+}));
 vi.mock("../i18n/messages.ts", () => ({ m: (message: string) => message }));
 vi.mock("./environments.ts", () => ({
   environmentCatalog: {
@@ -316,14 +362,16 @@ vi.mock("./composerAttachments.ts", () => ({
   draftImportsPending: () => false,
   draftPastePending: () => false,
   moveDraftAttachments: vi.fn(),
+  draftEditsPendingAtom: () => noImports,
   moveDraftImports: vi.fn(),
   readDraftAttachments: () => [],
   uploadAttachmentsForSend: async () => ({ _tag: "Ready", references: [] }),
 }));
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
-    threadRefsAtom: Atom.make([ref]),
-    quietThreadShellAtom: () => shell,
+    threadRefsAtom: Atom.make([ref, between]),
+    quietThreadShellAtom: ({ threadId }: typeof ref) =>
+      threadId === between.threadId ? betweenShell : shell,
   },
   setComposerModelSelection,
   selectThreadModel,
@@ -347,8 +395,19 @@ const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }]
   Atom.keepAlive,
 );
 
+const noImports = Atom.make(false);
+
+const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
+  handoff: null,
+}).pipe(Atom.keepAlive);
+const between = {
+  environmentId: EnvironmentId.make("destination"),
+  threadId: ThreadId.make("between"),
+};
+const last = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("last") };
+const betweenShell = Atom.make({ handoff: { state: "departed", ...last } });
+
 // Loading these inside a test would count their whole module graph against its timeout.
-const { appAtomRegistry } = await import("./registry.ts");
 const {
   beginQueuedRunEdit,
   composerDraftKey,
@@ -386,12 +445,9 @@ it("keeps a queued message's existing mention when the run starts during the edi
   expect(composerDraftContext(threadKey, revised)).toEqual([record]);
 });
 
-const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
-  handoff: null,
-});
-
 it("moves the unsent review note with the draft to the other machine", async () => {
   await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
+  appAtomRegistry.set(threadDraftFilesRestoredAtom, true);
   const to = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("moved") };
   const stop = installMovedThreadDrafts();
   try {
@@ -425,6 +481,20 @@ it("moves the unsent review note with the draft to the other machine", async () 
     expect(message.context?.records).toEqual([note!.record]);
     expect(message.text).toContain(note!.reference);
     message.commit();
+  } finally {
+    stop();
+  }
+});
+
+it("leaves no copy behind when a draft moves on through a second machine", async () => {
+  appAtomRegistry.set(shell, { handoff: null });
+  const stop = installMovedThreadDrafts();
+  try {
+    setComposerDraftText("env:thread", "Follow the thread");
+    appAtomRegistry.set(shell, { handoff: { state: "departed", ...between } });
+    expect(readComposerDraft("destination:last").text).toBe("Follow the thread");
+    expect(readComposerDraft("destination:between").text).toBe("");
+    expect(readComposerDraft("env:thread").text).toBe("");
   } finally {
     stop();
   }

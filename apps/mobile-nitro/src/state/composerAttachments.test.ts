@@ -43,6 +43,7 @@ import {
   readComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
+  threadDraftFilesRestoredAtom,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 
@@ -478,6 +479,7 @@ it("holds files to the limits of the server their thread moved to while they wer
   const stop = installMovedThreadDrafts();
   onTestFinished(stop);
   await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
+  atoms.set(threadDraftFilesRestoredAtom, true);
   const capped = (name: string, maxUploadBytes: number) =>
     environment(name, "reconnecting", {
       environment: { capabilities: { fileAttachments: { maxUploadBytes } } },
@@ -539,7 +541,10 @@ it("holds files to the limits of the server their thread moved to while they wer
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/thread/Composer.tsx", () => ({ queueComposerDraft: vi.fn() }));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: { cancel: vi.fn(), cancelPendingSend: vi.fn() },
+}));
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
     threadRefsAtom,
@@ -607,3 +612,52 @@ it("saves without the queued file and mention whose chips were deleted", async (
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
 });
+
+it.each([
+  ["with", true],
+  ["without", false],
+])(
+  "moves a draft %s an unsent file once saved files are back, and leaves one being sent",
+  async (name, hasUnsent) => {
+    const { installMovedThreadDrafts } = await import("./threadRun.ts");
+    const { waitForReviewCommentsLoaded } = await import("./reviewComments.ts");
+    await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
+    const server = {
+      environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+    };
+    const { environmentId } = environment(`restore-from-${name}`, "reconnecting", server);
+    const { environmentId: destination } = environment(
+      `restore-to-${name}`,
+      "reconnecting",
+      server,
+    );
+    const thread = { environmentId, threadId: ThreadId.make("restored") };
+    const moved = { environmentId: destination, threadId: ThreadId.make("restored-moved") };
+    const key = scopedThreadKey(thread);
+    const movedKey = scopedThreadKey(moved);
+
+    await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+    const sent = readDraftAttachments(key);
+    const release = takeDraftAttachments(key, environmentId, sent);
+    if (hasUnsent)
+      await addPastedTextAttachment({ key, environmentId, text: "another long paste" });
+    const unsent = readDraftAttachments(key);
+    setComposerDraftText(key, "Read these");
+
+    atoms.set(threadDraftFilesRestoredAtom, false);
+    onTestFinished(installMovedThreadDrafts());
+    atoms.set(threadRefsAtom, [thread]);
+    atoms.set(threadShellAtom(key), { handoff: { state: "departed", ...moved } });
+    expect(readComposerDraft(movedKey).text).toBe("");
+
+    atoms.set(threadDraftFilesRestoredAtom, true);
+    expect(readComposerDraft(movedKey).text).toBe("Read these");
+    expect(readComposerDraft(movedKey).files).toEqual(
+      hasUnsent ? { environmentId: destination, attachments: unsent } : undefined,
+    );
+    expect(readDraftAttachments(movedKey)).toEqual(unsent);
+    expect(readComposerDraft(key).files?.attachments).toEqual(sent);
+    release();
+    expect(readComposerDraft(key).files).toBeUndefined();
+  },
+);

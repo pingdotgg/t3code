@@ -21,13 +21,6 @@ export const composerAttachmentImportKeysAtom = Atom.make<ReadonlyArray<string>>
   Atom.keepAlive,
 );
 
-function publishAttachmentImportKeys(): void {
-  appAtomRegistry.set(
-    composerAttachmentImportKeysAtom,
-    [...operationsByDraftKey.keys()].filter(hasComposerAttachmentImports),
-  );
-}
-
 function addOperation(operation: ComposerDraftOperation): void {
   const operations = operationsByDraftKey.get(operation.draftKey) ?? new Set();
   operations.add(operation);
@@ -39,6 +32,28 @@ function removeOperation(operation: ComposerDraftOperation): void {
   if (operations?.delete(operation) && operations.size === 0) {
     operationsByDraftKey.delete(operation.draftKey);
   }
+}
+
+/** Drafts with work a move would leave behind: anything but files the user already chose. */
+export const busyComposerDraftKeysAtom = Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive);
+
+function publishKeys(
+  atom: typeof busyComposerDraftKeysAtom,
+  matches: (operation: ComposerDraftOperation) => boolean,
+): void {
+  const keys = [...operationsByDraftKey].flatMap(([key, operations]) =>
+    [...operations].some(matches) ? [key] : [],
+  );
+  const published = appAtomRegistry.get(atom);
+  if (keys.length === published.length && keys.every((key) => published.includes(key))) return;
+  appAtomRegistry.set(atom, keys);
+}
+
+function publishDraftKeys(): void {
+  Atom.batch(() => {
+    publishKeys(composerAttachmentImportKeysAtom, (operation) => operation.importsAttachments);
+    publishKeys(busyComposerDraftKeysAtom, (operation) => !operation.importsAttachments);
+  });
 }
 
 export function hasComposerDraftOperations(draftKey: string): boolean {
@@ -67,18 +82,19 @@ export function startComposerDraftOperation(draftKey: string): {
     importsAttachments: false,
   };
   addOperation(operation);
+  publishDraftKeys();
   return {
     signal: operation.controller.signal,
     finish: () => {
       endAttachmentAddition(addition);
       removeOperation(operation);
-      if (operation.importsAttachments) publishAttachmentImportKeys();
+      publishDraftKeys();
     },
     addition,
     draftKey: () => operation.draftKey,
     startAttachmentImport: () => {
       operation.importsAttachments = true;
-      publishAttachmentImportKeys();
+      publishDraftKeys();
     },
   };
 }
@@ -98,15 +114,15 @@ export function moveComposerAttachmentImports(from: string, to: string): void {
     operation.draftKey = to;
     addOperation(operation);
   }
-  publishAttachmentImportKeys();
+  // Once, after every import has moved: a key that looked idle halfway would let its draft move.
+  publishDraftKeys();
 }
 
 export function abortComposerDraftOperations(draftKey: string): void {
   const operations = operationsByDraftKey.get(draftKey);
   if (!operations) return;
-  const importing = hasComposerAttachmentImports(draftKey);
   operationsByDraftKey.delete(draftKey);
-  if (importing) publishAttachmentImportKeys();
+  publishDraftKeys();
   for (const { controller } of operations) controller.abort();
 }
 

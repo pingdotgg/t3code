@@ -135,6 +135,8 @@ const state = Atom.make<{
 
 export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
 export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
+/** Whether existing threads' saved files are attached again, which happens just after the read. */
+export const threadDraftFilesRestoredAtom = Atom.make(false).pipe(Atom.keepAlive);
 
 /** Messages that have not left yet. The file keeps them ahead of what was typed since. */
 const unsentMessages = new Set<{
@@ -157,6 +159,24 @@ const reportDraftSave = createDraftSaveReporter(() => {
     ),
   );
 });
+/** Environments removed while the saved drafts could not be read; the next read drops theirs. */
+const removedUnread = new Set<string>();
+
+function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
+  const files = decodeUnreadableFiles(draft);
+  return Option.isSome(files) ? files.value.newChatPicks.attachments : [];
+}
+
+function dropUnreadableDrafts(
+  drafts: ReadonlyArray<UnreadableSavedDraft>,
+  matches: (key: string) => boolean,
+): ReadonlyArray<UnreadableSavedDraft> {
+  return drafts.filter(({ key, draft }) => {
+    if (!matches(key)) return true;
+    discardAttachmentFiles(unreadableFiles(draft));
+    return false;
+  });
+}
 
 function mergeNewChatPicks(
   existing: ComposerDraft["newChatPicks"],
@@ -174,21 +194,26 @@ function keepDraftFiles(drafts: ReadonlyArray<Pick<ComposerDraft, "files" | "new
   void keepAttachmentFiles(drafts.flatMap(draftFiles));
 }
 
-function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
-  const files = decodeUnreadableFiles(draft);
-  return Option.isSome(files) ? files.value.newChatPicks.attachments : [];
-}
-
+/** A failed read rejects and the next load retries, so the saved file is never overwritten unread. */
 function load() {
   loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
-    .catch(() => undefined)
+    .catch((cause) => {
+      loading = undefined;
+      throw cause;
+    })
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
-        unreadableDrafts = read.unreadableDrafts;
+        const removed = (key: string) =>
+          [...removedUnread].some((environmentId) => key.startsWith(`${environmentId}:`));
+        unreadableDrafts = dropUnreadableDrafts(read.unreadableDrafts, removed);
         for (const [key, draft] of read.drafts) {
+          if (removed(key)) {
+            discardAttachmentFiles(draftFiles(draft));
+            continue;
+          }
           const records = draft.context?.records ?? [];
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
@@ -234,6 +259,7 @@ function load() {
           drafts[threadKey] = { ...drafts[threadKey], ...draft, text };
         }
       }
+      removedUnread.clear();
       appAtomRegistry.set(state, { drafts, ready: true });
       // Earlier builds left these files in the cache.
       keepDraftFiles(Object.values(drafts));
@@ -293,7 +319,7 @@ function save() {
           keepDraftFiles(Object.values(drafts));
         });
     })
-    // A failed write leaves the draft in memory; the next edit or flush writes again.
+    // A failed read or write leaves the draft in memory; the next edit or flush writes again.
     .catch(() => {
       retryNeeded = true;
       reportDraftSave(false);
@@ -309,7 +335,7 @@ function scheduleSave() {
 }
 
 /**
- * Writes a pending save now, before the OS can suspend the app ahead of its timer; resolves whether
+ * Writes a pending or failed save now, before the OS can suspend the app ahead of its timer; resolves whether
  * the drafts are on disk.
  */
 export function flushComposerDrafts(): Promise<boolean> {
@@ -322,7 +348,7 @@ export function flushComposerDrafts(): Promise<boolean> {
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
-  void load();
+  void load().catch(() => undefined);
   const current = appAtomRegistry.get(state);
   appAtomRegistry.set(state, {
     ...current,
@@ -335,15 +361,41 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
-/** Resolves once the saved drafts file has been read into memory. */
+/** Resolves once the saved drafts file has been read into memory; rejects when it could not be. */
 export function waitForComposerDraftsLoaded(): Promise<void> {
   return load();
 }
 
+/**
+ * Runs `run` once the saved drafts have been read, at once if they have. After a failed read it
+ * waits for one that works, so text added to a draft never hides the saved text it goes after.
+ */
+export function whenComposerDraftsLoaded(run: () => void): void {
+  whenTrue(composerDraftsReadyAtom, run);
+  void load().catch(() => undefined);
+}
+
+/** {@linkcode whenComposerDraftsLoaded}, and once threads' saved files are attached again. */
+export function whenThreadDraftFilesRestored(run: () => void): void {
+  whenTrue(threadDraftFilesRestoredAtom, run);
+}
+
+function whenTrue(atom: Atom.Atom<boolean>, run: () => void): void {
+  if (appAtomRegistry.get(atom)) {
+    run();
+    return;
+  }
+  const stop = appAtomRegistry.subscribe(atom, (value) => {
+    if (!value) return;
+    stop();
+    run();
+  });
+}
+
 /** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
 export function useComposerDraftsReady(): boolean {
-  void load();
-  return useAtomValue(state, (value) => value.ready);
+  void load().catch(() => undefined);
+  return useAtomValue(composerDraftsReadyAtom);
 }
 
 export function setNewChatTarget(
@@ -433,16 +485,19 @@ export function keepUnsentMessage(
   };
 }
 
-/** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
+/**
+ * Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. Files
+ * move with the live attachments, so one still being sent stays with the thread sending it.
+ */
 export function moveComposerDraft(from: string, to: string): void {
-  const draft = readComposerDraft(from);
-  update(to, () => draft);
+  const { files: _files, ...draft } = readComposerDraft(from);
+  update(to, ({ files }) => (files ? { ...draft, files } : draft));
   clearComposerDraft(from);
 }
 
 // A removed environment's drafts go with it, its threads' and their queued edits'.
 clearWhenEnvironmentRemoved(async (environmentId) => {
-  await load();
+  await load().catch(() => removedUnread.add(environmentId));
   for (const message of unsentMessages) {
     if (message.key.startsWith(`${environmentId}:`)) unsentMessages.delete(message);
   }
@@ -454,11 +509,9 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
     discardAttachmentFiles(draftFiles(draft));
     delete drafts[key];
   }
-  unreadableDrafts = unreadableDrafts.filter(({ key, draft }) => {
-    if (!key.startsWith(`${environmentId}:`)) return true;
-    discardAttachmentFiles(unreadableFiles(draft));
-    return false;
-  });
+  unreadableDrafts = dropUnreadableDrafts(unreadableDrafts, (key) =>
+    key.startsWith(`${environmentId}:`),
+  );
   appAtomRegistry.set(state, { ...current, drafts });
   scheduleSave();
 });

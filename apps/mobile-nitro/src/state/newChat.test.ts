@@ -4,17 +4,20 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat, moveDraftAttachments, restoreDraftAttachments, saved } = vi.hoisted(() => ({
-  saved: {
-    config: null as object | null,
-    preferences: { useLastProjectForNewThreads: false, lastThreadProject: null } as object,
-  },
-  enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
-    queued: true,
-  })),
-  moveDraftAttachments: vi.fn(),
-  restoreDraftAttachments: vi.fn(),
-}));
+const { disk, enqueueNewChat, moveDraftAttachments, restoreDraftAttachments, saved } = vi.hoisted(
+  () => ({
+    disk: { failing: false },
+    saved: {
+      config: null as object | null,
+      preferences: { useLastProjectForNewThreads: false, lastThreadProject: null } as object,
+    },
+    enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
+      queued: true,
+    })),
+    moveDraftAttachments: vi.fn(),
+    restoreDraftAttachments: vi.fn(),
+  }),
+);
 
 const photo = {
   id: "photo",
@@ -32,12 +35,14 @@ vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "thread",
   t3Platform: () => ({
     readDocumentFile: async () => {
+      if (disk.failing) throw new Error("unreadable");
       const draft = appAtomRegistry.get(newChatDraftAtom);
       const newChat = { ...draft, threadId: "unsent", baseBranch: "release" };
       return JSON.stringify({
         version: 1,
         drafts: {
           "env:existing": { text: "Follow-up" },
+          "env:attached": { text: "", files: { environmentId: "env", attachments: [photo] } },
           "env:queued": {
             text: "Queued",
             newChat: { ...newChat, threadId: "queued" },
@@ -164,7 +169,7 @@ it("reopens only the unsent draft and leaves its content on its environment when
   outboxReady.resolve(false);
   await restoring;
   expect(pending()).toEqual([]);
-  expect(restoreDraftAttachments).not.toHaveBeenCalled();
+  expect(restoreDraftAttachments).not.toHaveBeenCalledWith("env:unsent", "env", [photo]);
   const saved = drafts.readComposerDraft("env:unsent").newChat!;
   const fresh = { ...saved, threadId: ThreadId.make("fresh") };
   drafts.setComposerDraftText("env:fresh", "Typed offline");
@@ -176,7 +181,10 @@ it("reopens only the unsent draft and leaves its content on its environment when
     runtimeMode: "approval-required",
   });
   expect(restoreDraftAttachments).toHaveBeenCalledWith("env:unsent", "env", [photo]);
-  expect(restoreDraftAttachments).toHaveBeenCalledTimes(1);
+  expect(restoreDraftAttachments.mock.calls.map(([key]) => key)).toEqual([
+    "env:attached",
+    "env:unsent",
+  ]);
   appAtomRegistry.set(queued, null);
   expect(appAtomRegistry.get(pendingTasksAtom("env:unsent"))).toMatchObject([{ draft: fresh }]);
   expect(drafts.readComposerDraft("env:sent")).toEqual({ text: "Sent", records: [] });
@@ -344,4 +352,21 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   await send({ threadId: "unpicked" });
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
+});
+
+it("restores an unsent new chat when an edit reads the drafts a failed start could not", async () => {
+  vi.resetModules();
+  restoreDraftAttachments.mockClear();
+  const restarted = await import("./newChat.ts");
+  const restartedDrafts = await import("./composerDrafts.ts");
+  disk.failing = true;
+  await restarted.restoreUnsentNewChats();
+  expect(restoreDraftAttachments).not.toHaveBeenCalled();
+
+  disk.failing = false;
+  restartedDrafts.setComposerDraftText("env:existing", "Typed");
+  await vi.waitFor(() =>
+    expect(restoreDraftAttachments).toHaveBeenCalledWith("env:unsent", "env", [photo]),
+  );
+  expect(restoreDraftAttachments).toHaveBeenCalledWith("env:attached", "env", [photo]);
 });

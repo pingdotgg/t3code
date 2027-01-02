@@ -90,9 +90,10 @@ import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../l
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
 import { appAtomRegistry } from "./atom-registry";
 import {
-  composerAttachmentImportKeysAtom,
   abortComposerDraftOperations,
   abortComposerDraftOperationsWhere,
+  busyComposerDraftKeysAtom,
+  composerAttachmentImportKeysAtom,
   hasComposerAttachmentImports,
   moveComposerAttachmentImports,
 } from "./composerDraftOperations";
@@ -2010,26 +2011,31 @@ export function subscribeComposerDraftModelReconciliation(input: {
 
 /** Drafts holding something the user wrote, which a thread's move takes along. */
 export const unsentComposerDraftKeysAtom = Atom.make((get) => {
+  // Until the saved drafts are read, a destination that has one looks empty.
+  if (!get(composerDraftsLoadedAtom)) return [];
   const keys = new Set(get(composerAttachmentImportKeysAtom));
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
     if (draft.text.length > 0 || draft.attachments.length > 0) keys.add(key);
   }
-  return [...keys];
+  // Files being added follow the move, but other work writes to the draft's old key.
+  const busy = get(busyComposerDraftKeysAtom);
+  return [...keys].filter((key) => !busy.includes(key));
 });
 
 /**
  * Moves `from`'s unsent text, attachments and context to `to`, unless `to` has its own. An
  * attachment uploaded to `from`'s machine uploads again when sent from `to`.
  */
-export function moveComposerDraftContent(from: string, to: string): void {
+export function moveComposerDraftContent(from: string, to: string): boolean {
   const existing = getComposerDraftSnapshot(to);
   if (
     existing.text.length > 0 ||
     existing.attachments.length > 0 ||
     hasComposerAttachmentImports(to)
   ) {
-    return;
+    return false;
   }
+  let moved = hasComposerAttachmentImports(from);
   // First: each write below re-runs the thread-move subscription, which would start this move again
   // for as long as `from` had imports and `to` had nothing.
   moveComposerAttachmentImports(from, to);
@@ -2037,14 +2043,16 @@ export function moveComposerDraftContent(from: string, to: string): void {
     const source = current[from];
     const destination = normalizeDraft(current[to]);
     if (!source) return current;
-    const moved = withComposerDraft(current, to, {
+    moved = true;
+    const next = withComposerDraft(current, to, {
       ...destination,
       text: source.text,
       attachments: source.attachments,
       ...(source.context === undefined ? {} : { context: source.context }),
     });
-    return clearComposerDraftContentState(moved, from);
+    return clearComposerDraftContentState(next, from);
   });
+  return moved;
 }
 
 export function clearComposerDraftContentState(
@@ -2499,10 +2507,18 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
     await loadPromise;
   }
 
-  const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = removeComposerDraftsForEnvironment(current, environmentId);
+  const beforeAbort = appAtomRegistry.get(composerDraftsAtom);
+  const kept = removeComposerDraftsForEnvironment(beforeAbort, environmentId);
   // Keys with no stored draft yet (an empty thread composer) can still have a pick running.
   const environmentPrefix = `${environmentId}:`;
+  abortComposerDraftOperationsWhere(
+    (draftKey) =>
+      draftKey.startsWith(environmentPrefix) ||
+      (beforeAbort[draftKey] !== undefined && kept[draftKey] === undefined),
+  );
+  // A moved thread's draft waits for its picks, so stopping them can send it to its new machine.
+  const current = appAtomRegistry.get(composerDraftsAtom);
+  const next = removeComposerDraftsForEnvironment(current, environmentId);
   const removedAttachments = [
     ...Object.entries(current)
       .filter(([draftKey]) => next[draftKey] === undefined)
@@ -2514,11 +2530,6 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
           environmentId,
     ),
   ];
-  abortComposerDraftOperationsWhere(
-    (draftKey) =>
-      draftKey.startsWith(environmentPrefix) ||
-      (current[draftKey] !== undefined && next[draftKey] === undefined),
-  );
 
   if (persistTimer !== null) {
     clearTimeout(persistTimer);
