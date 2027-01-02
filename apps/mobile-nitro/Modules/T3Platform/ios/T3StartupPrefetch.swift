@@ -413,18 +413,14 @@ public final class T3StartupPrefetch: @unchecked Sendable {
       profileById[connectionId] = (httpBaseUrl, profile["wsBaseUrl"] as? String)
     }
 
+    let hostPins = (json["hostPins"] as? [[String: Any]]) ?? []
+    let pinnedIds = Set(hostPins.compactMap { $0["environmentId"] as? String })
     let credentials = (json["credentials"] as? [[String: Any]]) ?? []
     var tokenByConnectionId: [String: String] = [:]
-    // Keyed by client-runtime's `e2eeHostPinKey`.
-    var hostKeyIds = Set<String>()
     for item in credentials {
       guard let connectionId = item["connectionId"] as? String,
         let credential = item["credential"] as? [String: Any]
       else { continue }
-      if credential["_tag"] as? String == "E2eeHostPin" {
-        hostKeyIds.insert(connectionId)
-        continue
-      }
       guard credential["_tag"] as? String == "BearerConnectionCredential",
         let token = credential["token"] as? String
       else { continue }
@@ -452,7 +448,7 @@ public final class T3StartupPrefetch: @unchecked Sendable {
             descriptorUrl: descriptorUrl,
             wsBaseUrl: wsBaseUrl,
             bearerToken: tokenByConnectionId[connectionId],
-            hasHostKey: hostKeyIds.contains("e2ee-pin:\(environmentId)")
+            hasHostKey: pinnedIds.contains(environmentId)
           )
         )
       }

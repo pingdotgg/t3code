@@ -10,7 +10,6 @@ import * as HttpClient from "effect/http/HttpClient";
 
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
-import { E2eeHostPin, e2eeHostPinKey } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import { mapRemoteEnvironmentError } from "./errors.ts";
 import {
@@ -47,14 +46,6 @@ export const makeSecureEndpoint = Effect.gen(function* () {
   // Hosts without a key that a connect allowed in the clear, so requests don't re-read them.
   const allowedPlain = new Set<string>();
 
-  const storedPin = (environmentId: EnvironmentId) =>
-    Effect.map(
-      credentials.get(e2eeHostPinKey(environmentId)),
-      Option.flatMap((stored) =>
-        stored._tag === "E2eeHostPin" ? Option.some(stored.pin) : Option.none(),
-      ),
-    );
-
   /**
    * A pin from a pairing link wins: it came from the host, not through the relay. Otherwise
    * the pin this device already trusts, else the one the host advertises, kept from then on,
@@ -68,7 +59,7 @@ export const makeSecureEndpoint = Effect.gen(function* () {
   ) {
     // Kept only once pairing succeeds (see `rememberLinkPin`), so a failed link changes nothing.
     if (known.linkPin !== undefined) return { pin: known.linkPin };
-    const stored = yield* storedPin(environmentId);
+    const stored = yield* credentials.getHostPin(environmentId);
     if (Option.isSome(stored)) {
       const offered = known.descriptor?.e2eeTunnelPin;
       // Not trusted on its own: a reinstalled host and a relay in the middle look the same here.
@@ -116,7 +107,7 @@ export const makeSecureEndpoint = Effect.gen(function* () {
     const plainKey = `${environmentId}\u0000${endpoint.httpBaseUrl}`;
     if (known.reuseProven === true && allowedPlain.has(plainKey)) {
       // The host can have updated since, and proven its key on another of its addresses.
-      if (Option.isNone(yield* storedPin(environmentId))) return plain;
+      if (Option.isNone(yield* credentials.getHostPin(environmentId))) return plain;
     }
     allowedPlain.delete(plainKey);
     const trusted = yield* hostPin(environmentId, endpoint.httpBaseUrl, known);
@@ -156,7 +147,7 @@ export const makeSecureEndpoint = Effect.gen(function* () {
       ));
     // Not before the handshake: a made-up key would lock this device out of the real host.
     if (trusted.firstContact === true) {
-      yield* credentials.put(e2eeHostPinKey(environmentId), new E2eeHostPin({ pin }));
+      yield* credentials.putHostPin(environmentId, pin);
     }
     proven.set(provenKey, httpBaseUrl);
     const wsBaseUrl = new URL(endpoint.wsBaseUrl);
@@ -206,7 +197,7 @@ export const currentHttpBaseUrl = Effect.fn(
 export const rememberLinkPin = Effect.fn("clientRuntime.connection.e2eeTunnel.rememberLinkPin")(
   function* (environmentId: EnvironmentId, pin: string) {
     const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
-    yield* credentials.put(e2eeHostPinKey(environmentId), new E2eeHostPin({ pin }));
+    yield* credentials.putHostPin(environmentId, pin);
   },
 );
 

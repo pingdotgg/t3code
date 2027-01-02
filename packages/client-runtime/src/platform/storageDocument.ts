@@ -29,6 +29,7 @@ const StoredHeaderAddress = Schema.Struct({
   environmentId: EnvironmentId,
   httpBaseUrl: Schema.String,
 });
+const StoredHostPin = Schema.Struct({ environmentId: EnvironmentId, pin: Schema.String });
 // Leases and hotspots give a machine new addresses. The older ones only cost a ticket request.
 const MAX_HEADER_ADDRESSES_PER_ENVIRONMENT = 8;
 
@@ -55,6 +56,9 @@ export const ConnectionCatalogDocument = Schema.Struct({
   lastConnectedRoutes: Schema.optionalKey(Schema.Array(StoredLastConnectedRoute)),
   /** What `HeaderAddressStore` keeps. */
   headerAddresses: Schema.optionalKey(Schema.Array(StoredHeaderAddress)),
+  // Trusted tunnel keys. Not credentials: a build that doesn't know a credential's type can't read
+  // any of the catalog, while it ignores a field it doesn't know. They outlive the environment.
+  hostPins: Schema.optionalKey(Schema.Array(StoredHostPin)),
 });
 export type ConnectionCatalogDocument = typeof ConnectionCatalogDocument.Type;
 
@@ -348,6 +352,26 @@ export function setLastConnectedRouteInCatalog(
     }),
   };
 }
+
+export const hostPinFromCatalog = (
+  document: ConnectionCatalogDocument,
+  environmentId: EnvironmentId,
+): Option.Option<string> =>
+  Option.fromUndefinedOr(
+    document.hostPins?.find((entry) => entry.environmentId === environmentId)?.pin,
+  );
+
+export const setHostPinInCatalog = (
+  document: ConnectionCatalogDocument,
+  environmentId: EnvironmentId,
+  pin: string,
+): ConnectionCatalogDocument => ({
+  ...document,
+  hostPins: replaceCatalogValue(document.hostPins ?? [], (value) => value.environmentId, {
+    environmentId,
+    pin,
+  }),
+});
 
 export function setHeaderAddressInCatalog(
   document: ConnectionCatalogDocument,

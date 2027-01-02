@@ -178,6 +178,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
     });
   const profiles = new Map<string, ConnectionProfile>();
   const credentials = new Map<string, ConnectionCredential>();
+  const hostPins = new Map<string, string>();
   const dpopTokens = new Map<EnvironmentId, TokenStore.RemoteDpopAccessToken>();
   const shellCache = new Map<EnvironmentId, Persistence.CachedShellSnapshot>();
   const threadCache = new Map<string, OrchestrationV2ThreadDetailSnapshot>();
@@ -402,6 +403,12 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
           remove: (connectionId) =>
             Effect.sync(() => {
               credentials.delete(connectionId);
+            }),
+          getHostPin: (environmentId) =>
+            Effect.sync(() => Option.fromUndefinedOr(hostPins.get(environmentId))),
+          putHostPin: (environmentId, pin) =>
+            Effect.sync(() => {
+              hostPins.set(environmentId, pin);
             }),
         }),
       );

@@ -25,8 +25,6 @@ import {
   type PlatformConnectionRegistration,
   SshConnectionProfile,
   connectionRegistrationCatalogEntry,
-  E2eeHostPin,
-  e2eeHostPinKey,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
@@ -1412,7 +1410,7 @@ export const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     pin: string,
   ) {
-    yield* credentials.put(e2eeHostPinKey(environmentId), new E2eeHostPin({ pin }));
+    yield* credentials.putHostPin(environmentId, pin);
     yield* retryNow(environmentId);
   });
   const setEnabled = Effect.fn("EnvironmentRegistry.setEnabled")(function* (

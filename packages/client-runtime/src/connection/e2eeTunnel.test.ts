@@ -6,18 +6,19 @@ import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";
 
 import * as ClientCapabilities from "../platform/capabilities.ts";
-import { type ConnectionCredential, E2eeHostPin, e2eeHostPinKey } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import { currentHttpBaseUrl, makeSecureEndpoint } from "./e2eeTunnel.ts";
 
 const provideMemoryCredentials = Effect.provideServiceEffect(
   ConnectionCredentialStore.ConnectionCredentialStore,
   Effect.sync(() => {
-    const saved = new Map<string, ConnectionCredential>();
+    const pins = new Map<string, string>();
     return ConnectionCredentialStore.make({
-      get: (id) => Effect.sync(() => Option.fromUndefinedOr(saved.get(id))),
-      put: (id, credential) => Effect.sync(() => void saved.set(id, credential)),
-      remove: (id) => Effect.sync(() => void saved.delete(id)),
+      get: () => Effect.succeedNone,
+      put: () => Effect.void,
+      remove: () => Effect.void,
+      getHostPin: (id) => Effect.sync(() => Option.fromUndefinedOr(pins.get(id))),
+      putHostPin: (id, pin) => Effect.sync(() => void pins.set(id, pin)),
     });
   }),
 );
@@ -30,7 +31,7 @@ it.effect("blocks a host whose key changed until the user trusts the new one", (
   Effect.gen(function* () {
     const secureEndpoint = yield* makeSecureEndpoint;
     const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
-    yield* credentials.put(e2eeHostPinKey(environmentId), new E2eeHostPin({ pin: "pin-old" }));
+    yield* credentials.putHostPin(environmentId, "pin-old");
 
     const blocked = yield* secureEndpoint(endpoint, environmentId, {
       descriptor: descriptorOffering("pin-new"),
@@ -43,7 +44,7 @@ it.effect("blocks a host whose key changed until the user trusts the new one", (
     );
 
     // What "Trust new identity" stores.
-    yield* credentials.put(e2eeHostPinKey(environmentId), new E2eeHostPin({ pin: "pin-new" }));
+    yield* credentials.putHostPin(environmentId, "pin-new");
     const secured = yield* secureEndpoint(endpoint, environmentId, {
       descriptor: descriptorOffering("pin-new"),
     });
@@ -73,7 +74,7 @@ it.effect("does not keep a first-contact key the host could not prove", () =>
       descriptor: descriptorOffering("made-up"),
     }).pipe(Effect.flip);
     assert.strictEqual(blocked.reason, "host-key-unverified");
-    assert.isTrue(Option.isNone(yield* credentials.get(e2eeHostPinKey(environmentId))));
+    assert.isTrue(Option.isNone(yield* credentials.getHostPin(environmentId)));
   }).pipe(
     provideMemoryCredentials,
     Effect.provideService(ClientCapabilities.E2eeTunnel, {
@@ -164,7 +165,7 @@ it.effect("never reaches a host in plaintext once it is known to have a key", ()
     }).pipe(Effect.flip);
     assert.strictEqual(refused.reason, "host-key-missing");
 
-    yield* credentials.put(e2eeHostPinKey(environmentId), new E2eeHostPin({ pin: "pin-1" }));
+    yield* credentials.putHostPin(environmentId, "pin-1");
     const secured = yield* secureEndpoint(endpoint, environmentId, { descriptor: noKey });
     assert.strictEqual(secured.pin, "pin-1");
 
@@ -203,14 +204,11 @@ it.effect("tunnels with a pairing link's key without trusting it yet", () =>
   Effect.gen(function* () {
     const secureEndpoint = yield* makeSecureEndpoint;
     const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
-    yield* credentials.put(e2eeHostPinKey(environmentId), new E2eeHostPin({ pin: "pin-old" }));
+    yield* credentials.putHostPin(environmentId, "pin-old");
     const secured = yield* secureEndpoint(endpoint, environmentId, { linkPin: "pin-link" });
     assert.strictEqual(secured.pin, "pin-link");
-    const stored = yield* credentials.get(e2eeHostPinKey(environmentId));
-    assert.deepStrictEqual(
-      Option.map(stored, (value) => value._tag === "E2eeHostPin" && value.pin),
-      Option.some("pin-old"),
-    );
+    const stored = yield* credentials.getHostPin(environmentId);
+    assert.deepStrictEqual(stored, Option.some("pin-old"));
   }).pipe(
     provideMemoryCredentials,
     Effect.provideService(ClientCapabilities.E2eeTunnel, {
