@@ -1060,6 +1060,45 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  // What a launch on a slow phone does: signing and opening wait their turn, and the first answer
+  // is held until the first frame.
+  it.effect.each([
+    { open: "150 millis", tickets: 0 },
+    { open: "1500 millis", tickets: 1 },
+  ] as const)(
+    "a busy launch keeps the header socket of a T3 Connect tunnel that opens in $open",
+    ({ open, tickets }) => {
+      const { box, story, saved, reconnect, expectSockets } = tunnelHost(`tunnel-busy-${tickets}`);
+      const held = Deferred.makeUnsafe<void>();
+      return story(
+        ...saved,
+        Story.do("signing is slow and the config is held", (state) => {
+          state.dpopSigner.socketProofDelay = "1200 millis";
+          state.host(box).setDeferInitialConfig(held);
+        }),
+        Connection.setEndpoint(box, { socketOpenDelay: open }),
+        Auth.setHostFault(box, { wsTicket: { status: "slow", delay: "1 second" } }),
+        ...reconnect,
+        ...Array.from({ length: 35 }, () => Story.advance("100 millis")),
+        Story.do("signing is quick again", (state) => {
+          state.dpopSigner.socketProofDelay = 0;
+        }),
+        Connection.setEndpoint(box, { socketOpenDelay: null }),
+        ...Array.from({ length: 60 }, () => Story.advance("100 millis")),
+        expectSockets("ticket", "headers"),
+        Auth.expectCounts(box, { wsTicketFetchesDelta: tickets }),
+        Story.do("the app reads the config", () => Deferred.succeed(held, undefined)),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Story.do("the header socket won", (state) =>
+          Effect.map(state.currentPrepared(box.environmentId), (prepared) => {
+            expect(prepared?.socketHeaders).toBeDefined();
+            expect(prepared?.descriptor?.environmentId).toBe(box.environmentId);
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect(
     "a T3 Connect tunnel that refuses or ignores a header socket recovers through the ticket path",
     () => {
@@ -1071,7 +1110,12 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.setEndpoint(box, { headerSockets: "refused" }),
         Auth.setHostFault(box, { wsTicket: { status: 401, once: true } }),
         Story.Client.reconnect(box),
-        Auth.expectCounts(box, { relayConnectsDelta: 1, tokenExchangesDelta: 1 }),
+        // The descriptor read beside the refused upgrade serves the ticket path too.
+        Auth.expectCounts(box, {
+          relayConnectsDelta: 1,
+          tokenExchangesDelta: 1,
+          descriptorFetchesDelta: 2,
+        }),
         expectSockets("ticket", "headers", "ticket"),
 
         // A tunnel that answers nothing costs one second more than without headers.
