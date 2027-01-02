@@ -4,6 +4,7 @@ import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import type * as View from "effect/ui/View";
+import { pausedTailscaleHttpsTailnet } from "@t3tools/client-runtime/environment-access";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import {
@@ -500,6 +501,7 @@ export const DesktopNetworkAccessRows = Html.component({
     view: (h, { access, error, busy, confirming, tailscaleSetup, expanded, defaultKey }) => {
       const m = messagesFor(h.reads.i18n.locale);
       const tailscale = access?.endpoints.find(isTailscaleHttps) ?? null;
+      const pausedFor = pausedTailscaleHttpsTailnet(tailscale);
       // Desktop skips Tailscale probing until Network access or Serve is on, to avoid macOS
       // prompts, so a missing endpoint then means unchecked, not unavailable.
       const canSetUpTailscale =
@@ -567,7 +569,11 @@ export const DesktopNetworkAccessRows = Html.component({
                 tailscale?.status === "available"
                   ? tailscale.httpBaseUrl
                   : access.exposure.tailscaleServeEnabled
-                    ? m(msg("Not connected"))
+                    ? pausedFor !== null
+                      ? m(
+                          msg`Paused. Turns back on when Tailscale is on ${{ tailnet: pausedFor }}.`,
+                        )
+                      : m(msg("Not connected"))
                     : canSetUpTailscale
                       ? m(
                           msg(
