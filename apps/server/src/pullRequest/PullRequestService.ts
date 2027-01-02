@@ -299,7 +299,10 @@ export class PullRequestService extends Context.Service<
     readonly activity: (
       input: PullRequestRef,
       mode?: "conversation" | ProviderRemarkCursor,
-    ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestError>;
+    ) => Effect.Effect<
+      ProviderChangeRequestActivity & { readonly observedAt?: number },
+      PullRequestError
+    >;
     readonly artifacts: (
       input: PullRequestArtifactsInput,
     ) => Effect.Effect<ProviderArtifacts, PullRequestError>;
@@ -2645,7 +2648,14 @@ const make = Effect.gen(function* () {
             },
             mode,
           )
-          .pipe(Effect.mapError(toPullRequestError("activity"))),
+          .pipe(
+            Effect.mapError(toPullRequestError("activity")),
+            // Cache the local read time separately. Only host time is safe for remark cursors.
+            Effect.zipWith(Clock.currentTimeMillis, (page, observedAt) => ({
+              ...page,
+              observedAt,
+            })),
+          ),
       ),
     );
 
@@ -4169,7 +4179,17 @@ const make = Effect.gen(function* () {
                   host: project.host,
                   number: input.number,
                 })
-                .pipe(Effect.mapError(toPullRequestError("watchFingerprint"))),
+                .pipe(
+                  Effect.map((value) =>
+                    value === null
+                      ? null
+                      : {
+                          ...value,
+                          observedAt: value.observedAt ?? clock.currentTimeMillisUnsafe(),
+                        },
+                  ),
+                  Effect.mapError(toPullRequestError("watchFingerprint")),
+                ),
         ),
       );
     },

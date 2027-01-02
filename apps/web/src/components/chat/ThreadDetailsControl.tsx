@@ -27,7 +27,10 @@ const parts = {
     THREAD_DETAILS_PANEL_INLINE_CLASS,
     "flex-1 justify-start hover:text-foreground max-sm:h-auto max-sm:min-h-8 max-sm:py-1.5",
   ),
-  inlineMeta: cn(THREAD_DETAILS_PANEL_INLINE_CLASS, "w-8 justify-center"),
+  inlineMeta: cn(
+    THREAD_DETAILS_PANEL_INLINE_CLASS,
+    "gap-1 text-xs font-normal text-muted-foreground hover:text-foreground",
+  ),
   title: cn(
     THREAD_DETAILS_PANEL_ROW_CLASS,
     "h-auto min-h-8 items-start pt-1.5 pb-0 disabled:opacity-100 sm:h-auto [&>svg]:mt-px",

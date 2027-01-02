@@ -242,6 +242,7 @@ export const pierreSymbolIcons: Record<string, ImageLoader> = {
   "checkmark.circle.fill": pierre_circle_check_fill,
   "checkmark.shield": pierre_shield,
   "checkmark.square": pierre_squircle_check,
+  checklist: pierre_squircle_check,
   "chevron.down": pierre_chevron,
   "chevron.left": pierre_chevron_flat_flip_x,
   "chevron.left.forwardslash.chevron.right": pierre_code,

@@ -141,6 +141,7 @@ it.effect(
 
       yield* insertThread("unwatched", undefined);
       yield* insertThread("waiting-on-review", { checksPending: false });
+      yield* insertThread("reviews-only", { checksPending: true, wakeOn: "reviews" });
       yield* insertThread("archived", { checksPending: true }, { archived: true });
       yield* insertThread("deleted", { checksPending: true }, { deleted: true });
       yield* insertThread("dismissed", { checksPending: true }, { source: "stack-dismissed" });

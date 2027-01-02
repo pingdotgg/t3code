@@ -55,6 +55,10 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import {
+  pullRequestWaitReason,
+  type PullRequestWaitReason,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -299,6 +303,28 @@ const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
 /** A row whose environment is checking in, so its content can be out of date. */
 const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
 const FADED_CARD_STYLE = { opacity: 0.55 } as const;
+const PULL_REQUEST_WAIT_TONE = {
+  className: "text-foreground-muted",
+  iconTintClassName: "accent-foreground-muted",
+};
+const PULL_REQUEST_WAIT_LABELS: Record<PullRequestWaitReason, StatusLabel> = {
+  checks: {
+    ...PULL_REQUEST_WAIT_TONE,
+    label: msg({ context: "thread status: waits for CI checks" })`Awaiting CI`,
+    icon: "checklist",
+  },
+  reviews: {
+    ...PULL_REQUEST_WAIT_TONE,
+    label: msg({ context: "thread status: waits for someone else to review" })`Awaiting review`,
+    icon: "text.bubble",
+  },
+  any: {
+    ...PULL_REQUEST_WAIT_TONE,
+    label: msg({ context: "thread status: waits for any pull request news" })`Watching PR`,
+    icon: "eye",
+  },
+};
+
 const DONE_STATUS_LABEL: StatusLabel = {
   label: msg({ context: "thread status, turn finished" })`Done`,
   icon: "checkmark.circle.fill",
@@ -338,8 +364,16 @@ function ThreadListDuration(props: {
 /** The status a row with `status` shows, or undefined when it shows none. */
 export function threadRowStatusLabel(
   status: ThreadListStatus,
-  options: { readonly goalActive: boolean; readonly unread: boolean },
+  options: {
+    readonly goalActive: boolean;
+    readonly unread: boolean;
+    /** What a waiting thread waits for, when only pull request watches hold it. */
+    readonly pullRequestWait: PullRequestWaitReason | null;
+  },
 ): StatusLabel | undefined {
+  if (status === "waiting" && options.pullRequestWait !== null) {
+    return PULL_REQUEST_WAIT_LABELS[options.pullRequestWait];
+  }
   const label = STATUS_LABEL_BY_STATUS[status];
   if (label && status === "working" && options.goalActive) {
     return { ...label, label: msg({ context: "thread status, working toward a goal" })`Goal` };
@@ -1684,6 +1718,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     goalActive: thread.goal?.status === "active",
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
+    pullRequestWait: status === "waiting" ? pullRequestWaitReason(thread) : null,
   });
   const statusLabel = statusEntry && {
     ...statusEntry,

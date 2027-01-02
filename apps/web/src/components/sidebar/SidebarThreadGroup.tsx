@@ -16,6 +16,10 @@ import {
   resolveThreadListRowStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
+import {
+  pullRequestWaitReason,
+  type PullRequestWaitReason,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -106,8 +110,13 @@ function resolveHeadingStatus(
   members: readonly Thread[],
   localLastVisitedAtById: Readonly<Record<string, string>>,
 ) {
-  let best: { status: ThreadListStatus; unread: boolean; goal: boolean; rank: number } | null =
-    null;
+  let best: {
+    status: ThreadListStatus;
+    pullRequestWait: PullRequestWaitReason | null;
+    unread: boolean;
+    goal: boolean;
+    rank: number;
+  } | null = null;
   for (const thread of members) {
     const lastVisitedAt = resolveThreadLastVisitedAt(
       thread.lastVisitedAt,
@@ -118,8 +127,18 @@ function resolveHeadingStatus(
     const unread = status === "ready" && hasUnseenCompletion(row);
     const rank =
       status === "ready" ? (unread ? UNREAD_DONE_RANK : undefined) : HEADING_STATUS_RANK[status];
-    if (rank !== undefined && (best === null || rank < best.rank)) {
-      best = { status, unread, goal: thread.goal?.status === "active", rank };
+    if (rank === undefined || (best !== null && rank > best.rank)) continue;
+    const pullRequestWait = status === "waiting" ? pullRequestWaitReason(row) : null;
+    if (best === null || rank < best.rank) {
+      best = {
+        status,
+        pullRequestWait,
+        unread,
+        goal: thread.goal?.status === "active",
+        rank,
+      };
+    } else if (best.pullRequestWait !== pullRequestWait) {
+      best.pullRequestWait = null;
     }
   }
   return best;
@@ -436,7 +455,11 @@ export function SidebarThreadGroup(props: {
             <>
               <TopStatusIcon
                 icon={status.icon}
-                className={status.icon === "waiting" ? "text-info-foreground" : status.className}
+                className={
+                  headingStatus?.status === "waiting" && !headingStatus.pullRequestWait
+                    ? "text-info-foreground"
+                    : status.className
+                }
               />
               <span className="sr-only">{status.label}</span>
             </>

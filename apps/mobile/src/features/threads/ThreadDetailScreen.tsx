@@ -110,6 +110,10 @@ import {
   providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  presentPullRequestWait,
+  type PullRequestWaitReason,
+} from "@t3tools/client-runtime/thread-pull-requests";
+import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -264,6 +268,7 @@ import {
   type FloatingWorkingStatus,
 } from "./floating-working-status";
 import { ThreadGoalSheet } from "./ThreadGoalSheet";
+import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { ThreadStatusLine, type ThreadStatusLineModel } from "./thread-context-divider";
 import {
   derivePendingUserInputMaxHeight,
@@ -452,6 +457,12 @@ function ColumnWidth(props: { readonly width: number | null; readonly children: 
     </WorkspaceSettledContentWidthContext>
   );
 }
+const PULL_REQUEST_WAIT_ICONS: Record<PullRequestWaitReason, AppSymbolName> = {
+  checks: "checklist",
+  reviews: "text.bubble",
+  any: "eye",
+};
+
 const USAGE_LIMITS_PANEL_GAP = 12;
 const FEED_END_GAP = 12;
 const USAGE_LIMITS_PANEL_MIN_HEIGHT = 44;
@@ -1005,6 +1016,7 @@ function ThreadDetailBody(
   };
   const tasks = props.selectedThread.pendingBackgroundTasks;
   const { userAction, background } = splitPendingBackgroundWork(tasks, messages);
+  const pullRequestWait = presentPullRequestWait(props.selectedThread, messages);
   const extensionStatus = props.extensionStatuses?.length
     ? {
         label: `Pi · ${props.extensionStatuses.map((status) => status.text).join(" · ")}`,
@@ -1019,17 +1031,27 @@ function ThreadDetailBody(
     showStop: boolean,
   ): ThreadStatusLineModel | null => {
     if (work === null || contentPresentationKind !== "ready") return null;
+    const wait = key === "background" ? pullRequestWait : null;
     return {
       key,
-      icon: key === "user-action" ? "user.exclamation" : work.waiting ? "person.2" : "terminal",
-      label: work.title,
+      icon:
+        wait !== null
+          ? PULL_REQUEST_WAIT_ICONS[wait.reason]
+          : key === "user-action"
+            ? "user.exclamation"
+            : work.waiting
+              ? "person.2"
+              : "terminal",
+      label: wait?.title ?? work.title,
       // The user's title already names its tasks.
       accessibilityLabel:
-        key === "user-action"
-          ? work.title
-          : `${work.title}: ${compactBackgroundWorkLabels(work.items, messages)
-              .map((item) => item.label)
-              .join(", ")}`,
+        wait !== null
+          ? `${wait.title}. ${wait.summary}`
+          : key === "user-action"
+            ? work.title
+            : `${work.title}: ${compactBackgroundWorkLabels(work.items, messages)
+                .map((item) => item.label)
+                .join(", ")}`,
       onOpen: () => {
         Keyboard.dismiss();
         props.onCloseBackground?.();

@@ -5,6 +5,7 @@ import type {
   OrchestrationV2ProviderSession,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   sideThreadOpenIntentOf,
@@ -17,6 +18,10 @@ import {
   providerGoalControls,
   type RunStopPresentation,
 } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  type PullRequestWaitReason,
+  presentPullRequestWait,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import * as DateTime from "effect/DateTime";
@@ -24,8 +29,11 @@ import { mSource, msg, T, Var } from "gt-react";
 import {
   CircleDashedIcon,
   CircleStopIcon,
+  EyeIcon,
   GitBranchIcon,
+  ListChecksIcon,
   MessageCircleIcon,
+  MessageSquareTextIcon,
   ShieldQuestionIcon,
   TargetIcon,
   TerminalIcon,
@@ -41,7 +49,14 @@ import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import type { ThreadNowItem } from "./ThreadNow";
+import { PullRequestWaitSummary } from "./WatchedPullRequests";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+const PULL_REQUEST_WAIT_ICONS: Record<PullRequestWaitReason, typeof EyeIcon> = {
+  checks: ListChecksIcon,
+  reviews: MessageSquareTextIcon,
+  any: EyeIcon,
+};
 
 export function extensionStatusBannerItem(
   statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
@@ -258,6 +273,7 @@ interface BackgroundWorkNowInput {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+  readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
   readonly turnItems: ThreadStructure["turnItems"];
   readonly locale: string | undefined;
   readonly stopDisabled: boolean;
@@ -278,6 +294,56 @@ function backgroundWorkNowItem(
   const { onOpenThread } = input;
   const presentation = presentPendingBackgroundWork(input.tasks, resolve);
   if (presentation === null) return null;
+  const wait = forUser
+    ? null
+    : presentPullRequestWait(
+        { pendingBackgroundTasks: input.tasks, pullRequests: input.pullRequests },
+        resolve,
+      );
+  if (wait !== null) {
+    const work = {
+      environmentId: input.environmentId,
+      threadId: input.threadId,
+      tasks: input.tasks,
+      turnItems: input.turnItems,
+      lineLabel: undefined,
+      inCard: true,
+    };
+    const WaitIcon = PULL_REQUEST_WAIT_ICONS[wait.reason];
+    return {
+      id: `background-work:${input.threadId}`,
+      icon: <WaitIcon />,
+      title: wait.title,
+      summary: (
+        <PullRequestWaitSummary
+          environmentId={input.environmentId}
+          threadId={input.threadId}
+          tasks={input.tasks}
+          text={wait.summary}
+        />
+      ),
+      actions: (
+        <>
+          <BackgroundWorkDetailsTrigger {...work} />
+          {input.showStop ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={input.stopDisabled}
+              onClick={() => void input.onStop()}
+            >
+              {input.stopping ? (
+                <T>Stopping...</T>
+              ) : (
+                <T context="verb, stops background work">Stop</T>
+              )}
+            </Button>
+          ) : null}
+        </>
+      ),
+      details: <BackgroundWorkDetailsPanel {...work} onOpenThread={onOpenThread} />,
+    };
+  }
   const rows = presentation.items.map((task) => {
     const itemKey =
       input.tasks.find((pending) => pending.taskId === task.taskId)?.nativeItemId ?? task.taskId;

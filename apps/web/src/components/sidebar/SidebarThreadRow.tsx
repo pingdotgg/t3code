@@ -10,7 +10,11 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
-import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  pullRequestWaitReason,
+  type PullRequestWaitReason,
+  resolveThreadCurrentPullRequestLink,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -48,8 +52,11 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
+  EyeIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  ListChecksIcon,
+  MessageSquareTextIcon,
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
@@ -770,6 +777,9 @@ const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
+  waitingChecks: ListChecksIcon,
+  waitingReviews: MessageSquareTextIcon,
+  waitingPullRequest: EyeIcon,
   input: CircleHelpFilledIcon,
   action: UserAlertFilledIcon,
   request: UserFilledIcon,
@@ -795,6 +805,8 @@ export function resolveThreadStatusPresentation(
   gt: ReturnType<typeof useGT>,
   input: {
     readonly status: ThreadListStatus;
+    /** What a waiting thread waits for, when only pull request watches hold it. */
+    readonly pullRequestWait: PullRequestWaitReason | null;
     /** The thread works on an active goal. */
     readonly goal: boolean;
     readonly woke: boolean;
@@ -814,9 +826,39 @@ export function resolveThreadStatusPresentation(
       }
     : input.status === "waiting"
       ? {
-          label: gt({ context: "thread status" })`Waiting`,
-          icon: "waiting" as const,
-          className: "text-muted-foreground",
+          ...(input.pullRequestWait === "checks"
+            ? {
+                label: gt({ context: "thread status: waits for CI checks" })`Awaiting CI`,
+                narrowLabel: gt({
+                  context: "short thread status: waits for CI checks",
+                })`CI`,
+                icon: "waitingChecks" as const,
+              }
+            : input.pullRequestWait === "reviews"
+              ? {
+                  label: gt({
+                    context: "thread status: waits for someone else to review",
+                  })`Awaiting review`,
+                  narrowLabel: gt({
+                    context: "short thread status: waits for someone else to review",
+                  })`In review`,
+                  icon: "waitingReviews" as const,
+                }
+              : input.pullRequestWait === "any"
+                ? {
+                    label: gt({
+                      context: "thread status: waits for any pull request news",
+                    })`Watching PR`,
+                    narrowLabel: gt({
+                      context: "short thread status: waits for any pull request news",
+                    })`Watching`,
+                    icon: "waitingPullRequest" as const,
+                  }
+                : {
+                    label: gt({ context: "thread status" })`Waiting`,
+                    icon: "waiting" as const,
+                  }),
+          className: input.pullRequestWait ? "text-warning-foreground" : "text-muted-foreground",
         }
       : input.status === "approval"
         ? {
@@ -901,6 +943,7 @@ export function resolveSidebarThreadStatus(
         }
       : resolveThreadStatusPresentation(gt, {
           status,
+          pullRequestWait: status === "waiting" ? pullRequestWaitReason(thread) : null,
           goal: thread.goal?.status === "active",
           woke: isWoke,
           unread: isUnread,
@@ -923,15 +966,27 @@ export function ThreadTopStatusLabel(props: {
       : status === "waiting"
         ? (thread.latestRun?.completedAt ?? null)
         : null);
+  const narrowLabel = "narrowLabel" in topStatus ? topStatus.narrowLabel : undefined;
   return (
     <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
       <TopStatusIcon icon={topStatus.icon} />
       {/* Not a live region: a collapsed sidebar is inert, so
           BackgroundThreadAnnouncer and the open thread's
           timeline speak status changes instead. */}
-      {topStatus.label}
+      {narrowLabel === undefined ? (
+        topStatus.label
+      ) : (
+        <>
+          <span className="@max-[13.5rem]/sidebar-row:hidden">{topStatus.label}</span>
+          <span className="hidden @max-[13.5rem]/sidebar-row:inline">{narrowLabel}</span>
+        </>
+      )}
       {durationStart !== null ? (
-        <span aria-hidden>
+        <span
+          aria-hidden
+          // What a thread waits for says more than the timer, so a narrow sidebar drops it.
+          className={narrowLabel === undefined ? undefined : "@max-[14.5rem]/sidebar-row:hidden"}
+        >
           <WorkingDuration environmentId={thread.environmentId} startedAt={durationStart} />
         </span>
       ) : null}
@@ -1237,6 +1292,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       ? resolvedStatus.topStatus
       : resolveThreadStatusPresentation(gt, {
           status,
+          pullRequestWait: null,
           goal: false,
           woke: false,
           unread: false,
@@ -1891,6 +1947,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "subagents":
         return subagentsBadge;
       case "pullRequest":
+        // Passing checks can release the thread while the watch remains active.
+        if (
+          prBadge &&
+          topStatus?.icon !== "waitingPullRequest" &&
+          thread.pullRequests.some(
+            (link) => link.watch !== undefined && link.source !== "stack-dismissed",
+          )
+        ) {
+          return (
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <EyeIcon
+                role="img"
+                aria-label={gt({
+                  context: "thread status: waits for any pull request news",
+                })`Watching PR`}
+                className="size-3 shrink-0 text-warning-foreground"
+              />
+              {prBadge}
+            </span>
+          );
+        }
         return prBadge;
       case "issues":
         return issueBadge;
@@ -2433,7 +2510,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             unstyled contents would overflow a fixed height onto the next card. */}
         <div
           className={cn(
-            "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+            "@container/sidebar-row relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
             titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
           )}
           style={{ "--sidebar-card-height": cardHeight } as CSSProperties}

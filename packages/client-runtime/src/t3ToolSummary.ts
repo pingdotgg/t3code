@@ -116,6 +116,27 @@ export function t3ToolOutcomeLabel(
   return contradicted ? summarizeT3ToolCalls(action, [call], resolve).label : undefined;
 }
 
+/** A watch call whose watch is over. `presentEndedPullRequestWatches` marks its output. */
+export function t3WatchCallEnded(output: unknown): boolean {
+  return readResult(output).data?.watchEnded === true;
+}
+
+/** The pull request a completed watch call started watching, or null when it started none. */
+export function startedPullRequestWatch(call: {
+  readonly input: unknown;
+  readonly output: unknown;
+}) {
+  const { data: output, failed } = readResult(call.output);
+  if (failed || output?.watching === false) return null;
+  const input = readInput(call.input);
+  return {
+    url: id(input?.url) ?? id(output?.url),
+    number: input?.number ?? output?.number,
+    threadId: id(input?.threadId),
+    output: { ...output, watchEnded: true },
+  };
+}
+
 function countEntities(ids: ReadonlyArray<string | undefined>): number {
   return (
     new Set(ids.filter((value) => value !== undefined)).size +
@@ -849,7 +870,16 @@ export function summarizeT3ToolCalls(
     case "watch-pr": {
       // No watch starts on a pull request that already merged or closed.
       const unwatched = selected.filter((call) => call.output?.watching === false).length;
-      const watching = selected.length - unwatched;
+      const ended = selected.filter((call) => call.output?.watchEnded === true).length;
+      const watching = selected.length - unwatched - ended;
+      if (done && watching === 0 && ended > 0) {
+        label = summarizeT3ToolCalls(
+          "unwatch-pr",
+          calls.filter((call) => t3WatchCallEnded(call.output)),
+          resolve,
+        ).label;
+        break;
+      }
       label = !done
         ? resolve(
             msg`${plural(

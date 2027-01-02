@@ -41,6 +41,7 @@ import {
   type ThreadFeedActivity,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { presentEndedPullRequestWatches } from "@t3tools/client-runtime/work-log/ended-watches";
 import { useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/linkedThread";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -299,13 +300,20 @@ export function LinkedThreadView(props: {
   const feed =
     projection === null
       ? []
-      : buildThreadFeed(projection.visibleTurnItems, {
-          attempts: projection.attempts,
-          nodes: projection.nodes,
-          cache: feedCache,
-          resolve: m,
-          locale,
-        });
+      : buildThreadFeed(
+          presentEndedPullRequestWatches(
+            projection.visibleTurnItems,
+            projection.thread.pullRequests,
+            projection.thread.id,
+          ),
+          {
+            attempts: projection.attempts,
+            nodes: projection.nodes,
+            cache: feedCache,
+            resolve: m,
+            locale,
+          },
+        );
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   // Follows new items only while the reader is already at the end.
   const atEnd = useRef(true);

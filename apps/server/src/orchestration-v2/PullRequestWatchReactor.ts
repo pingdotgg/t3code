@@ -50,6 +50,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as PullRequestWatchReads from "./PullRequestWatchReads.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
@@ -122,6 +123,8 @@ interface LastRead {
   readonly inFlight: boolean;
   readonly pendingChecks?: string;
   readonly remarksComplete: boolean;
+  /** For watches that wake only on checks, whose wake can come from a read without remarks. */
+  readonly withheldRemarks?: ReadonlyArray<PullRequestComment>;
   readonly watches: ReadonlySet<string>;
   readonly status: string | null;
   readonly remarks: string | null;
@@ -148,7 +151,9 @@ interface HeldWake {
   readonly reason?: WatchEndReason;
 }
 
-const watchKey = ({ thread, watch }: WatchTarget) => `${thread.id} ${watch.startedAt}`;
+// Widening a watch must read again to report what it withheld, so what wakes it is part of the key.
+const watchKey = ({ thread, watch }: WatchTarget) =>
+  `${thread.id} ${watch.startedAt} ${watch.wakeOn ?? "all"}`;
 
 type WatchEndReason =
   | "merged"
@@ -270,7 +275,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
     left.checksExpected === right.checksExpected &&
-    left.until === right.until
+    left.until === right.until &&
+    left.wakeOn === right.wakeOn
   );
 }
 
@@ -304,6 +310,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 ) {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const reads = yield* PullRequestWatchReads.PullRequestWatchReads;
   const random = yield* SecureRandom.SecureRandom;
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
@@ -694,7 +701,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
             : providerFailureReason(cause) === "rate-limited"
-              ? Effect.succeed("paused")
+              ? reads
+                  .report(group.key, { failure: { scope: "all", reason: "rate-limited" } })
+                  .pipe(Effect.as("paused"))
               : Effect.logDebug("pull request watch fingerprint failed", {
                   pullRequest: group.key,
                   cause,
@@ -709,7 +718,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const now = yield* Clock.currentTimeMillis;
     const last = lastReads.get(group.key);
     const plan = planRead(group, last, fingerprint, now);
-    if (!plan.detail) return;
+    if (!plan.detail) {
+      // An unchanged fingerprint is the host's answer for checks and remarks alike.
+      if (fingerprint !== null) {
+        const observedAt = fingerprint.observedAt ?? now;
+        yield* reads.report(group.key, { checksReadAt: observedAt, reviewsReadAt: observedAt });
+      }
+      return;
+    }
     const newWatch =
       last === undefined || group.targets.some((target) => !last.watches.has(watchKey(target)));
     let pending = newWatch ? undefined : last.pending;
@@ -727,7 +743,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         Effect.exit(
           plan.activity
             ? pullRequests.activity(reference, pending?.next ?? "conversation").pipe(Effect.asSome)
-            : Effect.succeed(Option.none<ProviderChangeRequestActivity>()),
+            : Effect.succeedNone,
         ),
       ],
       { concurrency: 2 },
@@ -742,6 +758,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         return;
       }
       const reason = providerFailureReason(detailRead.cause);
+      yield* reads.report(group.key, {
+        failure: {
+          scope: "all",
+          reason: reason === "rate-limited" ? "rate-limited" : "unreadable",
+        },
+      });
       if (reason === "rate-limited") return;
       // Transport and host failures can outlast the failure limit; keep the watch for recovery.
       if (reason === "failed") {
@@ -780,17 +802,22 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
 
     // A failed comments read leaves remarks incomplete, so the next pass reads them again;
     // checks, head and conflicts from the detail still reach the evaluator.
-    const readFailed = (cause: Cause.Cause<PullRequestService.PullRequestError>) => {
+    let reviewsFailure: PullRequestWatchReads.PullRequestWatchReadReport["failure"];
+    const readFailed = Effect.fnUntraced(function* (
+      cause: Cause.Cause<PullRequestService.PullRequestError>,
+    ) {
       threadTails.delete(group.key);
-      if (providerFailureReason(cause) === "rate-limited") return Effect.void;
+      const rateLimited = providerFailureReason(cause) === "rate-limited";
+      reviewsFailure = { scope: "reviews", reason: rateLimited ? "rate-limited" : "unreadable" };
+      if (rateLimited) return;
       if (pending) {
         const failures = pending.failures + 1;
         pending = failures >= CURSOR_FAILURE_LIMIT ? undefined : { ...pending, failures };
       }
-      return logFailure("pull request watch activity read failed", { pullRequest: group.key })(
+      yield* logFailure("pull request watch activity read failed", { pullRequest: group.key })(
         cause,
       );
-    };
+    });
     if (Exit.isFailure(activityRead)) yield* readFailed(activityRead.cause);
     const page = Exit.isSuccess(activityRead)
       ? Option.getOrUndefined(activityRead.value)
@@ -861,6 +888,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         }
       }
     }
+    const reviewsRead = plan.activity ? remarks !== null && !reread : fingerprint !== null;
+    yield* reads.report(group.key, {
+      checksReadAt: detail.observedAt ?? now,
+      ...(reviewsRead && {
+        reviewsReadAt: page?.observedAt ?? (plan.activity ? now : (fingerprint?.observedAt ?? now)),
+      }),
+      failure: reviewsFailure,
+    });
     // A fresh host read can still show the commit before the push. Leave those watches
     // unread so the next pass also fetches any remarks they missed.
     const targets = group.targets.filter(
@@ -871,7 +906,18 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
     );
     const running = detail.checks.some((check) => check.status === "pending");
+    const checksOnly = targets.filter(({ watch }) => watch.wakeOn === "checks");
+    const untoldSince = Math.min(
+      ...checksOnly.map(({ watch }) => Date.parse(watch.remarksThrough)),
+    );
+    const withheldRemarks =
+      checksOnly.length === 0
+        ? undefined
+        : (remarks ?? last?.withheldRemarks)?.filter(
+            (remark) => Date.parse(remark.editedAt ?? remark.createdAt) >= untoldSince,
+          );
     lastReads.set(group.key, {
+      ...(withheldRemarks && { withheldRemarks }),
       ...(pending && { pending }),
       ...(deferredThrough !== undefined && { deferredThrough }),
       detailAt: now,
@@ -897,7 +943,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget({ ...group, targets }, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const report = evaluatePullRequestWatch(
+        target.watch,
+        detail,
+        remarks ?? (target.watch.wakeOn === "checks" ? (withheldRemarks ?? null) : null),
+        now,
+      );
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -937,16 +988,37 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     // GitLab's fingerprint sees pipeline changes before its cached detail and checks expire.
     if (last.status !== null) {
       const fingerprint = yield* fingerprintOf(group);
-      if (fingerprint === "paused" || fingerprint?.status === last.status) return;
+      if (fingerprint === "paused") return;
+      if (fingerprint?.status === last.status) {
+        const now = fingerprint.observedAt ?? (yield* Clock.currentTimeMillis);
+        return yield* reads.report(group.key, {
+          checksReadAt: now,
+          ...(last.remarksComplete &&
+            fingerprint.remarks === last.remarks && { reviewsReadAt: now }),
+        });
+      }
       if (fingerprint !== null) return yield* readGroup(group, fingerprint);
     }
     const reference = referenceOf(group);
-    const result = yield* pullRequests.checks(reference);
-    if (
-      !result ||
-      (result.state === "open" && checksFingerprint(result.checks) === last.pendingChecks)
-    )
-      return;
+    const result = yield* pullRequests.checks(reference).pipe(
+      Effect.tapError((error) =>
+        reads.report(group.key, {
+          failure: {
+            scope: "all",
+            reason:
+              providerFailureReason(Cause.fail(error)) === "rate-limited"
+                ? "rate-limited"
+                : "unreadable",
+          },
+        }),
+      ),
+    );
+    if (!result) return;
+    if (result.state === "open" && checksFingerprint(result.checks) === last.pendingChecks) {
+      return yield* reads.report(group.key, {
+        checksReadAt: result.observedAt ?? (yield* Clock.currentTimeMillis),
+      });
+    }
     // Check results carry no head SHA. Confirm the transition against fresh detail before waking.
     yield* pullRequests.invalidate({ reference });
     yield* readGroup(group, null);
@@ -995,7 +1067,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const ending: Array<readonly [WatchTarget, WatchEndReason]> = [];
     for (const target of targets) {
       // Group by project because checkout access differs; one failure must not end another project's watches.
-      const key = `${target.thread.projectId} ${threadPullRequestKeyOf(target.link)}`;
+      const key = PullRequestWatchReads.watchGroupKey(target.thread.projectId, target.link);
       if (trigger === "checks") {
         const last = lastReads.get(key);
         if (last?.pendingChecks === undefined || !last.watches.has(watchKey(target))) continue;
@@ -1020,6 +1092,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       for (const cache of [readFailures, lastReads, threadTails]) {
         for (const key of cache.keys()) if (!byPullRequest.has(key)) cache.delete(key);
       }
+      yield* reads.retain(byPullRequest);
     }
     yield* Effect.forEach(
       ending,
@@ -1051,7 +1124,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     }
     // Every fingerprint is asked for at once so the host can batch them, and each group reads
     // as soon as its own answer lands rather than waiting on the slowest host.
-    const reads = yield* Semaphore.make(GROUP_READS);
+    const readSlots = yield* Semaphore.make(GROUP_READS);
     yield* Effect.forEach(
       groups,
       (group) =>
@@ -1076,7 +1149,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           Effect.flatMap((fingerprint) =>
             fingerprint === "paused"
               ? endMergedSnapshots(group).pipe(Effect.asVoid)
-              : reads.withPermit(
+              : readSlots.withPermit(
                   readGroup(group, fingerprint).pipe(
                     Effect.catchCause(
                       logFailure("pull request watch check failed", { pullRequest: group.key }),

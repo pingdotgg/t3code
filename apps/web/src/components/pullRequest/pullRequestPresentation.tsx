@@ -316,6 +316,13 @@ const CHECKS_STATE_PRESENTATION = {
   { label: string; Icon: typeof CircleCheckIcon; toneClassName: string }
 >;
 
+/** The state in two words, for a row with no room for the sentence. */
+export const CHECKS_STATE_SHORT_LABELS = {
+  passing: msg("Checks passing"),
+  failing: msg("Checks failing"),
+  pending: msg("Checks running"),
+} as const satisfies Record<PullRequestChecksState, string>;
+
 export function pullRequestChecksStatePresentation(
   state: PullRequestChecksState,
   resolve: MessageResolver = mSource,

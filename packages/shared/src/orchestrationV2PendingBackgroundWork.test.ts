@@ -448,6 +448,19 @@ describe("derivePendingBackgroundWork kinds", () => {
       });
       expect(backgroundWorkHoldsCompletion(running)).toBe(true);
 
+      // The agent acts on the next review, which finished checks say nothing about.
+      const reviews = derivePendingBackgroundWork({
+        latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+        providerThreads: [],
+        turnItems: [],
+        pullRequests: [
+          { ...link(1, {}), watch: { ...watch, checksPending: false, wakeOn: "reviews" as const } },
+        ],
+      });
+      expect(reviews).toMatchObject([
+        { description: "Watching for reviews on pull request #1", awaited: true },
+      ]);
+
       // Its watch has yet to wake the agent with the merge, so settling on merge waits for it.
       const merged = derivePendingBackgroundWork({
         latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },

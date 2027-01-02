@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type {
   EnvironmentThreadShell,
@@ -21,12 +22,26 @@ import {
   type SubagentThreadTarget,
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  presentPullRequestWait,
+  presentPullRequestWatchRead,
+  pullRequestAuthorPriority,
+  type PullRequestWaitReason,
+  pullRequestWatchWakeText,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestWatch,
+} from "@t3tools/contracts/threadPullRequest";
 import {
   isPullRequestWatchTask,
   type PendingBackgroundWorkTask,
@@ -49,6 +64,7 @@ import {
 } from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { pullRequests } from "../../state/forge.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { useReconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -72,6 +88,7 @@ import {
   toneColor,
 } from "../pull-requests/pullRequestPresentation.ts";
 import { DiffStats } from "../pull-requests/PullRequestUI.tsx";
+import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 
@@ -80,6 +97,18 @@ const REVIEW_LABELS = {
   approved: msg({ context: "review status badge" })`Approved`,
   "review-required": msg({ context: "review status badge: review required" })`Review`,
 } as const;
+
+const CHECKS_LABELS = {
+  passing: msg("Checks passing"),
+  failing: msg("Checks failing"),
+  pending: msg("Checks running"),
+} as const;
+
+const PULL_REQUEST_WAIT_ICONS: Record<PullRequestWaitReason, string> = {
+  checks: "checklist",
+  reviews: "text.bubble",
+  any: "eye",
+};
 
 const NO_TASKS: ReadonlyArray<PendingBackgroundWorkTask> = [];
 const COLLAPSED_WATCHES = 3;
@@ -456,6 +485,14 @@ const WatchRow = memo(function WatchRow(props: {
         </Text>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <DiffStats additions={pr?.additions ?? 0} deletions={pr?.deletions ?? 0} />
+          {checks === null || !pr?.checksState ? null : (
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <Icon name={checks.icon} size={12} color={toneColor(theme, checks.tone)} />
+              <Text fontSize={11} color={theme.muted}>
+                {m(CHECKS_LABELS[pr.checksState])}
+              </Text>
+            </View>
+          )}
           {props.showRepository && pr !== null ? (
             <Text fontSize={11} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
               {link.repository}
@@ -473,14 +510,48 @@ const WatchRow = memo(function WatchRow(props: {
           )}
         </View>
       </View>
-      {checks === null ? null : (
-        <Icon name={checks.icon} size={15} color={toneColor(theme, checks.tone)} />
-      )}
     </Pressable>
   );
 });
 
+/** What wakes the agent, when the server last looked, and what is wrong if it can't. */
+function WatchDetail(props: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly link: ThreadPullRequestLink;
+  readonly watch: ThreadPullRequestWatch;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const nowMs = useNowMinuteMs();
+  const read = presentPullRequestWatchRead(
+    props.watch,
+    useAtomValue(pullRequests.watchRead(props.environmentId, props.projectId, props.link)),
+    toServerClock(props.environmentId, nowMs),
+    m,
+  );
+  return (
+    <View layout={{ gap: 4, paddingLeft: 26, paddingBottom: 10 }}>
+      <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+        {pullRequestWatchWakeText(props.watch, m)}
+      </Text>
+      {read?.problem ? (
+        <Text fontSize={12} color={theme.warningForeground} numberOfLines={0}>
+          {read.problem}
+        </Text>
+      ) : null}
+      {read === null ? null : (
+        <Text fontSize={12} color={theme.muted}>
+          {read.checked}
+        </Text>
+      )}
+    </View>
+  );
+}
+
 function WatchedPullRequests(props: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | undefined;
   readonly watches: Sections["watches"];
   readonly showRepository: boolean;
   readonly divided: boolean;
@@ -533,12 +604,17 @@ function WatchedPullRequests(props: {
               {item.label}
             </Text>
           ) : (
-            <WatchRow
-              key={item.taskId}
-              link={link}
-              showRepository={props.showRepository}
-              onOpen={props.onOpen}
-            />
+            <View key={item.taskId}>
+              <WatchRow link={link} showRepository={props.showRepository} onOpen={props.onOpen} />
+              {link.watch === undefined || props.projectId === undefined ? null : (
+                <WatchDetail
+                  environmentId={props.environmentId}
+                  projectId={props.projectId}
+                  link={link}
+                  watch={link.watch}
+                />
+              )}
+            </View>
           ),
       )}
     </View>
@@ -680,6 +756,8 @@ export function ThreadBackgroundWorkScreen() {
         {watches.length > 0 ? (
           <WatchedPullRequests
             key="watches"
+            environmentId={environmentId}
+            projectId={projectId}
             watches={watches}
             showRepository={showRepository}
             divided={agents.length + work.length > 0}
@@ -706,6 +784,11 @@ export function BackgroundWorkLines(props: {
   const m = useMessages();
   const { tasks } = usePendingBackgroundWork(props.threadRef, m);
   const { userAction, background } = splitPendingBackgroundWork(tasks, m);
+  const links = useAtomValue(
+    environmentThreadShells.threadShellAtom(props.threadRef),
+    (shell) => shell?.pullRequests,
+  );
+  const wait = presentPullRequestWait({ pendingBackgroundTasks: tasks, pullRequests: links }, m);
   const [stop, setStop] = useState<{
     readonly taskIds: ReadonlyArray<string>;
     readonly accepted: boolean;
@@ -762,8 +845,14 @@ export function BackgroundWorkLines(props: {
       {showBackground ? (
         <BackgroundWorkLine
           threadRef={props.threadRef}
-          icon={background.waiting ? "person.2" : "terminal"}
-          title={background.title}
+          icon={
+            wait !== null
+              ? PULL_REQUEST_WAIT_ICONS[wait.reason]
+              : background.waiting
+                ? "person.2"
+                : "terminal"
+          }
+          title={wait?.title ?? background.title}
           stop={stopControl}
           onClose={props.onClose}
         />

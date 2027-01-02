@@ -238,6 +238,7 @@ export const make = Effect.gen(function* () {
       pullRequestChecks: true,
       issues: true,
       linkedThreadRefreshes: true,
+      pullRequestWatchReads: true,
       issueLinkedThreads: true,
       gitHubIssueSummaries: true,
       guestShareList: true,

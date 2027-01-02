@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
@@ -10,10 +11,17 @@ import {
   subagentThreadTarget,
   type SubagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  presentPullRequestWatchRead,
+  pullRequestAuthorPriority,
+  pullRequestWatchWakeText,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestWatch,
+} from "@t3tools/contracts/threadPullRequest";
 import {
   isPullRequestWatchTask,
   pullRequestWatchTaskId,
@@ -28,11 +36,13 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useChildThreadInputs } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
+import { composerPullRequests } from "../../state/pull-requests";
 import { environmentThreadShells } from "../../state/threads";
 import { useThreadStructureValue } from "../../state/use-thread-detail";
 import { PullRequestDiffStats } from "../pull-requests/PullRequestPresentation";
@@ -300,12 +310,17 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
               </View>
               {(expanded ? watches : watches.slice(0, 3)).map(({ link, item }) =>
                 link ? (
-                  <WatchRow
-                    key={item.taskId}
-                    link={link}
-                    showRepository={showRepository}
-                    onOpen={openPr}
-                  />
+                  <View key={item.taskId}>
+                    <WatchRow link={link} showRepository={showRepository} onOpen={openPr} />
+                    {link.watch && thread ? (
+                      <WatchDetail
+                        environmentId={target.environmentId}
+                        projectId={thread.projectId}
+                        link={link}
+                        watch={link.watch}
+                      />
+                    ) : null}
+                  </View>
                 ) : (
                   <Text key={item.taskId} className="py-2 text-sm">
                     {item.label}
@@ -361,6 +376,37 @@ function BackgroundCommand({
         </View>
       </Pressable>
       {elapsed}
+    </View>
+  );
+}
+
+/** What wakes the agent, when the server last looked, and what is wrong if it can't. */
+function WatchDetail({
+  environmentId,
+  projectId,
+  link,
+  watch,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  link: ThreadPullRequestLink;
+  watch: ThreadPullRequestWatch;
+}) {
+  const m = useMessages();
+  const nowMs = useNowMinuteMs();
+  const read = presentPullRequestWatchRead(
+    watch,
+    useAtomValue(composerPullRequests.watchRead(environmentId, projectId, link)),
+    toServerClock(environmentId, nowMs),
+    m,
+  );
+  return (
+    <View className="gap-1 pb-2.5 pl-6.5">
+      <Text className="text-xs text-foreground-muted">{pullRequestWatchWakeText(watch, m)}</Text>
+      {read?.problem ? (
+        <Text className="text-xs text-warning-foreground">{read.problem}</Text>
+      ) : null}
+      {read ? <Text className="text-xs text-foreground-muted">{read.checked}</Text> : null}
     </View>
   );
 }
@@ -424,6 +470,18 @@ function WatchRow({
             deletions={pr?.deletions ?? 0}
             compact
           />
+          {checks ? (
+            <View className="shrink-0 flex-row items-center gap-1">
+              <SymbolView name={checks.icon} size={12} tintColorClassName={checks.tint} />
+              <Text className="text-2xs text-foreground-muted">
+                {pr?.checksState === "passing"
+                  ? gt`Checks passing`
+                  : pr?.checksState === "failing"
+                    ? gt`Checks failing`
+                    : gt`Checks running`}
+              </Text>
+            </View>
+          ) : null}
           {showRepository && pr?.title ? (
             <Text className="shrink text-2xs text-foreground-muted" numberOfLines={1}>
               {link.repository}
@@ -442,7 +500,6 @@ function WatchRow({
           ) : null}
         </View>
       </View>
-      {checks ? <SymbolView name={checks.icon} size={15} tintColorClassName={checks.tint} /> : null}
     </Pressable>
   );
 }

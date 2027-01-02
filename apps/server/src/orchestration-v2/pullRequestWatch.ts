@@ -233,6 +233,77 @@ function isRoutineBotUpdate(
 export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
   watch.checksPending === true && watch.checksAwaitedSince == null;
 
+/**
+ * A narrowed watch that finds only other news does not wake for it, and does not mark it told
+ * either: the next wake reports what still holds, and so does a watch widened again.
+ */
+function withholdNews(
+  watch: ThreadPullRequestWatch,
+  headMoved: boolean,
+  { changes, next, currentFailures }: PullRequestWatchReport,
+): PullRequestWatchReport {
+  const withheld = new Set(changes.map((change) => change.kind));
+  const told: ThreadPullRequestWatch = headMoved
+    ? {
+        ...watch,
+        failedChecks: [],
+        failedAttemptIds: undefined,
+        passed: false,
+        passedChecks: [],
+        owedChecks: [],
+        awaitingApproval: [],
+        conflicting: false,
+        rebaseRequired: undefined,
+      }
+    : watch;
+  // Keep the last reported attempt for each still-failing check. A retry may
+  // have the same name but a different ID, and both arrays share indices.
+  const stillFailing = new Set(next.failedChecks);
+  const checks =
+    withheld.has("checks-failed") ||
+    withheld.has("checks-passed") ||
+    withheld.has("checks-finished") ||
+    withheld.has("checks-awaiting-approval");
+  return {
+    changes: [],
+    currentFailures,
+    exhausted: false,
+    next: {
+      ...next,
+      ...(checks && {
+        // A failure told before that has since passed is news when it fails again.
+        failedChecks: told.failedChecks.filter((name) => stillFailing.has(name)),
+        failedAttemptIds: told.failedAttemptIds?.filter((_, i) =>
+          stillFailing.has(told.failedChecks[i]!),
+        ),
+        passed: told.passed,
+        passedChecks: told.passedChecks,
+        // Dropping a recovered failure also drops the evidence of a completed rerun.
+        owedChecks: withheld.has("checks-finished") ? next.failedChecks : (told.owedChecks ?? []),
+        awaitingApproval: (next.awaitingApproval ?? []).filter((key) =>
+          told.awaitingApproval?.includes(key),
+        ),
+      }),
+      ...(withheld.has("no-checks") && {
+        checksAwaitedSince: watch.checksAwaitedSince,
+        checksExpected: watch.checksExpected,
+        checksPending: watch.checksPending,
+      }),
+      ...(withheld.has("remarks") && {
+        remarksThrough: watch.remarksThrough,
+        remarkIds: watch.remarkIds,
+        reportedPreMergeFailures: watch.reportedPreMergeFailures,
+      }),
+      ...(withheld.has("conflicting") && { conflicting: told.conflicting }),
+      ...(withheld.has("needs-rebase") && { rebaseRequired: told.rebaseRequired }),
+      ...(withheld.has("merge-queue-removed") && {
+        mergeQueueRemovalId: watch.mergeQueueRemovalId,
+      }),
+      wakes: headMoved ? 0 : watch.wakes,
+    },
+  };
+}
+
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
   detail: Pick<
@@ -521,7 +592,7 @@ export function evaluatePullRequestWatch(
   const commentsOnly = changes.length > 0 && changes.every((change) => change.kind === "remarks");
   const progress = headMoved || (changes.length > 0 && !commentsOnly);
   const wakes = (progress ? 0 : watch.wakes) + (commentsOnly ? 1 : 0);
-  return {
+  const report: PullRequestWatchReport = {
     changes,
     currentFailures: failed,
     next: {
@@ -550,15 +621,20 @@ export function evaluatePullRequestWatch(
       checksPending,
       ...(checksExpected && { checksExpected }),
       ...(watch.until !== undefined && { until: watch.until }),
+      ...(watch.wakeOn !== undefined && { wakeOn: watch.wakeOn }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
   };
+  const wanted =
+    watch.wakeOn === undefined ||
+    changes.some((change) => (change.kind === "remarks") === (watch.wakeOn === "reviews"));
+  return wanted ? report : withholdNews(watch, headMoved, report);
 }
 
 /**
- * Whether the watch is sure to wake its thread: running checks whose end is news, or a merge the
- * agent waits for. Stricter than holding the thread, since a watch can stop holding silently, as
- * when no check ever shows up or a rerun passes again.
+ * Whether the watch is sure to wake its thread: running checks whose end is news, or a merge or
+ * review the agent waits for. Stricter than holding the thread, since a watch can stop holding
+ * silently, as when no check ever shows up or a rerun passes again.
  */
 export function pullRequestWatchWillWake(
   link: Pick<ThreadPullRequestLink, "source" | "snapshot" | "watch">,
@@ -568,7 +644,7 @@ export function pullRequestWatchWillWake(
   // The agent gets no wake for a merge or close it made itself. Until a read shows it here,
   // AgentPullRequestEnds has it.
   if (snapshot !== null && snapshot.state !== "open") return false;
-  if (watch.until === "merged") return true;
+  if (watch.until === "merged" || watch.wakeOn === "reviews") return true;
   if (!pullRequestWatchChecksRunning(watch) || (watch.awaitingApproval ?? []).length > 0) {
     return false;
   }
@@ -843,10 +919,27 @@ export function pullRequestWatchEndMessage(input: {
   };
 }
 
-function watchText(number: number, url: string, lines: readonly string[], exhausted = false) {
+const NARROWED = {
+  checks: "checks, conflicts, or the merge queue",
+  reviews: "comments or reviews",
+} as const;
+
+function watchText(
+  number: number,
+  url: string,
+  lines: readonly string[],
+  wakeOn: ThreadPullRequestWatch["wakeOn"],
+  exhausted = false,
+) {
   return [
     `Update on pull request #${number} (${url}), which T3 Code is watching for you:`,
     ...lines,
+    ...(wakeOn === undefined || exhausted
+      ? []
+      : [
+          "",
+          `This watch wakes you only for ${NARROWED[wakeOn]}, and the merge or close. To wait for anything else, call watch_pull_request with another wakeOn.`,
+        ]),
     "",
     exhausted
       ? `T3 Code stopped watching after ${PULL_REQUEST_WATCH_WAKE_LIMIT} comment-only updates in a row. Call watch_pull_request to watch it again.`
@@ -895,6 +988,7 @@ export function combineQueuedCheckNotice(
         stamp.number,
         link.url,
         approvalLines(batch, ` on ${stamp.headSha.slice(0, 7)}`),
+        link.watch?.wakeOn,
       ),
       notification: { ...message.notification, source: { ...previous, approvalBatch: batch } },
     };
@@ -951,7 +1045,7 @@ export function pullRequestWatchMessage(input: {
   });
   if (exhausted) summary.push("stopped watching");
   return {
-    text: watchText(input.number, input.url, lines, exhausted),
+    text: watchText(input.number, input.url, lines, input.report.next.wakeOn, exhausted),
     notification: {
       source: {
         kind: "monitor",

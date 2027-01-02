@@ -27,6 +27,7 @@ import {
 import { SourceControlFailureReason } from "@t3tools/contracts/sourceControl";
 import {
   PullRequestWatchUntil,
+  PullRequestWatchWakeOn,
   ThreadPullRequestLinkSource,
 } from "@t3tools/contracts/threadPullRequest";
 import * as Schema from "effect/Schema";
@@ -505,14 +506,20 @@ const WatchPullRequestInput = Schema.Struct({
   until: Schema.optional(
     PullRequestWatchUntil.annotate({
       description:
-        'How long this thread stays working. Omit to keep the current value; a new watch starts at "checks". "checks": until checks finish, for a PR you hand to the user. "merged": until it merges, closes or is unwatched, when you act on it yourself, such as merging after approval.',
+        "How long the thread stays working. Use checks (default) for handoff, merged to act on the PR until merge, close or unwatch. Omit to keep the setting.",
+    }),
+  ),
+  wakeOn: Schema.optional(
+    PullRequestWatchWakeOn.annotate({
+      description:
+        "Choose checks for failures, required checks passing, CI blockers and conflicts. Choose reviews for new comments and reviews by others, staying active until unwatched. Use all (default) for both. Omit to keep the scope. Other updates join the next wake.",
     }),
   ),
 });
 
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
-    "Watch an open PR for this thread, linking it if needed. T3 wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Handle old comments first; only new ones wake you. After this call, end your turn. The watch stays on: do not call this again on a wake. A wake is not a merge decision. Check readiness yourself.",
+    "Link and watch an open PR. Handle old comments first. End your turn after this call. Do not rewatch on wake. Check readiness yourself before merging. Merge or close wakes once unless done by CLI.",
   parameters: WatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,

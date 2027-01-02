@@ -58,6 +58,8 @@ Use **Git actions** to commit, push and open a PR. In **Pull requests**, draft c
 
 Manage PRs in **Linked items**. Ask the parent agent to watch a PR or toggle the eye in thread details. Required checks passing, failures, approval requests, reviews, comments, conflicts and merge or closure can wake the agent. Toggle off to stop watching without stopping the thread.
 
+Ask the agent to wait only for CI or only for reviews. Other updates wait until the next wake. A merge or close always wakes the agent. The sidebar shows **Awaiting CI**, **Awaiting review** or **Watching PR**. Open **Details** on the wait card to see what wakes the agent and when T3 Code last checked the PR.
+
 Watching also ends on merge, close, Stop, settlement, archive, ten consecutive comment-only wakes or eight consecutive read failures. Unsupported hosts can save links without tracking status.
 
 ## GitHub stacks
