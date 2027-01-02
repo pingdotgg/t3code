@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -207,6 +208,48 @@ layer("GitLabCli.layer", (it) => {
           ],
         }),
       );
+    }),
+  );
+
+  it.effect("says why a command failed without repeating glab's output", () =>
+    Effect.gen(function* () {
+      // Output of glab 1.124.0, which wraps lines.
+      const cases = [
+        [
+          'Get "https://gitlab.example/api/v4/projects/g%2Fp/merge_requests": dial tcp: lookup  \n  gitlab.example on 127.0.0.53:53: no such host.',
+          "The GitLab host name could not be resolved. Check the host and your network.",
+        ],
+        [
+          "glab: map[message:[Another open merge request already exists for this source branch: !7]]",
+          "An open merge request already exists for this source branch.",
+        ],
+        [
+          "Put https://gitlab.example/api/v4/projects/g%2Fp/merge_requests/7: 422 {message: hunter2}.",
+          "GitLab CLI command failed: GitLab returned HTTP 422.",
+        ],
+        [
+          "glab: 403 Forbidden hunter2 (HTTP 403)",
+          "GitLab CLI command failed: GitLab returned HTTP 403.",
+        ],
+        ["something else hunter2", "GitLab CLI command failed with exit code 1."],
+      ] as const;
+      const glab = yield* GitLabCli.GitLabCli;
+
+      for (const [stderr, detail] of cases) {
+        mockedRun.mockImplementationOnce((input) =>
+          Effect.fail(
+            VcsProcessExitError.fromProcessExit(
+              { operation: input.operation, command: input.command, cwd: input.cwd },
+              { exitCode: 1, stderr, stderrTruncated: false },
+              input.classifyFailure?.(stderr) ?? "command-failed",
+            ),
+          ),
+        );
+        const error = yield* glab
+          .listMergeRequests({ cwd: "/repo", headSelector: "feature", state: "open" })
+          .pipe(Effect.flip);
+        assert.strictEqual(error.detail, detail);
+      }
     }),
   );
 

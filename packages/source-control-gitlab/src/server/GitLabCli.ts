@@ -146,15 +146,48 @@ export class GitLabCliTimeoutError extends Schema.TaggedError<GitLabCliTimeoutEr
   }
 }
 
+const COMMAND_FAILURE_DETAILS = {
+  "merge-request-exists": "An open merge request already exists for this source branch.",
+  "host-not-resolved":
+    "The GitLab host name could not be resolved. Check the host and your network.",
+  "connection-refused": "The GitLab host refused the connection.",
+  "connection-timeout": "The connection to the GitLab host timed out.",
+  "certificate-rejected": "The GitLab host's TLS certificate could not be verified.",
+  "unsupported-option": "This version of glab does not support the command. Update glab and retry.",
+} as const;
+type CommandFailureReason = keyof typeof COMMAND_FAILURE_DETAILS;
+
 export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandError>()(
   "GitLabCliCommandError",
-  { ...gitLabCliExecutionErrorContext, userFacingDetail: Schema.optional(Schema.String) },
+  {
+    ...gitLabCliExecutionErrorContext,
+    userFacingDetail: Schema.optional(Schema.String),
+    exitCode: Schema.optional(Schema.Number),
+    httpStatus: Schema.optional(Schema.Number),
+    reason: Schema.optional(
+      Schema.Literals([
+        "merge-request-exists",
+        "host-not-resolved",
+        "connection-refused",
+        "connection-timeout",
+        "certificate-rejected",
+        "unsupported-option",
+      ]),
+    ),
+  },
 ) {
   get detail(): string {
     // Use the classified failure, never the upstream text, which can include credentials.
-    return isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found"
-      ? RESOURCE_NOT_FOUND
-      : "GitLab CLI command failed.";
+    if (isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found") {
+      return RESOURCE_NOT_FOUND;
+    }
+    if (this.reason !== undefined) return COMMAND_FAILURE_DETAILS[this.reason];
+    if (this.httpStatus !== undefined) {
+      return `GitLab CLI command failed: GitLab returned HTTP ${this.httpStatus}.`;
+    }
+    return this.exitCode === undefined
+      ? "GitLab CLI command failed."
+      : `GitLab CLI command failed with exit code ${this.exitCode}.`;
   }
 
   override get message(): string {
@@ -180,7 +213,7 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
           case "not-found":
           case "command-failed":
           case undefined:
-            return new GitLabCliCommandError({ ...context, cause });
+            return new GitLabCliCommandError({ ...context, exitCode: cause.exitCode, cause });
         }
       },
       VcsProcessTimeoutError: (cause) =>
@@ -544,6 +577,31 @@ const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind | null =
   return null;
 };
 
+// glab wraps its errors at the terminal width, so any space in them can be a line break.
+const COMMAND_FAILURE_PATTERNS: ReadonlyArray<readonly [CommandFailureReason, RegExp]> = [
+  ["merge-request-exists", /open\s+merge\s+request\s+already\s+exists/i],
+  ["host-not-resolved", /no\s+such\s+host|failure\s+in\s+name\s+resolution/i],
+  ["connection-refused", /connection\s+refused|actively\s+refused/i],
+  ["connection-timeout", /i\/o\s+timeout|deadline\s+exceeded|handshake\s+timeout/i],
+  ["certificate-rejected", /x509:/i],
+  ["unsupported-option", /unknown\s+(?:flag|shorthand\s+flag|command)/i],
+];
+
+// `glab api` prints `(HTTP 409)` or `HTTP 409`; other commands print `409 {message: ...}`.
+const HTTP_STATUS = /\bHTTP\s+([45]\d\d)\b|\b([45]\d\d)\s+\{/;
+
+const describeCommandFailure = (
+  stderr: string,
+): { readonly reason?: CommandFailureReason; readonly httpStatus?: number } => {
+  // The error comes last, and is short.
+  const text = stderr.slice(-4_096);
+  const reason = COMMAND_FAILURE_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0];
+  if (reason !== undefined) return { reason };
+  const match = HTTP_STATUS.exec(text);
+  const status = match?.[1] ?? match?.[2];
+  return status === undefined ? {} : { httpStatus: Number(status) };
+};
+
 /**
  * These are the login for glab's default host (GITLAB_HOST, else gitlab.com). glab would use
  * them for whichever host a command resolves to, so a command for any other host runs without
@@ -697,8 +755,9 @@ export const make = Effect.gen(function* () {
       namedHosts.length > 0
         ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
         : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
-    // The process error drops stderr, so note here which limit refused the request.
+    // The process error drops stderr, so note here which limit refused the request, or what failed.
     let endpointOnly = false;
+    let failure: ReturnType<typeof describeCommandFailure> = {};
     return yield* process
       .run({
         operation: "GitLabCli.execute",
@@ -712,7 +771,9 @@ export const make = Effect.gen(function* () {
         },
         classifyFailure: (stderr) => {
           endpointOnly = isEndpointLimit(stderr);
-          return classifyGlabFailure(stderr);
+          const kind = classifyGlabFailure(stderr);
+          if (kind === null) failure = describeCommandFailure(stderr);
+          return kind;
         },
         notFoundDetail: RESOURCE_NOT_FOUND,
         timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -722,6 +783,16 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError((cause) => {
           const error = mapError(cause);
+          if (error._tag === "GitLabCliCommandError") {
+            return new GitLabCliCommandError({
+              operation: error.operation,
+              command: error.command,
+              cwd: error.cwd,
+              exitCode: error.exitCode,
+              cause,
+              ...failure,
+            });
+          }
           return endpointOnly && error._tag === "GitLabCliRateLimitError"
             ? new GitLabCliRateLimitError({
                 operation: error.operation,
