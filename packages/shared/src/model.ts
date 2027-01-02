@@ -453,14 +453,10 @@ export function getProviderOptionCurrentLabel(
   if (!descriptor) {
     return undefined;
   }
-  if (descriptor.type === "boolean") {
-    return typeof descriptor.currentValue === "boolean"
-      ? descriptor.currentValue
-        ? "On"
-        : "Off"
-      : undefined;
-  }
   const currentValue = getProviderOptionCurrentValue(descriptor, selection, reportedSelection);
+  if (descriptor.type === "boolean") {
+    return typeof currentValue === "boolean" ? (currentValue ? "On" : "Off") : undefined;
+  }
   return (
     descriptor.options.find((option) => option.id === currentValue)?.label ??
     (getReportedOptionValue(descriptor.id, selection, reportedSelection) === "default"
@@ -481,7 +477,7 @@ export function serviceTierSpeed(
   return option.label === "Fast" ? "fast" : option.label === "Ultrafast" ? "ultrafast" : null;
 }
 
-export function buildProviderOptionSelectionsFromDescriptors(
+function buildProviderOptionSelectionsFromDescriptors(
   descriptors: ReadonlyArray<ProviderOptionDescriptor> | null | undefined,
 ): Array<ProviderOptionSelection> | undefined {
   if (!descriptors || descriptors.length === 0) {

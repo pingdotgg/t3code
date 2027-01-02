@@ -2,7 +2,7 @@ import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
   getTraitSelectChange,
-  replaceDescriptorCurrentValue,
+  pickProviderOption,
   selectableProviderOptionChoices,
   isReasoningSelect,
 } from "@t3tools/client-runtime/model-traits";
@@ -12,8 +12,8 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import {
-  buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
+  getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
   resolveSelectableModel,
@@ -174,6 +174,7 @@ function getSelectedTraits(
   return {
     caps,
     descriptors,
+    selections: modelOptions,
     selectDescriptors,
     booleanDescriptors,
     primarySelectDescriptor,
@@ -360,6 +361,8 @@ export function useTraitsSelection({
       selected.ultrathinkPromptControlled && descriptor.id === selected.primarySelectDescriptor?.id
         ? "ultrathink"
         : (getDescriptorStringValue(descriptor, modelSelection, reportedModelSelection) ?? ""),
+    booleanValue: (descriptor: Extract<ProviderOptionDescriptor, { type: "boolean" }>) =>
+      getProviderOptionCurrentValue(descriptor, modelSelection, reportedModelSelection) === true,
     currentLabel: (descriptor: ProviderOptionDescriptor) =>
       getProviderOptionCurrentLabel(descriptor, modelSelection, reportedModelSelection),
     changeSelect: (
@@ -376,9 +379,7 @@ export function useTraitsSelection({
     },
     changeBoolean: (descriptorId: string, value: boolean) => {
       updateModelOptions(
-        buildProviderOptionSelectionsFromDescriptors(
-          replaceDescriptorCurrentValue(selected.descriptors, descriptorId, value),
-        ),
+        pickProviderOption(selected.descriptors, selected.selections, descriptorId, value),
       );
     },
   };
@@ -483,7 +484,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl({
               {descriptor.label}
             </div>
             <MenuRadioGroup
-              value={descriptor.currentValue === true ? "on" : "off"}
+              value={traits.booleanValue(descriptor) ? "on" : "off"}
               onValueChange={(value) => traits.changeBoolean(descriptor.id, value === "on")}
             >
               {(["on", "off"] as const).map((value) => (

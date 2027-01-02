@@ -1,4 +1,4 @@
-import { replaceDescriptorCurrentValue } from "@t3tools/client-runtime/model-traits";
+import { pickProviderOption } from "@t3tools/client-runtime/model-traits";
 import type {
   ModelCapabilities,
   ProviderOptionDescriptor,
@@ -7,11 +7,7 @@ import type {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
-import {
-  buildProviderOptionSelectionsFromDescriptors,
-  getProviderOptionDescriptors,
-  withImplicitFastModeDefault,
-} from "@t3tools/shared/model";
+import { getProviderOptionDescriptors, withImplicitFastModeDefault } from "@t3tools/shared/model";
 
 export function resolveProviderOptionDescriptors(input: {
   readonly capabilities: ModelCapabilities | null | undefined;
@@ -22,8 +18,18 @@ export function resolveProviderOptionDescriptors(input: {
   }
   return getProviderOptionDescriptors({
     caps: input.capabilities,
-    selections: withImplicitFastModeDefault(input.capabilities, input.selections),
+    selections: resolveProviderOptionSelections(input),
   });
+}
+
+/** The thread's picks as the option controls show them, with an unset Fast spelled out as off. */
+export function resolveProviderOptionSelections(input: {
+  readonly capabilities: ModelCapabilities | null | undefined;
+  readonly selections: ReadonlyArray<ProviderOptionSelection> | null | undefined;
+}): ReadonlyArray<ProviderOptionSelection> | undefined {
+  return input.capabilities
+    ? withImplicitFastModeDefault(input.capabilities, input.selections)
+    : (input.selections ?? undefined);
 }
 
 /** Spells out the Fast off the picker shows, or a provider such as Cursor applies its own default. */
@@ -45,6 +51,7 @@ export function withImplicitFastModeSelection(
 
 export function applyProviderOptionSelection(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  selections: ReadonlyArray<ProviderOptionSelection> | null | undefined,
   change: ProviderOptionSelection,
 ): ReadonlyArray<ProviderOptionSelection> | null {
   const descriptor = descriptors.find((candidate) => candidate.id === change.id);
@@ -60,9 +67,5 @@ export function applyProviderOptionSelection(
     return null;
   }
 
-  return (
-    buildProviderOptionSelectionsFromDescriptors(
-      replaceDescriptorCurrentValue(descriptors, change.id, change.value),
-    ) ?? []
-  );
+  return pickProviderOption(descriptors, selections, change.id, change.value) ?? [];
 }

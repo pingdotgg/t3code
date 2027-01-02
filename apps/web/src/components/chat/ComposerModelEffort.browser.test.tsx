@@ -125,6 +125,26 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
   await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
 });
 
+// regression: #71137 the catalog holds whichever session on the provider reported last
+it("shows an unpicked switch at its session's value and saves only the option that was picked", async () => {
+  const saved: Array<ReadonlyArray<ProviderOptionSelection> | undefined> = [];
+  const traits: TraitsSelectionInput = {
+    ...traitsInput([], (next) => saved.push(next)),
+    reportedModelSelection: {
+      instanceId: ProviderInstanceId.make("devin"),
+      model: "fusion",
+      options: [{ id: "auto_approve", value: true }],
+    },
+  };
+  await using screen = await render(<ComposerEffortColumn traits={traits} />, { router: false }); // no routes involved
+  await expect
+    .element(screen.getByRole("switch", { name: "Auto-approve tools" }))
+    .toHaveAttribute("aria-checked", "true");
+
+  await userEvent.click(screen.getByRole("radio", { name: "High" }));
+  expect(saved).toEqual([[{ id: "thought_level", value: "high" }]]);
+});
+
 it("moves between effort and option rows with arrow keys in a thread pop-out", async () => {
   const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
   if (popoutWindow === null) throw new Error("expected pop-out window to open");

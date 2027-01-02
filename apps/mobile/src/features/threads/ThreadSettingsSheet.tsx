@@ -73,7 +73,10 @@ import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-mem
 import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
-import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
+import {
+  resolveProviderOptionDescriptors,
+  resolveProviderOptionSelections,
+} from "../../lib/providerOptions";
 import {
   rememberModelOptions,
   withRememberedModelOptions,
@@ -521,10 +524,12 @@ function ThreadSettingsSessionProvider(
   );
   const appliedModel =
     providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ?? null;
-  const displayedDescriptors = resolveProviderOptionDescriptors({
+  const displayedOptions = {
     capabilities: appliedModel?.capabilities,
     selections: props.selectedModel?.options,
-  });
+  };
+  const displayedDescriptors = resolveProviderOptionDescriptors(displayedOptions);
+  const displayedSelections = resolveProviderOptionSelections(displayedOptions);
   const promptTraits = getPromptControlledTraits(displayedDescriptors, props.prompt);
   // The sheet mounts when it opens, which asks again once the last answer is a few seconds old.
   const runtimeModeLimitsFor = (model: ModelOption | null) =>
@@ -553,7 +558,11 @@ function ThreadSettingsSessionProvider(
     const change =
       descriptor?.type === "select" && typeof value === "string"
         ? getTraitSelectChange(
-            { ...promptTraits, descriptors: displayedDescriptors },
+            {
+              ...promptTraits,
+              descriptors: displayedDescriptors,
+              selections: displayedSelections,
+            },
             descriptor,
             props.prompt,
             value,
@@ -565,7 +574,7 @@ function ThreadSettingsSessionProvider(
     }
     const next = change
       ? (change.modelOptions ?? [])
-      : applyProviderOptionSelection(displayedDescriptors, { id, value });
+      : applyProviderOptionSelection(displayedDescriptors, displayedSelections, { id, value });
     if (next) props.onUpdateOptionSelections(next);
   };
 
@@ -1007,7 +1016,13 @@ function ThreadSettingsOptionsItem(props: {
               <SwitchRow
                 isLast={isLast}
                 label={descriptor.label}
-                value={descriptor.currentValue ?? false}
+                value={
+                  getProviderOptionCurrentValue(
+                    descriptor,
+                    session.displayedModelSelection,
+                    session.reportedModelSelection,
+                  ) === true
+                }
                 onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
               />
             </Animated.View>

@@ -524,7 +524,7 @@ function OptionSwitchRow(props: {
 }) {
   const gt = useGT();
   const { descriptor, traits } = props;
-  const checked = descriptor.currentValue === true;
+  const checked = traits.booleanValue(descriptor);
   return (
     <label className={cn(OPTION_ROW, "has-focus-visible:bg-foreground/[0.09]")}>
       <OptionRowText

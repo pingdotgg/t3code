@@ -1,7 +1,7 @@
-import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  buildProviderOptionSelectionsFromDescriptors,
+  buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
   isClaudeUltrathinkPrompt,
@@ -28,7 +28,7 @@ export function isReasoningSelect(
   return descriptor.type === "select" && isReasoningControl(descriptor);
 }
 
-export function replaceDescriptorCurrentValue(
+function replaceDescriptorCurrentValue(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
   descriptorId: string,
   currentValue: string | boolean | undefined,
@@ -49,6 +49,29 @@ export function replaceDescriptorCurrentValue(
     ),
     [{ id: descriptorId }],
   );
+}
+
+/**
+ * The thread's own picks with one option set, plus any option that pick moved. An option the
+ * thread never picked stays unsaved: the catalog shows whichever session reported last for it.
+ */
+export function pickProviderOption(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  selections: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+  descriptorId: string,
+  value: string | boolean,
+): Array<ProviderOptionSelection> | undefined {
+  const next = replaceDescriptorCurrentValue(descriptors, descriptorId, value);
+  return buildExplicitProviderOptionSelectionsFromDescriptors(next, [
+    ...(selections ?? []),
+    { id: descriptorId, value },
+    ...next.flatMap((descriptor, index) => {
+      const moved = getProviderOptionCurrentValue(descriptor);
+      return descriptor === descriptors[index] || moved === undefined
+        ? []
+        : [{ id: descriptor.id, value: moved }];
+    }),
+  ]);
 }
 
 export function getDescriptorStringValue(
@@ -82,6 +105,8 @@ export function getPromptControlledTraits(
 export function getTraitSelectChange(
   selected: ReturnType<typeof getPromptControlledTraits> & {
     descriptors: ReadonlyArray<ProviderOptionDescriptor>;
+    /** The thread's own picks the descriptors were built from. */
+    selections: ReadonlyArray<ProviderOptionSelection> | null | undefined;
   },
   descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
   prompt: string,
@@ -95,8 +120,11 @@ export function getTraitSelectChange(
       isPrimary && selected.ultrathinkPromptControlled
         ? prompt.replace(/^Ultrathink:\s*/i, "")
         : prompt,
-    modelOptions: buildProviderOptionSelectionsFromDescriptors(
-      replaceDescriptorCurrentValue(selected.descriptors, descriptor.id, value),
+    modelOptions: pickProviderOption(
+      selected.descriptors,
+      selected.selections,
+      descriptor.id,
+      value,
     ),
   };
 }
@@ -147,7 +175,11 @@ export function buildTraitsTriggerDisplay(
       input.ultrathinkPromptControlled && descriptor.id === input.primarySelectDescriptorId
         ? "Ultrathink"
         : descriptor.type === "boolean"
-          ? descriptor.currentValue === true
+          ? getProviderOptionCurrentValue(
+              descriptor,
+              input.modelSelection,
+              input.reportedModelSelection,
+            ) === true
             ? resolve(msg`${{ label: descriptor.label }} On`)
             : resolve(msg`${{ label: descriptor.label }} Off`)
           : (getProviderOptionCurrentLabel(

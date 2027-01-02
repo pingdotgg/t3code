@@ -1,7 +1,91 @@
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildTraitsTriggerDisplay, getDescriptorStringValue } from "./modelTraits.ts";
+import {
+  buildTraitsTriggerDisplay,
+  getDescriptorStringValue,
+  getPromptControlledTraits,
+  getTraitSelectChange,
+  pickProviderOption,
+} from "./modelTraits.ts";
+
+// regression: #71137 the catalog holds whichever session on the provider reported last
+describe("options another session on the provider last reported", () => {
+  const instanceId = ProviderInstanceId.make("acp");
+  const effort: ProviderOptionDescriptor = {
+    id: "effort",
+    label: "Effort",
+    type: "select",
+    options: ["low", "high"].map((id) => ({ id, label: id })),
+    currentValue: "high",
+  };
+  const autonomy: ProviderOptionDescriptor = {
+    id: "autonomy",
+    label: "Autonomy",
+    type: "select",
+    options: ["low", "high"].map((id) => ({ id, label: id })),
+    currentValue: "high",
+  };
+  const web: ProviderOptionDescriptor = {
+    id: "web",
+    label: "Web",
+    type: "boolean",
+    currentValue: true,
+  };
+  const descriptors = [effort, autonomy, web];
+
+  it("saves the picked option and the thread's earlier picks, not the catalog's other values", () => {
+    expect(
+      getTraitSelectChange(
+        { ...getPromptControlledTraits(descriptors, ""), descriptors, selections: undefined },
+        effort,
+        "",
+        "low",
+      )?.modelOptions,
+    ).toEqual([{ id: "effort", value: "low" }]);
+    expect(
+      pickProviderOption(descriptors, [{ id: "effort", value: "high" }], "web", false),
+    ).toEqual([
+      { id: "effort", value: "high" },
+      { id: "web", value: false },
+    ]);
+  });
+
+  it("saves an option the pick had to move", () => {
+    const conflicting: ReadonlyArray<ProviderOptionDescriptor> = [
+      {
+        ...effort,
+        currentValue: "low",
+        options: [
+          { id: "low", label: "low" },
+          { id: "high", label: "high", conflictsWith: [{ id: "web", value: true }] },
+        ],
+      },
+      web,
+    ];
+    expect(pickProviderOption(conflicting, undefined, "effort", "high")).toEqual([
+      { id: "effort", value: "high" },
+      { id: "web", value: false },
+    ]);
+  });
+
+  it("shows an unpicked switch at its own session's value", () => {
+    const selection = { instanceId, model: "m" };
+    const reported = { ...selection, options: [{ id: "web", value: false }] };
+    expect(getProviderOptionCurrentValue(web, selection, reported)).toBe(false);
+    expect(
+      buildTraitsTriggerDisplay({
+        descriptors: [web],
+        primarySelectDescriptorId: null,
+        ultrathinkPromptControlled: false,
+        modelSelection: selection,
+        reportedModelSelection: reported,
+      }).label,
+    ).toBe("Web Off");
+  });
+});
 
 describe("buildTraitsTriggerDisplay", () => {
   it.each([
