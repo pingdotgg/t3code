@@ -60,13 +60,13 @@ export type AddProjectRoutes = {
   };
   AddProjectLocal: {
     readonly environmentId: EnvironmentId;
-    /** Picks where New project creates, starting in this folder ("" for the usual start). */
+    /** Picks where New project creates, starting in this folder ("" for the projects folder). */
     readonly newProjectParent?: string;
   };
   AddProjectNew:
     | {
         readonly environmentId?: EnvironmentId;
-        /** Folder just picked for `environmentId`; without one the project goes in the last one used. */
+        /** Folder picked for this project on `environmentId`; "" for the projects folder. */
         readonly newProjectParent?: string;
       }
     | undefined;

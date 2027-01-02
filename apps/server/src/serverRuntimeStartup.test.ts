@@ -383,7 +383,6 @@ const layerStartupDependencies = (options: {
       })),
     ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
     ManagedProjectFolders.layer.pipe(
-      Layer.provide(layerWorkspacePaths),
       Layer.provide(Layer.mergeAll(layerProjectService, layerWorkflow, layerGit)),
       Layer.provide(layerCoreBase),
     ),

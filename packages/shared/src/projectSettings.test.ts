@@ -228,14 +228,13 @@ describe("resolveNewThreadEnvMode", () => {
         newProjectsRoot: "c:/data/projects",
       }),
     ).toBe("local");
-  });
-
-  it("tells a project T3 created in a chosen folder from the repos already there", () => {
-    const existing = { ...newProject, workspaceRoot: "/code/pinball-stats" };
-    const created = { ...existing, projectId: namedProjectId("1") };
-    expect(resolveNewThreadEnvMode(existing)).toBe("worktree");
-    expect(resolveNewThreadEnvMode(created)).toBe("local");
-    expect(resolveNewThreadEnvMode({ ...created, projectHasThreads: true })).toBe("worktree");
+    expect(
+      resolveNewThreadEnvMode({
+        ...newProject,
+        projectId: namedProjectId("1"),
+        workspaceRoot: "/home/me/code/pinball-stats",
+      }),
+    ).toBe("local");
   });
 
   it("keeps the configured default once the project has a thread or is not a new project", () => {

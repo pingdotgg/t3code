@@ -75,7 +75,7 @@ export function useNewProject() {
     input: {
       readonly environmentId: EnvironmentId;
       readonly name: string;
-      readonly parentDirectory: string | null;
+      readonly parentDirectory: string | undefined;
       readonly publishTo: NewProjectPublishTarget | null;
     },
     openProject: (projectRef: ScopedProjectRef, project: EnvironmentProject) => Promise<void>,
@@ -84,7 +84,7 @@ export function useNewProject() {
       environmentId: input.environmentId,
       input: {
         name: input.name,
-        ...(input.parentDirectory === null ? {} : { parentDirectory: input.parentDirectory }),
+        ...(input.parentDirectory === undefined ? {} : { parentDirectory: input.parentDirectory }),
       },
     });
     if (result._tag === "Failure") {

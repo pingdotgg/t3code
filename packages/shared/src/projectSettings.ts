@@ -247,15 +247,16 @@ export function mergeProjectDisabledSkills(
   return [...disabled.values()].sort();
 }
 
-// A folder the user picked also holds their own repos, so its path cannot tell which ones T3 created.
-const NAMED_PROJECT_ID_PREFIX = "named-project-";
-export const namedProjectId = (uuid: string) => ProjectId.make(`${NAMED_PROJECT_ID_PREFIX}${uuid}`);
+// A projects folder the user chose also holds repos they added, so only the ID marks a named project.
+const NAMED_PROJECT_PREFIX = "named-project-";
+export const namedProjectId = (uuid: string) => ProjectId.make(`${NAMED_PROJECT_PREFIX}${uuid}`);
 
 /** New name-only projects use their checkout until the first thread, even when the default is worktree. */
 export function resolveNewThreadEnvMode(input: {
   readonly projectId: ProjectId | null;
   readonly projectSettings: ResolvedProjectSettings<ResolvedServerSettings>;
   readonly workspaceRoot: string | null;
+  /** T3's own projects folder, which identifies named projects created before `namedProjectId`. */
   readonly newProjectsRoot: string | null | undefined;
   readonly projectHasThreads: boolean;
 }): ThreadEnvMode {
@@ -268,8 +269,7 @@ export function resolveNewThreadEnvMode(input: {
   ) {
     return configured;
   }
-  if (input.projectId?.startsWith(NAMED_PROJECT_ID_PREFIX)) return "local";
-  // Projects created before the ID prefix are recognized by their folder.
+  if (input.projectId?.startsWith(NAMED_PROJECT_PREFIX)) return "local";
   if (input.newProjectsRoot == null) return configured;
   const root = normalizeProjectPathForComparison(input.newProjectsRoot);
   const folder = normalizeProjectPathForComparison(input.workspaceRoot);

@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
+  OrchestrationV2DelegatedFrom,
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -20,7 +21,6 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -31,7 +31,6 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
-import * as ServerConfig from "../../../config.ts";
 import { ClaudeProviderCapabilities } from "../../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -382,9 +381,12 @@ it.effect(
           readonly overrideModel?: ModelSelection;
           readonly hostedAppUrl?: string;
           readonly refusedByCeiling?: true;
+          readonly linked?: true;
+          readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
         },
       ) {
-        const { targeted, overrideModel, hostedAppUrl, refusedByCeiling, ...input } = params;
+        const { targeted, overrideModel, hostedAppUrl, refusedByCeiling, linked, ...input } =
+          params;
         const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
         return yield* Effect.scoped(
           Effect.gen(function* () {
@@ -395,6 +397,7 @@ it.effect(
               ...(overrideModel === undefined ? {} : { overrideModel }),
               ...(hostedAppUrl === undefined ? {} : { hostedAppUrl }),
               ...(refusedByCeiling === undefined ? {} : { refusedByCeiling }),
+              ...(linked === undefined ? {} : { linked }),
             });
             const result = yield* call(
               "t3_thread_launch",
@@ -465,6 +468,20 @@ it.effect(
         runtimeMode: "auto",
       });
       expect(requested.launched[0]?.runtimeMode).toBe("auto");
+
+      // Over a link, only a delegated task has a parent whose mode it takes instead of the default.
+      const linked = yield* launchWith("full-access", "auto", { title: "Fix", linked: true });
+      expect(linked.launched[0]?.runtimeMode).toBe("auto");
+      const delegated = yield* launchWith("full-access", "auto", {
+        title: "Fix",
+        linked: true,
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread:parent"),
+          title: "Parent",
+        },
+      });
+      expect(delegated.launched[0]?.runtimeMode).toBe("full-access");
 
       const escalated = yield* launchWith("auto-accept-edits", "auto-accept-edits", {
         title: "Fix",
@@ -1223,55 +1240,6 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
         modelSelection: fallbackModel,
       });
       expect(launched[0]?.modelSelection).toEqual(fallbackModel);
-    }),
-  ),
-);
-
-it.effect("an agent starts a project in the default folder, or in the last one named", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { built, call } = yield* clientLaunchHarness({
-        runtimeModeCeiling: "full-access",
-        launched: [],
-      });
-      const fs = Context.get(built, FileSystem.FileSystem);
-      const path = Context.get(built, Path.Path);
-      const { baseDir } = Context.get(built, ServerConfig.ServerConfig);
-      const parentDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-picked-folder-" });
-      const create = (args: {
-        readonly parentDirectory?: string;
-        readonly workspaceRoot?: string;
-      }) =>
-        call("t3_project_create", { title: "Pinball Stats", ...args }).pipe(
-          Effect.map((results) => results.at(-1)?.result),
-        );
-
-      expect(yield* create({})).toMatchObject({
-        workspaceRoot: path.join(baseDir, "projects", "pinball-stats"),
-      });
-      expect(yield* create({ parentDirectory })).toMatchObject({
-        title: "Pinball Stats",
-        workspaceRoot: path.join(yield* fs.realPath(parentDirectory), "pinball-stats"),
-      });
-      expect(yield* create({})).toMatchObject({
-        workspaceRoot: path.join(yield* fs.realPath(parentDirectory), "pinball-stats-2"),
-      });
-
-      const missing = path.join(baseDir, "missing");
-      expect(yield* create({ parentDirectory: missing })).toMatchObject({
-        code: "orchestration_error",
-        message: expect.stringContaining(missing),
-      });
-      expect(yield* fs.exists(missing)).toBe(false);
-
-      expect(yield* create({ parentDirectory, workspaceRoot: parentDirectory })).toMatchObject({
-        code: "invalid_request",
-        message: expect.stringContaining("not both"),
-      });
-      expect((yield* fs.readDirectory(parentDirectory)).toSorted()).toEqual([
-        "pinball-stats",
-        "pinball-stats-2",
-      ]);
     }),
   ),
 );

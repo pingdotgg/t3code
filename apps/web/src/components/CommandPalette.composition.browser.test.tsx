@@ -4,11 +4,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { PICKED_NEW_PROJECT_PARENT } from "@t3tools/client-runtime/operations/projects";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { act, render, stubGlobal } from "../../test/render";
@@ -67,17 +63,8 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
 
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
-  useAtomValue: (atom: unknown) => {
-    if (atom === primaryServerKeybindingsAtom) return DEFAULT_RESOLVED_KEYBINDINGS;
-    const pickParent = projectEnvironment.createNew.permissionAtom(
-      environmentId,
-      PICKED_NEW_PROJECT_PARENT,
-    );
-    if (atom !== pickParent) return [];
-    return clientRpcRequiredScopes(WS_METHODS.projectsCreateNew, PICKED_NEW_PROJECT_PARENT).every(
-      (scope) => scope !== scopes.denied,
-    );
-  },
+  useAtomValue: (atom: unknown) =>
+    atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
 }));
 vi.mock("./ProjectFavicon", async (original) => ({
   ...(await original<typeof import("./ProjectFavicon")>()),
@@ -141,10 +128,7 @@ vi.mock("../state/environments", async (original) => ({
             platform: { os: "linux" },
             capabilities: { projectCloneTracking: true, newProjectParentDirectory: true },
           },
-          settings: {
-            addProjectBaseDirectory: "/workspace/",
-            newProjectParentDirectory: "/last/used",
-          },
+          settings: { addProjectBaseDirectory: "/workspace/" },
           newProjectsRoot: "/workspace/",
           providers: [],
         },
@@ -274,7 +258,7 @@ it("rejects a picked POSIX folder whose name ends in a space instead of adding i
   expect(scopes.openDraft).not.toHaveBeenCalled();
 });
 
-it("creates a new project in a folder picked with the native dialog", async () => {
+it("creates one project in a picked folder, only on the environment it was picked for", async () => {
   setup();
   scopes.hasRemote = true;
   using _bridge = stubGlobal("desktopBridge", {
@@ -282,19 +266,32 @@ it("creates a new project in a folder picked with the native dialog", async () =
     pickFolder: async () => "/picked/code",
   });
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  const pick = async () => {
+    await page.getByText("Project location", { exact: true }).click();
+    await act(() =>
+      (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
+    );
+    await expect
+      .element(page.getByText("Creates /picked/code/my-app on This device"))
+      .toBeVisible();
+  };
   await act(() => openCommandPalette({ open: "add-project" }));
   await page.getByText("This device").first().click();
   await page.getByText("New project", { exact: true }).click();
   await page.getByRole("combobox").fill("My App");
-  await expect.element(page.getByText("Creates /last/used/my-app on This device")).toBeVisible();
+  await pick();
   await page.getByText("Project location", { exact: true }).click();
-  await expect.element(page.getByText("Use default", { exact: true })).toBeVisible();
-  await act(() =>
-    (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
-  );
-  // Choosing the environment already in use keeps the folder.
+  await page.getByText("Use default", { exact: true }).click();
+  await expect.element(page.getByText("Creates /workspace/my-app on This device")).toBeVisible();
+
+  await pick();
+  await page.getByText("Build machine").first().click();
+  await expect.element(page.getByText("Creates /remote/my-app on Build machine")).toBeVisible();
+  // This environment's server is too old to use a picked folder.
+  expect(page.getByText("Project location", { exact: true }).query()).toBeNull();
+
   await page.getByText("This device").first().click();
-  await expect.element(page.getByText("Creates /picked/code/my-app on This device")).toBeVisible();
+  await pick();
   await act(() =>
     (page.getByRole("button", { name: /^Create/ }).element() as HTMLButtonElement).click(),
   );
@@ -303,16 +300,6 @@ it("creates a new project in a folder picked with the native dialog", async () =
       expect.objectContaining({ input: { name: "My App", parentDirectory: "/picked/code" } }),
     ),
   );
-});
-
-it("offers no project location, and ignores a saved one, without permission to create there", async () => {
-  setup(AuthOrchestrationOperateScope);
-  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-  await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByText("New project", { exact: true }).click();
-  await page.getByRole("combobox").fill("My App");
-  await expect.element(page.getByText("Creates /workspace/my-app")).toBeVisible();
-  expect(page.getByText("Project location", { exact: true }).query()).toBeNull();
 });
 
 it.each([
