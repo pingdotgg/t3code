@@ -294,3 +294,16 @@ it("keeps the partly selected first block of another window's selection", () => 
     frame.remove();
   }
 });
+
+it("keeps out-of-range ordered list numbers and single-escaped pipes inside details in a table cell", () => {
+  const root = document.createElement("div");
+  root.innerHTML = `<table><thead><tr><th>Steps</th></tr></thead><tbody><tr><td>
+    <div data-markdown-details="" data-markdown-details-open="true">
+      <button data-markdown-details-summary=""><svg aria-hidden="true"></svg><span>More | info</span></button>
+      <div><div data-markdown-details-content=""><ol start="-1"><li>alpha | one</li><li>beta</li></ol></div></div>
+    </div>
+  </td></tr></tbody></table>`;
+  expect(serializeTableElementToMarkdown(root.querySelector("table")!)).toBe(
+    "| Steps |\n| --- |\n| <details open> <summary>More \\| info</summary> -1. alpha \\| one 0. beta </details> |",
+  );
+});

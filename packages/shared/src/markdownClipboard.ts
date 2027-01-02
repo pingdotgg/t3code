@@ -288,14 +288,18 @@ function summaryText(node: Node | null): string | undefined {
   return elementScriptNumber(node as Element, text) ?? text;
 }
 
-function serializeDetails(details: Element): string {
+function serializeDetails(details: Element, inTableCell: boolean): string {
   const summary =
     summaryText(details.querySelector(":scope > [data-markdown-details-summary]"))?.trim() ??
     "Details";
+  const escapedSummary = escapeTablePipes(
+    escapeHtml(summary).replaceAll(CELL_LINE_BREAK, "<br>"),
+    inTableCell,
+  );
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
-  const content = contentNode ? serializeChildren(contentNode).trim() : "";
+  const content = contentNode ? serializeChildren(contentNode, inTableCell).trim() : "";
   const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
-  return `<details${open}>\n<summary>${escapeHtml(summary).replaceAll(CELL_LINE_BREAK, "<br>")}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
+  return `<details${open}>\n<summary>${escapedSummary}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
@@ -808,7 +812,7 @@ function serializeNode(
   if (element.hasAttribute(ALERT_LABEL) && element.parentElement?.hasAttribute(ALERT_ATTRIBUTE))
     return "";
   if (element.hasAttribute("data-markdown-details")) {
-    return escapeTablePipes(serializeDetails(element), inTableCell);
+    return serializeDetails(element, inTableCell);
   }
   const markdownCopy = element.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) {
