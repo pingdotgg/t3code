@@ -42,6 +42,12 @@ const encodeBody = (body: unknown) => JSON.stringify(body);
 const decodeJson = (text: string): unknown => (text.length === 0 ? "" : JSON.parse(text));
 // A brand-new custom domain answers with an HTML page until Cloudflare finishes provisioning it.
 const isJson = (text: string) => Option.isSome(Option.liftThrowable(JSON.parse)(text));
+// The same for every run, so a tunnel an earlier run left behind is this run's to release and never
+// counts against the test account's tunnel limit. Deploys have their own, so a local run can't
+// unlink it.
+const LIVE_ENVIRONMENT_ID = EnvironmentId.make(
+  process.env.GITHUB_ACTIONS === "true" ? "env-live-e2e" : "env-live-e2e-local",
+);
 
 class RelayHealthNotReadyError extends Schema.TaggedError<RelayHealthNotReadyError>()(
   "RelayHealthNotReadyError",
@@ -294,19 +300,23 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
   expect(badBearer.status).toBe(401);
 
   const clerkSession = yield* acquireLiveClerkSession();
-  const host = Crypto.makeTestHost(EnvironmentId.make(`env-live-e2e-${NodeCrypto.randomUUID()}`));
-  let linkedCreated = false;
-
-  const unlinkCleanup = Effect.suspend(() =>
-    linkedCreated
-      ? sendJson(`${baseUrl}/v1/client/environment-links/${host.environmentId}`, {
-          method: "DELETE",
-          headers: { authorization: `Bearer ${clerkSession.token}` },
-        }).pipe(Effect.asVoid, Effect.ignore)
-      : Effect.void,
+  const host = Crypto.makeTestHost(LIVE_ENVIRONMENT_ID);
+  const unlink = sendJson(`${baseUrl}/v1/client/environment-links/${host.environmentId}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${clerkSession.token}` },
+  });
+  // Unlinking also releases the tunnel of a link that timed out. If this fails, the next run retries.
+  const releaseLeftovers = unlink.pipe(
+    Effect.flatMap((res) =>
+      res.status === 200
+        ? Effect.void
+        : Effect.logWarning(`Could not release the test tunnel (HTTP ${res.status}): ${res.text}`),
+    ),
+    Effect.catchCause((cause) => Effect.logWarning("Could not release the test tunnel", cause)),
   );
 
   yield* Effect.gen(function* () {
+    yield* releaseLeftovers;
     const initialEnvs = yield* sendJson(`${baseUrl}/v1/environments`, {
       headers: { authorization: `Bearer ${clerkSession.token}` },
     });
@@ -367,7 +377,6 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
     });
     expect(linkRes.status).toBe(200);
     const linked = yield* decodeLinkResponse(linkRes.body);
-    linkedCreated = true;
     expect(linked.endpoint.providerKind).toBe("cloudflare_tunnel");
     expect(linked.endpointRuntime?.tunnelId).toBeDefined();
 
@@ -438,16 +447,9 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
     });
 
     // 6. Unlink revokes link and tears down the real Cloudflare Tunnel & DNS CNAME.
-    const unlinkRes = yield* sendJson(
-      `${baseUrl}/v1/client/environment-links/${host.environmentId}`,
-      {
-        method: "DELETE",
-        headers: { authorization: `Bearer ${clerkSession.token}` },
-      },
-    );
+    const unlinkRes = yield* unlink;
     expect(unlinkRes.status).toBe(200);
     expect(unlinkRes.body).toEqual({ ok: true });
-    linkedCreated = false;
 
     const afterUnlink = yield* sendJson(`${baseUrl}/v1/environments`, {
       headers: { authorization: `Bearer ${clerkSession.token}` },
@@ -460,7 +462,7 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
         }
       ).environments.some((env) => env.environmentId === host.environmentId),
     ).toBe(false);
-  }).pipe(Effect.ensuring(unlinkCleanup), Effect.ensuring(clerkSession.cleanup));
+  }).pipe(Effect.ensuring(releaseLeftovers), Effect.ensuring(clerkSession.cleanup));
 });
 
 describe.skipIf(!ENABLED || LIVE_DEPLOY)("Live relay stage E2E (existing stage)", () => {

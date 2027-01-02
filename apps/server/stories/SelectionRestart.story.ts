@@ -423,4 +423,87 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
       );
     },
   );
+
+  it.effect(
+    "[#66454] recovering a stopped turn keeps a late report that its prompt was dropped",
+    () => {
+      const thread = Thread.ref("stopped-restart-dropped");
+      const restart = Story.tag("restart", Provider.interruptTurn);
+      const reported = Story.projection(thread, ({ providerTurns }) => {
+        assert.isTrue(providerTurns[0]?.promptDropped);
+      });
+      return Story.make({ name: "stopped-restart-dropped" })(
+        Story.runningTurn(thread, "first"),
+        Story.when(Thread.restart(thread, "second")),
+        Story.call(restart, { threadId: thread }),
+        Story.when(Thread.stop(thread)),
+        Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+        Story.succeed(Provider.interruptTurn),
+        Story.advance("3 seconds"),
+        Story.runs(thread, ["interrupted"]),
+        Story.when(Thread.send(thread, "third")),
+        Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+        Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+        reported,
+        Story.succeed(Provider.interruptTurn),
+        reported,
+        Story.turnStarts(thread, /third/),
+        Story.emit(Provider.turnCompleted(thread)),
+      );
+    },
+  );
+
+  it.effect.each(["Stop times out", "the agent process ends"] as const)(
+    "switching back after a steer to another provider first ends the turn it left running: %s",
+    (left) => {
+      const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-model" };
+      const story = Story.make({
+        name: "switch-back-after-steer",
+        defaultModel: codexModel,
+        providers: { codex: {}, claude: {} },
+      });
+      const { codex, claude } = story.providers;
+      const t1 = Thread.ref("switch-back-after-steer");
+      // Codex accepts the interrupt but never confirms that its turn ended.
+      const unconfirmedInterrupt = [
+        Story.call(codex.interruptTurn, { threadId: t1 }),
+        Story.succeed(codex.interruptTurn),
+      ];
+
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.restart(t1, "on Claude", { modelSelection: claudeModel })),
+        ...unconfirmedInterrupt,
+        ...(left === "Stop times out"
+          ? [
+              Story.when(Thread.interrupt(t1)),
+              ...unconfirmedInterrupt,
+              Story.advance("30 seconds"),
+              Story.when(Thread.send(t1, "back on Codex", { modelSelection: codexModel })),
+              ...unconfirmedInterrupt,
+            ]
+          : [
+              Story.emit(Provider.noWait(Provider.streamEnded(t1))),
+              Story.advance("30 seconds"),
+              Story.turnStarts(t1, undefined, { provider: claude }),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.when(Thread.send(t1, "back on Codex", { modelSelection: codexModel })),
+              Story.call(claude.unloadThread, { threadId: t1 }),
+              Story.succeed(claude.unloadThread),
+            ]),
+        Story.turnStarts(t1, undefined, { provider: codex }),
+        Story.projection(t1, (p) => {
+          const [first, last] = [p.runs[0]!, p.runs.at(-1)!];
+          const codexThread = last.providerThreadId;
+          assert.notEqual(first.providerThreadId, codexThread);
+          assert.deepEqual(
+            p.providerTurns
+              .filter((turn) => turn.providerThreadId === codexThread)
+              .map((turn) => turn.status),
+            ["interrupted", "running"],
+          );
+        }),
+      );
+    },
+  );
 });

@@ -15,8 +15,10 @@ import {
 import { readLocalApi } from "../../localApi";
 import {
   getUploadedAttachments,
+  readAttachmentUpload,
   refreshExpiredAttachmentUploads,
 } from "../../lib/attachmentUploadQueue";
+import { attachmentUploadFailureText } from "../../lib/attachmentUploadState";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
@@ -45,6 +47,7 @@ import {
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
+import { restoreDraftAttachments } from "./restoreDraftAttachments";
 import {
   asKnownContextRecord,
   fileContextReference,
@@ -307,12 +310,19 @@ export async function rewindToMessage(input: {
         const image = {
           ...attachment,
           type: "image" as const,
+          ...("source" in original && original.source ? { source: original.source } : {}),
           previewUrl: URL.createObjectURL(file),
         };
         images.push(image);
         reference = imageContextReference(image);
       } else {
-        const restoredFile = { ...attachment, type: "file" as const };
+        const restoredFile = {
+          ...attachment,
+          type: "file" as const,
+          ...(original?.type === "file" && "source" in original && original.source
+            ? { source: original.source }
+            : {}),
+        };
         restoredFiles.push(restoredFile);
         reference = fileContextReference(restoredFile);
       }
@@ -443,8 +453,7 @@ export function restoreComposerDraft(
     current?.prompt.trim() ? `${current.prompt}\n\n${snapshot.draftText}` : snapshot.draftText,
   );
   store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
-  store.addImages(draftTarget, images);
-  store.addFiles(draftTarget, snapshot.files);
+  restoreDraftAttachments(draftTarget, images, snapshot.files);
   store.setTerminalContexts(
     draftTarget,
     withRestored(current?.terminalContexts, snapshot.terminalContexts, (context) => context.id),
@@ -549,7 +558,13 @@ export function prepareTurnAttachments(input: {
         });
         const uploaded = getUploadedAttachments({ environmentId, images: [attachment] })?.[0];
         if (!uploaded) {
-          throw new Error(m(msg`Attachment '${{ name: attachment.name }}' failed to upload.`));
+          const failure = m(msg`Attachment '${{ name: attachment.name }}' failed to upload.`);
+          const upload = readAttachmentUpload(attachment.id);
+          throw new Error(
+            upload?.status === "failed"
+              ? `${failure} ${attachmentUploadFailureText(upload, m)}`
+              : failure,
+          );
         }
         return uploaded;
       }

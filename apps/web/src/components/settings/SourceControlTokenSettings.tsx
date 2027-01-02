@@ -4,7 +4,7 @@ import {
   isSecretReference,
   type SettingsSecretValue,
 } from "@t3tools/contracts/settingsSecretValue";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -14,12 +14,11 @@ import {
   type SourceControlDefinition,
   type SourceControlHostCredentials,
 } from "@t3tools/client-runtime/source-control-clients";
-import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 const hasToken = (token: SettingsSecretValue | undefined) =>
   typeof token === "string" ? token.length > 0 : token !== undefined;
@@ -44,9 +43,7 @@ export function SourceControlTokenSettings({
   const { tokens } = useEnvironmentSettings(environmentId, (settings) =>
     readHostCredentialSettings(settings, definition.kind),
   );
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: `save ${definition.label} token`,
-  });
+  const m = useMessages();
   const defaultHost = definition.publicHost ?? "";
   const [host, setHost] = useState(defaultHost);
   const secretSources = useSecretSources(environmentId);
@@ -68,15 +65,21 @@ export function SourceControlTokenSettings({
 
   const save = async (target: string, token: SettingsSecretValue) => {
     setSaving(true);
-    const result = await updateSettings({
+    const result = await saveEnvironmentSettings(
       environmentId,
-      // Send the whole map; other tokens' redaction markers preserve their values.
-      input: {
-        patch: {
-          sourceControlHosts: { [definition.kind]: { tokens: { ...tokens, [target]: token } } },
+      (latest) => ({
+        // Send the whole map; other tokens' redaction markers preserve their values.
+        sourceControlHosts: {
+          [definition.kind]: {
+            tokens: {
+              ...readHostCredentialSettings(latest, definition.kind).tokens,
+              [target]: token,
+            },
+          },
         },
-      },
-    });
+      }),
+      m,
+    );
     setSaving(false);
     if (result._tag === "Success") {
       setPending(null);

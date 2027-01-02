@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { citationFromViewedThread } from "@t3tools/client-runtime/citation-source";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
@@ -27,6 +28,7 @@ import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
 import { tokenizeCode, type HighlightedToken } from "../../lib/highlights.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -103,6 +105,7 @@ function presentCitationSheet(target: CitationSheetTarget, title: string) {
     sheet,
     title,
     "",
+    true,
     () => {},
     () => {
       if (appAtomRegistry.get(sheetTargetAtom)?.session === target.session) {
@@ -133,12 +136,18 @@ export function openAssistantCitationSheet(input: {
   );
 }
 
-/** Shows the message or preview a quote came from, in this thread or the one it was taken in. */
+/** Shows the message or preview a quote came from, in this thread if it has it, or the one it was taken in. */
 export function goToCitedMessage(
   navigation: Pick<StackNavigationProp<DetailRoutes>, "push">,
   current: ScopedThreadRef,
-  citation: AssistantCitation,
+  quote: AssistantCitation,
 ): void {
+  const citation = citationFromViewedThread(
+    quote,
+    current,
+    appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(current))?.projection
+      .visibleTurnItems ?? [],
+  );
   const key = scopedThreadKey(citation);
   requestThreadMessageJump(key, citation.messageId);
   if (key === scopedThreadKey(current)) return;
@@ -198,7 +207,12 @@ function FileQuoteLine({
     );
   }
   return (
-    <MaskedView maskElement={label} layout={{ flexDirection: "row", overflow: "hidden" }}>
+    <MaskedView
+      maskElement={label}
+      layout={{ flexDirection: "row", overflow: "hidden" }}
+      // Android applies the mask only to a view that has a background.
+      style={{ background: "#00000000" }}
+    >
       {colors}
     </MaskedView>
   );
