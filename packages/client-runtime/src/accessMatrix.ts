@@ -20,6 +20,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
 import { toServerClock } from "./clock.ts";
+import { forgetEndedPairingLinks } from "./createdPairingLinks.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { managedCapabilityDenial } from "./contractLabels.ts";
 import {
@@ -85,6 +86,30 @@ export function refreshAccessEnvironment(
   const session = reads.sessionStateAtom(environmentId);
   if (registry.get(session)._tag === "Failure") registry.refresh(session);
   else registry.refresh(reads.accessChanges({ environmentId, input: null }));
+}
+
+/** Drops the codes of links made here that were used, revoked or have expired. */
+export function forgetEndedAccessLinks(
+  registry: AtomRegistry.AtomRegistry,
+  reads: AccessReads,
+  environments: ReadonlyArray<AccessEnvironment>,
+  nowMs: number,
+): void {
+  forgetEndedPairingLinks(registry, (environmentId) => {
+    const readable = environments.some(
+      (environment) => environment.environmentId === environmentId && environment.read === "ready",
+    );
+    const event = readable
+      ? AsyncResult.getOrElse(
+          registry.get(reads.accessChanges({ environmentId, input: null })),
+          () => null,
+        )
+      : null;
+    return {
+      snapshot: event?.type === "snapshot" ? event.payload : null,
+      serverNowMs: toServerClock(environmentId, nowMs),
+    };
+  });
 }
 
 /** Who can reach each environment that is switched on, whatever the Settings filter shows. */
@@ -661,7 +686,8 @@ const waitingRequests = (requests: ReadonlyArray<AccessPairingLink>, serverNowMs
 const openLinks = (environment: AccessEnvironment, nowMs: number) =>
   waitingRequests(environment.lists?.pairingLinks ?? [], serverNow(environment, nowMs));
 
-const linkRowKey = (environmentId: EnvironmentId, linkId: string) =>
+/** The key of a pairing link's row, for opening its page. */
+export const linkRowKey = (environmentId: EnvironmentId, linkId: string) =>
   `link:${environmentId}:${linkId}`;
 
 /** Whether time runs down on the list, which then needs a clock that is right to the second. */

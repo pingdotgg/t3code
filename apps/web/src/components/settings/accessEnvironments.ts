@@ -1,5 +1,7 @@
 import {
+  type AccessEnvironment,
   createAccessEnvironmentsAtom,
+  forgetEndedAccessLinks,
   refreshAccessEnvironment,
 } from "@t3tools/client-runtime/access-matrix";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -22,3 +24,7 @@ export const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
 
 export const refreshAccess = (environmentId: EnvironmentId) =>
   refreshAccessEnvironment(appAtomRegistry, accessReads, environmentId);
+
+/** Drops the links made here that were used, revoked or have expired. */
+export const forgetEndedLinks = (environments: ReadonlyArray<AccessEnvironment>, nowMs: number) =>
+  forgetEndedAccessLinks(appAtomRegistry, accessReads, environments, nowMs);

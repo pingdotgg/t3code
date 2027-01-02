@@ -15,6 +15,7 @@ import {
   deviceRevocationCopy,
   emptyAccessNote,
   hiddenAccessNote,
+  linkRowKey,
   offlineAccessNote,
   openLinkLeft,
   otherClientsRevocationCopy,
@@ -24,6 +25,7 @@ import {
   withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { createdPairingLinksAtom } from "@t3tools/client-runtime/created-pairing-links";
 import {
   isConnectClientSession,
   revokesConnectDevices,
@@ -50,7 +52,7 @@ import {
   SmartphoneIcon,
   TabletIcon,
 } from "lucide-react";
-import { type CSSProperties, type ReactNode, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useNowSecond } from "../../hooks/useNowSecond";
@@ -86,9 +88,13 @@ import {
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
 import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { AccessScopeSummary, PairingLinkListRow } from "./AuthorizedClientsSettings";
+import {
+  AccessScopeSummary,
+  PairingLinkListRow,
+  type PairingLinkListRowProps,
+} from "./AuthorizedClientsSettings";
 import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
-import { accessEnvironmentsAtom, refreshAccess } from "./accessEnvironments";
+import { accessEnvironmentsAtom, forgetEndedLinks, refreshAccess } from "./accessEnvironments";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
@@ -146,13 +152,12 @@ export function AccessClientsSettings(props: {
   const access = useAccessClients(props.environmentId);
   const { environments, rows } = access;
   const [openKey, setOpenKey] = useState<string | null>(null);
-  // A link opens for sharing as soon as the environment lists it.
+  // Opens without waiting for the list, which a client without View access never gets.
   const [sharedLinkId, setSharedLinkId] = useState<string | null>(null);
   const newestLinkId = props.sharing?.newestLinkId ?? null;
-  const newest = rows.find(({ kind, link }) => kind === "link" && link?.id === newestLinkId);
-  if (newest !== undefined && newestLinkId !== sharedLinkId) {
+  if (props.environmentId !== null && newestLinkId !== null && newestLinkId !== sharedLinkId) {
     setSharedLinkId(newestLinkId);
-    setOpenKey(newest.key);
+    setOpenKey(linkRowKey(props.environmentId, newestLinkId));
   }
   const columns = accessColumns(environments);
   const [revokeStep, setRevokeStep] = useState<RevokeStep | null>(null);
@@ -278,7 +283,7 @@ export function AccessClientsSettings(props: {
               clientKey={openKey}
               access={access}
               sharing={props.sharing}
-              onClose={() => setOpenKey(null)}
+              onClose={() => setOpenKey((current) => (current === openKey ? null : current))}
             />
           )}
         </DialogPopup>
@@ -501,16 +506,16 @@ export interface PairingLinkSharing {
 const NO_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
 
 function LinkDetails(props: {
-  readonly row: AccessClientRow;
+  readonly environment: AccessEnvironment;
+  readonly link: PairingLinkListRowProps["pairingLink"];
   readonly sharing: PairingLinkSharing | undefined;
+  readonly onRevoked: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const broadcasting = useBroadcastModeEnabled();
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const { row, sharing } = props;
-  const environment = row.places[0]?.environment;
-  if (row.link === null || environment === undefined) return null;
+  const { environment, link, sharing } = props;
   const { environmentId, label, canWrite } = environment;
   const revoke = async (id: string) => {
     if (!readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
@@ -522,7 +527,8 @@ function LinkDetails(props: {
       { reportFailure: false },
     );
     setRevokingId(null);
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success") return props.onRevoked();
+    if (isAtomCommandInterrupted(result)) return;
     toastManager.add(
       stackedThreadToast({
         type: "error",
@@ -543,10 +549,10 @@ function LinkDetails(props: {
         <SettingsGroup>
           <PairingLinkListRow
             environmentId={environmentId}
-            pairingLink={row.link}
+            pairingLink={link}
             mayBeUsed={environment.read !== "ready"}
-            credential={sharing?.credentials.get(row.link.id)}
-            defaultShareOpen={sharing?.newestLinkId === row.link.id}
+            credential={sharing?.credentials.get(link.id)}
+            defaultShareOpen={sharing?.newestLinkId === link.id}
             servedByEnvironment={sharing?.servedByEnvironment ?? false}
             endpointUrl={sharing?.endpointUrl}
             endpoints={sharing?.endpoints ?? NO_ENDPOINTS}
@@ -577,9 +583,20 @@ function ClientDetails(props: {
   const [seen, setSeen] = useState(listed);
   const row = withUnansweredPlaces(listed, seen, environments);
   if (accessPlacesKey(row) !== accessPlacesKey(seen)) setSeen(row);
+  // Stands in for a link made here that no list shows.
+  const created = useAtomValue(createdPairingLinksAtom).find(
+    ({ environmentId, id }) => linkRowKey(environmentId, id) === props.clientKey,
+  );
+  const reported = useAtomValue(accessEnvironmentsAtom);
+  // Only this dialog shows a created link, so nothing needs to follow it while the dialog is closed.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server ends a link, and it must not come back when the connection drops
+  useEffect(() => {
+    if (created !== undefined) forgetEndedLinks(reported, nowMs);
+  }, [created, reported, nowMs]);
+  const currentName = row?.name ?? (created && (created.label ?? gt`Pairing link`));
   // Keeps the title once the client is revoked.
-  const [name, setName] = useState(row?.name);
-  if (row !== undefined && row.name !== name) setName(row.name);
+  const [name, setName] = useState(currentName);
+  if (currentName !== undefined && currentName !== name) setName(currentName);
   const [step, setStep] = useState<{ readonly step: RevokeStep; readonly last: boolean } | null>(
     null,
   );
@@ -595,6 +612,24 @@ function ClientDetails(props: {
     />
   );
   const formatDate = (iso: string) => formatAccessTimestamp(iso, timestampFormat);
+
+  const link = row === undefined ? created : row.kind === "link" ? row.link : null;
+  const linkEnvironment =
+    row?.places[0]?.environment ??
+    environments.find(({ environmentId }) => environmentId === created?.environmentId);
+  if (link && linkEnvironment !== undefined) {
+    return (
+      <LinkDetails
+        environment={linkEnvironment}
+        link={link}
+        sharing={props.sharing}
+        onRevoked={() => {
+          // Any other client sees the list drop the link, and the dialog says so.
+          if (linkEnvironment.read !== "ready") props.onClose();
+        }}
+      />
+    );
+  }
 
   if (row === undefined) {
     return (
@@ -613,8 +648,6 @@ function ClientDetails(props: {
       </>
     );
   }
-
-  if (row.kind === "link") return <LinkDetails row={row} sharing={props.sharing} />;
 
   const signsBackIn = row.places.some(
     ({ approved, sessions }) => approved !== null || sessions.some(isConnectClientSession),

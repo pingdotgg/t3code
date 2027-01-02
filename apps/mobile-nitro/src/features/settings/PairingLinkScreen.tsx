@@ -1,6 +1,5 @@
 import { environmentPresentations } from "../../state/environments.ts";
 import { useAtomValue } from "@effect/atom-react";
-import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   createdPairingLinksAtom,
   rememberCreatedPairingLink,
@@ -15,7 +14,6 @@ import {
   togglePairingScopeSelection,
 } from "@t3tools/client-runtime/environment-access";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { rereadAuthAccess } from "@t3tools/client-runtime/state/auth";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -24,7 +22,6 @@ import {
 import { AuthAccessWriteScope, type AuthGrantScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
-import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
@@ -207,29 +204,23 @@ function usePairingLinkForm({
     );
     setCreating(false);
     if (result._tag === "Success") {
-      const { id, credential, expiresAt } = result.value;
       setLabel("");
       setPicked(null);
       rememberCreatedPairingLink(
         appAtomRegistry,
         {
-          id,
-          environmentId,
-          credential,
-          label: trimmed || undefined,
-          scopes: selected,
-          expiresAt: DateTime.formatIso(expiresAt),
-          staleSnapshot: access.canRead
-            ? rereadAuthAccess(
-                appAtomRegistry,
-                authEnvironment.accessChanges({ environmentId, input: null }),
-              )
-            : null,
+          accessChanges: authEnvironment.accessChanges,
+          presentationsAtom: environmentPresentations.presentationsAtom,
         },
-        DateTime.toEpochMillis(expiresAt) - toServerClock(environmentId, Date.now()),
-        environmentPresentations.presentationsAtom,
+        {
+          ...result.value,
+          environmentId,
+          label: trimmed,
+          scopes: selected,
+          canRead: access.canRead,
+        },
       );
-      onCreated(id);
+      onCreated(result.value.id);
     } else if (!isAtomCommandInterrupted(result)) {
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??

@@ -16,6 +16,7 @@ import {
   togglePairingScopeSelection,
 } from "@t3tools/client-runtime/environment-access";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { rememberCreatedPairingLink } from "@t3tools/client-runtime/created-pairing-links";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
 
@@ -25,6 +26,7 @@ import { CheckIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
+  AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthStandardClientScopes,
   type AuthEnvironmentScope,
@@ -60,7 +62,9 @@ import { QRCodeSvg } from "../ui/qr-code";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { authEnvironment } from "~/state/auth";
+import { environmentPresentations } from "~/state/presentation";
 import { readEnvironmentScope } from "~/state/session";
 import { useManagedPolicy, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -131,10 +135,14 @@ function endpointRowClassName(isAvailable: boolean) {
   );
 }
 
-type PairingLinkListRowProps = {
+export type PairingLinkListRowProps = {
   environmentId: EnvironmentId | null;
-  pairingLink: AccessPairingLink;
-  /** The environment isn't answering, so the link may have ended since it was listed. */
+  /** The response to creating a link doesn't say when that was. */
+  pairingLink: Pick<AccessPairingLink, "id" | "scopes" | "expiresAt"> & {
+    readonly label?: string | undefined;
+    readonly createdAt?: string;
+  };
+  /** The environment isn't answering, or won't list its links here, so this one may have ended. */
   mayBeUsed?: boolean;
   credential: string | undefined;
   defaultShareOpen: boolean;
@@ -277,7 +285,11 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <ConnectionStatusDot
-              tooltipText={gt`Link created at ${{ time: formatAccessTimestamp(pairingLink.createdAt, timestampFormat) }}`}
+              tooltipText={
+                pairingLink.createdAt === undefined
+                  ? null
+                  : gt`Link created at ${{ time: formatAccessTimestamp(pairingLink.createdAt, timestampFormat) }}`
+              }
               dotClassName="bg-warning"
             />
             <h3 data-broadcast-private className="text-sm font-medium text-foreground">
@@ -569,6 +581,20 @@ export const CreatePairingLink = memo(function CreatePairingLink({
     });
     if (result._tag === "Success") {
       const watched = dialogSession === pairingDialogSessionRef.current;
+      rememberCreatedPairingLink(
+        appAtomRegistry,
+        {
+          accessChanges: authEnvironment.accessChanges,
+          presentationsAtom: environmentPresentations.presentationsAtom,
+        },
+        {
+          ...result.value,
+          environmentId,
+          label: trimmedLabel,
+          scopes: selectedScopes,
+          canRead: readEnvironmentScope(environmentId, AuthAccessReadScope),
+        },
+      );
       onPairingLinkCreated(result.value, watched);
       if (watched) handlePairingDialogOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
