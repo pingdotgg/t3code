@@ -324,6 +324,8 @@ interface ThreadState {
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
   readonly scriptJobs: Set<string>;
+  /** Owning child session for any script job tracked on an ancestor after failed cancellation. */
+  readonly scriptJobSessions: Map<string, string>;
   /** Exited shells of a subagent whose reports, which wake it, OpenCode has yet to queue. */
   readonly awaitedShellReports: Set<string>;
   /** Work that died with the server, on the root thread until the agent is told. */
@@ -1267,6 +1269,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const strays = new Map<string, ThreadState>();
     /** Stopped untracked strays remembered briefly so late child/shell events after `strays.delete` still stop. */
     const retiredStrays = new Map<string, ThreadState>();
+    /** Unknown stopped children whose Code Mode script inventory failed; retried until it succeeds. */
+    const pendingChildScripts = new Map<
+      string,
+      { readonly root: ThreadState; readonly caller: ThreadState }
+    >();
     const activeStrayCaller = (sessionId: string): ThreadState | undefined => {
       const stray = strays.get(sessionId);
       if (stray !== undefined) return stray;
@@ -1341,6 +1348,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId,
       providerThread,
       scriptJobs: new Set(),
+      scriptJobSessions: new Map(),
       awaitedShellReports: new Set(),
       lostTasks: [],
       imageJobs: new Map(),
@@ -1945,6 +1953,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (!line.startsWith("Cancelled ") || !line.endsWith(".")) continue;
           const id = line.slice("Cancelled ".length, -1);
           state.scriptJobs.delete(id);
+          state.scriptJobSessions.delete(id);
           state.pendingScriptDiscovery?.add(id);
         }
         yield* syncRosterAncestors(state);
@@ -2752,6 +2761,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (!state.scriptJobs.has(id)) return;
       yield* connection.cancelScript(id).pipe(Effect.timeout(INVENTORY_TIMEOUT));
       state.scriptJobs.delete(id);
+      state.scriptJobSessions.delete(id);
       state.pendingScriptDiscovery?.add(id);
       state.stoppedChildren.add(id);
       yield* syncRosterAncestors(state);
@@ -3048,6 +3058,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const attachChild = Effect.fnUntraced(function* (call: SubagentCall, childId: string) {
       if (call.child !== undefined) return;
       retiredStrays.delete(childId);
+      pendingChildScripts.delete(childId);
       const info = announced.get(childId);
       announced.delete(childId);
       const now = yield* DateTime.now;
@@ -4501,6 +4512,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const id = stringField(payload.metadata, "jobID");
         if (id === undefined) return;
         state.scriptJobs.delete(id);
+        state.scriptJobSessions.delete(id);
         state.pendingScriptDiscovery?.add(id);
         state.reports.set(inboxId, {
           inboxId,
@@ -5398,9 +5410,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const failure = makeProviderFailure({ message, class: "transport_error" });
         yield* finishTurn(state, { status: "failed", failure }, "broken");
       }
+      pendingChildScripts.clear();
       for (const state of threads.values()) {
         for (const call of runningCalls(state)) yield* settleCall(call, "failed");
         state.scriptJobs.clear();
+        state.scriptJobSessions.clear();
         delete state.pendingScriptDiscovery;
         for (const [jobID, job] of state.imageJobs) {
           if (job.status !== "running") continue;
@@ -5763,32 +5777,59 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
     ) {
       const discovery = state.pendingScriptDiscovery;
-      const known = [...state.scriptJobs];
-      const inventory = yield* connection.runningScripts(state.sessionId).pipe(
-        Effect.timeout(INVENTORY_TIMEOUT),
-        Effect.retry({ times: 1, while: (error) => !isPermanentRecoveryError(error) }),
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not list OpenCode scripts.", cause).pipe(Effect.as(undefined)),
-        ),
+      const known = [...state.scriptJobs].map(
+        (id) => [id, state.scriptJobSessions.get(id) ?? state.sessionId] as const,
       );
+      const listFor = (sessionId: string) =>
+        connection.runningScripts(sessionId).pipe(
+          Effect.timeout(INVENTORY_TIMEOUT),
+          Effect.retry({ times: 1, while: (error) => !isPermanentRecoveryError(error) }),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not list OpenCode scripts.", cause).pipe(Effect.as(undefined)),
+          ),
+        );
+      const extraSessions = new Set(
+        known.flatMap(([, sessionId]) => (sessionId === state.sessionId ? [] : [sessionId])),
+      );
+      const inventories = new Map<string, ReadonlySet<string>>();
+      const ownInventory = yield* listFor(state.sessionId);
+      if (ownInventory !== undefined) {
+        inventories.set(
+          state.sessionId,
+          new Set(
+            ownInventory.data
+              .filter((job) => job.sessionID === state.sessionId)
+              .map((job) => job.id),
+          ),
+        );
+      }
+      for (const sessionId of extraSessions) {
+        const childInventory = yield* listFor(sessionId);
+        if (childInventory !== undefined) {
+          inventories.set(
+            sessionId,
+            new Set(
+              childInventory.data.filter((job) => job.sessionID === sessionId).map((job) => job.id),
+            ),
+          );
+        }
+      }
       yield* lock.withPermit(
         Effect.gen(function* () {
           if (threads.get(state.sessionId) !== state || state.pendingScriptDiscovery !== discovery)
             return;
-          if (inventory !== undefined) {
-            const running = new Set(
-              inventory.data
-                .filter((job) => job.sessionID === state.sessionId)
-                .map((job) => job.id),
-            );
-            if (discovery !== undefined) {
-              delete state.pendingScriptDiscovery;
-              for (const id of running) {
-                if (!discovery.has(id)) state.scriptJobs.add(id);
-              }
+          const ownRunning = inventories.get(state.sessionId);
+          if (ownRunning !== undefined && discovery !== undefined) {
+            delete state.pendingScriptDiscovery;
+            for (const id of ownRunning) {
+              if (!discovery.has(id)) state.scriptJobs.add(id);
             }
-            for (const id of known) {
-              if (!running.has(id)) state.scriptJobs.delete(id);
+          }
+          for (const [id, sessionId] of known) {
+            const running = inventories.get(sessionId);
+            if (running !== undefined && !running.has(id)) {
+              state.scriptJobs.delete(id);
+              state.scriptJobSessions.delete(id);
             }
           }
           yield* syncRosterAncestors(state);
@@ -5833,6 +5874,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
           }
         }
+        let incomplete = false;
         for (const root of stoppedRoots) {
           if (!stillOwned(root)) continue;
           const callers = sessionsOf(root);
@@ -5852,6 +5894,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (compareSemverVersions(connection.version, "2.3.1") >= 0) {
               caller.pendingScriptDiscovery ??= new Set();
               yield* recoverScripts(caller);
+              if (
+                stillOwned(root) &&
+                threads.get(caller.sessionId) === caller &&
+                caller.pendingScriptDiscovery !== undefined
+              ) {
+                incomplete = true;
+              }
             }
             for (const id of caller.scriptJobs) {
               if (!stillOwned(root)) break;
@@ -5873,7 +5922,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (stoppedSet.has(root) && stillOwned(root)) targets.set(childId, { root, caller });
           }
         }
-        let incomplete = false;
         type ParentLookup =
           | { readonly _tag: "Found"; readonly parentId: string | undefined }
           | { readonly _tag: "Failed" };
@@ -5973,8 +6021,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
         }
         if (compareSemverVersions(connection.version, "2.3.1") >= 0) {
-          for (const [childId, { root, caller }] of targets) {
-            if (threads.has(childId) || !stillOwned(root)) continue;
+          const scriptTargets = new Map<
+            string,
+            { readonly root: ThreadState; readonly caller: ThreadState }
+          >();
+          for (const [childId, entry] of pendingChildScripts) {
+            if (threads.get(entry.root.sessionId) !== entry.root) {
+              pendingChildScripts.delete(childId);
+              continue;
+            }
+            if (stoppedSet.has(entry.root) && stillOwned(entry.root)) {
+              scriptTargets.set(childId, entry);
+            }
+          }
+          for (const [childId, entry] of targets) {
+            if (!threads.has(childId) && stillOwned(entry.root)) {
+              scriptTargets.set(childId, entry);
+            }
+          }
+          for (const [childId, { root, caller }] of scriptTargets) {
+            if (threads.has(childId) || !stillOwned(root)) {
+              pendingChildScripts.delete(childId);
+              continue;
+            }
             const inventory = yield* connection.runningScripts(childId).pipe(
               Effect.timeout(INVENTORY_TIMEOUT),
               Effect.retry({ times: 1, while: (error) => !isPermanentRecoveryError(error) }),
@@ -5986,9 +6055,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ),
             );
             if (inventory === undefined) {
-              incomplete = true;
+              if (stillOwned(root)) {
+                pendingChildScripts.set(childId, { root, caller });
+                incomplete = true;
+              }
               continue;
             }
+            pendingChildScripts.delete(childId);
             for (const job of inventory.data) {
               if (job.sessionID !== childId || !stillOwned(root)) continue;
               yield* lock.withPermit(
@@ -5999,6 +6072,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.exit);
                   if (Exit.isSuccess(result)) {
                     caller.scriptJobs.delete(job.id);
+                    caller.scriptJobSessions.delete(job.id);
                     caller.stoppedChildren.add(job.id);
                     root.stoppedChildren.add(job.id);
                     yield* syncRosterAncestors(caller);
@@ -6009,6 +6083,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     result.cause,
                   );
                   caller.scriptJobs.add(job.id);
+                  caller.scriptJobSessions.set(job.id, childId);
                   if (root.active === undefined && root.publishedBackgroundWork === undefined) {
                     root.sessionScopedBackground = true;
                   }
@@ -6067,7 +6142,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         background.length === 0 &&
         busy.size === 0 &&
         !marked &&
-        strays.size === 0
+        strays.size === 0 &&
+        pendingChildScripts.size === 0
       ) {
         return;
       }

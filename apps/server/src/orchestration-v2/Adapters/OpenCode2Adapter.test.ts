@@ -8756,13 +8756,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const GRANDCHILD = "ses_grandchild_gap";
         const UNRELATED = "ses_unrelated_gap";
         const [reached, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const gate = makeProviderReplayGate(["drop-again"]);
         let subscriptions = 0;
         const scriptQuery = (sessionID: string) => ({
           sessionID,
           kind: "codemode",
           status: "running",
         });
-        const { harness, thread } = yield* openResumed(
+        const childScript = {
+          id: "cm_child_gap",
+          kind: "codemode",
+          sessionID: CHILD,
+          status: "running",
+        };
+        const { harness, session, thread } = yield* openResumed(
           [
             ...promptSeq("<any>", PROMPT_ID),
             { type: "runtime_exit", status: "success" },
@@ -8794,14 +8801,33 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...interruptSeq(GRANDCHILD),
             ...interruptSeq(CHILD),
             ...reqData("job.list", scriptQuery(GRANDCHILD), []),
-            ...reqData("job.list", scriptQuery(CHILD), [
-              { id: "cm_child_gap", kind: "codemode", sessionID: CHILD, status: "running" },
-            ]),
-            ...req("job.cancel", { id: "cm_child_gap" }),
+            // Both initial inventory attempts fail; catch-up retries CHILD even after it is idle.
+            ...req("job.list", scriptQuery(CHILD), { status: 503, body: {} }),
+            ...req("job.list", scriptQuery(CHILD), { status: 503, body: {} }),
+            ...activeSeq({ [UNRELATED]: { type: "running" } }),
+            ...reqData("job.list", scriptQuery(SESSION), []),
+            ...reqData("session.get", { sessionID: UNRELATED }, sessionInfo({ id: UNRELATED })),
+            ...reqData("job.list", scriptQuery(CHILD), [childScript]),
+            ...req("job.cancel", { id: "cm_child_gap" }, { status: 503, body: {} }),
+            modelSel(SESSION, "kept"),
+            modelSel(SESSION, "dropping", undefined, "drop-again"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...req("rpc.call", "<any>", { output: null }),
+            ...req(
+              "job.list",
+              { sessionID: SESSION, kind: "shell", descendants: "true" },
+              { data: [] },
+            ),
+            ...activeSeq(),
+            ...reqData("job.list", scriptQuery(SESSION), []),
+            ...reqData("job.list", scriptQuery(CHILD), [childScript]),
             modelSel(SESSION, "after"),
+            ...req("job.cancel", { id: "cm_child_gap" }),
           ],
           {
             version: "2.3.1",
+            replayGate: gate,
             shellRecovery: [
               ...req("rpc.call", "<any>", { output: null }),
               ...reqData("job.list", { kind: "shell" }, []),
@@ -8825,11 +8851,38 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* turn.interrupt({ requestRuntimeRestart: true });
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
         yield* Deferred.succeed(resume, undefined);
-        yield* harness.awaitEventOf(
+        const kept = yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/kept",
+        );
+        assert.isTrue(kept.pendingBackgroundWork);
+        assert.deepEqual(
+          kept.providerThread.pendingBackgroundTasks?.map((t) => t.taskId),
+          ["cm_child_gap"],
+        );
+        yield* TestClock.adjust("5 seconds");
+        gate.release("drop-again");
+        const after = yield* harness.awaitEventOf(
           "provider_thread.updated",
           (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
         );
-        assert.isFalse(harness.eventsOf("provider_thread.updated").at(-1)?.pendingBackgroundWork);
+        assert.isTrue(after.pendingBackgroundWork);
+        assert.deepEqual(
+          after.providerThread.pendingBackgroundTasks?.map((t) => t.taskId),
+          ["cm_child_gap"],
+        );
+        yield* session.stopTask!({
+          providerThread: after.providerThread,
+          taskId: "cm_child_gap",
+        });
+        const cleared = yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) =>
+            e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after" &&
+            (e.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+        assert.isFalse(cleared.pendingBackgroundWork);
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
       }),
   );
 });
