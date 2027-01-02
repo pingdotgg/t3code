@@ -15,6 +15,10 @@ export function ListFilterMenu(props: {
   readonly onSelect: (id: string) => void;
 }) {
   const { themeAppearance } = useAppearancePreferences();
+  // An unfiltered pill can show a placeholder such as "Project", so say the checked row instead.
+  const choice =
+    (props.active ? undefined : props.actions.find((action) => action.state === "on")?.title) ??
+    props.label;
   return (
     <Menu
       title={props.accessibilityLabel}
@@ -24,7 +28,7 @@ export function ListFilterMenu(props: {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={props.accessibilityLabel}
-        accessibilityValue={props.icon ? undefined : { text: props.label }}
+        accessibilityValue={props.icon ? undefined : { text: choice }}
         accessibilityState={{ selected: Boolean(props.active) }}
         hitSlop={6}
       >
