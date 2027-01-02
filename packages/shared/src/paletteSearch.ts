@@ -3,6 +3,7 @@
 import type { OrchestrationV2ThreadOpens } from "@t3tools/contracts/orchestrationV2";
 
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
+import { withoutDictatedSentenceEnd } from "./path.ts";
 import { graphemeCutIndex } from "./String.ts";
 
 const ALPHANUMERIC = /[\p{L}\p{N}]/u;
@@ -351,21 +352,34 @@ const WHITESPACE = /\s/;
 
 // Without the quotes and spaces around a query, so its words never start or end with a
 // quote: 'fix sidebar'. A loop: a pattern for mixed runs backtracks on a long run of quotes.
-function unwrapQuery(query: string): string {
+function unwrapQuery(query: string, stripSentenceEnd = true): string {
   let start = 0;
   let end = query.length;
   while (start < end && QUOTE_OR_SPACE.test(query[start]!)) start++;
-  while (
-    end > start &&
-    (QUOTE_OR_SPACE.test(query[end - 1]!) || SENTENCE_END.test(query[end - 1]!))
-  )
+  // Sentence punctuation dictated after the query, outside any closing quote.
+  if (stripSentenceEnd) {
+    while (
+      end > start &&
+      (WHITESPACE.test(query[end - 1]!) || SENTENCE_END.test(query[end - 1]!))
+    )
+      end--;
+  }
+  let strippedDoubleQuote = false;
+  while (end > start && QUOTE_OR_SPACE.test(query[end - 1]!)) {
+    if (DOUBLE_QUOTE.test(query[end - 1]!)) strippedDoubleQuote = true;
     end--;
+  }
+  // Punctuation inside double quotes is part of the exact query: "what?" keeps its mark.
+  if (stripSentenceEnd && !strippedDoubleQuote) {
+    while (end > start && SENTENCE_END.test(query[end - 1]!)) end--;
+  }
   return query.slice(start, end);
 }
 
 /** Double quotes around the whole query ask for its words together, as typed: "fix sidebar". */
 function isExactQuery(query: string): boolean {
-  const trimmed = query.trim();
+  // Dictated punctuation after the closing quote still leaves an exact query: "fix sidebar".
+  const trimmed = withoutDictatedSentenceEnd(query.trim());
   return trimmed.length > 2 && DOUBLE_QUOTE.test(trimmed[0]!) && DOUBLE_QUOTE.test(trimmed.at(-1)!);
 }
 
@@ -1335,17 +1349,24 @@ export function messageSearchTokens(query: string): {
   /** The query is in double quotes: only its words together, as typed, match. */
   readonly exact: boolean;
 } {
-  const tokens = unwrapQuery(query)
-    // The index stores apostrophes straight, as `indexedMessageText` writes them.
-    .replace(CURLY_APOSTROPHES, "'")
-    .normalize("NFC")
-    .toLowerCase()
-    .split(/\s+/)
-    .filter((token) => token.length > 0);
+  const tokenize = (unwrapped: string) =>
+    unwrapped
+      // The index stores apostrophes straight, as `indexedMessageText` writes them.
+      .replace(CURLY_APOSTROPHES, "'")
+      .normalize("NFC")
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((token) => token.length > 0);
   const searchable = (token: string) => {
     const length = Array.from(token).length;
     return length >= MESSAGE_TOKEN_MIN_LENGTH || (length === 2 && hasCjkWord(token));
   };
+  let tokens = tokenize(unwrapQuery(query));
+  if (!tokens.some(searchable)) {
+    // Stripping the mark can leave nothing searchable ("go?" -> "go"); keep the typed tokens.
+    const unstripped = tokenize(unwrapQuery(query, false));
+    if (unstripped.some(searchable)) tokens = unstripped;
+  }
   return {
     long: tokens.filter(searchable),
     short: tokens.filter((token) => !searchable(token)),

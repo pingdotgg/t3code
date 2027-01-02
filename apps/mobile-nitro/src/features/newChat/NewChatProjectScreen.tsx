@@ -18,7 +18,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { foldLatinDiacritics } from "@t3tools/shared/path";
+import { foldLatinDiacritics, withoutDictatedSentenceEnd } from "@t3tools/shared/path";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -171,7 +171,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     foldLatinDiacritics(text)
       .toLowerCase()
       .replace(/[\u2018\u2019]/g, "'");
-  const needle = fold(query.trim());
+  const needle = fold(withoutDictatedSentenceEnd(query.trim()));
   const visible =
     needle === ""
       ? listed

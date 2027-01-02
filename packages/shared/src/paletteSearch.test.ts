@@ -9,6 +9,7 @@ import {
   rankSearchItems,
   recordThreadOpen,
   messageMatcher,
+  messageSearchTokens,
   scoreSearchTerms,
   splitSearchText,
   scoreThreadSearch,
@@ -118,6 +119,16 @@ describe("scoreThreadSearch", () => {
     expect(foldSearchQuery(".ts")).toBe(".ts");
     expect(foldSearchQuery("node.js")).toBe("node.js");
     expect(foldSearchQuery("index.ts.")).toBe("index.ts");
+    // Punctuation inside double quotes is literal; dictated punctuation after them is not.
+    expect(foldSearchQuery('"what?"')).toBe('"what?"');
+    expect(foldSearchQuery('"sidebar lag".')).toBe('"sidebar lag"');
+    expect(messageSearchTokens('"sidebar lag".')).toMatchObject({
+      words: ["sidebar", "lag"],
+      exact: true,
+    });
+    // A short query keeps its mark when stripping it would leave nothing searchable.
+    expect(messageSearchTokens("go?").long).toEqual(["go?"]);
+    expect(messageSearchTokens("fix sidebar.").long).toEqual(["fix", "sidebar"]);
   });
 
   it("lets recent activity and frequent opens decide between equal matches", () => {

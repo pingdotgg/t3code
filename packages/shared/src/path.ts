@@ -149,6 +149,15 @@ export function foldSearchText(text: string): string {
     .replace(/[\u2018\u2019]/g, "'");
 }
 
+const SENTENCE_END_OR_SPACE = /[.,?!;:…\s]/;
+
+/** A dictated search query without its sentence-ending punctuation: "Acme." searches for Acme. */
+export function withoutDictatedSentenceEnd(text: string): string {
+  let end = text.length;
+  while (end > 0 && SENTENCE_END_OR_SPACE.test(text[end - 1]!)) end--;
+  return text.slice(0, end);
+}
+
 export function newProjectFolderName(name: string): string {
   const slug = foldLatinDiacritics(name)
     .toLowerCase()
