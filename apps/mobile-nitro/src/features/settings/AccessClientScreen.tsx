@@ -25,7 +25,7 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useState } from "react";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -38,9 +38,6 @@ import { ActionRow, Note } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { PairingLinkDetails } from "./PairingLinkDetails.tsx";
 import { PermissionTable } from "./PermissionTable.tsx";
-
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
 
 /** One client: what each environment says about it, and how to end its access. */
 export function AccessClientScreen() {
@@ -93,6 +90,9 @@ function Client({
   nowMs,
 }: Omit<ReturnType<typeof useAccessClients>, "rows"> & { readonly row: AccessClientRow }) {
   const m = useMessages();
+  const formattingLocale = useFormattingLocale();
+  const formatDate = (iso: string) =>
+    new Date(iso).toLocaleDateString(formattingLocale, { dateStyle: "medium" });
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   /** The place being revoked, or "all". */
   const [busy, setBusy] = useState<string | null>(null);

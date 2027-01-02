@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { T, useGT } from "gt-react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -247,10 +248,11 @@ function EmptyState(props: {
 
 function CrashRow(props: { readonly record: StartupCrashRecord; readonly first: boolean }) {
   const { record } = props;
+  const formattingLocale = useFormattingLocale();
   return (
     <View className={props.first ? "gap-1.5 p-4" : "gap-1.5 border-t border-border-subtle p-4"}>
       <Text className="text-xs text-foreground-muted">
-        {new Date(record.timestamp).toLocaleString()}
+        {new Date(record.timestamp).toLocaleString(formattingLocale)}
       </Text>
       <Text selectable className="text-base leading-snug text-danger-foreground">
         {record.description}

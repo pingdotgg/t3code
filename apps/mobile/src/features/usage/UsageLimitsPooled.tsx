@@ -26,6 +26,7 @@ import {
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { type ReactNode, use, useId, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -805,6 +806,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -863,7 +865,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   <T>
                     Resets{" "}
                     <Var>
-                      {new Date(window.resetsAt).toLocaleString(undefined, {
+                      {new Date(window.resetsAt).toLocaleString(formattingLocale, {
                         dateStyle: "medium",
                         timeStyle: "short",
                       })}

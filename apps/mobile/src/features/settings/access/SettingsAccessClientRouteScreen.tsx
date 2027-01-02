@@ -22,6 +22,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import { useGT, useMessages } from "gt-react-native";
+import { useFormattingLocale } from "../../../i18n/formattingLocale";
 import { useState } from "react";
 
 import { EnvironmentMachineSymbol } from "../../../components/EnvironmentMachineSymbol";
@@ -37,9 +38,6 @@ import { runDeviceRevoke, useAccessClients } from "./accessClients";
 import { PairingLinkDetails } from "./PairingLinkDetails";
 import { PermissionTable } from "./PermissionTable";
 import { AccessPage } from "./SettingsAccessRouteScreen";
-
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
 
 /** One client: what each environment says about it, and how to end its access. */
 export function SettingsAccessClientRouteScreen({
@@ -100,6 +98,9 @@ function Client({
 }: Omit<ReturnType<typeof useAccessClients>, "rows"> & { readonly row: AccessClientRow }) {
   const gt = useGT();
   const messages = useMessages();
+  const formattingLocale = useFormattingLocale();
+  const formatDate = (iso: string) =>
+    new Date(iso).toLocaleDateString(formattingLocale, { dateStyle: "medium" });
   const navigation = useNavigation();
   /** The place being revoked, or "all". */
   const [busy, setBusy] = useState<string | null>(null);

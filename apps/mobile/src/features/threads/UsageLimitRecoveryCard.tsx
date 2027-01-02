@@ -14,6 +14,7 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
 import { useMessages, T, useGT } from "gt-react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -34,6 +35,7 @@ export function UsageLimitRecoveryCard({
 }) {
   const m = useMessages();
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +81,7 @@ export function UsageLimitRecoveryCard({
   const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt
-    ? new Date(shownAt).toLocaleString(undefined, {
+    ? new Date(shownAt).toLocaleString(formattingLocale, {
         month: "short",
         day: "numeric",
         hour: "numeric",

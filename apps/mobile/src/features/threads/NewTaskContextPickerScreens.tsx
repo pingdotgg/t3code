@@ -18,6 +18,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 
 import { useRef, useState, type ReactNode } from "react";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
@@ -66,6 +67,7 @@ function EnvironmentPickerRow(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const formattingLocale = useFormattingLocale();
   const [expanded, setExpanded] = useState(false);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
@@ -148,7 +150,8 @@ function EnvironmentPickerRow(props: {
           {state.retryAt ? (
             <Text className="text-sm text-foreground-muted">
               <T>
-                Next reconnect at <Var>{new Date(state.retryAt).toLocaleTimeString()}</Var>
+                Next reconnect at{" "}
+                <Var>{new Date(state.retryAt).toLocaleTimeString(formattingLocale)}</Var>
               </T>
             </Text>
           ) : null}

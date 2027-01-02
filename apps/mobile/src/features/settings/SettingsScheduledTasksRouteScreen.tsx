@@ -1,4 +1,5 @@
-import { getMessages, msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
+import { getMessages, msg, T, useGT, useMessages, Var } from "gt-react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import * as Dialog from "../../components/ui/Dialog";
@@ -148,7 +149,7 @@ function describeSchedule(
   if (task.schedule.type === "once") {
     const runAt = new Date(task.schedule.runAt);
     return resolve(
-      msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
+      msg`Once, ${{ date: formatRunAtDate(runAt, locale) }} at ${{ time: formatRunAtTime(runAt, locale) }}`,
     );
   }
   if (task.schedule.type === "interval")
@@ -157,29 +158,29 @@ function describeSchedule(
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
-  const time = formatTime(task.schedule.timeOfDay);
+  const time = formatTime(task.schedule.timeOfDay, locale);
   return zone === undefined
     ? resolve(msg`${{ days }} at ${{ time }}`)
     : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
 }
 
 // A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
-function formatTime(value: string): string {
+function formatTime(value: string, locale: string): string {
   const [hours, minutes] = value.split(":").map(Number);
   if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
-  return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString([], {
+  return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString(locale, {
     hour: "numeric",
     minute: "2-digit",
     timeZone: "UTC",
   });
 }
 
-function formatRunAtDate(value: Date): string {
-  return value.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+function formatRunAtDate(value: Date, locale: string): string {
+  return value.toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
 }
 
-function formatRunAtTime(value: Date): string {
-  return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function formatRunAtTime(value: Date, locale: string): string {
+  return value.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
 }
 
 function timePickerValue(value: string): Date {
@@ -713,7 +714,7 @@ function TaskForm({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const { readEditor } = useScheduledTaskEditor();
   const navigation = useNavigation<NativeStackNavigationProp<ScheduledTaskRoutes>>();
   const tasks = useEnvironmentQuery(
@@ -1231,8 +1232,8 @@ function TaskForm({
                 accessibilityRole="button"
                 accessibilityLabel={
                   runAtZone
-                    ? gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay) }} ${{ zone: runAtZone }}`
-                    : gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay) }}`
+                    ? gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay, locale) }} ${{ zone: runAtZone }}`
+                    : gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay, locale) }}`
                 }
                 onPress={() => setTimePickerOpen((open) => !open)}
                 className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
@@ -1244,7 +1245,7 @@ function TaskForm({
                   textRole="footnote"
                   className="min-w-0 flex-1 text-right text-foreground-muted"
                 >
-                  {formatTime(draft.schedule.timeOfDay)}
+                  {formatTime(draft.schedule.timeOfDay, locale)}
                   {runAtZone ? ` ${runAtZone}` : ""}
                 </Text>
                 <SymbolView
@@ -1320,7 +1321,8 @@ function TaskForm({
           ) : draft.schedule.mode === "once" ? (
             (["date", "time"] as const).map((field) => {
               const runAt = new Date(draft.schedule.runAt);
-              const label = field === "date" ? formatRunAtDate(runAt) : formatRunAtTime(runAt);
+              const label =
+                field === "date" ? formatRunAtDate(runAt, locale) : formatRunAtTime(runAt, locale);
               return (
                 <View key={field}>
                   <Pressable
@@ -1640,7 +1642,7 @@ function EnvironmentTasks({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const environmentId = environment.environmentId;
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
@@ -1743,7 +1745,7 @@ function EnvironmentTasks({
                 {!task.enabled
                   ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · Paused`
                   : task.nextRunAt
-                    ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m) }}`
+                    ? gt`${{ schedule: describeSchedule(task, tasks.data?.timeZone, m, locale) }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m, locale) }}`
                     : describeSchedule(task, tasks.data?.timeZone, m, locale)}
               </Text>
               {task.blockedByPolicy ? (

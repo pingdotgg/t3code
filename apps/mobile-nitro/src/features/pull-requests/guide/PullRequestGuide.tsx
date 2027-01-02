@@ -3,7 +3,7 @@ import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestR
 import { msg, plural, part } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../../i18n/messages.ts";
 import { Button } from "../../../ui/Button.tsx";
 import { Icon } from "../../../ui/Icon.tsx";
 import { Pressable } from "../../../ui/Pressable.tsx";
@@ -24,6 +24,7 @@ export function GuideNoticeCard(props: {
   readonly onAction: () => void;
 }) {
   const m = useMessages();
+  const formattingLocale = useFormattingLocale();
   const theme = useTheme();
   const { notice } = props;
   const failed = notice.kind === "failed" || notice.kind === "unavailable";
@@ -78,7 +79,7 @@ export function GuideNoticeCard(props: {
           <Text fontSize={12} color={theme.muted}>
             {m(
               msg`Started ${{
-                time: new Date(props.startedAt).toLocaleTimeString([], {
+                time: new Date(props.startedAt).toLocaleTimeString(formattingLocale, {
                   hour: "2-digit",
                   minute: "2-digit",
                 }),

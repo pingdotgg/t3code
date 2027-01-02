@@ -9,7 +9,7 @@ import { useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -40,6 +40,7 @@ function EnvironmentRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const formattingLocale = useFormattingLocale();
   const [expanded, setExpanded] = useState(false);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(props.environmentId));
   const state = connectionState(useAtomValue(environmentCatalog.stateAtom(props.environmentId)));
@@ -137,7 +138,9 @@ function EnvironmentRow(props: {
           )}
           {state.retryAt ? (
             <Text fontSize={14} color={theme.muted} numberOfLines={0}>
-              {m(msg`Next reconnect at ${{ time: new Date(state.retryAt).toLocaleTimeString() }}`)}
+              {m(
+                msg`Next reconnect at ${{ time: new Date(state.retryAt).toLocaleTimeString(formattingLocale) }}`,
+              )}
             </Text>
           ) : null}
           {connection?.phase === "connected" ? null : (

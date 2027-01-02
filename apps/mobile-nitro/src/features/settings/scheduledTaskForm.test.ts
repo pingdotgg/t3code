@@ -1,6 +1,28 @@
 import { describe, expect, it } from "@effect/vitest";
+import { mSource } from "gt-i18n";
 
-import { DEFAULT_SCHEDULE, scheduleDraftForTask, scheduleFromDraft } from "./scheduledTaskForm.ts";
+import {
+  DEFAULT_SCHEDULE,
+  describeSchedule,
+  formatNextScheduledTaskRun,
+  scheduleDraftForTask,
+  scheduleFromDraft,
+} from "./scheduledTaskForm.ts";
+
+it("writes a schedule's dates and times in the given locale", () => {
+  const next = new Date(2030, 11, 1, 20, 5);
+  const now = new Date(2030, 10, 1).getTime();
+  const runAt = next.toISOString();
+  expect(formatNextScheduledTaskRun(runAt, now, mSource, "de")).toBe("Next run 1. Dez. at 20:05");
+  expect(
+    describeSchedule(
+      { schedule: { type: "once", runAt }, nextRunAt: runAt },
+      undefined,
+      mSource,
+      "de",
+    ),
+  ).toBe("Once, 1. Dez. 2030 at 20:05");
+});
 
 describe("scheduleDraftForTask", () => {
   it("opens legacy sub-minute schedules at the writable minimum", () => {

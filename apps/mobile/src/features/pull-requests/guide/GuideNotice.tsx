@@ -1,5 +1,6 @@
 import { Button } from "../../../components/ui/Button";
 import { T, useGT, useMessages, Var } from "gt-react-native";
+import { useFormattingLocale } from "../../../i18n/formattingLocale";
 import { View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -13,6 +14,7 @@ const NOTICE_ENTER = FadeIn.delay(180).duration(120).reduceMotion(ReduceMotion.S
 export function GuideNotice({ state }: { readonly state: ReturnType<typeof useReviewGuide> }) {
   const gt = useGT();
   const messages = useMessages();
+  const formattingLocale = useFormattingLocale();
   const notice = guideNoticeState(state, messages);
   if (notice.kind === "ready") return null;
   const compact = state.data?.guide != null;
@@ -63,7 +65,7 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
             <T>
               Started{" "}
               <Var>
-                {new Date(state.data.run.startedAt).toLocaleTimeString([], {
+                {new Date(state.data.run.startedAt).toLocaleTimeString(formattingLocale, {
                   hour: "2-digit",
                   minute: "2-digit",
                 })}

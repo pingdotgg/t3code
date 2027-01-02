@@ -1,3 +1,4 @@
+import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 import { ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -9,6 +10,15 @@ import {
   scheduleDraftForTask,
   scheduleFromDraft,
 } from "./scheduledTaskDraft";
+import { formatNextScheduledTaskRun } from "./scheduledTaskPresentation";
+
+it("writes the next run's date and time in the given locale", () => {
+  const next = new Date(2030, 11, 1, 20, 5);
+  const now = new Date(2030, 10, 1).getTime();
+  expect(formatNextScheduledTaskRun(next.toISOString(), now, mSource, "de")).toBe(
+    "Next run 1. Dez. at 20:05",
+  );
+});
 
 describe("scheduleDraftForTask", () => {
   it("keeps a webhook signature on save without sending a secret", () => {

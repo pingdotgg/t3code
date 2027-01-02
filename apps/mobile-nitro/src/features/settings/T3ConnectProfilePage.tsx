@@ -20,7 +20,12 @@ import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
-import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import {
+  m as mNow,
+  type MessageResolver,
+  useFormattingLocale,
+  useMessages,
+} from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import { formatRelativeTimeSentence, requestedAgo } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
@@ -41,13 +46,13 @@ import { useTheme } from "../../ui/theme.ts";
 import { requestConnectOnboarding } from "./connectOnboarding.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 
-const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-
-function linkedAtLabel(value: string, resolve: MessageResolver): string {
+function linkedAtLabel(value: string, locale: string, resolve: MessageResolver): string {
   const linkedAt = new Date(value);
   return Number.isNaN(linkedAt.getTime())
     ? resolve(msg("Link date unavailable"))
-    : resolve(msg`Linked ${{ date: linkedAtFormatter.format(linkedAt) }}`);
+    : resolve(
+        msg`Linked ${{ date: linkedAt.toLocaleDateString(locale, { dateStyle: "medium" }) }}`,
+      );
 }
 
 function endpointLabel(
@@ -232,6 +237,7 @@ function HostRequestRows() {
 function T3ConnectProfilePage() {
   const theme = useTheme();
   const m = useMessages();
+  const formattingLocale = useFormattingLocale();
   const environmentsState = useManagedRelayEnvironments();
   const sheetOpen = useAtomValue(accountSheetOpenAtom);
   const [deregisteringId, setDeregisteringId] = useState<EnvironmentId | null>(null);
@@ -359,7 +365,7 @@ Trace ID: ${{ traceId }}`)
         <ClerkRow
           key={environment.environmentId}
           title={environment.label}
-          subtitle={`${linkedAtLabel(environment.linkedAt, m)} · ${endpointLabel(environment, m)}`}
+          subtitle={`${linkedAtLabel(environment.linkedAt, formattingLocale, m)} · ${endpointLabel(environment, m)}`}
           accessory={
             busy ? (
               <Text fontSize={14} color={theme.clerkForegroundMuted}>

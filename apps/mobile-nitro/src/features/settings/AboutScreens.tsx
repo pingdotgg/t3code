@@ -12,7 +12,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import type { SettingsRoutes } from "../../routes.ts";
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentCacheSize } from "../../connection/cache.ts";
 import { openUrl, t3Platform } from "../../platform/native.ts";
 import { clearEnvironmentCaches } from "../../state/clientCache.ts";
@@ -524,7 +524,7 @@ function appIdentity() {
 function CrashRow(props: { readonly record: StartupCrashRecord }) {
   const theme = useTheme();
   const typography = useAppearanceTypography();
-  const timestamp = new Date(props.record.timestamp).toLocaleString();
+  const timestamp = new Date(props.record.timestamp).toLocaleString(useFormattingLocale());
   return (
     <View layout={{ gap: 6, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
       <Text fontSize={12} color={theme.tertiary}>
