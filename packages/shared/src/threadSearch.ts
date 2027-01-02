@@ -39,6 +39,24 @@ const splitsCharacter = (text: string, end: number, unfolded = false) => {
   return (unfolded ? foldThreadSearchCase(pair) : pair).normalize("NFC").length === 1;
 };
 
+// Devanagari nukta letters (U+0958–U+095F) are excluded from NFC composition, so neither NFC nor NFD folds both spellings.
+const DEVANAGARI_NUKTA_PRECOMPOSED = new Map([
+  ["\u0915\u093c", "\u0958"],
+  ["\u0916\u093c", "\u0959"],
+  ["\u0917\u093c", "\u095a"],
+  ["\u091c\u093c", "\u095b"],
+  ["\u0921\u093c", "\u095c"],
+  ["\u0922\u093c", "\u095d"],
+  ["\u092b\u093c", "\u095e"],
+  ["\u092f\u093c", "\u095f"],
+]);
+const DECOMPOSED_DEVANAGARI_NUKTA = /[\u0915-\u0917\u091c\u0921\u0922\u092b\u092f]\u093c/g;
+const expandDevanagariNukta = (pattern: string) =>
+  pattern.replace(
+    DECOMPOSED_DEVANAGARI_NUKTA,
+    (pair) => `(?:${DEVANAGARI_NUKTA_PRECOMPOSED.get(pair)}|${pair})`,
+  );
+
 // A phrase can mix "é" and "e\u0301". Expand each character independently so
 // the pattern grows linearly and match offsets still refer to the source text.
 function matchMixedForms(pattern: string): string {
@@ -81,17 +99,29 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
   const unfolded = forms.length === 1 && /^[\x00-\x7f]{3,}$/.test(folded);
   // A leading run starts only where whitespace starts, so a miss scans each run once, not from every offset in it.
   const anchor = words[0] === "" ? "(?<!\\s)" : "";
+  const composedPattern = composed.includes("\u093c")
+    ? composed.split(/\s+/).map(foldedPattern).join("\\s+")
+    : "";
+  const nuktaPattern = composedPattern ? expandDevanagariNukta(composedPattern) : "";
+  const hasDevanagariNukta = nuktaPattern !== composedPattern;
   let pattern: RegExp | null = null;
   if (unfolded) {
     pattern = new RegExp(`${anchor}${words.map(directAsciiPattern).join("\\s+")}`, "gi");
-  } else if (words.length > 1 || forms.length > 1) {
+  } else if (words.length > 1 || forms.length > 1 || hasDevanagariNukta) {
     const alternatives = forms.map((form) => form.split(/\s+/).map(foldedPattern).join("\\s+"));
     if (forms.length > 1) {
       alternatives[forms.indexOf(decomposed)] += WHOLE_CHARACTER_END;
       if (forms.length > 2) alternatives[forms.indexOf(folded)] += wholeCharacterEndFor(folded);
-      const literal = alternatives[forms.indexOf(composed)]!;
-      const mixed = matchMixedForms(literal);
-      if (mixed !== literal) alternatives.push(mixed);
+      if (!hasDevanagariNukta) {
+        const literal = alternatives[forms.indexOf(composed)]!;
+        const mixed = matchMixedForms(literal);
+        if (mixed !== literal) alternatives.push(mixed);
+      }
+    }
+    if (hasDevanagariNukta) {
+      const expanded = matchMixedForms(nuktaPattern);
+      if (forms.length === 1) alternatives[0] = expanded;
+      else alternatives.push(expanded);
     }
     pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "gu");
   }
