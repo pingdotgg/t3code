@@ -8756,8 +8756,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const GRANDCHILD = "ses_grandchild_gap";
         const UNRELATED = "ses_unrelated_gap";
         const [reached, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const [catchUpReached, catchUpResume] = [
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+        ];
         const gate = makeProviderReplayGate(["drop-again"]);
         let subscriptions = 0;
+        let activeReads = 0;
         const scriptQuery = (sessionID: string) => ({
           sessionID,
           kind: "codemode",
@@ -8800,8 +8805,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...reqData("session.get", { sessionID: UNRELATED }, sessionInfo({ id: UNRELATED })),
             ...interruptSeq(GRANDCHILD),
             ...interruptSeq(CHILD),
-            ...reqData("job.list", scriptQuery(GRANDCHILD), []),
-            // Both initial inventory attempts fail; catch-up retries CHILD even after it is idle.
+            // A permanent 404 drops GRANDCHILD instead of looping; a transient 503 keeps CHILD for catch-up.
+            ...req("job.list", scriptQuery(GRANDCHILD), { status: 404, body: {} }),
             ...req("job.list", scriptQuery(CHILD), { status: 503, body: {} }),
             ...req("job.list", scriptQuery(CHILD), { status: 503, body: {} }),
             ...activeSeq({ [UNRELATED]: { type: "running" } }),
@@ -8842,6 +8847,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   );
                 }
               }
+              if (path.endsWith("/session/active")) {
+                activeReads += 1;
+                if (activeReads === 3) {
+                  return Deferred.succeed(catchUpReached, undefined).pipe(
+                    Effect.andThen(Deferred.await(catchUpResume)),
+                  );
+                }
+              }
               return Effect.void;
             },
           },
@@ -8851,6 +8864,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* turn.interrupt({ requestRuntimeRestart: true });
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
         yield* Deferred.succeed(resume, undefined);
+        yield* Deferred.await(catchUpReached);
+        // Pending child script discovery keeps the thread loaded across unload attempts.
+        assert.isTrue(
+          yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
+        );
+        yield* session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        yield* Deferred.succeed(catchUpResume, undefined);
         const kept = yield* harness.awaitEventOf(
           "provider_thread.updated",
           (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/kept",
