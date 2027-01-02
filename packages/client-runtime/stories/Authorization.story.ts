@@ -325,9 +325,10 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       );
     });
 
-  it.effect.each(["writable", "temporarily read-only"] as const)(
+  it.effect.each(["writable", "temporarily read-only", "replaced"] as const)(
     "waits for the current relay to list a host migrated from another relay (%s catalog)",
     (catalog) => {
+      const replaced = catalog === "replaced";
       const local = Story.Host.define("here", {
         label: "Here",
         httpBaseUrl: "https://here.example.test",
@@ -369,7 +370,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
             }));
           },
         ),
-        saveConnectPairing(other.environmentId),
+        ...(replaced ? [] : [saveConnectPairing(other.environmentId)]),
         ...(catalog === "writable"
           ? [
               Story.do("another window saves an old relay during cleanup", ({ storage }) => {
@@ -387,10 +388,11 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
               }),
             ]
           : [
-              Story.Connection.injectStorageFault({
-                hook: "registrationRemove",
-                message: "catalog read only",
-              }),
+              Story.Connection.injectStorageFault(
+                replaced
+                  ? { hook: "prPermissionWrite", message: "permission store read only" }
+                  : { hook: "registrationRemove", message: "catalog read only" },
+              ),
             ]),
         Story.Client.restart(),
         Story.Relay.linkHost(local),
@@ -403,6 +405,23 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           ]);
         }),
         Auth.expectRegistryState({ absent: [other, late], removedTombstonesEmpty: true }),
+        ...(replaced
+          ? [
+              Story.Connection.injectStorageFault({ hook: "prPermissionWrite", clear: true }),
+              Story.do(
+                "another window replaces the old relay after revocation failed",
+                ({ storage }) => {
+                  const { environmentId } = other;
+                  storage.prRoutingPermissions = storage.prRoutingPermissions.filter(
+                    (grant) => grant.environmentId !== environmentId,
+                  );
+                  storage.targetsByEnv.set(environmentId, [
+                    new RelayConnectionTarget({ environmentId, label: "Current relay" }),
+                  ]);
+                },
+              ),
+            ]
+          : []),
         Story.Relay.linkHost(other),
         Story.do("the current account can list both now", (state) => {
           state.relay.listFails = false;
@@ -594,6 +613,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       ...(action === "cross-window sign-out"
         ? [
             Story.Client.registerRelay(box),
+            saveConnectPairing(environmentId),
             Story.do("queue a pairing during unlisting, then sign out", (state) =>
               Effect.gen(function* () {
                 const registry = state.registry();
@@ -641,6 +661,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
                 yield* Deferred.succeed(resume, undefined);
                 yield* Fiber.join(signOut);
                 yield* Fiber.join(registration);
+                expect(storage.credentials.has("via-connect")).toBe(false);
                 expect(storage.targetsByEnv.get(environmentId)?.map((t) => t._tag)).toEqual([
                   "BearerConnectionTarget",
                 ]);

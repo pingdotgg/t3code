@@ -312,16 +312,25 @@ export const make = Effect.gen(function* () {
     target.relayUrl !== undefined &&
     normalizeSecureRelayUrl(target.relayUrl) !== relayUrl;
   const hasOtherRelay = (targets: ReadonlyArray<ConnectionTarget>) => targets.some(fromOtherRelay);
+  // The catalog and routing grants have separate stores. A replacement catalog
+  // cannot tell us whether we successfully revoked the old account's permission.
+  const deferredDrops = new Map<EnvironmentId, "permission" | "routes">();
+  const revokeAccountPermission = Effect.fn("EnvironmentRegistry.revokeAccountPermission")(
+    function* (environmentId: EnvironmentId, platform?: ConnectionCatalogEntry) {
+      // A local backend that claimed this id can have its own new grant.
+      if (!platform || (yield* pullRequestRoutingPermissions.get(platform)) === "off") {
+        deferredDrops.set(environmentId, "permission");
+        yield* forgetRoutingTrust(environmentId, "remove-connection");
+      }
+      deferredDrops.set(environmentId, "routes");
+    },
+  );
   const dropAccountRoutes = Effect.fn("EnvironmentRegistry.dropAccountRoutes")(function* (
     environmentId: EnvironmentId,
     reason: "relay-change" | "sign-out",
     platform?: ConnectionCatalogEntry,
   ) {
-    // The local backend can claim this id while cleanup is deferred. Its pin
-    // and any permission granted to its own address still belong to it.
-    if (!platform || (yield* pullRequestRoutingPermissions.get(platform)) === "off") {
-      yield* forgetRoutingTrust(environmentId, "remove-connection");
-    }
+    yield* revokeAccountPermission(environmentId, platform);
     yield* registrations.remove(environmentId, {
       connectOnly: true,
       includeConnectPairings: true,
@@ -330,24 +339,25 @@ export const make = Effect.gen(function* () {
     });
   });
   const otherRelay = persistedTargets.filter(fromOtherRelay);
-  const deferredDrops = new Set<EnvironmentId>();
   if (otherRelay.length > 0) {
     for (const { environmentId } of otherRelay) {
       yield* dropAccountRoutes(environmentId, "relay-change").pipe(
-        Effect.catch((error) => {
-          deferredDrops.add(environmentId);
-          return Effect.logWarning("Could not drop a machine saved on another relay.", {
+        Effect.tap(() => Effect.sync(() => deferredDrops.delete(environmentId))),
+        Effect.catch((error) =>
+          Effect.logWarning("Could not drop a machine saved on another relay.", {
             environmentId,
             error,
-          });
-        }),
+          }),
+        ),
       );
     }
     // Another window can replace the routes even after a successful write. Never
     // start a supervisor for a machine that still belongs to a different relay.
     const saved = yield* storage.list;
     for (const target of saved) {
-      if (fromOtherRelay(target)) deferredDrops.add(target.environmentId);
+      if (fromOtherRelay(target) && !deferredDrops.has(target.environmentId)) {
+        deferredDrops.set(target.environmentId, "permission");
+      }
     }
     persistedTargets = saved.filter((target) => !deferredDrops.has(target.environmentId));
   }
@@ -828,6 +838,8 @@ export const make = Effect.gen(function* () {
       if (entry && needsDrop(entry)) {
         return yield* changedDuringCleanup();
       }
+    } else if (deferredDrops.get(environmentId) === "permission") {
+      yield* revokeAccountPermission(environmentId, platform);
     }
     if (platform) {
       deferredDrops.delete(environmentId);
@@ -985,11 +997,14 @@ export const make = Effect.gen(function* () {
   // Keep the id pending for sign-out in case another window saves an account route.
   const dropShadowedRelay = Effect.fn("EnvironmentRegistry.dropShadowedRelay")(function* (
     platform: ConnectionCatalogEntry,
+    options?: { readonly replacingPermission: true },
   ) {
     const { environmentId } = platform.target;
     const stored = yield* storage.list;
     if (stored.some((target) => target.environmentId === environmentId && fromOtherRelay(target))) {
       yield* dropAccountRoutes(environmentId, "relay-change", platform);
+    } else if (!options?.replacingPermission && deferredDrops.get(environmentId) === "permission") {
+      yield* revokeAccountPermission(environmentId, platform);
     }
   });
 
@@ -1418,7 +1433,7 @@ export const make = Effect.gen(function* () {
     });
     const saved = (yield* storage.list).filter((target) => target.environmentId === environmentId);
     if (hasOtherRelay(saved)) {
-      deferredDrops.add(environmentId);
+      deferredDrops.set(environmentId, "permission");
       yield* uninstallLocked(environmentId);
       yield* restoreStoredLocked(environmentId, "unlisted");
       return;
@@ -1541,7 +1556,7 @@ export const make = Effect.gen(function* () {
           discard: true,
         },
       );
-      for (const environmentId of deferredDrops) {
+      for (const environmentId of deferredDrops.keys()) {
         yield* withLeaseLock(environmentId, restoreStoredLocked(environmentId, "sign-out"));
       }
       yield* Effect.forEach(
@@ -1634,7 +1649,11 @@ export const make = Effect.gen(function* () {
     const entry = yield* getEntry(environmentId);
     // A failed catalog write must never prevent revocation.
     if (permission === "off" || !deferredDrops.has(environmentId)) {
-      return yield* pullRequestRoutingPermissions.set(entry, permission);
+      yield* pullRequestRoutingPermissions.set(entry, permission);
+      if (permission === "off" && deferredDrops.get(environmentId) === "permission") {
+        deferredDrops.set(environmentId, "routes");
+      }
+      return;
     }
     yield* withLeaseLock(
       environmentId,
@@ -1643,8 +1662,14 @@ export const make = Effect.gen(function* () {
         if (pullRequestRoutingConnectionKey(current) !== pullRequestRoutingConnectionKey(entry)) {
           return yield* changedDuringCleanup();
         }
-        if (deferredDrops.has(environmentId)) yield* dropShadowedRelay(current);
+        if (deferredDrops.has(environmentId)) {
+          yield* dropShadowedRelay(current, { replacingPermission: true });
+        }
+        // Setting the new grant replaces any old one in a single write.
         yield* pullRequestRoutingPermissions.set(current, permission);
+        if (deferredDrops.get(environmentId) === "permission") {
+          deferredDrops.set(environmentId, "routes");
+        }
       }),
     );
   });
