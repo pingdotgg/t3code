@@ -853,20 +853,15 @@ export function extractInlineCodeSpans(text: string): string[] {
   return spans;
 }
 
-/** Fenced and indented code lines, and inline code that closes on its own line, in text order. */
+/** Fenced and indented code lines, and inline code, in text order. */
 export function markdownCodeRanges(text: string) {
-  const ranges: Array<{ start: number; end: number }> = [];
-  if (!/`|~~~| {4}|\t/.test(text)) return ranges;
-  visitMarkdownLines(normalizeLoneCarriageReturns(text), (line, start, code) => {
-    if (code) {
-      ranges.push({ start, end: start + line.length });
-      return;
-    }
-    visitLineCodeSpans(line, (open, close, ticks) => {
-      ranges.push({ start: start + open, end: start + close + ticks });
-    });
-  });
-  return ranges;
+  if (!/`|~~~| {4}|\t/.test(text)) return [];
+  const source = linkScanSource(normalizeLoneCarriageReturns(text));
+  const ranges = [...source.codeLines];
+  if (source.markdown.includes("`")) {
+    visitLinkTails(text, undefined, (start, end) => ranges.push({ start, end }), source);
+  }
+  return ranges.sort((a, b) => a.start - b.start);
 }
 
 /**
@@ -1193,9 +1188,10 @@ const LINK_SCAN_BLOCK_PATTERN =
 // Code blocks keep their offsets; block boundaries end inline labels and code spans.
 function linkScanSource(text: string, blankHtmlComments = false) {
   const boundaries: number[] = [];
+  const codeLines: Array<{ start: number; end: number }> = [];
   const skipComments = blankHtmlComments && text.includes("<!--");
   if (!skipComments && !LINK_SCAN_BLOCK_PATTERN.test(text)) {
-    return { markdown: text, boundaries, skipComments };
+    return { markdown: text, boundaries, codeLines, skipComments };
   }
   let blanked = "";
   let copied = 0;
@@ -1205,13 +1201,14 @@ function linkScanSource(text: string, blankHtmlComments = false) {
       if (boundary === "around") boundaries.push(start, start + line.length);
       else if (boundary === "start") boundaries.push(start);
       if (!code) return;
+      codeLines.push({ start, end: start + line.length });
       const mask = line.includes("\r") ? line.replace(/[^\r]/g, " ") : " ".repeat(line.length);
       blanked += text.slice(copied, start) + mask;
       copied = start + line.length;
     },
     skipComments,
   );
-  return { markdown: blanked + text.slice(copied), boundaries, skipComments };
+  return { markdown: blanked + text.slice(copied), boundaries, codeLines, skipComments };
 }
 
 // Only punctuation forms an escape pair. A newline still starts a paragraph break.

@@ -73,8 +73,13 @@ function excludeMarkdownCode<T extends { readonly start: number; readonly end: n
   const last = items.at(-1);
   if (!last) return [];
   const lineEnd = text.indexOf("\n", last.end);
-  const source = lineEnd === -1 ? text : text.slice(0, lineEnd);
-  return excludeOverlappingRanges(items, markdownCodeRanges(source));
+  let end = lineEnd === -1 ? text.length : lineEnd;
+  // Inline code opened before the last item may close on a later line of its paragraph.
+  if (text.lastIndexOf("`", last.start) !== -1) {
+    const paragraphEnd = text.slice(end).search(/\n[ \t\r]*\n/);
+    end = paragraphEnd === -1 ? text.length : end + paragraphEnd;
+  }
+  return excludeOverlappingRanges(items, markdownCodeRanges(text.slice(0, end)));
 }
 
 /** Skills named in Markdown source. In code, `$name` is a variable. */
