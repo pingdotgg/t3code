@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import {
   type OrchestrationMessageContext,
+  type ReviewCommentAnchor,
   ReviewCommentContextRecord,
 } from "@t3tools/contracts/composerContext";
 import * as Schema from "effect/Schema";
@@ -43,6 +44,7 @@ export interface ReviewInlineComment {
   readonly filePath: string;
   readonly startIndex: number;
   readonly endIndex: number;
+  readonly anchor?: ReviewCommentAnchor;
   readonly rangeLabel: string;
   readonly text: string;
   readonly diff: string;
@@ -63,7 +65,7 @@ export type ReviewCommentMessageSegment =
 /** The first line of a range picked with a long press, waiting for its other end. */
 export interface PendingReviewCommentRange extends Pick<
   ReviewCommentTarget,
-  "sectionId" | "sectionTitle" | "filePath" | "lines"
+  "sectionId" | "sectionTitle" | "filePath" | "lines" | "baseFileId"
 > {
   readonly lineIndex: number;
   readonly rowId: string;
@@ -356,6 +358,7 @@ export function parseReviewInlineComments(
       filePath: record.filePath,
       startIndex: record.startIndex,
       endIndex: record.endIndex,
+      ...(record.anchor !== undefined ? { anchor: record.anchor } : {}),
       rangeLabel: reviewCommentRangeText(record.rangeLabel, resolve),
       text: record.text,
       diff: record.diff,
@@ -382,7 +385,7 @@ export function relocateDraftReviewComments(
       return record;
     }
     const file = files.find((candidate) => candidate.path === record.filePath);
-    const relocated = file && relocateReviewComment(record, file.rows);
+    const relocated = file && relocateReviewComment(record, file.rows, file.baseFileId);
     if (!relocated) return record;
     moved.set(record.contextId, relocated);
     return relocated;

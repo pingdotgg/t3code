@@ -195,6 +195,17 @@ export const PreviewAnnotationContextRecord = Schema.Struct({
 });
 export type PreviewAnnotationContextRecord = typeof PreviewAnnotationContextRecord.Type;
 
+/** What tells repeated copies of a quoted diff line apart after the diff changes. */
+export const ReviewCommentAnchor = Schema.Struct({
+  /** Git's id of the old file; old line numbers hold only while it is the same. */
+  baseFileId: Schema.optionalKey(BoundedString(64)),
+  /** Added lines above the first quoted line in its added block. */
+  blockOffset: Schema.optionalKey(NonNegativeInt),
+  /** Lines in that block; `blockOffset` holds only while it is the same. */
+  blockLength: Schema.optionalKey(NonNegativeInt),
+});
+export type ReviewCommentAnchor = typeof ReviewCommentAnchor.Type;
+
 export const ReviewCommentContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("review-comment"),
@@ -203,6 +214,7 @@ export const ReviewCommentContextRecord = Schema.Struct({
   filePath: Schema.NonEmptyString.check(Schema.isMaxLength(2_048)),
   startIndex: NonNegativeInt,
   endIndex: NonNegativeInt,
+  anchor: Schema.optionalKey(ReviewCommentAnchor),
   rangeLabel: ShortString,
   text: BoundedString(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
   diff: BoundedString(COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),

@@ -3,6 +3,7 @@ import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   type ComposerContextId,
+  type ReviewCommentAnchor,
   type ReviewCommentContextRecord,
 } from "@t3tools/contracts/composerContext";
 
@@ -10,6 +11,8 @@ import { sanitizeComposerContextLabel } from "./composerContextReferences.ts";
 import {
   DIFF_EXCERPT_TRUNCATION_MARKER,
   diffChangeMarker,
+  diffExcerptAnchor,
+  diffExcerptAnchorChanged,
   findDiffExcerptInRows,
   formatDiffExcerpt,
   type DiffExcerptLine,
@@ -60,6 +63,8 @@ export interface ReviewCommentTarget<Line extends ReviewCommentLine = ReviewComm
   readonly lines: ReadonlyArray<Line>;
   readonly startIndex: number;
   readonly endIndex: number;
+  /** Git's id of the old file in the diff. */
+  readonly baseFileId?: string | undefined;
 }
 
 export function getSelectedReviewCommentLines<Line extends ReviewCommentLine>(
@@ -73,7 +78,10 @@ export function getReviewUnifiedLineNumber(line: ReviewCommentLine): number | nu
 }
 
 export function buildReviewCommentTarget<Line extends ReviewCommentLine>(
-  target: Pick<ReviewCommentTarget<Line>, "sectionId" | "sectionTitle" | "filePath" | "lines">,
+  target: Pick<
+    ReviewCommentTarget<Line>,
+    "sectionId" | "sectionTitle" | "filePath" | "lines" | "baseFileId"
+  >,
   anchorIndex: number,
   lineIndex: number,
 ): ReviewCommentTarget<Line> {
@@ -82,6 +90,7 @@ export function buildReviewCommentTarget<Line extends ReviewCommentLine>(
     sectionTitle: target.sectionTitle,
     filePath: target.filePath,
     lines: target.lines,
+    baseFileId: target.baseFileId,
     startIndex: Math.min(anchorIndex, lineIndex),
     endIndex: Math.max(anchorIndex, lineIndex),
   };
@@ -160,7 +169,7 @@ export function formatReviewSelectedRangeLabel<Line extends ReviewCommentLine>(
 
 /**
  * A queued comment moved onto the lines it quotes in a refreshed file's rows, with its range, excerpt and
- * label rewritten. Null when the quote is gone or did not move.
+ * label rewritten. Null when the quote is gone or nothing changed.
  */
 export function relocateReviewComment<
   Comment extends {
@@ -168,17 +177,21 @@ export function relocateReviewComment<
     readonly endIndex: number;
     readonly rangeLabel: string;
     readonly diff: string;
+    readonly anchor?: ReviewCommentAnchor;
     readonly label?: string;
   },
 >(
   comment: Comment,
   rows: ReadonlyArray<(ReviewCommentLine & { readonly kind: "line" }) | { readonly kind: "hunk" }>,
+  baseFileId?: string,
 ): Comment | null {
   const { lines, found } = findDiffExcerptInRows(
     rows,
     comment.diff,
     comment.startIndex,
     comment.endIndex - comment.startIndex + 1,
+    comment.anchor,
+    baseFileId,
   );
   if (!found) return null;
   const target = { sectionId: "", sectionTitle: "", filePath: "", lines, ...found };
@@ -186,7 +199,9 @@ export function relocateReviewComment<
     formatDiffExcerpt(getSelectedReviewCommentLines(target)),
     COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   );
+  const anchor = diffExcerptAnchor(lines, found.startIndex, baseFileId);
   if (
+    !diffExcerptAnchorChanged(comment.anchor, anchor) &&
     diff === comment.diff &&
     found.startIndex === comment.startIndex &&
     found.endIndex === comment.endIndex
@@ -200,6 +215,7 @@ export function relocateReviewComment<
     ...found,
     rangeLabel,
     diff,
+    ...(anchor !== undefined ? { anchor } : {}),
     ...(comment.label?.endsWith(suffix)
       ? {
           label: sanitizeComposerContextLabel(
@@ -265,6 +281,7 @@ function buildReviewCommentFields<Line extends ReviewCommentLine>(
     filePath,
     startIndex,
     endIndex,
+    anchor: isFile ? undefined : diffExcerptAnchor(target.lines, startIndex, target.baseFileId),
     rangeLabel,
     text,
     diff,
@@ -292,6 +309,7 @@ export function buildReviewCommentContextRecord<Line extends ReviewCommentLine>(
     filePath: fields.filePath,
     startIndex: fields.startIndex,
     endIndex: fields.endIndex,
+    ...(fields.anchor !== undefined ? { anchor: fields.anchor } : {}),
     rangeLabel,
     text: fields.text,
     diff: fields.diff,

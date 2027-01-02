@@ -391,6 +391,10 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       sectionTitle: section.title,
       filePath: target.filePath,
       lines: target.lines,
+      baseFileId:
+        parsed.kind === "files"
+          ? parsed.files.find((file) => file.path === target.filePath)?.baseFileId
+          : undefined,
     };
     if (gesture === "longPress") {
       appAtomRegistry.set(reviewCommentSelectionAtom, {

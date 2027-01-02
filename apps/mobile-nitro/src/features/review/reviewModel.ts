@@ -94,6 +94,8 @@ export interface ReviewRenderableFile {
   readonly additions: number;
   readonly deletions: number;
   readonly languageHint: string | null;
+  /** Git's id of the old file. */
+  readonly baseFileId?: string | undefined;
   readonly hunks?: FileDiffMetadata["hunks"];
   readonly additionLines: ReadonlyArray<string>;
   readonly deletionLines: ReadonlyArray<string>;
@@ -554,6 +556,7 @@ function mapRenderableFile(
     additions,
     deletions,
     languageHint: file.lang ?? null,
+    baseFileId: file.prevObjectId,
     hunks: file.hunks,
     additionLines: file.additionLines,
     deletionLines: file.deletionLines,
