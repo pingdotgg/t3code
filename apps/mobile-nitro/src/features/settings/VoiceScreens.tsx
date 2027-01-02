@@ -449,9 +449,12 @@ function EnvironmentVoiceStatus(props: {
   // The environment reports download progress only when asked, so poll while one runs.
   useEffect(() => {
     if (!polling) return;
-    const timer = setInterval(refreshModels, 1_000);
+    const timer = setInterval(() => {
+      // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
+      if (!appAtomRegistry.get(modelsAtom).waiting) refreshModels();
+    }, 1_000);
     return () => clearInterval(timer);
-  }, [polling, refreshModels]);
+  }, [polling, modelsAtom, refreshModels]);
 
   if (!connection || !status || !status.supported) {
     return (
@@ -1532,9 +1535,12 @@ export function VoiceModelsScreen() {
   // The environment reports download progress only when asked, so poll while one runs.
   useEffect(() => {
     if (!downloading) return;
-    const timer = setInterval(refreshModels, 1_000);
+    const timer = setInterval(() => {
+      // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
+      if (!appAtomRegistry.get(modelsAtom).waiting) refreshModels();
+    }, 1_000);
     return () => clearInterval(timer);
-  }, [downloading, refreshModels]);
+  }, [downloading, modelsAtom, refreshModels]);
 
   const ready = connection !== null && status?.supported === true && canManage;
   const disabled = !ready || busy !== null || downloading;

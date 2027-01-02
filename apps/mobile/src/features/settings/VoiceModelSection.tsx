@@ -27,6 +27,7 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Progress } from "../../components/ui/Progress";
 import { formatBytes } from "@t3tools/shared/formatBytes";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentScope } from "../../state/session";
 import { SettingsSection } from "./components/SettingsSection";
 import {
@@ -61,9 +62,12 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the environment's download progress while one runs
   useEffect(() => {
     if (!downloading) return;
-    const timer = setInterval(refreshModels, 1_000);
+    const timer = setInterval(() => {
+      // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
+      if (!appAtomRegistry.get(modelsAtom).waiting) refreshModels();
+    }, 1_000);
     return () => clearInterval(timer);
-  }, [downloading, refreshModels]);
+  }, [downloading, modelsAtom, refreshModels]);
 
   const run = async (title: string, work: () => Promise<unknown>, downloadId?: string) => {
     if (downloadId) setRequested(downloadId);
