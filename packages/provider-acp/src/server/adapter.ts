@@ -10402,6 +10402,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* Ref.get(runtimeCallbackGeneration),
               );
               yield* advanceRuntimeCallbackGeneration;
+              // A request admitted during Stop can no longer clear itself, and would block steering.
+              agentRequests.clear();
+              yield* cancelPendingRuntimeRequests();
             }),
           );
           if (runtimeScope !== undefined) {
