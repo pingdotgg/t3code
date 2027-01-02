@@ -11248,9 +11248,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const readWorktreeSparsePatterns = Effect.fn("readWorktreeSparsePatterns")(function* (
     cwd: string,
     refName: string,
+    readFrom = refName,
   ) {
     // `git show` does not read a lone - as the previous checkout either.
-    const ref = refName === "-" ? "@{-1}" : refName;
+    const ref = readFrom === "-" ? "@{-1}" : readFrom;
     const projectFile = yield* executeGit(
       "GitVcsDriver.createWorktree.readProjectFile",
       cwd,
@@ -11894,12 +11895,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return basePath;
     });
     const newRefName = input.newRefName;
+    // Qualified once for the new branch and the sparse read: Git reads a bare name that a tag
+    // shares as the tag, which would apply the tag's sparse patterns to the branch's files.
+    const startPoint =
+      newRefName && input.refName !== "-"
+        ? yield* qualifyBranchName(input.cwd, input.refName)
+        : input.refName;
     // Read sparse patterns before the branch exists so a missing pattern file leaves nothing behind.
     // Older Git still creates worktrees normally, but cannot prove ownership for cancellation.
     const { rawWorktreePath, sparsePatterns, addHelp } = yield* Effect.all(
       {
         rawWorktreePath: resolveWorktreePath,
-        sparsePatterns: readWorktreeSparsePatterns(input.cwd, input.refName),
+        sparsePatterns: readWorktreeSparsePatterns(input.cwd, input.refName, startPoint),
         addHelp: newRefName
           ? executeGit(
               "GitVcsDriver.createWorktree.capabilities",
@@ -11963,7 +11970,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // Kept apart from the checkout so the shared-config lock only covers the tracking write.
           yield* createBranchAt(
             "GitVcsDriver.createWorktree.createBranch",
-            { cwd: input.cwd, branch: newRefName, startPoint: input.refName },
+            { cwd: input.cwd, branch: newRefName, startPoint },
             "git branch failed",
           ).pipe(
             Effect.andThen(

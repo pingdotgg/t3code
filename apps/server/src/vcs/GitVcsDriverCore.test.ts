@@ -10364,6 +10364,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(repo, ["commit", "-m", "sparse patterns"]);
         yield* git(repo, ["checkout", "-q", "-b", "previous"]);
         yield* git(repo, ["checkout", "-q", initialBranch]);
+        // Git reads the bare name as this tag, whose commit has no t3.json.
+        yield* git(repo, ["tag", initialBranch, "HEAD~1"]);
         const driver = yield* GitVcsDriver.GitVcsDriver;
         const worktrees = yield* makeTmpDir("git-worktrees-");
         // A project opened at a subdirectory still reads both files from the repository root.
