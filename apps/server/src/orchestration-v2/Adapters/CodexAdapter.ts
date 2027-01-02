@@ -239,6 +239,7 @@ import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtim
 import {
   CODEX_DRIVER_KIND,
   CodexAppServerClientFactory,
+  codexMcpAppToolName,
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
   type CodexAppServerClientFactoryShape,
@@ -10377,6 +10378,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
           );
         const mcpApps: ProviderAdapter.ProviderAdapterMcpApps = {
+          resolveToolName: codexMcpAppToolName,
           listTools: Effect.fn("CodexAdapter.listTools")(
             function* (toolsInput) {
               const threadId = yield* getNativeThreadId(toolsInput.providerThread);

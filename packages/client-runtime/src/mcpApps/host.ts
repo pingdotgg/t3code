@@ -182,7 +182,7 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
     | { readonly arguments: unknown; readonly result: McpAppCallToolResult | undefined }
     | undefined;
   let toolCallSent = false;
-  let pending = 0;
+  const pending = new Set<JsonRpcId>();
   let sentContext: McpAppHostContext | undefined;
   let appDisplayModes: ReadonlyArray<string> | undefined;
   let nextHostRequestId = 0;
@@ -208,18 +208,18 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
   };
 
   const answer = (id: JsonRpcId, run: () => Promise<unknown>) => {
-    if (pending >= MAX_PENDING_REQUESTS) {
+    if (pending.size >= MAX_PENDING_REQUESTS) {
       fail(id, -32000, "Too many requests in flight.");
       return;
     }
-    pending += 1;
+    pending.add(id);
     void run().then(
       (result) => {
-        pending -= 1;
+        pending.delete(id);
         respond(id, result);
       },
       (error: unknown) => {
-        pending -= 1;
+        pending.delete(id);
         fail(id, -32000, errorMessage(error));
       },
     );
@@ -418,6 +418,7 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
     receive: (data) => {
       if (disposed || !Predicate.isObject(data) || data.jsonrpc !== "2.0") return;
       const requestId = isId(data.id) && typeof data.method === "string" ? data.id : undefined;
+      if (requestId !== undefined && pending.has(requestId)) return;
       const json = stringifyJson(data);
       if (json === undefined) {
         if (requestId !== undefined) fail(requestId, -32602, "Params must be JSON.");
