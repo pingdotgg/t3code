@@ -1385,7 +1385,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                 {commentOrder === "oldest" ? showOldestCommentsButton : null}
                 {visibleItems.map(renderItem)}
                 {commentOrder === "newest" ? showOldestCommentsButton : null}
-                {shownConversations > COMMENT_PAGE ? (
+                {visibleItems.length > COMMENT_PAGE ? (
                   <Button
                     size="sm"
                     variant="ghost"

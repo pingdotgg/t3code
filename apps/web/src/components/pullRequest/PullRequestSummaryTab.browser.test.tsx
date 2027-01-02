@@ -285,3 +285,49 @@ it("shows placeholders, not zero reviewers and comments, until activity loads", 
   expect(screen.container.innerText).toContain("Comments (0)");
   expect(screen.container.innerText).toContain("None");
 });
+
+it("hides the show-recent button when filtering leaves at most one page of conversations", async () => {
+  setup();
+  window.localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+  try {
+    const bot = { login: "bot[bot]", name: null, avatarUrl: null, isBot: true };
+    const comments = Array.from({ length: 15 }, (_, index) => ({
+      id: String(index),
+      kind: "issue-comment" as const,
+      author: index < 5 ? detail.author : bot,
+      body: `Comment ${index}`,
+      createdAt: new Date(Date.UTC(2026, 8, 1, 0, index)).toISOString(),
+      url: null,
+      path: null,
+      reviewState: null,
+    }));
+    await using screen = await render({
+      ...detail,
+      number: 2,
+      url: "https://github.com/owner/repo/pull/2",
+      comments,
+      commentCount: comments.length,
+    });
+    const filterButton = () => screen.getByRole("button", { name: "Filter comments" });
+    const botOption = () => screen.getByRole("menuitemcheckbox", { name: "Bot comments" });
+    const showRecent = () => screen.getByRole("button", { name: /Show only 10 recent/ });
+
+    await userEvent.click(filterButton());
+    await userEvent.click(botOption());
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: /older conversation/ }));
+    await expect.element(showRecent()).toBeInTheDocument();
+
+    await userEvent.click(filterButton());
+    await userEvent.click(botOption());
+    await userEvent.keyboard("{Escape}");
+    await expect.element(showRecent()).not.toBeInTheDocument();
+
+    await userEvent.click(filterButton());
+    await userEvent.click(botOption());
+    await userEvent.keyboard("{Escape}");
+    await expect.element(showRecent()).toBeInTheDocument();
+  } finally {
+    window.localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+  }
+});
