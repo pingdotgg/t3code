@@ -1,3 +1,4 @@
+import { deviceStreamBaseUrl } from "@t3tools/client-runtime/device/hub-access";
 import type { DeviceStreamStatus } from "@t3tools/client-runtime/device/stream";
 import { isMarked, type Marked } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-i18n";
@@ -12,7 +13,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { type RunScript, WebView } from "../../ui/WebView.tsx";
 import deviceStreamScript from "./deviceStream.generated.ts";
 import {
-  deviceStreamBaseUrl,
   deviceStreamDocument,
   deviceStreamMessage,
   type DeviceStreamConfiguration,
@@ -78,7 +78,7 @@ export function DeviceStreamWebView({
       key={`${attempt}:${configuration}`}
       ref={ref}
       configuration={configuration}
-      baseUrl={deviceStreamBaseUrl(Platform.OS, platform, access.httpBase)}
+      baseUrl={deviceStreamBaseUrl(Platform.OS, platform, access.httpBase, serveSimOnly)}
       background={colors.background}
       onUnauthorized={onUnauthorized}
       onInputConnected={onInputConnected}

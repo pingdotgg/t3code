@@ -18,5 +18,8 @@ export const browserApiCorsExposedHeaders = ["etag", "content-range", "content-e
 
 export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", "t3code-dev://app"] as const;
 
+/** The mobile device viewer's document origin on Android; it authenticates with tickets, not cookies. */
+export const MOBILE_DEVICE_VIEWER_ORIGIN = "https://localhost";
+
 /** MCP refuses every browser Origin with 403, so the browser CORS layer must not answer for it. */
 export const MCP_HTTP_PATH = "/mcp";
