@@ -337,7 +337,7 @@ const layerPtyAdapter = NodePtyAdapter.layer;
 const layerServerSettings = ServerSettings.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
   Layer.provideMerge(ManagedPolicy.layer),
-  Layer.provideMerge(SqlitePersistence.layerConfig),
+  Layer.provideMerge(SqlitePersistence.layerServerConfig),
 );
 
 const layerNativeTelemetry = NativeTelemetryClient.layer.pipe(
@@ -485,7 +485,7 @@ const layerPlatformServices = DocumentText.layer.pipe(
   ),
 );
 
-const layerPersistence = Layer.empty.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
+const layerPersistence = Layer.empty.pipe(Layer.provideMerge(SqlitePersistence.layerServerConfig));
 
 const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer));
 
@@ -924,7 +924,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(ProviderRegistry.layer),
   Layer.provideMerge(
     ProviderInstanceRegistryHydration.layer.pipe(
-      Layer.provide(SqlitePersistence.layerConfig),
+      Layer.provide(SqlitePersistence.layerServerConfig),
       Layer.provide(layerNativeTelemetry),
     ),
   ),
