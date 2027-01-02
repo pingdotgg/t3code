@@ -235,16 +235,22 @@ function isSteerIntent(intent: OrchestrationV2UserMessageInputIntent | undefined
   return intent === "steer" || intent === "promoted_queued_to_steer";
 }
 
-/** Whether the label on the steer above also holds for this one: a read steer's does not cover an unread one. */
+function steerLabelState(status: OrchestrationV2TurnItem["status"] | undefined) {
+  if (status === "failed" || status === "cancelled") return null;
+  return status === "pending" ? "unread" : "delivered";
+}
+
+/** Whether the label on the steer above also holds for this one: only matching read/unread steers continue. */
 export function continuesSteerLabel(
   message: Pick<GroupableUserMessage, "inputIntent" | "projectedItem">,
   previous: Pick<GroupableUserMessage, "inputIntent" | "projectedItem">,
 ) {
+  const state = steerLabelState(message.projectedItem?.item.status);
   return (
+    state !== null &&
     isSteerIntent(message.inputIntent) &&
     isSteerIntent(previous.inputIntent) &&
-    (message.projectedItem?.item.status !== "pending" ||
-      previous.projectedItem?.item.status === "pending")
+    state === steerLabelState(previous.projectedItem?.item.status)
   );
 }
 
