@@ -1084,6 +1084,147 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("replaces a silent socket that closes while the network reports offline", () => {
+    const box = Story.Host.define("env-silent-close", {
+      label: "Workstation",
+      httpBaseUrl: "http://192.168.1.20:3773",
+    });
+    return Story.make({ name: "silent-socket-closes-while-offline", hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.setEndpoint(box, { suppressPong: true, socketOpenDelay: "6 seconds" }),
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Story.Network.setStatus("offline"),
+      Story.advance("1 second"),
+      Story.settle(),
+      Connection.expectTransport(box, { socketCount: 2 }),
+      Story.Client.expectConnected(box, { generation: 1 }),
+      Story.Host.configure(box, "closes the silent socket", (host) =>
+        host.sockets[0]?.serverClose(1012),
+      ),
+      Story.advance("6 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      Story.Client.expectConnected(box, { generation: 2 }),
+    );
+  });
+
+  it.effect.each([
+    {
+      name: "keeps a silent socket that delivers a frame before the probe deadline",
+      scenario: "deadline",
+    },
+    {
+      name: "replaces a silent socket when its last frame predates a long suspension",
+      scenario: "longResume",
+    },
+    {
+      name: "switches networks when the silent socket last answered on the old network",
+      scenario: "networkChange",
+    },
+    {
+      name: "retries a transient resume dial after the previous socket was silent",
+      scenario: "longResumeRetry",
+    },
+    {
+      name: "parks offline when a previously reachable host goes away",
+      scenario: "offline",
+    },
+    {
+      name: "retries a short resume dial that fails after silence is confirmed",
+      scenario: "shortResumeRetry",
+    },
+  ] as const)("$name", ({ name, scenario }) => {
+    const box = Story.Host.define("env-silent-frame", {
+      label: "Workstation",
+      httpBaseUrl: "http://192.168.1.20:3773",
+    });
+    const afterFrame = {
+      deadline: [
+        Story.advance("14550 millis"),
+        Story.Client.expectConnected(box, { generation: 1 }),
+      ],
+      longResume: [
+        Story.advance("1 second"),
+        Connection.setEndpoint(box, { httpSilent: true }),
+        Story.Network.wakeup("application-active-long"),
+        Story.advance("1600 millis"),
+        Connection.expectState(box, { phase: "connecting" }),
+      ],
+      networkChange: [
+        Connection.setEndpoint(box, { socketOpenDelay: "200 millis" }),
+        Story.Network.wakeup("network-changed"),
+        Story.advance("100 millis"),
+        Story.advance("200 millis"),
+        Story.Client.expectConnected(box, { generation: 2 }),
+      ],
+      longResumeRetry: [
+        Connection.watchPhases(box),
+        Connection.setEndpoint(box, { socketOpenDelay: null }),
+        Auth.setHostFault(box, { wsTicket: { status: 503, once: true } }),
+        Story.Network.wakeup("application-active-long"),
+        ...Array.from({ length: 19 }, () => Story.advance("25 millis")),
+        Story.Client.expectConnected(box, { generation: 2 }),
+        Connection.expectWatchedPhases(box, { all: "connected" }),
+      ],
+      offline: [
+        Connection.setEndpoint(box, { httpSilent: true }),
+        Story.Network.setStatus("offline"),
+        Story.advance("3100 millis"),
+        Connection.expectState(box, { phase: "offline" }),
+      ],
+      shortResumeRetry: [
+        Connection.watchPhases(box),
+        Connection.setEndpoint(box, { socketOpenSilent: true }),
+        Story.Network.wakeup("application-active-probe"),
+        ...Array.from({ length: 12 }, () => Story.advance("50 millis")),
+        Connection.expectTransport(box, { socketCount: 3 }),
+        Connection.setEndpoint(box, { socketOpenSilent: false, socketOpenDelay: null }),
+        Story.Host.configure(box, "the resume dial fails", (host) =>
+          host.sockets.at(-1)?.failHandshake(),
+        ),
+        ...Array.from({ length: 14 }, () => Story.advance("50 millis")),
+        Story.Client.expectConnected(box, { generation: 2 }),
+        Connection.expectWatchedPhases(box, { all: "connected" }),
+      ],
+    };
+    return Story.make({ name, hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.setEndpoint(box, { suppressPong: true, socketOpenDelay: "20 seconds" }),
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Story.Client.retryNow(box),
+      Story.advance("1 second"),
+      Story.settle(),
+      Connection.expectTransport(box, { socketCount: 2 }),
+      Story.Client.expectConnected(box, { generation: 1 }),
+      Story.Host.configure(box, "sends a frame without completing the probe", (host) =>
+        host.sockets[0]?.sendPong(),
+      ),
+      Story.settle(5),
+      ...afterFrame[scenario],
+    );
+  });
+
+  it.effect("keeps a slow socket when the replacement fails before the probe answers", () => {
+    const box = Story.Host.define("env-silent-failed-replacement", {
+      label: "Workstation",
+      httpBaseUrl: "http://192.168.1.20:3773",
+    });
+    return Story.make({ name: "slow-socket-failed-replacement", hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.setEndpoint(box, { failSocketOpen: true }),
+      Story.Host.setProbeBehavior(box, { mode: "ok", delay: "4 seconds" }),
+      Story.Client.retryNow(box),
+      Story.advance("1 second"),
+      Story.settle(),
+      Connection.expectTransport(box, { socketCount: 2 }),
+      Story.Client.expectConnected(box, { generation: 1 }),
+      Story.advance("4 seconds"),
+      Story.Client.expectConnected(box, { generation: 1 }),
+    );
+  });
+
   it.effect(
     "switches from silent LAN HTTP origin to answering tailnet route on checkHttpOrigin",
     () => {
@@ -1422,10 +1563,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       }),
     );
 
-    // The old session is given up 1 s into its probe, while the LAN still connects.
+    // The relay answers neither HTTP nor the probe, which times out at 3 seconds.
     const homeAsTheSessionEnds = [
+      Connection.setEndpoint(box, { origin: RELAY, httpSilent: true }),
       Story.Network.setStatus("offline"),
-      ...Array.from({ length: 19 }, () => Story.advance("50 millis")),
+      Story.advance("2950 millis"),
     ];
     const slowLanAnswers = [
       setLanSilent(false),
@@ -1436,7 +1578,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     it.effect("goes to the LAN when the old session ends while the LAN connects", () =>
       backWithStalledRelay("comes-home-as-session-ends", {
         onRelay: homeAsTheSessionEnds,
-        back: [...slowLanAnswers, ...routeWithin(500, LAN)],
+        back: [
+          Connection.setEndpoint(box, { origin: LAN, socketOpenDelay: "100 millis" }),
+          ...slowLanAnswers,
+          ...routeWithin(500, LAN),
+        ],
       }),
     );
 
@@ -1484,12 +1630,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           }),
         );
       return backWithStalledRelay("account-changes-while-preparing", {
-        onRelay: [
-          // No request is answered, so the attempt and the one after it both stay at "preparing".
-          Connection.setEndpoint(box, { origin: RELAY, httpSilent: true }),
-          Story.Network.setStatus("offline"),
-          ...Array.from({ length: 58 }, () => Story.advance("50 millis")),
-        ],
+        onRelay: homeAsTheSessionEnds,
         back: [
           Connection.setEndpoint(box, { origin: LAN, socketOpenSilent: true }),
           ...slowLanAnswers,
@@ -2072,11 +2213,38 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("2 seconds"),
         Story.Client.expectConnected(mobileBox, { generation: 1 }),
 
-        // Foreground silent-socket stall detection replaces socket under 15s on an unanswered RPC without restoring pongs/probes.
+        // A busy server that answers after 4 seconds opens no second socket.
+        Connection.remember(mobileBox),
         Connection.setEndpoint(mobileBox, { suppressPong: true }),
+        Story.Host.setProbeBehavior(mobileBox, { mode: "ok", delay: "4 seconds" }),
+        Connection.sendPendingRpc(mobileBox),
+        Story.advance("5 seconds"),
+        Connection.expectTransport(mobileBox, { socketCountUnchanged: true }),
+        Story.Client.expectConnected(mobileBox, { generation: 1 }),
+
+        // A stalled socket that answers before its replacement connects keeps the session.
+        Story.Host.setProbeBehavior(mobileBox, { mode: "ok", delay: "12 seconds" }),
+        Connection.setEndpoint(mobileBox, { socketOpenDelay: "6 seconds" }),
+        Connection.sendPendingRpc(mobileBox),
+        Story.advance("8 seconds"),
+        Story.settle(5),
+        Connection.expectTransport(mobileBox, { minSocketCount: 2 }),
+        Story.advance("13 seconds"),
+        Story.Client.expectConnected(mobileBox, { generation: 1 }),
+
+        // A short app switch on the LAN gives a busy server the same time.
+        Story.Host.setProbeBehavior(mobileBox, { mode: "ok", delay: "4 seconds" }),
+        Story.Network.wakeup("application-active-probe"),
+        Story.advance("3500 millis"),
+        Story.Client.expectConnected(mobileBox, { generation: 1 }),
+        Story.advance("5 seconds"),
+        Story.Client.expectConnected(mobileBox, { generation: 1 }),
+
+        // Foreground silent-socket stall detection replaces socket under 15s on an unanswered RPC without restoring pongs/probes.
+        Connection.setEndpoint(mobileBox, { socketOpenDelay: null }),
         Story.Host.setProbeBehavior(mobileBox, { mode: "silent" }),
         Connection.sendPendingRpc(mobileBox),
-        Story.advance("4 seconds"),
+        Story.advance("8 seconds"),
         Story.Client.awaitConnected(mobileBox, { minGeneration: 2 }),
         Story.Client.expectConnected(mobileBox, { generation: 2 }),
       );
