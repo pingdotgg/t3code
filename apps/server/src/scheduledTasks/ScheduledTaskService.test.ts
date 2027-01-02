@@ -14,7 +14,10 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   reportedScheduledRunStatus,
@@ -1284,47 +1287,64 @@ it.effect.each([
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("a one-time task is removed once its turn completes", () =>
+it.effect.each(["direct", "failed", "stop"])("removes a spent task (%s)", (setup) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
     const sql = yield* SqlClient.SqlClient;
     const projectId = ProjectId.make("project:test");
     const threadId = ThreadId.make("thread:once");
-    const layer = makeScheduledTaskServiceLayer({ sql });
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const dispatch =
+      yield* Deferred.make<
+        ThreadManagementService.ThreadManagementService["Service"]["dispatch"]
+      >();
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      decorateLaunch: (real) => ({
+        ...real,
+        isNonGitProject: () => Effect.succeed(false),
+        launch: (input) =>
+          Effect.gen(function* () {
+            const send = yield* Deferred.await(dispatch);
+            const message = input.initialMessage!;
+            yield* send({
+              type: "message.dispatch",
+              commandId: input.commandId,
+              threadId,
+              messageId: message.messageId!,
+              scheduledTaskId: message.scheduledTaskId!,
+              text: message.text,
+              attachments: [],
+              createdBy: input.createdBy,
+              creationSource: input.creationSource,
+              dispatchMode: { type: "defer_start", workspaceStrategy: input.workspaceStrategy },
+            }).pipe(Effect.orDie);
+            return makeStubLaunchResult(threadId, input);
+          }),
+      }),
+    });
+    // Ends when the retry shows as running or the watch gives up, whichever happens first.
+    const observeRetry = Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
-      yield* seedThread(threadId, projectId);
-      const { task } = yield* service.upsert({
-        id: ScheduledTaskId.make("task:once"),
-        title: "Release notes",
-        prompt: "Draft the release notes",
-        enabled: true,
-        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
-        projectId,
-        threadId,
-        workspaceStrategy: { type: "root" },
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-      });
-      const dispatched = service.subscribeList().pipe(
-        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
-        Stream.filter((current) => current?.lastRunStatus === "succeeded"),
+      const retry = yield* service.subscribeList().pipe(
+        Stream.filterEffect(({ tasks }) =>
+          tasks[0]?.lastRunInProgress
+            ? Effect.succeed(true)
+            : sql`SELECT 1 FROM scheduled_tasks WHERE pending_outcome_message_id IS NULL`.pipe(
+                Effect.map((rows) => rows.length > 0),
+              ),
+        ),
         Stream.runHead,
       );
-      const removed = service.subscribeList().pipe(
-        Stream.filter(({ tasks }) => tasks.every((candidate) => candidate.id !== task.id)),
+      assert.isTrue(Option.getOrThrow(retry).tasks[0]?.lastRunInProgress);
+    });
+    const complete = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const gone = yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks.length === 0),
         Stream.runHead,
+        Effect.forkChild,
       );
-      const recorded = yield* Effect.forkChild(dispatched);
-      const gone = yield* Effect.forkChild(removed);
-      yield* TestClock.adjust("2 minutes");
-      // The dispatch alone keeps it: the turn can still fail.
-      assert.isNull(Option.getOrThrow(yield* Fiber.join(recorded))?.nextRunAt);
-      const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
-      const run = runs[0]!;
       const completedAt = yield* DateTime.now;
       yield* eventSink.write({
         events: [
@@ -1338,7 +1358,78 @@ it.effect("a one-time task is removed once its turn completes", () =>
         ],
       });
       yield* Fiber.join(gone);
-      assert.lengthOf((yield* service.list()).tasks, 0);
+    });
+    let setupError: string | null | undefined;
+    const run = yield* Effect.gen(function* () {
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* seedThread(threadId, projectId);
+      yield* Deferred.succeed(dispatch, threadManagement.dispatch);
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:once"),
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId,
+        threadId: setup === "direct" ? threadId : null,
+        threadMode: setup === "direct" ? "continue" : "new_thread",
+        workspaceStrategy:
+          setup === "direct" ? { type: "root" } : { type: "worktree", baseRef: "main" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const dispatched = service.subscribeList().pipe(
+        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+        Stream.filter((current) => current?.lastRunStatus === "succeeded"),
+        Stream.runHead,
+      );
+      const recorded = yield* Effect.forkChild(dispatched);
+      yield* TestClock.adjust("2 minutes");
+      // The dispatch alone keeps it: the turn can still fail.
+      assert.isNull(Option.getOrThrow(yield* Fiber.join(recorded))?.nextRunAt);
+      const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
+      const run = runs[0]!;
+      if (setup !== "direct") {
+        const target = { threadId, runId: run.id, commandId: CommandId.make("setup:stop") };
+        yield* threadManagement.dispatch(
+          setup === "stop"
+            ? { ...target, type: "run.interrupt" }
+            : {
+                ...target,
+                type: "prepared-run.fail",
+                failure: {
+                  class: "validation_error",
+                  message: "Setup failed",
+                  code: null,
+                  retryable: false,
+                },
+              },
+        );
+        const failed = yield* service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks[0]?.lastRunStatus === "failed"),
+          Stream.runHead,
+        );
+        setupError = Option.getOrThrow(failed).tasks[0]?.lastRunError;
+        yield* threadManagement.dispatch({
+          ...target,
+          type: "prepared-run.retry",
+          commandId: CommandId.make("setup:retry"),
+        });
+        yield* observeRetry;
+      } else {
+        yield* complete(run);
+      }
+      return run;
+    }).pipe(Effect.provide(layer));
+    if (setup === "direct") return;
+    // The server stopped after the Retry committed but before the task's row followed it.
+    yield* sql`UPDATE scheduled_tasks
+      SET last_run_status = 'failed', last_run_error = ${setupError!}`;
+    yield* Effect.gen(function* () {
+      yield* observeRetry;
+      yield* complete(run);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
