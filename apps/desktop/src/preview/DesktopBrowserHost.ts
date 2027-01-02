@@ -365,9 +365,13 @@ export const make = Effect.gen(function* () {
           const turn = { clipped };
           tab.screenshotTurn = turn;
           capture(() => tab.screenshotTurn === turn && live(), waiting.held)
+            .then((result) => {
+              // One refused before it was sent released nothing.
+              tab.focusWakeLocked = false;
+              return result;
+            })
             .finally(() => {
               screenshotGuests.add(tab.debuggee.webContents);
-              tab.focusWakeLocked = false;
               if (tab.screenshotTurn === turn) nextScreenshot(tab);
             })
             .then(resolve, reject);

@@ -686,6 +686,22 @@ describe("DesktopBrowserHost", () => {
       expect(debuggee.nativeCaptures()).toBe(1);
       debuggee.releaseFirst();
       expect(yield* Queue.take(replies)).toBe(3);
+      yield* TestClock.adjust("10 seconds");
+      expect(debuggee.focusEmulation.at(-1)).toBe(false);
+
+      // A screenshot refused before it is sent releases nothing, so the next wait still has to.
+      host.setCaptureDrawn(key, false);
+      yield* command(host, 4, "Page.captureScreenshot");
+      yield* settle;
+      debuggee.navigate();
+      host.setCaptureDrawn(key, true);
+      expect(yield* Queue.take(replies)).toBe(4);
+      expect(debuggee.sent).not.toContain(4);
+      expect(debuggee.nativeCaptures()).toBe(1);
+      yield* command(host, 5, "Runtime.evaluate");
+      yield* settle;
+      yield* TestClock.adjust("10 seconds");
+      expect(debuggee.nativeCaptures()).toBe(2);
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
