@@ -193,6 +193,25 @@ export function isParentThreadRelationship(
   return edge.kind !== "transfer" && edge.targetThreadId === currentThreadId;
 }
 
+/**
+ * Whether a row is the captain that runs the current thread, which the bar on its composer names.
+ * That bar leaves out an archived captain, and a fork's row is the thread it came from, not the
+ * captain it was moved to.
+ */
+export function isRunningCaptainRow(
+  { threadId, edge }: ThreadRelationshipWalkRow,
+  current: Pick<OrchestrationV2ThreadShell, "id" | "lineage"> | undefined,
+  liveThreads: ReadonlyArray<OrchestrationV2ThreadShell>,
+): boolean {
+  return (
+    current !== undefined &&
+    threadId === current.lineage.parentThreadId &&
+    edge.kind === "subagent" &&
+    isParentThreadRelationship(edge, current.id) &&
+    liveThreads.some((thread) => thread.id === threadId && thread.captain != null)
+  );
+}
+
 export function threadRelationshipRowStatus(
   graph: ThreadRelationshipGraph,
   row: Pick<ThreadRelationshipWalkRow, "threadId" | "edge">,

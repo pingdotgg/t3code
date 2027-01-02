@@ -17,6 +17,7 @@ import {
   deriveThreadRelationshipGraph,
   immediateThreadRelationships,
   isParentThreadRelationship,
+  isRunningCaptainRow,
   threadRelationshipRowStatus,
   orderWebThreadLineageRows,
   resolveMergeBackTargetThreadId,
@@ -698,14 +699,6 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const currentProject = projects.find((project) => project.id === currentThread?.projectId);
   const latestMergeBackRun = projection === null ? null : resolveLatestMergeBackRun(projection);
   const mergeTargetThreadId = resolveMergeBackTargetThreadId(projection);
-  // The bar on the composer names the captain that runs this thread, unless that is archived.
-  const isItsCaptain = ({ threadId, edge }: ThreadRelationshipWalkRow) =>
-    // A fork's row is the thread it came from, not the captain it was moved to.
-    threadId === currentThread?.lineage.parentThreadId &&
-    relationshipShells.some((thread) => thread.id === threadId && thread.captain != null) &&
-    threadId !== mergeTargetThreadId &&
-    edge.kind === "subagent" &&
-    isParentThreadRelationship(edge, props.threadId);
   const relationshipRows = orderWebThreadLineageRows({
     graph,
     rows: immediateThreadRelationships(graph, props.threadId),
@@ -714,7 +707,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   })
     // The graph rebuilds missing parents from lineage, so filter the rows it returns.
     .filter((row) => !isHiddenRelation(row.threadId) && !isHiddenUnloadedRelation(row))
-    .filter((row) => !isItsCaptain(row))
+    .filter(
+      (row) =>
+        row.threadId === mergeTargetThreadId ||
+        !isRunningCaptainRow(row, currentThread, relationshipShells),
+    )
     .map((row) => {
       const agent =
         row.edge.kind === "subagent" && !isParentThreadRelationship(row.edge, props.threadId)
