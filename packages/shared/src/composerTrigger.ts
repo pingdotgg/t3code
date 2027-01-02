@@ -108,7 +108,12 @@ export function isLineReferenceQuery(query: string): boolean {
   return /[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*$/u.test(query);
 }
 
-const PULL_REQUEST_QUERY = String.raw`([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)`;
+// `#` also searches by title. `!` needs a number: `Merci !`, `!important` and `(!enabled` are ordinary
+// text, and Enter would swap them for the first match instead of sending.
+const PULL_REQUEST_QUERIES: Record<PullRequestReferenceSigil, string> = {
+  "#": String.raw`([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+  "!": String.raw`(\d+)$`,
+};
 
 // In a word that starts with a mention or path, a bracket may belong to the name still being
 // spelled (`@docs/a(#123`, `@【需求】#12.md`) and a full-width currency sign starts a skill, so only
@@ -116,8 +121,7 @@ const PULL_REQUEST_QUERY = String.raw`([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)`;
 const MENTION_SEPARATOR = String.raw`(?![\p{Ps}\p{Pe}\p{Sc}])${SCRIPT_PUNCTUATION.source}`;
 
 function mentionPatterns(sigil: PullRequestReferenceSigil) {
-  // A lone `!` ends a sentence (`Merci !`), so it opens nothing until a query follows.
-  const pullRequestQuery = `${PULL_REQUEST_QUERY}${sigil === "!" ? "" : "?"}$`;
+  const pullRequestQuery = PULL_REQUEST_QUERIES[sigil];
   const separatedPullRequest = `${sigil}(?<=${MENTION_SEPARATOR}${sigil})`;
   // Each branch reads its own character first, so long words are scanned quickly.
   const separatedReference = String.raw`@(?<=${SCRIPT_PUNCTUATION.source}@)|${separatedPullRequest}`;
@@ -226,16 +230,11 @@ function detectComposerMentionTrigger(
   cursor: number,
   sigil: PullRequestReferenceSigil,
 ) {
-  const pathTrigger = detectComposerPathTrigger(token, tokenStart, cursor, sigil);
-  // An open path mention such as `(@app/(!foo` stays a file search.
-  const pullRequestTrigger =
-    sigil === "!" && pathTrigger !== null
-      ? null
-      : detectComposerPullRequestTrigger(token, cursor, sigil);
+  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor, sigil);
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
-  return pathTrigger;
+  return detectComposerPathTrigger(token, tokenStart, cursor, sigil);
 }
 
 const WHITESPACE_SCAN_CHUNK = 1024;
