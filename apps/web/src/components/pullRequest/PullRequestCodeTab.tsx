@@ -86,7 +86,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-editing";
 import { fileDiffRows } from "@t3tools/client-runtime/review-guide-tour";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
+import { orderDiffPagesForReview } from "@t3tools/client-runtime/diff-file-order";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 import { withheldDiffFile } from "@t3tools/client-runtime/withheld-diff-file";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -289,8 +289,8 @@ function diffModel(
   );
   const model: DiffModel = {
     parsedSlices,
-    loadedFiles: orderDiffFilesForReview(
-      parsedSlices.flatMap((parsed) => (parsed?.kind === "files" ? parsed.files : [])),
+    loadedFiles: orderDiffPagesForReview(
+      parsedSlices.map((parsed) => (parsed?.kind === "files" ? parsed.files : [])),
       resolveFileDiffPath,
     ),
     sourceFiles,

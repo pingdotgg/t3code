@@ -1,4 +1,4 @@
-import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
+import { orderDiffPagesForReview } from "@t3tools/client-runtime/diff-file-order";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { withheldDiffFile } from "@t3tools/client-runtime/withheld-diff-file";
@@ -130,8 +130,8 @@ export function combinePullRequestDiffPages(
     cache.set(page.result, value);
     return value;
   });
-  const files = orderDiffFilesForReview(
-    parsed.flatMap((page) => (page.kind === "files" ? page.files : [])),
+  const files = orderDiffPagesForReview(
+    parsed.map((page) => (page.kind === "files" ? page.files : [])),
     (file) => file.path,
   );
   if (files.length === 0) return parsed[0] ?? { kind: "empty" };
