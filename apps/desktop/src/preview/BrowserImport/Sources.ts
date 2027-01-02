@@ -29,7 +29,7 @@ export interface BrowserImportPathContext {
 
 interface BrowserImportAlternateLinuxRoot {
   readonly directory: string;
-  readonly label?: string;
+  readonly label: string;
 }
 
 export interface BrowserImportSourceDefinition {
@@ -226,8 +226,11 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
       return context.path.join(context.linuxConfigHome, "zen");
     },
     alternateLinuxRoots: (context) => [
-      { directory: context.path.join(context.home, ".zen") },
-      { directory: context.path.join(context.home, ".var", "app", "app.zen_browser.zen", "zen") },
+      { directory: context.path.join(context.home, ".zen"), label: ".zen" },
+      {
+        directory: context.path.join(context.home, ".var", "app", "app.zen_browser.zen", "zen"),
+        label: "Flatpak",
+      },
     ],
   },
 ];
@@ -555,6 +558,8 @@ interface ListedSourceProfile {
   readonly profile: BrowserImportSourceProfile;
 }
 
+const profileNameKey = (name: string): string => name.trim().replace(/\s+/g, " ");
+
 /** Qualify alternate-root profile names only when multiple roots share the same display name. */
 const qualifyCollidingProfileNames = (
   entries: ReadonlyArray<ListedSourceProfile>,
@@ -563,32 +568,49 @@ const qualifyCollidingProfileNames = (
   const rootsByName = new Map<string, Set<string>>();
   const usedNames = new Set<string>();
   for (const entry of entries) {
-    usedNames.add(entry.profile.name);
-    let roots = rootsByName.get(entry.profile.name);
+    const nameKey = profileNameKey(entry.profile.name);
+    usedNames.add(nameKey);
+    let roots = rootsByName.get(nameKey);
     if (roots === undefined) {
       roots = new Set();
-      rootsByName.set(entry.profile.name, roots);
+      rootsByName.set(nameKey, roots);
     }
     roots.add(entry.root);
   }
 
+  const claimName = (candidates: ReadonlyArray<string>, fallback: (suffix: number) => string) => {
+    for (const candidate of candidates) {
+      const key = profileNameKey(candidate);
+      if (!usedNames.has(key)) {
+        usedNames.add(key);
+        return candidate;
+      }
+    }
+    for (let suffix = 2; ; suffix += 1) {
+      const candidate = fallback(suffix);
+      const key = profileNameKey(candidate);
+      if (!usedNames.has(key)) {
+        usedNames.add(key);
+        return candidate;
+      }
+    }
+  };
+
   return entries.map((entry) => {
-    if (entry.label === undefined || (rootsByName.get(entry.profile.name)?.size ?? 0) <= 1) {
+    const nameKey = profileNameKey(entry.profile.name);
+    if (entry.label === undefined || (rootsByName.get(nameKey)?.size ?? 0) <= 1) {
       return entry.profile;
     }
-    const qualified = `${entry.profile.name} (${entry.label})`;
-    if (!usedNames.has(qualified)) {
-      usedNames.add(qualified);
-      return { ...entry.profile, name: qualified };
-    }
-    const withDirectory = `${entry.profile.name} (${entry.label}, ${path.basename(entry.profile.directory)})`;
-    if (!usedNames.has(withDirectory)) {
-      usedNames.add(withDirectory);
-      return { ...entry.profile, name: withDirectory };
-    }
-    const withPath = `${entry.profile.name} (${entry.profile.directory})`;
-    usedNames.add(withPath);
-    return { ...entry.profile, name: withPath };
+    const { label, profile } = entry;
+    const name = claimName(
+      [
+        `${profile.name} (${label})`,
+        `${profile.name} (${label}, ${path.basename(profile.directory)})`,
+        `${profile.name} (${profile.directory})`,
+      ],
+      (suffix) => `${profile.name} (${label} ${suffix})`,
+    );
+    return { ...profile, name };
   });
 };
 
@@ -603,7 +625,7 @@ export const listSourceProfiles = Effect.fn("BrowserImportSources.listSourceProf
 
   const root = definition.userDataDirectory(context);
   if (root === undefined) return [];
-  const roots: ReadonlyArray<BrowserImportAlternateLinuxRoot> = [
+  const roots: ReadonlyArray<{ readonly directory: string; readonly label?: string }> = [
     { directory: root },
     ...(definition.alternateLinuxRoots?.(context) ?? []),
   ];

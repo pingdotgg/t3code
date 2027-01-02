@@ -253,6 +253,100 @@ describe("Firefox Snap profiles", () => {
         assert.deepEqual(yield* listSourceProfiles(firefox, context), [
           { directory: snapDir, name: "Personal", cookieCount: 0 },
         ]);
+
+        // HTML collapses consecutive spaces, so grouping and reserved labels must do the same.
+        const spacedWorkDir = context.path.join(regularRoot, "qrst.default");
+        const spacedSideDir = context.path.join(regularRoot, "uvwx.default");
+        const snapSideDir = context.path.join(snapRoot, "yzab.default");
+        for (const dir of [spacedWorkDir, spacedSideDir, snapSideDir]) {
+          yield* fileSystem.makeDirectory(dir, { recursive: true });
+          yield* writeFirefoxCookieDatabase(context.path.join(dir, "cookies.sqlite"), 0, 0);
+        }
+        yield* fileSystem.writeFileString(
+          context.path.join(regularRoot, "profiles.ini"),
+          [
+            "[Profile0]\nName=Work\nIsRelative=1\nPath=abcd.default\n",
+            "[Profile1]\nName=Work  (Snap)\nIsRelative=1\nPath=qrst.default\n",
+            "[Profile2]\nName=Side  Project\nIsRelative=1\nPath=uvwx.default\n",
+          ].join("\n"),
+        );
+        yield* fileSystem.writeFileString(
+          context.path.join(snapRoot, "profiles.ini"),
+          [
+            "[Profile0]\nName=Work\nIsRelative=1\nPath=efgh.default\n",
+            "[Profile1]\nName=Side Project\nIsRelative=1\nPath=yzab.default\n",
+          ].join("\n"),
+        );
+
+        assert.deepEqual(yield* listSourceProfiles(firefox, context), [
+          { directory: "abcd.default", name: "Work", cookieCount: 0 },
+          { directory: "qrst.default", name: "Work  (Snap)", cookieCount: 0 },
+          { directory: "uvwx.default", name: "Side  Project", cookieCount: 0 },
+          { directory: snapDir, name: "Work (Snap, efgh.default)", cookieCount: 0 },
+          { directory: snapSideDir, name: "Side Project (Snap)", cookieCount: 0 },
+        ]);
+
+        // When every base candidate is taken, fall back to a numbered suffix that skips used names.
+        const externalWorkDir = context.path.join(home, "data", "work");
+        const dirA = context.path.join(regularRoot, "w1.default");
+        const dirB = context.path.join(regularRoot, "w2.default");
+        const dirC = context.path.join(regularRoot, "w3.default");
+        const dirD = context.path.join(regularRoot, "w4.default");
+        const dirE = context.path.join(regularRoot, "w5.default");
+        for (const dir of [externalWorkDir, dirA, dirB, dirC, dirD, dirE]) {
+          yield* fileSystem.makeDirectory(dir, { recursive: true });
+          yield* writeFirefoxCookieDatabase(context.path.join(dir, "cookies.sqlite"), 0, 0);
+        }
+        yield* fileSystem.writeFileString(
+          context.path.join(regularRoot, "profiles.ini"),
+          [
+            "[Profile0]\nName=Work\nIsRelative=1\nPath=w1.default\n",
+            "[Profile1]\nName=Work (Snap)\nIsRelative=1\nPath=w2.default\n",
+            "[Profile2]\nName=Work (Snap, work)\nIsRelative=1\nPath=w3.default\n",
+            `[Profile3]\nName=Work (${externalWorkDir})\nIsRelative=1\nPath=w4.default\n`,
+            "[Profile4]\nName=Work  (Snap  2)\nIsRelative=1\nPath=w5.default\n",
+          ].join("\n"),
+        );
+        yield* fileSystem.writeFileString(
+          context.path.join(snapRoot, "profiles.ini"),
+          `[Profile0]\nName=Work\nIsRelative=0\nPath=${externalWorkDir}\n`,
+        );
+
+        assert.deepEqual(yield* listSourceProfiles(firefox, context), [
+          { directory: "w1.default", name: "Work", cookieCount: 0 },
+          { directory: "w2.default", name: "Work (Snap)", cookieCount: 0 },
+          { directory: "w3.default", name: "Work (Snap, work)", cookieCount: 0 },
+          { directory: "w4.default", name: `Work (${externalWorkDir})`, cookieCount: 0 },
+          { directory: "w5.default", name: "Work  (Snap  2)", cookieCount: 0 },
+          { directory: externalWorkDir, name: "Work (Snap 3)", cookieCount: 0 },
+        ]);
+
+        // Zen alternate Linux roots also carry labels so colliding profile names stay distinct.
+        const zen = BROWSER_IMPORT_SOURCES.find((source) => source.id === "zen")!;
+        const zenConfigRoot = context.path.join(home, ".config", "zen");
+        const zenLegacyRoot = context.path.join(home, ".zen");
+        const zenFlatpakRoot = context.path.join(home, ".var", "app", "app.zen_browser.zen", "zen");
+        const zenConfigDir = context.path.join(zenConfigRoot, "z1.default-release");
+        const zenLegacyDir = context.path.join(zenLegacyRoot, "z2.default-release");
+        const zenFlatpakDir = context.path.join(zenFlatpakRoot, "z3.default-release");
+        for (const [root, dir, rel] of [
+          [zenConfigRoot, zenConfigDir, "z1.default-release"],
+          [zenLegacyRoot, zenLegacyDir, "z2.default-release"],
+          [zenFlatpakRoot, zenFlatpakDir, "z3.default-release"],
+        ] as const) {
+          yield* fileSystem.makeDirectory(dir, { recursive: true });
+          yield* writeFirefoxCookieDatabase(context.path.join(dir, "cookies.sqlite"), 0, 0);
+          yield* fileSystem.writeFileString(
+            context.path.join(root, "profiles.ini"),
+            `[Profile0]\nName=Default (release)\nIsRelative=1\nPath=${rel}\n`,
+          );
+        }
+
+        assert.deepEqual(yield* listSourceProfiles(zen, context), [
+          { directory: "z1.default-release", name: "Default (release)", cookieCount: 0 },
+          { directory: zenLegacyDir, name: "Default (release) (.zen)", cookieCount: 0 },
+          { directory: zenFlatpakDir, name: "Default (release) (Flatpak)", cookieCount: 0 },
+        ]);
       }),
     ),
   );
