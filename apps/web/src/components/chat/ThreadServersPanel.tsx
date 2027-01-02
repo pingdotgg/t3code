@@ -9,7 +9,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { isLoopbackHost } from "@t3tools/shared/preview";
-import { useMessages, T, useGT, Var } from "gt-react";
+import { useMessages, part, plural, T, useGT, Var } from "gt-react";
 
 import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { memo, type MouseEvent, useState } from "react";
@@ -348,9 +348,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
             <ChevronUpIcon aria-hidden className="size-4 shrink-0" />
           )}
           {hiddenCount > 0 ? (
-            <T>
-              Show <Var>{Math.min(hiddenCount, SERVER_PAGE_COUNT)}</Var> more
-            </T>
+            gt`${plural({ count: Math.min(hiddenCount, SERVER_PAGE_COUNT) }, { one: part`Show ${{ count: Math.min(hiddenCount, SERVER_PAGE_COUNT) }} more`, other: part`Show ${{ count: Math.min(hiddenCount, SERVER_PAGE_COUNT) }} more` })}`
           ) : (
             <T>Show less</T>
           )}

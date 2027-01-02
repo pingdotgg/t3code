@@ -516,7 +516,11 @@ function WatchedPullRequests(props: {
             layout={{ minHeight: 44, justifyContent: "center" }}
           >
             <Text fontSize={12} color={theme.muted}>
-              {expanded ? m(msg("Show less")) : m(msg`Show ${{ count: hidden }} more`)}
+              {expanded
+                ? m(msg("Show less"))
+                : m(
+                    msg`${plural({ count: hidden }, { one: part`Show ${{ count: hidden }} more`, other: part`Show ${{ count: hidden }} more` })}`,
+                  )}
             </Text>
           </Pressable>
         ) : null}
