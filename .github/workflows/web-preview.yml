@@ -24,7 +24,8 @@ permissions:
 
 concurrency:
   group: web-preview-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  # Adding an unrelated label skips the job and must not cancel a deploy.
+  cancel-in-progress: ${{ github.event.action != 'labeled' || github.event.label.name == 'preview:web' }}
 
 jobs:
   deploy:
