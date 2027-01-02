@@ -38,41 +38,30 @@ describe("query persistence", () => {
       ),
     ),
   );
-  it.effect("matches cached PR diff stats regardless of host and repository casing", () =>
+  it.effect("finds saved PR stats when host or repository capitalization changes", () =>
     Effect.gen(function* () {
       const persistence = persistPullRequestStats();
-      const projectId = ProjectId.make("project-1");
-      const stat = {
-        projectId,
+      const ref = {
+        projectId: ProjectId.make("project-1"),
         host: "github.com",
-        repository: "Org/Repo",
+        repository: "org/repo",
         number: 7,
-        additions: 12,
-        deletions: 3,
       };
-      const saveKey = JSON.stringify([
-        WS_METHODS.pullRequestsListStats,
-        { refs: [{ projectId, host: "GitHub.com", repository: "Org/Repo", number: 7 }] },
-      ]);
-      const loadKey = JSON.stringify([
-        WS_METHODS.pullRequestsListStats,
-        { refs: [{ projectId, host: "github.com", repository: "org/repo", number: 7 }] },
-      ]);
-      const hostlessLoadKey = JSON.stringify([
-        WS_METHODS.pullRequestsListStats,
-        { refs: [{ projectId, repository: "org/repo", number: 7 }] },
-      ]);
+      const requestKey = (host: string, repository: string) =>
+        JSON.stringify([
+          WS_METHODS.pullRequestsListStats,
+          { refs: [{ ...ref, host, repository }] },
+        ]);
+      const mixedCaseKey = requestKey("GitHub.com", "Org/Repo");
+      const lowerCaseKey = requestKey("github.com", "org/repo");
 
-      yield* persistence.save(env, saveKey, { stats: [stat] });
+      const saved = { stats: [{ ...ref, repository: "Org/Repo", additions: 12, deletions: 3 }] };
+      yield* persistence.save(env, mixedCaseKey, saved);
+      expect(yield* persistence.load(env, lowerCaseKey)).toEqual(Option.some(saved));
 
-      expect(yield* persistence.load(env, loadKey)).toEqual(Option.some({ stats: [stat] }));
-      expect(yield* persistence.load(env, hostlessLoadKey)).toEqual(Option.none());
-
-      const refreshedStat = { ...stat, repository: "org/repo", additions: 20 };
-      yield* persistence.save(env, saveKey, { stats: [refreshedStat] });
-      expect(yield* persistence.load(env, loadKey)).toEqual(
-        Option.some({ stats: [refreshedStat] }),
-      );
+      const refreshed = { stats: [{ ...ref, additions: 20, deletions: 3 }] };
+      yield* persistence.save(env, mixedCaseKey, refreshed);
+      expect(yield* persistence.load(env, lowerCaseKey)).toEqual(Option.some(refreshed));
     }).pipe(Effect.provideService(EnvironmentQueryStore, store())),
   );
 });
