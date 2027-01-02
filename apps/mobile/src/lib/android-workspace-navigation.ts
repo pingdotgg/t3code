@@ -1,6 +1,8 @@
+import { routesAfterThreadRemoval } from "@t3tools/client-runtime/state/thread-list";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { NavigationState } from "@react-navigation/native";
 import { isSettingsRoute } from "../features/settings/settings-navigation";
-import { resetRootStack, type RootStackNavigation } from "./root-stack-reset";
+import { resetRootStack, rootStackState, type RootStackNavigation } from "./root-stack-reset";
 
 // Back follows history; Git confirmations can stack copies of the current thread, so skip those too.
 function androidWorkspaceBackTarget(state: NavigationState) {
@@ -65,6 +67,22 @@ export function returnToAndroidWorkspaceList(
   if (!state || index < 0) return resetAndroidWorkspace(navigation);
   if (index === state.index - 1) return navigation.goBack();
   resetRootStack(navigation, () => ({ ...state, index, routes: state.routes.slice(0, index + 1) }));
+}
+
+export function leaveRemovedThread(
+  navigation: RootStackNavigation & { readonly goBack: () => void },
+  thread: ScopedThreadRef,
+  action: "archive" | "delete",
+  lookup: Parameters<typeof routesAfterThreadRemoval>[3],
+) {
+  const state = rootStackState(navigation);
+  if (!state) return;
+  const routes = routesAfterThreadRemoval(state.routes, thread, action, lookup);
+  if (!routes) return;
+  if (!routes.length) return resetAndroidWorkspace(navigation);
+  if (routes.length === state.index && routes.every((route, i) => route === state.routes[i]))
+    return navigation.goBack();
+  resetRootStack(navigation, () => ({ ...state, index: routes.length - 1, routes }));
 }
 
 // Split view: Thread, PullRequest, and a Settings page picked from the list swap the detail pane

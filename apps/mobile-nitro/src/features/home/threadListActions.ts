@@ -1,8 +1,12 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import {
+  beginThreadListAction,
+  getThreadListOrderedSection,
+  markUnreadFailureMessage,
+} from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -120,8 +124,6 @@ function liveThread(thread: Thread): Thread {
   );
 }
 
-const pendingActions = new Map<string, ListAction>();
-
 async function executeAction(
   action: ListAction,
   thread: Thread,
@@ -134,11 +136,10 @@ async function executeAction(
   const title = m(ACTION_FAILURE_TITLES[action]);
   if (!checkPermission(thread, title, action === "settle" || action === "unsettle")) return false;
   const key = threadKey(thread);
-  // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
-  if (pendingActions.get(key) === action) return false;
-  pendingActions.set(key, action);
-  impactHaptic();
-  const succeeded = await (async () => {
+  const finish = beginThreadListAction(key, action);
+  if (!finish) return false;
+  return (async () => {
+    impactHaptic();
     if ((action === "settle" || action === "unsettle") && !configLoaded(thread)) {
       alert(
         title,
@@ -189,9 +190,7 @@ async function executeAction(
       for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
     }
     return true;
-  })();
-  if (pendingActions.get(key) === action) pendingActions.delete(key);
-  return succeeded;
+  })().finally(finish);
 }
 
 async function runUndoPlan(
@@ -339,11 +338,11 @@ function offerBulkUndo(
   });
 }
 
-export function archiveThread(thread: Thread) {
-  return executeAction("archive", liveThread(thread));
+export function archiveThread(thread: Thread, onStarted?: () => void) {
+  return executeAction("archive", liveThread(thread), { onStarted });
 }
 
-export async function confirmDeleteThread(thread: Thread) {
+export async function confirmDeleteThread(thread: Thread, onStarted?: () => void) {
   const live = liveThread(thread);
   if (!checkPermission(live, m(ACTION_FAILURE_TITLES.delete))) return false;
   const confirmed = await confirm({
@@ -354,7 +353,7 @@ export async function confirmDeleteThread(thread: Thread) {
     confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
   });
-  return confirmed && executeAction("delete", live);
+  return confirmed && executeAction("delete", live, { onStarted });
 }
 
 export async function settleThread(input: Thread) {
@@ -719,7 +718,8 @@ export function markThreadUnread(thread: Thread) {
     if (result._tag === "Success") return;
     alert(
       m(msg("Could not mark thread unread")),
-      failureText(result.cause, m(msg("The thread could not be marked unread."))),
+      markUnreadFailureMessage(squashAtomCommandFailure(result), m) ??
+        m(msg("The thread could not be marked unread.")),
     );
   });
 }
@@ -1505,12 +1505,14 @@ export async function archiveThreads(inputThreads: ReadonlyArray<Thread>): Promi
   await Promise.all(
     eligible.map(async (thread) => {
       const key = threadKey(thread);
+      const finish = beginThreadListAction(key, "archive");
+      if (!finish) return;
       const result = await runAtomCommand(
         appAtomRegistry,
         threadEnvironment.archive,
         { environmentId: thread.environmentId, input: { threadId: thread.id } },
         { reportFailure: false },
-      );
+      ).finally(finish);
       if (result._tag === "Failure") {
         failures.push(failureText(result.cause, m(ACTION_FAILURES.archive)));
         return;

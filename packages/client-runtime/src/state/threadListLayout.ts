@@ -12,19 +12,27 @@ import {
   pinnedThreadsByGroup,
   threadGroupPinTargets,
 } from "./threadGroups.ts";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   type ThreadGroup,
   sameThreadGroup,
   isListedThreadLineage,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import * as DateTime from "effect/DateTime";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
+import { scopedThreadKey } from "../environment/scoped.ts";
+import { errorDisplayMessage } from "../errors/translatable.ts";
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
@@ -117,6 +125,29 @@ export function resolveThreadListProviderDrivers(
 export type { ThreadListStatus };
 export type ThreadListSwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
 
+export type ThreadListAction = "archive" | "unarchive" | "delete" | "settle" | "unsettle";
+const sharedPendingActions = new Map<string, { readonly action: ThreadListAction }>();
+
+// Settle → Un-settle → Settle must all send without releasing a pending Archive.
+export function beginThreadListAction(
+  threadKey: string,
+  action: ThreadListAction,
+  pendingActions = sharedPendingActions,
+) {
+  const kind = action === "unarchive" ? "archive" : action === "unsettle" ? "settle" : action;
+  const key = `${kind}:${threadKey}`;
+  if (pendingActions.get(key)?.action === action) return null;
+  const pending = { action };
+  pendingActions.set(key, pending);
+  return () => {
+    if (pendingActions.get(key) === pending) pendingActions.delete(key);
+  };
+}
+
+export function markUnreadFailureMessage(error: unknown, m: M) {
+  return error instanceof Error ? errorDisplayMessage(error, m) : null;
+}
+
 export function threadTitleDeadline(thread: EnvironmentThreadShell | null) {
   if (!thread) return null;
   const grace = resolveThreadListSnoozeGateExpiryMs(thread, {
@@ -142,7 +173,9 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
     return null;
 
   const snoozed = effectiveSnoozed(thread, { now });
-  if (snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now))) return null;
+  // Pin (including Undo after Unpin) and Settle both interrupt a recovery snooze.
+  if (snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now)))
+    return { pin: null, primary: null, snooze: false, settleSnoozed: false } as const;
   return {
     pin: thread.pinnedAt == null ? "pinThread" : "unpinThread",
     primary: snoozed
@@ -158,6 +191,253 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
         settlementSupported: true,
       }),
   } as const;
+}
+
+/** The list row's other actions on one thread, in the order its title menu shows them. */
+export function threadTitleRowActions(
+  thread: EnvironmentThreadShell,
+  capabilities: Pick<ServerConfig["environment"]["capabilities"], "threadAutoSettleOptOut">,
+  permitted: { readonly operate: boolean; readonly share: boolean },
+) {
+  if (!permitted.operate) return [];
+  return [
+    "rename",
+    ...(canMarkThreadUnread(thread) ? (["mark-unread"] as const) : []),
+    "regenerate-title",
+    "copy-thread",
+    "copy-thread-id",
+    ...(capabilities.threadAutoSettleOptOut ? (["auto-settle"] as const) : []),
+    ...(permitted.share ? (["share-guest"] as const) : []),
+    "archive",
+    "delete",
+  ] as const;
+}
+export type ThreadTitleRowAction = ReturnType<typeof threadTitleRowActions>[number];
+
+type ThreadTasks = ReadonlyArray<
+  Pick<
+    OrchestrationV2Subagent,
+    "id" | "threadId" | "origin" | "childThreadId" | "remoteChild" | "status"
+  >
+>;
+type ThreadLineages = ReadonlyArray<
+  Pick<EnvironmentThreadShell["source"], "id" | "lineage" | "creationSource" | "activityRunStatus">
+>;
+type RemovalTarget = Pick<EnvironmentThreadShell, "lineage"> & {
+  readonly archivedAt?: string | EnvironmentThreadShell["source"]["archivedAt"];
+  readonly source?: Pick<EnvironmentThreadShell["source"], "updatedAt" | "runningSubagentCount">;
+  readonly newerTaskCount?: number | undefined;
+  readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
+  readonly runningSubagentCount?: number | undefined;
+  readonly subagents?: ThreadTasks | undefined;
+  readonly environmentThreads?: () => ThreadLineages;
+};
+
+export function threadRemovalLookup(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  shells: {
+    threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<RemovalTarget | null>;
+    environmentThreadsAtom: (id: EnvironmentId) => Atom.Atom<ThreadLineages>;
+  },
+  details: {
+    threadAtom: (ref: ScopedThreadRef) => Atom.Atom<{
+      projection: {
+        thread: Pick<RemovalTarget, "lineage" | "archivedAt">;
+        subagents: ThreadTasks;
+        updatedAt: DateTime.Utc;
+      };
+    } | null>;
+  },
+) {
+  return (threadId: ThreadId, mode: "shell" | "cached" = "cached"): RemovalTarget | null => {
+    const ref = { environmentId, threadId };
+    const shell = registry.get(shells.threadShellAtom(ref));
+    if (mode === "shell") return shell;
+    // Archived children can lack a shell. Only read mounted details to avoid opening a stream.
+    const detail = details.threadAtom(ref);
+    const cached = registry.getNodes().has(detail) ? registry.get(detail)?.projection : null;
+    const target = shell ?? cached?.thread;
+    if (!target) return null;
+    return {
+      lineage: target.lineage,
+      archivedAt: target.archivedAt ?? null,
+      // Older servers omit the count. The client fallback of zero cannot rule out local work.
+      newerTaskCount:
+        cached && shell?.source && DateTime.isLessThan(cached.updatedAt, shell.source.updatedAt)
+          ? shell.source.runningSubagentCount
+          : undefined,
+      pendingBackgroundTasks: shell?.pendingBackgroundTasks,
+      runningSubagentCount: shell?.runningSubagentCount,
+      subagents: cached?.subagents,
+      environmentThreads: () => registry.get(shells.environmentThreadsAtom(environmentId)),
+    };
+  };
+}
+
+// The shell can report new work before cached details catch up. Only local app-owned tasks block Archive.
+function archivesWithParent(id: ThreadId, chat: RemovalTarget) {
+  if (chat.newerTaskCount != null) return chat.newerTaskCount === 0;
+  const children = new Set<string>();
+  let unlinked = 0;
+  for (const task of chat.subagents ?? []) {
+    if (task.threadId !== id || !isOrchestrationV2WorkActive(task.status)) continue;
+    if (task.childThreadId !== null && task.origin === "app_owned") return false;
+    if (task.childThreadId !== null) children.add(task.childThreadId);
+    else if (task.remoteChild) children.add(scopedThreadKey(task.remoteChild));
+    else unlinked++;
+  }
+  if (!chat.runningSubagentCount) return true;
+  for (const agent of chat.environmentThreads?.() ?? []) {
+    if (agent.lineage.parentThreadId !== id || !agent.activityRunStatus) continue;
+    if (agent.lineage.relationshipToParent !== "subagent") continue;
+    if (!isProviderNativeSubagentThread(agent)) return false;
+    children.add(agent.id);
+  }
+  for (const task of chat.pendingBackgroundTasks ?? []) {
+    if (task.kind !== "subagent" || task.childThreadId == null || children.has(task.childThreadId))
+      continue;
+    // Finished delegates may still be listed while their result awaits delivery.
+    const finished = chat.subagents?.some(
+      (item) =>
+        item.threadId === id &&
+        item.id === task.taskId &&
+        !isOrchestrationV2WorkActive(item.status),
+    );
+    if (!finished) return false;
+  }
+  return children.size + unlinked === chat.runningSubagentCount;
+}
+
+// Links and merge-back can leave earlier copies of the same thread in the stack.
+export function routesAfterThreadRemoval<
+  Route extends { readonly name: string; readonly params?: object | undefined },
+>(
+  routes: readonly Route[],
+  thread: ScopedThreadRef,
+  action: "archive" | "delete",
+  lookup: ReturnType<typeof threadRemovalLookup>,
+) {
+  const top = routes.at(-1);
+  const target = top?.params as ScopedThreadRef | undefined;
+  if (
+    (top?.name !== "Thread" && top?.name !== "ThreadFiles") ||
+    target?.environmentId !== thread.environmentId ||
+    target.threadId !== thread.threadId
+  )
+    return null;
+  const deletedWithParent = (lineage: RemovalTarget["lineage"]) =>
+    lineage.sideChat === true || lineage.relationshipToParent === "subagent";
+  // Archived ancestors missing from the list may still be named in a mounted owner's tasks.
+  const cachedDescendants = () => {
+    // A provider can report a child before its parent has a task record.
+    const children = new Map<ThreadId, ThreadId[]>();
+    const addChild = (id: ThreadId, lineage: RemovalTarget["lineage"] | undefined) => {
+      const parent = lineage?.parentThreadId;
+      if (!parent || !deletedWithParent(lineage)) return;
+      const siblings = children.get(parent);
+      if (siblings) siblings.push(id);
+      else children.set(parent, [id]);
+    };
+    for (const { id, lineage } of lookup(thread.threadId)?.environmentThreads?.() ?? []) {
+      addChild(id, lineage);
+    }
+    // An archived side chat can still own tasks after its row leaves the list.
+    for (const route of routes) {
+      const page = route.params as PageParams | undefined;
+      for (const ref of [page, page?.inspector]) {
+        if (ref?.environmentId === thread.environmentId && ref.threadId) {
+          addChild(ref.threadId, lookup(ref.threadId)?.lineage);
+        }
+      }
+    }
+    const ids = new Set([thread.threadId]);
+    for (const owner of ids) {
+      for (const child of children.get(owner) ?? []) ids.add(child);
+      for (const task of lookup(owner)?.subagents ?? []) {
+        if (task.threadId === owner && task.childThreadId !== null) ids.add(task.childThreadId);
+      }
+    }
+    return ids;
+  };
+  let descendants: Set<ThreadId> | undefined;
+  const removed = (id: ThreadId) => {
+    const seen = new Set<ThreadId>();
+    let current = id;
+    while (current !== thread.threadId) {
+      if (seen.has(current)) return false;
+      seen.add(current);
+      const child = lookup(current);
+      if (!child) {
+        if (action !== "delete") return false;
+        descendants ??= cachedDescendants();
+        return descendants.has(current);
+      }
+      const { lineage } = child;
+      if (!lineage.parentThreadId) return false;
+      if (action === "archive") {
+        if (
+          child.archivedAt != null ||
+          !lineage.sideChat ||
+          lineage.parentThreadId !== thread.threadId
+        )
+          return false;
+        return archivesWithParent(current, child);
+      }
+      if (!deletedWithParent(lineage)) return false;
+      current = lineage.parentThreadId;
+    }
+    return true;
+  };
+  const appConversation = (source: ThreadId, requested: ThreadId | undefined) => {
+    if (!requested) return source;
+    let id: ThreadId | null = requested;
+    for (let depth = 0; depth < 64 && id; depth++) {
+      if (id === source) return requested;
+      const shell: RemovalTarget | null = lookup(id, "shell");
+      if (shell?.lineage.relationshipToParent !== "fork") break;
+      id = shell.lineage.parentThreadId;
+    }
+    return source;
+  };
+  type PageParams = Partial<ScopedThreadRef> & {
+    conversationThreadId?: ThreadId;
+    inspector?: ScopedThreadRef & { type: string };
+  };
+  const remaining: Route[] = [];
+  for (const route of routes) {
+    const { name } = route;
+    const params = route.params as PageParams | undefined;
+    if (params?.environmentId === thread.environmentId && params.threadId) {
+      const { threadId, conversationThreadId } = params;
+      if (name === "McpApp" || name === "ThreadMcpApp") {
+        // A fork can show an app whose stored tool call belongs to its ancestor.
+        const conversation = appConversation(threadId, conversationThreadId);
+        if (removed(conversation)) continue;
+        if (action === "delete" && conversation !== threadId && removed(threadId)) continue;
+      } else if (
+        name.startsWith("Thread") ||
+        name.startsWith("Git") ||
+        name === "LinkedThread" ||
+        name === "LinkedThreadFullscreen" ||
+        name === "HtmlRender" ||
+        name === "NativeChildWork"
+      ) {
+        if (removed(threadId)) continue;
+      }
+    }
+    const preview = params?.inspector;
+    if (
+      (preview?.type === "thread" ||
+        preview?.type === "linkedThread" ||
+        preview?.type === "device") &&
+      preview.environmentId === thread.environmentId &&
+      removed(preview.threadId)
+    )
+      remaining.push({ ...route, params: { ...params, inspector: undefined } });
+    else remaining.push(route);
+  }
+  return remaining;
 }
 
 export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {

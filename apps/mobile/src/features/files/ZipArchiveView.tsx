@@ -657,7 +657,12 @@ export function ZipArchiveView(props: {
   const archive = state.status === "ready" ? state.archive : null;
   const selected = selection && selection.archive === archive ? selection.entry : null;
   const entryOpen = selected !== null;
-  usePreventRemove(entryOpen, () => setSelection(null));
+  const navigation = useNavigation();
+  usePreventRemove(entryOpen, ({ data }) => {
+    setSelection(null);
+    // A ZIP behind the thread must let Archive and Delete reset the stack.
+    if (data.action.type === "RESET" && !navigation.isFocused()) navigation.dispatch(data.action);
+  });
   const headerInset = useContentTopInset();
   return (
     <View className="flex-1 bg-sheet">

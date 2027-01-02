@@ -1,14 +1,20 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
 import { useState } from "react";
 import { View } from "react-native";
+import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadTitleSnoozes,
   threadTitleActions,
   threadTitleDeadline,
+  threadTitleRowActions,
+  threadRemovalLookup,
+  type ThreadTitleRowAction,
 } from "@t3tools/client-runtime/state/thread-list";
+import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -21,7 +27,13 @@ import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
 } from "../../state/session";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { leaveRemovedThread } from "../../lib/android-workspace-navigation";
 import { useNowAfter } from "../../lib/clock";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { copyThreadReference } from "../../lib/copyThreadReference";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
@@ -75,28 +87,35 @@ export function ThreadHeader(props: {
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const thread = !denied && serverConfig ? props.thread : undefined;
   const triage = useThreadListActions();
+  const navigation = useNavigation();
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const sharePermitted = useAtomValue(
+    serverEnvironment.createGuestShare.permissionAtom(environmentId),
+  );
   const [customFor, setCustomFor] = useState<string | null>(null);
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread ?? null));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
   const menu = thread && threadTitleActions(thread, now);
-  const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
+  const threadKey = thread ? scopedThreadKey(environmentId, thread.id) : null;
+  const snoozeKey = menu?.snooze ? threadKey : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
   if (thread && menu && serverConfig) {
     const pin = menu.pin;
-    titleMenu.push({
-      id: pin,
-      ...(pin === "pinThread"
-        ? { title: gt({ context: "verb, thread action" })`Pin`, icon: "pin" }
-        : { title: gt({ context: "verb, thread action" })`Unpin`, icon: "pin.slash" }),
-      onPress: () => void triage[pin](thread),
-    });
+    if (pin)
+      titleMenu.push({
+        id: pin,
+        ...(pin === "pinThread"
+          ? { title: gt({ context: "verb, thread action" })`Pin`, icon: "pin" }
+          : { title: gt({ context: "verb, thread action" })`Unpin`, icon: "pin.slash" }),
+        onPress: () => void triage[pin](thread),
+      });
     if (snoozeKey) {
       const date = new Date(now);
       const choices = threadTitleSnoozes(date, serverConfig.settings.snoozePresets, m);
       titleMenu.push({
-        id: `${snoozeKey}:${date.toDateString()}`,
+        id: `snooze:${date.toDateString()}`,
         title: gt`Snooze until`,
         icon: "clock",
         items: [
@@ -131,7 +150,7 @@ export function ThreadHeader(props: {
               icon: "arrow.uturn.backward",
             }
           : settle;
-    titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
+    if (id) titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
     if (menu.settleSnoozed) {
       titleMenu.push({
         id: "settleThread",
@@ -139,8 +158,96 @@ export function ThreadHeader(props: {
         onPress: () => void triage.settleThread(thread),
       });
     }
+    const ref = { environmentId, threadId: thread.id };
+
+    const lookup = threadRemovalLookup(
+      appAtomRegistry,
+      environmentId,
+      environmentThreadShells,
+      environmentThreadDetails,
+    );
+    const leave = (action: "archive" | "delete") =>
+      leaveRemovedThread(navigation, ref, action, lookup);
+    const regenerating = thread.titleRegeneration != null;
+    const never = thread.autoSettleDisabledAt != null;
+    const rowActions = {
+      rename: {
+        title: gt({ context: "verb, thread action" })`Rename`,
+        icon: "square.and.pencil",
+        onPress: () => triage.renameThread(thread),
+      },
+      "mark-unread": {
+        title: gt`Mark unread`,
+        icon: "envelope.badge",
+        onPress: () => void triage.markThreadUnread(thread),
+      },
+      "regenerate-title": {
+        title: regenerating ? gt`Regenerating…` : gt`Regenerate title`,
+        icon: "arrow.clockwise",
+        disabled: regenerating,
+        onPress: () => void triage.regenerateThreadTitle(thread),
+      },
+      "copy-thread": {
+        title: gt`Copy thread`,
+        icon: "text.bubble",
+        onPress: async () => {
+          const target = threadChipCopyTarget(ref, thread.title, undefined, m);
+          if (await copyThreadReference(target)) return;
+          Dialog.alert(target.failureTitle, gt`Try copying this thread again.`);
+        },
+      },
+      "copy-thread-id": {
+        title: gt`Copy thread ID`,
+        icon: "doc.on.doc",
+        onPress: () => copyTextWithHaptic(thread.id, { target: "thread-id" }),
+      },
+      "auto-settle": {
+        title: gt`Auto-settle behavior`,
+        icon: "timer",
+        items: [
+          {
+            id: "enabled",
+            title: gt`Follow settings`,
+            selected: !never,
+            onPress: () => void triage.setThreadAutoSettle(thread, true),
+          },
+          {
+            id: "disabled",
+            title: gt({ context: "never auto-settle this thread" })`Never`,
+            selected: never,
+            onPress: () => void triage.setThreadAutoSettle(thread, false),
+          },
+        ],
+      },
+      "share-guest": {
+        title: gt`Share with guest`,
+        icon: "person.badge.plus",
+        onPress: () => navigation.navigate("ThreadGuestShare", ref),
+      },
+      archive: {
+        title: gt({ context: "verb, thread action" })`Archive`,
+        icon: "archivebox",
+        onPress: () => void triage.archiveThread(thread, () => leave("archive")),
+      },
+      delete: {
+        title: gt({ context: "verb, thread action" })`Delete`,
+        icon: "trash",
+        destructive: true,
+        onPress: () => triage.confirmDeleteThread(thread, () => leave("delete")),
+      },
+    } satisfies Record<ThreadTitleRowAction, object>;
+    const permitted = {
+      operate: canOperate,
+      share: canShareWithGuest(sharePermitted, serverConfig),
+    };
+    for (const id of threadTitleRowActions(
+      thread,
+      serverConfig.environment.capabilities,
+      permitted,
+    )) {
+      titleMenu.push({ id, ...rowActions[id] });
+    }
   }
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
@@ -188,7 +295,14 @@ export function ThreadHeader(props: {
   const bar = (
     <AppBar
       title={props.title}
-      titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
+      titleMenu={{
+        // A menu still open from another thread must not act on this one.
+        items: titleMenu.map((item) => ({
+          ...item,
+          id: `${threadKey}:${item.id}`,
+        })),
+        paneWidth: panes.contentPaneWidth,
+      }}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
       onBackToList={goBack}

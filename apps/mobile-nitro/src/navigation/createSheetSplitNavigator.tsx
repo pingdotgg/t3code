@@ -169,6 +169,27 @@ function createInspectorStore() {
   };
 }
 
+// Reselecting the same thread reuses its screen but replaces its params, including the preview.
+function threadSplitRouter(options: StackRouterOptions): ReturnType<typeof SplitRouter> {
+  const router = SplitRouter(options);
+  return {
+    ...router,
+    getStateForAction(state, action, config) {
+      const next = router.getStateForAction(state, action, config);
+      if (next?.stale !== false || !["SHOW_DETAIL", "PUSH", "NAVIGATE"].includes(action.type)) {
+        return next;
+      }
+      const top = next.routes[next.index];
+      if (top?.name !== "Thread" || !top.params || "inspector" in top.params) return next;
+      const previous = state.routes.find((route) => route.key === top.key)?.params;
+      if (!previous || !("inspector" in previous) || !previous.inspector) return next;
+      const routes = next.routes.slice();
+      routes[next.index] = { ...top, params: { inspector: previous.inspector, ...top.params } };
+      return { ...next, routes };
+    },
+  };
+}
+
 /**
  * Native split navigator with presented sheet/modal groups and a multi-pane native Inspector column.
  * Base routes live in `NativeSplitHost` (sidebar + detail + inspector); presented routes open over it.
@@ -194,7 +215,7 @@ function SheetSplitNavigator({
     StackActionHelpers<ParamListBase> & SplitActionHelpers<ParamListBase>,
     SheetSplitNavigationOptions,
     {}
-  >(SplitRouter, props);
+  >(threadSplitRouter, props);
   const parent = useRootContext();
   const parentSize = useViewControllerSize(parent);
   const posture = useIOSChromePosture();

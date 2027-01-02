@@ -67,6 +67,13 @@ const selectedSplitDetailsAtom = Atom.make<
 
 const NULL_DETAIL_ATOM = Atom.make<SelectedSplitDetail | null>(null).pipe(Atom.keepAlive);
 
+function sidebarParams(route: { readonly name: string; readonly params?: object }) {
+  const params = routeParams(route);
+  if (route.name !== "Thread" || !("inspector" in params)) return params;
+  const { inspector: _inspector, ...selection } = params;
+  return selection;
+}
+
 function sameSelectedDetail(
   left: SelectedSplitDetail | null,
   right: SelectedSplitDetail | null,
@@ -715,7 +722,7 @@ export function recordRootNavigationState(): void {
       const firstDetail = tabStackRoutes[1];
       const nextDetail =
         firstDetail !== undefined && !isPresentedRoute(firstDetail.name)
-          ? { name: firstDetail.name, params: routeParams(firstDetail) }
+          ? { name: firstDetail.name, params: sidebarParams(firstDetail) }
           : null;
       if (nextDetail !== null) nextMap[tabName] = nextDetail;
       if (!sameSelectedDetail(prevMap[tabName] ?? null, nextDetail)) changed = true;

@@ -1,8 +1,16 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import {
+  atomCommandFailureMessage,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import {
+  beginThreadListAction,
+  type ThreadListAction,
+  getThreadListOrderedSection,
+  markUnreadFailureMessage,
+} from "@t3tools/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -69,8 +77,6 @@ function environmentSupportsAutoSettleOptOut(
       .threadAutoSettleOptOut === true
   );
 }
-
-type ThreadListAction = "archive" | "unarchive" | "delete" | "settle" | "unsettle";
 
 const ACTION_FAILURES: Record<ThreadListAction, string> = {
   archive: msg("The thread could not be archived."),
@@ -158,6 +164,8 @@ function liveThread(thread: EnvironmentThreadShell): EnvironmentThreadShell {
   );
 }
 
+const titleRegenerationInFlightThreadKeys = new Set<string>();
+
 function useThreadActionExecutor(
   onCompleted?: (action: ThreadListAction, thread: EnvironmentThreadShell) => void,
 ) {
@@ -167,7 +175,9 @@ function useThreadActionExecutor(
   const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const settleMutation = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
   const unsettleMutation = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
-  const latestPendingActions = useRef(new Map<string, { readonly action: ThreadListAction }>());
+
+  // Other controls can reverse Settle without passing through this hook.
+  const pendingTriage = useRef(new Map<string, { readonly action: ThreadListAction }>());
 
   const executeAction = async (
     action: ThreadListAction,
@@ -180,15 +190,10 @@ function useThreadActionExecutor(
     if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, action), triage))
       return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
-    // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
-    if (latestPendingActions.current.get(key)?.action === action) {
-      return false;
-    }
-
-    const pending = { action };
-    latestPendingActions.current.set(key, pending);
-    selectionHaptic();
-    const succeeded = await (async () => {
+    const finish = beginThreadListAction(key, action, triage ? pendingTriage.current : undefined);
+    if (!finish) return false;
+    return (async () => {
+      selectionHaptic();
       if (
         (action === "settle" || action === "unsettle") &&
         !environmentSupportsTriage(thread.environmentId)
@@ -254,9 +259,7 @@ function useThreadActionExecutor(
       if (action === "delete") clearComposerDraft(key);
       onCompleted?.(action, thread);
       return true;
-    })();
-    if (latestPendingActions.current.get(key) === pending) latestPendingActions.current.delete(key);
-    return succeeded;
+    })().finally(finish);
   };
 
   return executeAction;
@@ -265,8 +268,9 @@ function useThreadActionExecutor(
 // Hookless use* functions skip compilation, leaving their returned handlers unstable.
 function confirmThreadDeletion(
   m: M,
-  executeAction: (action: ThreadListAction, thread: EnvironmentThreadShell) => Promise<boolean>,
+  executeAction: ReturnType<typeof useThreadActionExecutor>,
   thread: EnvironmentThreadShell,
+  onStarted?: () => void,
 ) {
   if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, "delete"))) return;
   const title = m(msg("Delete thread?"));
@@ -279,14 +283,17 @@ function confirmThreadDeletion(
     confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
     onConfirm: () => {
-      void executeAction("delete", thread);
+      void executeAction("delete", thread, onStarted);
     },
   });
 }
 
 export function useThreadListActions(): {
-  readonly archiveThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
-  readonly confirmDeleteThread: (thread: EnvironmentThreadShell) => void;
+  readonly archiveThread: (
+    thread: EnvironmentThreadShell,
+    onStarted?: () => void,
+  ) => Promise<boolean>;
+  readonly confirmDeleteThread: (thread: EnvironmentThreadShell, onStarted?: () => void) => void;
   readonly settleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly snoozeThread: (thread: EnvironmentThreadShell, snoozedUntil: string) => Promise<boolean>;
   readonly unsnoozeThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -316,6 +323,7 @@ export function useThreadListActions(): {
   readonly regenerateThreadTitles: (
     threads: ReadonlyArray<EnvironmentThreadShell>,
   ) => Promise<number>;
+  readonly markThreadUnread: (thread: EnvironmentThreadShell) => Promise<void>;
   readonly markThreadsUnread: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly archiveThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly confirmDeleteThreads: (
@@ -345,10 +353,8 @@ export function useThreadListActions(): {
     reportFailure: false,
   });
   const snoozeInFlightThreadKeys = useRef(new Set<string>());
-  const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
   const bulkDeleteInFlight = useRef(false);
 
-  const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
   const runUndoPlan = async (
     thread: EnvironmentThreadShell,
     action: "Settled" | "Snoozed" | "Unpinned",
@@ -760,7 +766,7 @@ export function useThreadListActions(): {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not regenerate title"))))
       return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
-    if (thread.titleRegeneration != null || titleRegenerationInFlightThreadKeys.current.has(key)) {
+    if (thread.titleRegeneration != null || titleRegenerationInFlightThreadKeys.has(key)) {
       return false;
     }
     if (!environmentConfigLoaded(thread.environmentId)) {
@@ -775,7 +781,7 @@ export function useThreadListActions(): {
       return false;
     }
 
-    titleRegenerationInFlightThreadKeys.current.add(key);
+    titleRegenerationInFlightThreadKeys.add(key);
     selectionHaptic();
     return (async () => {
       const result = await regenerateTitle({
@@ -801,7 +807,7 @@ export function useThreadListActions(): {
       }
       return true;
     })().finally(() => {
-      titleRegenerationInFlightThreadKeys.current.delete(key);
+      titleRegenerationInFlightThreadKeys.delete(key);
     });
   };
   const renameThread = (thread: EnvironmentThreadShell) => {
@@ -1002,9 +1008,6 @@ export function useThreadListActions(): {
     appAtomRegistry.set(threadDropBusyAtom, false);
     return moved;
   };
-
-  const confirmDeleteThread = (thread: EnvironmentThreadShell) =>
-    confirmThreadDeletion(m, executeAction, thread);
 
   const settleThreads = async (inputThreads: ReadonlyArray<EnvironmentThreadShell>) => {
     const threads = deduplicateLiveThreads(inputThreads);
@@ -1451,10 +1454,7 @@ export function useThreadListActions(): {
     const eligible: EnvironmentThreadShell[] = [];
     for (const thread of threads) {
       const key = scopedThreadKey(thread.environmentId, thread.id);
-      if (
-        thread.titleRegeneration != null ||
-        titleRegenerationInFlightThreadKeys.current.has(key)
-      ) {
+      if (thread.titleRegeneration != null || titleRegenerationInFlightThreadKeys.has(key)) {
         continue;
       }
       if (!hasThreadOperationPermission(thread)) {
@@ -1471,7 +1471,7 @@ export function useThreadListActions(): {
         );
         continue;
       }
-      titleRegenerationInFlightThreadKeys.current.add(key);
+      titleRegenerationInFlightThreadKeys.add(key);
       eligible.push(thread);
     }
     if (eligible.length > 0) selectionHaptic();
@@ -1498,7 +1498,7 @@ export function useThreadListActions(): {
           }
           succeededCount += 1;
         })().finally(() => {
-          titleRegenerationInFlightThreadKeys.current.delete(key);
+          titleRegenerationInFlightThreadKeys.delete(key);
         });
       }),
     );
@@ -1598,10 +1598,12 @@ export function useThreadListActions(): {
     await Promise.all(
       eligible.map(async (thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
+        const finish = beginThreadListAction(key, "archive");
+        if (!finish) return;
         const result = await archiveMutation({
           environmentId: thread.environmentId,
           input: { threadId: thread.id },
-        });
+        }).finally(finish);
         if (result._tag === "Failure") {
           failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.archive), m));
           return;
@@ -1763,11 +1765,12 @@ export function useThreadListActions(): {
   // Stable, so a list that re-renders does not re-render every row these reach.
   // `moveThread` looks up its own row, and refuses while a list holds older rows.
   return {
-    archiveThread: useStableCallback((thread: EnvironmentThreadShell) =>
-      archiveThread(liveThread(thread)),
+    archiveThread: useStableCallback((thread: EnvironmentThreadShell, onStarted?: () => void) =>
+      executeAction("archive", liveThread(thread), onStarted),
     ),
-    confirmDeleteThread: useStableCallback((thread: EnvironmentThreadShell) =>
-      confirmDeleteThread(liveThread(thread)),
+    confirmDeleteThread: useStableCallback(
+      (thread: EnvironmentThreadShell, onStarted?: () => void) =>
+        confirmThreadDeletion(m, executeAction, liveThread(thread), onStarted),
     ),
     settleThread: useStableCallback((thread: EnvironmentThreadShell) =>
       settleThread(liveThread(thread)),
@@ -1802,6 +1805,20 @@ export function useThreadListActions(): {
     pinThreads: useStableCallback(pinThreads),
     unpinThreads: useStableCallback(unpinThreads),
     regenerateThreadTitles: useStableCallback(regenerateThreadTitles),
+    markThreadUnread: useStableCallback(async (thread: EnvironmentThreadShell) => {
+      const title = m(msg("Could not mark thread unread"));
+      if (!checkThreadOperationPermission(m, thread, title)) return;
+      const result = await markUnreadMutation({
+        environmentId: thread.environmentId,
+        input: { threadId: thread.id },
+      });
+      if (result._tag === "Failure")
+        Dialog.alert(
+          title,
+          markUnreadFailureMessage(squashAtomCommandFailure(result), m) ??
+            m(msg("The thread could not be marked unread.")),
+        );
+    }),
     markThreadsUnread: useStableCallback(markThreadsUnread),
     archiveThreads: useStableCallback(archiveThreads),
     confirmDeleteThreads: useStableCallback(confirmDeleteThreads),

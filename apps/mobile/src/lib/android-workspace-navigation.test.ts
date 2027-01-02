@@ -1,10 +1,15 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 import {
   androidWorkspaceTabNavigationState,
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
-import { linkedThreadStep, returnToAndroidWorkspaceList } from "./android-workspace-navigation";
+import {
+  leaveRemovedThread,
+  linkedThreadStep,
+  returnToAndroidWorkspaceList,
+} from "./android-workspace-navigation";
 import type { RootStackResetAction } from "./root-stack-reset";
 
 const require = NodeModule.createRequire(import.meta.url);
@@ -42,7 +47,10 @@ const options = {
 };
 const thread = {
   name: "Thread",
-  params: { environmentId: "environment-a", threadId: "thread-a" },
+  params: {
+    environmentId: EnvironmentId.make("environment-a"),
+    threadId: ThreadId.make("thread-a"),
+  },
 } as const;
 const pullRequest = {
   name: "PullRequest",
@@ -124,13 +132,37 @@ describe("Android workspace navigation", () => {
     back();
     expect({ routes: names(state), index: state.index }).toEqual({ routes: ["Home"], index: 0 });
 
-    const child = { ...thread.params, threadId: "child-a" };
+    const child = { ...thread.params, threadId: ThreadId.make("child-a") };
     state = apply(
       apply(parent, StackActions.push("Thread", child)),
       StackActions.push("Thread", child),
     );
     back();
     expect(state.routes).toEqual(parent.routes);
+
+    // A removed thread takes its Files page along, and stays when another page is in front of it.
+    state = apply(
+      apply(parent, StackActions.push("Thread", child)),
+      StackActions.push("ThreadFiles", child),
+    );
+    leaveRemovedThread(navigation, thread.params, "archive", () => null);
+    expect(names(state)).toEqual(["Home", "Thread", "Thread", "ThreadFiles"]);
+    leaveRemovedThread(navigation, child, "archive", () => null);
+    expect(state.routes).toEqual(parent.routes);
+    const remote = { environmentId: EnvironmentId.make("remote"), threadId: child.threadId };
+    state = apply(parent, CommonActions.setParams({ inspector: { type: "thread", ...remote } }));
+    const preview = state;
+    state = apply(state, StackActions.push("Thread", child));
+    leaveRemovedThread(navigation, child, "archive", () => null);
+    expect(state.routes).toEqual(preview.routes);
+    for (const type of ["thread", "linkedThread", "device"]) {
+      state = apply(parent, CommonActions.setParams({ inspector: { type, ...remote } }));
+      state = apply(state, StackActions.push("Thread", remote));
+      leaveRemovedThread(navigation, remote, "delete", () => null);
+      expect(state.routes).toEqual(parent.routes);
+    }
+    leaveRemovedThread(navigation, thread.params, "archive", () => null);
+    expect(names(state)).toEqual(["Home"]);
   });
 
   it("opens a linked thread above the current one so Back returns to it", () => {

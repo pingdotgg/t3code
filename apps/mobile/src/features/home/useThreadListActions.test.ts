@@ -230,6 +230,15 @@ function makeThread(input: Partial<EnvironmentThreadShell> = {}): EnvironmentThr
   });
 }
 
+const completedRun = {
+  runId: RunId.make("run-done"),
+  status: "completed" as const,
+  requestedAt: "2026-06-01T23:50:00.000Z",
+  startedAt: "2026-06-01T23:50:00.000Z",
+  completedAt: "2026-06-01T23:55:00.000Z",
+  assistantMessageId: null,
+};
+
 const mutationCases = [
   ["archiveThread", "archive"],
   ["settleThread", "settle"],
@@ -239,6 +248,7 @@ const mutationCases = [
   ["pinThread", "pin"],
   ["unpinThread", "unpin"],
   ["regenerateThreadTitle", "regenerateTitle"],
+  ["markThreadUnread", "markUnread"],
 ] as const;
 
 beforeEach(() => {
@@ -274,10 +284,13 @@ afterEach(() => {
 
 describe("thread list operation permissions", () => {
   it.each(mutationCases)("%s requires the target environment's permission", async (handler) => {
-    await useThreadListActions()[handler](
-      makeThread({ environmentId: otherEnvironmentId }),
-      "2099-01-01T00:00:00.000Z",
-    );
+    const actions = useThreadListActions();
+    const thread = makeThread({
+      environmentId: otherEnvironmentId,
+      latestRun: handler === "markThreadUnread" ? completedRun : null,
+    });
+    if (handler === "snoozeThread") await actions[handler](thread, "2099-01-01T00:00:00.000Z");
+    else await actions[handler](thread);
 
     expect(state.requests).toEqual([]);
   });
@@ -285,7 +298,8 @@ describe("thread list operation permissions", () => {
   it("rechecks permission after a retained delete confirmation, then clears the draft", async () => {
     const draft = { text: "unsent", attachments: [] };
     appAtomRegistry.set(composerDraftsAtom, { "primary:thread": draft, "primary:other": draft });
-    useThreadListActions().confirmDeleteThread(makeThread());
+    const started = vi.fn();
+    useThreadListActions().confirmDeleteThread(makeThread(), started);
     const confirm = state.dialogs[0]?.onConfirm;
     expect(confirm).toBeTypeOf("function");
     state.scopes.get(primaryEnvironmentId)!.clear();
@@ -293,11 +307,13 @@ describe("thread list operation permissions", () => {
     await confirm!();
 
     expect(state.requests).toEqual([]);
+    expect(started).not.toHaveBeenCalled();
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toContain("primary:thread");
 
     state.scopes.get(primaryEnvironmentId)!.add(AuthOrchestrationOperateScope);
     const deleted = new Promise<void>((resolve) => (state.onArchivedRefresh = resolve));
     confirm!();
+    expect(started).toHaveBeenCalledOnce();
     await deleted;
 
     expect(state.requests).toEqual([expect.objectContaining({ action: "delete" })]);
@@ -415,15 +431,37 @@ describe("thread reorder connection availability", () => {
   });
 });
 
+it("shares a pending title regeneration between list and header and allows retry after failure", async () => {
+  const thread = makeThread();
+  const list = useThreadListActions();
+  const header = useThreadListActions();
+  state.failedAction = "regenerateTitle";
+  await Promise.all([list.regenerateThreadTitle(thread), header.regenerateThreadTitle(thread)]);
+  expect(state.requests).toHaveLength(1);
+
+  state.failedAction = null;
+  expect(await header.regenerateThreadTitle(thread)).toBe(true);
+  expect(state.requests).toHaveLength(2);
+});
+
 describe("thread action undo", () => {
   it("rejects a concurrent archive request without sending another mutation", async () => {
-    const actions = useThreadListActions();
     const thread = makeThread();
-    const first = actions.archiveThread(thread);
-    expect(await actions.archiveThread(thread)).toBe(false);
+    const started = vi.fn();
+    const first = useThreadListActions().archiveThread(thread, started);
+    expect(started).toHaveBeenCalledOnce();
+    expect(await useThreadListActions().archiveThread(thread, started)).toBe(false);
     expect(await first).toBe(true);
+    expect(started).toHaveBeenCalledOnce();
     expect(state.requests.map(({ action }) => action)).toEqual(["archive"]);
     expect(state.archivedRefreshes).toEqual([primaryEnvironmentId]);
+
+    const bulk = useThreadListActions().archiveThreads([thread]);
+    const settling = useThreadListActions().settleThread(thread);
+    expect(await useThreadListActions().archiveThread(thread, started)).toBe(false);
+    await settling;
+    expect(started).toHaveBeenCalledOnce();
+    expect(await bulk).toBe(1);
   });
 
   it.each([
@@ -532,7 +570,9 @@ describe("thread archive guard", () => {
         updatedAt: "2026-09-02T00:00:00.000Z",
       },
     });
-    expect(await useThreadListActions().archiveThread(thread)).toBe(false);
+    const started = vi.fn();
+    expect(await useThreadListActions().archiveThread(thread, started)).toBe(false);
+    expect(started).not.toHaveBeenCalled();
     expect(state.requests).toEqual([]);
     expect(state.archivedRefreshes).toEqual([]);
     expect(state.alerts.at(-1)?.title).toBe("Could not archive thread");
@@ -856,14 +896,6 @@ describe("bulk thread actions", () => {
 
   it("checks permissions and reports failures in markThreadsUnread", async () => {
     const actions = useThreadListActions();
-    const completedRun = {
-      runId: RunId.make("run-done"),
-      status: "completed" as const,
-      requestedAt: "2026-06-01T23:50:00.000Z",
-      startedAt: "2026-06-01T23:50:00.000Z",
-      completedAt: "2026-06-01T23:55:00.000Z",
-      assistantMessageId: null,
-    };
     const allowed = makeThread({ id: ThreadId.make("ok"), latestRun: completedRun });
     const denied = makeThread({
       id: ThreadId.make("denied"),

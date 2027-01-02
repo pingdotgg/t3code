@@ -1,5 +1,9 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -20,6 +24,9 @@ import {
   threadGroupHeadingsEqual,
   threadListRowsAreEqual,
   threadTitleActions,
+  threadTitleRowActions,
+  routesAfterThreadRemoval,
+  threadRemovalLookup,
   type ThreadListItem,
 } from "./threadList.ts";
 
@@ -31,11 +38,230 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
 
-it("offers the matching pin action in the title menu only for eligible threads", () => {
+it("offers title menu actions only for eligible threads", () => {
   const thread = active!;
   expect(threadTitleActions(thread, NOW)?.pin).toBe("pinThread");
   expect(threadTitleActions({ ...thread, pinnedAt: NOW }, NOW)?.pin).toBe("unpinThread");
   expect(threadTitleActions({ ...thread, archivedAt: NOW }, NOW)).toBeNull();
+
+  const resetAt = "2026-06-02T01:00:00.000Z";
+  const limited = {
+    ...thread,
+    snoozedUntil: resetAt,
+    snoozedAt: NOW,
+    runtime: {
+      ...thread.runtime!,
+      status: "failed" as const,
+      lastErrorClass: "usage_limit" as const,
+      usageLimitResetAt: resetAt,
+    },
+    limitRecovery: { runId: thread.latestRun!.runId, resetAt, snooze: true, autoResume: false },
+  };
+  expect(threadTitleActions({ ...limited, limitRecovery: null }, NOW)?.primary).toBe(
+    "unsnoozeThread",
+  );
+  expect(threadTitleActions({ ...limited, pinnedAt: NOW }, NOW)?.pin).toBeNull();
+  expect(threadTitleActions(limited, NOW)).toEqual({
+    pin: null,
+    primary: null,
+    snooze: false,
+    settleSnoozed: false,
+  });
+});
+
+it("offers the row's other actions in the title menu only where they work", () => {
+  const permitted = { operate: true, share: true };
+  const enabled = { threadAutoSettleOptOut: true };
+  const finished = threadTitleRowActions(
+    settledOther!,
+    { threadAutoSettleOptOut: false },
+    permitted,
+  );
+  expect(finished).toContain("mark-unread");
+  expect(finished).not.toContain("auto-settle");
+  expect(finished).toContain("share-guest");
+  const running = threadTitleRowActions(active!, enabled, permitted);
+  expect(running).not.toContain("mark-unread");
+  expect(running).toContain("auto-settle");
+  expect(running).toContain("share-guest");
+  expect(threadTitleRowActions(active!, enabled, { ...permitted, share: false })).not.toContain(
+    "share-guest",
+  );
+  expect(threadTitleRowActions(active!, enabled, { ...permitted, operate: false })).toEqual([]);
+});
+
+it("leaves the removed thread and its pages without losing independent forks", () => {
+  const environmentId = EnvironmentId.make("here");
+  const threadId = ThreadId.make("parent");
+  const parent = { name: "Thread", params: { environmentId, threadId } };
+  const child = { name: "Thread", params: { environmentId, threadId: ThreadId.make("child") } };
+  const other = {
+    name: "Thread",
+    params: { environmentId: EnvironmentId.make("there"), threadId },
+  };
+  const pages = [
+    "ThreadFile",
+    "ThreadPullRequests",
+    "GitOverview",
+    "HtmlRender",
+    "NativeChildWork",
+    "LinkedThread",
+    "LinkedThreadFullscreen",
+    "McpApp",
+  ].map((name) => ({ name, params: parent.params }));
+  const forkApps = ["McpApp", "ThreadMcpApp"].map((name) => ({
+    name,
+    params: { ...parent.params, threadId: ThreadId.make("source"), conversationThreadId: threadId },
+  }));
+  const inherited = {
+    name: "McpApp",
+    params: { ...parent.params, conversationThreadId: child.params.threadId },
+  };
+  const pr = { name: "PullRequest", params: { environmentId, number: 42 } };
+  const stack = [other, parent, child, ...pages, pr, ...forkApps, inherited, parent, parent];
+  const fork = {
+    parentThreadId: threadId,
+    rootThreadId: threadId,
+    relationshipToParent: "fork" as const,
+  };
+  const source = ThreadId.make("source");
+  const root = { ...fork, parentThreadId: source };
+  const keep = (action: "archive" | "delete", lineage: NonNullable<typeof active>["lineage"]) =>
+    routesAfterThreadRemoval(stack, parent.params, action, (id) => ({
+      lineage: id === threadId ? root : lineage,
+    }));
+  const agent = { ...fork, relationshipToParent: "subagent" as const };
+  expect(keep("delete", fork)).toEqual([other, child, pr]);
+  expect(keep("delete", agent)).toEqual([other, pr]);
+  expect(keep("archive", agent)).toEqual([other, child, pr]);
+  expect(keep("archive", fork)).toEqual([other, child, pr, inherited]);
+  const sideChat = { ...fork, sideChat: true };
+  expect(keep("archive", sideChat)).toEqual([other, pr]);
+  const unrelated = { ...fork, parentThreadId: ThreadId.make("unrelated") };
+  expect(
+    routesAfterThreadRemoval([...forkApps, parent], parent.params, "delete", () => ({
+      lineage: unrelated,
+    })),
+  ).toEqual(forkApps);
+
+  const registry = AtomRegistry.make();
+  const side = child.params.threadId;
+  const worker = ThreadId.make("worker");
+  const missing = ThreadId.make("archived");
+  const nested = { name: "Thread", params: { environmentId, threadId: ThreadId.make("nested") } };
+  const rows = [
+    { id: threadId, lineage: root },
+    { id: side, lineage: sideChat, runningSubagentCount: 1 },
+    { id: worker, lineage: agent },
+    { id: nested.params.threadId, lineage: { ...agent, parentThreadId: missing } },
+  ].map((row) => ({ ...row, creationSource: "mobile" as const }));
+  const native = {
+    id: ThreadId.make("native"),
+    lineage: { ...agent, parentThreadId: side },
+    creationSource: "provider",
+    activityRunStatus: "running",
+  } as const;
+  const threads = Atom.make([...rows, native]);
+  const shell = Atom.family((id: ThreadId) =>
+    Atom.make((get) => get(threads).find((row) => row.id === id) ?? null),
+  );
+  const tasks = Atom.make<
+    ReadonlyArray<
+      Pick<
+        OrchestrationV2Subagent,
+        "id" | "threadId" | "childThreadId" | "remoteChild" | "origin" | "status"
+      >
+    >
+  >([]);
+  const detail = Atom.family((id: ThreadId) =>
+    Atom.make((get) => ({
+      projection: {
+        updatedAt: DateTime.makeUnsafe(NOW),
+        thread: { lineage: id === worker ? agent : sideChat },
+        subagents: get(tasks),
+      },
+    })),
+  );
+  const lookup = threadRemovalLookup(
+    registry,
+    environmentId,
+    {
+      threadShellAtom: ({ threadId }) => shell(threadId),
+      environmentThreadsAtom: () => threads,
+    },
+    { threadAtom: ({ threadId }) => detail(threadId) },
+  );
+  const archive = () =>
+    routesAfterThreadRemoval([child, inherited, parent], parent.params, "archive", lookup);
+  expect(archive()).toEqual([]);
+  registry.set(threads, rows);
+  expect(archive()).toEqual([child, inherited]);
+  const release = registry.mount(detail(side));
+  expect(archive()).toEqual([child, inherited]);
+  const task = {
+    id: NodeId.make("new-task"),
+    threadId: side,
+    childThreadId: missing,
+    origin: "app_owned",
+    status: "running",
+  } as const;
+  const remote = {
+    ...task,
+    id: NodeId.make("remote"),
+    childThreadId: null,
+    remoteChild: { ...other.params, label: "Remote" },
+  };
+  registry.set(tasks, [remote, { ...remote, status: "pending" }]);
+  expect(archive()).toEqual([]);
+  const updatedAt = DateTime.makeUnsafe("2026-06-02T00:00:01.000Z");
+  const setNewerCount = (count?: number) => {
+    const source = count == null ? { updatedAt } : { updatedAt, runningSubagentCount: count };
+    registry.set(
+      threads,
+      rows.map((row) =>
+        row.runningSubagentCount != null
+          ? { ...row, source, runningSubagentCount: count ?? 0 }
+          : row,
+      ),
+    );
+  };
+  setNewerCount(1);
+  expect(archive()).toEqual([child, inherited]);
+  const pendingBackgroundTasks = [
+    { kind: "subagent", taskId: task.id, childThreadId: missing },
+  ] as const;
+  registry.set(
+    threads,
+    rows.map((row) => (row.id === side ? { ...row, pendingBackgroundTasks } : row)),
+  );
+  expect(archive()).toEqual([child, inherited]);
+  registry.set(tasks, [remote, { ...task, status: "completed" }]);
+  expect(archive()).toEqual([]);
+  registry.set(tasks, [{ ...task, origin: "provider_native" }]);
+  expect(archive()).toEqual([]);
+  registry.set(tasks, [task]);
+  expect(archive()).toEqual([child, inherited]);
+  setNewerCount();
+  expect(archive()).toEqual([child, inherited]);
+  setNewerCount(0);
+  expect(archive()).toEqual([]);
+  const remove = () =>
+    routesAfterThreadRemoval([nested, child, parent], parent.params, "delete", lookup);
+  expect(remove()).toEqual([]);
+  registry.set(
+    threads,
+    rows.filter((row) => row.id !== side),
+  );
+  expect(remove()).toEqual([]);
+  registry.set(tasks, [{ ...task, threadId: ThreadId.make("sibling") }]);
+  expect(remove()).toEqual([nested]);
+  const releaseWorker = registry.mount(detail(worker));
+  registry.set(tasks, [{ ...task, threadId: worker }]);
+  expect(remove()).toEqual([]);
+  releaseWorker();
+  expect(registry.getNodes().has(detail(missing))).toBe(false);
+  release();
+  registry.dispose();
 });
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {
