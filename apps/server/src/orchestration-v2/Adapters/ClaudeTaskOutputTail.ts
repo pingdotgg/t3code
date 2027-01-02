@@ -18,13 +18,18 @@ const PROJECT_SCAN_CONCURRENCY = 64;
 /** Skip ahead of fast writers; only the tail is displayed. */
 const MAX_READ_BYTES = 256 * 1024;
 
-/** Claude Code's per-user temp root, or none where it has no uid (Windows). */
+/** Claude Code's per-user temp root. */
 export function claudeTaskOutputRoot(
   environment: Readonly<Record<string, string | undefined>> | undefined,
   path: Path.Path,
   cwd: string | null,
   platform: NodeJS.Platform,
 ): string | undefined {
+  if (platform === "win32") {
+    // Windows temp folders are per user, so Claude Code adds no uid there. It ignores TMPDIR.
+    const base = environment?.CLAUDE_CODE_TMPDIR?.trim() || environment?.TEMP || environment?.TMP;
+    return base ? path.resolve(cwd ?? ".", base, "claude") : undefined;
+  }
   const uid = process.getuid?.();
   if (uid === undefined) return undefined;
   // Claude Code's macOS build falls back to /tmp and ignores the TMPDIR that

@@ -16,9 +16,11 @@ import {
 } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -283,6 +285,54 @@ layer("CommandOutputHub", (it) => {
         running: false,
       });
       assert.equal(yield* Queue.take(frames), "ended");
+    }),
+  );
+
+  it.effect("a background command is read past its settled row only while someone views it", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      const target = { threadId, itemId: ITEM_ID };
+      const reads = yield* Queue.unbounded<string>();
+      const prints = yield* Queue.unbounded<string | null>();
+      yield* writeCommandItem(threadId, { status: "running" });
+      yield* hub.append({ ...target, chunk: "stale\n" });
+      yield* hub.hold({
+        ...target,
+        follow: (onChunk) =>
+          Effect.gen(function* () {
+            yield* Queue.offer(reads, "started");
+            for (let chunk = yield* Queue.take(prints); chunk; chunk = yield* Queue.take(prints)) {
+              yield* onChunk(chunk);
+            }
+          }).pipe(Effect.onInterrupt(() => Queue.offer(reads, "stopped"))),
+      });
+      yield* hub.finish(target);
+      yield* writeCommandItem(threadId, { status: "completed", output: "Running in background" });
+      assert.equal(yield* Queue.size(reads), 0);
+
+      const firstView = yield* Scope.make();
+      yield* subscribeFrames(threadId).pipe(Scope.provide(firstView));
+      assert.equal(yield* Queue.take(reads), "started");
+      yield* Scope.close(firstView, Exit.void);
+      assert.equal(yield* Queue.take(reads), "stopped");
+
+      const frames = yield* subscribeFrames(threadId);
+      const live = { kind: "replace", text: "", truncated: false, running: true } as const;
+      assert.deepEqual(yield* takeFrame(frames), live);
+      const print = (chunk: string | null) =>
+        TestClock.adjust("1 second").pipe(
+          Effect.andThen(Queue.offer(prints, chunk)),
+          Effect.andThen(takeFrame(frames)),
+        );
+      assert.deepEqual(yield* print("step 1\n"), { ...live, text: "step 1\n" });
+      // The command can end before its last output is read.
+      yield* hub.release(target);
+      assert.equal((yield* print("step 2\n")).text, "step 2\n");
+      const final = { ...live, text: "step 1\nstep 2\n", running: false };
+      assert.deepEqual(yield* print(null), final);
+      assert.equal(yield* Queue.take(frames), "ended");
+      assert.deepEqual(yield* takeFrame(yield* subscribeFrames(threadId)), final);
     }),
   );
 

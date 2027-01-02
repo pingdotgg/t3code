@@ -3,6 +3,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import { backgroundCommandOutputTarget } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -43,6 +44,7 @@ export interface BackgroundWorkDetailsProps extends BackgroundWorkCommonProps {
 }
 
 function buildBackgroundSections(
+  threadId: ThreadId,
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
   turnItems: ThreadStructure["turnItems"],
   streamsOutput: boolean,
@@ -84,10 +86,7 @@ function buildBackgroundSections(
         : command
           ? gt({ context: "title of a background shell command" })`Command`
           : kindLabel(task.kind);
-      const outputItemId =
-        streamsOutput && item?.type === "command_execution" && item.status === "running"
-          ? item.id
-          : undefined;
+      const output = streamsOutput ? backgroundCommandOutputTarget(threadId, task, item) : null;
       const agent = task.kind === "subagent" && item?.type === "subagent" ? item : undefined;
       const childThreadId =
         task.kind === "subagent" ? (task.childThreadId ?? agent?.childThreadId) : undefined;
@@ -102,7 +101,7 @@ function buildBackgroundSections(
         command,
         commandAsTitle: !!command && !describedApart,
         title,
-        outputItemId,
+        output,
         childThreadId,
         agent,
         addsToLine,
@@ -181,6 +180,7 @@ export function BackgroundWorkDetailsTrigger(props: BackgroundWorkCommonProps) {
   const { open, setOpen, panelId } = useThreadNowDisclosure();
   const streamsOutput = useCommandOutputStreaming(props.environmentId);
   const sections = buildBackgroundSections(
+    props.threadId,
     props.tasks,
     props.turnItems,
     streamsOutput,
@@ -191,26 +191,21 @@ export function BackgroundWorkDetailsTrigger(props: BackgroundWorkCommonProps) {
   const [outputSeenFor, setOutputSeenFor] = useState<TurnItemId | null>(null);
   // Only the output says whether a running command has printed anything, so watch it until the
   // first text arrives, then stop. A silent command sends nothing after the first frame.
-  const probedItemId =
-    !open && only && !only.addsToLine && only.outputItemId !== outputSeenFor
-      ? only.outputItemId
-      : undefined;
+  const probed =
+    !open && only && !only.addsToLine && only.output?.itemId !== outputSeenFor ? only.output : null;
   const probe = useEnvironmentQuery<CommandOutputView, unknown>(
-    only && probedItemId
+    probed
       ? orchestrationEnvironment.v2.commandOutput({
           environmentId: props.environmentId,
-          input: {
-            threadId: only.task.sourceThreadId ?? only.item?.threadId ?? props.threadId,
-            itemId: probedItemId,
-          },
+          input: probed,
         })
       : null,
   );
-  if (probedItemId && probe.data && probe.data.output.text.length > 0) {
-    setOutputSeenFor(probedItemId);
+  if (probed && probe.data && probe.data.output.text.length > 0) {
+    setOutputSeenFor(probed.itemId);
   }
   const repeatsLine =
-    !!only && !only.addsToLine && (!only.outputItemId || only.outputItemId !== outputSeenFor);
+    !!only && !only.addsToLine && (!only.output || only.output.itemId !== outputSeenFor);
   return (
     <InlineButton
       aria-expanded={open}
@@ -234,6 +229,7 @@ function BackgroundWorkDetailsContent(
   const requests = useChildThreadInputs(parentRef);
   const watches = props.tasks.filter(isPullRequestWatchTask);
   const sections = buildBackgroundSections(
+    props.threadId,
     props.tasks,
     props.turnItems,
     streamsOutput,
@@ -319,7 +315,7 @@ function BackgroundWorkDetailsContent(
                 other.every((row) => row.task.kind === "command") ? gt`Commands` : gt`Tasks`
               }
             >
-              {other.map(({ task, title, command, commandAsTitle, outputItemId, item }, index) => {
+              {other.map(({ task, title, command, commandAsTitle, output, item }, index) => {
                 const isLast = index === other.length - 1 && watches.length === 0;
                 const waiting = item?.status === "waiting" || backgroundWorkHoldsCompletion([task]);
                 const status = (
@@ -352,16 +348,16 @@ function BackgroundWorkDetailsContent(
                           {status}
                         </div>
                       ) : null}
-                      {command || outputItemId ? (
+                      {command || output ? (
                         <ShellCommandBlock
                           command={command && commandDisplayText(command)}
                           status={commandAsTitle ? status : null}
                         >
-                          {outputItemId ? (
+                          {output ? (
                             <CommandOutputPanel
                               environmentId={props.environmentId}
-                              threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
-                              itemId={outputItemId}
+                              threadId={output.threadId}
+                              itemId={output.itemId}
                               resizable={props.tasks.length > 1 ? "compact" : "full"}
                             />
                           ) : null}

@@ -9,6 +9,7 @@ import {
   type RunId,
   type ProviderThreadId,
   type ProviderTurnId,
+  type TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -450,6 +451,8 @@ interface LiveSessionEntry {
   readonly backgroundTaskRuns: ReturnType<typeof makeBackgroundTaskRuns>;
   /** Scopes of the starts and rollbacks using this session, which do not count as busy turns. */
   readonly openScopes: Set<Scope.Scope>;
+  /** Released with the session, whose adapter can no longer report that they ended. */
+  readonly heldOutputs: Map<TurnItemId, CommandOutputHub.CommandOutputTarget>;
 }
 
 interface IdleThreadUnload {
@@ -4002,6 +4005,15 @@ export const layerWithOptions = (
                 Effect.andThen(commandOutput.append(nativeEvent)),
               );
             }
+            if (nativeEvent.type === "command_output.background") {
+              const { threadId, itemId, follow } = nativeEvent;
+              if (follow !== null) {
+                entry.heldOutputs.set(itemId, { threadId, itemId });
+                return commandOutput.hold({ threadId, itemId, follow });
+              }
+              entry.heldOutputs.delete(itemId);
+              return commandOutput.release({ threadId, itemId });
+            }
             // A query process can exit under a live session, after the run's last event.
             if (nativeEvent.type === "background_work.lost") {
               // The old run may still be processing the empty roster. Clear the lost
@@ -4162,6 +4174,11 @@ export const layerWithOptions = (
             );
           }),
           Effect.ensuring(sessionUpdates.cancel),
+          Effect.ensuring(
+            Effect.suspend(() =>
+              Effect.forEach(entry.heldOutputs.values(), commandOutput.release, { discard: true }),
+            ),
+          ),
           Effect.exit,
           Effect.flatMap((exit) =>
             Effect.gen(function* () {
@@ -4567,6 +4584,7 @@ export const layerWithOptions = (
                 internetAddressByThread: new Map(),
                 backgroundTaskRuns: makeBackgroundTaskRuns(),
                 openScopes: new Set(),
+                heldOutputs: new Map(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
               // live replacement whose release still looks stale.

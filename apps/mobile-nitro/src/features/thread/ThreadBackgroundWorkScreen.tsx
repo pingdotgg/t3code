@@ -12,6 +12,7 @@ import {
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
+  backgroundCommandOutputTarget,
   makeBackgroundWorkTurnItemsSelector,
   type PendingBackgroundWorkItem,
   presentPendingBackgroundWork,
@@ -323,6 +324,7 @@ function CommandOutput(props: {
 function WorkRow(props: {
   readonly row: Sections["work"][number];
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly streams: boolean;
 }) {
   const theme = useTheme();
@@ -331,6 +333,7 @@ function WorkRow(props: {
   const [expanded, setExpanded] = useState(false);
   const { item, pending, turnItem } = props.row;
   const execution = turnItem?.type === "command_execution" ? turnItem : null;
+  const output = backgroundCommandOutputTarget(props.threadId, pending, turnItem);
   const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
   const title = command && (!pending?.description || command === item.label) ? null : item.label;
   const showHeader = title !== null || item.needsUserAction;
@@ -363,7 +366,7 @@ function WorkRow(props: {
           {elapsed}
         </View>
       ) : null}
-      {command || execution ? (
+      {command || output ? (
         <View
           layout={{ overflow: "hidden", borderWidth: 1 }}
           style={{ background: theme.subtle, borderColor: theme.border, cornerRadius: 12 }}
@@ -404,11 +407,11 @@ function WorkRow(props: {
               {showHeader ? null : elapsed}
             </Pressable>
           ) : null}
-          {props.streams && execution?.status === "running" ? (
+          {props.streams && output ? (
             <CommandOutput
               environmentId={props.environmentId}
-              threadId={pending?.sourceThreadId ?? execution.threadId}
-              itemId={execution.id}
+              threadId={output.threadId}
+              itemId={output.itemId}
             />
           ) : null}
         </View>
@@ -672,6 +675,7 @@ export function ThreadBackgroundWorkScreen() {
                 key={row.item.taskId}
                 row={row}
                 environmentId={environmentId}
+                threadId={threadRef.threadId}
                 streams={streams}
               />
             ))}

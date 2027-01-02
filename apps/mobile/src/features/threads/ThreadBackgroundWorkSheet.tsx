@@ -3,6 +3,7 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
+  backgroundCommandOutputTarget,
   makeBackgroundWorkTurnItemsSelector,
   presentPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -226,6 +227,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 const title =
                   command && (!pending?.description || command === item.label) ? null : item.label;
                 const showHeader = !!title || item.needsUserAction;
+                const output = backgroundCommandOutputTarget(target.threadId, pending, turnItem);
                 const elapsed = execution?.startedAt ? (
                   <AgentElapsed environmentId={target.environmentId} subagent={execution} />
                 ) : null;
@@ -254,7 +256,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                         {elapsed}
                       </View>
                     ) : null}
-                    {command || execution ? (
+                    {command || output ? (
                       <View className="overflow-hidden rounded-xl border border-border">
                         {command ? (
                           <BackgroundCommand
@@ -263,11 +265,11 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                             elapsed={showHeader ? null : elapsed}
                           />
                         ) : null}
-                        {streams && execution?.status === "running" ? (
+                        {streams && output ? (
                           <ThreadCommandOutput
                             environmentId={target.environmentId}
-                            threadId={pending?.sourceThreadId ?? execution.threadId}
-                            itemId={execution.id}
+                            threadId={output.threadId}
+                            itemId={output.itemId}
                             themeAppearance={themeAppearance}
                             resizeLabel={title ?? command.slice(0, 100)}
                           />

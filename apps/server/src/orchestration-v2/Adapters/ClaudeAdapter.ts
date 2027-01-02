@@ -139,6 +139,7 @@ import {
   type ProviderTurnId,
   type RunId,
   type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
@@ -7986,19 +7987,59 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const hookSkills = new Set<string>();
         const taskOutputTails = new Map<
           string,
-          { readonly fiber: Fiber.Fiber<void>; readonly stop: Deferred.Deferred<void> }
+          {
+            /** Reads a foreground command; the output hub reads a background one while it is viewed. */
+            readonly fiber: Fiber.Fiber<void> | undefined;
+            readonly stop: Deferred.Deferred<void>;
+            readonly taskId: string;
+            readonly nativeThreadId: string;
+            readonly target: {
+              readonly driver: typeof CLAUDE_PROVIDER;
+              readonly threadId: ThreadId;
+              readonly itemId: TurnItemId;
+            };
+            readonly follow: ProviderAdapter.FollowCommandOutput;
+            readonly state: { inBackground: boolean; held: boolean; ended: boolean };
+          }
         >();
-        // Waits for the tail's last read so its output lands before the call settles.
-        const stopTaskOutputTail = (toolUseId: string) =>
-          Effect.suspend(() => {
-            const tail = taskOutputTails.get(toolUseId);
-            if (tail === undefined) return Effect.void;
-            taskOutputTails.delete(toolUseId);
-            return Deferred.succeed(tail.stop, undefined).pipe(
-              Effect.andThen(Fiber.await(tail.fiber)),
-              Effect.asVoid,
-            );
-          });
+        // The output hub's readers outlive this session's fibers and end only on `stop`.
+        yield* Effect.addFinalizer(() =>
+          Effect.forEach(
+            taskOutputTails.values(),
+            (tail) => Deferred.succeed(tail.stop, undefined),
+            { discard: true },
+          ),
+        );
+        // Waits for a foreground tail's last read so its output lands before the call settles.
+        const stopTaskOutputTail = Effect.fnUntraced(function* (toolUseId: string) {
+          const tail = taskOutputTails.get(toolUseId);
+          if (tail === undefined) return;
+          taskOutputTails.delete(toolUseId);
+          yield* Deferred.succeed(tail.stop, undefined);
+          if (tail.state.held) {
+            yield* emitProviderEvent({
+              type: "command_output.background",
+              ...tail.target,
+              follow: null,
+            });
+          } else if (tail.fiber !== undefined) {
+            yield* Fiber.await(tail.fiber);
+          }
+        });
+        const endTaskOutputTailsWhere = (
+          matches: (tail: { readonly taskId: string; readonly nativeThreadId: string }) => boolean,
+        ) =>
+          Effect.suspend(() =>
+            Effect.forEach(
+              [...taskOutputTails].filter(([, tail]) => matches(tail)),
+              ([toolUseId, tail]) => {
+                tail.state.ended = true;
+                // An unsettled call stops its own tail when it settles.
+                return tail.state.held ? stopTaskOutputTail(toolUseId) : Effect.void;
+              },
+              { discard: true },
+            ),
+          );
         const sdkMessageLock = yield* Semaphore.make(1);
         // A settled turn's model change applies in the background; a reader of the live selection
         // waits for it, since `setModel` lands before the selection records it.
@@ -9602,6 +9643,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const clearPendingBackgroundTasksForNativeThread =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (nativeThreadId: string) {
+            // Tasks that end with their process send no task_notification.
+            yield* endTaskOutputTailsWhere((tail) => tail.nativeThreadId === nativeThreadId);
             yield* Ref.update(pendingBackgroundTasksByNativeThread, (current) => {
               if (!current.has(nativeThreadId)) {
                 return current;
@@ -11843,7 +11886,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (toolNonExecutionKind === "user-rejected" &&
               input.context !== null &&
               (yield* Ref.get(interruptedTurns)).has(input.context.providerTurnId));
-          yield* stopTaskOutputTail(toolCall.nativeItemId);
+          // A command launched in or moved to the background returns at once and names its task.
+          const outputTail = taskOutputTails.get(toolCall.nativeItemId);
+          if (
+            outputTail !== undefined &&
+            !outputTail.state.ended &&
+            (outputTail.state.inBackground ||
+              (input.output.type === "structured_tool_use_result" &&
+                Predicate.isObject(input.output.value) &&
+                Reflect.get(input.output.value, "backgroundTaskId") === outputTail.taskId))
+          ) {
+            if (outputTail.fiber !== undefined) yield* Fiber.interrupt(outputTail.fiber);
+            outputTail.state.held = true;
+            yield* emitProviderEvent({
+              type: "command_output.background",
+              ...outputTail.target,
+              follow: outputTail.follow,
+            });
+          } else {
+            yield* stopTaskOutputTail(toolCall.nativeItemId);
+          }
           yield* emitToolCallArtifacts(
             buildToolCallArtifacts({
               context: input.context,
@@ -14032,17 +14094,87 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return undefined;
         });
 
+        // A background subagent keeps launching shells after the root turn settles.
+        const findLaunchingToolCall = Effect.fnUntraced(function* (
+          activeContext: ActiveClaudeTurnContext | null,
+          toolUseId: string,
+        ) {
+          return (
+            activeContext?.toolCalls.get(toolUseId) ??
+            subagentToolCalls.get(toolUseId) ??
+            (yield* findWorkflowMemberToolCall(toolUseId))
+          );
+        });
+
+        const startTaskOutputTail = Effect.fnUntraced(function* (
+          liveQuery: ClaudeLiveQueryContext,
+          activeContext: ActiveClaudeTurnContext | null,
+          message: SDKMessage,
+        ) {
+          if (
+            message.type !== "system" ||
+            message.subtype !== "task_started" ||
+            message.task_type !== "local_bash" ||
+            message.tool_use_id === undefined ||
+            liveQuery.taskOutputRoot === undefined
+          ) {
+            return;
+          }
+          const toolCall = yield* findLaunchingToolCall(activeContext, message.tool_use_id);
+          if (
+            toolCall?.classification.itemType !== "command_execution" ||
+            taskOutputTails.has(toolCall.nativeItemId)
+          ) {
+            return;
+          }
+          const { taskOutputRoot, taskOutputProjectDir, fallbackTaskOutputRoots } = liveQuery;
+          const target = {
+            driver: CLAUDE_PROVIDER,
+            threadId: toolCall.threadId,
+            itemId: idAllocator.derive.turnItemFromProviderItem({
+              driver: CLAUDE_PROVIDER,
+              nativeItemId: toolCall.nativeItemId,
+            }),
+          };
+          const stop = yield* Deferred.make<void>();
+          const follow: ProviderAdapter.FollowCommandOutput = (onChunk) =>
+            tailClaudeTaskOutput({
+              root: taskOutputRoot,
+              projectDir: taskOutputProjectDir,
+              fallbackRoots: fallbackTaskOutputRoots,
+              sessionId: message.session_id,
+              taskId: message.task_id,
+              stop,
+              onChunk,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+          const inBackground = message.is_backgrounded === true;
+          const fiber = inBackground
+            ? undefined
+            : yield* follow((chunk) =>
+                emitProviderEvent({ type: "command_output.delta", ...target, chunk }),
+              ).pipe(Effect.forkIn(sessionScope));
+          taskOutputTails.set(toolCall.nativeItemId, {
+            fiber,
+            stop,
+            taskId: message.task_id,
+            nativeThreadId: liveQuery.nativeThreadId,
+            target,
+            follow,
+            state: { inBackground, held: false, ended: false },
+          });
+        });
+
         const backgroundTaskLaunch = Effect.fnUntraced(function* (
           activeContext: ActiveClaudeTurnContext | null,
           toolUseId: string | undefined,
         ) {
-          // A background subagent keeps launching shells after the root turn settles.
           const launch =
             toolUseId === undefined
               ? undefined
-              : (activeContext?.toolCalls.get(toolUseId) ??
-                subagentToolCalls.get(toolUseId) ??
-                (yield* findWorkflowMemberToolCall(toolUseId)));
+              : yield* findLaunchingToolCall(activeContext, toolUseId);
           const command =
             launch?.classification.itemType === "command_execution" ||
             launch?.toolName === "Monitor"
@@ -14082,6 +14214,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return typeof taskId === "string" ? [taskId] : [];
               }),
             );
+            // A workflow member's transcript can settle a moved command without naming its task.
+            for (const tail of taskOutputTails.values()) {
+              if (listedTaskIds.has(tail.taskId)) tail.state.inBackground = true;
+            }
             const monitorTasks = yield* endClaudeMonitorTasks(
               (taskId, task) =>
                 task.nativeThreadId === input.nativeThreadId && !listedTaskIds.has(taskId),
@@ -14302,11 +14438,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly replayed?: boolean;
         }) {
           const liveQuery = yield* Ref.get(queryContext);
+          const message = input.message;
+          // A replaced process still reports its own tasks' ends.
+          if (message.type === "system" && message.subtype === "task_notification") {
+            yield* endTaskOutputTailsWhere((tail) => tail.taskId === message.task_id);
+          }
           if (liveQuery?.query !== input.query) {
             return;
           }
 
-          const message = input.message;
           if (message.type === "prompt_suggestion") {
             // Arrives after `result`; offer it only while the completed turn is still the latest.
             // A continuation can settle from buffered frames first, so its suggestion may be a user turn's.
@@ -14620,6 +14760,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 });
               }
             } else {
+              yield* startTaskOutputTail(liveQuery, null, message);
               yield* applyBackgroundTaskRosterMessage({
                 nativeThreadId: liveQuery.nativeThreadId,
                 message,
@@ -15617,41 +15758,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (tailedCall !== undefined && message.is_backgrounded === true) {
                 tailedCall.backgrounded = true;
               }
-              if (
-                liveQuery.taskOutputRoot !== undefined &&
-                message.task_type === "local_bash" &&
-                // Older Claude Code builds omit the flag on foreground calls.
-                message.is_backgrounded !== true &&
-                tailedCall?.classification.itemType === "command_execution" &&
-                !taskOutputTails.has(tailedCall.nativeItemId)
-              ) {
-                const itemId = idAllocator.derive.turnItemFromProviderItem({
-                  driver: CLAUDE_PROVIDER,
-                  nativeItemId: tailedCall.nativeItemId,
-                });
-                const stop = yield* Deferred.make<void>();
-                const fiber = yield* tailClaudeTaskOutput({
-                  root: liveQuery.taskOutputRoot,
-                  projectDir: liveQuery.taskOutputProjectDir,
-                  fallbackRoots: liveQuery.fallbackTaskOutputRoots,
-                  sessionId: message.session_id,
-                  taskId: message.task_id,
-                  stop,
-                  onChunk: (chunk) =>
-                    emitProviderEvent({
-                      type: "command_output.delta",
-                      driver: CLAUDE_PROVIDER,
-                      threadId: tailedCall.threadId,
-                      itemId,
-                      chunk,
-                    }),
-                }).pipe(
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                  Effect.forkIn(sessionScope),
-                );
-                taskOutputTails.set(tailedCall.nativeItemId, { fiber, stop });
-              }
+              yield* startTaskOutputTail(liveQuery, context, message);
               context.ignoredTaskIds.add(message.task_id);
               yield* applyBackgroundTaskRosterMessage({
                 nativeThreadId: liveQuery.nativeThreadId,
