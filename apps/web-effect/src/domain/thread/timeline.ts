@@ -54,6 +54,7 @@ import {
   deriveThreadQueueWorkflowState,
   hasPendingMergeBack,
   resolveActiveThreadRun,
+  threadProviderSwitchAwaitsWorktree,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -966,6 +967,8 @@ export const ThreadMeta = Schema.Struct({
    * (null while it can switch).
    */
   lockedProvider: Schema.NullOr(ProviderInstanceId),
+  /** The provider lock lifts once the thread's worktree is set up and its agent starts. */
+  providerSwitchAwaitsWorktree: Schema.optional(Schema.Boolean),
   /**
    * A started thread's provider instance and its session's driver (apps/web deriveLockedProvider
    * reads the catalog when there is no session); null before it starts.
@@ -4208,6 +4211,9 @@ export function projectThreadSnapshot(
         threadHasStarted(projection, runtime) && !threadSupportsProviderHandoff(projection)
           ? projection.thread.providerInstanceId
           : null,
+      ...(threadProviderSwitchAwaitsWorktree(projection)
+        ? { providerSwitchAwaitsWorktree: true }
+        : {}),
       providerStartups: Object.fromEntries(
         projection.providerSessions.map(({ providerInstanceId }) => {
           const startup = pendingProviderStartup(projection, providerInstanceId);

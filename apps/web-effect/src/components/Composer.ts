@@ -4028,6 +4028,7 @@ function ComposerFooter(
         keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
         scanning: scanningWorkspace(model, props),
         lockedInstance: props.lockedProviderInstance ?? null,
+        awaitsWorktree: props.providerSwitchAwaitsWorktree === true,
       });
   // apps/web's resolveComposerControlsOwnership: permissions hide while they match the default.
   const showPermissions =

@@ -1578,6 +1578,20 @@ it("locks the model picker to a started thread's provider unless its session can
   assert.isNull(withSession(true));
 });
 
+it("says a provider lock waits for the worktree while its run prepares one, as apps/web", () => {
+  const preparing = (type: "worktree" | "root") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [
+        run("run-1", 1, "preparing", "msg-user", {
+          workspacePreparation: type === "worktree" ? { type, baseRef: "main" } : { type: "root" },
+        }),
+      ],
+    }).meta.providerSwitchAwaitsWorktree;
+  assert.isTrue(preparing("worktree"));
+  assert.isUndefined(preparing("root"));
+});
+
 it("marks a provider workflow thread's script message for the opening block", () => {
   const script = "// plan\nexport const meta = { name: 'audit' }";
   const snapshot = projectThreadSnapshot({

@@ -202,6 +202,8 @@ export const ComposerProps = Schema.Struct({
    * providers (no handoff); the model picker keeps to it and says why other models can't be used.
    */
   lockedProviderInstance: Schema.optional(Schema.NullOr(ProviderInstanceId)),
+  /** apps/web's providerSwitchAwaitsWorktree: the lock lifts once the worktree is set up. */
+  providerSwitchAwaitsWorktree: Schema.optional(Schema.Boolean),
   /** apps/web's forceExpandedOnMobile: the composer never rests as one row on a phone. */
   forceExpandedOnMobile: Schema.optional(Schema.Boolean),
   /** The thread's environment; side chats open there. */
