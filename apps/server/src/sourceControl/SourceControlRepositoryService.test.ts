@@ -485,6 +485,87 @@ it.effect("strips embedded credentials from the remote URL it reports", () =>
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("accepts an occupied destination only when it is a checkout of the same repository", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-existing-" });
+    const checkout = path.join(parent, "t3code");
+    yield* fs.makeDirectory(path.join(checkout, ".git"), { recursive: true });
+    yield* fs.writeFileString(path.join(checkout, "README.md"), "mine");
+    let topLevel = checkout;
+    let remotes =
+      "remote.upstream.url git@github.com:other/t3code.git\nremote.origin.url https://github.com/OctoCat/t3code\n";
+    const git = {
+      execute: (input: GitVcsDriver.ExecuteGitInput) =>
+        Effect.succeed({
+          ...processOutput(),
+          stdout:
+            input.args[0] === "rev-parse"
+              ? `${topLevel}\n`
+              : input.args.includes("--local")
+                ? remotes
+                : `remote.global.url ${CLONE_URLS.sshUrl}\n${remotes}`,
+        }),
+    };
+
+    yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      const accept = { acceptExistingCheckout: true };
+      const input = { remoteUrl: CLONE_URLS.sshUrl, destinationPath: checkout };
+
+      const adopted = yield* service.prepareClone(input, accept);
+      assert.strictEqual(adopted.existingCheckout, true);
+      assert.strictEqual(adopted.destinationPath, checkout);
+
+      const refused = yield* Effect.flip(service.prepareClone(input));
+      assert.include(refused.detail, "not empty");
+
+      remotes = "remote.origin.url git@github.com:octocat/other.git\n";
+      const otherRepository = yield* Effect.flip(service.prepareClone(input, accept));
+      assert.include(otherRepository.detail, "not empty");
+
+      remotes = "remote.origin.url git@ssh.dev.azure.com:v3/octo/project/t3code\n";
+      const azure = { ...input, remoteUrl: "https://dev.azure.com/octo/project/_git/t3code" };
+      assert.isTrue((yield* service.prepareClone(azure, accept)).existingCheckout);
+
+      remotes = "remote.origin.url git@gitlab.example:team/repo.git\n";
+      const gitlab = (port: string) => ({
+        ...input,
+        remoteUrl: `ssh://git@gitlab.example${port}/team/repo.git`,
+      });
+      assert.isTrue((yield* service.prepareClone(gitlab(":22"), accept)).existingCheckout);
+      const otherPort = yield* Effect.flip(service.prepareClone(gitlab(":2222"), accept));
+      assert.include(otherPort.detail, "not empty");
+
+      remotes = "remote.origin.url ssh://git@forge.example/team/repo.git\n";
+      const forge = (remoteUrl: string) => service.prepareClone({ ...input, remoteUrl }, accept);
+      assert.isTrue((yield* forge("ssh://git@forge.example/team/repo.git")).existingCheckout);
+      for (const remoteUrl of [
+        "ssh://git@forge.example/Team/repo.git",
+        "ssh://git@forge.example:22/team/repo.git",
+        "git@forge.example:team/repo.git",
+      ]) {
+        assert.include((yield* Effect.flip(forge(remoteUrl))).detail, "not empty");
+      }
+
+      remotes = "remote.origin.url git@gitlab.com:team/repo.git\n";
+      const alias = { ...input, remoteUrl: "ssh://git@altssh.gitlab.com:443/team/repo.git" };
+      assert.isTrue((yield* service.prepareClone(alias, accept)).existingCheckout);
+
+      remotes = "remote.origin.url git@github.com:octocat/t3code.git\n";
+      topLevel = parent;
+      const insideAnotherCheckout = yield* Effect.flip(service.prepareClone(input, accept));
+      assert.include(insideAnotherCheckout.detail, "not empty");
+
+      const empty = path.join(parent, "empty");
+      yield* fs.makeDirectory(empty);
+      const fresh = yield* service.prepareClone({ ...input, destinationPath: empty }, accept);
+      assert.strictEqual(fresh.existingCheckout, false);
+    }).pipe(Effect.provide(layer({ git })));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("discards only a directory git wrote to", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
