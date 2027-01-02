@@ -151,8 +151,13 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
   { ...gitLabCliExecutionErrorContext, userFacingDetail: Schema.optional(Schema.String) },
 ) {
   get detail(): string {
-    // Use the classified failure, never the upstream text, which can include credentials.
-    return isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found"
+    // Show only GitLab's checked API reply or the classified failure, never the raw stderr, which
+    // can include credentials.
+    const cause = this.cause;
+    if (isVcsProcessExitError(cause) && cause.detail.startsWith(GITLAB_API_DETAIL_PREFIX)) {
+      return `GitLab CLI command failed: ${cause.detail}`;
+    }
+    return isVcsProcessExitError(cause) && cause.failureKind === "not-found"
       ? RESOURCE_NOT_FOUND
       : "GitLab CLI command failed.";
   }
@@ -544,6 +549,19 @@ const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind | null =
   return null;
 };
 
+const GITLAB_API_DETAIL_PREFIX = "GitLab returned ";
+// glab ends an API failure with `<status> {message: <GitLab's reply>}`, after the request URL. Only
+// the reply is kept; a reply that names a URL, a password or a token is left out.
+const GITLAB_API_REPLY = /\b([45]\d\d) \{message: (.{1,300}?)\}(?=\.?(?: |$))/;
+const UNSAFE_REPLY = /:\/\/|@|authorization|bearer|glpat-|token|password|secret/i;
+
+const glabFailureDetail = (stderr: string): string | null => {
+  const match = GITLAB_API_REPLY.exec(stderr.replace(/\s+/g, " ").trim());
+  const [, status, reply] = match ?? [];
+  if (status === undefined || reply === undefined || UNSAFE_REPLY.test(reply)) return null;
+  return `${GITLAB_API_DETAIL_PREFIX}${status}: ${reply}`;
+};
+
 /**
  * These are the login for glab's default host (GITLAB_HOST, else gitlab.com). glab would use
  * them for whichever host a command resolves to, so a command for any other host runs without
@@ -714,6 +732,7 @@ export const make = Effect.gen(function* () {
           endpointOnly = isEndpointLimit(stderr);
           return classifyGlabFailure(stderr);
         },
+        failureDetail: glabFailureDetail,
         notFoundDetail: RESOURCE_NOT_FOUND,
         timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),

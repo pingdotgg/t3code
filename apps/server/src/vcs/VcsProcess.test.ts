@@ -504,6 +504,23 @@ describe("VcsProcess.run", () => {
     }).pipe(Effect.scoped, provideLive, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("uses the failureDetail reply as the error detail, never raw stderr", () =>
+    Effect.gen(function* () {
+      const stderr = "raw stderr https://u:pw@host/x";
+      const error = yield* run({
+        operation: "test.failure-detail",
+        command: "node",
+        args: ["-e", "process.stderr.write(process.argv[1]); process.exit(1)", stderr],
+        cwd: process.cwd(),
+        failureDetail: (text) => (text.includes("raw") ? "Safe reply." : null),
+      }).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(VcsProcessExitError);
+      expect(error).toMatchObject({ detail: "Safe reply.", failureKind: "command-failed" });
+      expect(error.message).not.toContain("u:pw");
+    }).pipe(provideLive),
+  );
+
   it.effect("classifies authentication failures without retaining stderr", () =>
     Effect.gen(function* () {
       const secretStderr = "authentication failed for token super-secret-token";

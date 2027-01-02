@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -207,6 +208,62 @@ layer("GitLabCli.layer", (it) => {
           ],
         }),
       );
+    }),
+  );
+
+  it.effect("shows GitLab's API reply from glab's stderr, without the request URL", () =>
+    Effect.gen(function* () {
+      const stderr = [
+        "Failed to create merge request.",
+        "   ERROR  ",
+        "  Post https://gitlab.com/api/v4/projects/group%2Fproject/merge_requests: 422 {message:",
+        "  [Another open merge request already exists for this source branch: !7]}.",
+      ].join("\n");
+      mockedRun.mockImplementationOnce((input) =>
+        Effect.fail(
+          new VcsProcessExitError({
+            operation: "GitLabCli.execute",
+            command: "glab",
+            cwd: "/repo",
+            exitCode: 1,
+            detail: input.failureDetail?.(stderr) ?? "Process exited with a non-zero status.",
+            failureKind: "command-failed",
+          }),
+        ),
+      );
+
+      const glab = yield* GitLabCli.GitLabCli;
+      const error = yield* glab.execute({ cwd: "/repo", args: ["mr", "create"] }).pipe(Effect.flip);
+
+      assert.strictEqual(
+        error.message,
+        "GitLab CLI failed in execute: GitLab CLI command failed: GitLab returned 422: [Another open merge request already exists for this source branch: !7]",
+      );
+    }),
+  );
+
+  it.effect("shows the generic sentence when glab's reply carries a password", () =>
+    Effect.gen(function* () {
+      const stderr =
+        "ERROR  GET https://gitlab.com/api/v4/user: 401 {message: 401 Unauthorized https://u:hunter2@gitlab.com}";
+      mockedRun.mockImplementationOnce((input) =>
+        Effect.fail(
+          new VcsProcessExitError({
+            operation: "GitLabCli.execute",
+            command: "glab",
+            cwd: "/repo",
+            exitCode: 1,
+            detail: input.failureDetail?.(stderr) ?? "Process exited with a non-zero status.",
+            failureKind: "command-failed",
+          }),
+        ),
+      );
+
+      const glab = yield* GitLabCli.GitLabCli;
+      const error = yield* glab.execute({ cwd: "/repo", args: ["api", "user"] }).pipe(Effect.flip);
+
+      assert.strictEqual(error.detail, "GitLab CLI command failed.");
+      assert.notInclude(error.message, "hunter2");
     }),
   );
 
