@@ -24,13 +24,14 @@ import {
 } from "@t3tools/contracts/externalBrowser";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { msg, part, plural, T, useGT } from "gt-react";
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useEffect, useState } from "react";
 
 import { useOpenInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
 import { isElectron } from "~/env";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { isMacPlatform } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { authEnvironment } from "~/state/auth";
 import { isClientHostEnvironment, useIsClientHostEnvironment } from "~/state/clientHostEnvironment";
@@ -87,6 +88,26 @@ type InstallOutcome =
   | { readonly status: "installed"; readonly directory: string; readonly inApp: boolean }
   | { readonly status: "failed"; readonly message: string | null };
 
+function FolderPath({ path }: { readonly path: string }) {
+  const gt = useGT();
+  const { copyToClipboard, isCopied } = useCopyToClipboard({ timeout: 1500 });
+  return (
+    <div className="flex items-center gap-1.5">
+      <code dir="ltr" className="min-w-0 break-all font-mono text-foreground">
+        {path}
+      </code>
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label={isCopied ? gt`Copied` : gt`Copy path`}
+        onClick={() => copyToClipboard(path, undefined)}
+      >
+        {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+      </Button>
+    </div>
+  );
+}
+
 function InstallSteps({
   target,
   directory,
@@ -109,17 +130,23 @@ function InstallSteps({
       </ol>
     );
   }
+  // macOS hides the folder in the browser's file picker, which opens a pasted path.
+  const mac = isMacPlatform(navigator.platform);
   const steps =
     target === "chromium"
       ? [
           gt`Open chrome://extensions and turn on Developer mode.`,
-          gt`Choose Load unpacked and pick the folder above. If it is already loaded from there, press its reload button instead.`,
+          mac
+            ? gt`Choose Load unpacked, press ⌘⇧G, paste the path and open the folder. If it is already loaded from there, press its reload button instead.`
+            : gt`Choose Load unpacked and pick the folder above. If it is already loaded from there, press its reload button instead.`,
           pair,
         ]
       : target === "firefox"
         ? [
             gt`Open about:debugging#/runtime/this-firefox.`,
-            gt`Choose Load Temporary Add-on and pick manifest.json in the folder above. Firefox forgets a temporary add-on when it quits, so load it again after a restart.`,
+            mac
+              ? gt`Choose Load Temporary Add-on, press ⌘⇧G, paste the path and open manifest.json. Firefox forgets a temporary add-on when it quits, so load it again after a restart.`
+              : gt`Choose Load Temporary Add-on and pick manifest.json in the folder above. Firefox forgets a temporary add-on when it quits, so load it again after a restart.`,
             pair,
           ]
         : [
@@ -131,9 +158,9 @@ function InstallSteps({
   return (
     <>
       <p>
-        <T>The extension is in this folder on this machine:</T>{" "}
-        <code className="break-all font-mono text-foreground">{directory}</code>
+        <T>The extension is in this folder on this machine:</T>
       </p>
+      <FolderPath path={directory} />
       {target === "safari" ? (
         <CommandBlock
           command={`xcrun safari-web-extension-converter "${directory}" --macos-only --app-name "T3 Code for Safari"`}
@@ -652,16 +679,19 @@ function BrowserRow({
 
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2">
-      <div className="min-w-0 space-y-0.5">
+      <div className="min-w-0 flex-1 basis-40 space-y-0.5">
         <div className="flex items-center gap-1.5">
           <ConnectionStatusDot
             dotClassName={first === undefined ? "bg-muted-foreground/40" : "bg-success"}
           />
-          <span dir="auto" className="truncate text-sm font-medium text-foreground">
+          <span
+            dir="auto"
+            className="max-w-full shrink-0 truncate text-sm font-medium text-foreground"
+          >
             {browser.name}
           </span>
           {browser.detail === null ? null : (
-            <span className="truncate text-sm text-muted-foreground">
+            <span className="min-w-0 truncate text-sm text-muted-foreground">
               · <bdi>{browser.detail}</bdi>
             </span>
           )}
