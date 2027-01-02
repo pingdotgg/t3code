@@ -156,8 +156,16 @@ function restoreSignInWhenOnline(clerk: ClerkInstance): () => void {
   };
   const onOnline = () => restore(CLERK_RELOAD_RETRY_MS);
   window.addEventListener("online", onOnline);
+  // DNS can fail at startup without the browser ever going offline. Give Clerk
+  // its first attempt, then let the same backoff cover a late failure.
+  if (navigator.onLine && !clerk.session) retry = setTimeout(onOnline, CLERK_RELOAD_RETRY_MS);
+  // A pending check could restore the session while a later sign-out is in flight.
+  const unsubscribe = clerk.addListener(({ session }) => {
+    if (session) clearTimeout(retry);
+  });
   return () => {
     stopped = true;
+    unsubscribe();
     clearTimeout(retry);
     window.removeEventListener("online", onOnline);
   };
@@ -169,7 +177,7 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
   const clerk = useClerk();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the Clerk instance to the managed relay account service for the provider's lifetime
   useEffect(() => managedRelayAccountService.attach(clerk), [clerk]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the browser's online event to finish a sign-in load that failed offline
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries a failed sign-in on startup and when the browser comes online
   useEffect(() => restoreSignInWhenOnline(clerk), [clerk]);
   return children;
 }
