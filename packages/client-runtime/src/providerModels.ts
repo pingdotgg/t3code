@@ -641,6 +641,12 @@ export function mirrorModelFavorites(input: {
   readonly send: (environmentId: EnvironmentId, patch: ServerSettingsPatch) => void;
 }): void {
   if (!input.changes || input.changes.length === 0) return;
+  // An alias can name another model elsewhere, so the source's own catalog settles what it meant.
+  const sourceProviders = input.readConfig(input.sourceEnvironmentId)?.providers ?? [];
+  const changes = input.changes.map((change) => ({
+    ...change,
+    model: resolveModelFavoriteSlug(sourceProviders, change),
+  }));
   const targets: ModelFavoriteMirrorTarget[] = [];
   for (const environmentId of input.environmentIds) {
     if (environmentId === input.sourceEnvironmentId) continue;
@@ -658,7 +664,7 @@ export function mirrorModelFavorites(input: {
   }
   for (const { environmentId, patch } of mirrorModelFavoritePatches(
     input.sourceEnvironmentId,
-    input.changes,
+    changes,
     targets,
   )) {
     input.send(environmentId, patch);

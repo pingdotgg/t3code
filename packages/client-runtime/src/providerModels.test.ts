@@ -1,7 +1,11 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch, resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -359,6 +363,36 @@ describe("provider models", () => {
       expect(patches[0]?.patch.setModelFavorites).toEqual([
         { provider: codex, model: "gpt-6.3-astra", favorite: false },
       ]);
+    });
+
+    it("keeps a target's model when the source's alias for another one names it there", () => {
+      const catalog = (aliased: string, other: string) => [
+        {
+          ...providerFixture(codex),
+          models: [{ ...model(aliased), aliases: ["default"] }, model(other)],
+        },
+      ];
+      const sent: Array<ServerSettingsPatch["setModelFavorites"]> = [];
+      mirrorModelFavorites({
+        sourceEnvironmentId: primary,
+        changes: [
+          { provider: codex, model: "model-old", favorite: false },
+          { provider: codex, model: "default", favorite: false },
+        ],
+        environmentIds: [primary, mini],
+        isConnected: () => true,
+        readConfig: (id) => ({
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            favorites: ["model-old", "model-new"].map((slug) => ({ provider: codex, model: slug })),
+          },
+          providers:
+            id === primary ? catalog("model-old", "model-new") : catalog("model-new", "model-old"),
+        }),
+        canWriteSettings: () => true,
+        send: (_environmentId, patch) => void sent.push(patch.setModelFavorites),
+      });
+      expect(sent).toEqual([[{ provider: codex, model: "model-old", favorite: false }]]);
     });
 
     it("sends only to connected environments with loaded configs", () => {
