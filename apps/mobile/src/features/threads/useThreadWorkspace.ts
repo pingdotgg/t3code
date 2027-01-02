@@ -45,6 +45,7 @@ export function useMissingWorkspace(thread: EnvironmentThreadShell | null | unde
           environmentId: thread.environmentId,
           input: {
             path: cwd,
+            threadId: thread.id,
             failureKey: thread.runtime?.lastErrorSource ?? thread.latestRun?.runId ?? thread.id,
           },
         })
@@ -64,5 +65,7 @@ export function useMissingWorkspace(thread: EnvironmentThreadShell | null | unde
     changeProject: thread.worktreePath === null && project?.isScratch !== true,
     checking: recovery.isPending,
     check: recovery.refresh,
+    // A message can restore the folder, so it goes out while the card keeps the other ways on.
+    blocksSend: recovery.data?.restorable !== true,
   };
 }

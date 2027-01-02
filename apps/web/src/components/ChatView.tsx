@@ -1442,6 +1442,7 @@ export default function ChatView(props: ChatViewProps) {
           environmentId,
           input: {
             path: workspacePath,
+            threadId,
             failureKey: serverRuntime?.lastErrorSource ?? activeLatestRun?.runId ?? routeThreadKey,
           },
         })
@@ -1468,6 +1469,9 @@ export default function ChatView(props: ChatViewProps) {
             threadCanStartHandoff(activeThreadShell.handoff),
         }
       : null;
+  // A message can restore the folder, so it goes out while the warning keeps the other ways on.
+  const workspaceBlocksSend =
+    missingWorkspace !== null && workspaceRecovery.data?.restorable !== true;
   const activeProjectSettings = resolveProjectSettings(
     settings,
     activeProject?.id ?? null,
@@ -3805,7 +3809,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThread,
     resumableRunId,
     hasHeldQueuedRuns,
-    canResume: canResume && missingWorkspace === null,
+    canResume: canResume && !workspaceBlocksSend,
     isSendBusy,
     isRevertingCheckpoint,
     threadDetailLoading,
@@ -3820,7 +3824,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
-    workspaceMissing: missingWorkspace !== null,
+    workspaceMissing: workspaceBlocksSend,
     routeThreadKey,
     currentRouteThreadKeyRef,
     draftId,
@@ -4047,7 +4051,7 @@ export default function ChatView(props: ChatViewProps) {
           optimisticMessages={optimisticUserMessages}
           editingRunId={queuedRunEdit.editingRunId}
           isSavingEdit={queuedRunEdit.isSaving}
-          workspaceMissing={missingWorkspace !== null}
+          workspaceMissing={workspaceBlocksSend}
           editBlockedReason={queuedRunEditBlockedReason(
             {
               openQuestionCount: pendingUserInputs.length,
@@ -4793,12 +4797,12 @@ export default function ChatView(props: ChatViewProps) {
                                   queuedRunEdit.isSaving ||
                                   isResuming
                                 }
-                                canResume={canResume && missingWorkspace === null}
+                                canResume={canResume && !workspaceBlocksSend}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread
                                     ? gt`This connection cannot change threads.`
-                                    : ((missingWorkspace && !queuedRunEdit.isEditing
+                                    : ((workspaceBlocksSend && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??

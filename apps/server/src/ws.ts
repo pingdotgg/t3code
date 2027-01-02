@@ -18,6 +18,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
@@ -287,7 +288,10 @@ import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecr
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
-import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
+import {
+  makeGetWorkspaceMetadata,
+  makePrepareTerminalLaunch,
+} from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { batchRpcFrames } from "./rpcFrameSocket.ts";
 import { encodeSocketFrames } from "./socketFrameCodec.ts";
@@ -3569,6 +3573,9 @@ const layerWsRpc = (
         const layoutCommandApprovalWrites =
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const getWorkspaceMetadata = yield* makeGetWorkspaceMetadata(
+          threadManagement.getThreadShell,
+        );
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
         const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
@@ -4832,7 +4839,11 @@ const layerWsRpc = (
               ),
             ),
           [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
-          [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
+          // The recovery answer is about a thread, which reading files alone does not open.
+          [WS_METHODS.filesystemGetMetadata]: (input) =>
+            currentSession.scopes.includes(AuthOrchestrationReadScope)
+              ? getWorkspaceMetadata(input)
+              : workspaceFileSystem.getMetadata(input),
           [WS_METHODS.filesystemBrowse]: (input) =>
             workspaceEntries.browse(input).pipe(
               Effect.mapError(

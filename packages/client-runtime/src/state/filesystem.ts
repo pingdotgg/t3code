@@ -3,6 +3,7 @@ import {
   sessionGrantsScope,
   type SessionGrantInput,
 } from "@t3tools/contracts/auth";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { FilesystemBrowseEntry } from "@t3tools/contracts/filesystem";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { request } from "../rpc/client.ts";
@@ -282,8 +283,14 @@ export function createFilesystemEnvironmentAtoms<R, E>(
     }),
     workspaceRecovery: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:filesystem:workspace-recovery",
-      execute: ({ path }: { readonly path: string; readonly failureKey: string }) =>
-        request(WS_METHODS.filesystemGetMetadata, { paths: [path] }),
+      execute: ({
+        path,
+        threadId,
+      }: {
+        readonly path: string;
+        readonly threadId: ThreadId;
+        readonly failureKey: string;
+      }) => request(WS_METHODS.filesystemGetMetadata, { paths: [path], threadId }),
     }),
     browse: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:filesystem:browse",

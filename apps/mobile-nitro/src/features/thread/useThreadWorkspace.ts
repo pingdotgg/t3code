@@ -45,6 +45,8 @@ export interface MissingWorkspaceState {
   readonly changeProject: boolean;
   readonly checking: boolean;
   readonly check: () => void;
+  /** False when a message can restore the folder: it goes out while the card keeps the other ways on. */
+  readonly blocksSend: boolean;
 }
 
 export function useMissingWorkspace(
@@ -64,6 +66,7 @@ export function useMissingWorkspace(
         environmentId: thread.environmentId,
         input: {
           path: cwd,
+          threadId: thread.id,
           failureKey: thread.runtime?.lastErrorSource ?? thread.latestRun?.runId ?? thread.id,
         },
       })
@@ -79,5 +82,6 @@ export function useMissingWorkspace(
     changeProject: thread.worktreePath === null && project?.isScratch !== true,
     checking: recovery.waiting,
     check: () => appAtomRegistry.refresh(recoveryAtom),
+    blocksSend: data?.restorable !== true,
   };
 }
