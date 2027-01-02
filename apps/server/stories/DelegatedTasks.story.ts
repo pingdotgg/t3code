@@ -1794,6 +1794,69 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     );
   });
 
+  it.effect(
+    "[#68642] marks delegated completion wakes as prompt-suggestion eligible only for human-initiated parents",
+    () => {
+      const parent = Thread.ref("suggest-parent");
+      const child1 = Thread.ref("suggest-child-1");
+      const child2 = Thread.ref("suggest-child-2");
+      const autoParent = Thread.ref("suggest-auto-parent");
+      const autoChild = Thread.ref("suggest-auto-child");
+      return noContinueStory(
+        // Multi-hop async delegation from a human-initiated parent stays eligible.
+        Story.runningTurn(parent, "investigate and report back"),
+        Story.when(Thread.delegate(parent, "check part 1", { as: child1 })),
+        Story.turnStarts(child1, /check part 1/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child1, "PART_ONE_DONE")),
+        Story.emit(Provider.turnCompleted(child1)),
+        Story.call(Provider.startTurn, {
+          threadId: parent,
+          text: /PART_ONE_DONE/,
+          canSuggestPrompt: true,
+        }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(parent)),
+        Story.when(Thread.delegate(parent, "check part 2", { as: child2 })),
+        Story.turnStarts(child2, /check part 2/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child2, "PART_TWO_DONE")),
+        Story.emit(Provider.turnCompleted(child2)),
+        Story.call(Provider.startTurn, {
+          threadId: parent,
+          text: /PART_TWO_DONE/,
+          canSuggestPrompt: true,
+        }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(parent)),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // An automated (MCP/agent-initiated) parent stays ineligible after delegation finishes.
+        Story.when(Thread.create(autoParent)),
+        Story.when(
+          Thread.send(autoParent, "automated check", {
+            createdBy: "agent",
+            creationSource: "mcp",
+          }),
+        ),
+        Story.turnStarts(autoParent, /automated check/),
+        Story.when(Thread.delegate(autoParent, "run subcheck", { as: autoChild })),
+        Story.turnStarts(autoChild, /run subcheck/),
+        Story.emit(Provider.turnCompleted(autoParent)),
+        Story.emit(Provider.assistantMessage(autoChild, "AUTO_DONE")),
+        Story.emit(Provider.turnCompleted(autoChild)),
+        Story.call(Provider.startTurn, {
+          threadId: autoParent,
+          text: /AUTO_DONE/,
+          canSuggestPrompt: false,
+        }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(autoParent)),
+        Story.emit(Provider.turnCompleted(autoParent)),
+      );
+    },
+  );
+
   it.effect.each(["before", "after"] as const)(
     "wakes the parent once when a wait task upgrades after the child finishes %s the parent",
     (order) => {

@@ -13,6 +13,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -293,6 +294,7 @@ export const make = (input: {
             pendingBackgroundTaskIds: (turn.providerThread.pendingBackgroundTasks ?? []).map(
               (task) => task.taskId,
             ),
+            canSuggestPrompt: canSuggestPrompt(turn),
             raw: turn,
           });
           yield* command?.onSend ?? turn.onPromptOffer ?? Effect.void;

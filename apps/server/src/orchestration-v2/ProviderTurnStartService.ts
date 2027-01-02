@@ -25,6 +25,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   RUN_STOPPED_BY_USER_REASON,
@@ -515,6 +516,7 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
   ProviderTurnStartRunStateMissingError,
 );
 
+const MAX_REMEMBERED_WAKES = 1_000;
 const RESUME_PROMPT = "Continue where you left off.";
 
 const START_GAVE_UP_MESSAGE =
@@ -609,6 +611,55 @@ export const layer: Layer.Layer<
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const readCaptainInstructions = yield* makeReadCaptainInstructions;
+
+    // Each wake's answer, so a chain of delegations is walked once and not again at every wake.
+    const wakesFromUserTurn = new Map<RunId, boolean>();
+    /** Whether the turn that began a chain of delegations and restarts is one a person sent. */
+    const delegatedWakeFromUserTurn = Effect.fn(
+      "ProviderTurnStartService.delegatedWakeFromUserTurn",
+    )(
+      function* (
+        projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+        wakeRunId: RunId,
+        parentRunId: RunId,
+      ) {
+        const threadId = projection.thread.id;
+        const visited = new Set([wakeRunId]);
+        let runId = parentRunId;
+        let fromUser = wakesFromUserTurn.get(runId);
+        while (fromUser === undefined) {
+          if (visited.has(runId)) return false;
+          visited.add(runId);
+          const run: OrchestrationV2Run | undefined =
+            projection.runs.find((candidate) => candidate.id === runId) ??
+            (yield* projectionStore.getRun(threadId, runId));
+          if (run === undefined) return false;
+          if (run.restartContinuationOfRunId !== undefined) {
+            runId = run.restartContinuationOfRunId;
+            fromUser = wakesFromUserTurn.get(runId);
+            continue;
+          }
+          const message: OrchestrationV2ConversationMessage | undefined =
+            (yield* projectionStore.getMessagesById(threadId, [run.userMessageId])).get(
+              run.userMessageId,
+            );
+          if (message === undefined) return false;
+          if (message.delegatedCompletion === undefined) {
+            fromUser = canSuggestPrompt({ appThread: projection.thread, message });
+          } else {
+            runId = message.delegatedCompletion.parentRunId;
+            fromUser = wakesFromUserTurn.get(runId);
+          }
+        }
+        wakesFromUserTurn.set(wakeRunId, fromUser);
+        for (const oldest of wakesFromUserTurn.keys()) {
+          if (wakesFromUserTurn.size <= MAX_REMEMBERED_WAKES) break;
+          wakesFromUserTurn.delete(oldest);
+        }
+        return fromUser;
+      },
+      Effect.orElseSucceed(() => false),
+    );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2125,6 +2176,14 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      const delegatedCompletionFromUserTurn =
+        message.delegatedCompletion !== undefined &&
+        !isDelegatedAppThread(projection.thread) &&
+        (yield* delegatedWakeFromUserTurn(
+          projection,
+          run.id,
+          message.delegatedCompletion.parentRunId,
+        ));
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -2133,6 +2192,7 @@ export const layer: Layer.Layer<
             message,
             resume: manualResume,
             restartContinuationOfRunId: run.restartContinuationOfRunId,
+            delegatedCompletionFromUserTurn,
           }),
           providerSessionId,
           modelSelection: run.modelSelection,
@@ -4776,6 +4836,7 @@ export const layer: Layer.Layer<
                 recordTold,
               ),
             }),
+        ...(delegatedCompletionFromUserTurn ? { delegatedCompletionFromUserTurn: true } : {}),
         message: {
           messageId: message.id,
           text: prompt.promptText,
@@ -4783,6 +4844,9 @@ export const layer: Layer.Layer<
           ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
           createdBy: message.createdBy,
           creationSource: message.creationSource,
+          ...(message.delegatedCompletion === undefined
+            ? {}
+            : { delegatedCompletion: message.delegatedCompletion }),
           ...(message.scheduledTaskId === undefined
             ? {}
             : { scheduledTaskId: message.scheduledTaskId }),

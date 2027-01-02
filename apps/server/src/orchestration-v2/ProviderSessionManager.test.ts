@@ -388,6 +388,7 @@ function makeThreadCreatedEvent(input: {
   readonly now: DateTime.Utc;
   readonly projectId?: ProjectId;
   readonly delegatedBy?: ThreadId;
+  readonly forkedFromNode?: NodeId;
   readonly toolOverrides?: ThreadToolOverrides;
 }) {
   return Effect.gen(function* () {
@@ -421,7 +422,8 @@ function makeThreadCreatedEvent(input: {
               relationshipToParent: "subagent",
               rootThreadId: input.delegatedBy,
             },
-      forkedFrom: null,
+      forkedFrom:
+        input.forkedFromNode === undefined ? null : { type: "node", nodeId: input.forkedFromNode },
       createdAt: input.now,
       updatedAt: input.now,
       archivedAt: null,
@@ -4545,6 +4547,170 @@ it.effect(
           { kind: "shell", label: "node verify.mjs", id: itemId, awaited: true, runId },
         ]);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })), Effect.scoped);
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 withholds a delegated wake's prompt suggestion only while another task will wake the thread",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const childThreadId = ThreadId.make("suggestion-child");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: childThreadId,
+              now,
+              forkedFromNode: NodeId.make("original-task"),
+            }),
+          ],
+        });
+
+        const finishTurn = Effect.fnUntraced(function* (
+          name: string,
+          turn: { readonly wake: boolean; readonly otherTask: "delegated" | "quiet-followup" },
+        ) {
+          const threadId = ThreadId.make(`suggestion-${name}`);
+          const parentRunId = idAllocator.derive.run({ threadId, ordinal: 1 });
+          const runId = idAllocator.derive.run({ threadId, ordinal: 2 });
+          const reported = NodeId.make(`${name}-reported`);
+          const task = (id: NodeId) => ({
+            id,
+            threadId,
+            runId: parentRunId,
+            parentNodeId: id,
+            origin: "app_owned" as const,
+            createdBy: "agent" as const,
+            driver: CODEX_DRIVER,
+            providerInstanceId: modelSelection.instanceId,
+            providerThreadId: null,
+            childThreadId,
+            nativeTaskRef: null,
+            prompt: "Investigate",
+            title: null,
+            model: null,
+            startedAt: now,
+            updatedAt: now,
+          });
+          const tasks = [
+            {
+              ...task(reported),
+              completionWake: "always" as const,
+              status: "completed" as const,
+              result: "Done",
+              completedAt: now,
+              completionDelivery: { state: "claimed" as const, observedByRunId: null },
+            },
+            {
+              ...task(NodeId.make(`${name}-other`)),
+              ...(turn.otherTask === "delegated" ? { completionWake: "always" as const } : {}),
+              status: "running" as const,
+              result: null,
+              completedAt: null,
+            },
+          ];
+          yield* eventSink.write({
+            events: [
+              yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "run.created",
+                threadId,
+                runId: parentRunId,
+                driver: CODEX_DRIVER,
+                occurredAt: now,
+                payload: makeRun(threadId, parentRunId, now),
+              },
+              ...(yield* Effect.forEach(tasks, (payload) =>
+                idAllocator.allocate.event({ threadId }).pipe(
+                  Effect.map((id) => ({
+                    id,
+                    type: "subagent.updated" as const,
+                    threadId,
+                    nodeId: payload.id,
+                    driver: CODEX_DRIVER,
+                    occurredAt: now,
+                    payload,
+                  })),
+                ),
+              )),
+            ],
+          });
+          const runtime = yield* manager.open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* runtime.startTurn({
+            appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+            threadId,
+            runId,
+            runOrdinal: 2,
+            providerTurnOrdinal: 2,
+            attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+            rootNodeId: idAllocator.derive.rootNode({ runId }),
+            providerThread: makeProviderThread({
+              idAllocator,
+              threadId,
+              providerSessionId,
+              now,
+              nativeThreadId: `native-${name}`,
+            }),
+            message: {
+              ...(turn.wake
+                ? {
+                    createdBy: "agent",
+                    creationSource: "server",
+                    delegatedCompletion: { parentRunId, generation: 1, taskIds: [reported] },
+                  }
+                : { createdBy: "user", creationSource: "web" }),
+              messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 2 }),
+              text: "turn",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          });
+          const events = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+          assert.isDefined(events);
+          yield* Queue.offer(events!, {
+            type: "prompt_suggestion.updated",
+            driver: CODEX_DRIVER,
+            threadId,
+            runId,
+            text: name,
+          });
+          return threadId;
+        });
+
+        const waiting = yield* finishTurn("waiting", { wake: true, otherTask: "delegated" });
+        const quiet = yield* finishTurn("quiet", { wake: true, otherTask: "quiet-followup" });
+        const human = yield* finishTurn("human", { wake: false, otherTask: "delegated" });
+
+        // One pump handles the three in order, so the last one stored means all are decided.
+        yield* manager.subscribePromptSuggestion(human).pipe(
+          Stream.filter((suggestion) => suggestion !== null),
+          Stream.runHead,
+        );
+        const offered = yield* Effect.forEach([waiting, quiet, human], (threadId) =>
+          manager.subscribePromptSuggestion(threadId).pipe(
+            Stream.runHead,
+            Effect.map((suggestion) => Option.getOrNull(suggestion)?.text),
+          ),
+        );
+        assert.deepEqual(offered, [undefined, "quiet", "human"]);
+      }).pipe(Effect.provide(layerTest({ state, capabilities: CodexCapabilities })), Effect.scoped);
     }),
 );
 

@@ -2,10 +2,12 @@ import * as NodeUtil from "node:util";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
 import {
   CommandId,
   ProviderSessionId,
   ThreadId,
+  type NodeId,
   type RunId,
   type ProviderThreadId,
   type ProviderTurnId,
@@ -93,6 +95,7 @@ import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
+  isQuietFollowup,
   latestStartedRun,
   mergeRestartCancelledBackgroundWork,
   rosterTaskOfItem,
@@ -185,7 +188,7 @@ const delegatedTaskWillWake = (records: {
     const delivery = task.completionDelivery?.state;
     return (
       task.origin === "app_owned" &&
-      isOrchestrationV2WorkActive(task.status) &&
+      subagentHoldsCompletion(task) &&
       run !== undefined &&
       (run.delegatedCompletion?.disposition ?? "open") === "open" &&
       delivery !== "acknowledged" &&
@@ -419,6 +422,11 @@ export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2Shape
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
+interface DelegatedWake {
+  readonly runId: RunId;
+  readonly taskIds: ReadonlyArray<NodeId>;
+}
+
 interface LiveSessionEntry {
   readonly openedCwd: string | null;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
@@ -448,6 +456,8 @@ interface LiveSessionEntry {
   /** The machine's address each thread's connection was opened from, to notice that it is dead. */
   readonly internetAddressByThread: Map<ThreadId, string | undefined>;
   readonly backgroundTaskRuns: ReturnType<typeof makeBackgroundTaskRuns>;
+  /** Threads whose latest turn is a delegated completion wake, with the tasks it reports. */
+  readonly delegatedWakeByThread: Map<ThreadId, DelegatedWake>;
   /** Scopes of the starts and rollbacks using this session, which do not count as busy turns. */
   readonly openScopes: Set<Scope.Scope>;
 }
@@ -906,6 +916,30 @@ export const layerWithOptions = (
           return { thread, waiting: delegatedTaskWillWake({ thread, runs, subagents }) };
         },
       );
+      /** The wake reporting `reportedTaskIds` does not hand back control: another result will wake the thread. */
+      const awaitsOtherDelegatedTasks = Effect.fn(
+        "ProviderSessionManager.awaitsOtherDelegatedTasks",
+      )(function* (threadId: ThreadId, reportedTaskIds: ReadonlyArray<NodeId>) {
+        const { thread, subagents } = yield* projectionStore.getThreadRecords(
+          threadId,
+          ["subagents"],
+          { omitSettledSubagents: true },
+        );
+        // The reported tasks stay claimed until the wake's run is finalized.
+        const others = subagents.filter(
+          (task) => task.origin === "app_owned" && !reportedTaskIds.includes(task.id),
+        );
+        const runIds = others.flatMap((task) => (task.runId === null ? [] : [task.runId]));
+        if (runIds.length === 0) return false;
+        const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], { runIds });
+        for (const task of others) {
+          if (!delegatedTaskWillWake({ thread, runs, subagents: [task] })) continue;
+          if (task.completionWake !== undefined || task.childThreadId === null) return true;
+          const child = yield* projectionStore.getThread(task.childThreadId);
+          if (!isQuietFollowup(task, child)) return true;
+        }
+        return false;
+      });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
@@ -3341,6 +3375,7 @@ export const layerWithOptions = (
         eventSubscribers: LiveSessionEntry["eventSubscribers"],
         preparingCompactions: LiveSessionEntry["preparingCompactions"],
         readyCompactions: LiveSessionEntry["readyCompactions"],
+        delegatedWakeByThread: LiveSessionEntry["delegatedWakeByThread"],
       ): ProviderAdapter.ProviderAdapterSessionRuntime => {
         const providerSessionId = runtime.providerSessionId;
         const prepareCompaction = runtime.prepareCompaction;
@@ -3548,8 +3583,15 @@ export const layerWithOptions = (
               ),
             ),
           startTurn: (input) =>
-            busyTurn(input, () =>
-              prepareTextCache(input.message.attachments).pipe(
+            busyTurn(input, () => {
+              const wake = input.message.delegatedCompletion;
+              if (wake === undefined) delegatedWakeByThread.delete(input.threadId);
+              else
+                delegatedWakeByThread.set(input.threadId, {
+                  runId: input.runId,
+                  taskIds: wake.taskIds,
+                });
+              return prepareTextCache(input.message.attachments).pipe(
                 Effect.andThen(agentFeedbackMode),
                 Effect.flatMap((mode) =>
                   runtime.startTurn({
@@ -3558,8 +3600,8 @@ export const layerWithOptions = (
                   }),
                 ),
                 turnMetrics("send", input.modelSelection.model),
-              ),
-            ),
+              );
+            }),
           ...(runtime.resumeTurn === undefined
             ? {}
             : {
@@ -3631,6 +3673,13 @@ export const layerWithOptions = (
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
               Effect.andThen(prepareTextCache(input.message.attachments)),
               Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
+              // Once a person writes into the wake, it is suggested for like any turn of theirs.
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (input.message.createdBy === "user")
+                    delegatedWakeByThread.delete(input.threadId);
+                }),
+              ),
             ),
           // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
           interruptTurn: (input) =>
@@ -4038,20 +4087,25 @@ export const layerWithOptions = (
               entry.backgroundTaskRuns.remember(nativeEvent.providerThread);
             }
             if (nativeEvent.type === "prompt_suggestion.updated") {
-              return SubscriptionRef.update(promptSuggestionStore, (current) => {
-                const next = new Map(current);
-                next.delete(nativeEvent.threadId);
-                if (nativeEvent.text === "") return next;
-                next.set(nativeEvent.threadId, {
-                  runId: nativeEvent.runId,
-                  text: nativeEvent.text,
+              const store = (text: string) =>
+                SubscriptionRef.update(promptSuggestionStore, (current) => {
+                  const next = new Map(current);
+                  next.delete(nativeEvent.threadId);
+                  if (text === "") return next;
+                  next.set(nativeEvent.threadId, { runId: nativeEvent.runId, text });
+                  for (const threadId of next.keys()) {
+                    if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+                    next.delete(threadId);
+                  }
+                  return next;
                 });
-                for (const threadId of next.keys()) {
-                  if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
-                  next.delete(threadId);
-                }
-                return next;
-              });
+              const wake = entry.delegatedWakeByThread.get(nativeEvent.threadId);
+              if (nativeEvent.text === "" || wake?.runId !== nativeEvent.runId)
+                return store(nativeEvent.text);
+              return awaitsOtherDelegatedTasks(nativeEvent.threadId, wake.taskIds).pipe(
+                Effect.orElseSucceed(() => false),
+                Effect.flatMap((waiting) => store(waiting ? "" : nativeEvent.text)),
+              );
             }
             const tracked = retryStalls.track(nativeEvent);
             const event = tracked.event;
@@ -4531,11 +4585,13 @@ export const layerWithOptions = (
               );
               const preparingCompactions = yield* Ref.make(0);
               const readyCompactions = yield* Ref.make<ReadonlySet<string>>(new Set());
+              const delegatedWakeByThread: LiveSessionEntry["delegatedWakeByThread"] = new Map();
               const exposedRuntime = decorateRuntime(
                 runtime,
                 eventSubscribers,
                 preparingCompactions,
                 readyCompactions,
+                delegatedWakeByThread,
               );
               const shared =
                 runtime.providerSession.capabilities.sessions
@@ -4566,6 +4622,7 @@ export const layerWithOptions = (
                 idleThreadUnloads: new Map(),
                 internetAddressByThread: new Map(),
                 backgroundTaskRuns: makeBackgroundTaskRuns(),
+                delegatedWakeByThread,
                 openScopes: new Set(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a

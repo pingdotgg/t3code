@@ -690,6 +690,8 @@ export interface ProviderAdapterTurnInput {
   readonly nativeThreadHasTurns?: boolean;
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
+  /** Set when `message` is a delegated completion whose chain of work began with a person's prompt. */
+  readonly delegatedCompletionFromUserTurn?: boolean;
   readonly resume?: true;
   readonly attemptId: RunAttemptId;
   readonly rootNodeId: NodeId;

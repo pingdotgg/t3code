@@ -984,6 +984,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ProviderAdapter.ProviderAdapterError
   >;
   readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
+  readonly delegatedCompletionFromUserTurn?: boolean;
   /** Joins the write that stores the provider's turn, which then waits until the prompt is taken. */
   readonly onPromptAccepted?: Effect.Effect<
     void,
@@ -3264,6 +3265,9 @@ export const layer: Layer.Layer<
             : {
                 restartContinuationOfRunId: input.run.restartContinuationOfRunId,
               }),
+          ...(input.delegatedCompletionFromUserTurn === true
+            ? { delegatedCompletionFromUserTurn: true }
+            : {}),
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread,
