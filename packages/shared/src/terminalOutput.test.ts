@@ -37,6 +37,13 @@ describe("appendTerminalOutput", () => {
     ["tabbed status redraw", "lint:   FAIL\r\tPASS\tok", "lint:   PASS    ok"],
     ["spinner cleared at the end", "⠋ working\r\u001b[K", ""],
     ["spinner that backs up", "10%\b\b\b20%\b\b\b30%", "30%"],
+    ["wide text padded over a longer line", "downloading\r下载完成   \n", "下载完成   \n"],
+    ["short status over a skin-tone emoji", "👍🏽 FAIL\rOK     ", "OK     "],
+    ["symbol shown as an emoji that backs up", "a ⚠️\b\bok", "a ok"],
+    ["joined emoji over an older emoji", "AB😀\r👩‍💻XY", "👩‍💻XY"],
+    ["wide spinner that backs up", "a 完\b\b了\b\b\u001b[Kok", "a ok"],
+    ["non-emoji with a variation selector", "a\ufe0f\bX", "X"],
+    ["skin tone over old output", "old output\r👍🏽", "👍🏽d output"],
     ["CRLF", "one\tfield\r\ntwo\tfield\r\r\n", "one\tfield\ntwo\tfield\n"],
     [
       "title, link and mode sequences",
@@ -54,6 +61,13 @@ describe("appendTerminalOutput", () => {
     for (let cut = 1; cut < input.length; cut += 1) {
       expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe(expected);
     }
+  });
+
+  it("buffers a split surrogate pair while redrawing a line", () => {
+    const buffer = new TerminalOutputBuffer();
+    buffer.append("old output\r\ud83d");
+    buffer.append("\udc4d🏽");
+    expect(buffer.read()).toEqual(feed(["old output\r👍🏽"]));
   });
 
   it("keeps the active style, once, when the text that set it is redrawn", () => {

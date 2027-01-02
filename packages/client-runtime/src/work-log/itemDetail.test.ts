@@ -407,6 +407,23 @@ describe("MCP app tool output", () => {
   });
 });
 
+it("shows a command's redrawn lines as they ended", () => {
+  const {
+    toolName: _toolName,
+    input: _input,
+    output: _output,
+    ...base
+  } = toolItem(null) as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
+  expect(
+    turnItemOutputText({
+      ...base,
+      type: "command_execution",
+      input: "download",
+      output: "downloading\r\u001b[32m下载完成\u001b[0m   \n",
+    }),
+  ).toBe("下载完成   \n");
+});
+
 describe("file search output text", () => {
   function searchItem(
     results: Extract<OrchestrationV2TurnItem, { type: "file_search" }>["results"],

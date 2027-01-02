@@ -726,7 +726,7 @@ describe("document preview contents", () => {
             { kind: "text", text: "space fallback" },
             { kind: "text", text: "<IPython.core.display.HTML object>" },
             { kind: "text", text: "42\n" },
-            { kind: "text", text: "100%|##########|\ndone\nX ready\n" },
+            { kind: "text", text: "100%|##########|\ndone\nX  ready\n" },
             { kind: "html", text: "<b>Results</b>" },
             {
               kind: "image",
