@@ -242,6 +242,8 @@ export interface FakeThread {
   readonly sideChatOf?: ThreadId;
   /** Makes this a subagent the provider started under that thread, which takes no messages. */
   readonly providerSubagentOf?: ThreadId;
+  /** Makes this a captain, whose subagents are the threads it runs. */
+  readonly captain?: true;
   /** Makes this an older settled thread the shell leaves out; only its family read returns it. */
   readonly olderSettled?: true;
   /** Makes this a thread whose snooze has ended, which the sidebar marks Woke until it is visited. */
@@ -322,6 +324,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
       relationshipToParent: thread.providerSubagentOf ? "subagent" : null,
       ...(thread.sideChatOf ? { sideChat: true } : {}),
     },
+    ...(thread.captain ? { captain: { promotedAt: DateTime.formatIso(AT) } } : {}),
     forkedFrom: null,
     createdBy: thread.providerSubagentOf ? "agent" : "user",
     creationSource: thread.providerSubagentOf ? "provider" : "web",
@@ -370,6 +373,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       worktreePath: shell.worktreePath,
       activeProviderThreadId: shell.activeProviderThreadId,
       lineage: shell.lineage,
+      ...(shell.captain == null ? {} : { captain: shell.captain }),
       forkedFrom: null,
       ...(shell.linkOrigin === undefined ? {} : { linkOrigin: shell.linkOrigin }),
       ...(shell.delegatedFrom === undefined ? {} : { delegatedFrom: shell.delegatedFrom }),

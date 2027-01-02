@@ -2360,3 +2360,19 @@ it("the move card offers a machine that answers again once its picker is opened"
   await picker.click();
   await expect.element(move).toBeEnabled();
 });
+
+it("a captain's thread list counts the thread moved to it, not that thread's old subagents", async () => {
+  const captain = { ...threadWithHistory("captain", 1), captain: true as const };
+  const moved = { ...threadWithHistory("moved", 1), providerSubagentOf: captain.id };
+  const subagents = ["old-a", "old-b"].map((name) => ({
+    ...threadWithHistory(name, 1),
+    providerSubagentOf: moved.id,
+  }));
+  using _environment = installFakeEnvironment([captain, moved, ...subagents]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  await expect.element(list.getByText("Thread moved")).toBeVisible();
+  await expect.element(list.getByRole("heading")).toHaveTextContent("1 thread");
+});
