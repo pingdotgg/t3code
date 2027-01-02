@@ -35,7 +35,6 @@ import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoi
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
-import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerList } from "./components/IssueTrackerList";
 import { ProjectAccountSection } from "./components/SourceControlAccounts";
 import { VersionControlSection } from "./components/VersionControlSection";
@@ -280,12 +279,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     texts.discard();
     void settingsPage.clear(projectKeys);
   };
-  /** A row's text, or the one line that says which environments it leaves out. */
-  const subtitleOf = (key: string, subtitle: string) => {
-    const { note } = availability([key]);
-    return note === undefined ? { subtitle } : { subtitle: note, oneLine: true };
-  };
-
   /** One setting with a few choices: its value, and a menu that explains each of them. */
   const choiceRow = <K extends keyof ServerSettings>(
     key: K,
@@ -725,44 +718,28 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     ))}
                   </SettingsSection>
                 ) : null}
-                <SettingsSection title={gt`Updates`}>
-                  <SettingsSwitchRow
+                <SettingsSection separated title={gt`Updates`}>
+                  <SettingSwitch
+                    page={settingsPage}
+                    setting="enableProviderUpdateChecks"
                     icon="arrow.clockwise"
                     label={gt`Check provider updates`}
-                    {...subtitleOf(
-                      "enableProviderUpdateChecks",
-                      gt`Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.`,
-                    )}
-                    value={uniform("enableProviderUpdateChecks")}
-                    disabled={disabledFor("enableProviderUpdateChecks")}
-                    onValueChange={(value) => write({ enableProviderUpdateChecks: value })}
+                    description={gt`Also updates model lists`}
                   />
-                  <View className="border-t border-border-subtle">
-                    <SettingsSwitchRow
-                      icon="arrow.uturn.forward"
-                      label={gt`Continue after restart`}
-                      {...subtitleOf(
-                        "continueThreadsAfterServerUpdate",
-                        gt`Resume interrupted threads after an update or restart.`,
-                      )}
-                      value={uniform("continueThreadsAfterServerUpdate")}
-                      disabled={disabledFor("continueThreadsAfterServerUpdate")}
-                      onValueChange={(value) => write({ continueThreadsAfterServerUpdate: value })}
-                    />
-                  </View>
-                  <View className="border-t border-border-subtle">
-                    <SettingsSwitchRow
-                      icon="bolt.circle"
-                      label={gt`Keep awake while agents work`}
-                      {...subtitleOf(
-                        "keepAwakeWhileAgentsWork",
-                        gt`Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.`,
-                      )}
-                      value={uniform("keepAwakeWhileAgentsWork")}
-                      disabled={disabledFor("keepAwakeWhileAgentsWork")}
-                      onValueChange={(value) => write({ keepAwakeWhileAgentsWork: value })}
-                    />
-                  </View>
+                  <SettingSwitch
+                    page={settingsPage}
+                    setting="continueThreadsAfterServerUpdate"
+                    icon="arrow.uturn.forward"
+                    label={gt`Continue after restart`}
+                    description={gt`Resume interrupted threads`}
+                  />
+                  <SettingSwitch
+                    page={settingsPage}
+                    setting="keepAwakeWhileAgentsWork"
+                    icon="bolt.circle"
+                    label={gt`Keep awake`}
+                    description={gt`While agents work`}
+                  />
                 </SettingsSection>
                 {!projectSelected ? (
                   <AgentFeedbackSection targets={selectedTargets} writable={writableEnvironments} />

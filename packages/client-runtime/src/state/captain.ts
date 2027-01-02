@@ -273,6 +273,7 @@ export async function moveThreadsWithOneUndo(
     action: moves ? "MovedToCaptain" : "RemovedFromCaptain",
     sequence,
     claim: {
+      sequence,
       isCurrent: () => live.some(({ claim }) => claim.isCurrent()),
       finish: () => {
         // The notice finishes its claim before it undoes.
@@ -452,8 +453,8 @@ function captainActivity(rows: ReadonlyArray<Row>, resolve: M): string | null {
 }
 
 export type CaptainStatus =
-  /** In a turn. No label while it only writes its reply. */
-  | { readonly kind: "working"; readonly label: string | null }
+  /** In a turn. No label while it only writes its reply; `step` is set only while it acts on a thread. */
+  | { readonly kind: "working"; readonly label: string | null; readonly step: string | null }
   /** Its turn is over, but threads it started are at work or need the user. */
   | { readonly kind: "threads"; readonly label: string; readonly needsYou: boolean }
   /** Its turn ended without an answer to the user. */
@@ -476,8 +477,8 @@ export function captainStatus(
 ): CaptainStatus | null {
   const awaiting = input.sending || awaitsReply(input.shown);
   if (input.working) {
-    const activity = input.sending ? null : captainActivity(input.rows, resolve);
-    return { kind: "working", label: activity ?? (awaiting ? null : resolve(msg("Working"))) };
+    const step = input.sending ? null : captainActivity(input.rows, resolve);
+    return { kind: "working", label: step ?? (awaiting ? null : resolve(msg("Working"))), step };
   }
   if (awaiting) return { kind: "unanswered" };
   const label = captainCountsText(input.counts, resolve);

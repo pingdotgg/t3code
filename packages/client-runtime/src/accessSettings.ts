@@ -42,6 +42,7 @@ import {
 import { managedRelaySessionAtom } from "./relay/index.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./state/runtime.ts";
+import { REPORT_WAIT } from "./state/scopedSettingsWriter.ts";
 import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState.ts";
 
 export type AccessSettingId = "approval" | "tunnel" | "preview" | "activity" | "webhooks";
@@ -568,6 +569,12 @@ export function createAccessSettingWriter(app: {
             : [{ ...change, settledOver: settingSource(id, entry) }];
         }),
       );
+      const forget = Effect.sync(() =>
+        registry.update(pendingAccessChangesAtom, (changes) =>
+          changes.filter((change) => change.save !== key),
+        ),
+      );
+      Effect.runFork(Effect.delay(forget, REPORT_WAIT));
     }
   };
   return { save, refreshLink, refreshLinks };
