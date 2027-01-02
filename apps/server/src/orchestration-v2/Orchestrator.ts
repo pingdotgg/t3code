@@ -6456,18 +6456,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (command.type === "thread.metadata.update" && command.captainIcon !== undefined) {
-      const refuse = (cause: string) =>
-        new OrchestratorDispatchError({
+      if (thread.captain == null) {
+        return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause,
+          cause: "This thread is not a captain.",
         });
-      if (thread.captain == null) return yield* refuse("This thread is not a captain.");
+      }
       if (
         command.captainIcon?.kind === "monogram" &&
         countProjectMonogramGraphemes(command.captainIcon.text, graphemeSegmenter()) > 2
       ) {
-        return yield* refuse("Captain monograms must contain at most two characters.");
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Captain monograms must contain at most two characters.",
+        });
       }
     }
     if (command.type === "thread.metadata.update" && command.expectedEmpty === true) {

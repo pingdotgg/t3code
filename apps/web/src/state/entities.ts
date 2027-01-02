@@ -1,3 +1,4 @@
+import { canSetCaptainIcon } from "@t3tools/client-runtime/captain-icon";
 import type * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
@@ -641,15 +642,13 @@ export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId)
   );
 }
 
-/** Whether the thread is a captain on a server that keeps its icon. */
-export function readCanSetCaptainIcon({
-  captain,
-  environmentId,
-}: Pick<EnvironmentThreadShell, "captain" | "environmentId">): boolean {
-  return (
-    captain != null &&
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .captainIcons === true
+export function readCanSetCaptainIcon(
+  thread: Pick<EnvironmentThreadShell, "captain" | "environmentId">,
+): boolean {
+  return canSetCaptainIcon(
+    thread,
+    appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId)?.environment
+      .capabilities,
   );
 }
 

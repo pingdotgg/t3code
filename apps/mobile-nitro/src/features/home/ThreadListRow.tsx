@@ -111,6 +111,7 @@ import {
   removeThreadFromGroup,
 } from "./threadGroupActions.ts";
 import {
+  canSetCaptainIcon,
   captainIconMenu,
   captainIconOf,
   captainIconOfMenu,
@@ -1680,8 +1681,8 @@ function ThreadListRowView(props: ThreadRowData) {
       canGroupThreads,
       captain: captainMenuState(thread, config?.settings.captainsEnabled === true),
       captainIcons:
-        canOperate && thread.captain && config?.environment.capabilities.captainIcons === true
-          ? captainIconMenu(thread.captain.icon, m)
+        canOperate && canSetCaptainIcon(thread, config?.environment.capabilities)
+          ? captainIconMenu(thread.captain?.icon, m)
           : null,
       captainMove:
         canOperate && config?.settings.captainsEnabled === true

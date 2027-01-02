@@ -148,6 +148,7 @@ import {
 } from "./threadGroupActions";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
+  canSetCaptainIcon,
   captainIconMenu,
   captainIconOf,
   captainIconOfMenu,
@@ -2017,13 +2018,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : null,
     [captainClaims, listedCaptains, m, props.captainsEnabled, thread],
   );
-  const keepsCaptainIcons = useAtomValue(
-    environmentServerConfigsAtom,
-    (configs) => configs.get(thread.environmentId)?.environment.capabilities.captainIcons === true,
+  const showsCaptainIcons = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    canSetCaptainIcon(thread, configs.get(thread.environmentId)?.environment.capabilities),
   );
   const captainIcons = useMemo(
-    () => (thread.captain && keepsCaptainIcons ? captainIconMenu(thread.captain.icon, m) : null),
-    [keepsCaptainIcons, m, thread.captain],
+    () => (showsCaptainIcons ? captainIconMenu(thread.captain?.icon, m) : null),
+    [m, showsCaptainIcons, thread.captain?.icon],
   );
   const canMarkUnread = canMarkThreadUnread(thread);
   const secondaryMetaItems = useMemo<MenuAction[]>(

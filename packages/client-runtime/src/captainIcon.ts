@@ -1,3 +1,4 @@
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import type { CaptainIcon } from "@t3tools/contracts/orchestrationV2";
 import type { SidebarRowLayout } from "./threadRowLayout.ts";
 import { msg, type M } from "gt-i18n";
@@ -64,6 +65,12 @@ export const captainIconOf = (
   thread: Pick<EnvironmentThreadShell, "id" | "captain">,
 ): CaptainIcon | null =>
   thread.captain ? (thread.captain.icon ?? defaultCaptainIcon(thread.id)) : null;
+
+/** Whether a captain's icon can change: its server has to keep it. Permission is the caller's check. */
+export const canSetCaptainIcon = (
+  thread: Pick<EnvironmentThreadShell, "captain">,
+  capabilities: ExecutionEnvironmentCapabilities | undefined,
+): boolean => thread.captain != null && capabilities?.captainIcons === true;
 
 /**
  * A captain's icon sits where its project's would. This adds that place before the title to a row
