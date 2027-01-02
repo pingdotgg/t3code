@@ -619,7 +619,11 @@ function SheetSplitNavigator({
           route={sidebarDescriptor.route}
           navigation={sidebarDescriptor.navigation}
         >
-          <SplitRoleContext.Provider value="detail">{placeholder}</SplitRoleContext.Provider>
+          <SplitRoleContext.Provider value="detail">
+            <ScreenErrorBoundary resetKey={sidebarDescriptor.route.params}>
+              {placeholder}
+            </ScreenErrorBoundary>
+          </SplitRoleContext.Provider>
         </NavigationProvider>
       );
   }
