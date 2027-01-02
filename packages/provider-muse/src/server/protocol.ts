@@ -182,6 +182,20 @@ export const MuseSubscriptionUsage = Schema.Struct({
   }),
 });
 export type MuseSubscriptionUsage = typeof MuseSubscriptionUsage.Type;
+/** `muse usage --json`; unlike `usage/changed`, it omits the session window's duration. */
+export const MuseUsageCommandOutput = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  allowance: Schema.NullOr(
+    Schema.Struct({
+      asOfMs: DateMillis,
+      window: Schema.Struct({
+        usedPercent: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+        resetsAtMs: DateMillis,
+      }),
+      weekly: MuseSubscriptionUsage.fields.weekly,
+    }),
+  ),
+});
 /** `turn/retryScheduled` carries `reason`; `turn/modelRetryScheduled` carries the HTTP failure. */
 export const MuseRetryScheduled = Schema.Struct({
   turnId: NonEmptyString,

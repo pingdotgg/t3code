@@ -1,13 +1,17 @@
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { clampPercent } from "@t3tools/provider-core/server/usageLimits";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
 
-import { LATEST_DATE_MS, type MuseSubscriptionUsage } from "./protocol.ts";
+import { LATEST_DATE_MS, MuseUsageCommandOutput, type MuseSubscriptionUsage } from "./protocol.ts";
 
 const isoMillis = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
 /** Muse's account-wide report as Limits windows; tier is an opaque ID, not a plan name. */
-export function museUsageToLimits(usage: MuseSubscriptionUsage): ProviderUsageLimitsReport {
+export function museUsageToLimits(
+  usage: Omit<MuseSubscriptionUsage, "tier">,
+): ProviderUsageLimitsReport {
   return {
     checkedAt: isoMillis(usage.observedAtMs),
     windows: [
@@ -29,6 +33,25 @@ export function museUsageToLimits(usage: MuseSubscriptionUsage): ProviderUsageLi
       },
     ],
   };
+}
+
+/** `muse usage` omits the session length that `usage/changed` reports. */
+const SESSION_WINDOW_MINS = 5 * 60;
+
+const decodeUsageCommandOutput = Schema.decodeUnknownOption(
+  Schema.fromJsonString(MuseUsageCommandOutput),
+);
+
+/** Limits from `muse usage --json`, or undefined while the CLI has no allowance to show. */
+export function parseMuseUsageCommand(stdout: string): ProviderUsageLimitsReport | undefined {
+  const allowance = Option.getOrUndefined(decodeUsageCommandOutput(stdout))?.allowance;
+  return allowance
+    ? museUsageToLimits({
+        observedAtMs: allowance.asOfMs,
+        window: { ...allowance.window, windowDurationMins: SESSION_WINDOW_MINS },
+        weekly: allowance.weekly,
+      })
+    : undefined;
 }
 
 /** Credential proxies may omit error.quota from 429 refusals; inspect text too. */
