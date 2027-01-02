@@ -72,6 +72,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as References from "effect/References";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -2493,6 +2494,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ? windowsProcessTableSnapshot(timeout)
       : posixProcessTableSnapshot(posixPsCommand, timeout, psSemaphore)
     ).pipe(
+      // The fallback runs only when the native process table is unavailable; let the
+      // local trace file sample its fast, successful runs, child process queries included.
+      Effect.updateService(References.TracerSpanAnnotations, (annotations) => ({
+        ...annotations,
+        ...routineSpan,
+      })),
       Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
       Effect.result,
       Effect.timed,
