@@ -181,6 +181,7 @@
     "./markdownHast": "./src/markdownHast.ts",
     "./markdownFrontmatter": "./src/markdownFrontmatter.ts",
     "./markdownTaskList": "./src/markdownTaskList.ts",
+    "./markdownLeadingWhitespace": "./src/markdownLeadingWhitespace.ts",
     "./markdownListIndentation": "./src/markdownListIndentation.ts",
     "./proposedPlanText": "./src/proposedPlanText.ts",
     "./markdownWindowsPaths": "./src/markdownWindowsPaths.ts",

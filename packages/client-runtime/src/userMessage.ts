@@ -20,6 +20,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
+import { markdownWithLeadingWhitespace } from "@t3tools/shared/markdownLeadingWhitespace";
 import { markdownImageStarts } from "@t3tools/shared/markdownLinks";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -90,6 +91,11 @@ export function withLiteralBareMarkers(text: string, imageChipsAreLinks = false)
     (mark, index: number) =>
       (images ??= markdownImageStarts(text)).has(index) ? `\\${mark}` : mark,
   );
+}
+
+/** A user message as the phones' native Markdown renderers take it, drawn as it was typed. */
+export function nativeUserMessageMarkdown(text: string, imageChipsAreLinks = false): string {
+  return markdownWithLeadingWhitespace(withLiteralBareMarkers(text, imageChipsAreLinks));
 }
 
 export function fileQuotePreview(record: ReviewCommentContextRecord) {

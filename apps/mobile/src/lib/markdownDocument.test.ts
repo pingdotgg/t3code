@@ -1,5 +1,6 @@
 import { unified } from "unified";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { nativeUserMessageMarkdown } from "@t3tools/client-runtime/user-message";
 import { markdownWithInertLinkLabels } from "@t3tools/shared/markdownNativeAutolinks";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
@@ -38,6 +39,35 @@ it.each([
     { latexMath: true, permissiveAutolinks: true },
   );
   expect(tree.children).toMatchObject([{ type: "Paragraph", children }]);
+});
+
+it("keeps the indentation typed in a user message, but not the structure's own", async () => {
+  const shownLines = async (text: string) => {
+    const tree = await parseEnrichedMarkdown(render(nativeUserMessageMarkdown(text, true)), {
+      hardSoftBreaks: true,
+    });
+    let shown = "";
+    const visit = (node: (typeof tree.children & {})[number]) => {
+      shown += node.type === "LineBreak" ? "\n" : (node.content ?? "");
+      node.children?.forEach(visit);
+      if (node.type === "Paragraph" || node.type === "ListItem") shown += "\n";
+    };
+    tree.children?.forEach(visit);
+    return shown.replaceAll("\u00a0", " ").split("\n").filter(Boolean);
+  };
+  const code = "const a = {\n  b: 1,\n      **c**: `d`,\n\te\n}";
+  expect(await shownLines(code)).toEqual(
+    code.replaceAll("**", "").replaceAll("`", "").replace("\t", "    ").split("\n"),
+  );
+  expect(await shownLines("- item\n  more\n    deeper\n> quote\n>   inner")).toEqual([
+    "item",
+    "more",
+    "  deeper",
+    "quote",
+    "  inner",
+  ]);
+  for (const text of ["```\n  a\n```", "text\n  ![shot](/tmp/a.png)", "- a\n  - b"])
+    expect(nativeUserMessageMarkdown(text)).toBe(text);
 });
 
 describe("bare URLs", () => {

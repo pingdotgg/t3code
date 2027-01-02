@@ -1,5 +1,7 @@
 import type { Root } from "mdast";
-import type { Transformer } from "unified";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified, type Transformer } from "unified";
 
 import { GITHUB_ALERT_MARKER, githubAlertMarkerWrittenAt } from "./markdownGithubAlerts.ts";
 
@@ -39,6 +41,7 @@ const LINE_ENDING = /\r\n|\r|\n/g;
 // Whitespace at a line start, or past a quote marker and its one optional space.
 const MAY_KEEP_WHITESPACE = /(?:^|[\r\n])[ \t]|>(?:\t|[ \t]{2})/;
 const LIST_MARKER = /[-*+]|\d{1,9}[.)]/y;
+const sourceParser = unified().use(remarkParse).use(remarkGfm, { singleTilde: false });
 const INLINE_CONTAINERS = new Set(["emphasis", "strong", "delete", "link", "linkReference"]);
 const nextTabStop = (column: number) => (Math.floor(column / 4) + 1) * 4;
 const isBlank = (character: string | undefined) => character === " " || character === "\t";
@@ -49,6 +52,12 @@ function columnAt(source: Source, line: number, offset: number): number {
     column = source.text[index] === "\t" ? nextTabStop(column) : column + 1;
   }
   return column;
+}
+
+function withLineStarts(text: string): Source {
+  const lineStarts = [0];
+  for (const ending of text.matchAll(LINE_ENDING)) lineStarts.push(ending.index + ending[0].length);
+  return { text, lineStarts };
 }
 
 /** Moves `width` columns through spaces and tabs, splitting a tab where it must. */
@@ -153,6 +162,25 @@ function itemIndent(
   return item.indent ?? undefined;
 }
 
+/** Where the spaces and tabs typed on `line` that CommonMark drops start and end, past structure. */
+function typedRange(
+  source: Source,
+  line: number,
+  paragraph: MarkdownNode,
+  chain: readonly Container[],
+): { readonly cursor: Cursor; readonly end: number } | undefined {
+  const cursor = containerEnd(source, line, chain);
+  if (!cursor) return undefined;
+  const start = paragraph.position!.start;
+  let end = cursor.offset;
+  if (line === start.line) end = start.offset!;
+  else while (isBlank(source.text[end])) end++;
+  if (end <= cursor.offset || !/^[ \t]+$/.test(source.text.slice(cursor.offset, end))) {
+    return undefined;
+  }
+  return { cursor, end };
+}
+
 /** The spaces and tabs typed on `line` that CommonMark drops, past what is structure. */
 function typedWhitespace(
   source: Source,
@@ -160,14 +188,10 @@ function typedWhitespace(
   paragraph: MarkdownNode,
   chain: readonly Container[],
 ): string {
-  const cursor = containerEnd(source, line, chain);
-  if (!cursor) return "";
-  const start = paragraph.position!.start;
-  let end = cursor.offset;
-  if (line === start.line) end = start.offset!;
-  else while (isBlank(source.text[end])) end++;
+  const range = typedRange(source, line, paragraph, chain);
+  if (!range) return "";
+  const { cursor, end } = range;
   const typed = source.text.slice(cursor.offset, end);
-  if (end <= cursor.offset || !/^[ \t]+$/.test(typed)) return "";
   // A tab split by the container keeps the columns left of it, as spaces.
   return cursor.insideTab
     ? " ".repeat(nextTabStop(cursor.column) - cursor.column) + typed.slice(1)
@@ -327,9 +351,10 @@ function visit(
   node: MarkdownNode,
   chain: readonly Container[],
   firstInQuote: boolean,
+  restore: typeof restoreParagraph,
 ): void {
   if (node.type === "paragraph") {
-    restoreParagraph(source, node, chain, firstInQuote && startsWithAlertMarker(source, node));
+    restore(source, node, chain, firstInQuote && startsWithAlertMarker(source, node));
     return;
   }
   // Other containers, such as footnote definitions, keep CommonMark's reading.
@@ -343,7 +368,7 @@ function visit(
           : undefined;
   if (!inner) return;
   node.children?.forEach((child, index) =>
-    visit(source, child, inner, node.type === "blockquote" && index === 0),
+    visit(source, child, inner, node.type === "blockquote" && index === 0, restore),
   );
 }
 
@@ -359,11 +384,53 @@ export function keepLeadingWhitespace(
   indent = 0,
 ): void {
   if (!MAY_KEEP_WHITESPACE.test(source)) return;
-  const lineStarts = [0];
-  for (const ending of source.matchAll(LINE_ENDING))
-    lineStarts.push(ending.index + ending[0].length);
   const chain: Container[] = indent > 0 ? [{ kind: "indent", indent }] : [];
-  visit({ text: source, lineStarts }, node as MarkdownNode, chain, false);
+  visit(withLineStarts(source), node as MarkdownNode, chain, false, restoreParagraph);
+}
+
+/**
+ * `keepLeadingWhitespace` for the phones' native Markdown parser, which takes source: what
+ * CommonMark drops at a line start becomes no-break spaces, which it keeps.
+ */
+export function markdownWithLeadingWhitespace(markdown: string): string {
+  if (!MAY_KEEP_WHITESPACE.test(markdown)) return markdown;
+  const edits: { start: number; end: number; content: string }[] = [];
+  const restore: typeof restoreParagraph = (source, paragraph, chain, skipFirstLine) => {
+    const keep = (line: number) => {
+      const range = typedRange(source, line, paragraph, chain);
+      // An image that starts its line is drawn as a block, which text before it would prevent.
+      if (!range || source.text.startsWith("![", range.end)) return;
+      const { cursor, end } = range;
+      const tabStart = columnAt(source, line, cursor.offset);
+      let column = tabStart;
+      for (const character of source.text.slice(cursor.offset, end)) {
+        column = character === "\t" ? nextTabStop(column) : column + 1;
+      }
+      edits.push({
+        start: cursor.offset,
+        end,
+        content: " ".repeat(cursor.column - tabStart) + "\u00a0".repeat(column - cursor.column),
+      });
+    };
+    const walk = (node: MarkdownNode) => {
+      for (const child of node.children ?? []) {
+        if (child.type === "text" || child.type === "break") {
+          const { start, end } = child.position!;
+          for (let line = start.line + 1; line <= end.line; line++) keep(line);
+        } else if (INLINE_CONTAINERS.has(child.type)) walk(child);
+      }
+    };
+    if (!skipFirstLine) keep(paragraph.position!.start.line);
+    walk(paragraph);
+  };
+  visit(withLineStarts(markdown), sourceParser.parse(markdown) as MarkdownNode, [], false, restore);
+  let result = "";
+  let cut = 0;
+  for (const edit of edits) {
+    result += markdown.slice(cut, edit.start) + edit.content;
+    cut = edit.end;
+  }
+  return result + markdown.slice(cut);
 }
 
 const enabledProcessors = new WeakSet<object>();
