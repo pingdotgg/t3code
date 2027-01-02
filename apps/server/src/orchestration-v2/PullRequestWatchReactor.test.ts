@@ -606,6 +606,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           repository: "pingdotgg/t3code",
           number: 12,
           watching: on,
+          checksPending: false,
           link: { url: "https://github.com/pingdotgg/t3code/pull/12", source: "agent" },
         });
       yield* watch(true, "start");
@@ -865,6 +866,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             threadId,
             ...key,
             watching,
+            checksPending: false,
             link: { url, source: "agent" },
           });
         const watch = Effect.map(
@@ -998,6 +1000,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           threadId,
           ...key,
           watching: true,
+          checksPending: false,
           link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
         });
 
@@ -1211,6 +1214,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         threadId,
         ...key,
         watching: true,
+        checksPending: false,
       });
 
       const at = "2026-10-02T12:00:00.000Z";
@@ -1439,6 +1443,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       threadId,
       ...key,
       watching: true,
+      checksPending: false,
       link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "agent" },
     });
     let watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
@@ -1523,6 +1528,102 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
+  it.effect("wakes a watch started without a CI answer for a failure its link did not show", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("watch-from-linked-items");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}-create`),
+        threadId,
+        projectId: ProjectId.make("watch-from-linked-items-project"),
+        title: "Watch from linked items",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const syncedAt = "2026-10-02T12:00:00.000Z";
+      for (const [number, checksState] of [
+        [6, undefined],
+        [7, null],
+        [8, "failing"],
+      ] as const) {
+        const key = { host: "github.com", repository: "pingdotgg/t3code", number };
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.link",
+          commandId: CommandId.make(`${threadId}-link-${number}`),
+          threadId,
+          ...key,
+          url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+          source: "manual",
+        });
+        if (checksState !== undefined) {
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request-link.sync",
+            commandId: CommandId.make(`${threadId}-sync-${number}`),
+            threadId,
+            ...key,
+            snapshot: {
+              state: "open",
+              title: "Linked",
+              headBranch: "feature/linked",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: null,
+              syncedAt,
+              checksState,
+            },
+            stack: null,
+          });
+        }
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-watch-${number}`),
+          threadId,
+          ...key,
+          watching: true,
+        });
+      }
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: ({ projectId, number }) =>
+                Effect.succeed({
+                  ...watchedPullRequestDetail({ projectId, number, at: syncedAt }),
+                  checks: [{ name: "lint", status: "failure", description: null, url: null }],
+                }),
+              activity: () =>
+                Effect.succeed({
+                  comments: [],
+                  commentCount: 0,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                }),
+            }),
+          ),
+        ),
+      );
+      yield* reactor.sweep;
+      yield* TestClock.adjust("10 minutes");
+      yield* reactor.sweep;
+
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+      const text = messages.map((message) => message.text).join("\n");
+      assert.lengthOf(text.match(/Checks failed on/g) ?? [], 2);
+      assert.include(text, "pull request #6");
+      assert.include(text, "pull request #7");
+      assert.notInclude(text, "pull request #8");
+    }),
+  );
+
   it.effect("wakes a thread once for all its pull requests, after the slowest read", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1534,6 +1635,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ...key,
         number: 8,
         watching: true,
+        checksPending: false,
         link: { url: "https://github.com/pingdotgg/t3code/pull/8", source: "agent" },
       });
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
@@ -2048,6 +2150,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ...key,
         number: 8,
         watching: true,
+        checksPending: false,
         link: { url: "https://github.com/pingdotgg/t3code/pull/8", source: "agent" },
       });
       const states = [

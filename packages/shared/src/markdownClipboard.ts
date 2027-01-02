@@ -1,3 +1,4 @@
+import { isLocalEditorFileUrl } from "@t3tools/contracts/editor";
 import { inlineCodeDelimiters } from "./composerCodeFence.ts";
 import { scriptNumber } from "./scriptNumber.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
@@ -241,16 +242,17 @@ export function numberedListItems(list: Element): { item: Element; number: numbe
 function serializeList(list: Element, ordered: boolean, inTableCell: boolean): string {
   const items = numberedListItems(list);
   if (items.length === 0) return "";
-  // CommonMark markers stop at nine digits and only the first sets the numbering, so items
-  // counted on from a valid marker stay at the limit instead of turning into paragraph text.
+  // CommonMark markers run from 0 to nine digits and only the first sets the numbering, so
+  // negative items and items counted on past the limit are clamped instead of turning into
+  // paragraph text. A table cell holds no list, so it keeps the numbers as shown.
   let cap = Infinity;
   return `${items
     .map(({ item, number }, index) => {
       if (index === 0 || item.hasAttribute("value")) {
         cap = number <= 999_999_999 ? 999_999_999 : Infinity;
-        return serializeListItem(item, ordered, number, inTableCell);
       }
-      return serializeListItem(item, ordered, Math.min(number, cap), inTableCell);
+      const marker = inTableCell ? number : Math.min(Math.max(number, 0), cap);
+      return serializeListItem(item, ordered, marker, inTableCell);
     })
     .join("\n")}\n\n`;
 }
@@ -286,14 +288,14 @@ function summaryText(node: Node | null): string | undefined {
   return elementScriptNumber(node as Element, text) ?? text;
 }
 
-function serializeDetails(details: Element): string {
+function serializeDetails(details: Element, inTableCell: boolean): string {
   const summary =
     summaryText(details.querySelector(":scope > [data-markdown-details-summary]"))?.trim() ??
     "Details";
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
-  const content = contentNode ? serializeChildren(contentNode).trim() : "";
+  const content = contentNode ? serializeChildren(contentNode, inTableCell).trim() : "";
   const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
-  return `<details${open}>\n<summary>${escapeHtml(summary).replaceAll(CELL_LINE_BREAK, "<br>")}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
+  return `<details${open}>\n<summary>${escapeTablePipes(escapeHtml(summary).replaceAll(CELL_LINE_BREAK, "<br>"), inTableCell)}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
@@ -353,11 +355,18 @@ function escapeProse(text: string): string {
   });
 }
 
+function keepsDestination(href: string): boolean {
+  if (/^(?:https?:\/\/|mailto:)/i.test(href)) return true;
+  const url = parseUrl(href);
+  return url !== null && isLocalEditorFileUrl(url);
+}
+
 const sameWebUrl = (label: string, href: string) =>
   /^https?:\/\/[^\s\p{C}<>`"\\]+(?<![?!.,:*_~';)])$/iu.test(label) &&
   parseUrl(label)?.href === (parseUrl(href)?.href ?? null);
 function autolinksBare(label: string, href: string, following: () => string): boolean {
-  if (!/^https?:/i.test(href)) return label === href;
+  // GFM links a bare `mailto:` address but never a bare editor link.
+  if (!/^https?:/i.test(href)) return /^mailto:/i.test(href) && label === href;
   if (!sameWebUrl(label, href)) return false;
   // Ask Words where the link ends: a trailing "?" stays outside, but "?q" joins the URL.
   // A slash is never trimmed, so stop there too rather than rescanning adjacent URLs.
@@ -425,7 +434,7 @@ export function restorePastedMarkdownLinks(
     // Linked identifiers in API docs code samples must stay literal code.
     if (anchor.closest("pre, code")) continue;
     const href = anchor.getAttribute("href")?.trim() ?? "";
-    if (!/^(?:https?:\/\/|mailto:)/i.test(href)) continue;
+    if (!keepsDestination(href)) continue;
     let url: URL;
     try {
       url = new URL(href);
@@ -526,7 +535,7 @@ function serializeAnchor(
   if (anchor.hasAttribute("data-footnote-ref")) return `[^${footnoteLabel(href) ?? content}]`;
   // A fragment jumps to a heading in the same message, so it stays meaningful when pasted.
   const fragment = href.startsWith("#");
-  if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
+  if (!fragment && !keepsDestination(href)) return content;
   const label = content.trim();
   if (!label) return content;
   // Markdown keeps spaces inside a label, so a padded link pastes back as it rendered.
@@ -806,7 +815,7 @@ function serializeNode(
   if (element.hasAttribute(ALERT_LABEL) && element.parentElement?.hasAttribute(ALERT_ATTRIBUTE))
     return "";
   if (element.hasAttribute("data-markdown-details")) {
-    return escapeTablePipes(serializeDetails(element), inTableCell);
+    return serializeDetails(element, inTableCell);
   }
   const markdownCopy = element.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) {
