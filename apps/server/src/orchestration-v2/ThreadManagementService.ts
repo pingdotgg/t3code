@@ -523,6 +523,7 @@ export interface ThreadManagementServiceShape {
   readonly dispatch: (
     command:
       | OrchestrationV2ServerCommand
+      | Orchestrator.BufferedWakeDispatchCommand
       | Orchestrator.QueuedRunEditCommand
       | Orchestrator.ThreadGroupSetCommand,
   ) => Effect.Effect<
