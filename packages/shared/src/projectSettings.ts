@@ -202,7 +202,9 @@ function resolveProjectOverrides(
       (instanceId) => resolveProjectProviderInstanceEnabled(settings, projectId, instanceId),
       { defaultModelSelection: effective.defaultModelSelection as ModelSelection | null },
     );
-    if (fallback !== null) effective.textGenerationModelSelection = fallback;
+    if (fallback !== null) {
+      effective.textGenerationModelSelection = { ...fallback, substituted: true };
+    }
   }
   return { settings: effective as ServerSettings, sources, overrides };
 }

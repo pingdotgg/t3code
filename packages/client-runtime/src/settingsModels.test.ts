@@ -84,4 +84,29 @@ describe("a model setting over several environments", () => {
       describeDefault([chosen, target("Studio", { defaultModelSelection: selection }, [])]).note,
     ).toMatch(/^Studio: /);
   });
+
+  it("shows the custom model a gateway gets in place of a substituted text model", () => {
+    const gateway = {
+      ...provider,
+      auth: { status: "authenticated", type: "customEndpoint" },
+    } as ServerProvider;
+    const describeText = (substituted: { substituted?: true }) =>
+      describeModelSetting(
+        [
+          target(
+            "Laptop",
+            {
+              textGenerationModelSelection: { ...selection, ...substituted },
+              providerInstances: {
+                [claude]: { driver: provider.driver, config: { customModels: ["my-model"] } },
+              },
+            },
+            [gateway],
+          ),
+        ],
+        "textGenerationModelSelection",
+      ).selection;
+    expect(describeText({ substituted: true })).toEqual({ instanceId: claude, model: "my-model" });
+    expect(describeText({})).toEqual(selection);
+  });
 });

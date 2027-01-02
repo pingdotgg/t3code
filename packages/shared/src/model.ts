@@ -575,6 +575,12 @@ export interface CustomModelDefinition {
   readonly capabilities: ModelCapabilities | null;
 }
 
+/** Only the slugs, without decoding each entry's capabilities. */
+export function readCustomModelSlugs(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw) => normalizeCustomModelSlug(raw?.slug ?? raw) ?? []);
+}
+
 const decodeCustomModelCapabilities = Schema.decodeUnknownOption(ModelCapabilities);
 
 export function readCustomModelEntries(value: unknown): CustomModelDefinition[] {
