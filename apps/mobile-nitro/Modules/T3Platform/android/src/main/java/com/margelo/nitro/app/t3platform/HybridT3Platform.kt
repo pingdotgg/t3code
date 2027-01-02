@@ -8,10 +8,12 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -345,6 +347,12 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun setNetworkPathListener(listener: Callback<(path: NetworkPath) -> Unit>?) {
     AndroidDeviceSignals.networkPathListener = listener
+  }
+
+  override fun getFontScale(): Double = AndroidDeviceSignals.fontScale
+
+  override fun setFontScaleListener(listener: Callback<(scale: Double) -> Unit>?) {
+    AndroidDeviceSignals.fontScaleListener = listener
   }
 
   override fun openURL(url: String): Promise<Boolean> =
@@ -1147,6 +1155,8 @@ private object AndroidDeviceSignals {
   private var path = NetworkPath("unknown", "none")
   private var onAppState: Callback<(state: String) -> Unit>? = null
   private var onNetworkPath: Callback<(path: NetworkPath) -> Unit>? = null
+  private var scale = 1.0
+  private var onFontScale: Callback<(scale: Double) -> Unit>? = null
 
   val appState: String
     get() = synchronized(lock) { state }
@@ -1164,6 +1174,13 @@ private object AndroidDeviceSignals {
   var networkPathListener: Callback<(path: NetworkPath) -> Unit>?
     get() = synchronized(lock) { onNetworkPath }
     set(value) = synchronized(lock) { onNetworkPath = value }
+
+  val fontScale: Double
+    get() = synchronized(lock) { scale }
+
+  var fontScaleListener: Callback<(scale: Double) -> Unit>?
+    get() = synchronized(lock) { onFontScale }
+    set(value) = synchronized(lock) { onFontScale = value }
 
   fun ensureInitialized() {
     synchronized(lock) {
@@ -1195,6 +1212,14 @@ private object AndroidDeviceSignals {
         }
         override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
         override fun onActivityDestroyed(activity: Activity) {}
+      },
+    )
+    updateFontScale(app.resources.configuration)
+    app.registerComponentCallbacks(
+      object : ComponentCallbacks {
+        override fun onConfigurationChanged(newConfig: Configuration) = updateFontScale(newConfig)
+        @Deprecated("Deprecated in Java")
+        override fun onLowMemory() {}
       },
     )
 
@@ -1231,6 +1256,16 @@ private object AndroidDeviceSignals {
         backgroundedAtMs = null
       }
       onAppState
+    }
+    listener?.callAndForget(next)
+  }
+
+  private fun updateFontScale(configuration: Configuration) {
+    val next = configuration.fontScale.toDouble()
+    val listener = synchronized(lock) {
+      if (scale == next) return
+      scale = next
+      onFontScale
     }
     listener?.callAndForget(next)
   }

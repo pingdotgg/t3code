@@ -1369,7 +1369,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   ))}
                   {stripAttachments.length > compactAttachmentLimit ? (
                     <View className="size-[30px] items-center justify-center rounded-lg bg-subtle-strong">
-                      <Text className="text-foreground-muted text-2xs font-t3-bold">
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        style={{ lineHeight: undefined }}
+                        className="text-center text-foreground-muted text-2xs font-t3-bold android:px-px"
+                      >
                         +{stripAttachments.length - compactAttachmentLimit}
                       </Text>
                     </View>
