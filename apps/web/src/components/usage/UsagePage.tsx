@@ -22,7 +22,11 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import {
+  environmentIdsKey,
+  rankUsageRows,
+  refreshUsageLimits,
+} from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -108,7 +112,6 @@ import {
   breakdownHourLabel,
   costTypeSegments,
   modelShare,
-  sortModelsByTokens,
   speedCostSegments,
   tokenTypeSegments,
 } from "./usageBreakdown";
@@ -717,11 +720,9 @@ function UsageOverview({
   const byProject = breakdown === "project";
   const amount = metric === "tokens" ? "totalTokens" : "costUsd";
   const breakdownRows = byProject
-    ? merged.projects.toSorted(
-        (a, b) => b[amount] - a[amount] || b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
-      )
+    ? rankUsageRows(merged.projects, metric)
     : breakdown === "model" && metric === "tokens"
-      ? sortModelsByTokens(merged.models)
+      ? rankUsageRows(merged.models, metric)
       : merged.models;
   const breakdownPeak = breakdownRows[0]?.[amount] ?? 0;
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);

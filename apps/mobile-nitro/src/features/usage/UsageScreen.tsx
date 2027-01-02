@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
+import { rankUsageRows, toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -731,11 +731,7 @@ function UsageRows(props: {
   const colors = useProviderColors();
   const locale = useFormattingLocale();
   const cost = props.metric === "cost";
-  const ordered = [...props.entries].sort((a, b) =>
-    cost
-      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
-      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
-  );
+  const ordered = rankUsageRows(props.entries, props.metric);
   return (
     <View layout={{ gap: 12 }}>
       {ordered.map((entry) => {

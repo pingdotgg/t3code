@@ -4805,7 +4805,12 @@ describe("UsageService", () => {
           payload_json: encodeUnknownJsonString({ nativeThreadId: file("left-by-t3") }),
         })}`;
         const service = yield* UsageService.make;
-        const summary = yield* service.readSummary(WINDOW);
+        const summary = yield* service.readSummary(WINDOW, { includeProjects: true });
+        const restricted = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          restricted.buckets,
+          summary.buckets.map(({ projects: _projects, ...bucket }) => bucket),
+        );
         const { buckets, contractVersion } = summary;
         const { projects } = mergeUsage(
           ["a", "b"].map((label) => ({

@@ -4533,16 +4533,9 @@ const layerWsRpc = (
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
           [WS_METHODS.serverGetUsageSummary]: (input) =>
-            usage.readSummary(input).pipe(
-              Effect.map((summary) =>
-                currentSession.scopes.includes(AuthOrchestrationReadScope)
-                  ? summary
-                  : {
-                      ...summary,
-                      buckets: summary.buckets.map(({ projects: _projects, ...bucket }) => bucket),
-                    },
-              ),
-            ),
+            usage.readSummary(input, {
+              includeProjects: currentSession.scopes.includes(AuthOrchestrationReadScope),
+            }),
           [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
           [WS_METHODS.serverGetWrappedHistory]: () => wrapped.read(),
           [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),

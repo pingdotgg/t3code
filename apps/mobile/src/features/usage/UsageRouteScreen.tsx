@@ -6,7 +6,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts/usage";
 import { type RouteProp, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
-import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
+import { rankUsageRows, toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -698,12 +698,7 @@ function UsageRows({
   const locale = useFormattingLocale();
   if (entries.length === 0) return null;
   const cost = metric === "cost";
-  // Hermes lacks toSorted.
-  const ordered = [...entries].sort((a, b) =>
-    cost
-      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
-      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
-  );
+  const ordered = rankUsageRows(entries, metric);
   return (
     <View className="flex-row flex-wrap gap-y-4">
       {ordered.map((entry, index) => {

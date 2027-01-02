@@ -375,7 +375,10 @@ const decodeCachedSources = Schema.decodeUnknownOption(
 export class UsageService extends Context.Service<
   UsageService,
   {
-    readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
+    readonly readSummary: (
+      input: UsageSummaryInput,
+      options?: { readonly includeProjects: boolean },
+    ) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
     readonly readRates: Effect.Effect<RateTable | null>;
   }
@@ -3110,7 +3113,8 @@ export const make = Effect.gen(function* () {
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (
     requested: UsageSummaryInput,
-  ) {
+    options?: { readonly includeProjects: boolean },
+  ): Effect.fn.Return<UsageSummary, UsageReadError> {
     const { modelFilter: requestedFilter, ifRevision, ...unfiltered } = requested;
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
@@ -3150,7 +3154,15 @@ export const make = Effect.gen(function* () {
     ) {
       return { ...summary, buckets: [], notModified: true } satisfies UsageSummary;
     }
-    return summary;
+    if (
+      options?.includeProjects ||
+      !summary.buckets.some((bucket) => bucket.projects !== undefined)
+    )
+      return summary;
+    return {
+      ...summary,
+      buckets: summary.buckets.map(({ projects: _projects, ...bucket }) => bucket),
+    };
   });
 
   return { readSummary, refreshRates, readRates, awaitPersisted } as const;
