@@ -273,6 +273,7 @@ export async function moveThreadsWithOneUndo(
     action: moves ? "MovedToCaptain" : "RemovedFromCaptain",
     sequence,
     claim: {
+      sequence,
       isCurrent: () => live.some(({ claim }) => claim.isCurrent()),
       finish: () => {
         // The notice finishes its claim before it undoes.
@@ -452,8 +453,8 @@ function captainActivity(rows: ReadonlyArray<Row>, resolve: M): string | null {
 }
 
 export type CaptainStatus =
-  /** In a turn. No label while it only writes its reply. */
-  | { readonly kind: "working"; readonly label: string | null }
+  /** In a turn. No label while it only writes its reply; `step` is set only while it acts on a thread. */
+  | { readonly kind: "working"; readonly label: string | null; readonly step: string | null }
   /** Its turn is over, but threads it started are at work or need the user. */
   | { readonly kind: "threads"; readonly label: string; readonly needsYou: boolean }
   /** Its turn ended without an answer to the user. */
@@ -476,8 +477,8 @@ export function captainStatus(
 ): CaptainStatus | null {
   const awaiting = input.sending || awaitsReply(input.shown);
   if (input.working) {
-    const activity = input.sending ? null : captainActivity(input.rows, resolve);
-    return { kind: "working", label: activity ?? (awaiting ? null : resolve(msg("Working"))) };
+    const step = input.sending ? null : captainActivity(input.rows, resolve);
+    return { kind: "working", label: step ?? (awaiting ? null : resolve(msg("Working"))), step };
   }
   if (awaiting) return { kind: "unanswered" };
   const label = captainCountsText(input.counts, resolve);
@@ -1017,16 +1018,24 @@ function captainThreadGroup(
   return row.status === "completed" ? "done" : "stopped";
 }
 
-/** Sorts a captain's threads by what the user should know about them first. */
+/**
+ * Sorts a captain's threads by what the user should know about them first. Of the threads those
+ * run it keeps the ones still at work, failed or asking: what a thread's subagents finished stays
+ * with that thread.
+ */
 export function groupCaptainThreads(
   rows: ReadonlyArray<ThreadSubagentOverviewRow>,
-  requestThreads: ReadonlyArray<EnvironmentThreadShell>,
+  requestThreads: ReadonlyArray<Pick<EnvironmentThreadShell, "environmentId" | "id">>,
   environmentId: EnvironmentId,
 ): ReadonlyMap<CaptainThreadGroup, ReadonlyArray<ThreadSubagentOverviewRow>> {
   const needsYou = threadKeys(requestThreads);
   const groups = new Map<CaptainThreadGroup, ThreadSubagentOverviewRow[]>();
   for (const group of CAPTAIN_THREAD_GROUPS) groups.set(group, []);
-  for (const row of rows) groups.get(captainThreadGroup(row, needsYou, environmentId))!.push(row);
+  for (const row of rows) {
+    const group = captainThreadGroup(row, needsYou, environmentId);
+    if (row.depth > 0 && (group === "done" || group === "stopped")) continue;
+    groups.get(group)!.push(row);
+  }
   // The order their cards have.
   const order = [...needsYou];
   const place = (row: ThreadSubagentOverviewRow) =>
