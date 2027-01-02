@@ -23,6 +23,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -191,15 +192,12 @@ function records(
   };
 }
 
-function delegatedSubagentItem(
-  status: "running" | "completed" = "running",
-  targetRunId: RunId = runId,
-): OrchestrationV2TurnItem {
+function delegatedTaskItem(status: "running" | "completed"): OrchestrationV2TurnItem {
   return {
-    id: TurnItemId.make(`delegated-subagent:${targetRunId}:${status}`),
+    id: TurnItemId.make("delegated-task"),
     type: "subagent",
     threadId,
-    runId: targetRunId,
+    runId,
     nodeId: NodeId.make("root-node"),
     providerThreadId,
     providerTurnId: null,
@@ -211,13 +209,40 @@ function delegatedSubagentItem(
     startedAt: at(-MINUTE_MS),
     completedAt: status === "completed" ? at() : null,
     updatedAt: at(),
-    subagentId: NodeId.make(`subagent:${targetRunId}`),
+    subagentId: NodeId.make("delegated-task"),
     origin: "app_owned",
     driver: ProviderDriverKind.make("claudeAgent"),
     providerInstanceId: instanceId,
     childThreadId: ThreadId.make("delegated-child"),
     prompt: "Run async task",
     result: null,
+  };
+}
+
+function continuingTask(id: ScheduledTaskId, nextRunInMs: number): ScheduledTask {
+  return {
+    id,
+    title: "Daily check",
+    prompt: "Check the build",
+    enabled: true,
+    schedule: { type: "interval", everyMs: nextRunInMs },
+    projectId: ProjectId.make("project"),
+    threadId,
+    sendMode: "queue",
+    threadMode: "continue",
+    workspaceStrategy: { type: "root" },
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: DateTime.formatIso(at(-MINUTE_MS)),
+    updatedAt: DateTime.formatIso(at()),
+    lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
+    nextRunAt: DateTime.formatIso(at(nextRunInMs)),
+    lastRunStatus: "succeeded",
+    lastRunError: null,
+    runCount: 1,
   };
 }
 
@@ -446,31 +471,6 @@ describe("idleCompactionWindow", () => {
       lineage: { ...sideChat.thread.lineage, relationshipToParent: "fork", sideChat: true },
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
-  });
-
-  it("reports running delegated subagents separately from native background work", () => {
-    const cache = { cacheExpiresInMs: 60 * MINUTE_MS };
-    const runningDelegated = records(cache);
-    runningDelegated.turnItems = [delegatedSubagentItem("running")];
-    const runningWindow = idleCompactionWindow(runningDelegated, NOW_MS);
-    expect(runningWindow).not.toBeNull();
-    expect(runningWindow?.hasNativeBackgroundWork).toBe(false);
-    expect(runningWindow?.hasDelegatedBackgroundWork).toBe(true);
-
-    const completedDelegated = records(cache);
-    completedDelegated.turnItems = [delegatedSubagentItem("completed")];
-    const completedWindow = idleCompactionWindow(completedDelegated, NOW_MS);
-    expect(completedWindow?.hasDelegatedBackgroundWork).toBe(false);
-
-    const rolledBackRunId = RunId.make("run-0");
-    const rolledBackDelegated = records(cache);
-    rolledBackDelegated.runs = [
-      { ...rolledBackDelegated.runs[0]!, id: rolledBackRunId, ordinal: 0, status: "rolled_back" },
-      ...rolledBackDelegated.runs,
-    ];
-    rolledBackDelegated.turnItems = [delegatedSubagentItem("running", rolledBackRunId)];
-    const rolledBackWindow = idleCompactionWindow(rolledBackDelegated, NOW_MS);
-    expect(rolledBackWindow?.hasDelegatedBackgroundWork).toBe(false);
   });
 });
 
@@ -758,12 +758,6 @@ describe("IdleCompactionService", () => {
       dispatches: 1,
     },
     {
-      label: "after expiry, but a delegated task is still running",
-      nextRunInMs: 2 * 60 * MINUTE_MS,
-      delegatedRunning: true,
-      dispatches: 0,
-    },
-    {
       label: "in a fresh session",
       nextRunInMs: 2 * 60 * MINUTE_MS,
       threadMode: "fresh_session",
@@ -780,7 +774,6 @@ describe("IdleCompactionService", () => {
           "captured" in test ? { ...run, checkpointId: CheckpointId.make("checkpoint-1") } : run,
         ),
         messages: [{ ...base.messages[0]!, scheduledTaskId: taskId }],
-        turnItems: "delegatedRunning" in test ? [delegatedSubagentItem("running")] : [],
       };
       let dispatches = 0;
       const done = yield* Deferred.make<void>();
@@ -798,28 +791,8 @@ describe("IdleCompactionService", () => {
         },
       });
       const task: ScheduledTask = {
-        id: taskId,
-        title: "Daily check",
-        prompt: "Check the build",
-        enabled: true,
-        schedule: { type: "interval", everyMs: test.nextRunInMs },
-        projectId: data.thread.projectId,
-        threadId,
-        sendMode: "queue",
+        ...continuingTask(taskId, test.nextRunInMs),
         threadMode: "threadMode" in test ? test.threadMode : "continue",
-        workspaceStrategy: { type: "root" },
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        createdBy: "user",
-        creationSource: "web",
-        createdAt: DateTime.formatIso(at(-MINUTE_MS)),
-        updatedAt: DateTime.formatIso(at()),
-        lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
-        nextRunAt: DateTime.formatIso(at(test.nextRunInMs)),
-        lastRunStatus: "succeeded",
-        lastRunError: null,
-        runCount: 1,
       };
       const tasks = new Map([[taskId, task]]);
       if ("otherTaskNextRunInMs" in test) {
@@ -892,79 +865,110 @@ describe("IdleCompactionService", () => {
     }),
   );
 
-  it.effect(
-    "defers immediate compaction after a scheduled run while a delegated task runs, then compacts before cache expiry",
-    () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(NOW_MS);
-        const taskId = ScheduledTaskId.make("task-delegated");
-        const base = records({ cacheExpiresInMs: 60 * MINUTE_MS });
-        const data: IdleCompactionRecords = {
-          ...base,
-          messages: [{ ...base.messages[0]!, scheduledTaskId: taskId }],
-          turnItems: [delegatedSubagentItem("running")],
-        };
-        const task: ScheduledTask = {
-          id: taskId,
-          title: "Bi-hourly check",
-          prompt: "Delegate background work",
-          enabled: true,
-          schedule: { type: "interval", everyMs: 2 * 60 * MINUTE_MS },
-          projectId: data.thread.projectId,
-          threadId,
-          sendMode: "queue",
-          threadMode: "continue",
-          workspaceStrategy: { type: "root" },
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: DateTime.formatIso(at(-MINUTE_MS)),
-          updatedAt: DateTime.formatIso(at()),
-          lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
-          nextRunAt: DateTime.formatIso(at(2 * 60 * MINUTE_MS)),
-          lastRunStatus: "succeeded",
-          lastRunError: null,
-          runCount: 1,
-        };
-        const dispatched: Array<string> = [];
-        const dispatchedSignal = yield* Deferred.make<void>();
-        const runtimeLayer = makeIdleCompactionRuntime({
-          settings: { idleCompaction: "beforeCacheExpires" },
-          tasks: new Map([[taskId, task]]),
-          onDispatch: (commandId) => {
-            dispatched.push(commandId);
-            Deferred.doneUnsafe(dispatchedSignal, Effect.void);
-          },
+  it.effect.each([
+    { label: "once its delegated task reports", reports: true, compactedRun: "run-2" },
+    {
+      label: "before the cache expires when its delegated task outlasts it",
+      reports: false,
+      compactedRun: "run-1",
+    },
+  ])("compacts a scheduled run $label", (test) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const taskId = ScheduledTaskId.make("task-1");
+      const base = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+      const run = base.runs[0]!;
+      const message = { ...base.messages[0]!, scheduledTaskId: taskId };
+      const data: IdleCompactionRecords = {
+        ...base,
+        messages: [message],
+        turnItems: [delegatedTaskItem("running")],
+      };
+      const firstStep = yield* Deferred.make<string>();
+      const dispatched = yield* Deferred.make<string>();
+      const clock = yield* Clock.Clock;
+      const runtimeLayer = makeIdleCompactionRuntime({
+        settings: { idleCompaction: "onReturn" },
+        tasks: new Map([[taskId, continuingTask(taskId, 2 * 60 * MINUTE_MS)]]),
+        onDispatch: (commandId) => {
+          Deferred.doneUnsafe(firstStep, Effect.succeed("dispatched"));
+          Deferred.doneUnsafe(dispatched, Effect.succeed(commandId));
+        },
+      });
+      const commandId = yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({ events: seedEventsFromRecords(data, "delegating") });
+        const service = yield* IdleCompactionService.make;
+        yield* service.start().pipe(
+          Effect.provideService(Clock.Clock, {
+            ...clock,
+            sleep: (duration) => {
+              Deferred.doneUnsafe(firstStep, Effect.succeed("waiting"));
+              return clock.sleep(duration);
+            },
+          }),
+        );
+        yield* Effect.yieldNow;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("delegating-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: run,
+            },
+          ],
         });
-        yield* Effect.gen(function* () {
-          const sink = yield* EventSink.EventSinkV2;
-          yield* sink.write({ events: seedEventsFromRecords(data, "scheduled-delegated") });
-          const service = yield* IdleCompactionService.make;
-          yield* service.start();
-          yield* Effect.yieldNow;
+        expect(yield* Deferred.await(firstStep)).toBe("waiting");
+        if (test.reports) {
+          const reportRun = {
+            ...run,
+            id: RunId.make("run-2"),
+            ordinal: 2,
+            userMessageId: MessageId.make("message-2"),
+          };
+          const { scheduledTaskId: _, ...unscheduled } = message;
+          const report = {
+            ...unscheduled,
+            id: reportRun.userMessageId,
+            runId: reportRun.id,
+            delegatedCompletion: {
+              parentRunId: runId,
+              generation: 1,
+              taskIds: [NodeId.make("delegated-task")],
+            },
+          };
+          const reported = seedEventsFromRecords(
+            {
+              ...data,
+              runs: [reportRun],
+              messages: [report],
+              turnItems: [delegatedTaskItem("completed")],
+            },
+            "reported",
+          ).filter((event) => event.type !== "thread.created");
           yield* sink.write({
             events: [
+              ...reported,
               {
-                id: EventId.make("scheduled-delegated-completed"),
+                id: EventId.make("report-completed"),
                 type: "run.updated",
                 threadId,
-                runId,
+                runId: reportRun.id,
                 occurredAt: at(),
-                payload: data.runs[0]!,
+                payload: reportRun,
               },
             ],
           });
-          for (let index = 0; index < 50; index++) yield* Effect.yieldNow;
-          // Delegated child is still running, so do not immediately break the warm prompt cache.
-          expect(dispatched).toEqual([]);
-          // Still running at cache-expiry lead window: normal beforeCacheExpires timer still fires.
+        } else {
           yield* TestClock.adjust(58 * MINUTE_MS);
-          yield* Deferred.await(dispatchedSignal);
-        }).pipe(Effect.provide(runtimeLayer));
-        expect(dispatched).toEqual([`server:idle-compact:${threadId}:${runId}`]);
-      }),
+        }
+        return yield* Deferred.await(dispatched);
+      }).pipe(Effect.provide(runtimeLayer));
+      expect(commandId).toBe(`server:idle-compact:${threadId}:${test.compactedRun}`);
+    }),
   );
 
   it.effect("waits for the turn-end checkpoint before compacting inside the lead window", () =>

@@ -8,7 +8,10 @@ import {
   COMPACTION_SUGGESTION_MIN_TOKENS,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/shared/claudeCompaction";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  derivePendingBackgroundWork,
+  pendingBackgroundTurnItems,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 
@@ -119,20 +122,12 @@ export function idleCompactionWindow(
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
   // Never compact a compaction, so one idle spell compacts at most once.
   if (message === undefined || message.text.trim().toLowerCase() === "/compact") return null;
-  // Delegated children report later as their own message, so they never count as native work
-  // (and still allow cache-expiry compaction), while holding back immediate scheduled compaction.
+  // Delegated children report later as their own message, so they never count as native work.
   const pendingNativeBackgroundWork = derivePendingBackgroundWork({
     latestRun,
     runs,
     providerThreads,
     turnItems: turnItems.filter((item) => item.type !== "subagent" || item.origin !== "app_owned"),
-    activeProviderThreadId: thread.activeProviderThreadId,
-  });
-  const pendingDelegatedBackgroundWork = derivePendingBackgroundWork({
-    latestRun,
-    runs,
-    providerThreads: [],
-    turnItems: turnItems.filter((item) => item.type === "subagent" && item.origin === "app_owned"),
     activeProviderThreadId: thread.activeProviderThreadId,
   });
   if (
@@ -169,7 +164,9 @@ export function idleCompactionWindow(
     startMs: endMs - LEAD_MS,
     endMs,
     hasNativeBackgroundWork: pendingNativeBackgroundWork.length > 0,
-    hasDelegatedBackgroundWork: pendingDelegatedBackgroundWork.length > 0,
+    hasDelegatedBackgroundWork: pendingBackgroundTurnItems({ runs, turnItems }).some(
+      (item) => item.type === "subagent" && item.origin === "app_owned",
+    ),
   };
 }
 
