@@ -1850,6 +1850,29 @@ describe("sidebar thread hover card", () => {
 });
 
 describe("sidebar thread project name", () => {
+  it("names a captain's role, not its home project, on its card and in search", async () => {
+    const home = project("home-project");
+    vi.mocked(useProjects).mockReturnValue([home]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      { ...threadShell(home.id, 0), captain: { promotedAt: home.createdAt } },
+    ]);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const card = screen.getByTestId("sidebar-row-card");
+    await expect.element(card).toHaveAccessibleName("Thread 0, Captain");
+    expect(card.element().textContent).toContain("Captain");
+    expect(card.element().textContent).not.toContain(home.title);
+
+    await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "Thread");
+    const result = screen.getByRole("option");
+    await expect.element(result).toHaveAccessibleName("Thread 0, Captain");
+    expect(result.element().querySelector('[data-slot="project-monogram"]')).toBeNull();
+  });
+
   // regression: #57096 a thread in a repository's subfolder project showed the repository's name
   it("names a subfolder project, not its repository group, on the thread row", async () => {
     const repositoryIdentity = {

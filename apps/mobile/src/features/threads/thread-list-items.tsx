@@ -1736,7 +1736,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     },
     m,
   );
-  const rowAccessibilityLabel = [baseAccessibilityLabel, captainLine?.text, hostPressure?.title]
+  const rowAccessibilityLabel = [
+    baseAccessibilityLabel,
+    thread.captain ? gt`Captain` : null,
+    captainLine?.text,
+    hostPressure?.title,
+  ]
     .filter(Boolean)
     .join(", ");
 
@@ -2494,8 +2499,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     // One weight in every state: a heavier selected or unread title can wrap and resize the row.
     titleClassName: cn("text-base", titleColor, isRegeneratingTitle && "opacity-55"),
     project: props.project,
-    // A captain works across projects, so its row names the role instead of its home project.
-    captain: thread.captain != null,
     projectDisplayName: thread.captain ? gt`Captain` : props.projectDisplayName,
     projectIconFallbacks,
     branch: thread.branch,
@@ -2566,14 +2569,23 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       }}
     />
   ) : undefined;
+  // A captain works across projects, so its row names the role instead of its home project.
+  const captainIcon = thread.captain ? (
+    <SymbolView
+      name="square.stack.3d.up"
+      size={metrics.projectIconSize}
+      tintColorClassName={rowItemContent.tone.icon}
+      type="monochrome"
+    />
+  ) : undefined;
+  const hasLeadingIcon = Boolean(props.project || captainIcon);
   const replacesProjectIcon =
     selectionMode &&
     !grouped &&
-    Boolean(props.project) &&
+    hasLeadingIcon &&
     VISIBLE_ROW_LINES.some((line) => rowLayout[line].some((token) => token.id === "projectIcon"));
   const checkboxSize =
-    replacesProjectIcon ||
-    (selectionMode && variant !== "card" && !inFolder && Boolean(props.project))
+    replacesProjectIcon || (selectionMode && variant !== "card" && !inFolder && hasLeadingIcon)
       ? Math.round(metrics.projectIconSize)
       : 22;
   const selectionCheckbox = selectionMode ? (
@@ -2616,7 +2628,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       layout={
         props.outline ? threadGroupRowLayout(props.outline.differences, rowLayout) : rowLayout
       }
-      projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
+      projectIconReplacement={replacesProjectIcon ? selectionCheckbox : captainIcon}
       error={
         showsError
           ? {
@@ -2865,20 +2877,21 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               : cn("min-h-[44px] py-2", THREAD_LIST_ROW_CONTENT_CLASS_NAME, sidebarPane && "px-3"),
           )}
         >
-          {selectionMode && !inFolder && props.project ? (
+          {selectionMode && !inFolder && hasLeadingIcon ? (
             selectionCheckbox
           ) : (
             <>
               {selectionCheckbox}
               {!inFolder &&
-              props.project &&
+              hasLeadingIcon &&
               !rowLayout.hidden.some((token) => token.id === "projectIcon") ? (
                 <View className={selected && snoozedRow ? undefined : "opacity-40"}>
-                  {threadRowItemNode(
-                    { id: "projectIcon", form: null, key: "projectIcon" },
-                    rowItemContent,
-                    m,
-                  )}
+                  {captainIcon ??
+                    threadRowItemNode(
+                      { id: "projectIcon", form: null, key: "projectIcon" },
+                      rowItemContent,
+                      m,
+                    )}
                 </View>
               ) : null}
             </>
@@ -3090,8 +3103,6 @@ export interface ThreadRowItemContent {
         readonly title: string;
       })
     | null;
-  /** Shows the captain symbol where other rows have their project's icon. */
-  readonly captain?: boolean;
   readonly projectDisplayName: string | null;
   readonly projectIconFallbacks?: ComponentProps<typeof ProjectFavicon>["fallbackProjects"];
   readonly branch: string | null;
@@ -3171,14 +3182,7 @@ export function threadRowItemNode(
         </Text>
       );
     case "projectIcon":
-      return content.captain ? (
-        <SymbolView
-          name="square.stack.3d.up"
-          size={metrics.projectIconSize}
-          tintColorClassName={tone.icon}
-          type="monochrome"
-        />
-      ) : project ? (
+      return project ? (
         <ProjectFavicon
           environmentId={content.environmentId}
           faviconPath={project.faviconPath}
@@ -3375,7 +3379,7 @@ const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
 export function ThreadRowLines(props: {
   readonly content: ThreadRowItemContent;
   readonly layout: SidebarRowLayout;
-  /** Replaces the project icon in place (e.g. multi-select checkbox without shifting titles). */
+  /** Stands in for the project icon: a multi-select checkbox, or a captain's symbol. */
   readonly projectIconReplacement?: ReactNode;
   /** A failed run's error, shown on the line under the title. */
   readonly error?: { readonly text: string; readonly className: string } | null;
@@ -3397,9 +3401,7 @@ export function ThreadRowLines(props: {
     const node =
       token.id === "time" && status !== null
         ? status
-        : token.id === "projectIcon" &&
-            props.projectIconReplacement !== undefined &&
-            content.project
+        : token.id === "projectIcon" && props.projectIconReplacement !== undefined
           ? props.projectIconReplacement
           : threadRowItemNode(token, content, m);
     nodes.set(token, node);
@@ -3434,7 +3436,7 @@ export function ThreadRowLines(props: {
       0,
       layout[titleLine].findIndex((token) => token.id === "title"),
     )
-    .some((token) => token.id === "projectIcon" && content.project)
+    .some((token) => token.id === "projectIcon" && itemNode(token) !== null)
     ? metrics.projectIconSize + 8
     : 0;
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>

@@ -183,8 +183,6 @@ export interface ThreadRowItemContent {
     readonly faviconPath: string | null | undefined;
     readonly projectIcon: EnvironmentProject["projectIcon"];
   } | null;
-  /** Shows the captain symbol where other rows have their project's icon. */
-  readonly captain?: boolean;
   readonly projectDisplayName: string | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks?: ReadonlyArray<ProjectFaviconSource> | undefined;
@@ -238,11 +236,6 @@ function WorktreeIcon(props: {
   );
 }
 
-/** Stands where other rows have their project's icon: a captain works across projects. */
-export const captainRowIcon = (color: string, opacity: number) => (
-  <Icon name="square.stack.3d.up" size={PROJECT_ICON_SIZE} color={color} opacity={opacity} />
-);
-
 /** Null when the thread has nothing to show for the item. */
 export function renderThreadRowToken(
   token: SidebarRowToken,
@@ -284,7 +277,6 @@ export function renderThreadRowToken(
       );
     }
     case "projectIcon":
-      if (content.captain) return captainRowIcon(tertiary, opacity);
       return content.project === null ? null : (
         <ProjectFavicon
           environmentId={content.environmentId}
@@ -498,9 +490,7 @@ export function ThreadRowLines(props: {
     const node =
       token.id === "time" && status !== null
         ? status
-        : token.id === "projectIcon" &&
-            props.projectIconReplacement !== undefined &&
-            content.project !== null
+        : token.id === "projectIcon" && props.projectIconReplacement !== undefined
           ? props.projectIconReplacement
           : renderThreadRowToken(token, content, theme, m);
     nodes.set(token, node);
@@ -534,7 +524,7 @@ export function ThreadRowLines(props: {
       0,
       layout[titleLine].findIndex((token) => token.id === "title"),
     )
-    .some((token) => token.id === "projectIcon" && content.project !== null);
+    .some((token) => token.id === "projectIcon" && itemNode(token) !== null);
 
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
     tokens.map((token) => {

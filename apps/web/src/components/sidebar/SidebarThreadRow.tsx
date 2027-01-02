@@ -399,6 +399,12 @@ function SidebarThreadTooltip({
             {thread.captain.status}
           </div>
         ) : null}
+        {thread.captain ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <ShipWheelIcon aria-hidden className="size-3 shrink-0 stroke-muted-foreground" />
+            <span className="text-foreground/75">{gt`Captain`}</span>
+          </div>
+        ) : null}
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
             {project ? (
@@ -1722,18 +1728,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   // Components are created here rather than in itemNode, where the compiler cannot cache them:
   // a fresh element would re-render each one whenever the row does.
+  const leadingIconClassName = cn(
+    "size-4 shrink-0",
+    variant === "outline" &&
+      variantAction === "unsettle" &&
+      `transition-opacity ${DIMMED_PROJECT_ICON_CLASS_NAME}`,
+  );
   const leadingIcon = isCaptain ? (
-    <ShipWheelIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
+    <ShipWheelIcon aria-hidden className={cn(leadingIconClassName, "text-icon-muted")} />
   ) : props.project ? (
     <ProjectFavicon
       project={props.project}
       fallbackProjects={projectIconFallbacks}
-      className={cn(
-        "size-4 shrink-0",
-        variant === "outline" &&
-          variantAction === "unsettle" &&
-          `transition-opacity ${DIMMED_PROJECT_ICON_CLASS_NAME}`,
-      )}
+      className={leadingIconClassName}
     />
   ) : null;
   const compactEnvironment =
@@ -2619,7 +2626,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel: null,
-    projectDisplayName: props.projectDisplayName,
+    projectDisplayName: thread.captain ? messages(msg("Captain")) : props.projectDisplayName,
     isActive: props.isRouteActive,
   });
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
@@ -2686,6 +2693,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     },
     addFolders: () => {},
   });
+  const iconClassName = cn(
+    "size-4 shrink-0 transition-opacity",
+    props.isSettled &&
+      !props.isRouteActive &&
+      !props.isHighlighted &&
+      "opacity-40 grayscale group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
+  );
   return (
     <li
       ref={props.scrollIntoView ? scrollHighlightedResultIntoView : undefined}
@@ -2756,17 +2770,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           />
         }
       >
-        {props.project ? (
+        {thread.captain ? (
+          <ShipWheelIcon aria-hidden className={cn(iconClassName, "text-icon-muted")} />
+        ) : props.project ? (
           <ProjectFavicon
             project={props.project}
             fallbackProjects={projectIconFallbacks}
-            className={cn(
-              "size-4 shrink-0 transition-opacity",
-              props.isSettled &&
-                !props.isRouteActive &&
-                !props.isHighlighted &&
-                "opacity-40 grayscale group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
-            )}
+            className={iconClassName}
           />
         ) : null}
         <span className="flex min-w-0 flex-1 flex-col">
