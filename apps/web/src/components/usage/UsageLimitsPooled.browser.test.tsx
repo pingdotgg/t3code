@@ -88,3 +88,50 @@ it.each([
     second: await popoverBadge(/100% left/, "100%"),
   }).toEqual({ default: defaultBadge, second: secondBadge });
 });
+
+it("four accounts sharing a bar keep their reset countdowns and credit counts whole", async () => {
+  const providers = [
+    claude("personal", 40, "2026-01-02T23:00:00.000Z"),
+    claude("developer-one", 55, "2026-01-01T12:22:00.000Z"),
+    claude("developer-two", 20, "2026-01-06T13:00:00.000Z"),
+    claude("developer-three", 70, "2026-01-04T05:00:00.000Z"),
+  ].map((provider, index) => ({
+    ...provider,
+    displayName: `Developer account ${index + 1}`,
+    ...(index === 2 && provider.usageLimits
+      ? { usageLimits: { ...provider.usageLimits, resetCredits: { availableCount: 1 } } }
+      : {}),
+  }));
+  const container = document.createElement("div");
+  // The width the Limits page gives its list in a wide window.
+  container.style.width = "976px";
+  document.body.append(container);
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        now={now}
+        presentations={
+          new Map([
+            [
+              EnvironmentId.make("primary"),
+              { entry: { target: { label: "Local" } }, serverConfig: { providers } },
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+    { container },
+  );
+
+  await expect.element(screen.getByRole("button", { name: /45% left/ }).first()).toBeVisible();
+  const countdowns = [...container.querySelectorAll("button span")].filter((element) =>
+    element.textContent?.startsWith("↻"),
+  );
+  expect(countdowns.length).toBeGreaterThan(0);
+  expect(
+    countdowns
+      .filter((element) => element.scrollWidth > element.clientWidth)
+      .map((element) => element.textContent),
+  ).toEqual([]);
+});
