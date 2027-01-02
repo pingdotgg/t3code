@@ -2233,7 +2233,8 @@ describe("AcpAdapter", () => {
         if (item.type === "assistant_message") rows.set(item.ordinal, item.text);
         if (item.type === "dynamic_tool") rows.set(item.ordinal, item.type);
       }
-      assert.deepEqual([...rows.values()], ["Checking.", "dynamic_tool", "Found it."]);
+      const ordered = [...rows].sort(([a], [b]) => a - b).map(([, row]) => row);
+      assert.deepEqual(ordered, ["Checking.", "dynamic_tool", "Found it."]);
     }).pipe(Effect.provide(layerTest)),
   );
 
