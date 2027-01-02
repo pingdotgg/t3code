@@ -282,6 +282,7 @@ const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
 /** Streams the cached file to the upload URL natively; aborting the signal cancels it. */
 async function transfer(
+  environmentId: EnvironmentId,
   url: string,
   attachment: DraftAttachment,
   signal: AbortSignal,
@@ -317,12 +318,15 @@ async function transfer(
     if (signal.aborted) throw cause;
     onTransportFailure();
     // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
-    throw Object.assign(
-      translatableError(
-        msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`,
-      ),
-      { cause },
+    const detail = msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`;
+    const connection = appAtomRegistry.get(
+      environmentSession.preparedConnectionValueAtom(environmentId),
     );
+    // A missing file fails at every address, so only a move is worth another try.
+    throw Option.isSome(connection) &&
+      new URL(connection.value.httpBaseUrl).origin !== new URL(url).origin
+      ? new ConnectionTransientError({ reason: "transport", ...translatableDetail(detail) })
+      : Object.assign(translatableError(detail), { cause });
   } finally {
     clearTimeout(stallTimer);
     signal.removeEventListener("abort", cancel);
@@ -376,7 +380,8 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
     },
     transport: (url) =>
       Effect.tryPromise({
-        try: (signal) => transfer(url, attachment, signal, onProgress, checkHttpOrigin),
+        try: (signal) =>
+          transfer(environmentId, url, attachment, signal, onProgress, checkHttpOrigin),
         catch: attachmentUploadError,
       }),
   });
