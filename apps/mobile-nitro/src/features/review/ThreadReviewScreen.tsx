@@ -390,6 +390,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       sectionTitle: section.title,
       filePath: target.filePath,
       lines: target.lines,
+      baseFileId: target.baseFileId,
     };
     if (gesture === "longPress") {
       appAtomRegistry.set(reviewCommentSelectionAtom, {

@@ -34,6 +34,7 @@ export interface ReviewInlineComment {
   readonly startIndex: number;
   readonly endIndex: number;
   readonly blockOffset?: number;
+  readonly baseFileId?: string;
   readonly rangeLabel: string;
   readonly text: string;
   readonly diff: string;
@@ -142,6 +143,7 @@ export interface NativeReviewDiffCommentTarget {
   readonly filePath: string;
   readonly lines: ReadonlyArray<ReviewRenderableLineRow>;
   readonly lineIndex: number;
+  readonly baseFileId?: string | undefined;
 }
 
 type NoticeText = typeof m<string>;
@@ -169,6 +171,7 @@ interface PreparedNativeReviewFileRows {
   readonly lines: ReadonlyArray<ReviewRenderableLineRow>;
   /** The whole file, so comment matches are shared with draft relocation. */
   readonly sourceRows: ReviewRenderableFile["rows"];
+  readonly baseFileId: string | undefined;
   readonly rows: ReadonlyArray<NativeReviewDiffRow>;
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
   readonly rowIdByCommentLineId: ReadonlyMap<string, string>;
@@ -199,6 +202,7 @@ function buildReviewCommentsCacheKey(comments: ReadonlyArray<ReviewInlineComment
       comment.startIndex,
       comment.endIndex,
       comment.blockOffset,
+      comment.baseFileId,
       comment.rangeLabel,
       comment.text,
       comment.diff,
@@ -457,6 +461,7 @@ function prepareFileRows(
       filePath: file.path,
       lines: lineRows,
       lineIndex,
+      baseFileId: file.baseFileId,
     });
     lineIndex += 1;
   });
@@ -480,6 +485,7 @@ function prepareFileRows(
     changeMarkers: lineRows.map((line) => diffChangeMarker(line.change)).join(""),
     lines: lineRows,
     sourceRows: file.rows,
+    baseFileId: file.baseFileId,
     // Pair source lines before inserting comments so comment rows cannot affect matching.
     rows: addNativeWordDiffRanges(rows, lineRows),
     commentTargetsByRowId,
@@ -512,7 +518,11 @@ function insertFileComments(
         comment.diff,
         comment.startIndex,
         comment.endIndex - comment.startIndex + 1,
-        comment.blockOffset,
+        {
+          blockOffset: comment.blockOffset,
+          savedBaseFileId: comment.baseFileId,
+          baseFileId: file.baseFileId,
+        },
       ).found ?? comment;
     if (found.startIndex >= file.lines.length) continue;
     const endIndex = Math.min(found.endIndex, file.lines.length - 1);

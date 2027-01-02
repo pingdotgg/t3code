@@ -10,7 +10,7 @@ export type ThreadReviewCommentTarget = ReviewCommentTarget<ReviewRenderableLine
 /** The first line of a range picked with a long press, waiting for its other end. */
 export interface PendingReviewCommentRange extends Pick<
   ThreadReviewCommentTarget,
-  "sectionId" | "sectionTitle" | "filePath" | "lines"
+  "sectionId" | "sectionTitle" | "filePath" | "lines" | "baseFileId"
 > {
   readonly lineIndex: number;
   readonly rowId: string;
@@ -61,6 +61,7 @@ export function inlineReviewComment({ record }: PendingReviewComment): ReviewInl
     startIndex: record.startIndex,
     endIndex: record.endIndex,
     ...(record.blockOffset !== undefined ? { blockOffset: record.blockOffset } : {}),
+    ...(record.baseFileId !== undefined ? { baseFileId: record.baseFileId } : {}),
     rangeLabel: record.rangeLabel,
     text: record.text,
     diff: record.diff,

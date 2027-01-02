@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import {
   type DiffExcerptLine,
+  diffBaseChanged,
   diffChangeMarker,
   findDiffExcerpt,
   formatDiffExcerpt,
@@ -35,6 +36,7 @@ export const ReviewCommentContextSchema = Schema.Struct({
   startIndex: Schema.Number,
   endIndex: Schema.Number,
   blockOffset: Schema.optional(Schema.Number),
+  baseFileId: Schema.optional(Schema.String),
   rangeLabel: Schema.String,
   text: Schema.String,
   diff: Schema.String,
@@ -52,6 +54,8 @@ export interface ReviewCommentContext {
   readonly endIndex: number;
   /** Rows of its added or deleted block above the first quoted row; tells repeated lines apart. */
   readonly blockOffset?: number | undefined;
+  /** Git's id of the diff's old file; its old line numbers hold only while this is the same. */
+  readonly baseFileId?: string | undefined;
   readonly rangeLabel: string;
   readonly text: string;
   readonly diff: string;
@@ -587,6 +591,7 @@ export function buildDiffReviewComment(input: {
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
     ...(typeof blockOffset === "number" ? { blockOffset } : {}),
+    ...(input.fileDiff.prevObjectId ? { baseFileId: input.fileDiff.prevObjectId } : {}),
     rangeLabel: formatDiffReviewRangeLabel(selectedLines),
     text: input.text.trim(),
     diff: formatDiffExcerpt(selectedLines),
@@ -648,14 +653,15 @@ function relocateDiffReviewCommentUncached(
     : null;
   if (inPlace && quoted(inPlace.diff) === quoted(comment.diff)) {
     // Matching text at the saved line can be another copy of a repeated line that an edit
-    // elsewhere shifted there, so the row must also sit where it did on both sides. A comment
-    // saved before `blockOffset` existed cannot tell and keeps the line.
+    // elsewhere shifted there, so the row must also sit where it did on both sides. A new base
+    // file moves only the old side. A comment saved before `blockOffset` cannot tell.
     const savedWithoutOffset =
       comment.blockOffset === undefined && inPlace.blockOffset !== undefined;
-    if (
-      savedWithoutOffset ||
-      (inPlace.diff === comment.diff && inPlace.blockOffset === comment.blockOffset)
-    ) {
+    const sameOffset = inPlace.blockOffset === comment.blockOffset;
+    const baseMoved =
+      comment.selection?.side === "additions" &&
+      diffBaseChanged(comment.baseFileId, fileDiff.prevObjectId);
+    if (savedWithoutOffset || (sameOffset && (baseMoved || inPlace.diff === comment.diff))) {
       return inPlace;
     }
   }
@@ -665,7 +671,11 @@ function relocateDiffReviewCommentUncached(
     comment.diff,
     comment.startIndex,
     comment.endIndex - comment.startIndex + 1,
-    comment.blockOffset,
+    {
+      blockOffset: comment.blockOffset,
+      savedBaseFileId: comment.baseFileId,
+      baseFileId: fileDiff.prevObjectId,
+    },
   );
   if (!found) return null;
   if (inPlace?.startIndex === found.startIndex && inPlace.endIndex === found.endIndex) {

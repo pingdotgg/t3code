@@ -298,10 +298,11 @@ describe("review comment context parsing", () => {
   });
 
   it("restores a queued diff comment on the lines it quotes after the diff refreshes", () => {
-    const patch = (key: string, hunk: string[]) =>
+    const patch = (key: string, hunk: string[], base?: string) =>
       parsePatchFiles(
         [
           "diff --git a/src/app.ts b/src/app.ts",
+          ...(base ? [`index ${base}..fffffff 100644`] : []),
           "--- a/src/app.ts",
           "+++ b/src/app.ts",
           ...hunk,
@@ -345,18 +346,19 @@ describe("review comment context parsing", () => {
       side: "additions" | "deletions",
       line: number,
       name: string,
-      hunks: { before: string[]; after: string[] },
+      hunks: { before: string[]; after: string[]; bases?: [string, string] },
     ) => {
       const comment = buildDiffReviewComment({
         id: "comment",
         sectionId: "diff",
         sectionTitle: "Diff",
         filePath: "src/app.ts",
-        fileDiff: patch(`${name}-before`, hunks.before),
+        fileDiff: patch(`${name}-before`, hunks.before, hunks.bases?.[0]),
         range: { start: line, side, end: line },
         text: "check this",
       })!;
-      return restoreDiffReviewCommentRange(patch(`${name}-after`, hunks.after), comment)?.start;
+      const after = patch(`${name}-after`, hunks.after, hunks.bases?.[1]);
+      return restoreDiffReviewCommentRange(after, comment)?.start;
     };
     expect(
       restored("additions", 4, "undo-deletion", {
@@ -382,6 +384,14 @@ describe("review comment context parsing", () => {
         after: ["@@ -1,2 +1,5 @@", "+new", " a", "+dup", "+dup", " c"],
       }),
     ).toBe(4);
+    // A partial commit moves only the old side: the other copy takes the saved old position.
+    expect(
+      restored("additions", 5, "leading-line-committed", {
+        before: ["@@ -1,3 +1,6 @@", "+x", " top", "+dup", " middle", "+dup", " bottom"],
+        after: ["@@ -1,4 +1,6 @@", " x", " top", "+dup", " middle", "+dup", " bottom"],
+        bases: ["aaaaaaa", "bbbbbbb"],
+      }),
+    ).toBe(5);
     expect(
       restored("deletions", 4, "insertion-committed", {
         before: ["@@ -1,5 +1,4 @@", " a", "+x", " b", "-dup", "-dup", " c"],

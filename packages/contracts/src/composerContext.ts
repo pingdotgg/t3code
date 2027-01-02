@@ -205,6 +205,8 @@ export const ReviewCommentContextRecord = Schema.Struct({
   endIndex: NonNegativeInt,
   /** Rows of its added or deleted block above the first quoted row; tells repeated lines apart. */
   blockOffset: Schema.optionalKey(NonNegativeInt),
+  /** Git's id of the diff's old file; its old line numbers hold only while this is the same. */
+  baseFileId: Schema.optionalKey(BoundedString(64)),
   rangeLabel: ShortString,
   text: BoundedString(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
   diff: BoundedString(COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),

@@ -170,6 +170,7 @@ export function useReviewCommentSelectionController(input: {
         sectionTitle: selectedSection.title,
         filePath: target.filePath,
         lines: target.lines,
+        baseFileId: target.baseFileId,
         lineIndex: target.lineIndex,
         rowId,
       };
@@ -204,6 +205,7 @@ export function useReviewCommentSelectionController(input: {
         sectionTitle: selectedSection.title,
         filePath: target.filePath,
         lines: target.lines,
+        baseFileId: target.baseFileId,
         lineIndex: target.lineIndex,
         rowId,
       });
@@ -223,6 +225,7 @@ export function useReviewCommentSelectionController(input: {
       sectionId: selectedSection.id,
       filePath: target.filePath,
       lines: target.lines,
+      baseFileId: target.baseFileId,
       startIndex: target.lineIndex,
       endIndex: target.lineIndex,
     });

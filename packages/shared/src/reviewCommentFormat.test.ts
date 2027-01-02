@@ -78,7 +78,12 @@ describe("relocateReviewComment", () => {
         return row;
       });
     };
-    const rowAfterRefresh = (startIndex: number, before: string[], after: string[]) => {
+    const rowAfterRefresh = (
+      startIndex: number,
+      before: string[],
+      after: string[],
+      bases: [string?, string?] = [],
+    ) => {
       const comment = buildReviewCommentContextRecord(
         {
           sectionId: "working-tree",
@@ -87,10 +92,11 @@ describe("relocateReviewComment", () => {
           lines: rows(before).filter((row) => row.kind === "line"),
           startIndex,
           endIndex: startIndex,
+          baseFileId: bases[0],
         },
         "check this",
       );
-      return (relocateReviewComment(comment, rows(after)) ?? comment).startIndex;
+      return (relocateReviewComment(comment, rows(after), bases[1]) ?? comment).startIndex;
     };
 
     // A changed line above adds rows, so the first copy takes the second copy's row index.
@@ -126,6 +132,15 @@ describe("relocateReviewComment", () => {
         4,
         ["@@ -1,4 +1,5 @@", " a", "-x", " b", "+dup", "+dup", " c"],
         ["@@ -1,4 +1,7 @@", " a", " x", " b", "+dup", "+dup", "+tail", " c"],
+      ),
+    ).toBe(4);
+    // A partial commit moves only the old side: the other copy takes the saved old position.
+    expect(
+      rowAfterRefresh(
+        4,
+        ["@@ -1,3 +1,6 @@", "+x", " top", "+dup", " middle", "+dup", " bottom"],
+        ["@@ -1,4 +1,6 @@", " x", " top", "+dup", " middle", "+dup", " bottom"],
+        ["aaaaaaa", "bbbbbbb"],
       ),
     ).toBe(4);
     // The base moved under adjacent deletions: the first copy now has both saved line numbers.

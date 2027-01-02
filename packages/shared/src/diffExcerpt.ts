@@ -51,10 +51,28 @@ export function diffExcerptBlockOffset(
   return position === undefined ? undefined : index - firstRowAt(lines, side, position);
 }
 
+/** What a comment saved to find its first row again, next to the refreshed diff's base. */
+export interface DiffExcerptAnchor {
+  readonly blockOffset?: number | undefined;
+  /** Git's id of the old file when the comment was saved, and now. */
+  readonly savedBaseFileId?: string | undefined;
+  readonly baseFileId?: string | undefined;
+}
+
+/** Git abbreviates ids to different lengths, so one may be a prefix of the other. */
+export function diffBaseChanged(saved: string | undefined, current: string | undefined): boolean {
+  return (
+    saved !== undefined &&
+    current !== undefined &&
+    !saved.startsWith(current) &&
+    !current.startsWith(saved)
+  );
+}
+
 /**
  * Finds the rows a formatted excerpt quotes after a refresh, or null when they are gone. With a hunk
- * header and `blockOffset`, the copy at the saved old line wins, then the one at the saved new line:
- * an edit elsewhere rarely moves both sides. Otherwise `nearIndex`, then the copy nearest it. A
+ * header and `blockOffset`, the copy at the saved old line wins, then the one at the saved new line,
+ * or the reverse when the base file changed. Otherwise `nearIndex`, then the copy nearest it. A
  * truncated excerpt spans `expectedLineCount` rows, and copies with room for all of them win.
  */
 export function findDiffExcerpt(
@@ -62,7 +80,7 @@ export function findDiffExcerpt(
   excerpt: string,
   nearIndex: number,
   expectedLineCount?: number,
-  blockOffset?: number,
+  anchor?: DiffExcerptAnchor,
 ): { startIndex: number; endIndex: number } | null {
   const truncated = excerpt.endsWith(DIFF_EXCERPT_TRUNCATION_MARKER);
   const body = truncated ? excerpt.slice(0, -DIFF_EXCERPT_TRUNCATION_MARKER.length) : excerpt;
@@ -94,8 +112,8 @@ export function findDiffExcerpt(
     if (!header || lines[0]?.oldPosition === undefined) return -1;
     const change = header[5] === "+" ? "add" : header[5] === "-" ? "delete" : "context";
     // Comments saved before `blockOffset` existed keep the nearest-row search.
-    if (change !== "context" && blockOffset === undefined) return -1;
-    const offset = blockOffset ?? 0;
+    if (change !== "context" && anchor?.blockOffset === undefined) return -1;
+    const offset = anchor?.blockOffset ?? 0;
     // A side with no lines names the line before the change.
     const saved = {
       old: Number(header[1]) + (header[2] === "0" ? 1 : 0),
@@ -119,8 +137,12 @@ export function findDiffExcerpt(
       }
       return fitsSpan(index) && matchesAt(index) ? index : -1;
     };
-    const atOldLine = probe("old");
-    return atOldLine >= 0 ? atOldLine : probe("new");
+    // An edit moves the numbers of the side it is on. A new base file means the old side moved.
+    const [first, second] = diffBaseChanged(anchor?.savedBaseFileId, anchor?.baseFileId)
+      ? (["new", "old"] as const)
+      : (["old", "new"] as const);
+    const atFirst = probe(first);
+    return atFirst >= 0 ? atFirst : probe(second);
   }
   let match = nearIndex >= 0 && fitsSpan(nearIndex) && matchesAt(nearIndex) ? nearIndex : -1;
   for (let index = 0; match !== nearIndex && index + quoted.length <= lines.length; index += 1) {
@@ -154,7 +176,7 @@ export function findDiffExcerptInRows<Line extends DiffExcerptLine & { readonly 
   excerpt: string,
   nearIndex: number,
   expectedLineCount?: number,
-  blockOffset?: number,
+  anchor?: DiffExcerptAnchor,
 ): { readonly lines: ReadonlyArray<Line>; readonly found: DiffExcerptMatch | null } {
   let entry = rowsExcerptCache.get(rows);
   if (!entry) {
@@ -162,10 +184,11 @@ export function findDiffExcerptInRows<Line extends DiffExcerptLine & { readonly 
     rowsExcerptCache.set(rows, entry);
   }
   const lines = entry.lines as ReadonlyArray<Line>;
-  const key = `${nearIndex}\n${expectedLineCount ?? ""}\n${blockOffset ?? ""}\n${excerpt}`;
+  const baseChanged = diffBaseChanged(anchor?.savedBaseFileId, anchor?.baseFileId);
+  const key = `${nearIndex}\n${expectedLineCount ?? ""}\n${anchor?.blockOffset ?? ""}\n${baseChanged}\n${excerpt}`;
   let found = entry.found.get(key);
   if (found === undefined) {
-    found = findDiffExcerpt(lines, excerpt, nearIndex, expectedLineCount, blockOffset);
+    found = findDiffExcerpt(lines, excerpt, nearIndex, expectedLineCount, anchor);
     entry.found.set(key, found);
   }
   return { lines, found };

@@ -61,6 +61,8 @@ export interface ReviewCommentTarget<Line extends ReviewCommentLine = ReviewComm
   readonly lines: ReadonlyArray<Line>;
   readonly startIndex: number;
   readonly endIndex: number;
+  /** Git's id of the old file in the diff the lines come from. */
+  readonly baseFileId?: string | undefined;
 }
 
 export function getSelectedReviewCommentLines<Line extends ReviewCommentLine>(
@@ -74,7 +76,10 @@ export function getReviewUnifiedLineNumber(line: ReviewCommentLine): number | nu
 }
 
 export function buildReviewCommentTarget<Line extends ReviewCommentLine>(
-  target: Pick<ReviewCommentTarget<Line>, "sectionId" | "sectionTitle" | "filePath" | "lines">,
+  target: Pick<
+    ReviewCommentTarget<Line>,
+    "sectionId" | "sectionTitle" | "filePath" | "lines" | "baseFileId"
+  >,
   anchorIndex: number,
   lineIndex: number,
 ): ReviewCommentTarget<Line> {
@@ -83,6 +88,7 @@ export function buildReviewCommentTarget<Line extends ReviewCommentLine>(
     sectionTitle: target.sectionTitle,
     filePath: target.filePath,
     lines: target.lines,
+    baseFileId: target.baseFileId,
     startIndex: Math.min(anchorIndex, lineIndex),
     endIndex: Math.max(anchorIndex, lineIndex),
   };
@@ -170,18 +176,20 @@ export function relocateReviewComment<
     readonly rangeLabel: string;
     readonly diff: string;
     readonly blockOffset?: number;
+    readonly baseFileId?: string;
     readonly label?: string;
   },
 >(
   comment: Comment,
   rows: ReadonlyArray<(ReviewCommentLine & { readonly kind: "line" }) | { readonly kind: "hunk" }>,
+  baseFileId?: string,
 ): Comment | null {
   const { lines, found } = findDiffExcerptInRows(
     rows,
     comment.diff,
     comment.startIndex,
     comment.endIndex - comment.startIndex + 1,
-    comment.blockOffset,
+    { blockOffset: comment.blockOffset, savedBaseFileId: comment.baseFileId, baseFileId },
   );
   if (!found) return null;
   const target = { sectionId: "", sectionTitle: "", filePath: "", lines, ...found };
@@ -193,6 +201,7 @@ export function relocateReviewComment<
   if (
     diff === comment.diff &&
     blockOffset === comment.blockOffset &&
+    (baseFileId === undefined || baseFileId === comment.baseFileId) &&
     found.startIndex === comment.startIndex &&
     found.endIndex === comment.endIndex
   ) {
@@ -206,6 +215,7 @@ export function relocateReviewComment<
     rangeLabel,
     diff,
     ...(blockOffset !== undefined ? { blockOffset } : {}),
+    ...(baseFileId !== undefined ? { baseFileId } : {}),
     ...(comment.label?.endsWith(suffix)
       ? {
           label: sanitizeComposerContextLabel(
@@ -272,6 +282,7 @@ function buildReviewCommentFields<Line extends ReviewCommentLine>(
     startIndex,
     endIndex,
     blockOffset: isFile ? undefined : diffExcerptBlockOffset(target.lines, startIndex),
+    baseFileId: isFile ? undefined : target.baseFileId?.slice(0, 64),
     rangeLabel,
     text,
     diff,
@@ -300,6 +311,7 @@ export function buildReviewCommentContextRecord<Line extends ReviewCommentLine>(
     startIndex: fields.startIndex,
     endIndex: fields.endIndex,
     ...(fields.blockOffset !== undefined ? { blockOffset: fields.blockOffset } : {}),
+    ...(fields.baseFileId ? { baseFileId: fields.baseFileId } : {}),
     rangeLabel,
     text: fields.text,
     diff: fields.diff,
