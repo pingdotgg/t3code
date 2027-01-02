@@ -687,6 +687,20 @@ async function focusAt(editor: Editor, position: number | "end") {
   vi.runOnlyPendingTimers();
 }
 
+// A screen reader's Enter in browse mode clicks the placeholder element itself, which a mouse cannot reach.
+it("focuses the editor when a screen reader activates the placeholder text", async () => {
+  await using screen = await render(
+    <Composer value="" richTextEnabled skills={[]} placeholder="Ask anything" />,
+  );
+  screen
+    .getByText("Ask anything", { exact: true })
+    .element()
+    .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  await expect.element(screen.getByRole("textbox")).toHaveFocus();
+  await userEvent.keyboard("hi");
+  await expect.element(screen.getByRole("textbox")).toHaveTextContent("hi");
+});
+
 describe("Markdown markers around styled text", () => {
   it.each([
     {
@@ -1235,6 +1249,7 @@ it.each([
   ["- [x] shipped", "shipped", "Ready\n", "- [ ] Ready\n- [x] shipped"],
   ["- [x] done", "done", "Ready\n", "- [x] Ready\n- [ ] ", "replace"],
   ["- [x] ", "", "Ready\n", "- [x] Ready\n- [ ] "],
+  ["- [ ] later", "later", "- [x] done\n- [ ] do ", "- [x] done\n- [ ] do later"],
   ["- [x] built", "built", "- [ ] test\n", "- [ ] test\n- [x] built"],
   ["- [ ] next", "next", "- [x] built\n", "- [x] built\n- [ ] next"],
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],

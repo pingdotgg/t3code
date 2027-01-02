@@ -1,6 +1,6 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { getModelSelectionStringOptionValue, readCustomModelEntries } from "@t3tools/shared/model";
-import type * as EffectAcpErrors from "effect-acp/errors";
+import * as EffectAcpErrors from "effect-acp/errors";
 import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
@@ -17,9 +17,24 @@ import {
   makeAcpRegistryManagementRuntime,
   type AcpRegistryConfigurationProbeInput,
 } from "./probe.ts";
+import { acpRequestRefusal } from "./requestRefusal.ts";
 
 const TIMEOUT = "3 minutes";
 const isTextGenerationError = Schema.is(TextGenerationError);
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+// ThreadTitleRegenerationService reads these sentences to skip retries a refusal cannot survive.
+const REFUSAL_DETAIL = {
+  authentication: "The ACP agent requires authentication.",
+  billing: "Payment required. Check the balance or billing of the ACP agent's account.",
+  usage_limit: "The ACP agent's account reached its usage limit.",
+};
+
+function failureDetail(cause: unknown) {
+  const refusal = isAcpRequestError(cause) ? acpRequestRefusal(cause) : undefined;
+  return refusal === undefined
+    ? "The ACP text generation request failed."
+    : REFUSAL_DETAIL[refusal];
+}
 
 export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneration.make")(function* (
   input: Omit<AcpRegistryConfigurationProbeInput, "cwd">,
@@ -150,7 +165,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             ? cause
             : new TextGenerationError({
                 operation: request.operation,
-                detail: "The ACP text generation request failed.",
+                detail: failureDetail(cause),
                 cause,
               }),
         ),

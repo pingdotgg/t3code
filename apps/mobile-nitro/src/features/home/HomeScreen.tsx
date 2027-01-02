@@ -45,8 +45,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-selection";
 import {
   filterSearchableThreads,
-  groupProjectIdsByEnvironment,
   leadFor,
+  makeThreadListSearchScope,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
@@ -143,7 +143,11 @@ import {
   workspaceConnections,
   workspaceStateAtom,
 } from "../../state/threadList.ts";
-import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
+import {
+  launchingChatsAtom,
+  queuedThreadKeysAtom,
+  withLaunchingThreads,
+} from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
@@ -489,11 +493,8 @@ function useThreadListSearchMatches(input: {
   const [now] = useState(() => Date.now());
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
   const scope = useMemo(
-    () =>
-      projectRefs === null
-        ? {}
-        : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) },
-    [projectRefs],
+    () => makeThreadListSearchScope(input.environmentIds, environmentLabelById, projectRefs),
+    [input.environmentIds, environmentLabelById, projectRefs],
   );
   const search = useThreadSearch(input.environmentIds, input.query, scope);
   const hasMatches = search.matches.length > 0;
@@ -683,6 +684,7 @@ function ChatsContent() {
       ? `${draft.environmentId}:${draft.threadId}`
       : undefined,
   );
+  const queuedThreadKeys = useAtomValueWhileVisible(queuedThreadKeysAtom, focused);
   const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom(activeDraftKey), focused);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, focused);
@@ -747,10 +749,10 @@ function ChatsContent() {
           scopes: projectScopes,
           threads,
           pendingTasks: [],
-          projectSortOrder: "updated_at",
+          projectSortOrder: preferences.projectSortOrder,
         }),
       ),
-    [projectScopes, threads],
+    [projectScopes, threads, preferences.projectSortOrder],
   );
   const projectScope = resolveHomeProjectFilterScope(projectScopes, projects, {
     selectedProjectKey: savedFilters.projectKey,
@@ -916,6 +918,7 @@ function ChatsContent() {
       projectScopes,
       threads,
       filterScope: projectScope,
+      projectSortOrder: preferences.projectSortOrder,
     });
     return {
       folderScopeByKey: new Map(scopes.map((scope) => [scope.key, scope] as const)),
@@ -930,6 +933,7 @@ function ChatsContent() {
     projectScopes,
     threads,
     projectScope,
+    preferences.projectSortOrder,
     preferences.threadListCollapsedProjectFolders,
     showAllFolderKeys,
   ]);
@@ -967,6 +971,7 @@ function ChatsContent() {
             section,
             pendingOrder,
             now: layoutTime,
+            queuedThreadKeys,
           }),
         }),
       ]),
@@ -978,6 +983,7 @@ function ChatsContent() {
     activeReorderEnvironmentIds,
     pendingOrder,
     layoutTime,
+    queuedThreadKeys,
   ]);
   const {
     threadListWorkingShelfExpanded: workingShelfExpanded,
@@ -1025,6 +1031,7 @@ function ChatsContent() {
     () =>
       buildThreadListItems({
         pendingOrder,
+        queuedThreadKeys,
         threads,
         environmentId: environmentFilter === "all" ? null : environmentFilter,
         projectRefs,
@@ -1050,6 +1057,7 @@ function ChatsContent() {
       }),
     [
       pendingOrder,
+      queuedThreadKeys,
       threads,
       environmentFilter,
       projectRefs,
@@ -1094,6 +1102,7 @@ function ChatsContent() {
     () =>
       buildThreadListRowItems({
         items: layout.items,
+        queuedThreadKeys,
         pendingTasks,
         projectFolders: layout.projectFolders,
         workingCount: layout.workingCount,
@@ -1112,6 +1121,7 @@ function ChatsContent() {
       }),
     [
       layout,
+      queuedThreadKeys,
       pendingTasks,
       workingShelfExpanded,
       snoozedShelfExpanded,
@@ -1182,6 +1192,7 @@ function ChatsContent() {
     () =>
       resolveBulkThreadActions({
         threads: selectedThreads,
+        queuedThreadKeys,
         now,
         settlementEnvironmentIds,
         snoozeEnvironmentIds,
@@ -1195,6 +1206,7 @@ function ChatsContent() {
         },
       }),
     [
+      queuedThreadKeys,
       selectedThreads,
       now,
       settlementEnvironmentIds,

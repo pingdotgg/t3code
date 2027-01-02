@@ -3,8 +3,22 @@ import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
 import {
   advanceSourceContentsRevision,
   decodeUndeclaredUtf8Html,
+  externalFileMimeType,
   readFilePreviewResponse,
 } from "./filePreview.ts";
+
+describe("externalFileMimeType", () => {
+  const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+  it.each([
+    ["report.docx", "text/plain; charset=utf-8", docx],
+    ["report.docx", "application/octet-stream", docx],
+    ["report.docx", "application/x-Custom", "application/x-Custom"],
+    ["notes.txt", "text/plain", "text/plain"],
+  ])("gives %s labeled %s the type %s", (name, mimeType, expected) => {
+    expect(externalFileMimeType({ name, mimeType })).toBe(expected);
+  });
+});
 
 describe("decodeUndeclaredUtf8Html", () => {
   const encode = (text: string) => new TextEncoder().encode(text);
@@ -49,7 +63,11 @@ describe("readFilePreviewResponse", () => {
         cancelled = true;
       },
     });
-    const result = await readFilePreviewResponse(new Response(body), new AbortController().signal);
+    const size = FILE_TEXT_PREVIEW_MAX_BYTES * 3;
+    const result = await readFilePreviewResponse(
+      new Response(body, { headers: { "Content-Length": String(size) } }),
+      new AbortController().signal,
+    );
     expect(result.text.length).toBe(FILE_TEXT_PREVIEW_MAX_BYTES);
     expect(result.truncated).toBe(true);
     expect(cancelled).toBe(true);
@@ -60,6 +78,11 @@ describe("readFilePreviewResponse", () => {
     await expect(readFilePreviewResponse(new Response("half"), signal, 8)).rejects.toThrow(
       "could not be loaded",
     );
+    const cut = new Response("half", {
+      status: 206,
+      headers: { "Content-Range": "bytes 0-7/8" },
+    });
+    await expect(readFilePreviewResponse(cut, signal)).rejects.toThrow("could not be loaded");
   });
 });
 

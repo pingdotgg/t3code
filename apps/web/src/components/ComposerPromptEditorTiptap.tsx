@@ -2916,6 +2916,11 @@ function ComposerPromptEditorTiptapInner(
                   placeholderClassName,
                   keepsOfferSpace && "invisible",
                 )}
+                // Mouse clicks pass through to the editor, but a screen reader's Enter clicks this element itself.
+                // React sets a DOM onclick for `onClick`, which makes NVDA read the text as "clickable".
+                onClickCapture={(event) => {
+                  if (event.target === event.currentTarget) editor?.view.focus();
+                }}
               >
                 {placeholder}
                 {placeholderSuffix}

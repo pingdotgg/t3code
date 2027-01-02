@@ -17,7 +17,7 @@ import {
   canSuggestPrompt,
   offerablePromptSuggestion,
   promptSuggestionSource,
-  PROMPT_SUGGESTION_INSTRUCTION,
+  promptSuggestionInstruction,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import {
   mcpToolPresentation,
@@ -3519,7 +3519,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               threadId: nativeThreadId,
               expectedTurnId: nativeTurnId,
               turnTrigger: "automation",
-              prompt: PROMPT_SUGGESTION_INSTRUCTION,
+              prompt: promptSuggestionInstruction(source.appThread),
               effort: "low",
             });
             yield* adapterOptions.sampleUsage

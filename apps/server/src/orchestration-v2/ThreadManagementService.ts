@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred";
 import {
   CommandId,
   MessageId,
@@ -566,8 +567,10 @@ export interface ThreadManagementServiceShape {
   /**
    * Ends once a person steers the thread's turn, or at once while their last steer is unread. A
    * tool that only waits races this, as the agent reads the message after the tool returns.
+   * An unread steer ends only one wait on the same `waitedOn` (a thread or task), or every one
+   * with `null`.
    */
-  readonly awaitUserSteer: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly awaitUserSteer: (threadId: ThreadId, waitedOn: string | null) => Effect.Effect<void>;
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
@@ -1850,22 +1853,23 @@ const make = Effect.gen(function* () {
           continue;
         }
         const own = messagesByRun.get(run.id) ?? [];
-        const wakes = own.flatMap((message) => {
-          if (message.delegatedCompletion !== undefined) {
-            return [message.delegatedCompletion.parentRunId];
-          }
-          const sourceRunId = message.notification?.sourceRunId;
-          if (sourceRunId !== undefined) return [sourceRunId];
-          const answeredRunId = answeredRunByMessageId.get(message.id);
-          return answeredRunId === undefined ? [] : [answeredRunId];
+        const sourceRunIdOf = (message: (typeof own)[number]) =>
+          message.delegatedCompletion?.parentRunId ??
+          message.notification?.sourceRunId ??
+          answeredRunByMessageId.get(message.id);
+        const isForKeptWork = own.some((message) => {
+          const sourceRunId = sourceRunIdOf(message);
+          return sourceRunId !== undefined && !dropped.has(sourceRunId);
         });
-        if (wakes.some((parentRunId) => !dropped.has(parentRunId))) {
+        if (isForKeptWork) {
           wakesAreOthers = false;
           continue;
         }
+        // Messages steered into a wake do not change whose work it reports.
+        const starter = own.find((message) => message.id === run.userMessageId);
         if (
-          wakes.length > 0 ||
-          own.some((message) => message.notification === undefined) ||
+          (starter !== undefined &&
+            (starter.notification === undefined || sourceRunIdOf(starter) !== undefined)) ||
           (wakesAreOthers && own.some(reportsBackgroundWork))
         )
           dropped.add(run.id);
@@ -2135,10 +2139,15 @@ const make = Effect.gen(function* () {
     return settledResult(yield* readRuns(targetRunId).pipe(Effect.flatMap(evaluate)));
   });
 
+  // A script that calls a wait again gets the answer itself, so its agent still has not read the
+  // steer. It must not end the same wait again, or the script would spin. Values are when it did.
+  const endedWaits = new Map<string, number>();
+  const endedWaitKey = (messageId: MessageId, waitedOn: string) => `${messageId}\n${waitedOn}`;
+
   const awaitUserSteer: ThreadManagementServiceShape["awaitUserSteer"] = Effect.fn(
     "ThreadManagementService.awaitUserSteer",
   )(
-    function* (threadId) {
+    function* (threadId, waitedOn) {
       // Taken before the read, so a steer sent in between still arrives below.
       const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
       const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
@@ -2160,19 +2169,21 @@ const make = Effect.gen(function* () {
       });
       const known = turnItems.filter(isUserSteer);
       const now = yield* Clock.currentTimeMillis;
-      let unread = false;
-      for (const { messageId, startedAt } of known) {
-        // A CLI that never reports reading a steer would otherwise end every wait at once.
-        if (
+      // A CLI that never reports reading a steer would otherwise end every wait at once.
+      const recent = known.filter(
+        ({ messageId, startedAt }) =>
           startedAt !== null &&
-          now - DateTime.toEpochMillis(startedAt) < UNREAD_STEER_ENDS_WAITS_MS
-        ) {
-          unread ||= yield* orchestrator.hasUnreadSteer(threadId, messageId);
-        }
+          now - DateTime.toEpochMillis(startedAt) < UNREAD_STEER_ENDS_WAITS_MS &&
+          (waitedOn === null || !endedWaits.has(endedWaitKey(messageId, waitedOn))),
+      );
+      let unread = false;
+      for (const { messageId } of recent) {
+        unread ||= yield* orchestrator.hasUnreadSteer(threadId, messageId);
       }
+      const endedBy = recent.map(({ messageId }) => messageId);
       if (!unread) {
         const knownIds = new Set(known.map((item) => item.id));
-        yield* orchestrator
+        const steered = yield* orchestrator
           .streamStoredEventsFrom({ threadId, afterSequence, eventType: "turn-item.updated" })
           .pipe(
             Stream.filter(
@@ -2183,12 +2194,31 @@ const make = Effect.gen(function* () {
             ),
             Stream.runHead,
           );
+        if (
+          Option.isSome(steered) &&
+          steered.value.event.type === "turn-item.updated" &&
+          steered.value.event.payload.type === "user_message"
+        ) {
+          endedBy.push(steered.value.event.payload.messageId);
+        }
       }
       // The provider must have the message before the tool returns, or its agent goes on without
       // it. Bounded, as some providers take a steer only once the tool has returned.
       yield* orchestrator
         .awaitActiveSteerDelivery(threadId)
         .pipe(Effect.timeoutOption(STEER_DELIVERY_WAIT_MS));
+      if (waitedOn === null) return;
+      // Recorded last, so waits running side by side all end.
+      const endedAt = yield* Clock.currentTimeMillis;
+      for (const [key, at] of endedWaits) {
+        // Oldest first, so the rest are newer.
+        if (endedAt - at < UNREAD_STEER_ENDS_WAITS_MS) break;
+        endedWaits.delete(key);
+      }
+      for (const messageId of endedBy) {
+        const key = endedWaitKey(messageId, waitedOn);
+        if (!endedWaits.has(key)) endedWaits.set(key, endedAt);
+      }
     },
     // Without the watch, a wait still ends on its own.
     Effect.catchCause((cause) =>
@@ -2225,7 +2255,6 @@ const make = Effect.gen(function* () {
       )
     )
       return;
-    const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const tryAction = Effect.gen(function* () {
       const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
       const records = yield* getProjectThreadRecords(input, ["runs"]);
@@ -2321,30 +2350,42 @@ const make = Effect.gen(function* () {
     // Work that ends by itself can still owe a follow-up turn, which archiving now would drop.
     // Stop drops those, so only after it does an ended item leave nothing to wait for.
     let stopRequested = false;
-    yield* Stream.fromEffect(tryAction).pipe(
-      Stream.concat(
-        Stream.mergeAll(
-          // Background work can end without another run, and nothing else archives the thread later.
-          (input.action === "archive"
-            ? (["run.updated", "provider-thread.updated", "turn-item.updated"] as const)
-            : (["run.updated"] as const)
-          ).map((eventType) =>
-            orchestrator.streamStoredEventsFrom({
-              threadId: input.threadId,
-              afterSequence,
-              eventType,
-            }),
-          ),
-          { concurrency: "unbounded" },
-        ).pipe(
-          Stream.filter(({ event }) => {
-            if (event.type !== "turn-item.updated") return true;
-            if (event.payload.type === "run_interrupt_request") stopRequested = true;
-            return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
-          }),
-          Stream.mapEffect(() => tryAction),
-        ),
-      ),
+    const ready = yield* Deferred.make<void>();
+    // A busy thread may evict every event from the ring during the initial state read.
+    const changes = orchestrator
+      .streamStoredEventsFrom({
+        threadId: input.threadId,
+        liveOnly: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+      })
+      .pipe(
+        Stream.filter(({ event }) => {
+          if (event.type === "run.updated") return true;
+          if (event.type === "provider-thread.updated")
+            return input.action === "archive" || stopRequested;
+          if (event.type !== "turn-item.updated") return false;
+          if (event.payload.type === "run_interrupt_request") return (stopRequested = true);
+          return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
+        }),
+        Stream.map(() => tryAction),
+      );
+    const firstTry = Effect.gen(function* () {
+      if (yield* tryAction) return true;
+      // The subscription misses a Stop sent before it.
+      const { turnItems: stops } = yield* getProjectThreadRecords(input, ["turnItems"], {
+        turnItemRunIds: [run.id],
+        turnItemTypes: ["run_interrupt_request"],
+        turnItemStatuses: ["completed"],
+      });
+      if (stops.length === 0) return false;
+      stopRequested = true;
+      // Work that ended before the line above was not watched for.
+      return yield* tryAction;
+    });
+    yield* Stream.merge(
+      Stream.fromEffect(Deferred.await(ready).pipe(Effect.as(firstTry))),
+      changes,
+    ).pipe(
+      Stream.mapEffect((attempt) => attempt),
       Stream.filter((done) => done),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(AFTER_RUN_WAIT_MS)),

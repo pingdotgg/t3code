@@ -329,7 +329,7 @@ import {
   type ThreadHistoryAutoLoadViewport,
   type ThreadHistoryGapSeam,
 } from "@t3tools/client-runtime/state/threads";
-import type { ThreadContentPresentation } from "./threadContentPresentation";
+import type { ThreadContentPresentation } from "@t3tools/client-runtime/thread-connection-status";
 import {
   resolveThreadFeedReflowAnchor,
   type ThreadFeedReflowAnchor,
@@ -1956,7 +1956,7 @@ function ThreadFoldedPromptRow(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
-  const { workflowRun } = props;
+  const { scheduledTaskId, workflowRun } = props;
   const label = workflowRun?.workflow ?? gt`Automation`;
   const summary = props.taskTitle ?? props.text.trim().split(/\r?\n/, 1)[0] ?? "";
 
@@ -2031,11 +2031,16 @@ function ThreadFoldedPromptRow(props: {
       {props.note}
       {props.expanded ? (
         <View className="mt-1 flex-row items-center justify-end gap-2 pr-0.5">
-          {props.scheduledTaskId ? (
+          {scheduledTaskId ? (
             <Pressable
               accessibilityRole="link"
               hitSlop={6}
-              onPress={() => openSettings(navigation, "SettingsScheduledTasks")}
+              onPress={() =>
+                openSettings(navigation, "SettingsScheduledTasks", {
+                  environmentId: props.environmentId,
+                  taskId: scheduledTaskId,
+                })
+              }
             >
               <Text className="font-t3-medium text-xs text-foreground-secondary">
                 <T>Open automation</T>
@@ -3505,7 +3510,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
   if (!hasReviewComment) {
     return (
       <SelectableMarkdownText
-        markdown={withLiteralBareMarkers(text)}
+        markdown={withLiteralBareMarkers(text, true)}
         userMessage
         contextClipboardFragment={contextClipboardFragment}
         skills={props.skills}
@@ -3539,7 +3544,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
         return (
           <SelectableMarkdownText
             key={segment.id}
-            markdown={withLiteralBareMarkers(text)}
+            markdown={withLiteralBareMarkers(text, true)}
             userMessage
             contextClipboardFragment={contextClipboardFragment}
             skills={props.skills}

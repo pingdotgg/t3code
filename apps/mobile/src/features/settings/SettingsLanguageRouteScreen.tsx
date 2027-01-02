@@ -15,20 +15,18 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 
 /** General's row that opens the language picker, showing the current choice. */
-export function LanguageSettingsSection() {
+export function LanguageSettingsRow() {
   const gt = useGT();
   const language = useLanguagePreference();
   return (
-    <SettingsSection>
-      <SettingsRow
-        icon="globe"
-        label={gt`Language`}
-        value={
-          SUPPORTED_LOCALES.includes(language) ? nativeLanguageName(language) : gt`System default`
-        }
-        target="SettingsLanguage"
-      />
-    </SettingsSection>
+    <SettingsRow
+      icon="globe"
+      label={gt`Language`}
+      value={
+        SUPPORTED_LOCALES.includes(language) ? nativeLanguageName(language) : gt`System default`
+      }
+      target="SettingsLanguage"
+    />
   );
 }
 

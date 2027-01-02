@@ -3,7 +3,14 @@ import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
-import { EnvironmentId, PortSchema, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  PortSchema,
+  PositiveInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 import type {
   BrowserImportResult,
@@ -387,6 +394,10 @@ export type DesktopSshHostSource = "ssh-config" | "known-hosts";
 export const DesktopSshHostSourceSchema = Schema.Literals(["ssh-config", "known-hosts"]);
 
 export interface DesktopDiscoveredSshHost extends DesktopSshEnvironmentTarget {
+  // The port the user's SSH config sets for this alias. Absent means unknown, not 22: the
+  // system-wide config may set it.
+  // For comparison only: OpenSSH still picks the port when connecting.
+  readonly configuredPort?: number;
   source: DesktopSshHostSource;
 }
 
@@ -395,6 +406,7 @@ export const DesktopDiscoveredSshHostSchema = Schema.Struct({
   hostname: Schema.String,
   username: Schema.NullOr(Schema.String),
   port: Schema.NullOr(Schema.Number),
+  configuredPort: Schema.optionalKey(Schema.Number),
   source: DesktopSshHostSourceSchema,
 });
 
@@ -1135,9 +1147,41 @@ export const DesktopThreadNotification = Schema.Struct({
 });
 export type DesktopThreadNotification = typeof DesktopThreadNotification.Type;
 
+const DesktopGuideNotificationTarget = Schema.Struct({
+  id: DesktopThreadNotificationTarget.fields.id,
+  environmentId: DesktopThreadNotificationTarget.fields.environmentId,
+  reference: Schema.Struct({
+    projectId: ProjectId.check(Schema.isMaxLength(512)),
+    host: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+    repository: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+    number: PositiveInt,
+  }),
+});
+export type DesktopGuideNotificationTarget = typeof DesktopGuideNotificationTarget.Type;
+
+const DesktopGuideNotification = Schema.Struct({
+  ...DesktopGuideNotificationTarget.fields,
+  tag: DesktopThreadNotification.fields.tag,
+  title: DesktopThreadNotification.fields.title,
+  body: DesktopThreadNotification.fields.body,
+});
+export type DesktopGuideNotification = typeof DesktopGuideNotification.Type;
+
+export const DesktopNotificationTarget = Schema.Union([
+  DesktopThreadNotificationTarget,
+  DesktopGuideNotificationTarget,
+]);
+export type DesktopNotificationTarget = typeof DesktopNotificationTarget.Type;
+
+export const DesktopNotification = Schema.Union([
+  DesktopThreadNotification,
+  DesktopGuideNotification,
+]);
+export type DesktopNotification = typeof DesktopNotification.Type;
+
 export type DesktopThreadNotificationEvent =
-  | { type: "activated"; target: DesktopThreadNotificationTarget }
-  | { type: "failed"; notification: DesktopThreadNotification }
+  | { type: "activated"; target: DesktopNotificationTarget }
+  | { type: "failed"; notification: DesktopNotification }
   | {
       type: "restore";
       notifications: ReadonlyArray<
@@ -1165,8 +1209,11 @@ export interface DesktopBridge {
   onNotificationBadgeClear: (listener: () => void) => () => void;
   /** Used only on Windows, where Electron drops clicks on a web notification that timed out. */
   threadNotifications?: {
-    /** Returns whether native delivery started. Windows can report a failure later. */
-    show: (notification: DesktopThreadNotification) => Promise<boolean>;
+    /**
+     * Returns whether native delivery started. Windows can report a failure later.
+     * Rejects a review guide on desktop versions that only know threads.
+     */
+    show: (notification: DesktopNotification) => Promise<boolean>;
     close: (id: string) => Promise<void>;
     setReady: (ready: boolean) => Promise<void>;
     onEvent: (listener: (event: DesktopThreadNotificationEvent) => void) => () => void;
