@@ -7,7 +7,7 @@ const { closeDevTools, closeTab, createTab, stopBrowserRecording } = vi.hoisted(
   closeDevTools: vi.fn(async () => undefined),
   closeTab: vi.fn<(tabId: string) => Promise<void>>(async () => undefined),
   createTab: vi.fn<() => Promise<void>>(),
-  stopBrowserRecording: vi.fn(async () => null),
+  stopBrowserRecording: vi.fn<() => Promise<null>>(async () => null),
 }));
 
 vi.mock("~/components/preview/previewBridge", () => ({
@@ -19,6 +19,7 @@ vi.mock("./browserRecording", () => ({
 }));
 
 import { acquireDesktopTab, toggleDesktopTabDevTools } from "./desktopTabLifetime";
+import { toastManager } from "~/components/ui/toast";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentShell } from "~/state/shell";
 import { environmentThreadShells } from "~/state/threads";
@@ -77,5 +78,24 @@ describe("desktopTabLifetime", () => {
     resolveClose?.();
     await reacquired.ready;
     expect(createTab).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports a recording that could not be saved when its tab closes", async () => {
+    const addToast = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+    createTab.mockResolvedValue(undefined);
+    stopBrowserRecording.mockRejectedValueOnce(new Error("No space left on device"));
+
+    const tab = acquireDesktopTab("tab_recording");
+    await tab.ready;
+    tab.release();
+
+    await vi.waitFor(() => expect(closeTab).toHaveBeenCalledWith("tab_recording"));
+    await vi.waitFor(() =>
+      expect(addToast).toHaveBeenCalledExactlyOnceWith({
+        type: "error",
+        title: "Unable to stop recording",
+        description: "No space left on device",
+      }),
+    );
   });
 });

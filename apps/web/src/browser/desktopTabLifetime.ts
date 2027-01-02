@@ -1,8 +1,11 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
+import { getMessages, msg } from "gt-react";
 
 import { previewBridge } from "~/components/preview/previewBridge";
+import { toastManager } from "~/components/ui/toast";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentShell } from "~/state/shell";
 import { environmentThreadShells } from "~/state/threads";
@@ -86,6 +89,15 @@ export function closeThreadDevTools(threadRef: ScopedThreadRef): void {
   }
 }
 
+async function reportRecordingFailure(error: unknown): Promise<void> {
+  const m = await getMessages();
+  toastManager.add({
+    type: "error",
+    title: m(msg("Unable to stop recording")),
+    description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+  });
+}
+
 export interface AcquiredDesktopTab {
   readonly ready: Promise<void>;
   readonly release: () => void;
@@ -126,7 +138,7 @@ export function acquireDesktopTab(
         leases.delete(tabId);
         forgetDevTools(tabId);
         void enqueueDesktopTabOperation(tabId, async () => {
-          await stopBrowserRecording(tabId).catch(() => null);
+          await stopBrowserRecording(tabId).catch((error) => void reportRecordingFailure(error));
           await previewBridge?.closeTab(tabId);
         }).catch(() => undefined);
       }, 0);
