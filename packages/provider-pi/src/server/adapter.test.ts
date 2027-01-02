@@ -3183,6 +3183,29 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "shows an input dialog's title as the question without an empty-value option",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit(
+        pi.input(
+          "ui-multi",
+          "Which features should we build?\n\nOptions (select one or more):\n1. Billing\n2. Search",
+          "Type your selection(s)...",
+        ),
+      );
+      const item = yield* awaitItem(harness, "user_input_request");
+      const question = decodeQuestions(item.questions)[0]!;
+      assert.include(question.question, "Which features should we build?");
+      assert.notInclude(
+        question.options.map((option) => option.value),
+        "",
+      );
+    }),
+  );
+
+  piTest(
     "answers each ask_user_question custom text through its follow-up input and keeps blank-placeholder titles",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
