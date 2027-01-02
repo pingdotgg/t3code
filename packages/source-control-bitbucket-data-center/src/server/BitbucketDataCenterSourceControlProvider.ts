@@ -276,7 +276,7 @@ export const make = Effect.gen(function* () {
     const baseUrl = new URL(context.provider.baseUrl);
     const mount = baseUrl.pathname.replace(/\/+$/u, "");
     const addressOf = (url: string) =>
-      api.repositoryOfRemote(url).pipe(Effect.orElseSucceed(() => null));
+      api.repositoryOfRemote(url, { probe: true }).pipe(Effect.orElseSucceed(() => null));
     const repository = yield* addressOf(remoteUrl);
     if (repository === null) return identity;
     // HTTP and SSH remotes differ in host and path, so both are keyed by the web address.

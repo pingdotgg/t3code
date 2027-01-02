@@ -93,7 +93,7 @@ type SourceControlCliRemoteRefinementSpec = SourceControlCliDiscoverySpec & {
 
 const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
 /** An API host that stalls must not hold the whole discovery answer behind it. */
-const API_PROBE_TIMEOUT = "3 seconds";
+export const API_PROBE_TIMEOUT = "3 seconds";
 
 function probeTimeoutMs(spec: SourceControlCliDiscoverySpec): number {
   return spec.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;

@@ -2,6 +2,7 @@ import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { requireSettingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { SourceControlProviderInfo } from "@t3tools/contracts/sourceControl";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { API_PROBE_TIMEOUT } from "@t3tools/source-control-core/server/discovery";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
@@ -17,6 +18,7 @@ import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -135,9 +137,13 @@ export class BitbucketDataCenterApi extends Context.Service<
       Pick<BitbucketPage<A>, "items" | "viewer"> & { readonly truncated: boolean },
       BitbucketDataCenterError
     >;
-    /** The repository a remote names on the configured server, or null when it is elsewhere. */
+    /**
+     * The repository a remote names on the configured server, or null when it is elsewhere.
+     * `probe` is for a remote that may belong to another service: it gives up on a stalled server early.
+     */
     readonly repositoryOfRemote: (
       remoteUrl: string,
+      options?: { readonly probe: boolean },
     ) => Effect.Effect<RepositoryAddress | null, BitbucketDataCenterError>;
     readonly recognizeRemote: (
       remoteUrl: string,
@@ -233,8 +239,19 @@ function problemError(input: {
   return make("failed", written || `Bitbucket returned HTTP ${status}.`);
 }
 
+const timedOut = (operation: string, cause: unknown) =>
+  Effect.fail(
+    new BitbucketDataCenterError({
+      operation,
+      reason: "failed",
+      detail: "Bitbucket did not answer in time.",
+      cause,
+    }),
+  );
+
 /** @public */
 export const make = Effect.gen(function* () {
+  const scope = yield* Effect.scope;
   const host = yield* SourceControlHost.SourceControlHost;
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
@@ -409,17 +426,7 @@ export const make = Effect.gen(function* () {
         effect.pipe(
           Effect.scoped,
           Effect.timeout(TIMEOUT),
-          Effect.catchTags({
-            TimeoutError: (cause) =>
-              Effect.fail(
-                new BitbucketDataCenterError({
-                  operation: input.operation,
-                  reason: "failed",
-                  detail: "Bitbucket did not answer in time.",
-                  cause,
-                }),
-              ),
-          }),
+          Effect.catchTags({ TimeoutError: (cause) => timedOut(input.operation, cause) }),
         ),
       ),
   );
@@ -504,7 +511,7 @@ export const make = Effect.gen(function* () {
 
   const repositoryOfRemote: BitbucketDataCenterApi["Service"]["repositoryOfRemote"] = Effect.fn(
     "BitbucketDataCenterApi.repositoryOfRemote",
-  )(function* (written) {
+  )(function* (written, options) {
     const remoteUrl = written.trim();
     const configured = yield* baseUrl;
     if (configured === null) return null;
@@ -529,7 +536,14 @@ export const make = Effect.gen(function* () {
     // The web host is the configured server's own, so an unreadable port does not disown it.
     const endpoint = yield* onWebHost
       ? readEndpoint.pipe(Effect.orElseSucceed(() => null))
-      : readEndpoint;
+      : options?.probe === true
+        ? // Forked so that a late answer still fills the cache for the next lookup.
+          Effect.forkIn(readEndpoint, scope, { startImmediately: true }).pipe(
+            Effect.flatMap(Fiber.join),
+            Effect.timeout(API_PROBE_TIMEOUT),
+            Effect.catchTags({ TimeoutError: (cause) => timedOut("readSshEndpoint", cause) }),
+          )
+        : readEndpoint;
     if (endpoint === null) return onWebHost ? repository : null;
     return (onWebHost || endpoint.hostname === remote.hostname) &&
       (remote.port === null || remote.port === (endpoint.port ?? "22"))
@@ -564,7 +578,7 @@ export const make = Effect.gen(function* () {
     repositoryOfRemote,
     recognizeRemote: Effect.fn("BitbucketDataCenterApi.recognizeRemote")(function* (remoteUrl) {
       const configured = yield* baseUrl;
-      return configured !== null && (yield* repositoryOfRemote(remoteUrl)) !== null
+      return configured !== null && (yield* repositoryOfRemote(remoteUrl, { probe: true })) !== null
         ? { kind: definition.kind, name: definition.label, baseUrl: configured }
         : null;
     }),
