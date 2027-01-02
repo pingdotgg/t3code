@@ -1,7 +1,7 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   UsageLimitsReport,
   ProviderConsumeResetCreditInput,
@@ -399,7 +399,14 @@ export interface LimitAccount {
   readonly limits: ServerProviderUsageLimits;
 }
 
-export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
+export interface HttpQuotaSource extends UsageLimitSourceSnapshot {
+  readonly key: string;
+  readonly label: string;
+}
+
+export function collectHttpQuotaSources(
+  presentations: Parameters<typeof collectLimitAccounts>[0],
+): readonly HttpQuotaSource[] {
   const sources = new Map<
     string,
     { source: UsageLimitSourceSnapshot; environmentLabels: Set<string> }
@@ -791,6 +798,40 @@ export function collectLimitPools(
         left.key.localeCompare(right.key),
     );
     return { driver, accounts: sorted, windows: poolWindows(sorted, now) };
+  });
+}
+
+export interface HttpQuotaPool extends LimitPool {
+  readonly key: string;
+  readonly sourceLabel: string;
+}
+
+// HTTP quota sources have no provider driver; a synthetic driver lets their accounts reuse the
+// same pooled windows and bars as provider limits.
+const HTTP_QUOTA_POOL_DRIVER = ProviderDriverKind.make("httpQuota");
+
+export function collectHttpQuotaPools(
+  sources: readonly HttpQuotaSource[],
+  now: number,
+): readonly HttpQuotaPool[] {
+  return sources.flatMap((source) => {
+    const accounts: LimitAccount[] = (source.quotaAccounts ?? []).map((account) => ({
+      key: `${source.key}:${account.id}`,
+      driver: HTTP_QUOTA_POOL_DRIVER,
+      displayName: account.label,
+      email: undefined,
+      plan: undefined,
+      accentColor: undefined,
+      environments: [],
+      sourceLabel: source.label,
+      redeem: null,
+      limits: {
+        checkedAt: source.checkedAt,
+        windows: account.windows,
+      },
+    }));
+    const pool = collectLimitPools(accounts, now)[0];
+    return pool ? [{ ...pool, key: source.key, sourceLabel: source.label }] : [];
   });
 }
 

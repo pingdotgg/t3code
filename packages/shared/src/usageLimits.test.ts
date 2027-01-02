@@ -12,6 +12,7 @@ import {
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
+  collectHttpQuotaPools,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -666,6 +667,54 @@ describe("pools", () => {
     const sources = collectHttpQuotaSources(input);
     expect(sources.map((quotaSource) => quotaSource.label)).toEqual(labels);
     expect(sources.at(-1)?.quotaAccounts?.[0]?.label).toBe("2026-09-03T11:30:00.000Z");
+  });
+
+  it("pools HTTP quota accounts into the same window shape as provider limits", () => {
+    const monthly = {
+      id: "monthly",
+      kind: "monthly",
+      label: "Monthly budget",
+      usedPercent: 35,
+      resetsAt: "2026-09-06T12:00:00.000Z",
+    } as const;
+    const quota = {
+      ...source,
+      kind: "http" as const,
+      label: "Gateway",
+      endpoint: "http://100.64.0.1:8320/quota",
+      checkedAt,
+      accounts: [],
+      quotaAccounts: [
+        { id: "a", label: "A", windows: [monthly] },
+        { id: "b", label: "B", windows: [{ ...monthly, usedPercent: 65 }] },
+      ],
+    };
+    const sources = collectHttpQuotaSources(
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          { ...laptop, serverConfig: { providers: [], usageLimitSources: [quota] } },
+        ],
+      ]),
+    );
+    const [pool] = collectHttpQuotaPools(sources, now);
+    expect(pool).toMatchObject({
+      key: sources[0]?.key,
+      sourceLabel: "Gateway",
+      windows: [
+        {
+          id: "monthly",
+          kind: "monthly",
+          label: "Monthly budget",
+          usedPercent: 50,
+          remainingPercent: 50,
+          columns: [
+            { account: { displayName: "A" }, window: { usedPercent: 35 } },
+            { account: { displayName: "B" }, window: { usedPercent: 65 } },
+          ],
+        },
+      ],
+    });
   });
 
   it("names a failed account of a hub shared by two environments once", () => {
