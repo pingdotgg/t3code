@@ -3804,6 +3804,24 @@ it.live("only a trusted click lets a page offer text, separate from copy keys", 
         );
         expect(await copies(true)).toEqual(empty);
         expect(await copies(false)).toEqual(empty);
+
+        // One click activates every same-origin frame; a read must hold one frame's text, not all.
+        await page.route("https://copy.example/frame", (route) =>
+          route.fulfill({ contentType: "text/html", body: "<p>frame</p>" }),
+        );
+        await page.route("https://copy.example/frames", (route) =>
+          route.fulfill({
+            contentType: "text/html",
+            body: `<button onclick="for (let i = 0; i < frames.length; i++) frames[i].navigator.clipboard.writeText('framed')">Copy</button>
+              ${'<iframe src="/frame"></iframe>'.repeat(3)}`,
+          }),
+        );
+        await page.goto("https://copy.example/frames");
+        await page.waitForFunction("frames.length === 3");
+        await page.getByRole("button", { name: "Copy" }).click();
+        expect((await copies(true)).filter((copy) => copy?.text)).toEqual([
+          { text: "framed", host: "copy.example" },
+        ]);
       });
     }),
   ).pipe(Effect.provide(layer)),

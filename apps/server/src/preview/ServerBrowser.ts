@@ -695,7 +695,11 @@ export const recordCopies = async (cdp: CDPSession) => {
   });
 };
 
-/** Takes what each frame copied during a real copy key, or after a real click, from since to until. */
+/**
+ * Takes what each frame copied during a real copy key, or after a real click, from since to until.
+ * A click activates every same-origin frame, so frames are read one at a time up to the first
+ * text: a page of many frames cannot hand the server a copy from each at once.
+ */
 export const takeSessionCopies = async (
   cdp: CDPSession,
   click: boolean,
@@ -708,28 +712,30 @@ export const takeSessionCopies = async (
     node.frame.id,
     ...(node.childFrames ?? []).flatMap(frameIds),
   ];
-  return Promise.all(
-    frameIds(tree.frameTree).map((frameId) =>
-      cdp
-        .send("Page.createIsolatedWorld", { frameId, worldName: CLIPBOARD_WORLD })
-        .then(({ executionContextId }) =>
-          cdp.send("Runtime.evaluate", {
-            contextId: executionContextId,
-            expression: `globalThis.takeCopy?.(${click}, ${since}, ${until})`,
-            returnByValue: true,
-          }),
-        )
-        .then(
-          ({ result }) => {
-            const copy = asRecord(result.value);
-            return typeof copy?.text === "string" && typeof copy.host === "string"
-              ? { text: copy.text, host: copy.host }
-              : null;
-          },
-          () => null,
-        ),
-    ),
-  );
+  const copies: Array<{ text: string; host: string } | null> = [];
+  for (const frameId of frameIds(tree.frameTree)) {
+    const copy = await cdp
+      .send("Page.createIsolatedWorld", { frameId, worldName: CLIPBOARD_WORLD })
+      .then(({ executionContextId }) =>
+        cdp.send("Runtime.evaluate", {
+          contextId: executionContextId,
+          expression: `globalThis.takeCopy?.(${click}, ${since}, ${until})`,
+          returnByValue: true,
+        }),
+      )
+      .then(
+        ({ result }) => {
+          const value = asRecord(result.value);
+          return typeof value?.text === "string" && typeof value.host === "string"
+            ? { text: value.text, host: value.host }
+            : null;
+        },
+        () => null,
+      );
+    copies.push(copy);
+    if (copy && copy.text.length > 0) break;
+  }
+  return copies;
 };
 
 const make = Effect.gen(function* () {
@@ -2090,13 +2096,14 @@ const make = Effect.gen(function* () {
     await recordCopies(cdp).catch(Function.constVoid);
   };
 
+  // Sessions too are read one at a time, so a read holds at most one frame's text.
   const takeCopy = async (tab: ServerTab, click: boolean, since: number, until: number) => {
-    const copies = await Promise.all(
-      [tab.cdp, ...tab.frameSessions.values()].map((cdp) =>
-        takeSessionCopies(cdp, click, since, until),
-      ),
-    );
-    return copies.flat().find((copy) => copy !== null && copy.text.length > 0);
+    for (const cdp of [tab.cdp, ...tab.frameSessions.values()]) {
+      const copies = await takeSessionCopies(cdp, click, since, until);
+      const copied = copies.find((copy) => copy !== null && copy.text.length > 0);
+      if (copied) return copied;
+    }
+    return undefined;
   };
 
   /** Offers this viewer what the page copies after its click, until another click or a control change. */
