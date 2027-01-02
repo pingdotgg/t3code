@@ -1506,7 +1506,6 @@ function TerminalSessionViewport({
           onQueryChange={changeFindQuery}
           onStep={stepFind}
           onClose={closeFind}
-          // Over the drawer's split, new and close buttons, which share this corner.
           className="top-2 right-2"
         />
       ) : null}
@@ -1559,6 +1558,7 @@ function FloatingTerminalToolbar({ children }: { children: ReactNode }) {
 
 interface TerminalActionButtonProps {
   label: string;
+  tooltipSide?: "left" | "bottom";
   className: string;
   onClick: () => void;
   children: ReactNode;
@@ -1567,17 +1567,20 @@ interface TerminalActionButtonProps {
 
 function TerminalActionButton({
   label,
+  tooltipSide = "bottom",
   className,
   onClick,
   children,
   disabled,
 }: TerminalActionButtonProps) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
   return (
     <Popover>
       <PopoverTrigger
         openOnHover
         render={
           <button
+            ref={buttonRef}
             type="button"
             className={cn(className, disabled && "opacity-64 cursor-not-allowed")}
             onClick={disabled ? undefined : onClick}
@@ -1590,8 +1593,9 @@ function TerminalActionButton({
       </PopoverTrigger>
       <PopoverPopup
         tooltipStyle
-        side="bottom"
-        sideOffset={6}
+        side={tooltipSide}
+        // In a short drawer the buttons wrap. Keep the label clear of every column.
+        sideOffset={tooltipSide === "left" ? () => 6 + (buttonRef.current?.offsetLeft ?? 0) : 6}
         align="center"
         className="pointer-events-none select-none"
       >
@@ -1970,6 +1974,7 @@ export default function ThreadTerminalDrawer({
     (normalizedTerminalIds.length > 0 ? [resolvedActiveTerminalId] : []);
   const splitDirection =
     resolvedTerminalGroups[resolvedActiveGroupIndex]?.splitDirection ?? "horizontal";
+  const hasSingleTerminal = normalizedTerminalIds.length === 1;
   const hasTerminalSidebar = normalizedTerminalIds.length > 1;
   const showGroupHeaders =
     resolvedTerminalGroups.length > 1 ||
@@ -1999,6 +2004,7 @@ export default function ThreadTerminalDrawer({
     : gt`Close Terminal`;
   const hideTerminalButton = onHideTerminal && (
     <TerminalActionButton
+      tooltipSide={hasSingleTerminal ? "left" : "bottom"}
       className={
         hasTerminalSidebar
           ? "inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 transition-colors hover:bg-accent/70"
@@ -2141,7 +2147,8 @@ export default function ThreadTerminalDrawer({
   );
 
   const drawerClassName = cn(
-    "relative flex min-w-0 flex-col overflow-hidden bg-background",
+    "relative flex min-w-0 overflow-hidden bg-background",
+    hasSingleTerminal ? "flex-row-reverse" : "flex-col",
     isPanel ? "h-full flex-1" : "z-45 shrink-0 border-t border-foreground/17",
   );
 
@@ -2187,9 +2194,11 @@ export default function ThreadTerminalDrawer({
     >
       {resizeHandle}
 
-      {!hasTerminalSidebar && (
-        <FloatingTerminalToolbar>
+      {hasSingleTerminal && (
+        // Vertical writing mode, not flex-col: Firefox does not widen a wrapped flex column, so it clips buttons in short drawers.
+        <div className="relative mt-1.5 flex shrink-0 flex-wrap items-center gap-y-0.5 divide-y divide-border/70 border-l border-border/70 [writing-mode:vertical-lr] any-pointer-coarse:mt-4">
           <TerminalActionButton
+            tooltipSide="left"
             disabled={!canOperateTerminal}
             className={`p-1 text-foreground/90 transition-colors ${
               hasReachedSplitLimit
@@ -2201,8 +2210,8 @@ export default function ThreadTerminalDrawer({
           >
             <SquareSplitHorizontal className="size-3.25" />
           </TerminalActionButton>
-          <div className="h-4 w-px bg-border/80" />
           <TerminalActionButton
+            tooltipSide="left"
             disabled={!canOperateTerminal}
             className={`p-1 text-foreground/90 transition-colors ${
               hasReachedSplitLimit
@@ -2214,8 +2223,8 @@ export default function ThreadTerminalDrawer({
           >
             <SquareSplitVertical className="size-3.25" />
           </TerminalActionButton>
-          <div className="h-4 w-px bg-border/80" />
           <TerminalActionButton
+            tooltipSide="left"
             disabled={!canOperateTerminal}
             className="p-1 text-foreground/90 transition-colors hover:bg-accent"
             onClick={onNewTerminalAction}
@@ -2223,8 +2232,8 @@ export default function ThreadTerminalDrawer({
           >
             <Plus className="size-3.25" />
           </TerminalActionButton>
-          <div className="h-4 w-px bg-border/80" />
           <TerminalActionButton
+            tooltipSide="left"
             disabled={!canOperateTerminal}
             className="p-1 text-foreground/90 transition-colors hover:bg-accent"
             onClick={() => confirmCloseTerminal(resolvedActiveTerminalId)}
@@ -2232,12 +2241,11 @@ export default function ThreadTerminalDrawer({
           >
             <Trash2 className="size-3.25" />
           </TerminalActionButton>
-          {hideTerminalButton && <div className="h-4 w-px bg-border/80" />}
           {hideTerminalButton}
-        </FloatingTerminalToolbar>
+        </div>
       )}
 
-      <div className="min-h-0 w-full flex-1">
+      <div className="min-h-0 min-w-0 flex-1">
         <div
           className={cn(
             "flex h-full min-h-0 bg-(--terminal-background)",
