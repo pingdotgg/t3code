@@ -1,5 +1,5 @@
 import { AppState, type AppStateStatus } from "react-native";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createAppUpdateDeferral,
@@ -282,6 +282,11 @@ describe("installAppUpdateChecks", () => {
 });
 
 describe("a downloaded update and dictation", () => {
+  afterEach(() => {
+    AppState.currentState = "active";
+    vi.mocked(AppState.addEventListener).mockReset();
+  });
+
   it.each([
     { name: "while transcribing", failFirst: false },
     { name: "with a failed recording kept for Retry", failFirst: true },
