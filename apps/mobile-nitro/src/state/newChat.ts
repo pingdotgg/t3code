@@ -214,7 +214,8 @@ export async function restoreUnsentNewChats(): Promise<void> {
     // With the drafts' text, so a thread's draft is never shown without its files.
     waitForComposerDraftsLoaded().then(restoreThreadDraftFiles),
     waitForReviewCommentsLoaded(),
-  ]);
+    // A failed read is tried again when the app is next opened.
+  ]).catch(() => [false]);
   if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
   const drafts = appAtomRegistry.get(composerDraftsAtom);
   for (const [key, { text, newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {

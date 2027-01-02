@@ -146,6 +146,7 @@ const unsentMessages = new Set<{
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
+let readFailed = false;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let retryNeeded = false;
@@ -179,9 +180,36 @@ function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
   return Option.isSome(files) ? files.value.newChatPicks.attachments : [];
 }
 
+/** Puts a saved draft's text and files ahead of what its composer holds already. */
+function mergeDraft(
+  existing: ComposerDraft | undefined,
+  draft: Omit<ComposerDraft, "newChatFromCache">,
+): ComposerDraft {
+  const newChat = existing?.newChat ?? draft.newChat;
+  const files =
+    existing?.files && draft.files
+      ? {
+          ...existing.files,
+          attachments: mergeSavedDraftAttachments(
+            existing.files.attachments,
+            draft.files.attachments,
+          ),
+        }
+      : (existing?.files ?? draft.files);
+  const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
+  return {
+    ...(existing
+      ? putAhead(existing, draft.text, draft.records)
+      : { text: draft.text, records: draft.records }),
+    ...(files ? { files } : {}),
+    ...(newChat ? { newChat, newChatFromCache: true } : {}),
+    ...(newChatPicks ? { newChatPicks } : {}),
+  };
+}
+
+/** Rejects when the file could not be read, so no save replaces it. The next call reads again. */
 function load() {
   loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
-    .catch(() => undefined)
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
@@ -189,31 +217,20 @@ function load() {
         const read = readSavedDrafts(document.value, decodeDraft);
         unreadableDrafts = read.unreadableDrafts;
         for (const [key, draft] of read.drafts) {
-          const records = draft.context?.records ?? [];
-          const existing = saved[key];
-          const newChat = existing?.newChat ?? draft.newChat;
-          const files =
-            existing?.files && draft.files
-              ? {
-                  ...existing.files,
-                  attachments: mergeSavedDraftAttachments(
-                    existing.files.attachments,
-                    draft.files.attachments,
-                  ),
-                }
-              : (existing?.files ?? draft.files);
-          const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
-          saved[key] = {
-            ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
-            ...(files ? { files } : {}),
-            ...(newChat ? { newChat, newChatFromCache: true } : {}),
-            ...(newChatPicks ? { newChatPicks } : {}),
-          };
+          const { context, ...rest } = draft;
+          saved[key] = mergeDraft(saved[key], { ...rest, records: context?.records ?? [] });
         }
       }
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
       const drafts = { ...saved, ...current };
+      // After a failed read they were made without seeing the saved draft, so both stay.
+      if (readFailed) {
+        for (const [key, draft] of Object.entries(saved)) {
+          const typed = current[key];
+          if (typed && !key.includes(QUEUED_EDIT_MARKER)) drafts[key] = mergeDraft(typed, draft);
+        }
+      }
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
       for (const [key, draft] of Object.entries(saved)) {
@@ -238,8 +255,17 @@ function load() {
       // Earlier builds left these files in the cache.
       keepDraftFiles(Object.values(drafts));
       void keepAttachmentFiles(unreadableDrafts.flatMap(({ draft }) => unreadableFiles(draft)));
+    })
+    .catch((cause: unknown) => {
+      loading = undefined;
+      readFailed = true;
+      throw cause;
     });
   return loading;
+}
+
+function startLoad() {
+  void load().catch(() => undefined);
 }
 
 function save() {
@@ -293,7 +319,7 @@ function save() {
           keepDraftFiles(Object.values(drafts));
         });
     })
-    // A failed write leaves the draft in memory; the next edit or flush writes again.
+    // A failed read or write leaves the draft in memory; the next edit or flush tries again.
     .catch(() => {
       retryNeeded = true;
       reportDraftSave(false);
@@ -319,7 +345,7 @@ export function flushComposerDrafts(): Promise<void> {
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
-  void load();
+  startLoad();
   const current = appAtomRegistry.get(state);
   appAtomRegistry.set(state, {
     ...current,
@@ -332,14 +358,14 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
-/** Resolves once the saved drafts file has been read into memory. */
+/** Resolves once the saved drafts file has been read into memory, and rejects if it cannot be. */
 export function waitForComposerDraftsLoaded(): Promise<void> {
   return load();
 }
 
 /** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
 export function useComposerDraftsReady(): boolean {
-  void load();
+  startLoad();
   return useAtomValue(state, (value) => value.ready);
 }
 
@@ -439,7 +465,7 @@ export function moveComposerDraft(from: string, to: string): void {
 
 // A removed environment's drafts go with it, its threads' and their queued edits'.
 clearWhenEnvironmentRemoved(async (environmentId) => {
-  await load();
+  await load().catch(() => undefined);
   for (const message of unsentMessages) {
     if (message.key.startsWith(`${environmentId}:`)) unsentMessages.delete(message);
   }

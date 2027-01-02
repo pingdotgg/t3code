@@ -35,10 +35,12 @@ const EMPTY: ReadonlyArray<PendingReviewComment> = [];
 
 const ReviewCommentsDocument = Schema.Struct({
   version: Schema.Literal(1),
-  comments: Schema.Record(Schema.String, Schema.Array(ReviewCommentContextRecord)),
+  comments: Schema.Record(Schema.String, Schema.Array(Schema.Unknown)),
 });
 const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(ReviewCommentsDocument));
 const encodeDocument = Schema.encodeUnknownSync(Schema.fromJsonString(ReviewCommentsDocument));
+const decodeRecord = Schema.decodeUnknownOption(ReviewCommentContextRecord);
+const encodeRecord = Schema.encodeSync(ReviewCommentContextRecord);
 
 const ThreadKey = Schema.Tuple([EnvironmentId, ThreadId]);
 const decodeThreadKey = Schema.decodeUnknownOption(Schema.fromJsonString(ThreadKey));
@@ -73,7 +75,10 @@ const pendingFamily = Atom.family((key: string) =>
   ),
 );
 
+// Comments this build cannot read, by thread. They are written back as they were read.
+let unreadableRecords: Readonly<Record<string, ReadonlyArray<unknown>>> = {};
 let loading: Promise<void> | undefined;
+let readFailed = false;
 let loaded = false;
 const clearedBeforeLoad = new Set<string>();
 const inFlight = new Map<string, { count: number }>();
@@ -99,25 +104,35 @@ function mergePendingComments(
   return merged;
 }
 
+/** Rejects when the file could not be read, so no save replaces it. The next call reads again. */
 function load(): Promise<void> {
   loading ??= Promise.resolve()
     .then(() => readDocumentFileMovedFromCache(t3Platform(), COMMENTS_FILE))
-    .catch(() => undefined)
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const current = appAtomRegistry.get(stateAtom);
       const next: Record<string, ReadonlyArray<PendingReviewComment>> = { ...current };
       let changed = false;
       if (document?._tag === "Some") {
+        const unreadable: Record<string, ReadonlyArray<unknown>> = {};
         for (const [key, records] of Object.entries(document.value.comments)) {
-          if (clearedBeforeLoad.has(key) || records.length === 0) continue;
-          const saved = records.map((record) => ({
-            reference: formatComposerContextReference(record),
-            record,
-          }));
+          if (clearedBeforeLoad.has(key)) continue;
+          const saved: PendingReviewComment[] = [];
+          const unread: unknown[] = [];
+          for (const value of records) {
+            const decoded = decodeRecord(value);
+            if (decoded._tag === "None") unread.push(value);
+            else {
+              const record = decoded.value;
+              saved.push({ reference: formatComposerContextReference(record), record });
+            }
+          }
+          if (unread.length > 0) unreadable[key] = unread;
+          if (saved.length === 0) continue;
           next[key] = mergePendingComments(saved, current[key] ?? EMPTY);
           changed = true;
         }
+        unreadableRecords = unreadable;
       }
       loaded = true;
       clearedBeforeLoad.clear();
@@ -125,8 +140,19 @@ function load(): Promise<void> {
         if (changed) appAtomRegistry.set(stateAtom, next);
         appAtomRegistry.set(readyAtom, true);
       });
+      // Comments added since the failed read have not been written.
+      if (readFailed && Object.keys(current).length > 0) void save();
+    })
+    .catch((cause: unknown) => {
+      loading = undefined;
+      readFailed = true;
+      throw cause;
     });
   return loading;
+}
+
+function startLoad() {
+  void load().catch(() => undefined);
 }
 
 function save(): Promise<void> {
@@ -134,17 +160,20 @@ function save(): Promise<void> {
   writes = writes
     .then(load)
     .then(() => {
-      const comments = Object.fromEntries(
-        Object.entries(appAtomRegistry.get(stateAtom)).flatMap(([key, items]) =>
-          items.length === 0 ? [] : [[key, items.map((item) => item.record)] as const],
-        ),
-      );
+      const comments: Record<string, ReadonlyArray<unknown>> = { ...unreadableRecords };
+      for (const [key, items] of Object.entries(appAtomRegistry.get(stateAtom))) {
+        if (items.length === 0) continue;
+        comments[key] = [
+          ...items.map((item) => encodeRecord(item.record)),
+          ...(unreadableRecords[key] ?? []),
+        ];
+      }
       return t3Platform().writeDocumentFile(
         COMMENTS_FILE,
         encodeDocument({ version: 1, comments }),
       );
     })
-    // A failed write leaves the comments in memory; the next edit writes again.
+    // A failed read or write leaves the comments in memory; the next edit tries again.
     .catch(() => undefined);
   return writes;
 }
@@ -154,7 +183,7 @@ function readPending(key: string): ReadonlyArray<PendingReviewComment> {
 }
 
 function setPending(key: string, next: ReadonlyArray<PendingReviewComment>): void {
-  void load();
+  startLoad();
   const current = appAtomRegistry.get(stateAtom);
   if (next.length === 0) {
     if (!(key in current)) return;
@@ -166,7 +195,7 @@ function setPending(key: string, next: ReadonlyArray<PendingReviewComment>): voi
   void save();
 }
 
-/** Resolves once saved review comments have been read into memory. */
+/** Resolves once saved review comments have been read into memory, and rejects if they cannot be. */
 export function waitForReviewCommentsLoaded(): Promise<void> {
   return load();
 }
@@ -192,7 +221,7 @@ export function moveReviewComments(from: ScopedThreadRef, to: ScopedThreadRef): 
 
 /** The review comments the thread's next message carries, as apps/mobile adds them to its draft. */
 export function pendingReviewCommentsAtom(ref: ScopedThreadRef) {
-  void load();
+  startLoad();
   return pendingFamily(threadKey(ref));
 }
 
@@ -344,7 +373,7 @@ export function takeReviewComments(
 }
 
 clearWhenEnvironmentRemoved(async (environmentId) => {
-  await load();
+  await load().catch(() => undefined);
   for (const key of inFlight.keys()) {
     if (belongsToEnvironment(key, environmentId)) inFlight.delete(key);
   }
@@ -357,6 +386,12 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
       continue;
     }
     next[key] = comments;
+  }
+  const unreadable = Object.entries(unreadableRecords);
+  const kept = unreadable.filter(([key]) => !belongsToEnvironment(key, environmentId));
+  if (kept.length < unreadable.length) {
+    unreadableRecords = Object.fromEntries(kept);
+    changed = true;
   }
   if (!changed) return;
   appAtomRegistry.set(stateAtom, next);

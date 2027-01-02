@@ -16,6 +16,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 const {
+  failedReads,
   writeDocumentFile,
   showAlert,
   removeCacheFiles,
@@ -26,6 +27,7 @@ const {
   setComposerModelSelection,
   selectThreadModel,
 } = vi.hoisted(() => ({
+  failedReads: { left: 0 },
   unreadableDraft: {
     text: "Saved by another build",
     context: { version: 999 },
@@ -63,8 +65,12 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "00000000-0000-4000-8000-000000000001",
   t3Platform: () => ({
-    readDocumentFile: async () =>
-      JSON.stringify({
+    readDocumentFile: async () => {
+      if (failedReads.left > 0) {
+        failedReads.left -= 1;
+        throw new Error("EPERM");
+      }
+      return JSON.stringify({
         version: 1,
         unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
         drafts: {
@@ -78,10 +84,12 @@ vi.mock("../platform/native.ts", () => ({
           },
           "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
           "env:typing": { text: "Unsent draft" },
+          "env:unread-at-first": { text: "Saved before the failed read" },
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
-      }),
+      });
+    },
     writeDocumentFile,
     removeCacheFiles,
     keepCacheFiles,
@@ -483,4 +491,26 @@ it("returns the picked model with the edit's text when the run starts", () => {
 
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
   expect(setComposerModelSelection).toHaveBeenCalledWith(target, pickedModel);
+});
+
+it("keeps saved drafts and the text typed meanwhile when the file cannot be read at first", async () => {
+  // As a fresh launch.
+  vi.resetModules();
+  const launched = await import("./composerDrafts.ts");
+  failedReads.left = 1;
+  await expect(launched.waitForComposerDraftsLoaded()).rejects.toThrow("EPERM");
+  failedReads.left = 2;
+  launched.setComposerDraftText("env:new", "Typed while unreadable");
+  launched.setComposerDraftText("env:unread-at-first", "Typed in the same thread");
+  writeDocumentFile.mockClear();
+  await launched.flushComposerDrafts();
+  expect(writeDocumentFile).not.toHaveBeenCalled();
+
+  failedReads.left = 0;
+  await launched.flushComposerDrafts();
+  expect(JSON.parse(writeDocumentFile.mock.lastCall![1]).drafts).toMatchObject({
+    "env:typing": { text: "Unsent draft" },
+    "env:new": { text: "Typed while unreadable" },
+    "env:unread-at-first": { text: "Saved before the failed read\n\nTyped in the same thread" },
+  });
 });

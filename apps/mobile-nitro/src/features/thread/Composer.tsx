@@ -977,12 +977,13 @@ export const Composer = memo(function Composer(props: {
     latestReplaceDraft.current = replaceDraft;
   });
 
-  // A composer that opened before the saved drafts were read takes its own once they are.
+  // A composer that opened before the saved drafts were read takes its own once they are, with what
+  // was typed meanwhile.
   const draftsReady = useComposerDraftsReady();
   useEffect(() => {
-    if (!draftsReady || draftRef.current !== "") return;
+    if (!draftsReady) return;
     const saved = readComposerDraft(draftKey).text;
-    if (saved !== "") latestReplaceDraft.current(saved);
+    if (saved !== "" && saved !== draftRef.current) latestReplaceDraft.current(saved);
   }, [draftsReady, draftKey]);
   // The native editor holds its own text, so it takes the other draft's when an edit opens or ends.
   const shownDraftKey = useRef(draftKey);

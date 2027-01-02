@@ -38,6 +38,7 @@ vi.mock("../platform/native.ts", () => ({
   randomUUID: storage.nextUuid,
   t3Platform: () => ({
     readDocumentFile: storage.readDocumentFile,
+    readCacheFile: async () => undefined,
     writeDocumentFile: storage.writeDocumentFile,
   }),
 }));
@@ -204,6 +205,38 @@ it("restores saved comments after restart and merges edits made before load fini
   expect(mergedJson).toContain("Saved before restart");
   expect(mergedJson).toContain("Added before load");
 });
+
+it.each(["a failed read", "a record this build cannot read"])(
+  "keeps saved comments when one is added after %s",
+  async (problem) => {
+    const first = await launch();
+    const savedRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("saved") };
+    let write = storage.nextWrite();
+    first.addReviewComment(savedRef, target, "Saved yesterday");
+    const document = JSON.parse(await write);
+    const future = { kind: "from-a-later-build" };
+    let gate: Promise<string | undefined> | undefined;
+    if (problem === "a failed read") {
+      gate = Promise.reject(new Error("EPERM"));
+      gate.catch(() => undefined);
+    } else Object.values<unknown[]>(document.comments)[0]!.push(future);
+    const raw = JSON.stringify(document);
+
+    const second = await launch(raw, gate);
+    if (gate) {
+      expect(second.addReviewComment(savedRef, target, "Typed while unreadable")).toBe(true);
+      await expect(second.waitForReviewCommentsLoaded()).rejects.toThrow("EPERM");
+      storage.reset(raw);
+    }
+    write = storage.nextWrite();
+    const ref = { ...savedRef, threadId: ThreadId.make("new") };
+    expect(second.addReviewComment(ref, target, "Typed today")).toBe(true);
+    const after = await write;
+    expect(after).toContain("Saved yesterday");
+    expect(after).toContain("Typed today");
+    expect(after).toContain(gate ? "Typed while unreadable" : future.kind);
+  },
+);
 
 it("moves pending comments to another thread, updates its draft keys, and saves the move", async () => {
   const {

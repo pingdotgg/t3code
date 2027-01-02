@@ -52,14 +52,16 @@ onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unanswer
   const drafts = appAtomRegistry.get(userInputDraftsAtom);
   const unsentAnswers = unsentCustomAnswers(drafts, environmentId, threadId, unansweredRequestIds);
   if (unsentAnswers.length > 0) {
-    void waitForComposerDraftsLoaded().then(() => {
-      const text = readComposerDraft(`${environmentId}:${threadId}`).text;
-      queueComposerDraft(
-        { environmentId, threadId },
-        appendUnsentAnswers(text, unsentAnswers),
-        "append",
-      );
-    });
+    void waitForComposerDraftsLoaded()
+      .catch(() => undefined)
+      .then(() => {
+        const text = readComposerDraft(`${environmentId}:${threadId}`).text;
+        queueComposerDraft(
+          { environmentId, threadId },
+          appendUnsentAnswers(text, unsentAnswers),
+          "append",
+        );
+      });
   }
   const pruned = pruneResolvedUserInputDrafts(drafts, environmentId, threadId, pendingRequestIds);
   if (pruned !== drafts) appAtomRegistry.set(userInputDraftsAtom, pruned);
@@ -106,10 +108,12 @@ export function selectUserInputOption(
   });
   // The typed text is the user's own words: keep it in the thread's composer, not nowhere.
   if (displaced) {
-    void waitForComposerDraftsLoaded().then(() => {
-      const text = readComposerDraft(`${ref.environmentId}:${ref.threadId}`).text;
-      queueComposerDraft(ref, appendUnsentAnswers(text, [displaced]), "append");
-    });
+    void waitForComposerDraftsLoaded()
+      .catch(() => undefined)
+      .then(() => {
+        const text = readComposerDraft(`${ref.environmentId}:${ref.threadId}`).text;
+        queueComposerDraft(ref, appendUnsentAnswers(text, [displaced]), "append");
+      });
   }
 }
 
