@@ -1687,6 +1687,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               serverUrl: "https://gmailmcp.googleapis.com/mcp/v1",
               oauth: { clientId: "client-id", clientSecret: "hand-edited-secret" },
             },
+            github: {
+              httpUrl: "https://api.githubcopilot.com/mcp/",
+              headers: { Authorization: "Bearer ${GITHUB_MCP_PAT}" },
+            },
             docs: {
               command: "npx",
               args: ["-y", "docs-mcp"],
@@ -1723,6 +1727,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
                 clientId: "client-id",
                 clientSecret: { value: "hand-edited-secret", sensitive: true },
               },
+            },
+          },
+          github: {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://api.githubcopilot.com/mcp/",
+              headers: [
+                { name: "Authorization", value: "Bearer ${GITHUB_MCP_PAT}", sensitive: true },
+              ],
             },
           },
           docs: {
