@@ -4030,6 +4030,42 @@ it.layer(
       }),
     );
 
+    it.effect("recovers Claude windows when the CLI reports available but null limits", () =>
+      Effect.gen(function* () {
+        const status = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          () =>
+            claudeCapabilities({ apiKeySource: "none", subscriptionType: "pro" })().pipe(
+              Effect.map((caps) => ({
+                ...caps,
+                usageCheckedAt: "2026-06-10T00:00:00.000Z",
+                usage: { rate_limits_available: true, rate_limits: null },
+              })),
+            ),
+          {},
+          undefined,
+          undefined,
+          undefined,
+          () =>
+            Effect.succeed({
+              checkedAt: "2026-06-10T00:04:00.000Z",
+              resetCredits: undefined,
+              rateLimits: {
+                five_hour: { utilization: 100, resets_at: null },
+                seven_day: { utilization: 14, resets_at: null },
+              },
+            }),
+        );
+        assert.strictEqual(status.usageLimits?.checkedAt, "2026-06-10T00:04:00.000Z");
+        assert.deepStrictEqual(
+          status.usageLimits?.windows.map((window) => window.usedPercent),
+          [100, 14],
+        );
+      }).pipe(
+        Effect.provide(layerMockSpawner(() => ({ stdout: "2.1.358\n", stderr: "", code: 0 }))),
+      ),
+    );
+
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(

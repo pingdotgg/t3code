@@ -43,6 +43,7 @@ import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkClaudeProviderStatus,
+  hasApiKey,
   makePendingClaudeProvider,
   probeClaudeCapabilities,
   readClaudeLaunchArgProbeSettings,
@@ -175,7 +176,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
     const continuationGroupKey = yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv);
     const credentialKey = yield* makeClaudeCredentialKey(effectiveConfig, processEnv);
-    const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
+    const settingsDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
+    const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv, stateDir);
     const platform = yield* HostProcess.Platform;
     const savedLoginKey = platform === "darwin" ? configDir : credentialKey;
     const accountConfigPath = yield* ClaudeResetCredits.claudeAccountConfigPath(
@@ -348,10 +350,17 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     });
     // The probe must use the same launch settings as the credential recorded on its result.
     const readProbeCredential = Effect.gen(function* () {
-      if (!effectiveConfig.enabled) return { key: undefined, launch: undefined };
+      if (!effectiveConfig.enabled)
+        return { key: undefined, launch: undefined, savedLogin: undefined };
       const launch = yield* readClaudeLaunchArgProbeSettings(effectiveConfig, stateDir);
       const hash = yield* tokenHash(launch.authEnv);
-      return { key: hash ? `token:${hash}` : undefined, launch };
+      const savedLogin =
+        !hash && (yield* usageAccess)
+          ? yield* ClaudeResetCredits.readLoginFingerprint(configDir).pipe(
+              Effect.provideService(Digest.Digest, digest),
+            )
+          : undefined;
+      return { key: hash ? `token:${hash}` : undefined, launch, savedLogin };
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -424,7 +433,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           // Only fresh usage earns the TTL; failures, fallbacks and usage-less probes retry.
           Exit.isSuccess(exit) &&
           exit.value._tag === "fresh" &&
-          exit.value.capabilities.usage !== undefined
+          exit.value.capabilities.usage !== undefined &&
+          // A later OAuth read can belong to a different login. Re-probe the identity first.
+          (!exit.value.capabilities.usage.rate_limits_available ||
+            exit.value.capabilities.usage.rate_limits !== null)
             ? CAPABILITIES_PROBE_TTL
             : Duration.zero,
       },
@@ -445,15 +457,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const checkProvider = readProbeCredential.pipe(
       Effect.tap(
         Effect.fnUntraced(function* (next) {
-          if (next.key !== credential.key) {
+          if (next.key !== credential.key || next.savedLogin !== credential.savedLogin) {
             yield* Ref.set(lastGoodCapabilities, undefined);
             yield* Cache.invalidateAll(capabilitiesProbeCache);
           }
           credential = next;
         }),
       ),
-      Effect.andThen(catalogService.refreshInBackground),
-      Effect.andThen(
+      Effect.tap(catalogService.refreshInBackground),
+      Effect.flatMap((probe) =>
         modelCatalog.pipe(
           Effect.flatMap((catalog) =>
             checkClaudeProviderStatus(
@@ -468,7 +480,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                 usageAccess.pipe(
                   Effect.flatMap((allowed) =>
                     allowed
-                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+                      ? ClaudeResetCredits.readClaudeOAuthUsage(
+                          configDir,
+                          version,
+                          probe.savedLogin,
+                        ).pipe(Effect.provideService(Digest.Digest, digest))
                       : Effect.undefined,
                   ),
                   Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -518,7 +534,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       const capabilities = probed.success;
       const usesSavedOAuth =
         Boolean(capabilities.subscriptionType) &&
-        !capabilities.apiKeySource &&
+        !hasApiKey(capabilities.apiKeySource) &&
         !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim() &&
         !usesOauthToken(capabilities);
       const workspaceId = usesSavedOAuth ? yield* readOrganizationId(capabilities) : undefined;
@@ -546,15 +562,37 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           ...(auth ? { auth } : {}),
         };
       }
-      const usageLimits = yield* recordClaudeUsageResponse(scopedLimitNames, {
-        response: capabilities.usage,
-        checkedAt: capabilities.usageCheckedAt ?? checkedAt,
-      });
+      const cliLimits = capabilities.usage.rate_limits
+        ? yield* recordClaudeUsageResponse(scopedLimitNames, {
+            response: capabilities.usage,
+            checkedAt: capabilities.usageCheckedAt ?? checkedAt,
+          })
+        : undefined;
       // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
-      const resetCredits =
-        usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
-          ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+      const oauth =
+        usesSavedOAuth &&
+        capabilities.usage.rate_limits_available &&
+        version &&
+        (yield* usageAccess)
+          ? yield* ClaudeResetCredits.readClaudeOAuthUsage(
+              configDir,
+              version,
+              reading.savedLogin,
+            ).pipe(Effect.provideService(Digest.Digest, digest))
           : undefined;
+      const usageLimits =
+        cliLimits ??
+        (yield* recordClaudeUsageResponse(scopedLimitNames, {
+          response:
+            !capabilities.usage.rate_limits && oauth
+              ? { ...capabilities.usage, rate_limits: oauth.rateLimits }
+              : capabilities.usage,
+          checkedAt:
+            !capabilities.usage.rate_limits && oauth?.rateLimits
+              ? oauth.checkedAt
+              : (capabilities.usageCheckedAt ?? checkedAt),
+        }));
+      const resetCredits = usageLimits.unavailable ? undefined : oauth?.resetCredits;
       return {
         usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
         ...(auth ? { auth } : {}),
@@ -725,7 +763,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.flatMap(({ resolveClaudeModeAvailability }) =>
             resolveClaudeModeAvailability({
               settings: effectiveConfig,
-              homePath: configDir,
+              homePath: settingsDir,
               customHome,
               cwd,
               fileSystem,

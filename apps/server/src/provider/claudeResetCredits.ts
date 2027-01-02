@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Digest from "effect/crypto/Digest";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -21,7 +22,13 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const COMPLETE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 const Credentials = Schema.Struct({
-  claudeAiOauth: Schema.optional(Schema.Struct({ accessToken: Schema.optional(Schema.String) })),
+  claudeAiOauth: Schema.optional(
+    Schema.Struct({
+      accessToken: Schema.optional(Schema.String),
+      accountUuid: Schema.optional(Schema.Unknown),
+      organizationUuid: Schema.optional(Schema.Unknown),
+    }),
+  ),
 });
 const Config = Schema.Struct({
   oauthAccount: Schema.optional(
@@ -47,7 +54,17 @@ const CedarEmber = Schema.Struct({
   grants: Schema.optional(Schema.Array(Schema.Unknown)),
   next_grant_id: Schema.optional(Schema.NullOr(Schema.String)),
 });
+const UsageWindow = Schema.optional(
+  Schema.NullOr(
+    Schema.Struct({
+      utilization: Schema.NullOr(Schema.Finite),
+      resets_at: Schema.NullOr(Schema.String),
+    }),
+  ),
+);
 const UsageResponse = Schema.Struct({
+  five_hour: UsageWindow,
+  seven_day: UsageWindow,
   cedar_ember: Schema.optional(Schema.NullOr(Schema.Unknown)),
 });
 const decodeCedarEmber = Schema.decodeUnknownOption(CedarEmber);
@@ -193,14 +210,29 @@ const readJson = Effect.fn("claudeResetCredits.readJson")(function* <S extends S
   );
 });
 
-const readAccessToken = Effect.fn("claudeResetCredits.readAccessToken")(function* (
+const readSavedLogin = Effect.fn("claudeResetCredits.readSavedLogin")(function* (
   configDir: string,
 ) {
   if ((yield* HostProcess.Platform) === "darwin") return undefined;
   const path = yield* Path.Path;
   const credentials = yield* readJson(Credentials, path.join(configDir, ".credentials.json"));
-  return credentials.claudeAiOauth?.accessToken?.trim() || undefined;
+  const login = credentials.claudeAiOauth;
+  const token = login?.accessToken?.trim();
+  if (!token) return undefined;
+  const { accountUuid, organizationUuid } = login ?? {};
+  // Claude Code can rotate the token mid-probe; the account and organization stay the same.
+  const identity =
+    typeof accountUuid === "string" &&
+    accountUuid &&
+    typeof organizationUuid === "string" &&
+    organizationUuid
+      ? `account:${accountUuid}:${organizationUuid}`
+      : `token:${token}`;
+  return { token, identity };
 });
+
+const readAccessToken = (configDir: string) =>
+  readSavedLogin(configDir).pipe(Effect.map((login) => login?.token));
 
 const withClaudeHeaders = (token: string, version: string) =>
   HttpClientRequest.setHeaders({
@@ -209,23 +241,44 @@ const withClaudeHeaders = (token: string, version: string) =>
     "user-agent": `claude-cli/${version} (external, cli)`,
   });
 
-export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
-  function* (configDir: string, version: string) {
-    const token = yield* readAccessToken(configDir);
-    if (!token) return undefined;
+const fingerprint = (identity: string) =>
+  Effect.flatMap(Digest.Digest, (digest) =>
+    digest.digestHex(Digest.sha256, new TextEncoder().encode(identity)),
+  );
+
+// Bind the probe to the saved login without retaining the token in the cache.
+export const readLoginFingerprint = (configDir: string) =>
+  readSavedLogin(configDir).pipe(
+    Effect.flatMap((login) => (login ? fingerprint(login.identity) : Effect.undefined)),
+    Effect.orElseSucceed(() => undefined),
+  );
+
+export const readClaudeOAuthUsage = Effect.fn("readClaudeOAuthUsage")(
+  function* (configDir: string, version: string, expected: string | undefined) {
+    if (!expected) return undefined;
+    const login = yield* readSavedLogin(configDir);
+    if (!login || (yield* fingerprint(login.identity)) !== expected) return undefined;
     const client = yield* HttpClient.HttpClient;
+    // A live update received during the request must win over this snapshot.
+    const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const response = yield* client.execute(
       HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
         urlParams: { cedar_ember: "1", skip_spend: "1" },
-      }).pipe(withClaudeHeaders(token, version)),
+      }).pipe(withClaudeHeaders(login.token, version)),
     );
     const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
-    return claudeResetCreditsToContract(
-      body.cedar_ember,
-      DateTime.toEpochMillis(yield* DateTime.now),
-    );
+    const now = yield* DateTime.now;
+    return {
+      checkedAt,
+      rateLimits:
+        typeof body.five_hour?.utilization === "number" ||
+        typeof body.seven_day?.utilization === "number"
+          ? { five_hour: body.five_hour ?? null, seven_day: body.seven_day ?? null }
+          : null,
+      resetCredits: claudeResetCreditsToContract(body.cedar_ember, DateTime.toEpochMillis(now)),
+    };
   },
   Effect.timeout("10 seconds"),
   Effect.orElseSucceed(() => undefined),

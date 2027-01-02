@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Digest from "effect/crypto/Digest";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as UrlParams from "effect/http/UrlParams";
@@ -74,7 +75,88 @@ describe("claudeResetCreditsToContract", () => {
   });
 });
 
-effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
+const readUsage = (configDir: string) =>
+  ClaudeResetCredits.readLoginFingerprint(configDir).pipe(
+    Effect.flatMap((expected) =>
+      ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0", expected),
+    ),
+    Effect.provide(Digest.layerWebCrypto),
+  );
+
+effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
+  it.effect("follows a token refresh but rejects another account or organization", () =>
+    Effect.gen(function* () {
+      const { configDir } = yield* writeLogin;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const save = (accessToken: string, accountUuid: string, organizationUuid: string) =>
+        fs.writeFileString(
+          path.join(configDir, ".credentials.json"),
+          `{"claudeAiOauth":{"accessToken":"${accessToken}","accountUuid":"${accountUuid}","organizationUuid":"${organizationUuid}"}}`,
+        );
+      const sent: Array<string | undefined> = [];
+      const client = HttpClient.make((request) => {
+        sent.push(request.headers.authorization);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({ five_hour: { utilization: 42, resets_at: null } }),
+          ),
+        );
+      });
+      yield* save("before", "account-1", "org-1");
+      const expected = yield* ClaudeResetCredits.readLoginFingerprint(configDir);
+      const read = ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0", expected).pipe(
+        Effect.provideService(HttpClient.HttpClient, client),
+      );
+      yield* save("refreshed", "account-1", "org-1");
+      expect((yield* read)?.rateLimits?.five_hour?.utilization).toBe(42);
+      yield* save("other", "account-2", "org-1");
+      expect(yield* read).toBeUndefined();
+      yield* save("other", "account-1", "org-2");
+      expect(yield* read).toBeUndefined();
+      // Logins saved without account IDs are bound to the token itself.
+      const saveToken = (accessToken: string) =>
+        fs.writeFileString(
+          path.join(configDir, ".credentials.json"),
+          `{"claudeAiOauth":{"accessToken":"${accessToken}"}}`,
+        );
+      yield* saveToken("before");
+      const tokenOnly = yield* ClaudeResetCredits.readLoginFingerprint(configDir);
+      expect(tokenOnly).toBeDefined();
+      yield* saveToken("other");
+      expect(
+        yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0", tokenOnly).pipe(
+          Effect.provideService(HttpClient.HttpClient, client),
+        ),
+      ).toBeUndefined();
+      expect(sent).toEqual(["Bearer refreshed"]);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(Digest.layerWebCrypto),
+    ),
+  );
+
+  it.effect("keeps missing limits unavailable and accepts zero usage", () =>
+    Effect.gen(function* () {
+      const { configDir } = yield* writeLogin;
+      const read = (body: unknown) =>
+        readUsage(configDir).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HttpClient.HttpClient, respond(200, body)),
+        );
+      expect((yield* read({}))?.rateLimits).toBeNull();
+      expect(
+        (yield* read({ five_hour: null, seven_day: { utilization: null, resets_at: null } }))
+          ?.rateLimits,
+      ).toBeNull();
+      expect(
+        (yield* read({ seven_day: { utilization: 0, resets_at: null } }))?.rateLimits?.seven_day
+          ?.utilization,
+      ).toBe(0);
+    }),
+  );
+
   it.effect("reads the grants with the CLI's request", () =>
     Effect.gen(function* () {
       const { configDir } = yield* writeLogin;
@@ -89,16 +171,18 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
           HttpClientResponse.fromWeb(
             request,
             Response.json({
+              five_hour: { utilization: 42, resets_at: null },
               cedar_ember: { eligible: true, next_grant_id: "grant_a", grants: [grant({})] },
             }),
           ),
         );
       });
-      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
+      const credits = yield* readUsage(configDir).pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       );
-      expect(credits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
+      expect(credits?.rateLimits?.five_hour?.utilization).toBe(42);
+      expect(credits?.resetCredits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
     }),
   );
 });
