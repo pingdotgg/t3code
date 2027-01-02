@@ -593,6 +593,7 @@ export const make = Effect.gen(function* () {
 
   // Line counts alone miss an edit that replaces a changed line, which leaves open diffs stale.
   // `lstat`, because Git diffs a symlink itself and not the file it points to.
+  // Untraced, because it is part of the `readLocalStatus` span.
   const withContentDigest = Effect.fnUntraced(function* (local: VcsStatusLocalResult) {
     const { files, rootPath } = local.workingTree;
     if (rootPath === undefined || files.length === 0) return local;

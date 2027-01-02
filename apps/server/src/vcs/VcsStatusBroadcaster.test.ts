@@ -2238,6 +2238,7 @@ it.effect(
   "omits workingTree.files for opt-in subscribers while serving cached files to full subscribers",
   () => {
     const state = newState();
+    delete state.fileSystem;
     state.currentLocalStatus = {
       ...baseLocalStatus,
       hasWorkingTreeChanges: true,
@@ -2341,6 +2342,27 @@ it.effect(
         );
         assert.isUndefined(fullUpdate.local.workingTree.filesOmitted);
       }
+
+      // An edit at identical line counts must move contentDigest, or open diffs stay stale.
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const rootPath = yield* fs.makeTempDirectoryScoped();
+      const { workingTree } = state.currentLocalStatus;
+      state.currentLocalStatus = {
+        ...state.currentLocalStatus,
+        workingTree: { ...workingTree, rootPath },
+      };
+      const digestAfterWriting = Effect.fnUntraced(function* (text: string) {
+        yield* fs.writeFileString(path.join(rootPath, "a.ts"), text);
+        yield* b.refreshLocalStatus("/repo");
+        const [update] = yield* summaryPull;
+        return update?._tag === "localUpdated" ? update.local.workingTree.contentDigest : undefined;
+      });
+      const firstEdit = yield* digestAfterWriting("first\n");
+      assert.isDefined(firstEdit);
+      const secondEdit = yield* digestAfterWriting("second\n");
+      assert.isDefined(secondEdit);
+      assert.notEqual(secondEdit, firstEdit);
     }).pipe(Effect.provide(layerTestFor(state)));
   },
 );
