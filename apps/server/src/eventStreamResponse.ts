@@ -2,6 +2,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 // Cloudflare closes idle streams after about 100 seconds.
@@ -25,12 +26,13 @@ export const eventStreamResponse = <A>(
     Stream.flattenIterable,
   );
   const heartbeat = Stream.tick(HEARTBEAT_INTERVAL).pipe(Stream.map(() => ": ping\n\n"));
-  return HttpServerResponse.stream(
+  const response = HttpServerResponse.stream(
     data.pipe(Stream.merge(heartbeat, { haltStrategy: "left" }), Stream.encodeText),
-    {
-      contentType: "text/event-stream",
-      // no-transform keeps the compression middleware from buffering the stream.
-      headers: { "cache-control": "no-store, no-transform", "x-accel-buffering": "no" },
-    },
+    { contentType: "text/event-stream", headers: { "x-accel-buffering": "no" } },
   );
+  // The server compressor flushes each chunk. Set no-transform after it runs so
+  // proxies still leave the stream alone.
+  return HttpEffect.appendPreResponseHandler((_request, result) =>
+    Effect.succeed(HttpServerResponse.setHeader(result, "cache-control", "no-store, no-transform")),
+  ).pipe(Effect.as(response));
 };

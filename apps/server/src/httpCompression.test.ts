@@ -153,7 +153,7 @@ describe("HTTP compression and SSE stream delivery", () => {
   );
 
   it.effect(
-    "keeps SSE no-transform so relays and proxies cannot buffer it and flushes events before EOF",
+    "compresses SSE at the origin, keeps no-transform for proxies and flushes each event before EOF",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -165,7 +165,7 @@ describe("HTTP compression and SSE stream delivery", () => {
             HttpRouter.add(
               "GET",
               "/events",
-              Effect.sync(() => eventStreamResponse(Stream.fromQueue(events), encodeEvent)),
+              eventStreamResponse(Stream.fromQueue(events), encodeEvent),
             ),
             ServerHttp.layerHttpCompression,
           ).pipe(Layer.provideMerge(NodeHttpPlatform.layer));
@@ -198,12 +198,13 @@ describe("HTTP compression and SSE stream delivery", () => {
             catch: (cause) => new HttpCompressionTestError({ cause }),
           });
           expect(response.statusCode).toBe(200);
-          expect(response.headers["content-encoding"]).toBeUndefined();
+          expect(response.headers["content-encoding"]).toBe("zstd");
           expect(response.headers["cache-control"]).toBe("no-store, no-transform");
           expect(response.headers["x-accel-buffering"]).toBe("no");
 
+          const decompressor = decompressStreamFor("zstd");
           let buffer = "";
-          response.on("data", (chunk: Buffer) => {
+          decompressor.on("data", (chunk: Buffer) => {
             buffer += chunk.toString("utf8");
             for (;;) {
               const delimiter = buffer.indexOf("\n\n");
@@ -215,9 +216,10 @@ describe("HTTP compression and SSE stream delivery", () => {
               }
             }
           });
-          response.once("end", () => {
+          decompressor.once("end", () => {
             Queue.endUnsafe(receivedFrames);
           });
+          response.pipe(decompressor);
 
           const firstFrame = yield* Queue.take(receivedFrames);
           expect(firstFrame).toBe(`data: ${JSON.stringify(first)}`);

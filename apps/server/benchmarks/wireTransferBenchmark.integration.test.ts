@@ -989,9 +989,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const layerSseRoute = HttpRouter.add(
         "GET",
         "/api/benchmark/sse",
-        Effect.succeed(
-          eventStreamResponse(Stream.fromIterable(SSE_BENCHMARK_EVENTS), encodeSseBenchmarkEvent),
-        ),
+        eventStreamResponse(Stream.fromIterable(SSE_BENCHMARK_EVENTS), encodeSseBenchmarkEvent),
       );
 
       const BenchmarkWsRpcGroup = Ws.ServerConfigWsRpcGroup.merge(

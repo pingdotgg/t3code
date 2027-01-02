@@ -228,7 +228,7 @@ const streamRoute = HttpRouter.add(
         pruneOffWindowMessages,
       })
       .pipe(
-        Effect.map((events) => eventStreamResponse(events, encodeStreamEvent)),
+        Effect.flatMap((events) => eventStreamResponse(events, encodeStreamEvent)),
         Effect.catchTags({ GuestShareAccessError: errorResponse }),
       );
   }),
@@ -321,7 +321,7 @@ const commandOutputRoute = HttpRouter.add(
     if (!itemId) return yield* badRequest;
     const guestShares = yield* GuestShareService;
     return yield* guestShares.commandOutput(yield* sessionToken, itemId).pipe(
-      Effect.map((frames) => eventStreamResponse(frames, encodeOutputFrame)),
+      Effect.flatMap((frames) => eventStreamResponse(frames, encodeOutputFrame)),
       Effect.catchTags({ GuestShareAccessError: errorResponse }),
     );
   }),
