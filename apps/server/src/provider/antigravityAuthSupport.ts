@@ -962,9 +962,13 @@ export function makeAntigravityStdoutTransform(
                   "Antigravity sent a protocol line that is too large.",
                 );
               }
-              pending.push(part);
-              pendingBytes += part.byteLength;
-              if (newline !== -1) lines.push(finishLine());
+              if (newline !== -1 && pendingBytes === 0) {
+                lines.push(part);
+              } else {
+                pending.push(part);
+                pendingBytes += part.byteLength;
+                if (newline !== -1) lines.push(finishLine());
+              }
               offset = end;
             }
             return lines;
