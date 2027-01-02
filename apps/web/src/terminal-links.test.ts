@@ -41,6 +41,10 @@ describe("extractTerminalLinks", () => {
     ["app/a/b/(..)(..)photo/page.tsx:3:5", ["app/a/b/(..)(..)photo/page.tsx:3:5"]],
     ["(.)[id]/page.tsx:3:5", ["(.)[id]/page.tsx:3:5", "/page.tsx:3:5"]],
     ["routes/$id.tsx", ["routes/$id.tsx"]],
+    [
+      "file:///repo/(app)/a.mjs,file:///repo/b,c.ts",
+      ["file:///repo/(app)/a.mjs", "file:///repo/b,c.ts"],
+    ],
     ["گزارش‌ها/界.md", ["گزارش‌ها/界.md"]],
     [String.raw`C:\repo\a.ts:3`, [String.raw`C:\repo\a.ts:3`]],
   ])("finds the paths in %j", (line, paths) => {
