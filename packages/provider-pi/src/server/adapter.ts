@@ -2885,6 +2885,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             // Clear overflow failures only when compaction will retry; ordinary compaction must retain exhausted retries.
             if (event["willRetry"] === true) turn.failure = null;
+            turn.lastMessageUsage = undefined;
+            turn.lastLiveUsedTokens = null;
             turn.latestCompactionAfterTokens =
               nonNegativeInteger(result, "estimatedTokensAfter") ?? null;
             const summary = recordString(result, "summary");

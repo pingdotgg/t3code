@@ -25,13 +25,11 @@ import { ListSection } from "../../../components/ui/ListSection";
 import { Sheet } from "../../../components/ui/Sheet";
 import { SheetFormScrollView } from "../../../components/ui/SheetFormScrollView";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
-import { serverEnvironment } from "../../../state/server";
-import { useAtomCommand } from "../../../state/use-atom-command";
 import { SecretValueSections } from "../ProviderSecretSheets";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { MatrixListRow } from "./EnvironmentMatrix";
 import { saveFailure } from "./SourceControlProvidersSection";
-import { queueSettingsSave } from "../useSettingsWriter";
+import { saveEnvironmentSettings } from "../useSettingsWriter";
 
 const EMPTY_DRAFT: SecretSettingDraft = { sourceId: null, text: "" };
 
@@ -107,7 +105,6 @@ export function SourceControlCredentialSheet(props: {
   const [draft, setDraft] = useState(opened);
   const [problem, setProblem] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [open, setOpen] = useState(true);
   // An existing reference stays editable; picking a secret provider is not offered here.
   const { saved } = credential;
@@ -117,11 +114,7 @@ export function SourceControlCredentialSheet(props: {
   const send = async (patchOf: ReturnType<SourceControlCredential["patch"]>) => {
     setBusy(true);
     setProblem(undefined);
-    const result = await queueSettingsSave(
-      environmentId,
-      (latest) => patchOf(latest ?? settings),
-      (patch) => updateSettings({ environmentId, input: { patch } }),
-    );
+    const result = await saveEnvironmentSettings(environmentId, patchOf);
     setBusy(false);
     if (result._tag !== "Success") {
       setProblem(saveFailure(result, m));

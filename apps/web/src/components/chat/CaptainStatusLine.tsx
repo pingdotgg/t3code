@@ -18,11 +18,7 @@ export function CaptainStatusLine(props: {
       className="mx-auto flex h-10 w-full max-w-(--chat-content-max-width) items-start px-1 pt-1 text-xs text-muted-foreground"
     >
       {status.kind === "working" ? (
-        <span
-          role="status"
-          aria-label={captainStatusText(status, m)}
-          className="flex h-4 items-center gap-2"
-        >
+        <span className="relative flex h-4 items-center gap-2">
           <span ref={observeVisibleAnimation} aria-hidden className="flex gap-1.5">
             {[0, 1, 2].map((dot) => (
               <span
@@ -33,25 +29,35 @@ export function CaptainStatusLine(props: {
               />
             ))}
           </span>
-          {status.label}
+          {status.label ?? <span className="sr-only">{captainStatusText(status, m)}</span>}
         </span>
-      ) : status.kind === "threads" ? (
-        <span role="status" className="flex h-4 items-center gap-1.5 tabular-nums">
-          {status.needsYou ? (
-            <CircleHelpIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
-          ) : (
-            <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
-          )}
-          {status.label}
-        </span>
-      ) : (
+      ) : status.kind === "unanswered" ? (
         <span className="flex items-center gap-1.5">
           {captainStatusText(status, m)}
           <InlineButton onClick={props.onShowActivity}>
             <T>Show its activity</T>
           </InlineButton>
         </span>
-      )}
+      ) : null}
+      {/* ThreadActivityAnnouncer speaks the turn. This region stays mounted so that its text is a
+          change to it, which screen readers announce more reliably than a new region. */}
+      <span
+        role="status"
+        className={
+          status.kind === "threads" ? "flex h-4 items-center gap-1.5 tabular-nums" : undefined
+        }
+      >
+        {status.kind === "threads" ? (
+          <>
+            {status.needsYou ? (
+              <CircleHelpIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
+            ) : (
+              <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
+            )}
+            {status.label}
+          </>
+        ) : null}
+      </span>
     </div>
   );
 }
