@@ -140,6 +140,7 @@ const browserTestProject = {
       "effect/testing",
       "saxes",
       "@noble/ciphers/aes.js",
+      "@noble/hashes/argon2.js",
       "@noble/hashes/hmac.js",
       "@noble/hashes/legacy.js",
       "@noble/hashes/pbkdf2.js",
