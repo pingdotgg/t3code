@@ -8,6 +8,7 @@ import {
   type AuthSessionState,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -47,6 +48,7 @@ import {
   RemoteEnvironmentRowsSkeleton,
 } from "./CloudEnvironmentConnectList";
 import { TunnelLimitAlert } from "./TunnelUsage";
+import { ManagedControl } from "../ManagedPolicy";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Dialog } from "../ui/dialog";
@@ -96,8 +98,12 @@ function ConfiguredConnectOnboardingDialog() {
   );
   const canConfigureRelay = useEnvironmentCanConfigureRelay(primaryEnvironmentId);
   // A policy that turns Connect off leaves nothing to publish; reaching other devices still works.
-  const connectAllowed =
-    managedCapabilityDenial(usePrimaryManagedPolicy(), "connect") === undefined;
+  const policy = usePrimaryManagedPolicy();
+  const connectAllowed = managedCapabilityDenial(policy, "connect") === undefined;
+  const deviceApprovalManaged =
+    policy !== undefined && isManagedSettingPath(policy, "requireConnectDeviceApproval")
+      ? gt`Managed by ${{ organization: policy.organization }}.`
+      : undefined;
   const canReadRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayReadScope);
   const canWriteRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayWriteScope);
   const canManageRelay = canReadRelay && canWriteRelay && canConfigureRelay && connectAllowed;
@@ -290,6 +296,7 @@ function ConfiguredConnectOnboardingDialog() {
                 canRequireDeviceApproval ? requireDeviceApproval || deviceApprovalRequired : null
               }
               requireDeviceApprovalLocked={deviceApprovalRequired}
+              requireDeviceApprovalManaged={deviceApprovalManaged}
               onRequireDeviceApprovalChange={setRequireDeviceApproval}
               disabled={isApplying || !canManageRelay || linkStateData === null}
               operationError={controller.operationError ?? controller.linkState.error}
@@ -352,6 +359,7 @@ function PublishStep({
   publishAgentActivity,
   requireDeviceApproval,
   requireDeviceApprovalLocked,
+  requireDeviceApprovalManaged,
   onRequireDeviceApprovalChange,
   disabled,
   operationError,
@@ -365,6 +373,7 @@ function PublishStep({
   /** Null when this session cannot change who may connect. */
   readonly requireDeviceApproval: boolean | null;
   readonly requireDeviceApprovalLocked: boolean;
+  readonly requireDeviceApprovalManaged: string | undefined;
   readonly onRequireDeviceApprovalChange: (enabled: boolean) => void;
   readonly disabled: boolean;
   readonly operationError: string | null;
@@ -397,6 +406,7 @@ function PublishStep({
             description={gt`Devices that sign in to your T3 Connect account wait until someone already connected here approves them.`}
             checked={requireDeviceApproval}
             disabled={disabled || requireDeviceApprovalLocked}
+            managed={requireDeviceApprovalManaged}
             onCheckedChange={onRequireDeviceApprovalChange}
           />
         ) : null}
@@ -433,12 +443,14 @@ function OnboardingToggleRow({
   description,
   checked,
   disabled,
+  managed,
   onCheckedChange,
 }: {
   readonly title: string;
   readonly description: string;
   readonly checked: boolean;
   readonly disabled: boolean;
+  readonly managed?: string | undefined;
   readonly onCheckedChange: (enabled: boolean) => void;
 }) {
   return (
@@ -447,12 +459,14 @@ function OnboardingToggleRow({
         <p className="text-sm font-medium">{title}</p>
         <p className="mt-1 text-xs text-muted-foreground">{description}</p>
       </div>
-      <Switch
-        aria-label={title}
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={onCheckedChange}
-      />
+      <ManagedControl reason={managed}>
+        <Switch
+          aria-label={title}
+          checked={checked}
+          disabled={disabled}
+          onCheckedChange={onCheckedChange}
+        />
+      </ManagedControl>
     </div>
   );
 }
