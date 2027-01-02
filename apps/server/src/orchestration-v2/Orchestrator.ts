@@ -1394,6 +1394,24 @@ const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
 const DEFERRED_STEER_COMMAND_PREFIX = "command:deferred-steer:";
 
+function fromSameAgent(
+  message: OrchestrationV2ConversationMessage,
+  sender: Pick<OrchestrationV2ConversationMessage, "linkedSender" | "senderThreadId">,
+): boolean {
+  // Automatic wakes and completions are not messages the agent sent.
+  if (
+    message.createdBy !== "agent" ||
+    message.notification !== undefined ||
+    message.delegatedCompletion !== undefined
+  ) {
+    return false;
+  }
+  return sender.linkedSender !== undefined
+    ? message.linkedSender?.environmentId === sender.linkedSender.environmentId &&
+        message.linkedSender.threadId === sender.linkedSender.threadId
+    : message.linkedSender === undefined && message.senderThreadId === sender.senderThreadId;
+}
+
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
@@ -10465,28 +10483,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             queuedRuns.map((run) => run.userMessageId),
           )
           .pipe(mapDispatchError(command));
-        if (
-          [...queuedMessages.values()].some((message) => {
-            if (
-              message.createdBy !== "agent" ||
-              // Automatic wakes and completions are not messages the agent sent.
-              message.notification !== undefined ||
-              message.delegatedCompletion !== undefined
-            ) {
-              return false;
-            }
-            if (command.linkedSender !== undefined) {
-              return (
-                message.linkedSender?.environmentId === command.linkedSender.environmentId &&
-                message.linkedSender.threadId === command.linkedSender.threadId
-              );
-            }
-            return (
-              message.linkedSender === undefined &&
-              message.senderThreadId === command.senderThreadId
-            );
-          })
-        ) {
+        if ([...queuedMessages.values()].some((message) => fromSameAgent(message, command))) {
           dispatchMode = { type: "queue_after_active" };
         }
       }
@@ -16550,6 +16547,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.orElseSucceed(() => false),
           )
         : false;
+    // A skill can require its own turn after its sender's next report was already
+    // parked. Keep both in queue order without holding back the user or other workers.
+    if (
+      projection.thread.captain != null &&
+      queuedRun.steerWhenReadyRunId === command.targetRunId &&
+      command.commandId.startsWith(DEFERRED_STEER_COMMAND_PREFIX)
+    ) {
+      const hasEarlierReport = () => {
+        if (queuedMessage.createdBy !== "agent") return false;
+        const earlier = new Set<MessageId>();
+        for (const run of projection.runs) {
+          if (
+            run.status === "queued" &&
+            run.ordinal < queuedRun.ordinal &&
+            run.queueHeld !== true &&
+            run.explicitQueue !== true
+          ) {
+            earlier.add(run.userMessageId);
+          }
+        }
+        return (
+          earlier.size > 0 &&
+          projection.messages.some(
+            (message) => earlier.has(message.id) && fromSameAgent(message, queuedMessage),
+          )
+        );
+      };
+      if (needsOwnTurn || hasEarlierReport()) {
+        const { steerWhenReadyRunId: _, ...queued } = queuedRun;
+        yield* emitEvent({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: queued.id,
+          nodeId: queuedRootNode.id,
+          providerInstanceId: queued.providerInstanceId,
+          occurredAt: now,
+          payload: queued,
+        });
+        return;
+      }
+    }
     if (isCommand || needsOwnTurn || answerForAnotherSession || restartAttempt !== undefined) {
       if (command.unattended === true) return yield* unattendedRefusal;
       if (goalCommand !== null) {
@@ -16578,26 +16616,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           effects,
           { attemptId: restartAttempt, stale: staleRestart },
         );
-      }
-      // A skill cannot join this turn. Keep its place in the queue, but let later
-      // captain messages through once startup delivery has finished.
-      if (
-        needsOwnTurn &&
-        projection.thread.captain != null &&
-        queuedRun.steerWhenReadyRunId === command.targetRunId &&
-        command.commandId.startsWith(DEFERRED_STEER_COMMAND_PREFIX)
-      ) {
-        const { steerWhenReadyRunId: _, ...queued } = queuedRun;
-        yield* emitEvent({
-          type: "run.updated",
-          threadId: command.threadId,
-          runId: queued.id,
-          nodeId: queuedRootNode.id,
-          providerInstanceId: queued.providerInstanceId,
-          occurredAt: now,
-          payload: queued,
-        });
-        return;
       }
       const goal = projection.providerThreads.find(
         (candidate) => candidate.id === target?.providerThreadId,
