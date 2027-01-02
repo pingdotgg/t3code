@@ -104,6 +104,7 @@ vi.mock("expo-image-manipulator", () => ({
 }));
 vi.mock("./uuid", () => ({ uuidv4: () => "attachment-id" }));
 
+import { pickThemeFile } from "../features/settings/appearance/pickThemeFile";
 import {
   convertPastedFilesToAttachments,
   isComposerImageAttachment,
@@ -766,6 +767,24 @@ describe("composer file attachments", () => {
       error: "'archive.zip' exceeds the 50 MB attachment limit.",
     });
     expect(mocks.copy).not.toHaveBeenCalled();
+  });
+
+  it("refuses a huge Android theme file without the picker copying it into the cache", async () => {
+    vi.stubEnv("EXPO_OS", "android");
+    const hugeFileBytes = 4 * 1024 ** 3;
+    let bytesCopied = 0;
+    mocks.size.mockReturnValue(hugeFileBytes);
+    mocks.copyContentWithinLimit.mockResolvedValue(false);
+    mocks.pickFile.mockImplementation(async (options: { copyToCacheDirectory: boolean }) => {
+      if (options.copyToCacheDirectory) bytesCopied += hugeFileBytes;
+      return {
+        canceled: false,
+        assets: [{ uri: "content://media/video", name: "video.mp4", size: hugeFileBytes }],
+      };
+    });
+
+    await expect(pickThemeFile()).rejects.toThrow("This file is too large to be a theme.");
+    expect(bytesCopied).toBe(0);
   });
 
   it("deletes app-owned attachments without touching user-owned files", async () => {
