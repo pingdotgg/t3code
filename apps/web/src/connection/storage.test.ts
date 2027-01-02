@@ -87,6 +87,32 @@ describe("ConnectionStorage.makeCatalogStore", () => {
       expect((yield* first.readStored).disabledEnvironmentIds).toEqual([removed]);
     }),
   );
+
+  it.effect("two tabs that write at the same moment keep both changes", () =>
+    Effect.gen(function* () {
+      let stored = encodeCatalog(emptyCatalog);
+      const backend = {
+        read: Effect.sync(() => stored).pipe(Effect.tap(Effect.yieldNow)),
+        write: (raw: string) => Effect.sync(() => void (stored = raw)),
+      };
+      const first = yield* ConnectionStorage.makeCatalogStore(backend);
+      const second = yield* ConnectionStorage.makeCatalogStore(backend);
+      const id = EnvironmentId.make("env");
+
+      yield* Effect.all(
+        [
+          first.update((document) => ({ ...document, pinnedEnvironmentIds: [id] })),
+          second.update((document) => ({ ...document, disabledEnvironmentIds: [id] })),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+      expect(decodeCatalog(stored)).toMatchObject({
+        pinnedEnvironmentIds: [id],
+        disabledEnvironmentIds: [id],
+      });
+    }),
+  );
 });
 
 describe("IndexedDB connection recovery", () => {

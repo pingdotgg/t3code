@@ -77,6 +77,7 @@ const QUERY_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 const QUERY_PRUNE_BATCH_ROWS = 32;
 const QUERY_PRUNE_BATCH_BYTES = 1024 * 1024;
 const CATALOG_KEY = "document";
+const CATALOG_LOCK_NAME = `${DATABASE_NAME}:catalog`;
 const StoredVcsRefs = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   environmentId: EnvironmentId,
@@ -631,6 +632,23 @@ interface CatalogStore {
   ) => Effect.Effect<void, ConnectionTransientError>;
 }
 
+/**
+ * Runs `write` while no other tab runs one, so two tabs cannot both read the document and then
+ * overwrite each other. Plain HTTP LAN tabs have no Web Locks and write without waiting.
+ */
+function withCatalogWriteLock<A, E>(write: Effect.Effect<A, E>): Effect.Effect<A, E> {
+  const locks = globalThis.navigator?.locks;
+  if (locks === undefined) return write;
+  return Effect.contextWith((context) =>
+    Effect.callback<A, E>((resume, signal) => {
+      const run = Effect.runPromiseExitWith(context);
+      locks
+        .request(CATALOG_LOCK_NAME, { signal }, () => run(write, { signal }))
+        .then(resume, () => resume(write));
+    }),
+  );
+}
+
 export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStore")(function* (
   backend: CatalogBackend,
 ) {
@@ -688,7 +706,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
           const next = transform(yield* loadUnlocked(true));
           yield* backend.write(yield* encodeCatalog(next), sshTunnelClaim);
           yield* Ref.set(state, Option.some(next));
-        }),
+        }).pipe(withCatalogWriteLock),
       );
     },
   );
