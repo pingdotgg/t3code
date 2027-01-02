@@ -124,6 +124,15 @@ describe("Codex MCP elicitation approvals", () => {
       read: "always",
       write: "always",
     });
+    const named = form({
+      read: choices("once", "Always allow reading"),
+      write: choices("once", "Always allow writing"),
+    });
+    NodeAssert.equal(grants(named)[0]?.label, "Always allow reading + Always allow writing");
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(named, "acceptAlways").content, {
+      read: "Always allow reading",
+      write: "Always allow writing",
+    });
   });
 
   it("declines required form fields that an approval prompt cannot collect", () => {
@@ -321,10 +330,11 @@ describe("Codex MCP elicitation approvals", () => {
     for (const key of ["approval_choice", "confirmSend", "approved", "confirmed"]) {
       NodeAssert.equal(route(form({ [key]: flag })), "confirm", key);
     }
-    NodeAssert.equal(
-      route(form({ proceed: { ...flag, title: "Approve sending this email?" } })),
-      "confirm",
-    );
+    const proceed = form({ proceed: { ...flag, title: "Approve sending this email?" } });
+    NodeAssert.equal(route(proceed), "confirm");
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(proceed, "accept").content, {
+      proceed: true,
+    });
     NodeAssert.equal(route(form({ approval: choices("once", "always") })), "auto");
     NodeAssert.equal(route(form({ approval: choices("allow_once", "deny_once") })), "confirm");
     NodeAssert.equal(route(form({ choice: choices("send", "cancel") }, {}, [])), "form");
