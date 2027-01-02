@@ -52,6 +52,7 @@ const SAVE_DELAY_MS = 300;
 const NewChat = Schema.Struct({
   threadId: ThreadId,
   environmentId: EnvironmentId,
+  explicitEnvironmentId: Schema.optionalKey(EnvironmentId),
   projectId: ProjectId,
   workspaceMode: Schema.NullOr(Schema.Literals(["local", "worktree"])),
   baseBranch: Schema.NullOr(Schema.String),

@@ -1445,6 +1445,7 @@ describe("mobile composer drafts", () => {
     };
     const key = createNewTaskDraft(from);
     setComposerDraftText(key, "moving house");
+    updateComposerDraftSettings(key, { explicitEnvironmentId: from.environmentId });
     appAtomRegistry.set(composerDraftsAtom, {
       ...appAtomRegistry.get(composerDraftsAtom),
       [key]: {
@@ -1459,6 +1460,10 @@ describe("mobile composer drafts", () => {
 
     const moved = getComposerDraftSnapshot(key);
     expect(moved.text).toBe("moving house");
+    const saved = decodePersistedComposerState(
+      JSON.parse(JSON.stringify({ schemaVersion: 1, drafts: { [key]: moved } })),
+    );
+    expect(saved.drafts[key]?.explicitEnvironmentId).toBe(from.environmentId);
     expect(moved.runtimeMode).toBe("approval-required");
 
     expect(moved.workspaceSelection).toBeUndefined();

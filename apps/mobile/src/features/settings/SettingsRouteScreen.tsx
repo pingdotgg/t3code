@@ -1,3 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  canChooseDefaultEnvironment,
+  defaultEnvironmentCandidateCount,
+} from "@t3tools/client-runtime/state/presentation";
+import { defaultEnvironmentIdAtom } from "../../state/preferences";
+import { environmentPresentations } from "../../state/presentation";
 import { overflowNavigationTabs } from "../layout/workspace/navigation-tab-order";
 import {
   NAVIGATION_TAB_ICONS,
@@ -245,6 +252,11 @@ function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
+  const candidateCount = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    defaultEnvironmentCandidateCount,
+  );
+  const defaultEnvironmentId = useAtomValue(defaultEnvironmentIdAtom);
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const scopedProjectMembers =
     selectedProject?.members
@@ -272,7 +284,12 @@ function useSettingsIndexSections(): SettingsListSection[] {
   return [
     {
       rows: [
-        page("SettingsOrganization", "gearshape", gt`General`),
+        {
+          ...page("SettingsOrganization", "gearshape", gt`General`),
+          terms: canChooseDefaultEnvironment(candidateCount, defaultEnvironmentId)
+            ? [msg("Default environment")]
+            : [],
+        },
         page("SettingsAppearance", "paintbrush", gt`Appearance`),
         page("SettingsThreadRows", "text.alignleft", gt`Thread rows`),
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt`Chat`),

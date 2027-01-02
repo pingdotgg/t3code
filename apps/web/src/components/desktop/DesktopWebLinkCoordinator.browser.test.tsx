@@ -13,6 +13,9 @@ const state = vi.hoisted(() => ({
   preview: vi.fn(),
   openLink: vi.fn(async () => undefined),
   navigate: vi.fn(async (): Promise<void> => undefined),
+  scratchEnvironmentId: vi.fn(
+    (_fallback: EnvironmentId | null, explicit?: EnvironmentId | null) => explicit ?? "local",
+  ),
   openScratchProject: vi.fn(async () => null),
   confirm: vi.fn(async (_message: string) => true),
   connectPairing: vi.fn(async (_input: { pairingUrl: string }) => ({ _tag: "Success" })),
@@ -33,6 +36,7 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   usePrimaryEnvironmentId: () => "local" as EnvironmentId,
+  useEnvironmentHttpBaseUrl: (id) => (id === "local" ? "http://localhost:3773" : null),
   usePrimaryEnvironment: (() =>
     state.localEnvironmentDisabled
       ? null
@@ -72,8 +76,7 @@ vi.mock(import("../../state/entities"), async (original) => ({
 vi.mock(import("../../hooks/useScratchProject"), async (original) => ({
   ...(await original()),
   useScratchProject: (() => ({
-    scratchEnvironmentId: () => "local",
-    scratchWorkspaceRootFor: () => "/scratch",
+    scratchEnvironmentId: state.scratchEnvironmentId,
     openScratchProject: state.openScratchProject,
   })) as never,
 }));
@@ -105,6 +108,7 @@ import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry
 import { allReachableShellsLiveAtom } from "../../state/shell";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../../diffPanelStore";
 import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
+import { toastManager } from "../ui/toast";
 import { DesktopWebLinkCoordinator } from "./DesktopWebLinkCoordinator";
 
 const discoverySettled = allReachableShellsLiveAtom as Atom.Writable<boolean>;
@@ -245,12 +249,38 @@ it.each([["github.com", "pull/9339/commits"]])(
   },
 );
 
-it("starts a webpage's browser thread on the backend of the thread on screen", async () => {
+it.each([
+  ["https://example.com/docs", "vps"],
+  ["file:///tmp/report.html", "local"],
+])("opens %s on %s while a remote thread is on screen", async (url, target) => {
   setup();
   state.routeParams = { environmentId: "vps", threadId: "remote-thread" };
-  await using _coordinator = await mount("https://example.com/docs");
-  await vi.waitFor(() => expect(state.openScratchProject).toHaveBeenCalled());
-  expect(state.openScratchProject).toHaveBeenCalledExactlyOnceWith("vps", expect.any(String));
+  await using _coordinator = await mount(url);
+  await vi.waitFor(() =>
+    expect(state.openScratchProject).toHaveBeenCalledExactlyOnceWith(
+      target,
+      "Could not open the link",
+    ),
+  );
+});
+
+it("does not hand a local file to a remote scratch fallback", async () => {
+  setup();
+  const url = "file:///tmp/report.html";
+  state.scratchEnvironmentId.mockReturnValueOnce(EnvironmentId.make("vps"));
+  using toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  await using _coordinator = await mount(url);
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: "error",
+        title: "Could not open the link",
+        description: url,
+      }),
+    ),
+  );
+  expect(state.openScratchProject).not.toHaveBeenCalled();
+  expect(state.preview).not.toHaveBeenCalled();
 });
 
 it("adds the backend from a pairing link after the user confirms its host", async () => {

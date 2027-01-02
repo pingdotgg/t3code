@@ -136,6 +136,7 @@ const ThreadProject = Schema.Struct({
   environmentId: Schema.NonEmptyString,
   projectId: Schema.NonEmptyString,
 });
+const isEnvironmentId = Schema.is(EnvironmentId);
 const isThreadProject = Schema.is(ThreadProject);
 
 export interface Preferences {
@@ -218,6 +219,7 @@ export interface Preferences {
   readonly labsWarningAccepted?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
+  readonly defaultEnvironmentId?: EnvironmentId | null;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
@@ -351,6 +353,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     foldBackgroundUpdates?: boolean;
     labsWarningAccepted?: boolean;
     workflowQuestionKind?: string;
+    defaultEnvironmentId?: EnvironmentId | null;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
@@ -573,6 +576,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.workflowQuestionKind === "string") {
     preferences.workflowQuestionKind = parsed.workflowQuestionKind;
+  }
+  if (parsed.defaultEnvironmentId === null || isEnvironmentId(parsed.defaultEnvironmentId)) {
+    preferences.defaultEnvironmentId = parsed.defaultEnvironmentId;
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;

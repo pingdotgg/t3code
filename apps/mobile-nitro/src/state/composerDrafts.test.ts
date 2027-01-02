@@ -68,7 +68,7 @@ vi.mock("../platform/native.ts", () => ({
         version: 1,
         unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
         drafts: {
-          "recovered:chat": savedNewChat("Typed since", "new"),
+          "recovered:chat": { ...savedNewChat("Typed since", "new"), newChat: savedTarget },
           "env:idle~queued-edit~run-1": {
             text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
           },
@@ -91,6 +91,16 @@ vi.mock("../ui/uikit.ts", () => ({ showAlert }));
 vi.mock("../platform/startupTrace.ts", () => ({ whenLaunchSettled: async () => {} }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
+const savedTarget = {
+  threadId: "chat",
+  environmentId: "recovered",
+  explicitEnvironmentId: "recovered",
+  projectId: "project",
+  workspaceMode: null,
+  baseBranch: null,
+  startFromOrigin: null,
+  repositories: null,
+};
 const savedNewChat = (text: string, id: string) => ({
   text,
   newChatPicks: {
@@ -225,11 +235,16 @@ it("merges a draft it can read again into the new chat typed since, files includ
   await waitForComposerDraftsLoaded();
   expect(readComposerDraft("recovered:chat")).toMatchObject({
     text: "Recovered\n\nTyped since",
+    newChat: savedTarget,
     newChatPicks: {
       modelSelection: { model: "new" },
       attachments: [{ id: "new" }, { id: "old" }],
     },
   });
+  setComposerDraftText("recovered:chat", "Edited after reopening");
+  await flushComposerDrafts();
+  const saved = JSON.parse(writeDocumentFile.mock.lastCall![1]);
+  expect(saved.drafts["recovered:chat"].newChat).toEqual(savedTarget);
 });
 
 it("keeps a draft it cannot read beside the one typed since, until its environment goes", async () => {

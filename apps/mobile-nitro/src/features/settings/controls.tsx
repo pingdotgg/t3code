@@ -172,7 +172,16 @@ export function ChoiceRow(props: {
       }
     />
   );
-  return props.disabled === true ? body : <Pressable onPress={props.onPress}>{body}</Pressable>;
+  return props.disabled === true ? (
+    <View>
+      {body}
+      <DisabledButtonOverlay
+        accessibilityTitle={[props.title, props.description].filter(Boolean).join(", ")}
+      />
+    </View>
+  ) : (
+    <Pressable onPress={props.onPress}>{body}</Pressable>
+  );
 }
 
 /** A row with a switch. `null` reads as mixed or unknown. */

@@ -1656,6 +1656,7 @@ export default function ChatView(props: ChatViewProps) {
     hasMultipleEnvironments && !machineLocked && draftId !== null && !draftThread?.promotedTo;
 
   const loadBalancingSettings = useClientSettings((settings) => ({
+    defaultEnvironmentId: settings.defaultEnvironmentId,
     loadBalancingEnabled: settings.loadBalancingEnabled,
     loadBalancingWeights: settings.loadBalancingWeights,
   }));
@@ -1674,6 +1675,8 @@ export default function ChatView(props: ChatViewProps) {
     clientSettingsHydrated &&
     canAutoBalanceDraft &&
     draftThread?.environmentSelection !== "manual" &&
+    (draftThread?.environmentSelection === "auto" ||
+      draftThread?.environmentId !== loadBalancingSettings.defaultEnvironmentId) &&
     (!composerHasAttachments || Boolean(draftThread?.loadBalancedEnvironmentId)) &&
     (!draftThread?.branch || draftThread.environmentSelection === "auto") &&
     !draftThread?.worktreePath,

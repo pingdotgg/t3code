@@ -1,3 +1,4 @@
+import { useClientSettings } from "~/hooks/useSettings";
 import { useMessages } from "gt-react";
 import { hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
 import { phoneAlertHoldTargets } from "@t3tools/client-runtime/phone-alert-hold";
@@ -13,6 +14,10 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
+import {
+  isDefaultEnvironmentCandidate,
+  canChooseDefaultEnvironment,
+} from "@t3tools/client-runtime/state/presentation";
 import { useHiddenSettingsState } from "./useHiddenSettings";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
@@ -94,7 +99,12 @@ export function useAvailableSettingsSearchItems() {
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
+  const defaultId = useClientSettings((settings) => settings.defaultEnvironmentId);
   return filterAvailableSettingsSearchItems({
+    canChooseDefaultEnvironment: canChooseDefaultEnvironment(
+      environments.filter(isDefaultEnvironmentCandidate).length,
+      defaultId,
+    ),
     localEnvironmentDisabled,
     hasCloudPublicConfig: cloudPublicConfig,
     hasEnvironment,

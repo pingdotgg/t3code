@@ -141,6 +141,7 @@ export function branchBadgeLabel(
 
 type NewTaskFlowContextValue = {
   readonly activeNewTask: { readonly pendingKey: string | null } | null;
+  readonly explicitEnvironmentId: EnvironmentId | null;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly selectedModelKey: string | null;
@@ -201,7 +202,6 @@ type NewTaskFlowContextValue = {
     readonly draftId: string;
     readonly kind: "missing" | "pickProject";
   } | null;
-  readonly selectEnvironment: (environmentId: EnvironmentId) => void;
   readonly switchEnvironment: (environmentId: EnvironmentId) => Promise<boolean>;
   readonly switchingToEnvironmentId: EnvironmentId | null;
   /** The draft holds a saved secret, whose file only its current machine has. */
@@ -609,6 +609,12 @@ export function NewTaskFlowProvider(
     return true;
   };
 
+  const rememberEnvironmentChoice = (environmentId: EnvironmentId) => {
+    const { draftKey } = readFlow();
+    if (draftKey !== null)
+      updateComposerDraftSettings(draftKey, { explicitEnvironmentId: environmentId });
+  };
+
   const selectEnvironment = (environmentId: EnvironmentId) => {
     const match = resolveEnvironmentProjectMatch(
       projects.filter((project) => project.environmentId === environmentId),
@@ -662,12 +668,14 @@ export function NewTaskFlowProvider(
     if (routeDraftAwaitsProject || environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);
+      if (!routeDraftAwaitsProject) rememberEnvironmentChoice(environmentId);
       return true;
     }
     const { draftKey, projectKey } = readFlow();
     if (draftKey !== null && isDraftTiedToMachine(draftKey)) return false;
     if (!isScratchDraft) {
       selectEnvironment(environmentId);
+      rememberEnvironmentChoice(environmentId);
       return true;
     }
     const request = {};
@@ -689,6 +697,7 @@ export function NewTaskFlowProvider(
     if (result._tag === "Success") {
       // A secret saved, or still saving, since this started keeps the draft where it is.
       if (!setProject(result.value)) return false;
+      rememberEnvironmentChoice(environmentId);
       if (triage?._tag === "Success" && draftKey !== null && readFlow().draftKey === draftKey) {
         // Read now, so text typed while the machine prepared the session is kept.
         const text = getComposerDraftSnapshot(draftKey).text;
@@ -977,6 +986,7 @@ export function NewTaskFlowProvider(
 
   const value = {
     activeNewTask,
+    explicitEnvironmentId: routeDraft.explicitEnvironmentId ?? null,
     selectedEnvironmentId,
     selectedProjectKey,
     selectedModelKey,
@@ -1024,7 +1034,6 @@ export function NewTaskFlowProvider(
       (routeDraftResolution.kind === "missing" || routeDraftResolution.kind === "pickProject")
         ? { flowKey, draftId, kind: routeDraftResolution.kind }
         : null,
-    selectEnvironment,
     switchEnvironment,
     switchingToEnvironmentId,
     machineLocked,

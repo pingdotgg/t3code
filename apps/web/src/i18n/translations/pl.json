@@ -1346,6 +1346,7 @@
   "87bf9917a9349f91": [["hours"], "h ", ["minutes"], "m"],
   "16fdda75ed209332": "Środowisko nie ma sesji.",
   "73697a9ce78c8797": "Środowisko źródłowe nie jest połączone.",
+  "30bc625b0f991ee2": [["label"], " (niedostępne)"],
   "a4737907fab5726a": "Folder wątków bez projektu nie dotarł jeszcze na to urządzenie. Spróbuj ponownie.",
   "6a34c0d17c259cc9": "Brak projektu",
   "c4b7304c1507325a": [
@@ -9938,6 +9939,8 @@
   "367731ba52fe87d8": "Brak",
   "c79388eb51b3174d": "Nie zapisano modelu zapasowego",
   "bd96d1be6b0a3e4e": "Nowe wątki",
+  "339d5522c98f585c": "Preferuj tę maszynę dla nowych wątków, gdy jest dostępna.",
+  "47b092ed6a1c487b": "Domyślne środowisko",
   "557c56510769a334": "Uprawnienia nowych wątków w tym projekcie.",
   "68ed8b9e3bc92b69": "Domyślne uprawnienia nowych wątków. Projekty mogą je nadpisać.",
   "bd34acae7e784884": "Resetuj domyślne uprawnienia do wartości domyślnej",
