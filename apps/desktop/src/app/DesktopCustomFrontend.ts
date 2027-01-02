@@ -17,7 +17,8 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 type Selection = DesktopAppSettings.CustomFrontend;
-type FrontendInput = { readonly server: string } | { readonly directory: string };
+type DirectoryInput = { readonly directory: string; readonly fallback?: string | undefined };
+type FrontendInput = { readonly server: string } | DirectoryInput;
 export type CustomFrontendSource = Required<ProxySource> | { readonly assetDirectory: string };
 
 export class DesktopCustomFrontend extends Context.Service<
@@ -56,9 +57,13 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.asVoid);
 
   const openDirectory = Effect.fn("desktop.customFrontend.openDirectory")(
-    function* (directory: string) {
-      if (!path.isAbsolute(directory)) return;
-      const assetDirectory = yield* fileSystem.realPath(directory);
+    function* ({ directory, fallback }: DirectoryInput) {
+      const resolve = (dir?: string) =>
+        dir && path.isAbsolute(dir)
+          ? fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => undefined))
+          : Effect.undefined;
+      const assetDirectory = (yield* resolve(directory)) ?? (yield* resolve(fallback));
+      if (!assetDirectory) return;
       const index = path.join(assetDirectory, "index.html");
       // Every build rewrites index.html; reads never touch it. Windows reports NTFS
       // last-access updates as changes, so other files' events alone mean nothing.
@@ -110,9 +115,7 @@ const make = Effect.gen(function* () {
   type Opened = NonNullable<Effect.Success<ReturnType<typeof open>>>;
   // Untraced: both branches are traced operations of their own.
   const open = Effect.fnUntraced(function* (input: FrontendInput | Selection) {
-    return "server" in input
-      ? yield* openDevFrontend(input)
-      : yield* openDirectory(input.directory);
+    return "server" in input ? yield* openDevFrontend(input) : yield* openDirectory(input);
   });
 
   // A restarted Vite gets a new instance id. Until the same checkout answers again,

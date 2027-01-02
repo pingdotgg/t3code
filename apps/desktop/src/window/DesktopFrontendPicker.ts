@@ -125,14 +125,14 @@ export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(f
           ),
         );
       } else if (target.pathname === "/use") {
-        const value = target.searchParams.get("source")?.trim() ?? "";
+        const raw = target.searchParams.get("source") ?? "";
+        const trimmed = raw.trim();
+        const value = /^https?:\/\//i.test(trimmed) || !trimmed ? trimmed : raw;
+        const expand = (p: string) =>
+          /^~[\\/]/.test(p) ? environment.path.join(environment.homeDirectory, p.slice(2)) : p;
         const input = /^https?:\/\//i.test(value)
           ? { server: value }
-          : {
-              directory: /^~[\\/]/.test(value)
-                ? environment.path.join(environment.homeDirectory, value.slice(2))
-                : value,
-            };
+          : { directory: expand(value), fallback: value !== trimmed ? expand(trimmed) : undefined };
         runSubmit(
           choose(input, approve).pipe(
             Effect.map((error) => {
