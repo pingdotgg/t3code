@@ -134,7 +134,9 @@ export function claudeResetCreditsToContract(
   nowMs: number,
 ): ServerProviderResetCredits | undefined {
   const parsed = decodeCedarEmber(block);
-  if (Option.isNone(parsed) || !parsed.value.eligible) return undefined;
+  if (Option.isNone(parsed)) return undefined;
+  // Claude answered: there is nothing to use. Leaving it out would read as "not checked".
+  if (!parsed.value.eligible) return { availableCount: 0 };
   const live = (parsed.value.grants ?? [])
     .flatMap((raw) => Option.toArray(decodeGrant(raw)))
     .filter(
@@ -213,6 +215,8 @@ export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
   function* (configDir: string, version: string) {
     const token = yield* readAccessToken(configDir);
     if (!token) return undefined;
+    // Usage windows can come from a cached probe, so these credits carry their own read time.
+    const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const client = yield* HttpClient.HttpClient;
     const response = yield* client.execute(
       HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
@@ -222,10 +226,11 @@ export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
     const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
-    return claudeResetCreditsToContract(
+    const credits = claudeResetCreditsToContract(
       body.cedar_ember,
       DateTime.toEpochMillis(yield* DateTime.now),
     );
+    return credits && { ...credits, checkedAt };
   },
   Effect.timeout("10 seconds"),
   Effect.orElseSucceed(() => undefined),

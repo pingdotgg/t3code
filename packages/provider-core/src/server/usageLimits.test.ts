@@ -65,9 +65,9 @@ describe("applyUsageLimitsUpdate", () => {
     ).toEqual(["opencode/b"]);
   });
 
-  it("upserts by id and keeps the reset a percent-only update omits", () => {
+  it("upserts by id, keeping omitted resets and the time reset credits were read", () => {
     const next = applyUsageLimitsUpdate({
-      previous: published,
+      previous: { ...published, resetCredits: { availableCount: 0 } },
       checkedAt: "2026-09-03T12:00:05.000Z",
       update: {
         windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 55 }],
@@ -77,7 +77,15 @@ describe("applyUsageLimitsUpdate", () => {
     expect(next).toEqual({
       checkedAt: "2026-09-03T12:00:05.000Z",
       windows: [{ ...session, usedPercent: 55 }, weekly],
+      resetCredits: { availableCount: 0, checkedAt },
     });
+    expect(
+      applyUsageLimitsUpdate({
+        previous: next,
+        checkedAt: "2026-09-03T12:00:10.000Z",
+        update: { windows: [{ ...session, usedPercent: 60 }] },
+      })?.resetCredits,
+    ).toEqual({ availableCount: 0, checkedAt });
   });
 });
 
@@ -103,6 +111,7 @@ describe("resolveUsageLimitsAfterProbe", () => {
       ...probed,
       checkedAt: live.checkedAt,
       windows: live.windows,
+      resetCredits: { availableCount: 1, checkedAt },
     });
 
     const sameTime = { ...probed, checkedAt: live.checkedAt };
