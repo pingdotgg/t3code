@@ -1,4 +1,6 @@
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
 const test = require("node:test");
 const { prereleaseVersion, previousReleaseTag, stableVersion } = require("./release-version.cjs");
 
@@ -37,10 +39,19 @@ test("only a plain x.y.z stable version becomes the latest release", () => {
     make_latest: true,
   });
   const candidate = stableVersion("1.2.3-rc.1");
-  assert.deepEqual([candidate.is_prerelease, candidate.make_latest], [true, false]);
+  assert.deepEqual(
+    [candidate.cli_dist_tag, candidate.is_prerelease, candidate.make_latest],
+    ["", true, false],
+  );
   for (const version of ["", "main", "1.2", "1.2.3 "]) {
     assert.throws(() => stableVersion(version), /Invalid release version/);
   }
+});
+
+test("publish_cli skips releases with an empty npm dist-tag", () => {
+  const workflow = readFileSync(join(__dirname, "..", "workflows", "release.yml"), "utf8");
+  const publishCli = workflow.split(/^  publish_cli:\n/m)[1].split(/^  [\w-]+:\n/m)[0];
+  assert.match(publishCli, /^ {4}if: .*needs\.preflight\.outputs\.cli_dist_tag != ''/m);
 });
 
 for (const [channel, tag, previous, tags] of [
