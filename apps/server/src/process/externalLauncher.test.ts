@@ -1464,10 +1464,26 @@ it.effect.skipIf(windowsHost)(
 );
 
 it.effect.each([
-  { editor: "webstorm", installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm" },
+  {
+    editor: "winc",
+    installPath: "Applications/winc.app/Contents/MacOS/winc",
+    args: ["/workspace with spaces/file.ts:12:4"],
+  },
+  {
+    editor: "webstorm",
+    installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm",
+    args: [
+      "/workspace with spaces",
+      "--line",
+      "12",
+      "--column",
+      "3",
+      "/workspace with spaces/file.ts",
+    ],
+  },
 ] as const)(
-  "discovers and launches $editor from a versioned macOS bundle",
-  ({ editor, installPath }) =>
+  "discovers and launches $editor from a macOS bundle outside PATH",
+  ({ editor, installPath, args }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1500,14 +1516,7 @@ it.effect.each([
 
       assert.ok(spawned);
       assert.equal(spawned.command, executable);
-      assert.deepEqual(spawned.args, [
-        "/workspace with spaces",
-        "--line",
-        "12",
-        "--column",
-        "3",
-        "/workspace with spaces/file.ts",
-      ]);
+      assert.deepEqual(spawned.args, args);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

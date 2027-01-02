@@ -1,5 +1,5 @@
 import type { EditorId } from "@t3tools/contracts/editor";
-import { FolderClosedIcon } from "lucide-react";
+import { FolderClosedIcon, SquareCodeIcon } from "lucide-react";
 
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
 import {
@@ -84,6 +84,11 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
       Icon: DevinIcon,
       value: "devin",
       kind: "brand",
+    },
+    {
+      Icon: SquareCodeIcon,
+      value: "winc",
+      kind: "generic",
     },
     {
       Icon: IntelliJIdeaIcon,
