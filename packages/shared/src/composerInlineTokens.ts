@@ -1,7 +1,7 @@
 import { nextCodeFence } from "./composerCodeFence.ts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
-import { markdownCodeRanges, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { hasBacktickOutside, markdownCodeRanges, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
 // A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
@@ -73,13 +73,15 @@ function excludeMarkdownCode<T extends { readonly start: number; readonly end: n
   const last = items.at(-1);
   if (!last) return [];
   const lineEnd = text.indexOf("\n", last.end);
-  let end = lineEnd === -1 ? text.length : lineEnd;
-  // Inline code opened before the last item may close on a later line of its paragraph.
-  if (text.lastIndexOf("`", last.start) !== -1) {
-    const paragraphEnd = text.slice(end).search(/\n[ \t\r]*\n/);
-    end = paragraphEnd === -1 ? text.length : end + paragraphEnd;
+  const source = lineEnd === -1 ? text : text.slice(0, lineEnd);
+  let code = markdownCodeRanges(source);
+  // Inline code still open at the last item may close on a later line of its paragraph.
+  if (lineEnd !== -1 && hasBacktickOutside(source, code, last.start)) {
+    const rest = text.slice(lineEnd);
+    const paragraphEnd = rest.search(/\n[ \t\r]*\n/);
+    code = markdownCodeRanges(source + (paragraphEnd === -1 ? rest : rest.slice(0, paragraphEnd)));
   }
-  return excludeOverlappingRanges(items, markdownCodeRanges(text.slice(0, end)));
+  return excludeOverlappingRanges(items, code);
 }
 
 /** Skills named in Markdown source. In code, `$name` is a variable. */

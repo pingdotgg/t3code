@@ -853,14 +853,46 @@ export function extractInlineCodeSpans(text: string): string[] {
   return spans;
 }
 
-/** Fenced and indented code lines, and inline code, in text order. */
-export function markdownCodeRanges(text: string) {
-  if (!/`|~~~| {4}|\t/.test(text)) return [];
-  const source = linkScanSource(normalizeLoneCarriageReturns(text));
-  const ranges = [...source.codeLines];
-  if (source.markdown.includes("`")) {
-    visitLinkTails(text, undefined, (start, end) => ranges.push({ start, end }), source);
+/** Whether a backtick before `end` is in none of `ranges`, which are in text order. */
+export function hasBacktickOutside(
+  text: string,
+  ranges: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+  end = text.length,
+): boolean {
+  let tick = text.indexOf("`");
+  for (const range of ranges) {
+    if (tick === -1 || tick < range.start) break;
+    if (tick < range.end) tick = text.indexOf("`", range.end);
   }
+  return tick !== -1 && tick < end;
+}
+
+/** Fenced and indented code lines, and inline code, in text order and without overlaps. */
+export function markdownCodeRanges(text: string) {
+  const ranges: Array<{ start: number; end: number }> = [];
+  if (!/`|~~~| {4}|\t/.test(text)) return ranges;
+  const markdown = normalizeLoneCarriageReturns(text);
+  const addLineSpans = (line: string, start: number) =>
+    visitLineCodeSpans(line, (open, close, ticks) => {
+      ranges.push({ start: start + open, end: start + close + ticks });
+    });
+  visitMarkdownLines(markdown, (line, start, code) => {
+    if (code) ranges.push({ start, end: start + line.length });
+    else addLineSpans(line, start);
+  });
+  // Only a backtick left without a pair on its line can open code that runs over a line break.
+  if (!hasBacktickOutside(markdown, ranges)) return ranges;
+  ranges.length = 0;
+  visitMarkdownLines(
+    markdown,
+    (line, start, code, boundary) => {
+      // Only HTML comment lines are both code and a start; they hold text that may quote code.
+      if (code && boundary === "start") addLineSpans(line, start);
+      else if (code) ranges.push({ start, end: start + line.length });
+    },
+    true,
+  );
+  for (const [start, end] of inlineCodeRanges(markdown)) ranges.push({ start, end });
   return ranges.sort((a, b) => a.start - b.start);
 }
 
@@ -1188,10 +1220,9 @@ const LINK_SCAN_BLOCK_PATTERN =
 // Code blocks keep their offsets; block boundaries end inline labels and code spans.
 function linkScanSource(text: string, blankHtmlComments = false) {
   const boundaries: number[] = [];
-  const codeLines: Array<{ start: number; end: number }> = [];
   const skipComments = blankHtmlComments && text.includes("<!--");
   if (!skipComments && !LINK_SCAN_BLOCK_PATTERN.test(text)) {
-    return { markdown: text, boundaries, codeLines, skipComments };
+    return { markdown: text, boundaries, skipComments };
   }
   let blanked = "";
   let copied = 0;
@@ -1201,14 +1232,13 @@ function linkScanSource(text: string, blankHtmlComments = false) {
       if (boundary === "around") boundaries.push(start, start + line.length);
       else if (boundary === "start") boundaries.push(start);
       if (!code) return;
-      codeLines.push({ start, end: start + line.length });
       const mask = line.includes("\r") ? line.replace(/[^\r]/g, " ") : " ".repeat(line.length);
       blanked += text.slice(copied, start) + mask;
       copied = start + line.length;
     },
     skipComments,
   );
-  return { markdown: blanked + text.slice(copied), boundaries, codeLines, skipComments };
+  return { markdown: blanked + text.slice(copied), boundaries, skipComments };
 }
 
 // Only punctuation forms an escape pair. A newline still starts a paragraph break.
