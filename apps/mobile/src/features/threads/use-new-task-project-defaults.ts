@@ -68,9 +68,10 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null, lo
   const defaultWorkspaceMode = isScratch
     ? "local"
     : resolveNewThreadEnvMode({
+        projectId: project?.id ?? null,
         projectSettings,
         workspaceRoot: project?.workspaceRoot ?? null,
-        newProjectsRoot: serverConfig?.newProjectsRoot,
+        newProjectsRoot: serverConfig?.defaultNewProjectsRoot ?? serverConfig?.newProjectsRoot,
         projectHasThreads,
       });
   // While t3.json loads, the environment default is provisional; t3.json may replace it.

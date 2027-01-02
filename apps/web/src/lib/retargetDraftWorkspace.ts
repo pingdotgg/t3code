@@ -41,9 +41,10 @@ async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSig
     projectFile,
   );
   const envMode = resolveNewThreadEnvMode({
+    projectId: projectRef.projectId,
     projectSettings,
     workspaceRoot: project?.workspaceRoot ?? null,
-    newProjectsRoot: serverConfig?.newProjectsRoot,
+    newProjectsRoot: serverConfig?.defaultNewProjectsRoot ?? serverConfig?.newProjectsRoot,
     projectHasThreads:
       readThreadShells().some(
         (thread) =>
