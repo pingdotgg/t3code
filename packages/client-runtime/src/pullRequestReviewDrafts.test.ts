@@ -74,6 +74,48 @@ it("keys an unsent reply by its discussion, apart from the review and other disc
 });
 
 describe("decodeReviewDrafts", () => {
+  it("finds and keeps every draft saved when keys kept the repository's case", () => {
+    // Keys as written by the version that did not lower-case them.
+    const raw = JSON.stringify({
+      version: 1,
+      drafts: {
+        '["mac","App","GitHub.com","TanStack/query",7]': draft,
+        '["mac","App","github.com","tanstack/query",7]': {
+          summary: "From the link",
+          comment: draft.comment,
+          comments: [{ ...comment, id: "two" }],
+        },
+        '["mac","App","github.com","TanStack/query",7,"PRRT_Ab"]': {
+          ...EMPTY_REVIEW_DRAFT,
+          comment: "Reply",
+        },
+        other: draft,
+      },
+    });
+    const params = {
+      environmentId: "mac",
+      projectId: "App",
+      host: "github.com",
+      repository: "TanStack/query",
+      number: 7,
+    };
+    const restored = decodeReviewDrafts(raw);
+    expect(restored).toEqual({
+      [pullRequestReviewKey(params)]: {
+        summary: "Review\n\nFrom the link",
+        comment: draft.comment,
+        comments: [comment, { ...comment, id: "two" }],
+      },
+      [pullRequestReviewKey({ ...params, repository: "tanstack/query" }, "PRRT_Ab")]: {
+        ...EMPTY_REVIEW_DRAFT,
+        comment: "Reply",
+      },
+      other: draft,
+    });
+    // The saved result reads back unchanged.
+    expect(decodeReviewDrafts(JSON.stringify({ version: 1, drafts: restored }))).toEqual(restored);
+  });
+
   it("starts empty only when the file is missing and preserves path whitespace", () => {
     expect(decodeReviewDrafts(undefined)).toEqual({});
     const spacedComment = { ...comment, path: " renamed.ts ", oldPath: " old.ts " };

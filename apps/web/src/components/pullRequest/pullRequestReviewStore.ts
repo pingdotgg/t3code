@@ -1,3 +1,4 @@
+import { pullRequestReviewRepository } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { type PullRequestRef, PullRequestReviewCommentDraft } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
@@ -15,12 +16,8 @@ export function nextPendingReviewCommentId(): string {
 }
 
 export function pullRequestReviewKey(reference: PullRequestRef): string {
-  return JSON.stringify([
-    reference.projectId,
-    reference.host?.toLowerCase() ?? null,
-    reference.repository.toLowerCase(),
-    reference.number,
-  ]);
+  const { host, repository } = pullRequestReviewRepository(reference);
+  return JSON.stringify([reference.projectId, host ?? null, repository, reference.number]);
 }
 
 interface PullRequestReviewStoreState {

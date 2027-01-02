@@ -2,6 +2,7 @@ import {
   type PullRequestReviewCommentDraft,
   PullRequestReviewCommentDraft as CommentSchema,
 } from "@t3tools/contracts/pullRequest";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export type PendingReviewComment = PullRequestReviewCommentDraft & {
@@ -23,6 +24,17 @@ export function reviewDraftReplacement(draft: ReviewDraft, headSha: string | nul
     : { resetOnReload: { replacingDraftId: undefined } };
 }
 
+/** Hosts ignore case in names, and a link and the pull request list can spell one differently. */
+export function pullRequestReviewRepository(reference: {
+  readonly host?: string | undefined;
+  readonly repository: string;
+}) {
+  return {
+    host: reference.host?.toLowerCase(),
+    repository: reference.repository.toLowerCase(),
+  };
+}
+
 /** With a discussion, the key of its unsent reply, which is that entry's `comment`. */
 export function pullRequestReviewKey(
   params: {
@@ -34,11 +46,12 @@ export function pullRequestReviewKey(
   },
   discussionId?: string,
 ) {
+  const { host, repository } = pullRequestReviewRepository(params);
   return JSON.stringify([
     params.environmentId,
     params.projectId,
-    params.host ?? "",
-    params.repository,
+    host ?? "",
+    repository,
     params.number,
     ...(discussionId === undefined ? [] : [discussionId]),
   ]);
@@ -63,9 +76,43 @@ const ReviewDraftDocument = Schema.Struct({
 });
 const decodeDocument = Schema.decodeUnknownSync(Schema.fromJsonString(ReviewDraftDocument));
 
+const decodeSavedKey = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.TupleWithRest(
+      Schema.Tuple([Schema.String, Schema.String, Schema.String, Schema.String, Schema.Number]),
+      [Schema.String],
+    ),
+  ),
+);
+
+/** The key `pullRequestReviewKey` gives now for one saved before it ignored case. */
+function currentReviewKey(key: string): string {
+  const saved = decodeSavedKey(key);
+  if (Option.isNone(saved)) return key;
+  const [environmentId, projectId, host, repository, number, discussionId] = saved.value;
+  return pullRequestReviewKey({ environmentId, projectId, host, repository, number }, discussionId);
+}
+
+const joinText = (first: string, second: string) =>
+  first === second ? first : [first, second].filter(Boolean).join("\n\n");
+
 /** A missing file starts empty; one that does not decode throws, so callers never save over it. */
 export function decodeReviewDrafts(raw: string | undefined): Readonly<Record<string, ReviewDraft>> {
-  return raw === undefined ? {} : decodeDocument(raw).drafts;
+  if (raw === undefined) return {};
+  const drafts: Record<string, ReviewDraft> = {};
+  for (const [savedKey, draft] of Object.entries(decodeDocument(raw).drafts)) {
+    const key = currentReviewKey(savedKey);
+    const other = drafts[key];
+    // One pull request could have a draft for each spelling; both are unsent, so both are kept.
+    drafts[key] = other
+      ? {
+          summary: joinText(other.summary, draft.summary),
+          comment: joinText(other.comment, draft.comment),
+          comments: [...other.comments, ...draft.comments],
+        }
+      : draft;
+  }
+  return drafts;
 }
 /** Drafts edited while the file was loading take precedence, even if cleared. */
 export function mergeRestoredReviewDrafts(
