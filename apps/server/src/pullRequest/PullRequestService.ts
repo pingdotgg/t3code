@@ -474,23 +474,22 @@ interface RouteCandidate {
   readonly repositoryKey: string | null;
 }
 
-/** The checkout that reads `target`: its own, else any on a host without repository keys. */
-function pickRoute<C extends RouteCandidate>(
+/** The checkout of `target` itself. */
+function findCheckout<C extends RouteCandidate>(
   candidates: ReadonlyArray<C>,
   target: RouteCandidate,
 ): C | undefined {
-  const onHost = candidates.filter(
-    (candidate) => candidate.host === target.host && candidate.repositoryKey === null,
-  );
   return (
     candidates.find(
       (candidate) =>
         candidate.repositoryKey !== null && candidate.repositoryKey === target.repositoryKey,
     ) ??
-    onHost.find(
-      (candidate) => candidate.repository.toLowerCase() === target.repository.toLowerCase(),
-    ) ??
-    onHost[0]
+    candidates.find(
+      (candidate) =>
+        candidate.repositoryKey === null &&
+        candidate.host === target.host &&
+        candidate.repository.toLowerCase() === target.repository.toLowerCase(),
+    )
   );
 }
 
@@ -1530,8 +1529,8 @@ const make = Effect.gen(function* () {
     return { ...read, supported: yield* Effect.forEach(read.supported, withLazyScope) };
   });
 
-  // Routes through the one project the last read of the host would pick, as it is now. Nothing
-  // when that read is too old or the project no longer has the repository.
+  // The checkout the last read of the host found, as it is now. Nothing when that read is too old,
+  // found none, or the project has since moved: only a full read can tell who has it instead.
   const indexedRoute = Effect.fnUntraced(function* (
     filter: WorkspaceProjectsFilter,
     target: RouteCandidate,
@@ -1544,7 +1543,7 @@ const make = Effect.gen(function* () {
     if (index === undefined) return undefined;
     const age = (yield* Clock.currentTimeMillis) - index.observedAt;
     if (age < 0 || age > WORKSPACE_REPO_INDEX_TTL_MS) return undefined;
-    const indexed = pickRoute(index.candidates, target);
+    const indexed = findCheckout(index.candidates, target);
     if (indexed === undefined) return undefined;
     const { supported } = yield* listWorkspaceProjects({
       ...filter,
@@ -1557,9 +1556,15 @@ const make = Effect.gen(function* () {
     filter: WorkspaceProjectsFilter,
     target: RouteCandidate,
   ) {
+    const indexed = yield* indexedRoute(filter, target);
+    if (indexed !== undefined) return indexed;
+    const { supported } = yield* listWorkspaceProjects(filter);
+    // Without repository keys, any checkout on the host can read for the others.
     return (
-      (yield* indexedRoute(filter, target)) ??
-      pickRoute((yield* listWorkspaceProjects(filter)).supported, target)
+      findCheckout(supported, target) ??
+      supported.find(
+        (candidate) => candidate.repositoryKey === null && candidate.host === target.host,
+      )
     );
   });
 

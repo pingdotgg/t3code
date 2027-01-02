@@ -1664,7 +1664,8 @@ it.effect("routes later reads through the indexed project until the workspace ch
 
     assert.deepStrictEqual(yield* readFrom("a/zine", 1), ["/zine", 1]);
     assert.deepStrictEqual(yield* readFrom("a/zine", 2), ["/zine", 0]);
-    assert.deepStrictEqual(yield* readFrom("a/elsewhere", 3), ["/web", 0]);
+    // Another checkout on the host stands in, so each read looks again for the repository's own.
+    assert.deepStrictEqual(yield* readFrom("a/elsewhere", 3), ["/web", 1]);
 
     // The indexed checkout now has another remote, so it must not read for the old repository.
     yield* setProjectIdentity(

@@ -14,6 +14,7 @@ import * as SourceControlHost from "@t3tools/source-control-core/server/SourceCo
 
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
+import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubSourceControlProvider from "./GitHubSourceControlProvider.ts";
 
@@ -44,19 +45,46 @@ it.effect.each([
 ] as const)("claims a custom-host remote with $name", (scenario) =>
   Effect.gen(function* () {
     const hosts: Array<string> = [];
-    const discovery = yield* makeDiscovery((host) => {
-      hosts.push(host);
-      return scenario.credential === "found"
-        ? Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:fingerprint` })
-        : scenario.credential === "disabled"
-          ? Effect.fail(new GitHubCredentials.GitHubHostDisabledError({ host }))
-          : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host }));
-    });
+    const discovery = yield* makeDiscovery((host) =>
+      Effect.gen(function* () {
+        hosts.push(host);
+        if (
+          (yield* GitHubRequestPolicy.PinnedGitHubCredential) !== null ||
+          (yield* GitHubRequestPolicy.GitHubCredentialRepository) !== null
+        ) {
+          return yield* new GitHubRequestPolicy.GitHubApiAuthenticationError({
+            host,
+            operation: "credential",
+          });
+        }
+        if (scenario.credential === "disabled") {
+          return yield* new GitHubCredentials.GitHubHostDisabledError({ host });
+        }
+        if (scenario.credential === "missing") {
+          return yield* new GitHubCredentials.GitHubNotSignedInError({ host });
+        }
+        return { token: Redacted.make("token"), fingerprint: `${host}:fingerprint` };
+      }),
+    );
     if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
-    const provider = yield* discovery.refineUnknownRemote({
-      cwd: "/repo",
-      context: unknownContext("https://code.example.test"),
-    });
+    // Callers share the answer, so no caller's own account may decide it.
+    const provider = yield* discovery
+      .refineUnknownRemote({
+        cwd: "/repo",
+        context: unknownContext("https://code.example.test"),
+      })
+      .pipe(
+        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+          host: "github.com",
+          token: Redacted.make("pinned"),
+          credentialFingerprint: "github.com:pinned",
+        }),
+        Effect.provideService(GitHubRequestPolicy.GitHubCredentialRepository, {
+          host: "code.example.test",
+          repository: "team/project",
+          held: undefined,
+        }),
+      );
     assert.deepStrictEqual(
       provider,
       scenario.claimed

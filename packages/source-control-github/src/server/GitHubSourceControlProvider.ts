@@ -320,7 +320,10 @@ export const makeDiscovery = Effect.gen(function* () {
       if (!url?.host) return Effect.succeed(null);
       const host = gitHubApiHostForRemote(context.remoteUrl) ?? url.host;
       // A timeout or keyring failure propagates: the registry does not keep that answer.
+      // Callers share this answer, so it is asked outside whichever account one of them reads with.
       return api.credential(host).pipe(
+        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, null),
+        Effect.provideService(GitHubRequestPolicy.GitHubCredentialRepository, null),
         Effect.as(true),
         Effect.catchTags({
           GitHubCliMissingError: () => Effect.succeed(false),
