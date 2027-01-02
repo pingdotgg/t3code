@@ -2212,7 +2212,7 @@ const WritingSection = (
             badge: layers("reviewGuideModelSelection"),
             description: m(
               msg(
-                "Must be a coding agent: it reads the pull request over many steps. Off uses the writer model, or Codex or Claude if that model is a text generator.",
+                "Must be a coding agent: it reads the pull request over many steps. Off uses the writer model, or Codex, Claude or Grok Build if that model is a text generator.",
               ),
             ),
             control: ModelPicker(
