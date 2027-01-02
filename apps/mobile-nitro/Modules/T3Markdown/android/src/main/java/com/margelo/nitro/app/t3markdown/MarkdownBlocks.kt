@@ -26,6 +26,7 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.BackgroundColorSpan
+import android.text.style.LeadingMarginSpan
 import android.util.TypedValue
 import android.view.ActionMode
 import android.view.HapticFeedbackConstants
@@ -65,29 +66,44 @@ internal sealed class MarkdownSegment {
   abstract fun sameContent(other: MarkdownSegment): Boolean
 }
 
-// Views of different widths share a segment, so each layout gets its own image spans.
-private fun fitImages(text: CharSequence, availablePx: Int): CharSequence {
-  if (text !is Spanned || availablePx <= 0) return text
-  val result = SpannableString(text)
+// Views of different widths share a segment, so a narrowed image is a span of this layout's own.
+private fun fitInlineImages(text: CharSequence, width: Int): CharSequence {
+  if (text !is Spanned) return text
+  var fitted: SpannableString? = null
   for (span in text.getSpans(0, text.length, MarkdownImageSpan::class.java)) {
+    val start = text.getSpanStart(span)
+    val end = text.getSpanEnd(span)
+    val indent = text.getSpans(start, end, LeadingMarginSpan::class.java).sumOf { it.getLeadingMargin(false) }
+    val narrowed = span.fittedTo((width - indent).coerceAtLeast(1).toFloat()) ?: continue
+    val result = fitted ?: SpannableString(text).also { fitted = it }
     result.removeSpan(span)
-    val fitted = span.withAvailableWidth(availablePx)
-    result.setSpan(fitted, text.getSpanStart(span), text.getSpanEnd(span), text.getSpanFlags(span))
+    result.setSpan(narrowed, start, end, text.getSpanFlags(span))
   }
-  return result
+  return fitted ?: text
 }
 
+/** `blockImages` are the images that fill their line, which need its width before they are measured. */
 internal class TextSegment(
   val text: CharSequence,
-  private val hasImages: Boolean,
+  val blockImages: Array<MarkdownImageSpan>,
+  private val hasInlineImages: Boolean,
   val hasMath: Boolean,
 ) : MarkdownSegment() {
-  @Volatile private var cachedLayout: StaticLayout? = null
-  @Volatile private var cachedWidthPx = -1
-  @Volatile private var cachedTextSizePx = -1f
-  @Volatile private var cachedColor = 0
-  @Volatile private var cachedLinkColor = 0
-  @Volatile private var cachedMeasuredWidth = 0
+  // One reference, so a view never pairs one width with the layout of another while prewarm writes.
+  private class CachedLayout(
+    val layout: StaticLayout,
+    val measuredWidth: Int,
+    val widthPx: Int,
+    val textSizePx: Float,
+    val color: Int,
+    val linkColor: Int,
+  )
+
+  @Volatile private var cached: CachedLayout? = null
+
+  private fun cachedFor(widthPx: Int, textSizePx: Float, style: MarkdownStyle): StaticLayout? = cached?.takeIf {
+    it.widthPx == widthPx && it.textSizePx == textSizePx && it.color == style.bodyColor && it.linkColor == style.linkColor
+  }?.layout
 
   fun layoutFor(
     availablePx: Int,
@@ -96,74 +112,58 @@ internal class TextSegment(
     density: Float,
     exact: Boolean,
   ): StaticLayout {
-    val color = style.bodyColor
-    val linkColor = style.linkColor
     val keyWidth = if (availablePx > 0) availablePx else 0
-    val existing = cachedLayout
-    if (
-      existing != null &&
-      cachedWidthPx == keyWidth &&
-      cachedTextSizePx == textSizePx &&
-      cachedColor == color &&
-      cachedLinkColor == linkColor
-    ) {
-      return existing
-    }
+    cachedFor(keyWidth, textSizePx, style)?.let { return it }
     synchronized(this) {
-      val recheck = cachedLayout
-      if (
-        recheck != null &&
-        cachedWidthPx == keyWidth &&
-        cachedTextSizePx == textSizePx &&
-        cachedColor == color &&
-        cachedLinkColor == linkColor
-      ) {
-        return recheck
-      }
+      cachedFor(keyWidth, textSizePx, style)?.let { return it }
+      for (image in blockImages) image.availablePx = availablePx
       val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
       paint.density = density
       paint.textSize = textSizePx
-      paint.color = color
-      paint.linkColor = linkColor
+      paint.color = style.bodyColor
+      paint.linkColor = style.linkColor
       val layoutWidth = if (availablePx > 0) {
         availablePx
       } else {
         ceil(Layout.getDesiredWidth(text, paint)).toInt().coerceAtLeast(1)
       }
-      val imageFitted = if (hasImages) fitImages(text, availablePx) else text
-      val fitted = if (hasMath) fitFormulas(imageFitted, layoutWidth, paint, style) else imageFitted
-      var built = StaticLayout.Builder.obtain(fitted, 0, fitted.length, paint, layoutWidth)
-        .setIncludePad(false)
-        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
-        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-        .build()
-      var widest = 0f
-      for (i in 0 until built.lineCount) {
-        widest = max(widest, built.getLineWidth(i))
-      }
-      val measuredW = ceil(widest).toInt().coerceIn(0, layoutWidth)
-      // For narrow pure-RTL paragraphs, ALIGN_NORMAL aligns to layoutWidth; shrink to match content width.
-      if (!exact && measuredW in 1 until layoutWidth && built.lineCount > 0 && built.getParagraphDirection(0) < 0) {
-        built = StaticLayout.Builder.obtain(fitted, 0, fitted.length, paint, measuredW)
+      fun build(content: CharSequence, width: Int) =
+        StaticLayout.Builder.obtain(content, 0, content.length, paint, width)
           .setIncludePad(false)
           .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
           .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
           .build()
+      fun widestLine(layout: StaticLayout): Float {
+        var widest = 0f
+        for (i in 0 until layout.lineCount) widest = max(widest, layout.getLineWidth(i))
+        return widest
       }
-      cachedMeasuredWidth = measuredW
-      cachedWidthPx = keyWidth
-      cachedTextSizePx = textSizePx
-      cachedColor = color
-      cachedLinkColor = linkColor
-      cachedLayout = built
+      var fitted = if (hasMath) fitFormulas(text, layoutWidth, paint, style) else text
+      var built = build(fitted, layoutWidth)
+      var widest = widestLine(built)
+      // Only an image wider than its line pays for a second layout.
+      if (hasInlineImages && widest > layoutWidth) {
+        val narrowed = fitInlineImages(fitted, layoutWidth)
+        if (narrowed !== fitted) {
+          fitted = narrowed
+          built = build(fitted, layoutWidth)
+          widest = widestLine(built)
+        }
+      }
+      val measuredW = ceil(widest).toInt().coerceIn(0, layoutWidth)
+      // For narrow pure-RTL paragraphs, ALIGN_NORMAL aligns to layoutWidth; shrink to match content width.
+      if (!exact && measuredW in 1 until layoutWidth && built.lineCount > 0 && built.getParagraphDirection(0) < 0) {
+        built = build(fitted, measuredW)
+      }
+      cached = CachedLayout(built, measuredW, keyWidth, textSizePx, style.bodyColor, style.linkColor)
       return built
     }
   }
 
   fun measuredWidthFor(layout: StaticLayout, exact: Boolean, availablePx: Int): Int =
-    if (exact) availablePx else if (cachedLayout === layout) cachedMeasuredWidth else layout.width
+    if (exact) availablePx else cached?.takeIf { it.layout === layout }?.measuredWidth ?: layout.width
 
-  fun hasCachedLayout(widthPx: Int): Boolean = cachedLayout != null && cachedWidthPx == widthPx
+  fun hasCachedLayout(widthPx: Int): Boolean = cached?.widthPx == widthPx
 
   override fun sameContent(other: MarkdownSegment): Boolean =
     other is TextSegment && hasMath == other.hasMath && TextUtils.equals(text, other.text)

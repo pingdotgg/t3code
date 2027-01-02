@@ -201,7 +201,7 @@ private constructor(
     if (
       cached != null &&
       !cached.missingImages &&
-      (widthPx == 0 || cached.segments.all { it !is TextSegment || it.hasCachedLayout(widthPx) })
+      (widthPx == 0 || cached.segments.all { it !is TextSegment || it.blockImages.isNotEmpty() || it.hasCachedLayout(widthPx) })
     ) {
       return
     }
@@ -214,7 +214,7 @@ private constructor(
         val quoteIndent = (QUOTE_INDENT_DP * density).roundToInt()
         for (segment in document.segments) {
           when (segment) {
-            is TextSegment -> if (widthPx > 0 && segment.text.isNotEmpty()) {
+            is TextSegment -> if (widthPx > 0 && segment.blockImages.isEmpty() && segment.text.isNotEmpty()) {
               val segWidth = (widthPx - segment.quoteDepth * quoteIndent).coerceAtLeast(1)
               segment.layoutFor(segWidth, textSizePx, style, density, exact = false)
             }
@@ -840,6 +840,7 @@ private constructor(
       val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
       var taskCount = 0
       var missingImages = false
+      var inTable = false
       val images = HashMap<String, Bitmap>()
 
       /** Changes when the same text would link elsewhere: other reference definitions, other variants. */
@@ -978,14 +979,22 @@ private constructor(
           for (level in quoteStarts.indices) {
             applyQuote(level, quoteStarts[level].coerceAtMost(sb.length), sb.length)
           }
+          var blockImages = NO_IMAGES
           val images = sb.getSpans(0, sb.length, MarkdownImageSpan::class.java)
-          for (image in images) {
-            // What the line loses to the quotes and the list item around the image.
-            val at = sb.getSpanStart(image)
-            image.leadingPx = sb.getSpans(at, at + 1, LeadingMarginSpan::class.java).sumOf { it.getLeadingMargin(false) }
+          if (images.any { it.block }) {
+            blockImages = images.filter { it.block }.toTypedArray()
+            for (image in blockImages) {
+              // What the line loses to the quotes and the list item around the image.
+              val at = sb.getSpanStart(image)
+              var margin = 0
+              for (span in sb.getSpans(at, at + 1, LeadingMarginSpan::class.java)) {
+                margin += span.getLeadingMargin(false)
+              }
+              image.leadingPx = margin
+            }
           }
           val hasMath = context.math?.expand(sb) == true
-          emit(TextSegment(SpannedString(sb), images.isNotEmpty(), hasMath))
+          emit(TextSegment(SpannedString(sb), blockImages, images.size > blockImages.size, hasMath))
         }
         pendingTop = carriedTop
         pendingBars = carriedBars
@@ -994,6 +1003,8 @@ private constructor(
         sb.clearSpans()
       }
     }
+
+    private val NO_IMAGES = emptyArray<MarkdownImageSpan>()
 
     private fun renderMarkdown(
       raw: String,
@@ -1275,6 +1286,7 @@ private constructor(
           val columns = ArrayList<Layout.Alignment>(header.size)
           for (column in header.indices) columns.add(alignments.getOrNull(column) ?: Layout.Alignment.ALIGN_NORMAL)
           val rows = ArrayList<List<CharSequence>>()
+          context.inTable = true
           rows.add(
             header.map { cell ->
               val text = SpannableStringBuilder()
@@ -1297,6 +1309,7 @@ private constructor(
             )
             i++
           }
+          context.inTable = false
           beginView()
           val tableSource = lines.subList(tableStart, i).joinToString("\n")
           val source = context.math?.restore(tableSource) ?: tableSource
@@ -1807,6 +1820,8 @@ private constructor(
                 density = density,
                 placeholderBg = style.codeBlockBg,
                 placeholderFg = style.blockquoteColor,
+                // A column is as wide as its content, so a cell has no line to fit its image to.
+                inlineLimitPx = if (context.inTable) 280f * density else Float.POSITIVE_INFINITY,
               ),
               start,
               sb.length,
@@ -2366,7 +2381,8 @@ internal class TaskCheckboxSpan(
 
 /**
  * An image the text draws. One that is all of its paragraph or list item fills the line, up to
- * `maxHeightPx`, at its own aspect ratio; one beside text matches the line's height, clamped to width.
+ * `maxHeightPx`, at its own aspect ratio; one beside text is an icon of the line's height,
+ * made smaller when it is wider than `inlineLimitPx`.
  */
 internal class MarkdownImageSpan(
   val url: String,
@@ -2378,10 +2394,11 @@ internal class MarkdownImageSpan(
   private val density: Float,
   placeholderBg: Int,
   placeholderFg: Int,
-  private val availablePx: Int = 0,
+  private val inlineLimitPx: Float,
 ) : ReplacementSpan() {
-  /** What its line loses to the margins around it. */
+  /** What its line loses to the margins around it, and the width its text view was last offered. */
   var leadingPx = 0
+  var availablePx = 0
   private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -2393,9 +2410,10 @@ internal class MarkdownImageSpan(
     textPaint.textSize = 12f * density
   }
 
-  fun withAvailableWidth(widthPx: Int) = MarkdownImageSpan(
-    url, alt, bitmap, block, maxHeightPx, inlineSizePx, density, bgPaint.color, textPaint.color, widthPx,
-  ).also { it.leadingPx = leadingPx }
+  /** A copy narrow enough for `limitPx`, or null when this one already is. */
+  fun fittedTo(limitPx: Float): MarkdownImageSpan? = if (block || displayWidth() <= limitPx) null else MarkdownImageSpan(
+    url, alt, bitmap, block, maxHeightPx, inlineSizePx, density, bgPaint.color, textPaint.color, limitPx,
+  )
 
   private fun inlineTop(baseline: Int, paint: Paint, height: Float): Float =
     baseline + (paint.ascent() + paint.descent() - height) / 2f
@@ -2412,18 +2430,16 @@ internal class MarkdownImageSpan(
 
   private fun loaded(): Bitmap? = bitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
 
-  // Table cells size their columns from their content, so their images have no line to fit.
-  private fun lineWidth(): Float =
-    if (availablePx <= 0) 280f * density else (availablePx - leadingPx).coerceAtLeast(1).toFloat()
+  private fun lineWidth(): Float {
+    val line = availablePx - leadingPx
+    return if (line > 0) line.toFloat() else 280f * density
+  }
 
   private fun displayWidth(): Float {
     val bmp = loaded()
+    if (!block) return min(inlineLimitPx, if (bmp == null) inlineSizePx else inlineSizePx * bmp.width / bmp.height)
+    if (bmp == null) return min(lineWidth(), 160f * density)
     val width = lineWidth()
-    if (!block) {
-      val raw = if (bmp == null) inlineSizePx else inlineSizePx * bmp.width / bmp.height
-      return min((width - 1f).coerceAtLeast(1f), raw)
-    }
-    if (bmp == null) return min(width, 160f * density)
     return min(width, maxHeightPx * bmp.width / bmp.height)
   }
 
