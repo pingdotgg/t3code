@@ -910,7 +910,7 @@ it.live("a chosen thread or task title names the branch without asking a model",
   ),
 );
 
-it.live("a custom generated branch name that is taken gets a free suffix", () =>
+it.live("setup sees the free suffix when a generated branch name is taken", () =>
   withGitRepo("launch-custom-taken-", ({ repo, git }) =>
     Effect.gen(function* () {
       yield* git.execute({
@@ -920,6 +920,20 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
       });
       const fixture = makeLaunchFixture({
         workspaceRoot: repo,
+        runSetup: ({ worktreePath }) =>
+          Effect.gen(function* () {
+            const { stdout } = yield* git.execute({
+              operation: "launch-test",
+              cwd: worktreePath,
+              args: ["branch", "--show-current"],
+            });
+            yield* git.execute({
+              operation: "launch-test",
+              cwd: worktreePath,
+              args: ["config", "--local", `launchtest.${stdout.trim()}.ready`, "true"],
+            });
+            return { status: "no-script" } as const;
+          }).pipe(Effect.orDie),
         serverSettings: { branchNamingMode: "custom" },
       });
       yield* Effect.gen(function* () {
@@ -934,6 +948,12 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
         const settled = yield* preparationSettled(launched.threadId);
         assert.equal(settled.runs[0]?.status, "starting");
         assert.equal(settled.thread.branch, "generated-branch-1");
+        const state = yield* git.execute({
+          operation: "launch-test",
+          cwd: repo,
+          args: ["config", "--local", "--get-regexp", "^launchtest[.]"],
+        });
+        assert.equal(state.stdout.trim(), "launchtest.generated-branch-1.ready true");
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
