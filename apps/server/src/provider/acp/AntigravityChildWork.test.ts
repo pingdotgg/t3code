@@ -1547,30 +1547,34 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       }),
   );
 
-  it.effect("does not wait on a canceled swarm worker still marked working after restart", () =>
-    Effect.gen(function* () {
-      const canceled = {
-        swarm: true,
-        lastStep: {
-          step_index: 1,
-          type: "PLANNER_RESPONSE",
-          status: "CANCELED",
-          created_at: BEFORE_STOP,
-        },
-      };
-      const unconfirmed = yield* detachedChildProfile(canceled);
-      expect(yield* childAtWork(unconfirmed)).toEqual(AT_WORK);
+  it.effect(
+    "does not wait on a stopped swarm worker still marked working, whatever its last step",
+    () =>
+      Effect.gen(function* () {
+        for (const stopped of STOPPED_CASES) {
+          const working = {
+            swarm: true,
+            lastStep: stopped.lastStep,
+            childMessages: stopped.childMessages ?? [],
+            unread: stopped.unread ?? [],
+          };
+          const unconfirmed = yield* detachedChildProfile(working);
+          expect(yield* childAtWork(unconfirmed), stopped.name).toEqual(AT_WORK);
 
-      const stopped = { ...canceled, parentMessages: [stopNotice("server restart")] };
-      const stale = yield* detachedChildProfile(stopped);
-      expect(yield* childAtWork(stale)).toEqual(STOPPED);
+          const halted = { ...working, parentMessages: [stopNotice(stopped.reason)] };
+          const stale = yield* detachedChildProfile(halted);
+          expect(yield* childAtWork(stale), stopped.name).toEqual(STOPPED);
 
-      const woken = yield* detachedChildProfile({
-        ...stopped,
-        childMessages: [{ ...taskWake, timestamp: "2026-12-06T23:15:02Z" }],
-      });
-      expect(yield* childAtWork(woken)).toEqual(AT_WORK);
-    }),
+          const woken = yield* detachedChildProfile({
+            ...halted,
+            childMessages: [
+              ...working.childMessages,
+              { ...taskWake, id: "later-wake", timestamp: "2026-12-06T23:15:02Z" },
+            ],
+          });
+          expect(yield* childAtWork(woken), stopped.name).toEqual(AT_WORK);
+        }
+      }),
   );
 
   // regression: #66830. Members as agy 1.6.4 writes them after `swarm(action="model")` and `kill`.

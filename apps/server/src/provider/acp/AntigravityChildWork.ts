@@ -1451,6 +1451,13 @@ async function readInbox(
   return messages;
 }
 
+type ChildInboxReader = () => Promise<ReadonlyArray<ChildMessage> | undefined>;
+
+function childInboxReader(profileRoot: string, childId: string): ChildInboxReader {
+  let inbox: ReturnType<ChildInboxReader> | undefined;
+  return () => (inbox ??= readInbox(profileRoot, childId).catch(() => undefined));
+}
+
 async function listDetachedChildIds(
   profileRoot: string,
   rootSessionId: string,
@@ -1504,11 +1511,11 @@ interface ParentInboxSummary {
   stoppedAt: number | undefined;
 }
 
-const longParentInboxes = new Map<string, ParentInboxSummary>();
+const parentInboxes = new Map<string, ParentInboxSummary>();
 
 /**
- * Polls reread the parent's inbox, so past `MAX_MESSAGE_FILES` only files not summarized yet are
- * opened. agy writes a message file once and never edits it; a removed one starts the summary over.
+ * Polls reread the parent's inbox, so only files not summarized yet are opened. agy writes a
+ * message file once and never edits it; a removed one starts the summary over.
  */
 function parentInboxSummary(inboxPath: string, names: ReadonlyArray<string>): ParentInboxSummary {
   const fresh = (): ParentInboxSummary => ({
@@ -1516,15 +1523,14 @@ function parentInboxSummary(inboxPath: string, names: ReadonlyArray<string>): Pa
     reported: new Map(),
     stoppedAt: undefined,
   });
-  if (names.length <= MAX_MESSAGE_FILES) return fresh();
-  const known = longParentInboxes.get(inboxPath);
+  const known = parentInboxes.get(inboxPath);
   const present = known === undefined ? 0 : names.filter((name) => known.names.has(name)).length;
   const summary = known !== undefined && present === known.names.size ? known : fresh();
-  longParentInboxes.delete(inboxPath);
-  longParentInboxes.set(inboxPath, summary);
-  if (longParentInboxes.size > MAX_REMEMBERED_INBOXES) {
-    const [oldest] = longParentInboxes.keys();
-    if (oldest !== undefined) longParentInboxes.delete(oldest);
+  parentInboxes.delete(inboxPath);
+  parentInboxes.set(inboxPath, summary);
+  if (parentInboxes.size > MAX_REMEMBERED_INBOXES) {
+    const [oldest] = parentInboxes.keys();
+    if (oldest !== undefined) parentInboxes.delete(oldest);
   }
   return summary;
 }
@@ -1606,12 +1612,13 @@ async function hasDescendantAtWork(
     if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
     parent ??= await readParentInbox(profileRoot, parentId).catch(() => undefined);
     if (parent === undefined) return false;
-    const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
+    const getInbox = childInboxReader(profileRoot, childId);
+    const childInbox = await getInbox();
     if (childInbox === undefined) continue;
     const working =
       instructedSinceReport(parent.reported, childId, childInbox, ancestorIds) ||
       (await hasDescendantAtWork(profileRoot, [...ancestorIds, childId], depth + 1));
-    if (working && !(await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt))) {
+    if (working && !(await stoppedByNotice(profileRoot, childId, parent.stoppedAt, getInbox))) {
       return true;
     }
   }
@@ -2006,12 +2013,17 @@ async function readLastTranscriptLine(
 async function stoppedByNotice(
   profileRoot: string,
   childId: string,
-  childInbox: ReadonlyArray<ChildMessage>,
   stoppedAt: number | undefined,
-  knownStep?: TranscriptStep,
+  getInbox: ChildInboxReader,
 ): Promise<boolean> {
   if (stoppedAt === undefined) return false;
   const stoppedSecond = Math.floor(stoppedAt / 1000) * 1000;
+  const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
+  const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
+  if (lastStep === undefined || stepAt === undefined) return false;
+  if (DateTime.toEpochMillis(stepAt) >= stoppedSecond) return false;
+  const childInbox = await getInbox();
+  if (childInbox === undefined) return false;
   // A low-priority notice (e.g. its killed task's report) arrives after the stop without waking it.
   const wokenSince = childInbox.some(
     (message) =>
@@ -2019,11 +2031,6 @@ async function stoppedByNotice(
       messageTime(message, Number.POSITIVE_INFINITY) >= stoppedSecond,
   );
   if (wokenSince) return false;
-  const lastStep =
-    knownStep ?? (await readLastTranscriptLine(profileRoot, childId).catch(() => undefined));
-  const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
-  if (lastStep === undefined || stepAt === undefined) return false;
-  if (DateTime.toEpochMillis(stepAt) >= stoppedSecond) return false;
   const unreadWake = await readUnreadWakingInboxMessage(profileRoot, childId).catch(
     () => undefined,
   );
@@ -2037,20 +2044,15 @@ async function stoppedByNotice(
   );
 }
 
-// A restart can leave a canceled worker marked working. Board messages alone cannot
-// disprove that roster entry, so require a stop notice and check for a later wake.
+// A restart or the user's Stop can leave a halted worker marked working. Board messages alone
+// cannot disprove that roster entry, so require a stop notice and check for a later wake.
 async function stoppedSwarmWorker(
   profileRoot: string,
   childId: string,
   getParent: () => Promise<ParentInbox | null>,
-  childInbox?: ReadonlyArray<ChildMessage>,
+  getInbox: ChildInboxReader,
 ) {
-  const step = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
-  if (step?.type !== "PLANNER_RESPONSE" || step.status !== "CANCELED") return false;
-  const stoppedAt = (await getParent())?.stoppedAt;
-  if (stoppedAt === undefined) return false;
-  const messages = childInbox ?? (await readInbox(profileRoot, childId).catch(() => undefined));
-  return messages !== undefined && stoppedByNotice(profileRoot, childId, messages, stoppedAt, step);
+  return stoppedByNotice(profileRoot, childId, (await getParent())?.stoppedAt, getInbox);
 }
 
 /**
@@ -2229,12 +2231,12 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         ? MAX_DETACHED_CHILDREN
         : 0;
       const ended = new Set<string>();
-      const markEnded = async (childId: string) => {
+      const markEnded = async (childId: string, getInbox: ChildInboxReader) => {
         dead.add(childId);
         const direct = directTaskIds(childId);
         if (!input.parkedChildrenOnly && direct.length === 0 && launchLookups > 0) {
           launchLookups -= 1;
-          direct.push(...launchTaskIds(await readInbox(profileRoot, childId).catch(() => [])));
+          direct.push(...launchTaskIds((await getInbox()) ?? []));
         }
         for (const taskId of direct) {
           ended.add(taskId);
@@ -2248,7 +2250,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         // A wake poll uses the bindings learned at discovery. Never scan unrelated inboxes.
         if (input.parkedChildrenOnly && !taskIdsByChildSessionId.has(convId)) continue;
         if (member.killed || member.stopped) {
-          await markEnded(convId);
+          await markEnded(convId, childInboxReader(profileRoot, convId));
           continue;
         }
         if (swarmCount >= MAX_DETACHED_CHILDREN) break;
@@ -2266,13 +2268,15 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         if (swarmMember !== undefined && (swarmMember.killed || swarmMember.stopped)) continue;
         if (swarmMember !== undefined && !swarmMember.parked && !swarmMember.working) continue;
         const matched = swarmMember?.parked === true ? parked : atWork;
+        const getInbox = childInboxReader(profileRoot, childId);
         // `manage_subagents` kill only marks the record; a killed child never reports.
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         if (
           subagent?.state === "SUBAGENT_STATE_KILLED" ||
-          (swarmMember?.working && (await stoppedSwarmWorker(profileRoot, childId, getParent)))
+          (swarmMember?.working &&
+            (await stoppedSwarmWorker(profileRoot, childId, getParent, getInbox)))
         ) {
-          await markEnded(childId);
+          await markEnded(childId, getInbox);
           continue;
         }
         const direct = directTaskIds(childId);
@@ -2280,7 +2284,6 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         if (swarmMember === undefined && direct.some((taskId) => parkedTaskIds.has(taskId))) {
           continue;
         }
-        let childMessages: ReadonlyArray<ChildMessage> | undefined;
         // Swarm workers report board notices into the coordinator inbox while still active;
         // live roster state in members.json takes precedence over historical inbox entries.
         if (swarmMember === undefined) {
@@ -2288,13 +2291,10 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           if (parentInbox === null) continue;
           const { reported, stoppedAt } = parentInbox;
           if (reported.has(childId)) {
-            try {
-              childMessages = await readInbox(profileRoot, childId);
-            } catch {
-              continue;
-            }
+            const messages = await getInbox();
+            if (messages === undefined) continue;
             if (
-              !instructedSinceReport(reported, childId, childMessages, [input.rootSessionId]) &&
+              !instructedSinceReport(reported, childId, messages, [input.rootSessionId]) &&
               !(await hasDescendantAtWork(profileRoot, [input.rootSessionId, childId]).catch(
                 () => false,
               ))
@@ -2302,15 +2302,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
               continue;
             }
           }
-          if (stoppedAt !== undefined) {
-            childMessages ??= await readInbox(profileRoot, childId).catch(() => undefined);
-            if (
-              childMessages !== undefined &&
-              (await stoppedByNotice(profileRoot, childId, childMessages, stoppedAt))
-            ) {
-              continue;
-            }
-          }
+          if (await stoppedByNotice(profileRoot, childId, stoppedAt, getInbox)) continue;
         }
         for (const taskId of direct) {
           if (swarmMember !== undefined) rememberWorker(taskId, childId);
@@ -2318,14 +2310,9 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           matched.add(taskId);
         }
         if (swarmMember !== undefined && direct.length > 0) continue;
-        if (childMessages === undefined) {
-          try {
-            childMessages = await readInbox(profileRoot, childId);
-          } catch {
-            continue;
-          }
-        }
-        for (const message of childMessages) {
+        const messages = await getInbox();
+        if (messages === undefined) continue;
+        for (const message of messages) {
           const launch = detachedLaunchCall(message, input.rootSessionId);
           if (launch === undefined || !input.toolCallIds.includes(launch.id)) continue;
           if (
@@ -2397,7 +2384,8 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       const swarmMember = swarmMembers.get(childId);
       if (swarmMember?.killed || swarmMember?.stopped) continue;
       if (swarmMember !== undefined && !swarmMember.parked && !swarmMember.working) continue;
-      const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
+      const getInbox = childInboxReader(profileRoot, childId);
+      const childInbox = await getInbox();
       if (childInbox === undefined) continue;
       // Board posts are not completion notices. The roster decides for swarm workers.
       if (swarmMember === undefined) {
@@ -2410,10 +2398,10 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
           ))
         )
           continue;
-        if (await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt)) continue;
+        if (await stoppedByNotice(profileRoot, childId, parent.stoppedAt, getInbox)) continue;
       } else if (
         swarmMember.working &&
-        (await stoppedSwarmWorker(profileRoot, childId, getParent, childInbox))
+        (await stoppedSwarmWorker(profileRoot, childId, getParent, getInbox))
       ) {
         continue;
       }
