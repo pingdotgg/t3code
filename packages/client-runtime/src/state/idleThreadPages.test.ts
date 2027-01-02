@@ -160,4 +160,30 @@ describe("startIdleThreadPageSaver", () => {
     stop();
     registry.dispose();
   });
+
+  it("saves threads past one update's cap on a later update that changes another row", () => {
+    const names = Array.from({ length: 12 }, (_, index) => `t${index}`);
+    const rows = (state: "working" | "idle") =>
+      names.map((name) => thread(name, state)) as unknown as ReadonlyArray<EnvironmentThreadShell>;
+    const registry = AtomRegistry.make();
+    const threadsAtom = Atom.make(rows("working"));
+    const saved = new Set<string>();
+    const stop = startIdleThreadPageSaver({
+      registry,
+      threadsAtom,
+      save: (ref) => saved.add(ref.threadId),
+    });
+
+    const idleRows = rows("idle");
+    registry.set(threadsAtom, idleRows);
+    expect(saved.size).toBe(8);
+
+    const changed = idleRows.map((row, index) =>
+      index === 0 ? (thread("t0", "idle") as unknown as EnvironmentThreadShell) : row,
+    );
+    registry.set(threadsAtom, changed);
+    expect([...saved].sort()).toEqual([...names].sort());
+    stop();
+    registry.dispose();
+  });
 });
