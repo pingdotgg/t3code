@@ -704,6 +704,26 @@ describe("VoiceInputController", () => {
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
+  it("keeps what was already recorded when the app reaches the background", async () => {
+    const transcribe = vi.fn(async () => "spoken words");
+    const harness = createHarness({
+      getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
+    });
+    await harness.controller.start();
+    expect(harness.controller.currentState.phase).toBe("recording");
+
+    vi.setTimerTickMode("manual");
+    const saving = harness.controller.appMovedToBackground();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(harness.recorder.stop).toHaveBeenCalledOnce();
+    await saving;
+
+    expect(transcribe).toHaveBeenCalledOnce();
+    expect(harness.commits).toEqual([
+      { text: "hello spoken words", selection: { start: 18, end: 18 } },
+    ]);
+  });
+
   it("discards recorder errors and audio interruptions without transcribing", async () => {
     const transcribe = vi.fn(async () => "ignored");
     const preparationEntered = deferred<AbortSignal>();

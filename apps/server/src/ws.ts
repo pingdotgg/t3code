@@ -904,7 +904,7 @@ const withCompactServerConfigStream = (options: {
               ? {}
               : { modelCapabilityProfiles: compactedProviders.modelCapabilityProfiles }),
           };
-          return [nextSettings, [{ version: 1, type: "compactSnapshot", config: compactConfig }]];
+          return [nextSettings, [{ ...event, type: "compactSnapshot", config: compactConfig }]];
         }
         case "keybindingsUpdated": {
           if (!options.keybindingsOverridesOnly) return [lastSentSettings, [event]];
@@ -1854,6 +1854,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     readonly requestCompletionMarker?: boolean;
     readonly omitIdleSubagents?: boolean;
     readonly omitOlderSettled?: boolean;
+    readonly omitOlderDelegatedTasks?: boolean;
     readonly compactShell?: boolean;
     readonly compactIds?: boolean;
     readonly acceptShellDeltas?: boolean;
@@ -1898,6 +1899,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         options: {
           omitIdleSubagents: input.omitIdleSubagents === true,
           omitOlderSettled: input.omitOlderSettled === true,
+          omitOlderDelegatedTasks: input.omitOlderDelegatedTasks === true,
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
@@ -2926,12 +2928,23 @@ export const layerServerConfigWsRpc = (options: {
                   : Stream.empty,
                 { discoveryDeltas: input.discoveryDeltas === true, newProjectDestination },
               );
+              // A client that missed, or has other settings defaults, gets this server's digest
+              // to send next time. Other first connects skip the hash.
+              const configDigest =
+                input.knownConfigDigest !== undefined ||
+                (input.sparseSettings === true && !sparseSettings)
+                  ? serverConfigSnapshotDigest(initialConfig)
+                  : undefined;
               const knownConfigMatched =
-                input.knownConfigDigest !== undefined &&
-                input.knownConfigDigest === serverConfigSnapshotDigest(initialConfig);
+                configDigest !== undefined && input.knownConfigDigest === configDigest;
               const initialEvent: ServerConfigStreamEvent = knownConfigMatched
                 ? serverConfigSnapshotUnchangedEvent(initialConfig)
-                : { version: 1 as const, type: "snapshot" as const, config: initialConfig };
+                : {
+                    version: 1 as const,
+                    type: "snapshot" as const,
+                    config: initialConfig,
+                    ...(configDigest === undefined ? {} : { configDigest }),
+                  };
               const events = Stream.concat(
                 rpcInitialItems([initialEvent]),
                 input.providerStatusDeltas === true || input.checkStampDeltas === true

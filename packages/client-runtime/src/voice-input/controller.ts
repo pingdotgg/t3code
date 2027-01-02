@@ -645,13 +645,15 @@ export class VoiceInputController {
   }
 
   appMovedToBackground(): Promise<void> | void {
-    // Android pauses timers in the background, which would leave the microphone on.
+    if (this.state.phase === "preparing") {
+      return this.interruptRecording(
+        translatableMessage(msg("Voice input stopped when the app moved to the background.")),
+      );
+    }
+    const stopping = this.stop();
+    // Android can suspend the timer whether Stop was pressed earlier or triggered here.
     this.endStopTail?.();
-    return this.interruptRecording(
-      this.state.phase === "preparing"
-        ? translatableMessage(msg("Voice input stopped when the app moved to the background."))
-        : undefined,
-    );
+    return stopping;
   }
 
   handleRecorderStatus(status: VoiceRecorderStatus): Promise<void> | void {
