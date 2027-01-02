@@ -434,6 +434,7 @@ it("treats mismatched full-file status as pending and binds expectedBranch once 
         action: "commit",
         featureBranch: false,
         expectedBranch: "feature/next",
+        filePaths: ["feature.ts"],
       },
     ]);
 
@@ -457,6 +458,7 @@ it("treats mismatched full-file status as pending and binds expectedBranch once 
       expect(state.ran.at(-1)).toEqual({
         action: "commit",
         featureBranch: false,
+        filePaths: ["detached.ts"],
       });
     } finally {
       detachedSheet.close();
@@ -658,6 +660,7 @@ it("keeps exclusions from clearing prematurely when slim status advances before 
         action: "commit",
         featureBranch: false,
         expectedBranch: "feature/next",
+        filePaths: ["later.ts", "feature.ts"],
       },
     ]);
   } finally {
