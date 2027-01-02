@@ -1409,6 +1409,48 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  // regression: #71702 a captain kept every agy tool
+  it.effect.skipIf(windowsHost)(
+    "starts a captain with its own agy agent, other threads without",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const workspace = yield* h.fs.makeTempDirectoryScoped();
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspace,
+        });
+        const launchArgs = Effect.fnUntraced(function* (name: string, capabilities: Array<string>) {
+          const threadId = ThreadId.make(`thread-antigravity-${name}`);
+          const providerSessionId = ProviderSessionId.make(`provider-session-antigravity-${name}`);
+          yield* mcpSessions.set({
+            environmentId: EnvironmentId.make("environment-antigravity-captain"),
+            threadId,
+            providerSessionId,
+            providerInstanceId: h.instance.instanceId,
+            endpoint: "http://127.0.0.1:43123/mcp",
+            authorizationHeader: "Bearer synthetic-token",
+            browserToolsAvailable: true,
+            capabilities: new Set(capabilities),
+          });
+          const session = yield* h.instance.orchestrationAdapter.openSession({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+          return h.launches.findLast((launch) => launch.agent)?.args;
+        });
+
+        expect(yield* launchArgs("worker", ["orchestration"])).not.toContain("--agent");
+        expect(yield* launchArgs("captain", ["orchestration", "captain"])).toContain("--agent");
+      }),
+  );
+
   it.effect.skipIf(windowsHost)(
     "keeps catalog default thinking levels when a chat session selects another level",
     () =>
