@@ -29,6 +29,26 @@ describe("ssh auth", () => {
     }),
   );
 
+  it.effect("does not treat a ProxyCommand reauthentication error as an ssh auth failure", () =>
+    Effect.sync(() => {
+      assert.equal(
+        isSshAuthFailure(
+          new Error(
+            [
+              "ERROR: (gcloud.compute.start-iap-tunnel) There was a problem refreshing your current auth tokens: Reauthentication failed. cannot prompt during non-interactive execution.",
+              "Please run:",
+              "",
+              "  $ gcloud auth login",
+              "",
+              "Connection closed by UNKNOWN port 65535",
+            ].join("\n"),
+          ),
+        ),
+        false,
+      );
+    }),
+  );
+
   it.effect("creates askpass env for cached password prompts", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
