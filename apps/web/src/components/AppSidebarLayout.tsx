@@ -29,7 +29,7 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { isKeyForDialog } from "../lib/openModal";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
-import { registerMobileSidebarClose } from "../mobileSidebar";
+import { registerMobileSidebar } from "../mobileSidebar";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { navigateHistory } from "../navigationHistory";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
@@ -60,6 +60,7 @@ import {
   THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
 } from "./threadSidebarWidth";
 import {
+  isMobileViewport,
   Sidebar,
   SidebarProvider,
   SidebarRail,
@@ -317,7 +318,10 @@ function registerAppShellCommands(
     shellElement.closest('[data-slot="sidebar-wrapper"]')?.getAttribute("data-sidebar-state") ===
     "expanded";
   const disposers = [
-    registerMobileSidebarClose(() => setOpenMobile(false)),
+    registerMobileSidebar({
+      isOpen: () => isMobileViewport() && readSidebarVisible(),
+      close: () => setOpenMobile(false),
+    }),
     registerThreadUndoCommands(router, readSidebarVisible),
     registerNavigationHistoryCommands(router),
     registerWorkspaceFocusCommands(router),

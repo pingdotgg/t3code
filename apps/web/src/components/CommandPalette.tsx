@@ -690,16 +690,20 @@ function OpenCommandPaletteDialog(props: {
       return false;
     }
     if (router.latestLocation.pathname === pathnameAtSubmit) {
+      closeMobileSidebar();
       await navigate({ to: "/draft/$draftId", params: { draftId: addProjectDraftId } });
     }
     return true;
   };
-  const openProjectNewThread = (projectRef: ScopedProjectRef) => {
+  const openProjectNewThread = async (projectRef: ScopedProjectRef) => {
     const group =
       addProjectDraftId === null
         ? undefined
         : useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
-    return group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef);
+    const opened = await (group
+      ? handleNewThread(projectRef, { group })
+      : handleNewThread(projectRef));
+    if (opened) closeMobileSidebar();
   };
   const openSyncedProject = async (
     projectRef: ScopedProjectRef,
@@ -1284,6 +1288,7 @@ function OpenCommandPaletteDialog(props: {
 
   const openSourceControlSettings = () => {
     setOpen(false);
+    closeMobileSidebar();
     void navigate({ to: "/settings/source-control" });
   };
 
@@ -1474,6 +1479,7 @@ function OpenCommandPaletteDialog(props: {
 
   const openConnectionSettings = () => {
     setOpen(false);
+    closeMobileSidebar();
     void navigate({ to: "/settings/connections" });
   };
   const addProjectEntry = resolveAddProjectEntry(
@@ -2457,6 +2463,7 @@ function OpenCommandPaletteDialog(props: {
         clientSettings.sidebarThreadSortOrder,
       );
       if (latestThread && latestThread.settledOverride !== "settled") {
+        closeMobileSidebar();
         await navigate({
           to: "/$environmentId/$threadId",
           params: buildThreadRouteParams(
