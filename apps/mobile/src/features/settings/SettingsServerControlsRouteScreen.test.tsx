@@ -312,6 +312,74 @@ describe("SettingsServerControlsRouteScreen", () => {
     expect(container.textContent).toContain("feat/");
   });
 
+  it("drops overlapping drafts when Use defaults resets the selection", async () => {
+    const write = vi.fn(async () => false);
+    function Harness(props: { readonly targetsKey: string }) {
+      const texts = useWorktreeTexts({
+        targetsKey: props.targetsKey,
+        saved: {
+          branchNamePrefix: "t3",
+          branchNameInstructions: "",
+          worktreesDirectory: "",
+        },
+        write,
+      });
+      const prefix = texts.field("branchNamePrefix");
+      return (
+        <>
+          <span>{prefix.text}</span>
+          <button onClick={() => prefix.setText("feat/")}>Type prefix</button>
+          <button onClick={() => texts.save()}>Save</button>
+          <button onClick={() => texts.discard()}>Discard</button>
+        </>
+      );
+    }
+    act(() => root.render(<Harness targetsKey="a" />));
+    act(() => container.querySelector("button")!.click());
+    expect(container.textContent).toContain("feat/");
+    act(() => root.render(<Harness targetsKey="a,b" />));
+    await act(async () => container.querySelectorAll("button")[1]!.click());
+    act(() => container.querySelectorAll("button")[2]!.click());
+    act(() => root.render(<Harness targetsKey="a" />));
+    expect(container.textContent).toContain("t3");
+    expect(container.textContent).not.toContain("feat/");
+  });
+
+  it("does not restore an older overlapping draft after a newer save", async () => {
+    const write = vi.fn(async () => true);
+    function Harness(props: { readonly targetsKey: string; readonly savedPrefix: string | null }) {
+      const texts = useWorktreeTexts({
+        targetsKey: props.targetsKey,
+        saved: {
+          branchNamePrefix: props.savedPrefix,
+          branchNameInstructions: "",
+          worktreesDirectory: "",
+        },
+        write,
+      });
+      const prefix = texts.field("branchNamePrefix");
+      return (
+        <>
+          <span>
+            {prefix.text}|{String(texts.changed)}
+          </span>
+          <button onClick={() => prefix.setText(props.targetsKey === "a" ? "fix/" : "feat/")}>
+            Type prefix
+          </button>
+          <button onClick={() => texts.save()}>Save</button>
+        </>
+      );
+    }
+    act(() => root.render(<Harness targetsKey="a,b" savedPrefix="t3" />));
+    act(() => container.querySelector("button")!.click());
+    act(() => root.render(<Harness targetsKey="a" savedPrefix="t3" />));
+    await act(async () => container.querySelectorAll("button")[1]!.click());
+    act(() => container.querySelector("button")!.click());
+    await act(async () => container.querySelectorAll("button")[1]!.click());
+    act(() => root.render(<Harness targetsKey="a,b" savedPrefix={null} />));
+    expect(container.textContent).not.toContain("feat/");
+  });
+
   // regression: #18381 branch naming text saves when you leave the screen
   it("saves everything typed in one patch when the screen closes", async () => {
     act(() => root.render(<SettingsWorktreesRouteScreen />));

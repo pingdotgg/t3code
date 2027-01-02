@@ -27,6 +27,45 @@ function withTargetDraft(
   return next;
 }
 
+function targetsOverlap(left: string, right: string) {
+  if (left === right) return true;
+  const ids = new Set(left.split(","));
+  return right.split(",").some((id) => ids.has(id));
+}
+
+function dropOverlappingTargets<T>(
+  current: Readonly<Partial<Record<string, T>>>,
+  targetsKey: string,
+  keepCurrent: boolean,
+): Partial<Record<string, T>> {
+  const next: Partial<Record<string, T>> = {};
+  for (const [key, value] of Object.entries(current)) {
+    if (value === undefined) continue;
+    if (targetsOverlap(key, targetsKey) && !(keepCurrent && key === targetsKey)) continue;
+    next[key] = value;
+  }
+  return next;
+}
+
+function dropOverlappingField(
+  current: DraftMap,
+  targetsKey: string,
+  field: WorktreeTextKey,
+): DraftMap {
+  const next: Record<string, SettingsTextDrafts<WorktreeTextKey>> = {};
+  for (const [key, drafts] of Object.entries(current)) {
+    if (drafts === undefined) continue;
+    if (key === targetsKey || !targetsOverlap(key, targetsKey)) {
+      next[key] = drafts;
+      continue;
+    }
+    const texts = { ...drafts.texts };
+    delete texts[field];
+    if (Object.keys(texts).length > 0) next[key] = { ...drafts, texts };
+  }
+  return next;
+}
+
 /** The page's text fields, saved together from the header or on leaving the page. */
 export function useWorktreeTexts(props: {
   readonly targetsKey: string;
@@ -67,14 +106,21 @@ export function useWorktreeTexts(props: {
     changed,
     /** For a reset: text typed before it must not be saved after it. */
     discard: () => {
-      setDraftsByTarget((current) => withTargetDraft(current, targetsKey, null));
+      setDraftsByTarget((current) => dropOverlappingTargets(current, targetsKey, false));
+      setLandedByTarget((current) => dropOverlappingTargets(current, targetsKey, false));
       setDiscards((count) => count + 1);
     },
     save: () => {
       if (!changed || drafts === null) return;
       const sent = withSentTexts(drafts, patch);
       const key = targetsKey;
-      setDraftsByTarget((current) => withTargetDraft(current, key, sent));
+      setDraftsByTarget((current) => {
+        let next = withTargetDraft(current, key, sent);
+        for (const field of Object.keys(patch) as WorktreeTextKey[]) {
+          next = dropOverlappingField(next, key, field);
+        }
+        return next;
+      });
       void write(patch).then((done) => {
         if (done) {
           setLandedByTarget((current) => ({ ...current, [key]: { drafts: sent, patch } }));
@@ -86,17 +132,19 @@ export function useWorktreeTexts(props: {
       fieldKey: `${targetsKey}:${discards}:${JSON.stringify(saved[key])}`,
       text: typed(key) ?? saved[key] ?? "",
       mixed: saved[key] === null,
-      setText: (text: string) =>
+      setText: (text: string) => {
         setDraftsByTarget((current) =>
           withTargetDraft(
-            current,
+            dropOverlappingField(current, targetsKey, key),
             targetsKey,
             withSettingsTextDraft(current[targetsKey] ?? null, targetsKey, key, {
               text,
               over: saved[key],
             }),
           ),
-        ),
+        );
+        setLandedByTarget((current) => dropOverlappingTargets(current, targetsKey, true));
+      },
     }),
   };
 }
