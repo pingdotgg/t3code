@@ -47,12 +47,21 @@ export class PeerMcpClient extends Context.Service<
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
       readonly questionCursor?: string | undefined;
+      readonly captainClaimId?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
 >()("t3/peer/PeerMcpClient") {}
+
+/**
+ * Set around calls this server makes with no user behind them: neither they nor their handshake
+ * renew the link. Only for peers with the `delegationClaims` capability; older ones renew anyway.
+ */
+export const KeepLinkExpiry = Context.Reference<boolean>("t3/peer/PeerMcpClient/KeepLinkExpiry", {
+  defaultValue: () => false,
+});
 
 const ToolCallResponse = Schema.Struct({
   result: Schema.optional(
@@ -165,7 +174,7 @@ class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatew
 }) {}
 
 /** A peer link problem, as the agent that asked hears it. */
-const fromLinkError = (error: PeerLinkError) =>
+export const fromLinkError = (error: PeerLinkError) =>
   PeerLinks.isLinkedPeerSilent(error)
     ? // No address answered as this peer, so the token never left.
       PeerTransportFailure.from(
@@ -243,7 +252,7 @@ const make = Effect.gen(function* () {
   const openSession = Effect.fn("PeerMcpClient.openSession")(
     function* (
       { link, url, token }: PeerLinks.ResolvedPeerLink,
-      limitHeader: Record<string, string>,
+      callHeaders: Record<string, string>,
     ) {
       const initialized = yield* post(
         url,
@@ -258,7 +267,7 @@ const make = Effect.gen(function* () {
             clientInfo: { name: "t3code-peer", version: "1" },
           },
         },
-        limitHeader,
+        callHeaders,
       );
       const sessionId = initialized.headers["mcp-session-id"];
       if (initialized.status === 403) return yield* linkedEnvironmentsOffThere;
@@ -282,7 +291,7 @@ const make = Effect.gen(function* () {
         url,
         token,
         { jsonrpc: "2.0", method: "notifications/initialized" },
-        { ...limitHeader, "mcp-session-id": sessionId, "mcp-protocol-version": PROTOCOL_VERSION },
+        { ...callHeaders, "mcp-session-id": sessionId, "mcp-protocol-version": PROTOCOL_VERSION },
       );
       if (notified.status >= 500) {
         return yield* new PeerGatewayError({ status: notified.status, toolRequestSent: false });
@@ -303,8 +312,9 @@ const make = Effect.gen(function* () {
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
     function* (input) {
       const resolved = yield* links.resolve(input.environmentId);
-      const limitHeader = {
+      const callHeaders = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
+        ...((yield* KeepLinkExpiry) ? { [McpInvocationContext.KEEP_LINK_EXPIRY_HEADER]: "1" } : {}),
       };
       const senderHeader =
         input.sender === undefined
@@ -338,25 +348,28 @@ const make = Effect.gen(function* () {
             params: { name: input.tool, arguments: input.arguments },
           },
           {
-            ...limitHeader,
+            ...callHeaders,
             ...senderHeader,
             ...(input.questionCursor === undefined
               ? {}
               : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),
+            ...(input.captainClaimId === undefined
+              ? {}
+              : { [McpInvocationContext.CAPTAIN_CLAIM_HEADER]: input.captainClaimId }),
             ...labelHeader,
             "mcp-session-id": sessionId,
             "mcp-protocol-version": PROTOCOL_VERSION,
           },
         );
       const existing = (yield* Ref.get(sessions)).get(sessionKey);
-      const sessionId = existing ?? (yield* openSession(resolved, limitHeader));
+      const sessionId = existing ?? (yield* openSession(resolved, callHeaders));
       // The initialized session outlives a tool request, including a long wait or cancellation.
       if (existing === undefined) {
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, sessionId));
       }
       let response = yield* callOnce(sessionId);
       if (response.status === 404) {
-        const renewed = yield* openSession(resolved, limitHeader);
+        const renewed = yield* openSession(resolved, callHeaders);
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, renewed));
         response = yield* callOnce(renewed);
       }

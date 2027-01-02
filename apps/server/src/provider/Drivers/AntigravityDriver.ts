@@ -111,6 +111,7 @@ import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvider";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
@@ -447,6 +448,10 @@ export const AntigravityDriver: ProviderDriver<
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER);
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    const credentialsPath = environment?.findLast(
+      (entry) => entry.name.toUpperCase() === "GOOGLE_APPLICATION_CREDENTIALS",
+    )?.value;
     const settings = { ...config, enabled } satisfies AntigravitySettings;
     const auth: AntigravityAuthConfig = {
       authMethod: settings.authMethod,
@@ -454,17 +459,17 @@ export const AntigravityDriver: ProviderDriver<
       apiKey: settingsSecretLiteral(settings.apiKey),
       gcpProject: settings.gcpProject,
       gcpLocation: settings.gcpLocation,
+      googleApplicationCredentials:
+        typeof credentialsPath === "string"
+          ? expandHomePath(credentialsPath.trim(), homeDirectory)
+          : undefined,
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment),
     );
     const hostPlatform = yield* HostProcess.Platform;
-    const userHome = resolveAntigravityUserHome(
-      hostPlatform,
-      processEnvironment,
-      yield* HostProcess.HomeDirectory,
-    );
+    const userHome = resolveAntigravityUserHome(hostPlatform, processEnvironment, homeDirectory);
     const directories = yield* resolveAntigravityInstanceDirectories(
       host.paths.stateDir,
       instanceId,
@@ -799,12 +804,14 @@ export const AntigravityDriver: ProviderDriver<
     const sharedProcesses = yield* makeSharedAcpProcesses<{
       readonly shell: Effect.Success<ReturnType<typeof makeAntigravitySessionShell>>;
       readonly logFile: string | undefined;
+      readonly csrfToken: string | undefined;
     }>();
 
     const startSharedProcess = Effect.fn("AntigravityDriver.startSharedProcess")(function* (
       spawnAcpAgent: (typeof AcpSessionRuntime)["spawnAcpAgent"],
       spawn: AcpSessionRuntime.AcpSpawnInput & { readonly env: NodeJS.ProcessEnv },
       logFile: string | undefined,
+      csrfToken: string | undefined,
     ) {
       const shell = yield* makeAntigravitySessionShell({
         directory: directories.shells,
@@ -825,7 +832,7 @@ export const AntigravityDriver: ProviderDriver<
         { ...spawn, env: { ...spawn.env, ...shell.environment } },
         { shared: true },
       ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-      return { launch: { shell, logFile }, agent };
+      return { launch: { shell, logFile, csrfToken }, agent };
     });
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
@@ -841,7 +848,12 @@ export const AntigravityDriver: ProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
+      const {
+        processEnvironment: threadEnvironment,
+        profileMcpLogFile,
+        profileMcpCsrfToken,
+        ...runtimeInput
+      } = input;
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
@@ -849,8 +861,14 @@ export const AntigravityDriver: ProviderDriver<
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
       );
+      // Kept out of `spawn`: a token of its own in the shared process key would stop all sharing.
+      const csrfEnvironment =
+        profileMcpCsrfToken === undefined
+          ? {}
+          : { ANTIGRAVITY_SERVER_CSRF_TOKEN: profileMcpCsrfToken };
       const { makeAntigravityAcpRuntime, spawnAcpAgent } = yield* loadAcpSupport;
       let sharedLogFile: string | undefined;
+      let sharedCsrfToken: string | undefined;
       const mcpServers = (runtimeInput.httpMcpServers ?? []).filter(
         (server) => !profileMcpNames.includes(String(server.name)),
       );
@@ -869,7 +887,7 @@ export const AntigravityDriver: ProviderDriver<
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
-        spawn,
+        spawn: { ...spawn, env: { ...spawn.env, ...csrfEnvironment } },
         profileMcpNames,
         ...(shared === undefined
           ? {}
@@ -881,8 +899,13 @@ export const AntigravityDriver: ProviderDriver<
                   start: startSharedProcess(
                     spawnAcpAgent,
                     // The process outlives this thread, so it must not hold on to its worktree.
-                    { ...spawn, cwd: profileDirectory, env: shared.process },
+                    {
+                      ...spawn,
+                      cwd: profileDirectory,
+                      env: { ...shared.process, ...csrfEnvironment },
+                    },
                     profileMcpLogFile,
+                    profileMcpCsrfToken,
                   ),
                   onSession: ({ shell }, sessionId) =>
                     shell.setSessionEnvironment(sessionId, shared.session).pipe(
@@ -896,6 +919,7 @@ export const AntigravityDriver: ProviderDriver<
                 .pipe(
                   Effect.map(({ launch, agent }) => {
                     sharedLogFile = launch.logFile;
+                    sharedCsrfToken = launch.csrfToken;
                     return agent;
                   }),
                 ),
@@ -923,6 +947,7 @@ export const AntigravityDriver: ProviderDriver<
       return {
         ...runtime,
         profileMcpLogFile: sharedLogFile,
+        profileMcpCsrfToken: sharedCsrfToken,
         ...(authenticate
           ? {
               authenticate: (methodId: string) =>
@@ -1043,15 +1068,19 @@ export const AntigravityDriver: ProviderDriver<
         Effect.ignore,
         Effect.forkScoped,
       );
+      let blockedByConfiguration = false;
       const output = yield* child.stdout.pipe(
         Stream.decodeText(),
         Stream.splitLines,
         Stream.map((line) => line.trim()),
-        Stream.runForEach((line) =>
-          line.startsWith("https://accounts.google.com/")
+        Stream.runForEach((line) => {
+          if (line.includes("sign-in isn't available in this configuration")) {
+            blockedByConfiguration = true;
+          }
+          return line.startsWith("https://accounts.google.com/")
             ? input.onAuthorizationUrl(line)
-            : Effect.void,
-        ),
+            : Effect.void;
+        }),
         Effect.forkScoped,
       );
       yield* Stream.runDrain(child.stderr).pipe(Effect.ignore, Effect.forkScoped);
@@ -1069,7 +1098,9 @@ export const AntigravityDriver: ProviderDriver<
           );
           if (Number(exitCode) !== 0) {
             return yield* failed(
-              "Antigravity could not finish Google sign-in. Start sign-in again.",
+              blockedByConfiguration
+                ? "Antigravity's configuration does not allow Google sign-in. A custom gateway (AGY_LLM_GATEWAY_URL) is a common cause."
+                : "Antigravity could not finish Google sign-in. Start sign-in again.",
             );
           }
         }),

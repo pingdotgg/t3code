@@ -532,6 +532,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const published = yield* h.nextPublish((snapshot) => !!snapshot.usageLimits);
         yield* h.initialize;
         expect((yield* published)?.usageLimits).toEqual(limits(1));
+        // Limits publish before the read finishes. Let it settle so the refresh starts a new read.
+        yield* TestClock.adjust(0);
         yield* h.provider.onSessionStarted(started);
         yield* h.provider.snapshot.refreshUsage!({ fresh: true });
         yield* Deferred.await(reading);
