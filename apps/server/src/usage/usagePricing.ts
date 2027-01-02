@@ -511,6 +511,21 @@ function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
   return rate ?? lookupRate(table, record.model);
 }
 
+/** OpenCode Go cache hits without a published price; the full input rate would overstate them. */
+export function lacksGoCacheReadRate(
+  model: string,
+  cachedInputTokens: number,
+  rates: TokenRates,
+): boolean {
+  return (
+    cachedInputTokens > 0 &&
+    rates.cacheReadCostPerToken === null &&
+    rates.inputCostPerToken > 0 &&
+    // LiteLLM's prefix in usage records, OpenCode's own in stored turns.
+    (model.startsWith("opencode_go/") || model.startsWith("opencode-go/"))
+  );
+}
+
 export interface PricedUsageWithSavings {
   readonly costUsd: number;
   readonly costSource: UsageCostSource;
@@ -579,6 +594,13 @@ export function priceUsageWithCacheSavings(
   }
 
   const effectiveRates = ratesAt(rate, record.speed, record);
+  if (
+    lacksGoCacheReadRate(record.rateModel ?? model, record.totals.cachedInputTokens, effectiveRates)
+  ) {
+    return reported === null
+      ? unsplit(0, "unpriced", null)
+      : unsplit(reported, "providerReported", null);
+  }
   const savings = recordCacheSavingsUsd(record, effectiveRates);
   const listCost = costByCategory(record, effectiveRates);
   const listCostUsd = sumCategories(listCost);

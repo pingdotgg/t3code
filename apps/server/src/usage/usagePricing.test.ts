@@ -33,6 +33,30 @@ describe("usage pricing", () => {
     speed,
   });
 
+  it("does not charge OpenCode Go cache hits at an unpublished rate", () => {
+    const key = "opencode_go/deepseek-v4.1-flash";
+    const usage = { ...record("deepseek-v4.1-flash"), rateModel: key };
+    const unpublished = parseRateTable({ [key]: rate(3e-7) });
+    const free = parseRateTable({ [key]: rate(3e-7, 0) });
+    expect(priceUsageWithCacheSavings(unpublished, usage)).toMatchObject({
+      costUsd: 0,
+      costSource: "unpriced",
+    });
+    expect(
+      priceUsageWithCacheSavings(unpublished, { ...usage, reportedCostUsd: 0.12 }),
+    ).toMatchObject({ costUsd: 0.12, costSource: "providerReported", categoryCostUsd: null });
+    expect(
+      priceUsageWithCacheSavings(unpublished, {
+        ...usage,
+        totals: { ...totals, cachedInputTokens: 0 },
+      }).costSource,
+    ).toBe("modelPriced");
+    expect(priceUsageWithCacheSavings(free, usage)).toMatchObject({
+      costSource: "modelPriced",
+      categoryCostUsd: { cacheRead: 0 },
+    });
+  });
+
   it("keeps cache savings unknown when the cache read price is unpublished", () => {
     const unpublished = parseRateTable({ "example-model": rate(1e-6) });
     const fullPrice = parseRateTable({ "example-model": rate(1e-6, 1e-6) });
