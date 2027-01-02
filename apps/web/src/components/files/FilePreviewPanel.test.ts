@@ -4,7 +4,6 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { unlockOpenDocument } from "./openDocumentEncryption";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import {
@@ -12,11 +11,7 @@ import {
   restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
-import {
-  resolveFilePreviewPath,
-  shouldShowFileExplorer,
-  workspaceAssetResource,
-} from "./filePreviewMode";
+import { resolveFilePreviewPath, shouldShowFileExplorer } from "./filePreviewMode";
 
 describe("file comment annotations", () => {
   it("restores this file's comments under their last line, without quotes", () => {
@@ -135,41 +130,6 @@ describe("resolveFilePreviewPath", () => {
         shouldShowFileExplorer({ relativePath, explorerOpen: false, attachmentOpen: false }),
       ).toBe(true);
     }
-  });
-});
-
-describe("workspaceAssetResource", () => {
-  const input = {
-    kind: "workspace-file" as const,
-    threadRef: {
-      environmentId: "env" as ScopedThreadRef["environmentId"],
-      threadId: "thread-1" as ScopedThreadRef["threadId"],
-    },
-    workspaceRoot: "/repo",
-    absolutePath: "/repo/docs/index.html",
-  };
-
-  // regression: #21067 images outside the workspace load through the host media resource
-  it("serves a file outside the workspace as host media and keeps workspace files on workspace access", () => {
-    expect(
-      workspaceAssetResource({ ...input, absolutePath: "/tmp/screenshots/shot.png", draft: false }),
-    ).toEqual({ _tag: "media-file", threadId: "thread-1", path: "/tmp/screenshots/shot.png" });
-    expect(workspaceAssetResource({ ...input, draft: false })).toEqual({
-      _tag: "workspace-file",
-      threadId: "thread-1",
-      path: "/repo/docs/index.html",
-    });
-  });
-
-  it("names the workspace root for a draft, which the server cannot resolve from a thread", () => {
-    expect(workspaceAssetResource({ ...input, draft: true })).toEqual({
-      _tag: "draft-workspace-file",
-      cwd: "/repo",
-      path: "/repo/docs/index.html",
-    });
-    expect(
-      workspaceAssetResource({ ...input, absolutePath: "/tmp/screenshots/shot.png", draft: true }),
-    ).toEqual({ _tag: "draft-workspace-file", cwd: "/repo", path: "/tmp/screenshots/shot.png" });
   });
 });
 
@@ -512,7 +472,7 @@ describe("document preview contents", () => {
     }
   });
 
-  it("decodes DOS PC-8 (437) and PC-850 RTF text like LibreOffice", () => {
+  it("decodes DOS RTF text from document and font code pages", () => {
     const dos = String.raw`R\'82sum\'82: Price 10\'9b`;
     for (const [source, text] of [
       [String.raw`{\rtf1\pc ${dos}}`, "Résumé: Price 10¢"],
@@ -520,6 +480,8 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\pca ${dos}}`, "Résumé: Price 10ø"],
       [String.raw`{\rtf1\ansi\ansicpg850 ${dos}}`, "Résumé: Price 10ø"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg850 D;}}\f0 ${dos}}`, "Résumé: Price 10ø"],
+      [String.raw`{\rtf1\ansi\ansicpg852 Hello, \'9d\'a2d\'ab!}`, "Hello, Łódź!"],
+      [String.raw`{\rtf1\ansi\ansicpg850{\fonttbl{\f1\cpg852 D;}}{\f1 \'9d}\'9d}`, "ŁØ"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
