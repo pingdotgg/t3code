@@ -3684,13 +3684,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // A control can request a node without loading its item or attempt. Seek only the
     // requested IDs, or the small active set when inspecting a whole run.
-    const missingSteps = Effect.fnUntraced(function* (
+    // Build only the node fields in SQLite so a restart never pulls tool output into memory.
+    const missingStepRows = (
       threadId: ThreadId,
       filter: Pick<ProjectionRecordFilter, "nodeIds" | "nodeRunId">,
       includeFinished = false,
-    ) {
-      const rows = yield* sql<PayloadRow & { readonly root_node_id: string }>`
-        SELECT item.payload_json, attempt.root_node_id
+    ) => sql`
+        SELECT item.node_id, item.thread_id, item.run_id, attempt.root_node_id,
+          CASE WHEN item.type IN ('assistant_message', 'reasoning')
+            THEN item.type ELSE 'tool_call' END AS kind, item.status,
+          json_extract(item.payload_json, '$.startedAt') AS started_at,
+          json_extract(item.payload_json, '$.completedAt') AS completed_at,
+          item.provider_thread_id, item.provider_turn_id,
+          item.payload_json -> '$.nativeItemRef' AS native_item_ref
         FROM orchestration_v2_projection_turn_items item
           ${
             filter.nodeIds !== undefined
@@ -3715,23 +3721,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts
             WHERE run_id = item.run_id AND attempt_ordinal > 1)
       `;
-      const items = yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
-      return withStepNodes(
-        [],
-        items,
-        items.flatMap((item, i) =>
-          item.runId === null
-            ? []
-            : [
-                {
-                  runId: item.runId,
-                  rootNodeId: NodeId.make(rows[i]!.root_node_id),
-                  attemptOrdinal: 1,
-                },
-              ],
-        ),
-      );
-    });
+    const stepPayload = sql`json_object(
+        'id', node_id, 'threadId', thread_id, 'runId', run_id,
+        'parentNodeId', root_node_id, 'rootNodeId', root_node_id, 'kind', kind, 'status', status,
+        'countsForRun', json('false'), 'providerThreadId', provider_thread_id,
+        'providerTurnId', provider_turn_id, 'nativeItemRef', json(native_item_ref),
+        'runtimeRequestId', NULL, 'checkpointScopeId', NULL,
+        'startedAt', started_at, 'completedAt', completed_at
+      )`;
+    const missingSteps = (
+      threadId: ThreadId,
+      filter: Pick<ProjectionRecordFilter, "nodeIds" | "nodeRunId">,
+    ) =>
+      sql<PayloadRow>`
+      SELECT ${stepPayload} AS payload_json FROM (${missingStepRows(threadId, filter)})
+    `.pipe(Effect.flatMap(decodeRows(decodeNodePayload, threadId)));
 
     // A complete progress mutation inserts the event immediately before its
     // projection. Reuse that validated payload, including the allocated ordinal.
@@ -4014,19 +4018,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "run-attempt.updated": {
               // A missing step belongs to the latest attempt. Pin its old root before a restart.
               if (event.payload.status === "superseded" && event.payload.attemptOrdinal === 1) {
-                if (writes.length) yield* sql.batch(writes.splice(0));
-                const steps = yield* missingSteps(
-                  event.threadId,
-                  { nodeRunId: event.payload.runId },
-                  true,
-                );
-                for (const node of steps) {
-                  const json = yield* encodeNodePayload(node);
-                  writes.push(sql`INSERT OR IGNORE INTO orchestration_v2_projection_nodes
-                    (node_id, thread_id, run_id, parent_node_id, root_node_id, kind, status, started_at, completed_at, payload_json)
-                    VALUES (${node.id}, ${node.threadId}, ${node.runId}, ${node.parentNodeId}, ${node.rootNodeId},
-                      ${node.kind}, ${node.status}, ${node.startedAt === null ? null : DateTime.formatIso(node.startedAt)}, ${node.completedAt === null ? null : DateTime.formatIso(node.completedAt)}, ${json})`);
-                }
+                writes.push(sql`INSERT OR IGNORE INTO orchestration_v2_projection_nodes
+                  (node_id, thread_id, run_id, parent_node_id, root_node_id, kind, status, started_at, completed_at, payload_json)
+                  SELECT node_id, thread_id, run_id, root_node_id, root_node_id, kind, status,
+                    started_at, completed_at, ${stepPayload}
+                  FROM (${missingStepRows(event.threadId, { nodeRunId: event.payload.runId }, true)})`);
               }
               const payloadJson = yield* encodeRunAttemptPayload(event.payload);
               writes.push(sql`
@@ -14104,7 +14100,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ))
         FROM orchestration_v2_projection_turn_items shown
         WHERE shown.run_id = ${run}.run_id
-          AND shown.inline_work_output = 1
+          AND shown.inline_work_output >= 0 AND shown.inline_work_output = 1
           AND shown.type = 'dynamic_tool'
           AND shown.status = 'completed'
           AND (shown.payload_json LIKE '%sentMessage%' OR shown.payload_json LIKE '%htmlRender%')

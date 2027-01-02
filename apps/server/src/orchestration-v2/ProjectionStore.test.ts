@@ -2139,6 +2139,16 @@ it.effect("shows the running run past removed queue entries without walking olde
       }),
     );
     assert.equal(shell?.latestRunId, id(running));
+    const shellPlan = yield* queryPlan(
+      statements.find(([query]) => query.includes("shown.inline_work_output"))?.[0],
+    );
+    assert.isTrue(
+      shellPlan.some(
+        (line) =>
+          line.startsWith("SEARCH shown ") && line.includes("turn_items_fold_run_idx (run_id=?)"),
+      ),
+      shellPlan.filter((line) => line.includes("shown")).join("\n"),
+    );
     const path = "file:/removed-queue-steps?vfs=memdb";
     using copy = new NodeSqlite.DatabaseSync(path);
     yield* sql`VACUUM INTO ${path}`;

@@ -1,5 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import { MessageId, ProviderTurnId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  MessageId,
+  NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -11,6 +18,7 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { makeTurnItem } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -136,6 +144,58 @@ it.effect("only flushes the due or requested thread and drains the rest on shutd
     yield* recorder.drain;
     assert.deepEqual(yield* Queue.takeAll(recorder.output), [[last]]);
   }),
+);
+
+it.effect(
+  "a Stop barrier sees the finished tool and latest usage before the background deadline",
+  () =>
+    Effect.gen(function* () {
+      const recorder = yield* recordBatches(Effect.void, () => false, 5000);
+      const threadId = ThreadId.make("thread:stop");
+      const now = yield* DateTime.now;
+      const tool = (status: "running" | "completed"): ProviderAdapter.ProviderAdapterEvent => ({
+        type: "turn_item.updated",
+        driver,
+        turnItem: makeTurnItem(threadId, TurnItemId.make("item:tool"), now, {
+          type: "command_execution",
+          title: "Shell",
+          input: "pwd",
+          status,
+          completedAt: status === "running" ? null : now,
+        }),
+      });
+      const usage = (usedTokens: number): ProviderAdapter.ProviderAdapterEvent => ({
+        type: "provider_turn.updated",
+        driver,
+        providerTurn: {
+          id: ProviderTurnId.make("turn"),
+          providerThreadId: ProviderThreadId.make("provider-thread"),
+          nodeId: NodeId.make("node"),
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+          tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(now) },
+        },
+      });
+      const finished = tool("completed");
+      const latest = usage(2);
+      yield* recorder
+        .consume(
+          Stream.concat(Stream.make(tool("running"), usage(1), finished, latest), Stream.never),
+          recorder.process,
+          Effect.succeed(false),
+          Effect.succeed(true),
+          { threadId, delegated: false },
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust(0);
+      assert.equal(yield* Queue.size(recorder.output), 0);
+      const atStop = yield* recorder.barrier(Queue.takeAll(recorder.output), [threadId], "command");
+      assert.deepEqual(atStop, [[finished, latest]]);
+    }),
 );
 
 it.effect("publishes preceding snapshots before a control", () =>
