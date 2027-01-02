@@ -57,6 +57,7 @@ export function TimelineMinimap({
   hasPersistentGutter,
   hitStrip: { left: hitStripLeft, width: hitStripWidth },
   items,
+  visible = true,
   stripMap,
   onMarksRegroup,
   onSelect,
@@ -71,6 +72,7 @@ export function TimelineMinimap({
     step(direction: "previous" | "next"): boolean;
   }>;
   items: ReadonlyArray<TimelineMinimapItem>;
+  visible?: boolean;
   stripMap: Map<string, HTMLSpanElement>;
   /** A rail resize moved items to other strips, so their in-view state is stale. */
   onMarksRegroup: () => void;
@@ -190,7 +192,8 @@ export function TimelineMinimap({
     });
   };
 
-  if (items.length < TIMELINE_MINIMAP_MIN_ITEMS) {
+  // Hidden still answers step(), so the turn shortcuts keep working.
+  if (!visible || items.length < TIMELINE_MINIMAP_MIN_ITEMS) {
     return null;
   }
 

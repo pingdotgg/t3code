@@ -936,6 +936,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
+  const minimapEnabled = useClientSettings((settings) => settings.timelineMinimapEnabled);
   const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
   const restoreRowIndex = restoringThreadPosition
@@ -1208,6 +1209,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
 
   const minimapRefreshFrameRef = useRef<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Newly mounted strips need the current scroll position.
+  useEffect(() => {
+    if (!minimapEnabled) return;
+    const frame = requestAnimationFrame(() => refreshMinimap());
+    return () => cancelAnimationFrame(frame);
+  }, [minimapEnabled, refreshMinimap]);
+
   const scheduleMinimapRefresh = useStableCallback(() => {
     if (minimapRefreshFrameRef.current !== null) return;
     // LegendList recycles row containers before React commits their positions.
@@ -2091,6 +2099,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 environmentId={activeThreadEnvironmentId}
                 scrollNode={timelineScrollNode}
                 items={minimapItems}
+                visible={minimapEnabled}
                 hasPersistentGutter={minimapHasPersistentGutter}
                 hitStrip={minimapHitStrip}
                 stripMap={minimapStripMap}
