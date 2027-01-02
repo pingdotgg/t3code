@@ -873,6 +873,39 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("EventSinkV2 batching and isolation", () => {
+  it.effect("compares running tools with the last write, inside and outside a batch", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("tool-repeats"), now);
+      const tool = makeDynamicToolItem(thread.id, TurnItemId.make("tool"), now, {
+        status: "running",
+      });
+      const write = (seconds: number, value: string) =>
+        sink.write({
+          events: [
+            turnItemUpdatedEvent(`update:${seconds}`, {
+              ...tool,
+              output: { value },
+              updatedAt: DateTime.add(now, { seconds }),
+            }),
+          ],
+          skipUnchanged: true,
+        });
+      yield* sink.write({ events: [threadCreatedEvent("create", thread)] });
+      assert.lengthOf(yield* write(1, "A"), 1);
+      assert.deepEqual(yield* write(2, "A"), []);
+      yield* sink.withProviderBatch(
+        Effect.gen(function* () {
+          assert.lengthOf(yield* write(3, "B"), 1);
+          assert.lengthOf(yield* write(4, "A"), 1);
+          assert.deepEqual(yield* write(5, "A"), []);
+        }),
+      );
+      assert.deepEqual(yield* write(6, "A"), []);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect(
     "publishes an active step, rebuilds it from its item and pins its root on restart",
     () =>
@@ -935,7 +968,7 @@ describe("EventSinkV2 batching and isolation", () => {
           completedAt: null,
         });
         const committed = yield* sink.write({
-          skipUnchangedNode: true,
+          skipUnchanged: true,
           events: [nodeUpdatedEvent("step:node", node)],
         });
         yield* sink.write({ events: [turnItemUpdatedEvent("step:item", item)] });
@@ -947,7 +980,7 @@ describe("EventSinkV2 batching and isolation", () => {
         assert.deepEqual(
           yield* sink.withProviderBatch(
             sink.write({
-              skipUnchangedNode: true,
+              skipUnchanged: true,
               events: [nodeUpdatedEvent("step:repeat", node)],
             }),
           ),

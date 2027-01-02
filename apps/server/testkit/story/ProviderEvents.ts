@@ -572,14 +572,16 @@ export const ProviderEvents = {
       readonly id: string;
       readonly command: string;
       readonly status?: "running" | "completed" | "failed" | "interrupted";
-      /** The provider's own id for a command it runs as a native background task. */
+      /** The provider's own id for the call. */
       readonly nativeId?: string;
+      readonly output?: string;
     },
   ) =>
     builder(
       threadId,
       `command ${input.id} (${input.status ?? "running"})`,
-      Effect.fn("Story.Provider.commandItem")(function* (turn) {
+      Effect.fn("Story.Provider.commandItem")(function* (turn, ctx) {
+        const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const now = yield* DateTime.now;
         const itemId = TurnItemId.make(input.id);
         const status = input.status ?? "running";
@@ -605,7 +607,8 @@ export const ProviderEvents = {
                 status,
                 title: null,
                 input: input.command,
-                startedAt: now,
+                ...(input.output === undefined ? {} : { output: input.output }),
+                startedAt: turnItems.find((item) => item.id === itemId)?.startedAt ?? now,
                 completedAt: status === "running" ? null : now,
                 updatedAt: now,
               },

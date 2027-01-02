@@ -1386,6 +1386,10 @@ export interface ProjectionStoreV2Shape {
   readonly isNodeStored: (
     node: OrchestrationV2ExecutionNode,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** The stored turn item differs from this one in nothing but `updatedAt`. */
+  readonly isTurnItemRepeated: (
+    item: OrchestrationV2TurnItem,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getRuntimeRequest: (
     threadId: ThreadId,
     requestId: RuntimeRequestId,
@@ -10048,6 +10052,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (effect, node) => effect.pipe(Effect.mapError(controlReadError(node.threadId))),
     );
 
+    const isTurnItemRepeated: ProjectionStoreV2Shape["isTurnItemRepeated"] = Effect.fn(
+      "ProjectionStore.isTurnItemRepeated",
+      { attributes: routineSpan },
+    )(
+      function* (item) {
+        const payloadJson = yield* encodeTurnItemPayload(item);
+        const updatedAt = yield* encodePayloadTimestamp(item.updatedAt);
+        const rows = yield* sql`
+          SELECT 1 FROM orchestration_v2_projection_turn_items
+          WHERE turn_item_id = ${item.id} AND status = ${item.status}
+            AND CASE WHEN json_valid(payload_json) THEN
+              json_set(payload_json, '$.updatedAt', ${updatedAt})
+            END = ${payloadJson}
+        `;
+        return rows.length > 0;
+      },
+      (effect, item) => effect.pipe(Effect.mapError(controlReadError(item.threadId))),
+    );
+
     const getRuntimeRequest: ProjectionStoreV2Shape["getRuntimeRequest"] = (threadId, requestId) =>
       sql
         .withTransaction(
@@ -16543,6 +16566,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRunProviderRecords: shellRead(getRunProviderRecords),
       getRunCardRecords: readThread(getRunCardRecords),
       isNodeStored: readThread(isNodeStored),
+      isTurnItemRepeated: readThread(isTurnItemRepeated),
       getMessageCount: readThread(getMessageCount),
       hasMessages: readThread(hasMessages),
       getTranscriptByteFloor: readThread(getTranscriptByteFloor),

@@ -1071,11 +1071,16 @@ export const layer: Layer.Layer<
         /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
         Effect.fnUntraced(
           function* (input) {
+            // Agents resend a running tool's whole state on every tick, changed or not.
+            // An error is always stored: its update time decides how long a usage limit holds.
             const compareAtCommit =
-              input.event.type === "node.updated" &&
-              (input.event.node.kind === "tool_call" ||
-                input.event.node.kind === "reasoning" ||
-                input.event.node.kind === "assistant_message") &&
+              ((input.event.type === "node.updated" &&
+                (input.event.node.kind === "tool_call" ||
+                  input.event.node.kind === "reasoning" ||
+                  input.event.node.kind === "assistant_message")) ||
+                (input.event.type === "turn_item.updated" &&
+                  input.event.turnItem.status === "running" &&
+                  Object.hasOwn(TOOL_COUNT_FIELDS, input.event.turnItem.type))) &&
               input.commandId === undefined &&
               input.writeIfRunCurrent === undefined &&
               input.writeIfProviderThreadOwner === undefined;
@@ -1115,7 +1120,7 @@ export const layer: Layer.Layer<
               const update = events[0];
               return yield* eventSink
                 .write({
-                  ...(compareAtCommit && { skipUnchangedNode: true }),
+                  ...(compareAtCommit && { skipUnchanged: true }),
                   ...(input.keepLaterEnd === true && {
                     onlyIf: endedAfterSnapshot(input).pipe(
                       Effect.map((ended) => !ended),
