@@ -5,6 +5,7 @@ import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -57,7 +58,11 @@ import {
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { settleCheckout, startedOnlyGit } from "./settleCheckout.ts";
-import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
+import {
+  readHeadState,
+  removeRebuildableFolders,
+  removeWorktreeContents,
+} from "./worktreeContentsWorker.ts";
 import { REMOVAL_MARK, undoStoppedRemoval } from "./worktreeRemoval.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
@@ -10714,7 +10719,24 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }),
         );
 
-        removeWorktreeContents(worktreePath, mark, process.pid);
+        // A commit lands while the files are inspected, before they move as one piece.
+        const adminDir = pathService.dirname(mark);
+        yield* writeTextFile(adminDir, "HEAD", "saved\n");
+        const headState = readHeadState(adminDir);
+        const { chmodSync } = fs;
+        const chmod = vi.spyOn(fs, "chmodSync").mockImplementation((path, mode) => {
+          fs.writeFileSync(pathService.join(adminDir, "HEAD"), "late\n");
+          chmodSync(path, mode);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => chmod.mockRestore()));
+        assert.throws(
+          () => removeWorktreeContents(worktreePath, mark, process.pid, headState),
+          /is on another commit or branch now/,
+        );
+        for (const file of files)
+          assert.isTrue(fs.existsSync(pathService.join(worktreePath, file)), file);
+
+        removeWorktreeContents(worktreePath, mark, process.pid, readHeadState(adminDir));
 
         assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
       }),
@@ -10866,6 +10888,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* writeTextFile(aside, "a/work.ts", "not committed");
           yield* writeTextFile(aside, "app/node_modules/old.js", "older");
           yield* writeTextFile(adminDir, REMOVAL_MARK, aside);
+          // The stopped removal holds the first lock, Git the second.
+          yield* writeTextFile(adminDir, "HEAD", "commit\n");
+          yield* baseFs.link(`${adminDir}/HEAD`, `${adminDir}/HEAD.lock`);
+          yield* writeTextFile(adminDir, "reftable/tables.list", "table\n");
+          yield* writeTextFile(adminDir, "reftable/tables.list.lock", "table\n");
           const subvolume = pathService.join(aside, "app", "node_modules");
           const subvolumeFileSystem: FileSystem.FileSystem = {
             ...baseFs,
@@ -10910,7 +10937,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             "newer",
           );
           assert.equal(fs.readFileSync(pathService.join(subvolume, "old.js"), "utf8"), "older");
-          assert.isFalse(fs.existsSync(pathService.join(adminDir, REMOVAL_MARK)));
+          assert.deepEqual(fs.readdirSync(adminDir).sort(), ["HEAD", "reftable"]);
+          assert.isTrue(fs.existsSync(`${adminDir}/reftable/tables.list.lock`));
         }),
     );
 
@@ -11027,6 +11055,79 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.isFalse(NodeFS.existsSync(worktreePath));
         assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
       }),
+    );
+
+    it.effect.each(gitHasReftable ? ["files", "reftable"] : ["files"])(
+      "keeps a worktree whose HEAD moves while it is removed (%s)",
+      (refs) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* commitInitialRepo(cwd, refs === "reftable" ? ["--ref-format=reftable"] : []);
+          const pathService = yield* Path.Path;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "late");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* git(cwd, ["worktree", "add", "--detach", worktreePath]);
+          yield* writeTextFile(worktreePath, "late.txt", "late\n");
+          const remove = (
+            before: Effect.Effect<unknown, GitCommandError, GitVcsDriver.GitVcsDriver>,
+          ) =>
+            driver.removeKeepingHead({ path: worktreePath, branch: "feature/late" }, (headState) =>
+              before.pipe(
+                Effect.andThen(driver.removeWorktree({ cwd, path: worktreePath, headState })),
+              ),
+            );
+
+          const savedRefs = git(cwd, [
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            "refs/t3/removed-worktrees/",
+          ]);
+
+          yield* git(worktreePath, ["add", "late.txt"]);
+          NodeFS.chmodSync(worktreePath, 0o700);
+          const { mode } = NodeFS.statSync(worktreePath);
+          const commit = git(worktreePath, ["commit", "-m", "late"]);
+          const committed = yield* Effect.flip(remove(commit));
+          assert.include(committed.detail, "is on another commit or branch now");
+          assert.equal(NodeFS.statSync(worktreePath).mode, mode);
+          const late = yield* git(worktreePath, ["rev-parse", "HEAD"]);
+          assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+          assert.equal(yield* savedRefs, "");
+
+          yield* Effect.flip(remove(git(worktreePath, ["switch", "-c", "elsewhere", "HEAD~1"])));
+          assert.isTrue(NodeFS.existsSync(worktreePath));
+          const kept = `${late} refs/t3/removed-worktrees/replaced/${late}`;
+          assert.equal(yield* savedRefs, kept);
+
+          yield* git(worktreePath, ["switch", "--detach", late]);
+          // Git has the new commit ready and its HEAD locked, but HEAD still reads as the old one.
+          const tree = yield* git(worktreePath, ["rev-parse", "HEAD^{tree}"]);
+          const next = yield* git(worktreePath, ["commit-tree", tree, "-p", late, "-m", "next"]);
+          const writer = NodeChildProcess.spawn("git", ["update-ref", "--stdin"], {
+            cwd: worktreePath,
+            stdio: ["pipe", "pipe", "ignore"],
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => writer.kill()));
+          const exited = new Promise((resolve) => writer.once("exit", resolve));
+          const replies = NodeReadline.createInterface({ input: writer.stdout })[
+            Symbol.asyncIterator
+          ]();
+          writer.stdin.write(`start\nupdate HEAD ${next} ${late}\nprepare\n`);
+          yield* Effect.promise(() => replies.next());
+          assert.equal((yield* Effect.promise(() => replies.next())).value, "prepare: ok");
+          const inUse = yield* Effect.flip(remove(Effect.void));
+          writer.stdin.end("commit\n");
+          assert.equal(yield* Effect.promise(() => exited), 0);
+          assert.include(inUse.detail, "is in use by a Git command");
+          assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), next);
+
+          yield* git(worktreePath, ["switch", "--detach", late]);
+          yield* remove(Effect.void);
+          assert.isFalse(NodeFS.existsSync(worktreePath));
+          const [saved, ...others] = (yield* savedRefs).split("\n");
+          assert.match(saved!, new RegExp(`^${late} .*/detached$`));
+          assert.deepEqual(others, [kept]);
+        }),
     );
 
     it.effect("refuses to remove a worktree through a repository that does not own it", () =>
