@@ -1,3 +1,9 @@
+import { parseScopedProjectKey } from "@t3tools/client-runtime/environment";
+import { useProject } from "~/state/entities";
+import { deriveProjectIdentity } from "~/projectIdentity";
+import { projectIconColorClassName } from "~/projectIconColors";
+import { ProjectFavicon } from "../ProjectFavicon";
+import { ProjectMonogram } from "../ProjectMonogram";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -28,8 +34,8 @@ import {
   isModelCostUnknown,
   type DailyTotals,
   type HourlyTotals,
-  type ProjectTotals,
   type MergedUsage,
+  type ProjectTotals,
 } from "@t3tools/shared/usageMerge";
 
 import { cn } from "../../lib/utils";
@@ -633,6 +639,20 @@ export function UsagePage() {
   );
 }
 
+function UsageProjectIcon({ project }: { project: ProjectTotals }) {
+  const current = useProject(parseScopedProjectKey(project.id));
+  const { color, monogram } = deriveProjectIdentity(project.title);
+  return current ? (
+    <ProjectFavicon project={current} className="size-3.5" defer />
+  ) : (
+    <ProjectMonogram
+      text={project.title ? monogram : "?"}
+      color={project.title ? color : "gray"}
+      className="size-3.5"
+    />
+  );
+}
+
 function UsageOverview({
   merged,
   shownWindow,
@@ -691,20 +711,19 @@ function UsageOverview({
     ),
     m,
   );
+  const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
+    shownHourly ? merged.hourly : merged.daily
+  ).toReversed();
   const byProject = breakdown === "project";
-  const breakdownPeriods: readonly (DailyTotals | HourlyTotals | ProjectTotals)[] = byProject
-    ? merged.projects.toSorted((a, b) =>
-        metric === "tokens" ? b.totalTokens - a.totalTokens : b.costUsd - a.costUsd,
+  const amount = metric === "tokens" ? "totalTokens" : "costUsd";
+  const breakdownRows = byProject
+    ? merged.projects.toSorted(
+        (a, b) => b[amount] - a[amount] || b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
       )
-    : (shownHourly ? merged.hourly : merged.daily).toReversed();
-  const breakdownModels =
-    breakdown === "model" && metric === "tokens"
+    : breakdown === "model" && metric === "tokens"
       ? sortModelsByTokens(merged.models)
       : merged.models;
-  const breakdownPeak = breakdownModels.reduce(
-    (peak, model) => Math.max(peak, metric === "tokens" ? model.totalTokens : model.costUsd),
-    0,
-  );
+  const breakdownPeak = breakdownRows[0]?.[amount] ?? 0;
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
 
   return (
@@ -939,7 +958,7 @@ function UsageOverview({
             value={[breakdown]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "model" || value === "time" || value === "project") setBreakdown(value);
+              if (value === "model" || value === "project" || value === "time") setBreakdown(value);
             }}
           >
             {(
@@ -956,13 +975,13 @@ function UsageOverview({
           </ToggleGroup>
         </div>
 
-        {breakdown === "model" ? (
+        {breakdown !== "time" ? (
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-right text-xs text-muted-foreground">
                 <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
                 <th className="w-full py-2 text-left font-normal">
-                  <T>Model</T>
+                  {byProject ? gt`Project` : gt`Model`}
                 </th>
                 <th className="py-2 pl-6 font-normal">
                   <T>Cost</T>
@@ -976,19 +995,27 @@ function UsageOverview({
               </tr>
             </thead>
             <tbody>
-              {breakdownModels.length === 0 ? (
+              {breakdownRows.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-6 text-center text-muted-foreground">
                     <T>No activity in this window.</T>
                   </td>
                 </tr>
               ) : (
-                breakdownModels.map((model, index) => {
-                  const key = `${model.provider}:${model.model}`;
-                  const value = metric === "tokens" ? model.totalTokens : model.costUsd;
+                breakdownRows.map((model, index) => {
+                  const project = "id" in model;
+                  const key = project ? model.id : `${model.provider}:${model.model}`;
+                  const value = model[amount];
                   const hasBar = value > 0 && breakdownPeak > 0;
-                  const share = modelShare(model, metric === "tokens" ? "tokens" : "cost");
-                  const rowFigures = figureClass(loadingProviders.has(model.provider));
+                  const unpriced = project ? !model.priced : isModelCostUnknown(model);
+                  const share = project ? value / (merged[amount] || 1) : modelShare(model, metric);
+                  const rowFigures = figureClass(
+                    project ? loadingPartial : loadingProviders.has(model.provider),
+                  );
+                  const barColor =
+                    project &&
+                    model.title &&
+                    projectIconColorClassName(deriveProjectIdentity(model.title).color);
                   return (
                     <tr
                       key={key}
@@ -996,31 +1023,40 @@ function UsageOverview({
                     >
                       <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
                       <td className="py-2.5 text-left whitespace-normal">
-                        <button
-                          type="button"
-                          onClick={() => onSelectModel(key)}
-                          className={cn(
-                            "flex items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
-                            !hasBar && "py-1",
-                          )}
-                        >
-                          <ProviderMark provider={model.provider} className="size-3.5" />
-                          {model.model}
-                        </button>
+                        {project ? (
+                          <span className="flex items-center gap-2 text-foreground">
+                            <UsageProjectIcon project={model} />
+                            {model.title || gt`Unknown`}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onSelectModel(key)}
+                            className={cn(
+                              "flex items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
+                              !hasBar && "py-1",
+                            )}
+                          >
+                            <ProviderMark provider={model.provider} className="size-3.5" />
+                            {model.model}
+                          </button>
+                        )}
                         {hasBar ? (
                           <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", rowFigures)}>
                             <div
-                              className="h-full rounded-full"
+                              className={cn("h-full rounded-full bg-current", barColor)}
                               style={{
                                 width: `max(0.5rem, ${(value / breakdownPeak) * 100}%)`,
-                                backgroundColor: PROVIDER_PRESENTATION[model.provider].color,
+                                backgroundColor: project
+                                  ? undefined
+                                  : PROVIDER_PRESENTATION[model.provider].color,
                               }}
                             />
                           </div>
                         ) : null}
                       </td>
                       <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
-                        {isModelCostUnknown(model) ? (
+                        {unpriced ? (
                           <span className="text-muted-foreground">
                             <T>Unpriced</T>
                           </span>
@@ -1029,7 +1065,9 @@ function UsageOverview({
                         )}
                       </td>
                       <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
-                        {share === null ? "" : formatPercent(share, undefined, locale)}
+                        {share === null || (unpriced && metric === "cost")
+                          ? ""
+                          : formatPercent(share, undefined, locale)}
                       </td>
                       <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
                         {formatTokens(model.totalTokens, locale)}
@@ -1044,7 +1082,7 @@ function UsageOverview({
           <div
             className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             role="region"
-            aria-label={byProject ? gt`Usage breakdown` : gt`Usage breakdown by time`}
+            aria-label={gt`Usage breakdown by time`}
             tabIndex={0}
           >
             <table className="w-full text-sm whitespace-nowrap">
@@ -1053,9 +1091,7 @@ function UsageOverview({
               </colgroup>
               <thead>
                 <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-2 font-normal">
-                    {byProject ? gt`Project` : shownHourly ? gt`Hour` : gt`Day`}
-                  </th>
+                  <th className="py-2 pl-2 font-normal">{shownHourly ? gt`Hour` : gt`Day`}</th>
                   {activeProviders.map((provider) => (
                     <th key={provider} className="py-2 pl-4 text-right font-normal">
                       {PROVIDER_PRESENTATION[provider].label}
@@ -1082,27 +1118,19 @@ function UsageOverview({
                 ) : (
                   breakdownPeriods.map((period) => (
                     <tr
-                      key={
-                        "id" in period
-                          ? period.id
-                          : "hourStart" in period
-                            ? period.hourStart
-                            : period.day
-                      }
+                      key={"hourStart" in period ? period.hourStart : period.day}
                       className="border-b border-border/50 transition-colors hover:bg-muted/50"
                     >
                       <td className="py-2 pl-2 text-foreground">
-                        {"id" in period
-                          ? period.title || gt`Unknown`
-                          : "hourStart" in period
-                            ? breakdownHourLabel(
-                                period.hourStart,
-                                hours,
-                                shownWindow.timeZone,
-                                hour12,
-                                locale,
-                              )
-                            : formatDayShort(period.day, locale)}
+                        {"hourStart" in period
+                          ? breakdownHourLabel(
+                              period.hourStart,
+                              hours,
+                              shownWindow.timeZone,
+                              hour12,
+                              locale,
+                            )
+                          : formatDayShort(period.day, locale)}
                       </td>
                       {activeProviders.map((provider) => (
                         <td

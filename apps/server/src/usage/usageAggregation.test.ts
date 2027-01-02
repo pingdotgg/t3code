@@ -264,7 +264,9 @@ it("counts a forked session's shared usage once, as T3 Code's when it ran either
   aggregator.add(record({ sessionId: "original", dedupeKey: "shared" }));
   aggregator.add(record({ sessionId: "t3-fork", dedupeKey: "shared" }));
   aggregator.add(record({ sessionId: "elsewhere", dedupeKey: "own" }));
-  const [bucket] = aggregator.finish().buckets;
+  aggregator.add(record({ sessionId: "t3-fork", model: "unknown" }));
+  const [bucket, unknown] = aggregator.finish().buckets;
+  expect(unknown?.projects?.[0]?.priced).toBe(false);
   expect(bucket?.records).toBe(2);
   expect(bucket?.projects?.map((row) => row.id)).toEqual(["p", null]);
   expect(bucket?.t3CostUsd).toBeCloseTo(bucket!.costUsd / 2);

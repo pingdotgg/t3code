@@ -55,11 +55,12 @@ export interface DailyTotals {
   readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
 }
 
-type Amounts = { costUsd: number; totalTokens: number };
-export interface ProjectTotals extends Amounts {
+export interface ProjectTotals {
   id: string;
   title: string;
-  byProvider: Map<UsageProviderKind, Amounts>;
+  costUsd: number;
+  totalTokens: number;
+  priced: boolean;
 }
 
 export interface HourlyTotals {
@@ -729,23 +730,22 @@ export function mergeUsage(
       modelAccumulator.set(modelKey, model);
 
       for (const part of bucket.projects ?? [
-        { id: null, title: "", costUsd: bucket.costUsd, totalTokens: tokens },
+        {
+          id: null,
+          title: "",
+          costUsd: bucket.costUsd,
+          totalTokens: tokens,
+          priced: bucket.records > bucket.unpricedRecords,
+        },
       ]) {
-        const id = part.id === null ? "" : JSON.stringify([environment.environmentId, part.id]);
-        const row = projects.get(id) ?? {
-          id,
-          title: part.title,
-          costUsd: 0,
-          totalTokens: 0,
-          byProvider: new Map<UsageProviderKind, Amounts>(),
-        };
-        const provider = row.byProvider.get(bucket.provider) ?? { costUsd: 0, totalTokens: 0 };
-        for (const total of [row, provider]) {
-          total.costUsd += part.costUsd;
-          total.totalTokens += part.totalTokens;
+        const id = part.id === null ? "" : `${environment.environmentId}:${part.id}`;
+        const row = projects.get(id);
+        if (row === undefined) projects.set(id, { ...part, id });
+        else {
+          row.costUsd += part.costUsd;
+          row.totalTokens += part.totalTokens;
+          row.priced ||= part.priced;
         }
-        row.byProvider.set(bucket.provider, provider);
-        projects.set(id, row);
       }
 
       const day = dailyAccumulator.get(bucket.day) ?? {

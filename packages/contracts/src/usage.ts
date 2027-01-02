@@ -74,6 +74,7 @@ export const UsageBucket = Schema.Struct({
         title: Schema.String,
         costUsd: Schema.Number,
         totalTokens: NonNegativeInt,
+        priced: Schema.Boolean,
       }),
     ),
   ),

@@ -4630,14 +4630,12 @@ describe("UsageService", () => {
           contractVersion,
         );
         const app = projects.find((row) => row.title === "App");
-        assert.deepStrictEqual(app?.byProvider.get("pi"), { costUsd: 3, totalTokens: 240 });
+        assert.strictEqual(app?.costUsd, 3);
+        assert.strictEqual(app?.totalTokens, 240);
+        assert.isTrue(app?.priced);
         assert.strictEqual(projects.find((row) => !row.title)?.costUsd, 6.5);
         assert.deepStrictEqual(
-          buckets.map(({ provider, costUsd, t3CostUsd }) => ({
-            provider,
-            costUsd,
-            t3CostUsd,
-          })),
+          buckets.map(({ provider, costUsd, t3CostUsd }) => ({ provider, costUsd, t3CostUsd })),
           [
             { provider: "claude", costUsd: 5, t3CostUsd: undefined },
             { provider: "pi", costUsd: 4.5, t3CostUsd: 3 },

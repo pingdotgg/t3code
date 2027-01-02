@@ -101,7 +101,10 @@ const HOUR_MS = 60 * 60 * 1000;
 export type UsageProject = { id: string | null; title: string };
 
 interface MutableBucket {
-  projects?: Map<string | null, UsageProject & { costUsd: number; totalTokens: number }>;
+  projects?: Map<
+    string | null,
+    UsageProject & { costUsd: number; totalTokens: number; priced: boolean }
+  >;
   totals: { -readonly [K in keyof UsageTokenTotals]: number };
   costUsd: number;
   t3CostUsd: number;
@@ -385,7 +388,7 @@ function accumulateRecord(
   record: UsageRecord,
   rates: RateTable,
   priceOverrides?: RateTable,
-): void {
+): number | null {
   const priced = priceUsageWithCacheSavings(rates, record, priceOverrides);
 
   const totals = bucket.totals;
@@ -425,6 +428,7 @@ function accumulateRecord(
       record.totals.outputTokens;
   }
   if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
+  return priced.costSource === "unpriced" ? null : priced.costUsd;
 }
 
 export interface AggregateResult {
@@ -604,7 +608,8 @@ export class UsageAggregator {
     // A file holds one session, or forks of one.
     let project: UsageProject | undefined;
     for (const id of entry.sessionIds) project = this.#project(entry.provider, id, project);
-    this.#attribute(bucket, project, entry.totals, entry.costUsd);
+    const cost = entry.records > entry.unpricedRecords ? entry.costUsd : null;
+    this.#attribute(bucket, project, entry.totals, cost);
     if (entry.categoryCostUsd !== null) {
       const sum = bucket.categoryCostUsd;
       const add = entry.categoryCostUsd;
@@ -669,21 +674,22 @@ export class UsageAggregator {
     bucket: MutableBucket,
     project: UsageProject | undefined,
     totals: UsageTokenTotals,
-    costUsd: number,
+    costUsd: number | null,
   ) {
-    if (project !== undefined) bucket.t3CostUsd += costUsd;
-    const id = project?.id ?? null;
+    if (project !== undefined) bucket.t3CostUsd += costUsd ?? 0;
+    const { id, title } = project ?? { id: null, title: "" };
     const projects = (bucket.projects ??= new Map());
-    const row = projects.get(id) ?? { id, title: project?.title ?? "", costUsd: 0, totalTokens: 0 };
-    row.costUsd += costUsd;
+    const row = projects.get(id) ?? { id, title, costUsd: 0, totalTokens: 0, priced: false };
+    row.priced ||= costUsd !== null;
+    row.costUsd += costUsd ?? 0;
     row.totalTokens += totalTokens(totals);
     projects.set(id, row);
   }
 
   #accumulate(bucket: MutableBucket, record: UsageRecord, project: UsageProject | undefined): void {
-    const before = bucket.costUsd;
-    accumulateRecord(bucket, record, this.#options.rates, this.#options.priceOverrides);
-    this.#attribute(bucket, project, record.totals, bucket.costUsd - before);
+    const { rates, priceOverrides } = this.#options;
+    const cost = accumulateRecord(bucket, record, rates, priceOverrides);
+    this.#attribute(bucket, project, record.totals, cost);
   }
 
   // Aliases use the target's rate. Only an unpriced target goes through the provider's own rate naming.
