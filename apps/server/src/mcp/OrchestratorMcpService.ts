@@ -3476,36 +3476,6 @@ const make = Effect.gen(function* () {
       const turnItemId = TurnItemId.make(
         `turn-item:secret-request:${stablePart(threadId)}:${stablePart(key)}`,
       );
-      // The key alone names the card, so a replay under it would hand another secret's answer back.
-      if (input.clientRequestId !== undefined) {
-        const asked = yield* threadManagement
-          .getThreadRecords(threadId, ["turnItems"], {
-            turnItemRunIds: [runId],
-            turnItemTypes: ["secret_request"],
-            messageRoles: [],
-          })
-          .pipe(
-            Effect.mapError((error) =>
-              failure(
-                "orchestration_error",
-                `Unable to read the secret request: ${errorMessage(error)}`,
-              ),
-            ),
-          );
-        const card = asked.turnItems.find((candidate) => candidate.id === turnItemId);
-        if (
-          card?.type === "secret_request" &&
-          (card.label !== input.label ||
-            card.reason !== input.reason ||
-            card.url !== input.url ||
-            !Equal.equals(card.fields, input.fields))
-        ) {
-          return yield* failure(
-            "invalid_request",
-            `clientRequestId ${input.clientRequestId} was already used for a different secret request. Use a new clientRequestId.`,
-          );
-        }
-      }
       const record = (secretStatus: "pending" | "cancelled") =>
         threadManagement
           .dispatch({
@@ -3565,6 +3535,18 @@ const make = Effect.gen(function* () {
                 );
               const item = projection.turnItems.find((candidate) => candidate.id === turnItemId);
               const current = projection.runs.find((candidate) => candidate.id === runId);
+              // The key alone names the card, so a replay would hand another secret's answer back.
+              // Returned, not failed: a failure here would close the card the first call waits on.
+              if (
+                input.clientRequestId !== undefined &&
+                item?.type === "secret_request" &&
+                (item.label !== input.label ||
+                  item.reason !== input.reason ||
+                  item.url !== input.url ||
+                  !Equal.equals(item.fields, input.fields))
+              ) {
+                return { kind: "different_request" as const };
+              }
               if (item?.type === "secret_request" && item.secretStatus !== "pending") {
                 if (item.secretStatus !== "cancelled") {
                   return { kind: "answered" as const, status: item.secretStatus };
@@ -3610,6 +3592,12 @@ const make = Effect.gen(function* () {
           ),
         (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
       );
+      if (Option.isSome(answered) && answered.value.kind === "different_request") {
+        return yield* failure(
+          "invalid_request",
+          `clientRequestId ${input.clientRequestId} was already used for a different secret request. Use a new clientRequestId.`,
+        );
+      }
       if (Option.isSome(answered) && answered.value.kind === "cancelled_in_run") {
         // Let fast steers reach the provider before returning cancelled; bounded so adapters
         // whose steer waits on tool return (ACP, Cursor) never stall.

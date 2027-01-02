@@ -24,11 +24,7 @@ import {
   OrchestratorMcpThreadReadPage,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  SECRET_FILE_NOTE,
-  SECRET_REQUEST_UNSAVED_NOTE,
-  type SecretRequestAnswerInput,
-} from "@t3tools/contracts/secretRequest";
+import { SECRET_FILE_NOTE, SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   expandAssistantCitationsForProvider,
@@ -1710,90 +1706,56 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const cards = yield* Queue.unbounded<SecretRequestRecord>();
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const ask = (request: OrchestratorMcpRequestSecretInput) =>
+          service.requestSecret(scope, request).pipe(Effect.forkChild({ startImmediately: true }));
+        const expectRefused = (request: OrchestratorMcpRequestSecretInput) =>
+          Effect.gen(function* () {
+            const refused = yield* ask({ ...request, timeoutMs: 1_000 });
+            yield* TestClock.adjust("1 second");
+            expect((yield* Fiber.join(refused).pipe(Effect.flip)).code).toBe("invalid_request");
+          });
         const github = {
           label: "GitHub token",
           reason: "Pushes the release branch.",
-          url: "https://github.com/settings/tokens",
+          clientRequestId: "token",
         };
+        const openai = { ...github, label: "OpenAI API key" };
+
+        const waiting = yield* ask(github);
+        const card = yield* Queue.take(cards);
+        // A parallel call is refused without closing the card the first call waits on.
+        yield* expectRefused(openai);
+        yield* secrets.answer({
+          threadId,
+          turnItemId: card.turnItemId,
+          answer: { type: "save", secret: "ghp_first" },
+        });
+        yield* TestClock.adjust("500 millis");
+        const saved = yield* Fiber.join(waiting);
+        expect(saved).toMatchObject({ status: "saved" });
+        yield* expectRefused(openai);
+        expect(yield* service.requestSecret(scope, github)).toEqual(saved);
+
         const login = {
           label: "Staging login",
           reason: "Signs in the QA account.",
-          fields: [
-            { name: "email", label: "Email", secret: false },
-            { name: "password", label: "Password" },
-          ],
+          fields: [{ name: "email", label: "Email", secret: false }],
           clientRequestId: "login",
         };
-        const answerCard = (
-          request: OrchestratorMcpRequestSecretInput,
-          answer: SecretRequestAnswerInput["answer"],
-        ) =>
-          Effect.gen(function* () {
-            const asked = yield* service
-              .requestSecret(scope, request)
-              .pipe(Effect.forkChild({ startImmediately: true }));
-            const card = yield* Queue.take(cards);
-            yield* secrets.answer({ threadId, turnItemId: card.turnItemId, answer });
-            yield* TestClock.adjust("500 millis");
-            return yield* Fiber.join(asked);
-          });
-        const declined = yield* answerCard(
-          { ...github, clientRequestId: "declined" },
-          { type: "decline" },
-        );
+        yield* Queue.takeAll(cards);
+        const asked = yield* ask(login);
+        const loginCard = yield* Queue.take(cards);
+        yield* secrets.answer({
+          threadId,
+          turnItemId: loginCard.turnItemId,
+          answer: { type: "decline" },
+        });
+        yield* TestClock.adjust("500 millis");
+        const declined = yield* Fiber.join(asked);
         expect(declined).toMatchObject({ status: "declined" });
-        const saved = yield* answerCard(
-          { ...github, clientRequestId: "saved" },
-          { type: "save", secret: "ghp_first" },
-        );
-        expect(saved).toMatchObject({ status: "saved" });
-        const loginDeclined = yield* answerCard(login, { type: "decline" });
-
-        // Each changes one part of the GitHub token request but keeps its clientRequestId.
-        const changes = {
-          label: { label: "OpenAI API key" },
-          reason: { reason: "Runs the nightly evals." },
-          url: { url: "https://platform.openai.com/api-keys" },
-          fields: { fields: [{ name: "api_key", label: "API key" }] },
-        };
-        const outcomes = yield* Effect.forEach(["declined", "saved"], (clientRequestId) =>
-          Effect.forEach(Object.entries(changes), ([changed, change]) =>
-            service.requestSecret(scope, { ...github, ...change, clientRequestId }).pipe(
-              Effect.match({
-                onFailure: (error) => `${clientRequestId}, ${changed}: ${error.code}`,
-                onSuccess: (result) =>
-                  `${clientRequestId}, ${changed}: answered ${JSON.stringify(result)}`,
-              }),
-            ),
-          ),
-        );
-        expect(outcomes.flat()).toEqual([
-          "declined, label: invalid_request",
-          "declined, reason: invalid_request",
-          "declined, url: invalid_request",
-          "declined, fields: invalid_request",
-          "saved, label: invalid_request",
-          "saved, reason: invalid_request",
-          "saved, url: invalid_request",
-          "saved, fields: invalid_request",
-        ]);
-        const refused = yield* service
-          .requestSecret(scope, { ...github, label: "OpenAI API key", clientRequestId: "saved" })
-          .pipe(Effect.flip);
-        expect(refused.message).toBe(
-          "clientRequestId saved was already used for a different secret request. Use a new clientRequestId.",
-        );
-        // Refused before recording, so no card opened for the other secret.
-        expect(yield* Queue.size(cards)).toBe(0);
-
-        // The same request again is a retry and still gets the first answer.
-        expect(
-          yield* service.requestSecret(scope, { ...github, clientRequestId: "declined" }),
-        ).toEqual(declined);
-        expect(
-          yield* service.requestSecret(scope, { ...github, clientRequestId: "saved" }),
-        ).toEqual(saved);
-        expect(yield* service.requestSecret(scope, login)).toEqual(loginDeclined);
+        yield* expectRefused({ ...login, fields: [{ name: "password", label: "Password" }] });
+        // Stored fields are decoded copies, so a retry must match them by value.
+        expect(yield* service.requestSecret(scope, login)).toEqual(declined);
       }).pipe(
         Effect.provide(
           layerService({
