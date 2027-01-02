@@ -188,6 +188,7 @@ export const definition = defineSourceControl({
   ] as const),
   checkoutCommand: ({ number }) => `src pr checkout ${number}`,
   changeRequestCloseCommand: /\bsrc\s+pr\s+(?:merge|close)\b/u,
+  changeRequestCloseLaterFlag: /(?<!\S)--(?:disable-)?auto(?:=true)?(?!\S)/u,
   changeRequestCreateCommand: /\bsrc\s+pr\s+(?:create|new)\b/u,
   authorProfileUrl: ({ login }) =>
     login.endsWith("[bot]")

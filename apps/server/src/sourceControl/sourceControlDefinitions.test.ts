@@ -40,9 +40,15 @@ it.each([
   [`/bin/bash -lc "gh pr merge --squash --body \\"Closes #19 it's done"'!"'`, "any"],
   [`/bin/bash -lc "gh pr merge --body \\"Fix for \\"19 42"`, [42]],
   [`/bin/zsh -lc "gh pr merge --subject \\"Revert \\\\\\"#19 fix\\\\\\": don't panic\\" 42"`, [42]],
+  // The host merges an `--auto` one later, so only the command without it ends its own.
+  ["gh pr merge 7 --admin --squash && gh pr merge 8 --auto --squash", [7]],
+  ["gh pr merge 19 --auto --squash", undefined],
+  ["gh pr merge --auto --squash", undefined],
+  ['gh pr merge 19 --squash --body "Replaces the --auto merge"', [19]],
+  ["glab mr merge 7 --auto-merge=false --yes && glab mr merge 8 --auto-merge --yes", [7]],
 ] as const)("%s closes %j", (command, expected) => {
   const closed = changeRequestsClosedBy(command);
-  expect(closed === "any" ? closed : [...closed]).toEqual(expected);
+  expect(typeof closed === "object" ? [...closed] : closed).toEqual(expected);
 });
 
 it.each([
