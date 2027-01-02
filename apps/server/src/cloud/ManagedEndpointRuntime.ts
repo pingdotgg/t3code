@@ -1,3 +1,5 @@
+import * as NodeDgram from "node:dgram";
+
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import { RotatingFileSink, RotatingFileSinkError } from "@t3tools/shared/logging";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -143,6 +145,10 @@ const CONNECTOR_READINESS_INTERVAL = Duration.seconds(30);
 const CONNECTOR_READINESS_REQUEST_TIMEOUT = Duration.seconds(5);
 const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 6;
 const CONNECTOR_NOT_READY_CHECKS_MAX = 60;
+// Each restart also asks the relay to recover the tunnel, so a flapping route backs off.
+const ROUTE_RESTART_COOLDOWN_MS = 60_000;
+const ROUTE_RESTART_COOLDOWN_MAX_MS = 30 * 60_000;
+const ROUTE_RESTART_SETTLED_MS = 10 * 60_000;
 // cloudflared stuck on a dead HTTP/2 socket can ignore SIGTERM for minutes.
 const RELAY_CLIENT_FORCE_KILL_AFTER = Duration.seconds(5);
 const RELAY_CLIENT_METRICS_LINE = /\bStarting metrics server on (127\.0\.0\.1:\d+)\/metrics\b/u;
@@ -266,6 +272,29 @@ function runtimeConfigKey(config: RelayManagedEndpointRuntimeConfig): string {
   });
 }
 
+// cloudflared measures its QUIC packet size once per connection, so a later move to a VPN with a
+// smaller MTU silently drops full-size packets. A UDP connect to a tunnel edge address only asks
+// the OS for its route. IPv4 only: a full-tunnel VPN moves it, and IPv6 addresses rotate alone.
+const readTunnelEdgeRouteSource = Effect.promise<string | null>(async () => {
+  const socket = NodeDgram.createSocket("udp4");
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("error", reject);
+      // Without a route this callback gets the error and no "error" event follows.
+      socket.connect(7844, "198.41.192.7", (error?: Error) => (error ? reject(error) : resolve()));
+    });
+    return socket.address().address;
+  } finally {
+    socket.close();
+  }
+}).pipe(Effect.catchCause(() => Effect.succeed(null)));
+
+/** The local IPv4 address of the route to Cloudflare's tunnel edge, or `null` when offline. */
+export const TunnelEdgeRouteSource = Context.Reference<Effect.Effect<string | null>>(
+  "t3/cloud/ManagedEndpointRuntime/TunnelEdgeRouteSource",
+  { defaultValue: () => readTunnelEdgeRouteSource },
+);
+
 const stopConnector = (connector: ActiveConnector | null) =>
   connector
     ? Scope.close(connector.scope, Exit.void).pipe(
@@ -333,6 +362,9 @@ export const make = Effect.gen(function* () {
   const prunedRef = yield* Ref.make(false);
   const retryLoopRunningRef = yield* Ref.make(false);
   const notReadyChecksBeforeRestartRef = yield* Ref.make(CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART);
+  const readRouteSource = yield* TunnelEdgeRouteSource;
+  let lastRouteRestartAt = Number.NEGATIVE_INFINITY;
+  let routeRestartCooldown = 0;
   // Except on Linux, the relay client shares the server's process group, so it exits on these signals before the finalizer runs.
   let shutdownSignalReceived = false;
   const onShutdownSignal = () => {
@@ -765,9 +797,45 @@ export const make = Effect.gen(function* () {
     Effect.repeat({ until: (connected) => connected }),
   );
 
+  const sinceLastRouteRestart = Effect.map(Clock.currentTimeMillis, (now) => {
+    const elapsed = now - lastRouteRestartAt;
+    // A clock set back must not hold off recovery.
+    return elapsed < 0 ? Number.POSITIVE_INFINITY : elapsed;
+  });
+
+  const restartAfterRouteChange = Effect.fn("CloudManagedEndpointRuntime.restartAfterRouteChange")(
+    function* (connector: ActiveConnector, routeSource: string) {
+      // An upgrade keeps the previous connector running until its replacement registers,
+      // and restores it if that fails. Its own watcher then still sees the change.
+      if (shutdownSignalReceived || (yield* Ref.get(activeRef)) !== connector) return;
+      const current = yield* readRouteSource;
+      if (current === null || current === routeSource) return;
+      const elapsed = yield* sinceLastRouteRestart;
+      routeRestartCooldown =
+        elapsed < routeRestartCooldown + ROUTE_RESTART_SETTLED_MS
+          ? Math.min(routeRestartCooldown * 2, ROUTE_RESTART_COOLDOWN_MAX_MS)
+          : ROUTE_RESTART_COOLDOWN_MS;
+      lastRouteRestartAt = yield* Clock.currentTimeMillis;
+      yield* Effect.logWarning(
+        "Host route to the tunnel edge changed; restarting the relay client",
+        {
+          pid: Number(connector.child.pid),
+          nextRestartAfterMs: routeRestartCooldown,
+          tunnelId: connector.config.tunnelId,
+          tunnelName: connector.config.tunnelName,
+        },
+      );
+      yield* connector.child
+        .kill({ forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER })
+        .pipe(Effect.ignore);
+    },
+    reconcileSemaphore.withPermits(1),
+  );
+
   // Only an explicit 503 counts: a failed request says nothing about the
   // Readiness polling runs for the connector lifetime; keep this loop untraced.
   const watchConnectorReadiness = Effect.fnUntraced(function* (connector: ActiveConnector) {
+    let routeSource = yield* readRouteSource;
     const readyUrl = `http://${yield* Deferred.await(connector.metricsAddress)}/ready`;
     let notReadyChecks = 0;
     let lastReady: boolean | null = null;
@@ -780,6 +848,17 @@ export const make = Effect.gen(function* () {
         Effect.timeoutOption(CONNECTOR_READINESS_REQUEST_TIMEOUT),
         Effect.orElseSucceed(() => Option.none<number>()),
       );
+      const currentRouteSource = yield* readRouteSource;
+      // Offline readings keep the last route. A postponed restart stays due while the routes differ.
+      routeSource ??= currentRouteSource;
+      if (
+        routeSource !== null &&
+        currentRouteSource !== null &&
+        currentRouteSource !== routeSource &&
+        (yield* sinceLastRouteRestart) >= routeRestartCooldown
+      ) {
+        yield* restartAfterRouteChange(connector, routeSource);
+      }
       if (Option.isNone(status)) continue;
       if (status.value === 200 || status.value === 503) {
         const ready = status.value === 200;
