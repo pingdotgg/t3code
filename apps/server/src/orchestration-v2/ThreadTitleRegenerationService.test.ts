@@ -748,132 +748,106 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
-  it.effect("does not retry an initial title after a billing or sign-in refusal", () =>
-    Effect.gen(function* () {
-      for (const [key, detail] of [
-        ["billing", "Payment required. Check the balance or billing of the ACP agent's account."],
-        ["auth", "The ACP agent requires authentication."],
-      ] as const) {
-        const harness = makeHarness({
-          generateTitle: () =>
-            Effect.fail(new TextGenerationError({ operation: "generateThreadTitle", detail })),
-        });
-        yield* Effect.gen(function* () {
-          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-          const threadId = yield* createThread({
-            command: `command:title:refusal:${key}:create`,
-            thread: `thread:title:refusal:${key}`,
-          });
-          yield* dispatchUserMessage({
-            command: `command:title:refusal:${key}:message`,
-            threadId,
-            text: "Fix the flaky login test",
-          });
-          const requestId = yield* armRegeneration({
-            command: `command:title:refusal:${key}`,
-            threadId,
-          });
-          const messageId = MessageId.make(`command:title:refusal:${key}:message:message`);
-
-          const fiber = yield* Effect.forkChild(
-            service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
-          );
-          yield* TestClock.adjust("1 minute");
-          yield* Fiber.join(fiber);
-
-          assert.equal(harness.generateThreadTitle.mock.calls.length, 1, key);
-        }).pipe(Effect.provide(harness.layer));
-      }
-    }),
-  );
-
-  it.effect("stops retrying initial titles on non-retryable or period-quota failures", () =>
-    Effect.gen(function* () {
-      const cases = [
-        {
-          id: "invalid-argument",
-          detail: "Antigravity failed the text generation request (INVALID_ARGUMENT).",
-          cause: {
-            class: "provider_error",
-            message: "Request contains an invalid argument.",
-            code: "INVALID_ARGUMENT",
-            retryable: false,
+  it.effect(
+    "retries transient initial-title failures but stops after refusals and non-retryable errors",
+    () =>
+      Effect.gen(function* () {
+        const cases: ReadonlyArray<{
+          readonly key: string;
+          readonly detail: string;
+          readonly cause?: unknown;
+          readonly expectedCalls?: number;
+        }> = [
+          {
+            key: "billing",
+            detail: "Payment required. Check the balance or billing of the ACP agent's account.",
           },
-          expectedCalls: 1,
-        },
-        {
-          id: "period-quota",
-          detail: "You have reached your Antigravity quota for this period.",
-          cause: {
-            class: "usage_limit",
-            message: "You have reached your Antigravity quota for this period.",
-            code: "RESOURCE_EXHAUSTED",
-            retryable: true,
+          {
+            key: "auth",
+            detail: "The ACP agent requires authentication.",
           },
-          expectedCalls: 1,
-        },
-        {
-          id: "unknown-retryable",
-          detail: "Antigravity stopped text generation because of an error.",
-          cause: {
-            class: "provider_error",
-            message: "Antigravity stopped this turn because of an error.",
-            code: null,
-            retryable: null,
+          {
+            key: "invalid-argument",
+            detail: "Antigravity failed the text generation request (INVALID_ARGUMENT).",
+            cause: {
+              class: "provider_error",
+              message: "Request contains an invalid argument.",
+              code: "INVALID_ARGUMENT",
+              retryable: false,
+            },
           },
-          expectedCalls: 3,
-        },
-        {
-          id: "rate-limit",
-          detail: "Antigravity rate limit reached (HTTP 429). Try again shortly.",
-          cause: {
-            class: "usage_limit",
-            message: "Quota exceeded for requests per minute.",
-            code: "RESOURCE_EXHAUSTED",
-            retryable: true,
+          {
+            key: "period-quota",
+            detail: "You have reached your Antigravity quota for this period.",
+            cause: {
+              class: "usage_limit",
+              message: "You have reached your Antigravity quota for this period.",
+              code: "RESOURCE_EXHAUSTED",
+              retryable: true,
+            },
           },
-          expectedCalls: 3,
-        },
-      ] as const;
+          {
+            key: "unknown-retryable",
+            detail: "Antigravity stopped text generation because of an error.",
+            cause: {
+              class: "provider_error",
+              message: "Antigravity stopped this turn because of an error.",
+              code: null,
+              retryable: null,
+            },
+            expectedCalls: 3,
+          },
+          {
+            key: "rate-limit",
+            detail: "Antigravity rate limit reached (HTTP 429). Try again shortly.",
+            cause: {
+              class: "usage_limit",
+              message: "Quota exceeded for requests per minute.",
+              code: "RESOURCE_EXHAUSTED",
+              retryable: true,
+            },
+            expectedCalls: 3,
+          },
+        ];
 
-      for (const testCase of cases) {
-        const harness = makeHarness({
-          generateTitle: () =>
-            Effect.fail(
-              new TextGenerationError({
-                operation: "generateThreadTitle",
-                detail: testCase.detail,
-                cause: testCase.cause,
-              }),
-            ),
-        });
-        yield* Effect.gen(function* () {
-          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-          const threadId = yield* createThread({
-            command: `command:title:refusal:${testCase.id}:create`,
-            thread: `thread:title:refusal:${testCase.id}`,
+        for (const { key, detail, cause, expectedCalls = 1 } of cases) {
+          const harness = makeHarness({
+            generateTitle: () =>
+              Effect.fail(
+                new TextGenerationError({
+                  operation: "generateThreadTitle",
+                  detail,
+                  ...(cause === undefined ? {} : { cause }),
+                }),
+              ),
           });
-          yield* dispatchUserMessage({
-            command: `command:title:refusal:${testCase.id}:message`,
-            threadId,
-            text: "Fix the flaky login test",
-          });
-          const requestId = yield* armRegeneration({
-            command: `command:title:refusal:${testCase.id}`,
-            threadId,
-          });
-          const messageId = MessageId.make(`command:title:refusal:${testCase.id}:message:message`);
+          yield* Effect.gen(function* () {
+            const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+            const threadId = yield* createThread({
+              command: `command:title:refusal:${key}:create`,
+              thread: `thread:title:refusal:${key}`,
+            });
+            yield* dispatchUserMessage({
+              command: `command:title:refusal:${key}:message`,
+              threadId,
+              text: "Fix the flaky login test",
+            });
+            const requestId = yield* armRegeneration({
+              command: `command:title:refusal:${key}`,
+              threadId,
+            });
+            const messageId = MessageId.make(`command:title:refusal:${key}:message:message`);
 
-          const fiber = yield* Effect.forkChild(
-            service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
-          );
-          yield* TestClock.adjust("1 minute");
-          yield* Fiber.join(fiber);
+            const fiber = yield* Effect.forkChild(
+              service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+            );
+            yield* TestClock.adjust("1 minute");
+            yield* Fiber.join(fiber);
 
-          assert.equal(harness.generateThreadTitle.mock.calls.length, testCase.expectedCalls);
-        }).pipe(Effect.provide(harness.layer));
-      }
-    }),
+            assert.equal(harness.generateThreadTitle.mock.calls.length, expectedCalls, key);
+          }).pipe(Effect.provide(harness.layer));
+        }
+      }),
   );
 
   it.effect("clears the initial title marker within a minute when the provider hangs", () =>
