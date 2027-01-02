@@ -30,6 +30,7 @@ import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Deferred from "effect/Deferred";
@@ -1135,6 +1136,9 @@ describe("AcpRegistryAdapter", () => {
           ],
         },
       ];
+      const systemRoot = (yield* HostProcess.isWindows)
+        ? (yield* HostProcess.Environment).SystemRoot
+        : undefined;
       const stdio = (authorization: string, proxy: boolean) => [
         {
           name: "t3-code",
@@ -1145,6 +1149,7 @@ describe("AcpRegistryAdapter", () => {
             { name: "T3_ACP_MCP_ENDPOINT", value: endpoint },
             { name: "T3_ACP_MCP_AUTHORIZATION", value: authorization },
             ...(proxy ? [{ name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }] : []),
+            ...(systemRoot ? [{ name: "SystemRoot", value: systemRoot }] : []),
           ],
         },
       ];

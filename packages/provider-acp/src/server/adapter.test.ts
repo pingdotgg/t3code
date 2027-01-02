@@ -28,6 +28,10 @@ describe("acpMcpContext", () => {
                 headers: [{ name: "Authorization", value: "Bearer session", sensitive: true }],
               },
             },
+            {
+              name: McpServerName.make("local"),
+              transport: { type: "stdio", command: "local-mcp", args: [], env: [] },
+            },
           ],
           disabledSkills: [],
           fingerprint: "",
@@ -37,15 +41,24 @@ describe("acpMcpContext", () => {
       true,
       undefined,
       undefined,
+      undefined,
+      { platform: "win32", environment: { SYSTEMROOT: "C:\\Windows" } },
     );
+    const systemRoot = { name: "SystemRoot", value: "C:\\Windows" };
     const bridged = context.servers.find((server) => server.name === "notes");
     expect(bridged).toMatchObject({
       command: "/usr/bin/t3",
       env: expect.arrayContaining([
         { name: "T3_ACP_MCP_ENDPOINT", value: `${endpoint}/up/notes` },
         { name: "T3_ACP_MCP_AUTHORIZATION", value: "Bearer session" },
+        systemRoot,
       ]),
     });
+    expect(context.servers.find((server) => server.name === "t3-code")).toMatchObject({
+      env: expect.arrayContaining([systemRoot]),
+    });
+    // A command the user configured gets only the env they gave it.
+    expect(context.servers.find((server) => server.name === "local")).toMatchObject({ env: [] });
     // An agent that takes HTTP gets the gateway address directly.
     expect(context.httpServers.find((server) => server.name === "notes")).toMatchObject({
       type: "http",
