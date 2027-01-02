@@ -1448,23 +1448,25 @@ export function createEnvironmentThreadShellAtoms(input: {
     );
   }).pipe(Atom.withLabel("environment-unlisted-thread-keys"));
 
-  // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
-  // Shells leave out older settled threads, so a missing continuation hides its copy only while
-  // the destination is live and either removed it this generation or reads its family without
-  // it. Otherwise the copy stays listed, so the conversation stays reachable.
+  // Shells omit older settled threads, so an unlisted continuation hides its copy once live and
+  // removed this generation or absent from its family; listed ones use `movedThreadCopyKeys`.
+  // Hold the last answer while synchronizing or waiting on a family read (idle TTL 0 clears it
+  // once listed again and idle). Cached/empty shells fall back so copies stay reachable.
   const continuationGoneAtom = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
     return Atom.make((get) => {
       const shell = get(input.shellStateAtom(environmentId));
-      if (shell.status !== "live") return false;
+      if (shell.status === "cached" || shell.status === "empty") return false;
+      const previous = Option.getOrElse(get.self<boolean>(), () => false);
+      if (shell.status === "synchronizing") return previous;
       if (shell.removedAt.has(threadId)) return true;
       const family = get(input.threadFamilyAtom(environmentId, threadId));
+      if (threadFamilyRead(family) === "pending") return previous;
       return (
-        !family.waiting &&
         AsyncResult.isSuccess(family) &&
         !family.value.threads.some((thread) => thread.id === threadId)
       );
-    });
+    }).pipe(Atom.setIdleTTL(0));
   });
   let previousMovedCopyKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
   const movedCopyKeysAtom = Atom.make((get) => {
