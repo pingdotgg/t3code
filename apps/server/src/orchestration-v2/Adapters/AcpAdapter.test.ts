@@ -3497,6 +3497,35 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reads replayed history for import and keeps no copy of it once a turn runs", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        initialNativeThreadId: "persisted-session",
+        runtime: {
+          sessionId: "persisted-session",
+          onStart: Effect.fn("importReplay.onStart")(function* (ctrl) {
+            const target = ctrl.attachedInput().resumeSessionId ?? "fresh";
+            for (const update of [u.user("old prompt", "u1"), u.msg("old reply", "a1")]) {
+              yield* ctrl.emitSessionUpdate(update, target, { isReplay: true });
+            }
+            return acpStartResult(target);
+          }),
+          onResumeSession: (id) => Effect.succeed(acpStartResult(id)),
+          onPrompt: (_prompt, _options, ctrl) =>
+            ctrl.emitText("new reply").pipe(Effect.as(END_TURN)),
+        },
+      });
+      const messages = acp.harness.session
+        .readThreadSnapshot({ providerThread: acp.thread.currentProviderThread() })
+        .pipe(Effect.map((loaded) => loaded.messages.map((m) => `${m.role}:${m.text}`)));
+      assert.deepEqual(yield* messages, ["user:old prompt", "assistant:old reply"]);
+
+      const turn = yield* acp.thread.startTurn("new prompt");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(yield* messages, []);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("strips T3 instructions from a replayed long prompt before the display limit", () =>
     Effect.gen(function* () {
       const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;

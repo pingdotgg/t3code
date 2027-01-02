@@ -4568,14 +4568,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* emitProviderRetry(context, "running");
         });
 
-        const rememberSnapshotMessage = (message: OrchestrationV2ConversationMessage) =>
-          Ref.update(snapshot, (current) => {
-            const key = String(message.id);
-            if (!current.messages.has(key)) current.order.push(key);
-            current.messages.set(key, message);
-            return current;
-          });
-
         const textStreamFor = (
           context: ActiveAcpTurn,
           kind: "user" | "assistant" | "reasoning",
@@ -4725,7 +4717,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     },
                   },
             );
-            if (completed) yield* rememberSnapshotMessage(message);
             return;
           }
           yield* emitProviderEvent({
@@ -13493,26 +13484,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               driver,
               providerThread: activeProviderThread,
             });
-            yield* rememberSnapshotMessage({
-              createdBy: turnInput.message.createdBy,
-              creationSource: turnInput.message.creationSource,
-              ...(turnInput.message.scheduledTaskId === undefined
-                ? {}
-                : { scheduledTaskId: turnInput.message.scheduledTaskId }),
-              ...(turnInput.message.senderThreadId === undefined
-                ? {}
-                : { senderThreadId: turnInput.message.senderThreadId }),
-              id: turnInput.message.messageId,
-              threadId: turnInput.threadId,
-              runId: turnInput.runId,
-              nodeId: turnInput.rootNodeId,
-              role: "user",
-              text: turnInput.message.text,
-              attachments: [...turnInput.message.attachments],
-              streaming: false,
-              createdAt: startedAt,
-              updatedAt: startedAt,
-            });
+            // Only history import reads the snapshot, in a session that runs no turns.
+            yield* Ref.set(snapshot, emptySnapshotState());
             yield* emitSkippedMcpServersNotice(context);
             if (followsAgentWorkState)
               yield* runtimeCallbackPermit.withPermit(syncNativeChildren(context));
