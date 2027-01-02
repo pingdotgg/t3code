@@ -128,15 +128,18 @@ export function ScheduledTaskBranchPickerRouteScreen() {
     environmentId: editor?.environmentId ?? null,
     cwd: project?.workspaceRoot ?? null,
     query: debouncedQuery,
+    refKind: "local",
   });
-  // The editor saves from the first unfiltered page, even after the picker loads more.
-  const automaticBaseRef = editor !== null && !trimAsciiWhitespace(editor.draft.baseRef);
-  const automaticBaseRefs = usePaginatedBranches({
+  // The editor saves an automatic base from this page. It is also cached, so it shows first.
+  const firstPage = usePaginatedBranches({
     environmentId: editor?.environmentId ?? null,
-    cwd: automaticBaseRef ? (project?.workspaceRoot ?? null) : null,
+    cwd: project?.workspaceRoot ?? null,
     query: "",
   });
-  const visibleBranches = scheduledTaskBaseBranches(branches.refs, query);
+  const visibleBranches = scheduledTaskBaseBranches(
+    branches.data === null ? firstPage.refs : branches.refs,
+    query,
+  );
 
   if (!editor) return <MissingTaskDraft />;
 
@@ -146,9 +149,9 @@ export function ScheduledTaskBranchPickerRouteScreen() {
       project={project}
       branches={visibleBranches}
       selectedBranchName={
-        !automaticBaseRef || debouncedQuery || automaticBaseRefs.data === null
+        trimAsciiWhitespace(editor.draft.baseRef) || debouncedQuery || firstPage.data === null
           ? editor.draft.baseRef
-          : scheduledTaskWorktreeBaseRef("", automaticBaseRefs.refs)
+          : scheduledTaskWorktreeBaseRef("", firstPage.refs)
       }
       query={query}
       onQueryChange={setQuery}

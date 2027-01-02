@@ -202,21 +202,24 @@ export function ScheduledTaskBranchScreen() {
     m,
     "local",
   );
-  const automaticBaseRef = session !== null && !trimAsciiWhitespace(session.draft.baseRef);
-  const automaticBaseRefs = useScheduledTaskBranches(
+  // The editor saves an automatic base from this page. It is also cached, so it shows first.
+  const firstPage = useScheduledTaskBranches(
     session?.environmentId ?? null,
-    automaticBaseRef ? (project?.workspaceRoot ?? null) : null,
+    project?.workspaceRoot ?? null,
     "",
     m,
   );
 
   if (session === null) return <MissingDraft />;
 
-  const visibleBranches = scheduledTaskBaseBranches(pages.branches, query);
+  const visibleBranches = scheduledTaskBaseBranches(
+    pages.loaded || sanitizedQuery.length > 0 ? pages.branches : firstPage.branches,
+    query,
+  );
   const selectedBranchName =
-    !automaticBaseRef || sanitizedQuery.length > 0 || !automaticBaseRefs.loaded
+    trimAsciiWhitespace(session.draft.baseRef) || sanitizedQuery.length > 0 || !firstPage.loaded
       ? session.draft.baseRef
-      : scheduledTaskWorktreeBaseRef("", automaticBaseRefs.branches);
+      : scheduledTaskWorktreeBaseRef("", firstPage.branches);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
