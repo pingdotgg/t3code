@@ -490,7 +490,9 @@ export function ThreadRowLines(props: {
     const node =
       token.id === "time" && status !== null
         ? status
-        : token.id === "projectIcon" && props.projectIconReplacement !== undefined
+        : token.id === "projectIcon" &&
+            props.projectIconReplacement !== undefined &&
+            content.project !== null
           ? props.projectIconReplacement
           : renderThreadRowToken(token, content, theme, m);
     nodes.set(token, node);
@@ -524,7 +526,7 @@ export function ThreadRowLines(props: {
       0,
       layout[titleLine].findIndex((token) => token.id === "title"),
     )
-    .some((token) => token.id === "projectIcon" && itemNode(token) !== null);
+    .some((token) => token.id === "projectIcon" && content.project !== null);
 
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
     tokens.map((token) => {

@@ -85,6 +85,7 @@ import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useEnvironmentQuery } from "../../state/query";
 import {
   captainRequestThreadsAtom,
+  captainShowsRoleAtom,
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads";
@@ -337,6 +338,7 @@ export function SidebarProviderStack(props: {
 
 function SidebarThreadTooltip({
   thread,
+  showsCaptainRole,
   project,
   projectIconFallbacks,
   projectDisplayName,
@@ -352,6 +354,7 @@ function SidebarThreadTooltip({
   terminalProcessCount,
 }: {
   thread: SidebarThreadSummary;
+  showsCaptainRole: boolean;
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
@@ -399,7 +402,7 @@ function SidebarThreadTooltip({
             {thread.captain.status}
           </div>
         ) : null}
-        {thread.captain ? (
+        {showsCaptainRole ? (
           <div className="flex min-w-0 items-center gap-2">
             <ShipWheelIcon aria-hidden className="size-3 shrink-0 stroke-muted-foreground" />
             <span className="text-foreground/75">{gt`Captain`}</span>
@@ -1090,6 +1093,7 @@ function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
 }
 
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const SHOWS_PROJECT_ATOM = Atom.make(false);
 const NO_CAPTAIN_WORKERS_ATOM = Atom.make<ReadonlyArray<CaptainWorker>>([]);
 const NO_INTENT_PREFETCH = {
   onPointerEnter: undefined,
@@ -1143,8 +1147,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const isCaptain = !!thread.captain;
   const isCaptainCard = isCaptain && variant === "card";
-  // A captain works across projects, so its row names the role instead of its home project.
-  const projectLabel = isCaptain ? gt`Captain` : props.projectDisplayName;
   const layout = isCaptainCard ? CAPTAIN_CARD_LAYOUT : props.layout;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
@@ -1224,6 +1226,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
+  const showsCaptainRole = useAtomValue(
+    isCaptain ? captainShowsRoleAtom(threadRef) : SHOWS_PROJECT_ATOM,
+  );
+  const projectLabel = showsCaptainRole ? gt`Captain` : props.projectDisplayName;
   const captainNeeds = useAtomValue(
     isCaptain ? captainRequestThreadsAtom(threadRef) : NO_REQUEST_THREADS_ATOM,
   );
@@ -1294,6 +1300,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const detailsTooltip = (
     <SidebarThreadTooltip
       thread={checkoutThread}
+      showsCaptainRole={showsCaptainRole}
       project={props.project}
       projectIconFallbacks={projectIconFallbacks}
       projectDisplayName={props.projectDisplayName}
@@ -1734,7 +1741,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       variantAction === "unsettle" &&
       `transition-opacity ${DIMMED_PROJECT_ICON_CLASS_NAME}`,
   );
-  const leadingIcon = isCaptain ? (
+  const leadingIcon = showsCaptainRole ? (
     <ShipWheelIcon aria-hidden className={cn(leadingIconClassName, "text-icon-muted")} />
   ) : props.project ? (
     <ProjectFavicon
@@ -2623,13 +2630,16 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const thread =
     useQuietThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ??
     props.thread;
+  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+  const showsCaptainRole = useAtomValue(
+    thread.captain ? captainShowsRoleAtom(threadRef) : SHOWS_PROJECT_ATOM,
+  );
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel: null,
-    projectDisplayName: thread.captain ? messages(msg("Captain")) : props.projectDisplayName,
+    projectDisplayName: showsCaptainRole ? messages(msg("Captain")) : props.projectDisplayName,
     isActive: props.isRouteActive,
   });
-  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   // Results only drag out as chat context; the row keeps its own listbox attributes.
   const { listeners: dragListeners, setNodeRef: setDragNodeRef } = useDraggable({
     id: scopedThreadKey(threadRef),
@@ -2711,6 +2721,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         card={
           <SidebarThreadTooltip
             thread={checkoutThread}
+            showsCaptainRole={showsCaptainRole}
             project={props.project}
             projectIconFallbacks={projectIconFallbacks}
             projectDisplayName={props.projectDisplayName}
@@ -2770,7 +2781,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           />
         }
       >
-        {thread.captain ? (
+        {showsCaptainRole ? (
           <ShipWheelIcon aria-hidden className={cn(iconClassName, "text-icon-muted")} />
         ) : props.project ? (
           <ProjectFavicon

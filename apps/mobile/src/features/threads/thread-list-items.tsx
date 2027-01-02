@@ -26,6 +26,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import {
   captainRequestThreadsAtom,
+  captainShowsRoleAtom,
   environmentThreadShells,
   staleThreadRowEnvironmentIdsAtom,
   threadEnvironment,
@@ -293,6 +294,7 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
 // Android's Tabler glyphs fill 20 of their 24 units (the filled alarm only 18); SF Symbols and
 // Nitro's Pierre icons fill the whole box, so Android draws a size up to match them.
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const SHOWS_PROJECT_ATOM = Atom.make(false);
 const NO_CAPTAIN_WORKERS_ATOM = Atom.make<ReadonlyArray<CaptainWorker>>([]);
 const STATUS_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 20 : 13;
 const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
@@ -1649,6 +1651,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ? { ...rowAppearance.swipeContainerStyle, marginVertical: 0 }
       : rowAppearance.swipeContainerStyle;
 
+  const showsCaptainRole = useAtomValue(
+    thread.captain && !props.preview
+      ? captainShowsRoleAtom({ environmentId: thread.environmentId, threadId: thread.id })
+      : SHOWS_PROJECT_ATOM,
+  );
   const captainNeeds = useAtomValue(
     thread.captain && !props.preview
       ? captainRequestThreadsAtom({ environmentId: thread.environmentId, threadId: thread.id })
@@ -1738,7 +1745,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   );
   const rowAccessibilityLabel = [
     baseAccessibilityLabel,
-    thread.captain ? gt`Captain` : null,
+    showsCaptainRole ? gt`Captain` : null,
     captainLine?.text,
     hostPressure?.title,
   ]
@@ -2499,7 +2506,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     // One weight in every state: a heavier selected or unread title can wrap and resize the row.
     titleClassName: cn("text-base", titleColor, isRegeneratingTitle && "opacity-55"),
     project: props.project,
-    projectDisplayName: thread.captain ? gt`Captain` : props.projectDisplayName,
+    projectDisplayName: showsCaptainRole ? gt`Captain` : props.projectDisplayName,
     projectIconFallbacks,
     branch: thread.branch,
     isWorktree: !props.project?.isScratch && Boolean(thread.worktreePath?.trim()),
@@ -2569,8 +2576,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       }}
     />
   ) : undefined;
-  // A captain works across projects, so its row names the role instead of its home project.
-  const captainIcon = thread.captain ? (
+  const captainIcon = showsCaptainRole ? (
     <SymbolView
       name="square.stack.3d.up"
       size={metrics.projectIconSize}
@@ -2578,14 +2584,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       type="monochrome"
     />
   ) : undefined;
-  const hasLeadingIcon = Boolean(props.project || captainIcon);
   const replacesProjectIcon =
     selectionMode &&
     !grouped &&
-    hasLeadingIcon &&
+    Boolean(props.project) &&
     VISIBLE_ROW_LINES.some((line) => rowLayout[line].some((token) => token.id === "projectIcon"));
   const checkboxSize =
-    replacesProjectIcon || (selectionMode && variant !== "card" && !inFolder && hasLeadingIcon)
+    replacesProjectIcon ||
+    (selectionMode && variant !== "card" && !inFolder && Boolean(props.project))
       ? Math.round(metrics.projectIconSize)
       : 22;
   const selectionCheckbox = selectionMode ? (
@@ -2877,21 +2883,26 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               : cn("min-h-[44px] py-2", THREAD_LIST_ROW_CONTENT_CLASS_NAME, sidebarPane && "px-3"),
           )}
         >
-          {selectionMode && !inFolder && hasLeadingIcon ? (
+          {selectionMode && !inFolder && props.project ? (
             selectionCheckbox
           ) : (
             <>
               {selectionCheckbox}
               {!inFolder &&
-              hasLeadingIcon &&
+              props.project &&
               !rowLayout.hidden.some((token) => token.id === "projectIcon") ? (
                 <View className={selected && snoozedRow ? undefined : "opacity-40"}>
-                  {captainIcon ??
-                    threadRowItemNode(
-                      { id: "projectIcon", form: null, key: "projectIcon" },
-                      rowItemContent,
-                      m,
-                    )}
+                  {captainIcon ?? (
+                    <ProjectFavicon
+                      environmentId={thread.environmentId}
+                      faviconPath={props.project.faviconPath}
+                      projectIcon={props.project.projectIcon}
+                      size={metrics.projectIconSize}
+                      projectTitle={props.project.title}
+                      workspaceRoot={props.project.workspaceRoot}
+                      fallbackProjects={projectIconFallbacks}
+                    />
+                  )}
                 </View>
               ) : null}
             </>
@@ -3401,7 +3412,9 @@ export function ThreadRowLines(props: {
     const node =
       token.id === "time" && status !== null
         ? status
-        : token.id === "projectIcon" && props.projectIconReplacement !== undefined
+        : token.id === "projectIcon" &&
+            props.projectIconReplacement !== undefined &&
+            content.project
           ? props.projectIconReplacement
           : threadRowItemNode(token, content, m);
     nodes.set(token, node);
@@ -3436,7 +3449,7 @@ export function ThreadRowLines(props: {
       0,
       layout[titleLine].findIndex((token) => token.id === "title"),
     )
-    .some((token) => token.id === "projectIcon" && itemNode(token) !== null)
+    .some((token) => token.id === "projectIcon" && content.project)
     ? metrics.projectIconSize + 8
     : 0;
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>

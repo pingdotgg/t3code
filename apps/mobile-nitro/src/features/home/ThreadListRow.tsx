@@ -86,6 +86,7 @@ import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
 import {
   captainRequestThreadsAtom,
+  captainShowsRoleAtom,
   environmentThreadShells,
   warmThread,
 } from "../../state/threads.ts";
@@ -614,6 +615,7 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
 
 const NO_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
 const NO_REQUEST_THREADS_ATOM = Atom.make(NO_THREADS);
+const SHOWS_PROJECT_ATOM = Atom.make(false);
 const NO_CAPTAIN_WORKERS: ReadonlyArray<CaptainWorker> = [];
 const NO_CAPTAIN_WORKERS_ATOM = Atom.make(NO_CAPTAIN_WORKERS);
 
@@ -972,7 +974,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
                 faviconPath: project.faviconPath,
                 projectIcon: project.projectIcon,
               },
-        projectDisplayName: thread.captain ? m(msg("Captain")) : context.projectDisplayName,
+        projectDisplayName: context.projectDisplayName,
         projectIconFallbacks: context.projectIconFallbacks,
         branch: thread.branch,
         isWorktree: !project?.isScratch && Boolean(thread.worktreePath?.trim()),
@@ -1145,17 +1147,12 @@ function defaultThreadCard(
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   const project = context.project;
-  const hasLeadingIcon = project !== null || props.projectIconReplacement !== undefined;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const error = threadCardError(thread, card.status, theme, tone);
   return (
     <>
       <View layout={TOP_ROW_LAYOUT}>
-        {project === null ? (
-          hasLeadingIcon && (
-            <View layout={PROJECT_ICON_WRAP_LAYOUT}>{props.projectIconReplacement}</View>
-          )
-        ) : (
+        {project === null ? null : (
           <View layout={PROJECT_ICON_WRAP_LAYOUT}>
             {props.projectIconReplacement ?? (
               <ProjectFavicon
@@ -1227,12 +1224,12 @@ function defaultThreadCard(
       {context.searchMatch === undefined ? (
         renderCaptainLine(
           props,
-          hasLeadingIcon ? CAPTAIN_INSET_LAYOUT : CAPTAIN_FLUSH_LAYOUT,
+          project === null ? CAPTAIN_FLUSH_LAYOUT : CAPTAIN_INSET_LAYOUT,
           tone,
           m,
         )
       ) : (
-        <View layout={hasLeadingIcon ? SEARCH_INSET_LAYOUT : SEARCH_FLUSH_LAYOUT}>
+        <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
           <SearchMatchExcerpt
             match={context.searchMatch}
             query={context.searchQuery}
@@ -1242,7 +1239,7 @@ function defaultThreadCard(
           />
         </View>
       )}
-      <View layout={hasLeadingIcon ? SUB_ROW_INSET_LAYOUT : SUB_ROW_FLUSH_LAYOUT}>
+      <View layout={project === null ? SUB_ROW_FLUSH_LAYOUT : SUB_ROW_INSET_LAYOUT}>
         {error !== null ? (
           <Text
             fontSize={13}
@@ -1397,6 +1394,11 @@ function ThreadListRowView(props: ThreadRowData) {
   const splitRole = useSplitRole();
   const { item } = props;
   const { thread, variant } = item.item;
+  const showsCaptainRole = useAtomValue(
+    thread.captain
+      ? captainShowsRoleAtom({ environmentId: thread.environmentId, threadId: thread.id })
+      : SHOWS_PROJECT_ATOM,
+  );
   const captainNeeds = useAtomValue(
     thread.captain
       ? captainRequestThreadsAtom({ environmentId: thread.environmentId, threadId: thread.id })
@@ -1411,7 +1413,12 @@ function ThreadListRowView(props: ThreadRowData) {
       : NO_CAPTAIN_WORKERS_ATOM,
   );
   const context = thread.captain
-    ? { ...props.context, captainNeeds, captainWorkers }
+    ? {
+        ...props.context,
+        captainNeeds,
+        captainWorkers,
+        ...(showsCaptainRole ? { projectDisplayName: m(msg("Captain")) } : {}),
+      }
     : props.context;
   const snoozedRow = item.item.snoozed;
   const project = context.project;
@@ -1852,8 +1859,7 @@ function ThreadListRowView(props: ThreadRowData) {
     (token) => token.id === "projectIcon",
   );
   const grouped = outline !== undefined;
-  // A captain works across projects, so its row names the role instead of its home project.
-  const captainIcon = thread.captain ? (
+  const captainIcon = showsCaptainRole ? (
     <View layout={CAPTAIN_ICON_LAYOUT}>
       <Icon
         {...CAPTAIN_ICON}
@@ -1865,7 +1871,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const replacesProjectIcon =
     selectionMode &&
     !grouped &&
-    (project !== null || captainIcon !== undefined) &&
+    project !== null &&
     (variant === "card"
       ? !usesCustomLayout ||
         (["top", "middle", "bottom"] as const).some((line) =>
@@ -1943,9 +1949,10 @@ function ThreadListRowView(props: ThreadRowData) {
         ) : (
           <>
             {selectionCheckbox}
-            {inFolder || !showsSlimProjectIcon ? null : captainIcon !== undefined ? (
+            {inFolder || project === null || !showsSlimProjectIcon ? null : captainIcon !==
+              undefined ? (
               captainIcon
-            ) : project === null ? null : (
+            ) : (
               <ProjectFavicon
                 environmentId={thread.environmentId}
                 projectTitle={projectTitle}

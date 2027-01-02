@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import {
   createCaptainRequestAtoms,
+  createCaptainShowsRoleAtom,
   createRunningCaptainAtom,
 } from "@t3tools/client-runtime/state/captain";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
@@ -295,6 +296,10 @@ export const { captainRequestThreadsAtom, captainRequestsAtom, shownCaptainReque
   });
 export const runningCaptainAtom = createRunningCaptainAtom({
   threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+});
+export const captainShowsRoleAtom = createCaptainShowsRoleAtom({
+  captainProjectRefsAtom: environmentThreadShells.captainProjectRefsAtom,
+  projectAtom: environmentProjects.projectAtom,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,

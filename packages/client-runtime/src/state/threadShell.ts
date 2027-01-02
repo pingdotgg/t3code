@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
   isListedThreadLineage,
+  isLiveSubagentShell,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
@@ -41,7 +42,9 @@ import {
   arrayElementsEqual,
   parseProjectRefCollectionKey,
   parseThreadKey,
+  projectKey,
   projectRefCollectionKey,
+  projectRefsEqual,
   threadKey,
   threadRefsEqual,
 } from "./entities.ts";
@@ -1268,6 +1271,34 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`captain-workers:${key}`));
   });
 
+  // A captain's own project, then those its unfinished threads are in. The shell leaves finished
+  // threads out until something opens the captain, so counting them would change the answer.
+  const captainProjectRefsAtomFamily = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    let previous: ReadonlyArray<ScopedProjectRef> = [];
+    return Atom.make((get) => {
+      const captain = get(environmentThreadIndexAtom(ref.environmentId)).get(ref.threadId);
+      const next = new Map<string, ScopedProjectRef>();
+      const add = (environmentId: EnvironmentId, { projectId }: OrchestrationV2ThreadShell) => {
+        const project = { environmentId, projectId };
+        next.set(projectKey(project), project);
+      };
+      if (captain !== undefined) add(ref.environmentId, captain);
+      const children = get(childrenByParentKeyAtom);
+      const threads = new Set([key]);
+      for (const parent of threads) {
+        for (const { environmentId, thread } of children.get(parent) ?? []) {
+          if (thread.lineage.sideChat === true || thread.archivedAt !== null) continue;
+          threads.add(threadKey({ environmentId, threadId: thread.id }));
+          if (isLiveSubagentShell(thread)) add(environmentId, thread);
+        }
+      }
+      const refs = [...next.values()];
+      if (!projectRefsEqual(previous, refs)) previous = refs;
+      return previous;
+    }).pipe(Atom.withLabel(`captain-project-refs:${key}`));
+  });
+
   // A parent's side chats. Rows read only ids, titles and whether one needs the user, so
   // streaming updates keep the old array.
   const sideChatsAtomFamily = Atom.family((key: string) => {
@@ -1796,6 +1827,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     captainThreadInputsAtom: (ref: ScopedThreadRef) =>
       captainThreadInputsAtomFamily(threadKey(ref)),
     captainWorkersAtom: (ref: ScopedThreadRef) => captainWorkersAtomFamily(threadKey(ref)),
+    captainProjectRefsAtom: (ref: ScopedThreadRef) => captainProjectRefsAtomFamily(threadKey(ref)),
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
