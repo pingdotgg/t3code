@@ -12020,10 +12020,59 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(pop.exitCode, 1);
         const unmerged = yield* git(cwd, ["ls-files", "--unmerged"]);
 
-        // A selected file staged and then reverted has nothing to commit despite the conflict.
         const unchangedHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const filePaths = ["README.md"];
+        const preview = yield* driver.prepareCommitContext(cwd, filePaths).pipe(Effect.flip);
+        assert.include(preview.detail, "unresolved merge conflicts in README.md");
+
+        // Another Git client stages an unrelated file while the commit checks the conflict.
         yield* writeTextFile(cwd, "same.txt", "staged\n");
-        yield* git(cwd, ["add", "same.txt"]);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let stageDuring = "--ours";
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes(stageDuring)) {
+            NodeChildProcess.execFileSync("git", ["add", "same.txt"], { cwd });
+          }
+          return delegate.spawn(command);
+        });
+        const committing = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const refused = yield* committing
+          .commit(cwd, "Unresolved", "", { stage: { filePaths } })
+          .pipe(Effect.flip);
+        assert.equal(refused.detail, preview.detail);
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), unchangedHead);
+        assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
+        assert.equal(yield* git(cwd, ["show", ":same.txt"]), "staged");
+
+        // A missing path makes add fail after reset has cleared the conflict stages.
+        stageDuring = "add";
+        const markers = yield* (yield* FileSystem.FileSystem).readFileString(
+          (yield* Path.Path).join(cwd, "README.md"),
+        );
+        yield* writeTextFile(cwd, "README.md", "resolved\n");
+        yield* writeTextFile(cwd, "same.txt", "staged again\n");
+        const failed = yield* committing
+          .commit(cwd, "Missing", "", { stage: { filePaths: ["README.md", "missing.txt"] } })
+          .pipe(Effect.flip);
+        assert.equal(failed.operation, "GitVcsDriver.commit.addSelected");
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), unchangedHead);
+        assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
+        assert.equal(yield* git(cwd, ["show", ":same.txt"]), "staged again");
+
+        // This time add succeeds, but resolving to HEAD leaves nothing selected to commit.
+        yield* writeTextFile(cwd, "README.md", "committed version\n");
+        yield* writeTextFile(cwd, "same.txt", "before add\n");
+        const unchanged = yield* committing
+          .commit(cwd, "Unchanged", "", { stage: { filePaths } })
+          .pipe(Effect.flip);
+        assert.equal(unchanged._tag, "GitNothingToCommitError");
+        assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
+        assert.equal(yield* git(cwd, ["show", ":same.txt"]), "before add");
+        yield* writeTextFile(cwd, "README.md", markers);
+
+        // A selected file staged and then reverted has nothing to commit despite the conflict.
         yield* git(cwd, ["restore", "--source=HEAD", "--worktree", "--", "same.txt"]);
         const empty = yield* driver
           .commit(cwd, "Empty", "", { stage: { filePaths: ["same.txt"] } })
@@ -12129,7 +12178,132 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(yield* git(cwd, ["show", ":a.txt"]), "staged only");
           assert.equal(yield* git(cwd, ["show", ":b.txt"]), "committed");
           assert.equal(yield* git(cwd, ["show", ":c.txt"]), "concurrent");
+
+          // A different Git client holds the lock when the failed commit tries to roll back.
+          yield* writeTextFile(
+            cwd,
+            ".git/hooks/pre-commit",
+            "#!/bin/sh\nset -C\nprintf held > .git/index.lock\nexit 1\n",
+          );
+          const failed = yield* driver.commit(cwd, "Rejected", "", { stage: {} }).pipe(Effect.flip);
+          assert.equal(yield* fs.readFileString(path.join(cwd, ".git/index.lock")), "held");
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+          const backup = failed.detail.split("GIT_INDEX_FILE set to ")[1];
+          assert.isDefined(backup);
+          assert.equal(
+            yield* git(cwd, ["show", ":a.txt"], { GIT_INDEX_FILE: backup }),
+            "staged only",
+          );
         }),
+    );
+
+    it.effect(
+      "keeps the original staging recoverable when HEAD moves during a rejected commit",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* writeTextFile(cwd, "README.md", "staged only\n");
+          yield* git(cwd, ["add", "README.md"]);
+          const tree = yield* git(cwd, ["write-tree"]);
+          const other = yield* git(cwd, ["commit-tree", tree, "-p", head, "-m", "Other"]);
+          yield* writeTextFile(cwd, "README.md", "working copy\n");
+          const hook = ".git/hooks/pre-commit";
+          yield* writeTextFile(cwd, hook, `#!/bin/sh\ngit update-ref HEAD ${other}\nexit 1\n`);
+          yield* (yield* FileSystem.FileSystem).chmod((yield* Path.Path).join(cwd, hook), 0o755);
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const failed = yield* driver
+            .commit(cwd, "Rejected", "", { stage: { filePaths: ["README.md"] } })
+            .pipe(Effect.flip);
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), other);
+          assert.equal(yield* git(cwd, ["show", ":README.md"]), "working copy");
+          assert.include(failed.detail, `git diff --cached ${head}`);
+          const backup = failed.detail.split("GIT_INDEX_FILE set to ")[1];
+          assert.isDefined(backup);
+          assert.equal(
+            yield* git(cwd, ["show", ":README.md"], { GIT_INDEX_FILE: backup }),
+            "staged only",
+          );
+        }),
+    );
+
+    it.effect("keeps a staged file recoverable when a concurrent add needs it as a directory", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* writeTextFile(cwd, "a/x", "committed\n");
+        yield* initRepoWithCommit(cwd);
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["rm", "a/x"]);
+        yield* writeTextFile(cwd, "a", "only in the index\n");
+        yield* git(cwd, ["add", "a"]);
+        yield* (yield* FileSystem.FileSystem).remove((yield* Path.Path).join(cwd, "a"));
+        yield* writeTextFile(cwd, "a/y", "concurrent\n");
+
+        // Reset has replaced a with a/x. Another client adds a/y before add fails.
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("add")) {
+            NodeChildProcess.execFileSync("git", ["add", "a/y"], { cwd });
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const failed = yield* driver
+          .commit(cwd, "Missing", "", { stage: { filePaths: ["a/x", "missing.txt"] } })
+          .pipe(Effect.flip);
+        assert.equal(failed.operation, "GitVcsDriver.commit.addSelected");
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+        assert.equal(yield* git(cwd, ["show", ":a/y"]), "concurrent");
+        const backup = failed.detail.split("GIT_INDEX_FILE set to ")[1];
+        assert.isDefined(backup);
+        assert.equal(
+          yield* git(cwd, ["show", ":a"], { GIT_INDEX_FILE: backup }),
+          "only in the index",
+        );
+      }),
+    );
+
+    it.effect("keeps concurrent staging when git add -A fails", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        // Git cannot add a nested repository without a checked-out commit.
+        yield* git(cwd, ["init", "unborn"]);
+        yield* writeTextFile(cwd, "other.txt", "concurrent\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("add")) {
+            NodeChildProcess.execFileSync("git", ["add", "other.txt", "README.md"], { cwd });
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const failed = yield* driver.commit(cwd, "All", "", { stage: {} }).pipe(Effect.flip);
+        assert.equal(failed.operation, "GitVcsDriver.commit.addAll");
+        assert.notInclude(failed.detail, "GIT_INDEX_FILE");
+        assert.equal(yield* git(cwd, ["show", ":other.txt"]), "concurrent");
+
+        // Re-adding a tracked file displaces a staged deletion, unlike adding a new file.
+        yield* git(cwd, ["rm", "--cached", "README.md"]);
+        yield* writeTextFile(cwd, "README.md", "re-added\n");
+        const displaced = yield* driver.commit(cwd, "All", "", { stage: {} }).pipe(Effect.flip);
+        assert.equal(displaced.operation, "GitVcsDriver.commit.addAll");
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "re-added");
+        const backup = displaced.detail.split("GIT_INDEX_FILE set to ")[1];
+        assert.isDefined(backup);
+        assert.equal(
+          yield* git(cwd, ["diff", "--cached", "--name-status", "--", "README.md"], {
+            GIT_INDEX_FILE: backup,
+          }),
+          "D\tREADME.md",
+        );
+      }),
     );
 
     it.effect("commits without listing every tracked file", () =>

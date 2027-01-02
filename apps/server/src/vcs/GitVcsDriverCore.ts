@@ -743,6 +743,16 @@ function* gitPathParents(file: string) {
   }
 }
 
+// An index entry can replace both its descendants and any file that occupied a parent path.
+function overlapsIndexPaths(filePaths: readonly string[]) {
+  const selected = new Set(filePaths.map((file) => file.replace(/\/$/, "")));
+  const parents = new Set([...selected].flatMap((file) => [...gitPathParents(file)]));
+  return (file: string) =>
+    selected.has(file) ||
+    parents.has(file) ||
+    [...gitPathParents(file)].some((parent) => selected.has(parent));
+}
+
 export function splitNullSeparatedGitStdoutPaths(
   result: Pick<GitVcsDriver.ExecuteGitResult, "stdout" | "stdoutTruncated">,
 ): string[] {
@@ -6254,17 +6264,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const stageCommitChanges = Effect.fnUntraced(function* (
     cwd: string,
-    filePaths?: readonly string[],
+    selectedPaths?: readonly string[],
     env?: NodeJS.ProcessEnv,
+    beforeIndexWrite?: Effect.Effect<void, GitCommandError, Scope.Scope>,
   ) {
     const config = env
       ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
       : [];
-    if (filePaths && filePaths.length > 0) {
+
+    const stageSelected = Effect.fnUntraced(function* (filePaths: readonly string[]) {
       const fromStdin = yield* supportsPathspecFromFile(cwd);
       const selection = commitPathspecs(filePaths, fromStdin);
       // read-tree and reset drop force-added ignored files, and add -A then refuses them.
-      const readStagedIgnored = Effect.fnUntraced(function* () {
+      const inspectSelectedPaths = Effect.fnUntraced(function* () {
         // ls-files takes no pathspecs on stdin; stay well below Windows' command-line limit.
         const chunks: Array<Array<string>> = [];
         let chunkLength = 0;
@@ -6279,7 +6291,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             chunkLength += pathspec.length + 1;
           }
         }
-        const outputs = yield* Effect.forEach(
+        const readStagedIgnored = Effect.forEach(
           chunks,
           (chunk) =>
             runGitStdoutWithOptions(
@@ -6300,6 +6312,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           { concurrency: 4 },
         );
+        const checkConflicts = Effect.forEach(
+          chunks,
+          (chunk) => checkCommitConflictMarkers(chunk),
+          { concurrency: 4, discard: true },
+        );
+        // The ignored read is the slower one, so commits do not wait for the conflict check.
+        const [outputs] = yield* Effect.all([readStagedIgnored, checkConflicts], {
+          concurrency: 2,
+        });
         const entries = new Map<string, string>();
         for (const stdout of outputs) {
           for (const [filePath, record] of indexEntriesByPath(stdout)) {
@@ -6314,7 +6335,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
       let stagedIgnored: Map<string, string>;
       if (env) {
-        stagedIgnored = yield* readStagedIgnored();
+        stagedIgnored = yield* inspectSelectedPaths();
         const head = yield* executeGit(
           "GitVcsDriver.prepareCommitContext.head",
           cwd,
@@ -6399,8 +6420,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             detail: `Cannot commit selected files during a ${operation}. Commit all files to finish the ${operation}.`,
           });
         }
-        stagedIgnored = yield* readStagedIgnored();
+        stagedIgnored = yield* inspectSelectedPaths();
         // A deletion already staged no longer matches git add unless we restore its index entry.
+        if (beforeIndexWrite) {
+          yield* beforeIndexWrite;
+        }
         yield* runGit("GitVcsDriver.commit.reset", cwd, ["reset", "--quiet", ...selection.args], {
           stdin: selection.stdin,
         });
@@ -6453,12 +6477,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
       }
       return { ...selection, filePaths, fromStdin };
-    } else {
-      // add -A marks unmerged paths resolved, so refuse while one still has conflict markers.
+    });
+
+    // read-tree, reset and add can all discard the conflict stages needed to check the markers.
+    const checkCommitConflictMarkers = Effect.fnUntraced(function* (paths: readonly string[] = []) {
       const unmergedPaths = (yield* runGitStdoutWithOptions(
         "GitVcsDriver.commit.unmergedPaths",
         cwd,
-        ["-c", "diff.relative=false", "diff", "--name-only", "--diff-filter=U", "-z"],
+        [
+          "-c",
+          "diff.relative=false",
+          "diff",
+          "--name-only",
+          "--diff-filter=U",
+          "-z",
+          "--",
+          ...paths,
+        ],
         env ? { env } : {},
       ))
         .split("\0")
@@ -6542,14 +6577,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           );
           if (addsConflictMarkers(added, [markerSizeOf(index)])) conflicted.push(file);
         }
-        if (conflicted.length > 0) {
-          return yield* new GitCommandError({
-            operation: "GitVcsDriver.commit",
-            command: "git commit",
-            cwd,
-            detail: `Cannot commit with unresolved merge conflicts in ${conflicted.join(", ")}. Resolve them, then commit.`,
-          });
-        }
+        if (conflicted.length === 0) return;
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.commit",
+          command: "git commit",
+          cwd,
+          detail: `Cannot commit with unresolved merge conflicts in ${conflicted.join(", ")}. Resolve them, then commit.`,
+        });
+      }
+    });
+
+    if (selectedPaths && selectedPaths.length > 0) {
+      return yield* stageSelected(selectedPaths);
+    } else {
+      yield* checkCommitConflictMarkers();
+      if (beforeIndexWrite) {
+        yield* beforeIndexWrite;
       }
       const addAll = [...config, "add", "-A"];
       const added = yield* executeGit("GitVcsDriver.commit.addAll", cwd, addAll, {
@@ -6733,7 +6776,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // A failed git commit rolls back its index lock. Staging into the real index beforehand needs
   // the same rollback, or a rejected commit replaces what the user had staged.
   const snapshotCommitIndex = Effect.fn("GitVcsDriver.commit.snapshotIndex")(
-    function* (cwd: string) {
+    function* (cwd: string, filePaths?: readonly string[]) {
       const indexLocation = yield* runGitStdout("GitVcsDriver.commit.snapshotIndex", cwd, [
         "rev-parse",
         "--git-path",
@@ -6745,10 +6788,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const indexPath = hasIndex
         ? yield* fileSystem.realPath(indexLink)
         : path.join(yield* fileSystem.realPath(path.dirname(indexLink)), path.basename(indexLink));
-      const directory = yield* fileSystem.makeTempDirectoryScoped({
-        directory: path.dirname(indexPath),
-        prefix: "t3code-commit-index-",
-      });
+      let recoveryIndex: string | undefined;
+      const directory = yield* Effect.acquireRelease(
+        fileSystem.makeTempDirectory({
+          directory: path.dirname(indexPath),
+          prefix: "t3code-commit-index-",
+        }),
+        (dir) =>
+          recoveryIndex
+            ? Effect.void
+            : fileSystem
+                .remove(dir, { recursive: true, force: true })
+                .pipe(Effect.ignore({ log: true })),
+      );
       const backup = path.join(directory, "index");
       if (hasIndex) {
         yield* copyIndexFile(indexPath, backup);
@@ -6792,34 +6844,92 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         () =>
           Effect.gen(function* () {
             // The index belongs to whatever is checked out now; a stale snapshot would undo a switch.
-            if ((yield* readHead) !== head) return;
-            if (readStaged !== undefined) {
-              const root = yield* readRoot;
-              const staged = yield* readStaged(root);
-              // Git unlocks the index while pre-commit runs. Keep entries others staged meanwhile.
-              const current = yield* listEntries(root);
-              const records: string[] = [];
-              for (const file of new Set([...staged.keys(), ...current.keys()])) {
-                const entries = current.get(file);
-                const stagedEntries = staged.get(file);
-                if (entries === stagedEntries) continue;
-                // Mode 0 removes the path; any full-length object id is accepted with it.
-                const objectId = (entries ?? stagedEntries ?? "").split(" ")[1];
-                records.push(`0 ${objectId}\t${file}\0`, entries ?? "");
+            if ((yield* readHead) !== head) {
+              recoveryIndex = backup;
+              return;
+            }
+            const root = yield* readRoot;
+            const saved = yield* listEntries(root, { GIT_INDEX_FILE: backup });
+            const current = yield* listEntries(root);
+            const affected = filePaths?.length ? overlapsIndexPaths(filePaths) : undefined;
+            if (!readStaged && !affected) {
+              // A failed add -A can partially write the index. We cannot distinguish those
+              // writes from concurrent staging, so leave it intact and keep displaced entries.
+              for (const [file, entries] of saved) {
+                if (current.get(file) !== entries) {
+                  recoveryIndex = backup;
+                  return;
+                }
               }
-              if (records.length > 0) {
-                yield* runGit(
+              // Only additions remain. A path missing from the saved index may have been
+              // staged for deletion, including the source of a rename.
+              if (head && current.size > saved.size) {
+                const deleted = yield* executeGit(
                   "GitVcsDriver.commit.snapshotIndex",
                   root,
-                  ["-c", "core.splitIndex=false", "update-index", "-z", "--index-info"],
-                  { env: { GIT_INDEX_FILE: backup }, stdin: records.join("") },
+                  [
+                    ...diffCached,
+                    "--no-renames",
+                    "--diff-filter=D",
+                    "--name-only",
+                    "-z",
+                    head,
+                    "--",
+                  ],
+                  { env: { GIT_INDEX_FILE: backup }, maxOutputBytes: Number.POSITIVE_INFINITY },
                 );
+                if (splitNullSeparatedGitStdoutPaths(deleted).some((file) => current.has(file))) {
+                  recoveryIndex = backup;
+                }
               }
+              return;
             }
-            yield* fileSystem.rename(backup, indexPath).pipe(Effect.uninterruptible);
+            const staged = readStaged ? yield* readStaged(root) : undefined;
+            let toInstall = backup;
+            const records: string[] = [];
+            const changed = new Set<string>();
+            for (const file of new Set([...saved.keys(), ...current.keys()])) {
+              // Only selected paths were ours to stage. Elsewhere even changes made before
+              // add finished belong to another client. A failed reset/add has no staged copy.
+              const baseline = affected && !affected(file) ? saved : staged;
+              const entries = current.get(file);
+              if (!baseline || entries === baseline.get(file)) continue;
+              changed.add(file);
+              // Mode 0 removes the path; any full-length object id is accepted with it.
+              const objectId = (entries ?? saved.get(file) ?? "").split(" ")[1];
+              records.push(`0 ${objectId}\t${file}\0`, entries ?? "");
+            }
+            if (records.length > 0) {
+              // update-index silently drops a saved file like a when another client adds a/y.
+              // Keep both indexes intact if the incoming entries cannot coexist with ours.
+              const incoming = overlapsIndexPaths([...changed].filter((file) => current.has(file)));
+              for (const file of saved.keys()) {
+                if (!changed.has(file) && incoming(file)) {
+                  recoveryIndex = backup;
+                  return;
+                }
+              }
+              // Keep the original snapshot intact if replay or the final rename fails.
+              toInstall = path.join(directory, "merged");
+              yield* copyIndexFile(backup, toInstall);
+              yield* runGit(
+                "GitVcsDriver.commit.snapshotIndex",
+                root,
+                ["-c", "core.splitIndex=false", "update-index", "-z", "--index-info"],
+                { env: { GIT_INDEX_FILE: toInstall }, stdin: records.join("") },
+              );
+            }
+            yield* fileSystem.rename(toInstall, indexPath).pipe(Effect.uninterruptible);
           }),
         () => releaseIndexLock(lockPath),
-      ).pipe(Effect.ignore({ log: true }));
+      ).pipe(
+        Effect.onError(() =>
+          Effect.sync(() => {
+            recoveryIndex = backup;
+          }),
+        ),
+        Effect.ignore({ log: true }),
+      );
       return {
         // Only a rollback compares entries, so save the index file instead of listing every path.
         recordStaged: copyIndexFile(indexPath, stagedCopy).pipe(
@@ -6836,9 +6946,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }),
         ),
         restore,
+        get recoveryHint() {
+          if (!recoveryIndex) return undefined;
+          const inspect = head ? `git diff --cached ${head}` : "git ls-files --stage";
+          return `The Git index was not restored. To inspect the original staged changes, run ${inspect} with GIT_INDEX_FILE set to ${recoveryIndex}`;
+        },
       };
     },
-    (effect, cwd) =>
+    (effect, cwd, _filePaths?) =>
       effect.pipe(
         Effect.catchTags({
           PlatformError: (cause) =>
@@ -6973,11 +7088,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     const { selection, result } = yield* Effect.scoped(
       Effect.gen(function* () {
-        const snapshot = options?.stage !== undefined ? yield* snapshotCommitIndex(cwd) : undefined;
+        // Include changes staged by another client during inspection. A refused inspection
+        // never writes the index, so it needs no rollback.
+        let snapshot: Effect.Success<ReturnType<typeof snapshotCommitIndex>> | undefined;
+        const beforeIndexWrite = Effect.gen(function* () {
+          snapshot = yield* snapshotCommitIndex(cwd, options?.stage?.filePaths);
+        });
         return yield* Effect.gen(function* () {
           const selection =
             options?.stage !== undefined
-              ? yield* stageCommitChanges(cwd, options.stage.filePaths)
+              ? yield* stageCommitChanges(cwd, options.stage.filePaths, undefined, beforeIndexWrite)
               : undefined;
           if (snapshot) yield* snapshot.recordStaged;
           const checkStagedChanges = selection
@@ -7077,7 +7197,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...(progress ? { progress } : {}),
           });
           return { selection, result };
-        }).pipe(Effect.onError(() => snapshot?.restore ?? Effect.void));
+        }).pipe(
+          Effect.onError(() => snapshot?.restore ?? Effect.void),
+          Effect.mapError((error) => {
+            const recoveryHint = snapshot?.recoveryHint;
+            if (!recoveryHint || error._tag === "GitNothingToCommitError") return error;
+            return new GitCommandError({
+              ...error,
+              detail: `${error.detail} ${recoveryHint}`,
+              cause: error,
+            });
+          }),
+        );
       }),
     );
     // Git prints the commit it created even when a post-commit hook has already moved HEAD.
