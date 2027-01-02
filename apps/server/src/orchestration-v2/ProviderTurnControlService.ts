@@ -14,14 +14,23 @@ import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ServerConfig from "../config.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
+import {
+  markMovesTold,
+  readUntoldMoves,
+  makeReadCaptainInstructions,
+  withCaptainNote,
+  withUntoldMoves,
+} from "./captain.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -108,16 +117,29 @@ export const layer: Layer.Layer<
   ProviderTurnControlServiceV2,
   never,
   | EventSink.EventSinkV2
+  | FileSystem.FileSystem
   | McpAppModelContext.McpAppModelContext
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
+  | ServerConfig.ServerConfig
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const readCaptainInstructions = yield* makeReadCaptainInstructions;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+
+    /** The turn is over for a steer: it completed, or Stop interrupted it. */
+    const steerMissedTurn = Effect.fn("ProviderTurnControlService.steerMissedTurn")(function* (
+      threadId: ThreadId,
+      { run, providerTurn }: ProjectionStore.ProjectionProviderControlContext,
+    ) {
+      if (providerTurn?.status === "completed") return true;
+      if (providerTurn?.status !== "interrupted" || run === undefined) return false;
+      return yield* projections.hasRunInterruptRequest(threadId, run.id);
+    });
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -165,7 +187,7 @@ export const layer: Layer.Layer<
             threadId: input.threadId,
             operation: "steer",
             providerTurnId: input.providerTurnId,
-            turnCompleted: providerTurn.status === "completed",
+            turnCompleted: yield* steerMissedTurn(input.threadId, context),
             cause: "The provider turn ended before the steering message was delivered.",
           });
         }
@@ -436,6 +458,23 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
+          const steerText = withMessageSenderNote(
+            message,
+            projectComposerContextForProvider({
+              text: message.text,
+              records: message.context?.records ?? [],
+            }),
+          );
+          const { captain } = yield* projections.getThread(input.threadId);
+          const untoldMoves =
+            captain == null ? [] : yield* readUntoldMoves(projections, input.threadId);
+          const captainText =
+            captain == null
+              ? steerText
+              : withUntoldMoves(
+                  withCaptainNote(steerText, storedMessage, yield* readCaptainInstructions()),
+                  untoldMoves,
+                );
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -449,13 +488,7 @@ export const layer: Layer.Layer<
               ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
               message: {
                 messageId: message.id,
-                text: withMessageSenderNote(
-                  message,
-                  projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                  }),
-                ),
+                text: captainText,
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
@@ -490,17 +523,29 @@ export const layer: Layer.Layer<
                     input.threadId,
                     input,
                   );
-                  const status = current.providerTurn?.status;
                   return yield* new ProviderTurnControlError({
                     threadId: input.threadId,
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
-                    turnCompleted: status === "completed",
+                    turnCompleted: yield* steerMissedTurn(input.threadId, current),
                     cause,
                   });
                 }),
               ),
             );
+          if (untoldMoves.length === 0) return;
+          // The message is out. Saying it twice is better than sending the message again.
+          yield* markMovesTold(projections, storedMessage, untoldMoves).pipe(
+            Effect.flatMap((events) =>
+              events.length === 0 ? Effect.void : eventSink.write({ events }),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not record what a captain was told", {
+                threadId: input.threadId,
+                cause,
+              }),
+            ),
+          );
         },
         (effect, input) =>
           effect.pipe(

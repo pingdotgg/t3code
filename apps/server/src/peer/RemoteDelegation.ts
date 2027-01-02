@@ -44,6 +44,7 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
@@ -58,6 +59,7 @@ import {
   resolveInteractionMode,
   resolveRuntimeMode,
   taskPrompt,
+  taskReplayConflict,
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
@@ -235,6 +237,7 @@ const make = Effect.gen(function* () {
   // Followers live as long as this service, so shutting down stops them.
   const followers = yield* Scope.Scope;
   const resultLocks = yield* KeyedLock.make<string>();
+  const delegateLocks = yield* KeyedLock.make<string>();
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
@@ -429,6 +432,17 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
+      const commandId = CommandId.make(
+        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
+      );
+      if (input.clientRequestId !== undefined) {
+        // Checked before the launch: another environment has not seen this key and would start the task.
+        const { task: accepted } = yield* readTask(
+          scope.thread.threadId,
+          IdAllocator.derive.delegatedTaskNode({ commandId }),
+        ).pipe(Effect.mapError(() => unavailable()));
+        if (accepted !== undefined && accepted.prompt !== task) return yield* taskReplayConflict();
+      }
       const launched = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
@@ -468,9 +482,6 @@ const make = Effect.gen(function* () {
       const link = yield* links.get(target.environmentId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
-      );
-      const commandId = CommandId.make(
-        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
       );
       const remoteChild: OrchestrationV2RemoteTaskChild = {
         environmentId: target.environmentId,
@@ -541,6 +552,14 @@ const make = Effect.gen(function* () {
       yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
       return { taskId };
     },
+    // Overlapping calls with one key would all pass the replay check before any task is recorded.
+    (effect, scope, input) =>
+      input.clientRequestId === undefined
+        ? effect
+        : delegateLocks.withLock(
+            canonicalJsonDigest([scope.requestNamespace, input.clientRequestId]),
+            effect,
+          ),
   );
 
   const trackRun: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.trackRun")(
@@ -1026,7 +1045,17 @@ const make = Effect.gen(function* () {
         runLimit: 1,
       });
       const part = rest.items[0];
-      if (part === undefined) break;
+      // A rewind can hide the item between reads. Retry the wait before committing a partial reply.
+      if (
+        part?.itemId !== reply.itemId ||
+        part.runId !== reply.runId ||
+        part.updatedAt !== reply.updatedAt
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "The delegated reply changed while it was being read.",
+        });
+      }
       text += part.text ?? "";
       textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
     }

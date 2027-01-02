@@ -2021,6 +2021,86 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       }),
   );
 
+  // regression: #37477 the sidebar showed a merge or close minutes before its watch woke the thread
+  it.effect("wakes a thread once when the pull request sync saves its merged and closed PRs", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key, snapshotSyncedAt } = yield* createWatchedThread("synced-end");
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-watch-second`),
+        threadId,
+        ...key,
+        number: 8,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/8", source: "agent" },
+      });
+      const states = [
+        [7, "merged"],
+        [8, "closed"],
+      ] as const;
+      const baselineRead = yield* Deferred.make<void>();
+      const endReads = yield* Queue.unbounded<number>();
+      let ended = false;
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: ({ projectId, number }) =>
+                Effect.gen(function* () {
+                  const detail = watchedPullRequestDetail({
+                    projectId,
+                    number,
+                    at: snapshotSyncedAt,
+                  });
+                  if (!ended) return detail;
+                  yield* Queue.offer(endReads, number);
+                  return { ...detail, state: new Map(states).get(number as 7 | 8)! };
+                }),
+              changes: () =>
+                Deferred.succeed(baselineRead, undefined).pipe(Effect.as(Stream.never)),
+            }),
+          ),
+        ),
+      );
+      yield* reactor.start();
+      yield* Deferred.await(baselineRead);
+      ended = true;
+      for (const [number, state] of states) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: CommandId.make(`${threadId}-snapshot-${number}`),
+          threadId,
+          ...key,
+          number,
+          snapshot: {
+            state,
+            title: "Watched pull request",
+            headBranch: "feature",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: null,
+            syncedAt: snapshotSyncedAt,
+          },
+          stack: null,
+        });
+      }
+      // Far short of the next sweep, so only the saved snapshots can prompt these reads.
+      yield* TestClock.adjust("1 second");
+      yield* Queue.takeN(endReads, 2);
+      // Waits for the pass in flight, and would read again had that one not ended the watches.
+      yield* reactor.sweep;
+      assert.equal(yield* Queue.size(endReads), 0);
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+      const wakes = messages.filter((message) => message.notification !== undefined);
+      assert.lengthOf(wakes, 1);
+      assert.include(wakes[0]?.text ?? "", "/pull/7");
+      assert.include(wakes[0]?.text ?? "", "/pull/8");
+    }),
+  );
+
   it.effect("keeps an agent's own merge known until the read that ends its watch silently", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2097,7 +2177,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       );
       assert.isDefined(yield* watchOf);
       const ends = [...(byThread.get(threadId)?.values() ?? [])];
-      assert.isTrue(ends.some((end) => AgentPullRequestEnds.endsPullRequest(end, key.number)));
+      assert.isTrue(ends.some((end) => AgentPullRequestEnds.endsPullRequest(end, key)));
 
       yield* Deferred.succeed(hostAnswers, undefined);
       // Waits for the read in flight.
