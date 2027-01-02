@@ -2973,6 +2973,20 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     forTask.turnItems.map((item) => item.title),
     ["delivered"],
   );
+  for (const childThreadId of [childThreadIds.delivered!, childThreadIds["no-delivery"]!]) {
+    yield* store.apply(
+      threadCreatedEvent(
+        `event:${childThreadId}:created`,
+        makeThread(childThreadId, now, {
+          lineage: {
+            parentThreadId: threadId,
+            relationshipToParent: "subagent",
+            rootThreadId: threadId,
+          },
+        }),
+      ),
+    );
+  }
   assert.deepEqual(
     [...(yield* store.listAppOwnedChildThreadIds(threadId))],
     [childThreadIds.delivered, childThreadIds["no-delivery"]],
@@ -3925,6 +3939,19 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+    // A client without the delegating environment lists its tasks on their own.
+    const withRemote = {
+      before,
+      projectIds: [ProjectId.make("project:b")],
+      delegatedFromEnvironmentIds: [EnvironmentId.make("remote")],
+    };
+    assert.deepEqual(
+      (yield* store.listOlderSettledThreads({ ...withRemote, limit: 5 })).threadIds,
+      [id("d"), id("remote")],
+    );
+    assert.deepEqual((yield* store.listOlderSettledThreads({ ...withRemote, limit: 0 })).counts, [
+      { projectId: ProjectId.make("project:b"), count: 2 },
+    ]);
     // Thread lists hide a workflow's steps, so a settled one is neither counted nor paged in.
     yield* createThread({ name: "step", project: "project:b", settledDay: 4, workflowStep: true });
     const step = (yield* store.listActiveShellIndex()).find((entry) => entry.id === id("step"));
