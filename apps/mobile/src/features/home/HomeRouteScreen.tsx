@@ -1,13 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { use, useEffect } from "react";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useNavigation } from "@react-navigation/native";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   enterThreadSelection,
@@ -96,24 +102,25 @@ export function HomeRouteScreen() {
   const workspace = useWorkspaceTabControls();
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
   const [hasSelectableThreads, setHasSelectableThreads] = useState(false);
-  const setSearchQuery = (query: string) => {
+  const setSearchQuery = useStableCallback((query: string) => {
     if (Platform.OS === "android") setPrimarySidebarSearchQuery(query);
     else if (workspace) workspace.dispatch({ type: "query", query, tab: "threads" });
     else setLocalSearchQuery(query);
-  };
+  });
   const rememberQuery = useRememberThreadSearch();
   // Split layouts keep the query; only the stacked layout opens the thread over the list.
   // Android's search field keeps its own open state, which a cleared query would leave open.
   const clearsSearchOnOpen = Platform.OS !== "android" && !layout.usesSplitView;
-  const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) => {
+  const selectThreadRoute = useStableCallback((params: ReactNavigation.RootParamList["Thread"]) => {
     rememberQuery(searchQuery);
     if (searchQuery !== "" && clearsSearchOnOpen && workspace)
       runWhenHomeCovered(() => workspace.cancelSearch("threads"));
     selectDetail({ name: "Thread", params });
-  };
-  const handleSelectThread = (thread: EnvironmentThreadShell) =>
-    selectThreadRoute({ environmentId: String(thread.environmentId), threadId: String(thread.id) });
-  const handleNewThreadOnBranch = (thread: EnvironmentThreadShell) => {
+  });
+  const handleSelectThread = useStableCallback((thread: EnvironmentThreadShell) =>
+    selectThreadRoute({ environmentId: String(thread.environmentId), threadId: String(thread.id) }),
+  );
+  const handleNewThreadOnBranch = useStableCallback((thread: EnvironmentThreadShell) => {
     selectThreadRoute({
       draft: {
         requestId: uuidv4(),
@@ -123,7 +130,36 @@ export function HomeRouteScreen() {
         worktreePath: thread.worktreePath,
       },
     });
-  };
+  });
+  const handleNewThreadInGroup = useStableCallback(
+    (group: ThreadGroup, projectRef: ScopedProjectRef) =>
+      selectThreadRoute({
+        draft: {
+          requestId: uuidv4(),
+          environmentId: String(projectRef.environmentId),
+          projectId: String(projectRef.projectId),
+          group,
+        },
+      }),
+  );
+  const handleNewThreadInProject = useStableCallback((folderProject: EnvironmentProject) => {
+    const project = readNewThreadProject(folderProject);
+    selectThreadRoute({
+      draft: {
+        requestId: uuidv4(),
+        environmentId: String(project.environmentId),
+        projectId: String(project.id),
+        title: project.title,
+      },
+    });
+  });
+  const handleOpenSettings = useStableCallback(() => selectTab("settings"));
+  const handleAddConnection = useStableCallback(() =>
+    openSettings(navigation, "SettingsEnvironmentNew"),
+  );
+  const handleOpenEnvironments = useStableCallback(() =>
+    openSettings(navigation, "SettingsEnvironments"),
+  );
 
   const threadListActions = useThreadListActions();
   const {
@@ -204,7 +240,7 @@ export function HomeRouteScreen() {
     return (
       <WorkspaceListEmptyDetail
         hasConnections={catalogState.hasConnections}
-        onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
+        onAddConnection={handleAddConnection}
         onStartNewTask={startNewTask}
       />
     );
@@ -214,7 +250,7 @@ export function HomeRouteScreen() {
     <>
       <WorkspaceListHeader
         accessibilityLabel={gt`T3 Code, Threads`}
-        onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
+        onOpenEnvironments={handleOpenEnvironments}
         search={{
           value: searchQuery,
           onChangeText: setSearchQuery,
@@ -245,7 +281,7 @@ export function HomeRouteScreen() {
         bulkActions={threadListActions}
         catalogState={catalogState}
         environments={environments}
-        onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
+        onAddConnection={handleAddConnection}
         onArchiveThread={archiveThread}
         onDeleteThread={confirmDeleteThread}
         onSettleThread={settleThread}
@@ -260,34 +296,15 @@ export function HomeRouteScreen() {
         onRegenerateThreadTitle={regenerateThreadTitle}
         onEnvironmentChange={setSelectedEnvironmentId}
         onProjectChange={setSelectedProjectKey}
-        onOpenSettings={() => selectTab("settings")}
+        onOpenSettings={handleOpenSettings}
         onOpenThread={selectThreadRoute}
         onSearchQueryChange={setSearchQuery}
         onSelectThread={handleSelectThread}
         onSelectPendingTask={openPendingTask}
         onDeletePendingTask={confirmDeletePendingTask}
         onNewThreadOnBranch={handleNewThreadOnBranch}
-        onNewThreadInGroup={(group, projectRef) =>
-          selectThreadRoute({
-            draft: {
-              requestId: uuidv4(),
-              environmentId: String(projectRef.environmentId),
-              projectId: String(projectRef.projectId),
-              group,
-            },
-          })
-        }
-        onNewThreadInProject={(folderProject) => {
-          const project = readNewThreadProject(folderProject);
-          selectThreadRoute({
-            draft: {
-              requestId: uuidv4(),
-              environmentId: String(project.environmentId),
-              projectId: String(project.id),
-              title: project.title,
-            },
-          });
-        }}
+        onNewThreadInGroup={handleNewThreadInGroup}
+        onNewThreadInProject={handleNewThreadInProject}
         onSelectionChange={setSelection}
         onHasSelectableThreadsChange={setHasSelectableThreads}
         onStartNewTask={startNewTask}

@@ -49,6 +49,7 @@ import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSw
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { cn } from "../../lib/cn";
+import { useStableCallback } from "../../lib/useStableCallback";
 import {
   ANDROID_READING_MAX_WIDTH,
   deriveCenteredContentHorizontalPadding,
@@ -350,30 +351,29 @@ export function HomeScreen(props: HomeScreenProps) {
           )
         ? [props.selectedEnvironmentId]
         : [];
-  const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
+  const handleSwipeableWillOpen = useStableCallback((methods: SwipeableMethods) => {
     if (openSwipeableRef.current !== methods) {
       openSwipeableRef.current?.close();
       openSwipeableRef.current = methods;
     }
-  };
+  });
 
-  const handleSwipeableClose = (methods: SwipeableMethods) => {
+  const handleSwipeableClose = useStableCallback((methods: SwipeableMethods) => {
     if (openSwipeableRef.current === methods) {
       openSwipeableRef.current = null;
     }
-  };
+  });
 
-  const handleScrollBeginDrag = () => {
+  const handleScrollBeginDrag = useStableCallback(() => {
     openSwipeableRef.current?.close();
-  };
+  });
   const openThreadPullRequests = useOpenThreadPullRequests();
-  const handleOpenThreadPullRequests = (
-    thread: EnvironmentThreadShell,
-    pr: ThreadPrPresentation,
-  ) => {
-    openSwipeableRef.current?.close();
-    openThreadPullRequests(thread, pr);
-  };
+  const handleOpenThreadPullRequests = useStableCallback(
+    (thread: EnvironmentThreadShell, pr: ThreadPrPresentation) => {
+      openSwipeableRef.current?.close();
+      openThreadPullRequests(thread, pr);
+    },
+  );
   const onFabScroll = useFabScroll();
   const listRef = useRef<LegendListRef>(null);
   const drawDistance = useLaunchDrawDistance();
@@ -387,19 +387,19 @@ export function HomeScreen(props: HomeScreenProps) {
     });
   });
   const swipeRowActivation = createSwipeRowActivation();
-  const activateVisibleRows = (rows: ReadonlyArray<HomeListItem>) => {
+  const activateVisibleRows = useStableCallback((rows: ReadonlyArray<HomeListItem>) => {
     const state = listRef.current?.getState();
     if (state === undefined || !(state.end >= 0)) return;
     swipeRowActivation.activate(
       rows.slice(Math.max(0, state.start - 2), state.end + 3).map((row) => row.key),
     );
-  };
+  });
   // Status-bar, accessibility and programmatic scrolls bypass the gate; activate visible rows after settling.
   const activationTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the row activation timer on unmount
   useEffect(() => () => clearTimeout(activationTimerRef.current), []);
   const hasSearchQuery = props.searchQuery.trim().length > 0;
-  const handleListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+  const handleListScroll = useStableCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     onFabScroll?.(event);
     // A shrinking result list clamps the offset; keep the pre-search position for the list's remount.
     if (!hasSearchQuery) {
@@ -414,14 +414,14 @@ export function HomeScreen(props: HomeScreenProps) {
       () => activateVisibleRows(listRef.current?.getState().data ?? []),
       200,
     );
-  };
-  const trackListTouches = (event: GestureResponderEvent, started: boolean) => {
+  });
+  const trackListTouches = useStableCallback((event: GestureResponderEvent, started: boolean) => {
     const { changedTouches, touches } = event.nativeEvent;
     swipeRowActivation.trackTouches(
       started ? changedTouches.map((touch) => String(touch.identifier)) : [],
       touches.map((touch) => String(touch.identifier)),
     );
-  };
+  });
   const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate({
     onScroll: handleListScroll,
     onScrollBeginDrag: handleScrollBeginDrag,
@@ -503,7 +503,10 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleProjectFolder,
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
-  const listedThreadGroups = readListedThreadGroups(props.threads);
+  const listedThreadGroups = useMemo(
+    () => readListedThreadGroups(props.threads),
+    [props.threads, readListedThreadGroups],
+  );
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -532,25 +535,34 @@ export function HomeScreen(props: HomeScreenProps) {
   } = listEnvironments;
   const snoozePresetsByEnvironmentId = useAtomValue(threadListSnoozePresetsAtom);
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
-  const [readGroupDestinations] = useState(createThreadGroupDestinationsCache);
-  const groupDestinationsOf = readGroupDestinations({
-    threads: props.threads,
-    projectLabel: (projectRef) => {
-      const key = scopedProjectKey(projectRef.environmentId, projectRef.projectId);
-      const project = projectByKey.get(key);
-      return project &&
-        project.archivedAt == null &&
-        props.environments.some(
-          (environment) =>
-            environment.environmentId === projectRef.environmentId &&
-            environment.connectionState === "connected",
-        ) &&
-        rowPermissionsByEnvironmentId.get(projectRef.environmentId)?.canGroupThreads === true
-        ? (projectDisplayNameByKey.get(key) ?? project.title)
-        : null;
-    },
-    environmentLabel: (environmentId) => environmentLabelsById.get(environmentId) ?? null,
-  });
+  const groupDestinationsOf = useMemo(() => {
+    const readGroupDestinations = createThreadGroupDestinationsCache();
+    return readGroupDestinations({
+      threads: props.threads,
+      projectLabel: (projectRef) => {
+        const key = scopedProjectKey(projectRef.environmentId, projectRef.projectId);
+        const project = projectByKey.get(key);
+        return project &&
+          project.archivedAt == null &&
+          props.environments.some(
+            (environment) =>
+              environment.environmentId === projectRef.environmentId &&
+              environment.connectionState === "connected",
+          ) &&
+          rowPermissionsByEnvironmentId.get(projectRef.environmentId)?.canGroupThreads === true
+          ? (projectDisplayNameByKey.get(key) ?? project.title)
+          : null;
+      },
+      environmentLabel: (environmentId) => environmentLabelsById.get(environmentId) ?? null,
+    });
+  }, [
+    props.threads,
+    projectByKey,
+    props.environments,
+    rowPermissionsByEnvironmentId,
+    projectDisplayNameByKey,
+    environmentLabelsById,
+  ]);
   const { minute: snoozePresetMinute, presetsByEnvironment: resolvedSnoozePresets } =
     useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
@@ -593,7 +605,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const { onSelectThread, onNewThreadInProject } = props;
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
-  const selectThread = (thread: EnvironmentThreadShell) => {
+  const selectThread = useStableCallback((thread: EnvironmentThreadShell) => {
     const key = threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id });
     const messageId = contentOnlyThreadKeys.has(key)
       ? threadSearchMatchByKey.get(key)?.messageId
@@ -602,9 +614,11 @@ export function HomeScreen(props: HomeScreenProps) {
       requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), messageId);
     }
     onSelectThread(thread);
-  };
-  const visibleThreads = threadListItems.flatMap((item) =>
-    item.type === "list-thread" ? [item.item.thread] : [],
+  });
+  const visibleThreads = useMemo(
+    () =>
+      threadListItems.flatMap((item) => (item.type === "list-thread" ? [item.item.thread] : [])),
+    [threadListItems],
   );
   const hasVisibleThreads = visibleThreads.length > 0;
   const { onHasSelectableThreadsChange } = props;
@@ -636,14 +650,25 @@ export function HomeScreen(props: HomeScreenProps) {
     () => insertThreadListShelfSpacer(threadListItems),
     [threadListItems],
   );
-  const hasAnyThreads =
-    props.threads.some((thread) => thread.archivedAt === null) ||
-    props.pendingTasks.length > 0 ||
-    threadListLayout.settledCount > 0 ||
-    (boringSidebarEnabled &&
-      (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
-        scopedProjectGroup !== null ||
-        (threadListLayout.projectFolders?.length ?? 0) > 0));
+  const hasAnyThreads = useMemo(
+    () =>
+      props.threads.some((thread) => thread.archivedAt === null) ||
+      props.pendingTasks.length > 0 ||
+      threadListLayout.settledCount > 0 ||
+      (boringSidebarEnabled &&
+        (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
+          scopedProjectGroup !== null ||
+          (threadListLayout.projectFolders?.length ?? 0) > 0)),
+    [
+      props.threads,
+      props.pendingTasks,
+      threadListLayout.settledCount,
+      threadListLayout.projectFolders,
+      boringSidebarEnabled,
+      props.projects,
+      scopedProjectGroup,
+    ],
+  );
   const listPaddingBottom = Math.max(
     noticeClearance,
     Platform.OS === "ios"
@@ -1028,6 +1053,22 @@ export function HomeScreen(props: HomeScreenProps) {
   }
 
   const topSpacer = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
+  const filterProjects = useMemo(
+    () =>
+      pickableProjectGroups(
+        sortHomeProjectScopes({
+          scopes: projectScopes,
+          threads: props.threads,
+          pendingTasks: [],
+          projectSortOrder: "updated_at",
+        }),
+      ).map((scope) => ({
+        key: scope.key,
+        label: scope.title,
+        offline: scope.offline,
+      })),
+    [projectScopes, props.threads],
+  );
 
   const listHeader = (
     <>
@@ -1036,18 +1077,7 @@ export function HomeScreen(props: HomeScreenProps) {
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
           environments={props.environments}
-          projects={pickableProjectGroups(
-            sortHomeProjectScopes({
-              scopes: projectScopes,
-              threads: props.threads,
-              pendingTasks: [],
-              projectSortOrder: "updated_at",
-            }),
-          ).map((scope) => ({
-            key: scope.key,
-            label: scope.title,
-            offline: scope.offline,
-          }))}
+          projects={filterProjects}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
