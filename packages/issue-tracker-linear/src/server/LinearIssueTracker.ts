@@ -255,25 +255,34 @@ const isJsonObject = Schema.is(Schema.Record(Schema.String, Schema.Json));
 function toLinkedPullRequests(
   attachments: ReadonlyArray<LinearApi.LinearAttachment>,
 ): IssueLinkedPullRequest[] {
-  const seen = new Set<string>();
-  return attachments.flatMap((attachment) => {
+  // A pasted comment link and the integration's attachment can name the same pull request.
+  // Only the integration's carries a status, so it wins; otherwise the first link does.
+  const links = new Map<string, { hasStatus: boolean; pullRequest: IssueLinkedPullRequest }>();
+  for (const attachment of attachments) {
     const match = PULL_REQUEST_URL.exec(attachment.url);
-    if (match === null || seen.has(attachment.url)) return [];
-    seen.add(attachment.url);
+    if (match === null) continue;
     const fields = isJsonObject(attachment.metadata) ? attachment.metadata : {};
     const status = fields["status"];
-    return [
-      {
-        repository: match[1] ?? match[2]!,
+    const hasStatus = status != null;
+    const repository = match[1] ?? match[2]!;
+    const host = match[1] === undefined ? "gitlab" : "github";
+    const key = `${host}:${repository.toLowerCase()}#${match[3]}`;
+    const previous = links.get(key);
+    if (previous !== undefined && (previous.hasStatus || !hasStatus)) continue;
+    links.set(key, {
+      hasStatus,
+      pullRequest: {
+        repository,
         number: Number(match[3]),
         title: attachment.title.trim() || attachment.url,
         url: attachment.url,
         state: status === "merged" ? "merged" : status === "closed" ? "closed" : "open",
         isDraft: status === "draft" || fields["draft"] === true,
         closesIssue: false,
-      } as const,
-    ];
-  });
+      },
+    });
+  }
+  return Array.from(links.values(), (link) => link.pullRequest);
 }
 
 /**
