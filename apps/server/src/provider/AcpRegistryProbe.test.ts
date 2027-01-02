@@ -693,6 +693,56 @@ describe("ACP Registry probe", () => {
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
+  it.live("surfaces sanitized ACP request errors from text generation", () =>
+    Effect.gen(function* () {
+      const failWith = (promptError: { code: number; message: string; data?: unknown }) =>
+        makeAcpRegistryTextGeneration({
+          instanceId,
+          settings: localMockSettings,
+          environment: {
+            ...process.env,
+            T3_ACP_SESSION_LIFECYCLE: "1",
+            T3_ACP_V2_MANAGEMENT: "1",
+            T3_ACP_PROMPT_ERROR: JSON.stringify(promptError),
+          },
+        }).pipe(
+          Effect.flatMap((textGeneration) =>
+            textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Investigate title generation failures",
+              modelSelection: { instanceId, model: "default" },
+            }),
+          ),
+          Effect.flip,
+        );
+
+      const billing = yield* failWith({
+        code: -32603,
+        message: "Internal error",
+        data: {
+          message: "API error (status 402 Payment Required): Grok Build usage balance exhausted",
+          http_status: 402,
+        },
+      });
+      expect(billing.detail).toBe(
+        "API error (status 402 Payment Required): Grok Build usage balance exhausted",
+      );
+
+      const auth = yield* failWith({ code: -32000, message: "login required" });
+      expect(auth.detail).toBe("The ACP agent requires authentication.");
+
+      const redacted = yield* failWith({
+        code: -32603,
+        message: "Internal error",
+        data: { message: "Auth failed: Bearer sk-secret-token\nretry later" },
+      });
+      expect(redacted.detail).toBe("Auth failed: Bearer [redacted] retry later");
+
+      const opaque = yield* failWith({ code: -32603, message: "Internal error" });
+      expect(opaque.detail).toBe("The ACP text generation request failed.");
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
   it("distinguishes authentication failures from generic probe failures", () => {
     const advertised = normalizeAcpRegistryAuthMethods([
       { id: "grok-login", name: "Log in with Grok" },

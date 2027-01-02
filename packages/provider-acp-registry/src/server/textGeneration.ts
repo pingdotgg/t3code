@@ -11,6 +11,7 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { findModelConfigOption } from "@t3tools/provider-acp/server/runtimeModel";
 import { acpChoiceId, flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
+import { sanitizeAcpStderrExcerpt } from "@t3tools/provider-acp/server/stderr";
 
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
@@ -19,7 +20,47 @@ import {
 } from "./probe.ts";
 
 const TIMEOUT = "3 minutes";
+const DEFAULT_ERROR_DETAIL = "The ACP text generation request failed.";
+const AUTH_REQUIRED_CODE = -32000;
+const AUTH_REQUIRED_DETAIL = "The ACP agent requires authentication.";
 const isTextGenerationError = Schema.is(TextGenerationError);
+
+function isAcpRequestError(cause: unknown): cause is EffectAcpErrors.AcpRequestError {
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    "_tag" in cause &&
+    cause._tag === "AcpRequestError" &&
+    "code" in cause &&
+    typeof cause.code === "number" &&
+    "errorMessage" in cause &&
+    typeof cause.errorMessage === "string"
+  );
+}
+
+function acpRequestDataMessage(data: unknown): string | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  if (!("message" in data) || typeof data.message !== "string") return undefined;
+  const trimmed = data.message.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function acpRequestErrorDetail(cause: unknown, environment: NodeJS.ProcessEnv): string {
+  if (!isAcpRequestError(cause)) return DEFAULT_ERROR_DETAIL;
+  // ACP reserves -32000 for auth_required; keep the agent's own auth text out of the error.
+  if (cause.code === AUTH_REQUIRED_CODE) return AUTH_REQUIRED_DETAIL;
+  const raw =
+    acpRequestDataMessage(cause.data) ??
+    (cause.errorMessage.trim().toLowerCase() !== "internal error"
+      ? cause.errorMessage.trim()
+      : undefined);
+  if (raw === undefined || raw.length === 0) return DEFAULT_ERROR_DETAIL;
+  const homeDirectory = environment.HOME ?? environment.USERPROFILE ?? "";
+  const sanitized = sanitizeAcpStderrExcerpt(raw, homeDirectory, environment)
+    .replace(/[\r\n]+/g, " ")
+    .trim();
+  return sanitized.length > 0 ? sanitized : DEFAULT_ERROR_DETAIL;
+}
 
 export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneration.make")(function* (
   input: Omit<AcpRegistryConfigurationProbeInput, "cwd">,
@@ -150,7 +191,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             ? cause
             : new TextGenerationError({
                 operation: request.operation,
-                detail: "The ACP text generation request failed.",
+                detail: acpRequestErrorDetail(cause, input.environment),
                 cause,
               }),
         ),
