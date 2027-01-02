@@ -550,8 +550,9 @@ export interface ThreadManagementServiceShape {
   readonly hasUnreadSteer: Orchestrator.OrchestratorV2["Service"]["hasUnreadSteer"];
   readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
   /**
-   * Ends once a person steers the thread's turn, or at once while their last steer is unread. A
-   * tool that only waits races this, as the agent reads the message after the tool returns.
+   * Ends once a person steers the thread's turn, or at once if an unread steer has not ended a
+   * watch yet. A tool that only waits races this, as the agent reads the message after the tool
+   * returns.
    */
   readonly awaitUserSteer: (threadId: ThreadId) => Effect.Effect<void>;
   readonly getThreadProjection: (
@@ -2120,6 +2121,10 @@ const make = Effect.gen(function* () {
     return settledResult(yield* readRuns(targetRunId).pipe(Effect.flatMap(evaluate)));
   });
 
+  // A script that calls a wait again gets the answer itself, so its agent still has not read the
+  // steer. Each steer ends waits once, or the script would spin. Values are when that happened.
+  const steersThatEndedWaits = new Map<MessageId, number>();
+
   const awaitUserSteer: ThreadManagementServiceShape["awaitUserSteer"] = Effect.fn(
     "ThreadManagementService.awaitUserSteer",
   )(
@@ -2145,19 +2150,21 @@ const make = Effect.gen(function* () {
       });
       const known = turnItems.filter(isUserSteer);
       const now = yield* Clock.currentTimeMillis;
-      let unread = false;
+      const endedBy: Array<MessageId> = [];
       for (const { messageId, startedAt } of known) {
         // A CLI that never reports reading a steer would otherwise end every wait at once.
         if (
           startedAt !== null &&
-          now - DateTime.toEpochMillis(startedAt) < UNREAD_STEER_ENDS_WAITS_MS
+          now - DateTime.toEpochMillis(startedAt) < UNREAD_STEER_ENDS_WAITS_MS &&
+          !steersThatEndedWaits.has(messageId) &&
+          (yield* orchestrator.hasUnreadSteer(threadId, messageId))
         ) {
-          unread ||= yield* orchestrator.hasUnreadSteer(threadId, messageId);
+          endedBy.push(messageId);
         }
       }
-      if (!unread) {
+      if (endedBy.length === 0) {
         const knownIds = new Set(known.map((item) => item.id));
-        yield* orchestrator
+        const steered = yield* orchestrator
           .streamStoredEventsFrom({ threadId, afterSequence, eventType: "turn-item.updated" })
           .pipe(
             Stream.filter(
@@ -2168,12 +2175,25 @@ const make = Effect.gen(function* () {
             ),
             Stream.runHead,
           );
+        if (
+          Option.isSome(steered) &&
+          steered.value.event.type === "turn-item.updated" &&
+          steered.value.event.payload.type === "user_message"
+        ) {
+          endedBy.push(steered.value.event.payload.messageId);
+        }
       }
       // The provider must have the message before the tool returns, or its agent goes on without
       // it. Bounded, as some providers take a steer only once the tool has returned.
       yield* orchestrator
         .awaitActiveSteerDelivery(threadId)
         .pipe(Effect.timeoutOption(STEER_DELIVERY_WAIT_MS));
+      // Recorded last, so waits running side by side all end.
+      const endedAt = yield* Clock.currentTimeMillis;
+      for (const [messageId, at] of steersThatEndedWaits) {
+        if (endedAt - at >= UNREAD_STEER_ENDS_WAITS_MS) steersThatEndedWaits.delete(messageId);
+      }
+      for (const messageId of endedBy) steersThatEndedWaits.set(messageId, endedAt);
     },
     // Without the watch, a wait still ends on its own.
     Effect.catchCause((cause) =>
