@@ -202,10 +202,11 @@ export function ScheduledTaskBranchScreen() {
     m,
     "local",
   );
-  // The editor saves an automatic base from this page. It is also cached, so it shows first.
+  // The editor already loaded this page to save an automatic base, so it also shows first.
+  const automaticBaseRef = session !== null && !trimAsciiWhitespace(session.draft.baseRef);
   const firstPage = useScheduledTaskBranches(
     session?.environmentId ?? null,
-    project?.workspaceRoot ?? null,
+    automaticBaseRef ? (project?.workspaceRoot ?? null) : null,
     "",
     m,
   );
@@ -217,7 +218,7 @@ export function ScheduledTaskBranchScreen() {
     query,
   );
   const selectedBranchName =
-    trimAsciiWhitespace(session.draft.baseRef) || sanitizedQuery.length > 0 || !firstPage.loaded
+    !automaticBaseRef || sanitizedQuery.length > 0 || !firstPage.loaded
       ? session.draft.baseRef
       : scheduledTaskWorktreeBaseRef("", firstPage.branches);
 

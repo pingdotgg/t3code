@@ -130,10 +130,11 @@ export function ScheduledTaskBranchPickerRouteScreen() {
     query: debouncedQuery,
     refKind: "local",
   });
-  // The editor saves an automatic base from this page. It is also cached, so it shows first.
+  // The editor already loaded this page to save an automatic base, so it also shows first.
+  const automaticBaseRef = editor !== null && !trimAsciiWhitespace(editor.draft.baseRef);
   const firstPage = usePaginatedBranches({
     environmentId: editor?.environmentId ?? null,
-    cwd: project?.workspaceRoot ?? null,
+    cwd: automaticBaseRef ? (project?.workspaceRoot ?? null) : null,
     query: "",
   });
   const visibleBranches = scheduledTaskBaseBranches(
@@ -149,7 +150,7 @@ export function ScheduledTaskBranchPickerRouteScreen() {
       project={project}
       branches={visibleBranches}
       selectedBranchName={
-        trimAsciiWhitespace(editor.draft.baseRef) || debouncedQuery || firstPage.data === null
+        !automaticBaseRef || debouncedQuery || firstPage.data === null
           ? editor.draft.baseRef
           : scheduledTaskWorktreeBaseRef("", firstPage.refs)
       }
