@@ -28,7 +28,7 @@ import {
 } from "@t3tools/client-runtime/relay";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
@@ -51,7 +51,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { APP_VERSION } from "../branding";
 import { readRunningAppVersion } from "../state/desktopUpdate";
 import { getClientLabs, getClientTelemetryTier } from "../cloud/publicConfig";
-import { requestSessionStateEffect } from "../environments/primary/auth";
+import { earlyStart, mayStartEarly, requestSessionStateEffect } from "../environments/primary/auth";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import { subscribePageReturn } from "../lib/documentActivity";
@@ -433,6 +433,7 @@ export const resolveDesktopPrimaryBearerToken = Effect.fn(
   // Replaces a token the server no longer accepts. The attempt itself reports a server that is down,
   // and building the client dies when the desktop app has no address for its server yet.
   if (typeof window !== "undefined" && window.desktopBridge !== undefined) {
+    if (earlyStart.environmentId !== null) yield* Effect.promise(() => earlyStart.accepted.promise);
     yield* requestSessionStateEffect.pipe(
       Effect.provide(primaryHttpLayer),
       Effect.timeoutOption(PRIMARY_SESSION_CHECK_TIMEOUT),
@@ -572,6 +573,55 @@ const loadPrimaryConnectionRegistration = Effect.fn(
     }),
   });
 });
+
+/**
+ * The desktop's own server while it still starts, so its saved threads can show before it
+ * answers. The ID comes from the file the server reads it from, and every connect checks it.
+ * None after an update, whose start may migrate the database behind the boot screen, and none
+ * beside other machines, whose connections decide which project the home page opens.
+ */
+const loadStartingPrimaryRegistration = Effect.fn(
+  "web.connectionPlatform.loadStartingPrimaryRegistration",
+)(
+  function* () {
+    if (!mayStartEarly()) return undefined;
+    const topology = readDesktopBootstrapsResult();
+    if (topology._tag === "Failure" || topology.secondaries.length > 0) return undefined;
+    const bootstrap = topology.primary;
+    // The desktop hands out this token once its server is ready.
+    if (
+      !bootstrap?.httpBaseUrl ||
+      bootstrap.bootstrapToken !== undefined ||
+      bootstrap.runningDistro
+    ) {
+      return undefined;
+    }
+    const resolved = readPrimaryEnvironmentTarget(bootstrap);
+    if (resolved === null) return undefined;
+    const targets = yield* Persistence.ConnectionTargetStore;
+    if ((yield* targets.list).length > 0) return undefined;
+    const hostId = yield* Effect.promise(
+      async () => (await window.desktopBridge?.getHostEnvironmentId?.().catch(() => null)) ?? null,
+    );
+    if (hostId === null) return undefined;
+    const environmentId = EnvironmentId.make(hostId);
+    const cache = yield* Persistence.EnvironmentCacheStore;
+    const saved = Option.getOrUndefined(yield* cache.loadServerConfig(environmentId));
+    if (saved === undefined || saved.environment.serverVersion !== APP_VERSION) return undefined;
+    earlyStart.environmentId = environmentId;
+    return {
+      signature: `primary|${resolved.target.httpBaseUrl}|${resolved.target.wsBaseUrl}`,
+      registration: new PrimaryConnectionRegistration({
+        target: new PrimaryConnectionTarget({
+          environmentId,
+          label: saved.environment.label,
+          ...resolved.target,
+        }),
+      }),
+    } satisfies CachedPlatformRegistration;
+  },
+  Effect.orElseSucceed(() => undefined),
+);
 
 const loadSecondaryConnectionRegistration = Effect.fn(
   "web.connectionPlatform.loadSecondaryConnectionRegistration",
@@ -765,7 +815,13 @@ const layerPlatformConnectionSource = Layer.effect(
         registrations: Stream.empty,
       });
     }
-    const cacheRef = yield* Ref.make(new Map<string, CachedPlatformRegistration>());
+    const starting = yield* loadStartingPrimaryRegistration();
+    // Kept like a discovered one: dropping a platform environment clears its drafts.
+    const cacheRef = yield* Ref.make(
+      new Map<string, CachedPlatformRegistration>(
+        starting === undefined ? [] : [[PRIMARY_LOCAL_ENVIRONMENT_ID, starting]],
+      ),
+    );
     const rejectedRef = yield* Ref.make(new Map<string, RejectedSecondaryBootstrap>());
 
     const buildPlatformRegistrations = Effect.gen(function* () {
@@ -940,12 +996,15 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
   }),
 );
 
+const layerStoredPlatformConnectionSource = layerPlatformConnectionSource.pipe(
+  Layer.provideMerge(ConnectionStorage.layer),
+);
+
 type ConnectionPlatformLayerSource =
-  | typeof ConnectionStorage.layer
   | typeof layerConnectivity
   | typeof layerWakeups
   | typeof layerCapabilities
-  | typeof layerPlatformConnectionSource
+  | typeof layerStoredPlatformConnectionSource
   | typeof layerEnvironmentOwnedDataCleanup;
 
 export const layer: Layer.Layer<
@@ -953,10 +1012,9 @@ export const layer: Layer.Layer<
   Layer.Error<ConnectionPlatformLayerSource>,
   Layer.Services<ConnectionPlatformLayerSource>
 > = Layer.mergeAll(
-  ConnectionStorage.layer,
   layerConnectivity,
   layerWakeups,
   layerCapabilities,
-  layerPlatformConnectionSource,
+  layerStoredPlatformConnectionSource,
   layerEnvironmentOwnedDataCleanup,
 );
