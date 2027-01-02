@@ -431,7 +431,11 @@ type AskedRequest =
 
 type TurnTerminal =
   | { readonly status: "completed" | "interrupted" }
-  | { readonly status: "failed"; readonly failure: ReturnType<typeof makeProviderFailure> };
+  | {
+      readonly status: "failed";
+      readonly failure: ReturnType<typeof makeProviderFailure>;
+      readonly failedAt?: DateTime.Utc | undefined;
+    };
 
 interface ExecutionMarker {
   readonly idleID: SessionMessage.ID;
@@ -3564,6 +3568,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ...base,
               status: "failed",
               failure: terminal.failure,
+              ...(terminal.failedAt && { failedAt: terminal.failedAt }),
               failureItemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
               ...(turn.retry === undefined
                 ? {}
@@ -4304,7 +4309,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* endExecution(
             state,
             turn,
-            { status: "failed", failure: executionFailure(event.data.error) },
+            {
+              status: "failed",
+              failure: executionFailure(event.data.error),
+              // A held wake replays when its run starts, which can be after the limit it hit has reset.
+              failedAt: DateTime.makeUnsafe(event.created),
+            },
             { idleID: SessionMessage.ID.fromEvent(event.id), seq: event.durable.seq },
           );
         default:
@@ -5519,6 +5529,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 outcome: idle.outcome,
                 idleID: idle.id,
                 error: idle.error,
+                endedAt: DateTime.makeUnsafe(idle.time.created),
                 // A message newer than the idle entry belongs to a later run the server's exit cut off.
                 cutOff:
                   turn.serverExits !== serverExits &&
@@ -5714,6 +5725,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                               class: "provider_error",
                             })
                           : executionFailure(ended.error),
+                      failedAt: ended.endedAt,
                     }
                   : { status: "interrupted" });
             if (

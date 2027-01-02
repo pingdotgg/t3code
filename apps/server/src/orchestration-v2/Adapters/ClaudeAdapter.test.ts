@@ -12917,6 +12917,39 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a wake limit replayed after its reset says when it was hit", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+      yield* h.awaitTerminal(1);
+
+      const limit =
+        'API Error: 503 [claude/claude-opus-5-5] [429]: {"type":"error","error":{"type":"rate_limit_error","message":"Please try again later."}} (reset after 32m48s).';
+      yield* h.claude.emitAll([
+        wakeNotification,
+        F.assistantError("server_error", { text: limit }),
+        F.result({
+          result: limit,
+          isError: true,
+          apiErrorStatus: 503,
+          terminalReason: "api_error",
+          origin: { kind: "task-notification" },
+        }),
+      ]);
+      yield* h.awaitContinuation(1);
+      yield* TestClock.adjust("34 minutes");
+
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+      const terminal = yield* h.awaitTerminal(2);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, "usage_limit");
+      assert.equal(terminal.failure.resetAt, "1970-01-01T00:32:48.000Z");
+      assert.equal(terminal.failedAt?.epochMilliseconds, 0);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "leaves buffered wake messages queued behind an intervening user turn and tracks late prompt suggestions",
     () =>

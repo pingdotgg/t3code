@@ -12823,6 +12823,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           >;
           readonly completedAt: DateTime.Utc;
           readonly failure?: OrchestrationV2ProviderFailure;
+          readonly failedAt?: DateTime.Utc;
           readonly threadDisposition?: "reusable" | "broken";
           readonly result?: SDKResultMessage;
           readonly resultQuery?: ClaudeAgentSdkQuerySession;
@@ -13108,6 +13109,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ),
                   status: input.status,
                   failure: input.failure ?? makeProviderFailure({ class: "provider_error" }),
+                  ...(input.failedAt && { failedAt: input.failedAt }),
                   ...(input.modelCooldown && { modelCooldown: input.modelCooldown }),
                   ...(providerRetry === undefined
                     ? {}
@@ -16388,6 +16390,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               usageLimited && message.subtype === "success" && message.local_command === "compact"
                 ? context.compactionFailure
                 : null;
+            const failedAt = bufferedResultArrivals.get(message) ?? completedAt;
             const resultFailure = interrupted
               ? null
               : limitedCompaction !== null
@@ -16396,12 +16399,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     message: limitedCompaction.message ?? failureHint,
                     code: "compaction_failed",
                   })
-                : providerFailureFromResult(
-                    message,
-                    bufferedResultArrivals.get(message) ?? completedAt,
-                    failureHint,
-                    usageLimited,
-                  );
+                : providerFailureFromResult(message, failedAt, failureHint, usageLimited);
             const resultResetAt =
               resultFailure?.class === "usage_limit" ? resultFailure.resetAt : null;
             // An untyped rejection without a reset is the gateway's own 429; its text names the reset.
@@ -16539,7 +16537,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               completedAt,
               result: message,
               resultQuery: input.query,
-              ...(terminalFailure === null ? {} : { failure: terminalFailure }),
+              ...(terminalFailure === null ? {} : { failure: terminalFailure, failedAt }),
               ...(terminalFailure?.class === "usage_limit" &&
                 (modelResetAt || (accountResetAt && !resetAt)) && {
                   modelCooldown: { resetAt: modelResetAt, windowId, accountResetAt },

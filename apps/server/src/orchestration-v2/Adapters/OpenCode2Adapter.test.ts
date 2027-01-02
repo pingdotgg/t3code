@@ -4285,13 +4285,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...reconnected({}, "failed", { content: [], finish: "error", error }),
         ]);
         const { terminal } = yield* thread.turn("hi");
-        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return assert.fail(terminal.status);
         assert.deepInclude(terminal.failure, {
           class: "usage_limit",
           message: error.message,
           code: error.type,
           resetAt: "2026-10-27T15:25:41.000Z",
         });
+        assert.equal(terminal.failedAt?.epochMilliseconds, 3);
       }),
   );
 
@@ -7933,6 +7934,31 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       )).awaitTerminal();
       assert.deepEqual(asstTexts(harness, contTerm.providerTurnId), ["REPLY_B"]);
       assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
+  );
+
+  it.effect("a wake limit replayed after its reset says when it was hit", () =>
+    Effect.gen(function* () {
+      const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 1 }));
+      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const { harness, thread } = yield* openResumed([
+        execStart(),
+        execFail({
+          type: "provider.unknown",
+          message: `You've hit your session limit · Resets at ${resetAt}`,
+        }),
+        modelSel(SESSION, "buffered"),
+      ]).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/buffered",
+      );
+      yield* TestClock.adjust("2 seconds");
+      const terminal = yield* (yield* startContinuation(thread, offers[0]!)).awaitTerminal();
+      if (terminal.status !== "failed") return assert.fail(terminal.status);
+      assert.equal(terminal.failure.class, "usage_limit");
+      assert.equal(terminal.failure.resetAt, resetAt);
+      assert.equal(terminal.failedAt?.epochMilliseconds, 1);
     }),
   );
 

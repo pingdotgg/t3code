@@ -4860,8 +4860,12 @@ export const layer: Layer.Layer<
             if (
               run?.status === "starting" &&
               run.activeAttemptId !== null &&
+              // A provider wake replays work the provider already did, so it is not a launch.
               messages.some(
-                (message) => message.id === run.userMessageId && message.createdBy === "agent",
+                (message) =>
+                  message.id === run.userMessageId &&
+                  message.createdBy === "agent" &&
+                  message.creationSource !== "provider",
               )
             ) {
               captureStartingRun(run);

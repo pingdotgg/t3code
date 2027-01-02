@@ -289,7 +289,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       const agentTitles = new Map<string, string>();
       const finishedBackground: Array<BackgroundWorkReport> = [];
       let wake:
-        | { readonly nativeId: string; readonly events: Array<[string, unknown]> }
+        | {
+            readonly nativeId: string;
+            readonly events: Array<[method: string, data: unknown, arrivedAt: DateTime.Utc]>;
+          }
         | undefined;
       const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
         Queue.offer(events, event).pipe(Effect.asVoid);
@@ -977,10 +980,12 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         detail?: string,
         disposition: "reusable" | "broken" = "reusable",
         quota?: { readonly resetsAtMs: number },
+        arrivedAt?: DateTime.Utc,
       ) {
         if (active !== turn || seenTerminals.has(turn.nativeId)) return;
         seenTerminals.add(turn.nativeId);
         const completedAt = yield* DateTime.now;
+        const failedAt = arrivedAt ?? completedAt;
         for (const item of turn.items.values()) {
           const running = itemStatus(item) === "running";
           // A subagent without a childSessionId never launched (e.g. a failed subagent_spawn), so
@@ -1035,7 +1040,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               ? {
                   resetAt: museUsageLimitResetAt(
                     latestSubscriptionUsage,
-                    DateTime.toEpochMillis(completedAt),
+                    DateTime.toEpochMillis(failedAt),
                     { quota, message: detail },
                   ),
                 }
@@ -1050,6 +1055,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             runOrdinal: turn.input.runOrdinal,
             status,
             failure,
+            failedAt,
             failureItemOrdinal: baseItem(turn, `failure:${turn.nativeId}`, completedAt).ordinal,
             threadDisposition: disposition,
           });
@@ -1339,7 +1345,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           }
         }
       });
-      const handleNotification = Effect.fnUntraced(function* (method: string, data: unknown) {
+      const handleNotification = Effect.fnUntraced(function* (
+        method: string,
+        data: unknown,
+        arrivedAt?: DateTime.Utc,
+      ) {
         const params = yield* decode(recordSchema, data);
         // usage/changed is account-wide and carries no session ID.
         if (method === "usage/changed") {
@@ -1427,7 +1437,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         ) {
           const turnId = typeof params.turnId === "string" ? params.turnId : itemEvent?.turnId;
           if (turnId === wake.nativeId) {
-            wake.events.push([method, data]);
+            wake.events.push([method, data, yield* DateTime.now]);
             return;
           }
         }
@@ -1558,6 +1568,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               result.error?.message ?? result.reason,
               "reusable",
               result.error?.quota,
+              arrivedAt,
             );
             break;
           }
@@ -2175,8 +2186,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           if (held) wake = undefined;
           if (continuation && !held) return yield* finish(turn, "completed");
           if (held && !continuation) turn.joined.add(held.nativeId);
-          for (const [method, data] of held?.events ?? [])
-            yield* handleNotification(method, data).pipe(Effect.catch(failHost));
+          for (const [method, data, arrivedAt] of held?.events ?? [])
+            yield* handleNotification(method, data, arrivedAt).pipe(Effect.catch(failHost));
         }).pipe(eventPermit.withPermits(1));
         if (continuation) return;
         yield* Effect.gen(function* () {
