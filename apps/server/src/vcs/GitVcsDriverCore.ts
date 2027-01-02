@@ -5685,11 +5685,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       statusPathsCache.delete(statusPathsKey);
       // Git skips an empty nested `.git`, so that entry cannot vouch for the parent's paths.
       const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => null));
-      const configStamp =
+      // The stamp must describe the configuration discovery ran under: a `core.worktree` added
+      // between the pre-discovery read and now would pair the old root with the new config
+      // until the entry expires, so publish only while the config still reads the same.
+      const [configStamp, stampTimeConfig] =
         realRoot === gitEntry.directory
-          ? yield* readStatusConfigStamp(cwd, commonDir, gitEntry.gitDir)
-          : null;
-      if (configStamp !== null) {
+          ? yield* Effect.all(
+              [readStatusConfigStamp(cwd, commonDir, gitEntry.gitDir), readStatusConfigResult],
+              { concurrency: "unbounded" },
+            )
+          : [null, null];
+      if (
+        configStamp !== null &&
+        stampTimeConfig !== null &&
+        stampTimeConfig.exitCode === configResult.exitCode &&
+        stampTimeConfig.stdout === configResult.stdout
+      ) {
         statusPathsCache.set(statusPathsKey, {
           gitEntry: gitEntry.key,
           configStamp,

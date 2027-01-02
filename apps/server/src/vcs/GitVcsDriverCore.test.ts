@@ -835,6 +835,78 @@ it.effect("status path reuse validates a linked worktree's commondir target", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("status path reuse skips publishing when the config changes during discovery", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const hostEnv = yield* HostProcess.Environment;
+    const emptyConfig = NodePath.join(yield* makeTmpDir(), "empty.gitconfig");
+    yield* fileSystem.writeFileString(emptyConfig, "");
+    return yield* Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawnedArgs: Array<ReadonlyArray<string>> = [];
+      const configReadDone = yield* Deferred.make<void>();
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      const nested = NodePath.join(cwd, "nested");
+      yield* fileSystem.makeDirectory(nested);
+      const movedRoot = NodePath.join(yield* makeTmpDir(), "outside");
+      yield* fileSystem.makeDirectory(movedRoot);
+      const configPath = NodePath.join(cwd, ".git", "config");
+      const originalConfig = yield* fileSystem.readFileString(configPath);
+      // The stamp is read after discovery, so a `core.worktree` added in that window would
+      // pair the discovered root with the new config until the entry expires.
+      let stage: "before-config" | "probe-done" | "after-discovery" = "before-config";
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (!ChildProcess.isStandardCommand(command)) {
+            return yield* Effect.die("expected a standard Git command");
+          }
+          const args = command.args.map(String);
+          spawnedArgs.push(args);
+          const isConfigProbe = args[0] === "config" && args.includes("--get-regexp");
+          const isDiscovery = args[0] === "rev-parse" && args.includes("--show-toplevel");
+          if (isDiscovery && stage === "before-config") {
+            // Discovery must start after the probe exited so both read the same config.
+            yield* Deferred.await(configReadDone);
+          }
+          const handle = yield* delegate.spawn(command);
+          if (isConfigProbe && stage === "before-config") {
+            yield* handle.exitCode;
+            stage = "probe-done";
+            yield* Deferred.succeed(configReadDone, void 0);
+          }
+          if (isDiscovery && stage === "probe-done") {
+            yield* handle.exitCode;
+            yield* fileSystem.writeFileString(
+              configPath,
+              `${originalConfig}[core]\n\tworktree = ${movedRoot.replace(/\\/gu, "/")}\n`,
+            );
+            stage = "after-discovery";
+          }
+          return handle;
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const pathReads = () => spawnedArgs.filter((args) => args[0] === "rev-parse").length;
+
+      yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+      spawnedArgs.length = 0;
+      // The changed config must not let the discovered root be reused from the cache.
+      const afterChange = yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+      if (gitAtLeast(31)) assert.equal(pathReads(), 1);
+      assert.equal(afterChange.workingTree.rootPath, NodeFS.realpathSync.native(movedRoot));
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, {
+        ...hostEnv,
+        GIT_CONFIG_GLOBAL: emptyConfig,
+        GIT_CONFIG_NOSYSTEM: "1",
+      }),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([{ hookExitCode: 0, commonDirFailure: "none" }])(
   "invalidates sibling worktree refs and status after checkout hook exit $hookExitCode with common-dir failure $commonDirFailure",
   ({ hookExitCode, commonDirFailure }) =>
