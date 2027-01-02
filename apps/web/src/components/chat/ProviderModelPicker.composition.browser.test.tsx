@@ -64,6 +64,58 @@ function Picker({
   );
 }
 
+function DockedPicker() {
+  const [selection, setSelection] = useState({ instanceId, model: "original" });
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const entry = (id: ProviderInstanceId) => ({
+    instanceId: id,
+    driver: ProviderDriverKind.make(id),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready" as const,
+    auth: { status: "authenticated" as const },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  });
+  return (
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={selection.instanceId}
+      model={selection.model}
+      lockedProvider={null}
+      instanceEntries={deriveProviderInstanceEntries([entry(instanceId), entry(claude)])}
+      modelOptionsByInstance={
+        new Map([
+          [
+            instanceId,
+            [
+              { slug: "original", name: "Original model" },
+              { slug: "target", name: "Target model" },
+            ],
+          ],
+          [claude, [{ slug: "only", name: "Only model" }]],
+        ])
+      }
+      settingLabel="Model"
+      effortColumn={<output aria-label="Effort for">{selection.model}</output>}
+      onInstanceModelChange={(nextInstanceId, model) =>
+        setSelection({ instanceId: nextInstanceId, model })
+      }
+    />
+  );
+}
+
+it("selects a provider's only model when its tab opens beside the effort column", async () => {
+  await using _screen = await render(<DockedPicker />);
+  await page.getByRole("button", { name: "Model: Original model" }).click();
+  await page.getByRole("button", { name: "Claude" }).click();
+  await expect.element(page.getByRole("option", { name: /Only model/ })).toBeVisible();
+  await expect.element(page.getByRole("status", { name: "Effort for" })).toHaveTextContent("only");
+});
+
 it("keeps composition, modified and repeated keys out of model selection and dismissal", async () => {
   await using screen = await render(<Picker />);
   await page.getByRole("button", { name: "Fallback model: Original model" }).click();
