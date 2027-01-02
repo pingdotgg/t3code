@@ -1,5 +1,6 @@
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
+import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -70,6 +71,7 @@ export function openPullRequestReference(
     number: target.number,
     title: `#${target.number}`,
     ...(target.host === undefined ? {} : { host: target.host }),
+    ...(parsePullRequestAnchor(reference) === null ? {} : { navigationUrl: reference }),
   });
   return true;
 }
