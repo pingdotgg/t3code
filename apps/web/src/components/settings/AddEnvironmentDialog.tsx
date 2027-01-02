@@ -1,13 +1,20 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import {
+  ChevronsLeftRightEllipsisIcon,
+  ExternalLinkIcon,
+  PlusIcon,
+  TerminalIcon,
+} from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { DesktopDiscoveredSshHost, DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import {
+  PAIRING_SETUP_GUIDE_URL,
   RelayConnectionRegistration,
   RelayConnectionTarget,
+  SSH_SETUP_GUIDE_URL,
   unsavedSshHosts,
 } from "@t3tools/client-runtime/connection";
 import {
@@ -39,7 +46,7 @@ import {
 } from "../ui/dialog";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Alert, AlertDescription } from "../ui/alert";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { environmentCatalog } from "~/connection/catalog";
 import {
@@ -121,6 +128,7 @@ export function AddEnvironmentDialog({
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
   const savedBackendSessionRef = useRef(0);
+  const popupRef = useRef<HTMLDivElement>(null);
   const isSshDiscoveryActive = desktopBridge !== undefined && open && savedBackendMode === "ssh";
   const desktopSshHosts = useEnvironmentQuery(
     isSshDiscoveryActive ? desktopSshHostsStateAtom : null,
@@ -676,7 +684,16 @@ export function AddEnvironmentDialog({
           </>
         }
       />
-      <DialogPopup className="max-h-[80dvh] sm:max-w-3xl">
+      <DialogPopup
+        ref={popupRef}
+        className="max-h-[80dvh] sm:max-w-3xl"
+        // The setup guide link comes first in the DOM; Enter on open must not leave the app.
+        initialFocus={(openType) =>
+          openType === "touch"
+            ? popupRef.current
+            : (popupRef.current?.querySelector<HTMLElement>('button[aria-pressed="true"]') ?? true)
+        }
+      >
         <DialogHeader>
           <DialogTitle>
             {routeTarget
@@ -690,7 +707,19 @@ export function AddEnvironmentDialog({
               ? gt`Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.`
               : prefill
                 ? gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
-                : gt`Pair another environment to this client.`}
+                : gt`Pair another environment to this client.`}{" "}
+            <InlineButton
+              render={
+                <a
+                  href={savedBackendMode === "ssh" ? SSH_SETUP_GUIDE_URL : PAIRING_SETUP_GUIDE_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                />
+              }
+            >
+              <T>Setup guide</T>
+              <ExternalLinkIcon aria-hidden className="size-3" />
+            </InlineButton>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

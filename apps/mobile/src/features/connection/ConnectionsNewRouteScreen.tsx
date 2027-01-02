@@ -1,3 +1,4 @@
+import { PAIRING_SETUP_GUIDE_URL } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
@@ -20,6 +21,7 @@ import { Linking, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -336,6 +338,13 @@ function PairingForm({
                   ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
                   : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
             </Text>
+            <Button
+              tone="text"
+              size="compact"
+              icon="arrow.up.right"
+              label={gt`Setup guide`}
+              onPress={() => void tryOpenExternalUrl(PAIRING_SETUP_GUIDE_URL)}
+            />
           </View>
 
           {account === "signed-in" && !addsRoute ? <T3ConnectSection /> : null}
