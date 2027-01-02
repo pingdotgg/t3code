@@ -165,6 +165,29 @@ function antigravityUsageOutputToLimits(
         });
 }
 
+/** The failure code of a quota refusal that did not say when the quota resets. */
+export const ANTIGRAVITY_QUOTA_WITHOUT_RESET = "QUOTA_EXHAUSTED";
+
+// Google can refuse a turn while the window that ran out still shows about 1% left.
+const SPENT_PERCENT = 98;
+
+/** When the fullest spent window of the model's quota pool resets. */
+export function antigravityLimitResetAt(
+  windows: ReadonlyArray<ServerProviderUsageWindow>,
+  model: string | null,
+  now: number,
+): string | null {
+  const pool = /^(?:claude|gpt)/i.test(model ?? "") ? "3p-" : "gemini-";
+  const resetMs = (window: ServerProviderUsageWindow) => Date.parse(window.resetsAt ?? "");
+  const [spent] = windows
+    .filter(
+      (window) =>
+        window.id.startsWith(pool) && window.usedPercent >= SPENT_PERCENT && resetMs(window) > now,
+    )
+    .sort((a, b) => b.usedPercent - a.usedPercent || resetMs(b) - resetMs(a));
+  return spent?.resetsAt ?? null;
+}
+
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];

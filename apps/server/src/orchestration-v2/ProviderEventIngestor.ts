@@ -45,6 +45,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isDelegatedResultItem, isLaunchNoticeItem } from "./NotificationMailbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -687,6 +688,22 @@ export const layer: Layer.Layer<
       return events;
     });
 
+    // The failing run's model, which may differ from a selection changed mid-turn.
+    const failedModel = Effect.fn("ProviderEventIngestor.failedModel")(
+      function* (input: ProviderEventIngestInput) {
+        const { runs } =
+          input.runId === undefined
+            ? { runs: [] }
+            : yield* projections.getThreadRecords(input.threadId, ["runs"], {
+                runIds: [input.runId],
+              });
+        return (
+          runs[0]?.modelSelection ?? (yield* projections.getThread(input.threadId)).modelSelection
+        ).model;
+      },
+      Effect.orElseSucceed(() => null),
+    );
+
     const normalize: (
       input: ProviderEventIngestInput,
       compareAtCommit?: boolean,
@@ -1006,20 +1023,7 @@ export const layer: Layer.Layer<
               const hubResetAt =
                 endpoint === undefined
                   ? null
-                  : yield* Effect.gen(function* () {
-                      // The failing run's model, which may differ from a selection changed mid-turn.
-                      const { runs } =
-                        input.runId === undefined
-                          ? { runs: [] }
-                          : yield* projections.getThreadRecords(input.threadId, ["runs"], {
-                              runIds: [input.runId],
-                            });
-                      return (
-                        runs[0]?.modelSelection ??
-                        (yield* projections.getThread(input.threadId)).modelSelection
-                      ).model;
-                    }).pipe(
-                      Effect.orElseSucceed(() => null),
+                  : yield* failedModel(input).pipe(
                       Effect.flatMap((model) =>
                         usageLimitResets.resetAt(input.event.driver, endpoint, model),
                       ),
@@ -1064,6 +1068,37 @@ export const layer: Layer.Layer<
             ),
           ),
       );
+
+    const recordAccountReset = Effect.fn("ProviderEventIngestor.recordAccountReset")(function* (
+      input: ProviderEventIngestInput,
+      storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+      snapshot: ManagedServerProvider,
+    ) {
+      const item = storedEvents
+        .map(({ event }) => (event.type === "turn-item.updated" ? event.payload : undefined))
+        .find((payload) => payload?.type === "error");
+      if (!snapshot.usageLimitResetAt || !item || item.failure.resetAt != null) return;
+      const resetAt = yield* snapshot.usageLimitResetAt(item.failure, yield* failedModel(input));
+      if (resetAt === null) return;
+      const occurredAt = yield* DateTime.now;
+      yield* eventSink.write({
+        // The thread can be deleted while the provider reads its limits.
+        onlyIf: projections.getTurnItem({ threadId: input.threadId, itemId: item.id }).pipe(
+          Effect.map((current) => current?.type === "error"),
+          Effect.orDie,
+        ),
+        events: [
+          yield* makeDomainEvent(input, {
+            type: "turn-item.updated",
+            threadId: item.threadId,
+            payload: { ...item, failure: { ...item.failure, resetAt }, updatedAt: occurredAt },
+            runId: item.runId,
+            nodeId: item.nodeId,
+            occurredAt,
+          }),
+        ],
+      });
+    });
 
     return ProviderEventIngestorV2.of({
       normalize,
@@ -1165,6 +1200,12 @@ export const layer: Layer.Layer<
                   if (terminal?.status !== "failed" || terminal.failure.class !== "usage_limit")
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
+                  // The read behind it takes seconds, so the failure is recorded without the time.
+                  if (event.type === "turn.terminal" && instance?.snapshot.usageLimitResetAt)
+                    yield* recordAccountReset(input, storedEvents, instance.snapshot).pipe(
+                      Effect.ignoreCause({ log: true }),
+                      Effect.forkIn(scope),
+                    );
                   if (!instance?.snapshot.refreshUsage) return;
                   yield* instance.snapshot
                     .refreshUsage()

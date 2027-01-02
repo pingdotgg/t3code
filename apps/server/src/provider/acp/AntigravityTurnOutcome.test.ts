@@ -34,6 +34,9 @@ const QUOTA_ERROR = errorPayload(
 const RATE_LIMIT_ERROR = errorPayload(
   "Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:RATE_LIMIT_EXCEEDED] map[@type:type.googleapis.com/google.rpc.RetryInfo retryDelay:42s]]",
 );
+const RATE_LIMIT_WITHOUT_RETRY_ERROR = errorPayload(
+  "Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:RATE_LIMIT_EXCEEDED]]",
+);
 const RETIRED_QUOTA_ERROR = errorPayload(
   "Error 429, Message: Quota exhausted for test model., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:googleapis.com metadata:map[quotaResetDelay:3600s quotaResetTimeStamp:2026-11-09T01:05:00Z] reason:QUOTA_EXHAUSTED]]",
 );
@@ -277,6 +280,18 @@ describe("watchAntigravityPromptOutcome", () => {
           ]))?.failure.resetAt,
           "1970-01-01T00:00:42.000Z",
         );
+      }
+      // Without a reset time, the code tells spent quota from a temporary rate limit.
+      for (const [error, code] of [
+        [jsonQuotaError({ quotaResetDelay: "0s" }), "QUOTA_EXHAUSTED"],
+        [RATE_LIMIT_WITHOUT_RETRY_ERROR, "RESOURCE_EXHAUSTED"],
+      ] as const) {
+        const failure = (yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, error],
+        ]))?.failure;
+        assert.deepInclude(failure, { class: "usage_limit", code });
+        assert.isUndefined(failure?.resetAt);
       }
       // The earlier error step is outside this turn.
       assert.isUndefined(

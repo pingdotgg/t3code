@@ -7,6 +7,8 @@ import {
   PlanId,
   ProjectId,
   ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -16,11 +18,14 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -52,7 +57,7 @@ const plan: OrchestrationV2PlanArtifact = {
   steps: [{ id: "1", text: "Count to three", status: "running" }],
 };
 
-const layer = (() => {
+const layerWith = (registry: typeof ProviderInstanceRegistry.layerEmpty) => {
   const database = SqlitePersistence.layerMemory;
   const stores = Layer.merge(
     EventStore.layer,
@@ -70,11 +75,12 @@ const layer = (() => {
         EventSink.layer.pipe(Layer.provide(Layer.mergeAll(stores, database))),
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
-        ProviderInstanceRegistry.layerEmpty,
+        registry,
       ).pipe(Layer.provideMerge(git)),
     ),
   );
-})();
+};
+const layer = layerWith(ProviderInstanceRegistry.layerEmpty);
 
 const reportedBy = (runId: RunId) =>
   Effect.gen(function* () {
@@ -139,6 +145,65 @@ describe("ProviderEventIngestor plan updates", () => {
       assert.equal(yield* reportedBy(laterRunId), laterRunId);
       assert.equal(yield* reportedBy(originRunId), originRunId);
     }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("ProviderEventIngestor usage limits", () => {
+  it.effect("records a refusal at once and adds the account's reset time when it is read", () =>
+    Effect.gen(function* () {
+      const read = yield* Deferred.make<string>();
+      const instance = {
+        snapshot: {
+          getSnapshot: Effect.succeed({ auth: { status: "authenticated" } }),
+          usageLimitResetAt: (_failure: OrchestrationV2ProviderFailure, model: string | null) =>
+            model === "test" ? Deferred.await(read) : Effect.succeed(null),
+        },
+      } as unknown as ProviderInstance;
+      const registry = Layer.effect(
+        ProviderInstanceRegistry.ProviderInstanceRegistry,
+        Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
+          ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+            ...empty,
+            getInstance: () => Effect.succeed(instance),
+          }),
+        ),
+      ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
+      yield* Effect.gen(function* () {
+        yield* createThread;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const stored = yield* ingestor.ingestNormalized({
+          providerSessionId: ProviderSessionId.make("provider-session:ingest-limit"),
+          providerInstanceId: instanceId,
+          threadId,
+          event: {
+            type: "turn.terminal",
+            driver: ProviderDriverKind.make("antigravity"),
+            providerThreadId: ProviderThreadId.make("provider-thread:ingest-limit"),
+            providerTurnId: ProviderTurnId.make("provider-turn:ingest-limit"),
+            runOrdinal: 1,
+            failureItemOrdinal: 1,
+            status: "failed",
+            threadDisposition: "reusable",
+            failure: { class: "usage_limit", message: "Limited.", code: null, retryable: true },
+          },
+        });
+        const refused = stored.at(-1);
+        assert(refused?.event.type === "turn-item.updated");
+        assert(refused.event.payload.type === "error");
+        assert.isUndefined(refused.event.payload.failure.resetAt);
+
+        const resetAt = "2026-12-31T14:05:12.000Z";
+        yield* Deferred.succeed(read, resetAt);
+        const [updated] = yield* eventSink
+          .stream({ threadId, afterSequence: refused.sequence, eventType: "turn-item.updated" })
+          .pipe(Stream.take(1), Stream.runCollect);
+        assert(updated?.event.type === "turn-item.updated");
+        assert(updated.event.payload.type === "error");
+        assert.equal(updated.event.payload.id, refused.event.payload.id);
+        assert.equal(updated.event.payload.failure.resetAt, resetAt);
+      }).pipe(Effect.provide(layerWith(registry)));
+    }),
   );
 });
 

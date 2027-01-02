@@ -1034,6 +1034,69 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("finds when a refused model's quota resets from the account's own limits", () =>
+    Effect.gen(function* () {
+      const fiveHour = "1970-01-01T00:15:00.000Z";
+      const weekly = "1970-01-07T00:00:00.000Z";
+      const limits = (fiveHourUsed: number, weeklyUsed: number, thirdPartyUsed = 0) =>
+        ({
+          checkedAt: "1970-01-01T00:00:00.000Z",
+          windows: [
+            { id: "gemini-5h", usedPercent: fiveHourUsed, resetsAt: fiveHour },
+            { id: "gemini-weekly", usedPercent: weeklyUsed, resetsAt: weekly },
+            { id: "3p-weekly", usedPercent: thirdPartyUsed, resetsAt: weekly },
+          ].map((window) => ({ ...window, kind: "other" as const, label: window.id })),
+        }) satisfies ServerProviderUsageLimits;
+      const usage = yield* Ref.make(limits(20, 95));
+      const reads = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        probeUsage: Ref.update(reads, (count) => count + 1).pipe(Effect.andThen(Ref.get(usage))),
+      });
+      const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      yield* harness.initialize;
+      yield* published;
+      const resetAt = (model: string, code = "QUOTA_EXHAUSTED") =>
+        harness.provider.snapshot.usageLimitResetAt!(
+          { class: "usage_limit", message: "Limited.", code, retryable: true },
+          model,
+        );
+
+      // A nearly full week is not a spent one: the refusal has some other cause.
+      expect(yield* resetAt("gemini-4-neon")).toBeNull();
+
+      // The turn used up the window after the last read. Google leaves about 1% showing.
+      yield* Ref.set(usage, limits(98.76, 95, 100));
+      expect(yield* resetAt("gemini-4-neon")).toBe(fiveHour);
+      expect(yield* resetAt("claude-opus-5-5")).toBe(weekly);
+      // A temporary rate limit passes long before a spent window resets.
+      expect(yield* resetAt("claude-opus-5-5", "RESOURCE_EXHAUSTED")).toBeNull();
+      // "Default" uses the pool of the model it stands for.
+      yield* harness.provider.onSessionStarted(
+        {
+          ...started,
+          sessionSetupResult: {
+            ...sessionSetupResult,
+            configOptions: [
+              {
+                ...modelConfig,
+                currentValue: "claude-opus-5-5",
+                options: [{ value: "claude-opus-5-5", name: "Claude Opus 5.5" }],
+              },
+            ],
+          },
+        },
+        "/workspace",
+      );
+      expect(yield* resetAt(ANTIGRAVITY_DEFAULT_MODEL)).toBe(weekly);
+      // The spent window is known by now, so these refusals launched agy only once.
+      expect(yield* Ref.get(reads)).toBe(3);
+
+      // A reset that has passed says nothing about when the model runs again.
+      yield* TestClock.adjust("16 minutes");
+      expect(yield* resetAt("gemini-4-neon")).toBeNull();
+    }),
+  );
+
   it.effect("reports ready and starts sessions while one shared quota read is pending", () =>
     Effect.gen(function* () {
       const reads = yield* Ref.make(0);
