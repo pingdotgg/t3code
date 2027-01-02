@@ -53,8 +53,12 @@ export function ComposerModelControl(props: {
         showBadge: badge.showBadge,
       })
     : null;
-  const model = splitModelVersion(props.modelOption?.shortName ?? label);
-  const detail = [providerNameLabel, summary].filter(Boolean).join(" · ");
+  const shortLabel = props.modelOption?.shortName ?? label;
+  // Local ACP agents can share an icon and initials, so their name leads and the model follows it.
+  const primary = providerNameLabel
+    ? { name: providerNameLabel, version: null }
+    : splitModelVersion(shortLabel);
+  const detail = [providerNameLabel ? shortLabel : null, summary].filter(Boolean).join(" · ");
   return (
     <ComposerInlineControl
       accessibilityLabel={[
@@ -88,10 +92,12 @@ export function ComposerModelControl(props: {
           />
         )
       }
-      label={model.name}
-      raisedText={model.version}
+      label={primary.name}
+      labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
+      raisedText={primary.version}
       iconOnly={props.iconOnly}
-      keepsLabelWhole
+      keepsLabelWhole={!providerNameLabel}
+      suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
         detail ? (
           <Text
@@ -100,7 +106,7 @@ export function ComposerModelControl(props: {
                 ? "text-sm text-foreground-muted"
                 : "text-xs text-foreground-muted"
             }
-            maxFontSizeMultiplier={COMPOSER_LABEL_MAX_FONT_SCALE}
+            maxFontSizeMultiplier={providerNameLabel ? undefined : COMPOSER_LABEL_MAX_FONT_SCALE}
             numberOfLines={1}
           >
             {detail}

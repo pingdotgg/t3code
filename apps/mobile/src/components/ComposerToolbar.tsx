@@ -38,11 +38,13 @@ export function ComposerInlineControl(props: {
   readonly icon?: ComponentProps<typeof SymbolView>["name"];
   readonly renderIcon?: (size: number) => ReactNode;
   readonly label: string;
+  readonly labelEllipsizeMode?: ComponentProps<typeof Text>["ellipsizeMode"];
   /** Small text raised after the label, such as a model's version. Never truncated. */
   readonly raisedText?: string | null;
   /** Tuck the label, small, into the empty top right corner of the icon. */
   readonly labelInIconCorner?: boolean;
   readonly suffix?: ReactNode;
+  readonly suffixWidth?: number;
   /** The suffix truncates before the label, and the label stops growing where both outgrow the row. */
   readonly keepsLabelWhole?: boolean;
   /** Show only the icon and chevron; the label still names the control for accessibility. */
@@ -138,6 +140,7 @@ export function ComposerInlineControl(props: {
                 props.keepsLabelWhole ? COMPOSER_LABEL_MAX_FONT_SCALE : undefined
               }
               numberOfLines={1}
+              ellipsizeMode={props.labelEllipsizeMode}
             >
               {props.label}
             </Text>
@@ -147,10 +150,12 @@ export function ComposerInlineControl(props: {
         {!props.iconOnly && props.suffix ? (
           <View
             className={cn(
-              "min-w-0 shrink",
+              "min-w-0",
+              props.suffixWidth === undefined ? "shrink" : "shrink-0",
               // Its gap goes with it, or an empty suffix would still take room from the label.
               props.keepsLabelWhole && "-ml-2 shrink-[1000] overflow-hidden",
             )}
+            style={{ width: props.suffixWidth }}
           >
             {/* Padding never shrinks, so it sits inside the part that clips. */}
             <View className={props.keepsLabelWhole ? "pl-2" : undefined}>{props.suffix}</View>
