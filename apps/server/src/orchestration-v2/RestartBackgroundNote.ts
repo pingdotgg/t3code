@@ -171,6 +171,18 @@ export function withRosterTask(
   };
 }
 
+/** Marks a subagent that its provider may keep running after T3 is gone. */
+export function withSurvival(
+  work: Work,
+  providerThread:
+    | Pick<OrchestrationV2ProviderThread, "providerSubagentsMaySurviveRestart">
+    | undefined,
+): Work {
+  return work.kind === "subagent" && providerThread?.providerSubagentsMaySurviveRestart === true
+    ? { ...work, mayStillRun: true }
+    : work;
+}
+
 const MAX_NOTE_ENTRIES = 10;
 
 /** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
@@ -406,9 +418,10 @@ function isNoteSource(
 /**
  * Matches the Working-section hold: a shell or monitor wakes it only when the agent said it
  * waits on it. Most are dev servers and their watchdogs, so their note waits for the next
- * user message.
+ * user message. So does work that may still run: its agent can report back by itself.
  */
-export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
+export function isAwaitedWork(work: Pick<Work, "kind" | "awaited" | "mayStillRun">): boolean {
+  if (work.mayStillRun === true) return false;
   return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
 }
 

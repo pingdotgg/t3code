@@ -1006,7 +1006,7 @@ export const OrchestrationV2RestartCancelledBackgroundWork = Schema.Struct({
   id: Schema.optional(TrimmedNonEmptyString),
   /** The agent was waiting on this work, so its restart note wakes the agent even for a shell. */
   awaited: Schema.optional(Schema.Literal(true)),
-  /** T3 lost contact with this work but cannot tell whether it stopped. */
+  /** T3 cannot tell whether this work stopped. It waits for the next prompt and wakes no agent. */
   mayStillRun: Schema.optional(Schema.Literal(true)),
   /** The run that started this work, which can be earlier than the run this note is recorded on. */
   runId: Schema.optional(RunId),
@@ -1400,11 +1400,10 @@ export const OrchestrationV2ProviderSession = Schema.Struct({
   // Transport request ids change on reconnect. Keep native tool ids or a digest for idless permissions.
   unansweredAcpApprovals: Schema.optionalKey(
     Schema.Struct({
-      /** The root session. Tool ids are unique only within the session that asked. */
+      /** The root session. */
       sessionId: Schema.String,
-      permissions: Schema.Array(
-        Schema.Struct({ sessionId: Schema.String, toolCallId: Schema.String }),
-      ),
+      /** How many are open per asking session and tool id, which is unique only in its session. */
+      permissions: Schema.Record(Schema.String, Schema.Number),
     }),
   ),
   id: ProviderSessionId,

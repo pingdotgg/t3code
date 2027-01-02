@@ -304,19 +304,18 @@ const makeStrictNdJsonRpcParser = (options: AcpPatchedProtocolOptions) => {
   // ordinary reply needs no parsing.
   const batches = new Map<AcpError.AcpRequestId, ReadonlyArray<AcpError.AcpRequestId>>();
   const decodeLine = (line: string): ReadonlyArray<AcpDecodedWireMessage> => {
-    const decoded = codec.decode(line).map((message) => ({
-      message: normalizeAcpJsonRpcError(
-        message as RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded,
-      ),
-      lineLength: line.length,
-    }));
-    if (decoded.length > 1) {
-      const ids = decoded.flatMap(({ message }) =>
-        message._tag === "Request" && message.id !== "" ? [message.id] : [],
+    const messages = codec.decode(line);
+    let ids: Array<AcpError.AcpRequestId> | undefined;
+    return messages.map((decoded) => {
+      const message = normalizeAcpJsonRpcError(
+        decoded as RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded,
       );
-      for (const id of ids) batches.set(id, ids);
-    }
-    return decoded;
+      if (messages.length > 1 && message._tag === "Request" && message.id !== "") {
+        (ids ??= []).push(message.id);
+        batches.set(message.id, ids);
+      }
+      return { message, lineLength: line.length };
+    });
   };
   return {
     // Every message in a batch line is charged the whole line.

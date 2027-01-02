@@ -1437,6 +1437,9 @@ function permissionIdentity(request: ReturnType<typeof unknownRecord>): string {
   return `permission:${textDigest(key)}`;
 }
 
+const permissionKey = (sessionId: string, identity: string) =>
+  `${sessionId.length}:${sessionId}${identity}`;
+
 // Few states exist, so each block is built and hashed once per process instead of on every send.
 const instructionStateDigests = new Map<string, string>();
 const instructionStateDigest = (state: T3AcpInstructionState) => {
@@ -4210,38 +4213,40 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
         const previous = input.resumeFromSession;
-        type PermissionKey = { readonly sessionId: string; readonly toolCallId: string };
-        const unanswered: PermissionKey[] = [
-          ...(providerSubagentsMaySurviveRestart &&
+        // Replaced, never changed in place, so snapshots share it. Undefined when none is open.
+        type OpenPermissions = Readonly<Record<string, number>>;
+        const withPermission = (
+          open: OpenPermissions | undefined,
+          key: string,
+          by: 1 | -1,
+        ): OpenPermissions | undefined => {
+          const { [key]: count = 0, ...others } = open ?? {};
+          if (count + by > 0) return { ...others, [key]: count + by };
+          return Object.keys(others).length === 0 ? undefined : others;
+        };
+        let unanswered: OpenPermissions | undefined =
+          providerSubagentsMaySurviveRestart &&
           previous?.driver === driver &&
           previous.providerInstanceId === options.instanceId &&
           previous.unansweredAcpApprovals?.sessionId === input.initialNativeThreadId
-            ? (previous.unansweredAcpApprovals?.permissions ?? [])
-            : []),
-        ];
-        const indexOfPermission = (keys: ReadonlyArray<PermissionKey>, key: PermissionKey) =>
-          keys.findIndex(
-            (candidate) =>
-              candidate.toolCallId === key.toolCallId && candidate.sessionId === key.sessionId,
-          );
-        const consumeOne = (keys: PermissionKey[], key: PermissionKey) => {
-          const index = indexOfPermission(keys, key);
-          if (index < 0) return false;
-          keys.splice(index, 1);
-          return true;
-        };
+            ? previous.unansweredAcpApprovals?.permissions
+            : undefined;
         // Match each replay once. Two identical commands can have separate approval cards.
-        let notReissued: PermissionKey[] = [];
-        type Permission = PermissionKey & {
+        let notReissued: OpenPermissions | undefined;
+        type Permission = {
+          readonly key: string;
           /** An error reply decides nothing, so the agent can still repeat the request. */
           decided?: true;
         };
         type AgentRequests = Map<string, Permission | null>;
         let quittingSessionId: string | null = null;
         const rememberPermission = (permission: Permission | null) => {
-          if (permission === null || consumeOne(notReissued, permission)) return;
-          const { sessionId, toolCallId } = permission;
-          unanswered.push({ sessionId, toolCallId });
+          if (permission === null) return;
+          if (notReissued?.[permission.key] !== undefined) {
+            notReissued = withPermission(notReissued, permission.key, -1);
+          } else {
+            unanswered = withPermission(unanswered, permission.key, 1);
+          }
         };
         let openAgentRequests: AgentRequests = new Map();
         // Where a continuation's usage starts, for sessions whose last turn left work running.
@@ -4503,8 +4508,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     }
                     const request = unknownRecord(payload);
                     const permission: Permission = {
-                      sessionId: String(request?.sessionId),
-                      toolCallId: permissionIdentity(request),
+                      key: permissionKey(String(request?.sessionId), permissionIdentity(request)),
                     };
                     agentRequests.set(requestId, permission);
                     if (serverShuttingDown && agentRequests === openAgentRequests)
@@ -4533,14 +4537,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (
                 agentRequests === openAgentRequests &&
                 permission?.decided === true &&
-                consumeOne(unanswered, permission) &&
-                !serverShuttingDown
+                unanswered?.[permission.key] !== undefined
               ) {
-                yield* emitProviderEvent({
-                  type: "provider_session.updated",
-                  driver,
-                  providerSession: sessionSnapshot(),
-                });
+                unanswered = withPermission(unanswered, permission.key, -1);
+                if (!serverShuttingDown) {
+                  yield* emitProviderEvent({
+                    type: "provider_session.updated",
+                    driver,
+                    providerSession: sessionSnapshot(),
+                  });
+                }
               }
               yield* Ref.modify(nativeResponseAcknowledgements, (current) => {
                 const entry = current.get(requestId);
@@ -10100,14 +10106,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 flavor.answerablePermissionOptions === undefined
                   ? params
                   : { ...params, options: flavor.answerablePermissionOptions(params) };
+              const openPermission = openAgentRequests.get(transportRequestId);
               const reissued =
-                indexOfPermission(
-                  unanswered,
-                  openAgentRequests.get(transportRequestId) ?? {
-                    sessionId: params.sessionId,
-                    toolCallId: params.toolCall.toolCallId,
-                  },
-                ) >= 0;
+                openPermission != null && unanswered?.[openPermission.key] !== undefined;
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
@@ -11262,10 +11263,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const createdAt = yield* DateTime.now;
         const sessionSnapshot = (): OrchestrationV2ProviderSession => {
           const sessionId = quittingSessionId ?? input.initialNativeThreadId;
-          return sessionId != null && unanswered.length > 0
+          return sessionId != null && unanswered !== undefined
             ? {
                 ...providerSession,
-                unansweredAcpApprovals: { sessionId, permissions: [...unanswered] },
+                unansweredAcpApprovals: { sessionId, permissions: unanswered },
               }
             : providerSession;
         };
@@ -14203,7 +14204,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const leaveSessionOpen =
               serverShuttingDown &&
               (openTurn !== null ||
-                unanswered.length > 0 ||
+                unanswered !== undefined ||
                 openAgentRequests.size > 0 ||
                 (yield* sessionHasPendingBackgroundWork));
             if (sessionCapabilities?.close != null && !leaveSessionOpen) {
@@ -14324,8 +14325,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     (yield* Ref.get(loadingSessionId)) ??
                     input.initialNativeThreadId ??
                     null;
-                  if (quittingSessionId !== input.initialNativeThreadId) unanswered.length = 0;
-                  notReissued = [...unanswered];
+                  if (quittingSessionId !== input.initialNativeThreadId) unanswered = undefined;
+                  notReissued = unanswered;
                   for (const permission of openAgentRequests.values())
                     rememberPermission(permission);
                 }),

@@ -60,6 +60,7 @@ import {
   neverStarted,
   rosterTaskOfItem,
   withRosterTask,
+  withSurvival,
 } from "./RestartBackgroundNote.ts";
 
 export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRuntimeRecoveryError>()(
@@ -482,15 +483,11 @@ export const make = Effect.gen(function* () {
       const recordCancelledBackgroundWork = (
         providerThreadId: ProviderThreadId | null | undefined,
         work: OrchestrationV2RestartCancelledBackgroundWork,
-        providerThread: OrchestrationV2ThreadProjection["providerThreads"][number] | undefined,
       ) => {
         if (providerThreadId == null) return;
-        const mayStillRun =
-          work.kind === "subagent" && providerThread?.providerSubagentsMaySurviveRestart === true;
-        const lost = mayStillRun ? { ...work, mayStillRun } : work;
         const existing = cancelledBackgroundWork.get(providerThreadId);
-        if (existing === undefined) cancelledBackgroundWork.set(providerThreadId, [lost]);
-        else existing.push(lost);
+        if (existing === undefined) cancelledBackgroundWork.set(providerThreadId, [work]);
+        else existing.push(work);
       };
       const recordCancelledBackgroundItem = (
         item: OrchestrationV2ThreadProjection["turnItems"][number],
@@ -514,7 +511,10 @@ export const make = Effect.gen(function* () {
         );
         // The roster can list this work too: record it once, keeping its wait.
         const rosterTask = rosterTaskOfItem(item, awaitingThread?.pendingBackgroundTasks ?? []);
-        recordCancelledBackgroundWork(awaitingId, withRosterTask(work, rosterTask), awaitingThread);
+        recordCancelledBackgroundWork(
+          awaitingId,
+          withSurvival(withRosterTask(work, rosterTask), awaitingThread),
+        );
         if (nativeId != null) {
           cancelledBackgroundNativeIds.add(nativeId);
         }
@@ -1336,8 +1336,7 @@ export const make = Effect.gen(function* () {
             cancelledBackgroundNativeIds.add(task.taskId);
             recordCancelledBackgroundWork(
               providerThread.id,
-              cancelledRosterTaskWork(task),
-              providerThread,
+              withSurvival(cancelledRosterTaskWork(task), providerThread),
             );
           }
         }

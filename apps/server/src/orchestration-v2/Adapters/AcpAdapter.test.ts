@@ -3809,11 +3809,11 @@ describe("AcpAdapter", () => {
       assert.isFalse(closed);
       const saved = acp.harness.session.providerSession.unansweredAcpApprovals;
       assert.equal(saved?.sessionId, SESSION_ID);
-      assert.deepEqual(
-        saved?.permissions.slice(0, 2).map((permission) => permission.toolCallId),
-        ["approval", "during-quit"],
-      );
-      assert.lengthOf(saved!.permissions, 3);
+      assert.containsSubset(saved?.permissions, {
+        [`${SESSION_ID.length}:${SESSION_ID}approval`]: 1,
+        [`${SESSION_ID.length}:${SESSION_ID}during-quit`]: 1,
+      });
+      assert.lengthOf(Object.keys(saved!.permissions), 3);
       assert.isTrue(transport.withholdInterruptedReply!("during-quit"));
       assert.isFalse(transport.withholdInterruptedReply!("another-request"));
     }).pipe(Effect.provide(layerTest)),
@@ -3875,7 +3875,7 @@ describe("AcpAdapter", () => {
           yield* (yield* acp.thread.startTurn("status")).awaitTerminal();
           assert.deepEqual(acp.harness.session.providerSession.unansweredAcpApprovals, {
             sessionId: SESSION_ID,
-            permissions: [{ sessionId: SESSION_ID, toolCallId: "reissued" }],
+            permissions: { [`${SESSION_ID.length}:${SESSION_ID}reissued`]: 1 },
           });
         }
         const repeat = ask(acp.controller(), "reissued", askingSession).pipe(
