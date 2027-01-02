@@ -242,6 +242,36 @@ it("shows saved GeoJSON instead of IPython's object label, as apps/web (#68857)"
   ]);
 });
 
+it("shows nothing for an output cleared with empty HTML, as apps/web (#69862)", () => {
+  const label = "<IPython.core.display.HTML object>";
+  const notebook = readNotebook(
+    JSON.stringify({
+      nbformat: 4,
+      metadata: {},
+      cells: [
+        {
+          cell_type: "code",
+          source: "learn.fit(1)",
+          outputs: [
+            { output_type: "display_data", data: { "text/html": [], "text/plain": [label] } },
+            {
+              output_type: "display_data",
+              data: {
+                "text/html": "",
+                "text/plain": label,
+                "application/vnd.plotly.v1+json": { data: [] },
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  expect("cells" in notebook && notebook.cells[0]?.outputs.map((output) => output.text)).toEqual([
+    label,
+  ]);
+});
+
 it("keeps the pictures pasted into a Markdown cell, as apps/web (#67053)", () => {
   const notebook = readNotebook(
     JSON.stringify({
