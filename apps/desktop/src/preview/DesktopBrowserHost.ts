@@ -481,8 +481,23 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  const frameDraws = new WeakSet<Electron.WebContents>();
+  const endFrameDraw = (webContents: Electron.WebContents) => {
+    if (frameDraws.delete(webContents) && !webContents.isDestroyed()) {
+      webContents.endFrameSubscription();
+    }
+  };
+  /** Makes the guest draw one frame, as a capture does, but takes no wake lock. */
+  const drawFrame = (webContents: Electron.WebContents) => {
+    if (frameDraws.has(webContents)) return;
+    frameDraws.add(webContents);
+    // Ending the subscription frees the native callback, so not from inside it.
+    webContents.beginFrameSubscription(() => void setImmediate(endFrameDraw, webContents));
+  };
+
   const endNudging = (tab: AttachedTab) => {
     tab.nudging = null;
+    endFrameDraw(tab.debuggee.webContents);
     if (!tab.frameStalled) return;
     tab.frameStalled = false;
     syncPainting(tab);
@@ -490,9 +505,9 @@ export const make = Effect.gen(function* () {
 
   /**
    * A hidden, minimized or covered window (which Electron reports as visible) stops drawing its
-   * guest, so a wait on its next frame never ends. Electron's own capture still draws one, except on
-   * Linux, where painting the guest is what helps and every capture pulses the screensaver
-   * inhibitor. There one capture only ends the wake lock that focus emulation took.
+   * guest, so a wait on its next frame never ends. Electron's own capture still draws one. On Linux
+   * each capture pulses the screensaver inhibitor, so there only a screenshot, which holds it
+   * anyway, and a wake lock that focus emulation took and a capture can end are worth one.
    */
   const nudgePaint = (tab: AttachedTab, delayMs: number): Effect.Effect<void> =>
     Effect.sleep(delayMs).pipe(
@@ -515,7 +530,9 @@ export const make = Effect.gen(function* () {
             syncPainting(tab);
           }
           const inFlight = nativeCaptures.get(webContents) ?? 0;
-          if ((!isLinux || tab.focusWakeLocked) && inFlight < PAINT_NUDGE_IN_FLIGHT) {
+          if (isLinux && tab.capturing.size === 0 && !tab.focusWakeLocked) {
+            drawFrame(webContents);
+          } else if (inFlight < PAINT_NUDGE_IN_FLIGHT) {
             tab.focusWakeLocked = false;
             nativeCaptures.set(webContents, inFlight + 1);
             const settled = () => {

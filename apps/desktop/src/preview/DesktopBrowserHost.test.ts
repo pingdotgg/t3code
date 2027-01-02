@@ -121,6 +121,7 @@ const makeDebuggee = (
   });
   let destroyed = false;
   let nativeCaptures = 0;
+  let frameDraws = 0;
   let reloads = 0;
   const webContents = Object.assign(new NodeEvents.EventEmitter(), {
     reload: () => {
@@ -132,6 +133,10 @@ const makeDebuggee = (
       if (options.drawsOnlyWhenCaptured?.()) pending.splice(0).forEach((resolve) => resolve());
       return Promise.resolve({});
     },
+    beginFrameSubscription: () => {
+      frameDraws += 1;
+    },
+    endFrameSubscription: () => {},
     getURL: () => "http://localhost/",
     getTitle: () => "Page",
     getUserAgent: () => "Electron",
@@ -176,6 +181,8 @@ const makeDebuggee = (
     focusEmulation,
     focusEmulationCalls,
     nativeCaptures: () => nativeCaptures,
+    /** How often the guest was made to draw without a capture. */
+    frameDraws: () => frameDraws,
     nextSend: () => new Promise<void>((resolve) => sendWaiters.push(resolve)),
     release: () => pending.splice(0).forEach((resolve) => resolve()),
     releaseFirst: () => pending.shift()?.(),
@@ -656,53 +663,58 @@ describe("DesktopBrowserHost", () => {
   );
 
   // regression: #71558 each capture of a guest that had a screenshot restarted Linux's idle timer
-  it.effect("captures a guest on Linux only to end the wake lock its focus takes", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
-      const painting = yield* watchPainting(host);
+  it.effect(
+    "captures a guest on Linux only for a screenshot or to end the wake lock its focus takes",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee();
+        host.attach(key, debuggee.tab);
+        const replies = yield* watchReplies(host);
+        const painting = yield* watchPainting(host);
 
-      // Until a screenshot makes the lock, focus takes none.
-      yield* command(host, 1, "Runtime.evaluate");
-      yield* settle;
-      yield* TestClock.adjust("10 seconds");
-      expect(painting).toEqual([true]);
-      debuggee.releaseFirst();
-      expect(yield* Queue.take(replies)).toBe(1);
-      yield* command(host, 2, "Page.captureScreenshot");
-      yield* settle;
-      debuggee.releaseFirst();
-      expect(yield* Queue.take(replies)).toBe(2);
-      yield* TestClock.adjust("10 seconds");
-      expect(debuggee.focusEmulation.at(-1)).toBe(false);
-      expect(debuggee.nativeCaptures()).toBe(0);
+        // Until a screenshot makes the lock, focus takes none and the guest is drawn without one.
+        yield* command(host, 1, "Runtime.evaluate");
+        yield* settle;
+        yield* TestClock.adjust("10 seconds");
+        expect(painting).toEqual([true]);
+        expect(debuggee.frameDraws()).toBe(1);
+        expect(debuggee.nativeCaptures()).toBe(0);
+        debuggee.releaseFirst();
+        expect(yield* Queue.take(replies)).toBe(1);
+        yield* command(host, 2, "Page.captureScreenshot");
+        yield* settle;
+        yield* TestClock.adjust("250 millis");
+        expect(debuggee.nativeCaptures()).toBe(1);
+        debuggee.releaseFirst();
+        expect(yield* Queue.take(replies)).toBe(2);
+        yield* TestClock.adjust("10 seconds");
+        expect(debuggee.focusEmulation.at(-1)).toBe(false);
 
-      yield* command(host, 3, "Runtime.evaluate");
-      yield* settle;
-      yield* TestClock.adjust("10 seconds");
-      expect(debuggee.focusEmulation.at(-1)).toBe(true);
-      expect(debuggee.nativeCaptures()).toBe(1);
-      debuggee.releaseFirst();
-      expect(yield* Queue.take(replies)).toBe(3);
-      yield* TestClock.adjust("10 seconds");
-      expect(debuggee.focusEmulation.at(-1)).toBe(false);
+        yield* command(host, 3, "Runtime.evaluate");
+        yield* settle;
+        yield* TestClock.adjust("10 seconds");
+        expect(debuggee.focusEmulation.at(-1)).toBe(true);
+        expect(debuggee.nativeCaptures()).toBe(2);
+        debuggee.releaseFirst();
+        expect(yield* Queue.take(replies)).toBe(3);
+        yield* TestClock.adjust("10 seconds");
+        expect(debuggee.focusEmulation.at(-1)).toBe(false);
 
-      // A screenshot refused before it is sent releases nothing, so the next wait still has to.
-      host.setCaptureDrawn(key, false);
-      yield* command(host, 4, "Page.captureScreenshot");
-      yield* settle;
-      debuggee.navigate();
-      host.setCaptureDrawn(key, true);
-      expect(yield* Queue.take(replies)).toBe(4);
-      expect(debuggee.sent).not.toContain(4);
-      expect(debuggee.nativeCaptures()).toBe(1);
-      yield* command(host, 5, "Runtime.evaluate");
-      yield* settle;
-      yield* TestClock.adjust("10 seconds");
-      expect(debuggee.nativeCaptures()).toBe(2);
-    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
+        // A screenshot refused before it is sent releases nothing, so the next wait still has to.
+        host.setCaptureDrawn(key, false);
+        yield* command(host, 4, "Page.captureScreenshot");
+        yield* settle;
+        debuggee.navigate();
+        host.setCaptureDrawn(key, true);
+        expect(yield* Queue.take(replies)).toBe(4);
+        expect(debuggee.sent).not.toContain(4);
+        expect(debuggee.nativeCaptures()).toBe(2);
+        yield* command(host, 5, "Runtime.evaluate");
+        yield* settle;
+        yield* TestClock.adjust("10 seconds");
+        expect(debuggee.nativeCaptures()).toBe(3);
+      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   // regression: #51945 Playwright's setup of an iframe that went away kept capturing for days
