@@ -48,7 +48,7 @@ import { PULL_REQUEST_ENDED_CLOSING } from "../../../orchestration-v2/pullReques
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
-  PullRequestTargetIncompleteError,
+  PullRequestNumberRequiredError,
   namesPullRequest,
   resolveBranchTarget,
   resolveTarget,
@@ -835,6 +835,9 @@ const make = Effect.gen(function* () {
 
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
   const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: ThreadPullRequestInput) {
+    if (input.repository !== undefined && input.number === undefined) {
+      return yield* new PullRequestNumberRequiredError();
+    }
     const thread = yield* requireThread(PullRequestForgeError, undefined, false);
     const project = yield* projectOf(thread, PullRequestForgeError);
     if (project === undefined) {
@@ -865,11 +868,10 @@ const make = Effect.gen(function* () {
       known !== undefined
         ? { url: known.url, repository: known.repository, number: known.number }
         : { number: input.number, repository: targetRepository };
-    const target = namesPullRequest(input)
-      ? input.number === undefined
-        ? yield* new PullRequestTargetIncompleteError({ acceptsUrl: false })
-        : yield* resolveTarget(named, project)
-      : yield* branchTarget(thread, project);
+    const target =
+      input.number === undefined
+        ? yield* branchTarget(thread, project)
+        : yield* resolveTarget(named, project);
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,

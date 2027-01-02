@@ -31,14 +31,19 @@ export class PullRequestUrlInvalidError extends Schema.TaggedError<PullRequestUr
 
 export class PullRequestTargetIncompleteError extends Schema.TaggedError<PullRequestTargetIncompleteError>()(
   "PullRequestTargetIncompleteError",
-  {
-    acceptsUrl: Schema.optional(Schema.Boolean),
-  },
+  {},
 ) {
   override get message(): string {
-    return this.acceptsUrl === false
-      ? "Pass number (repository is optional), or omit both for this thread's branch PR."
-      : "Pass url, or number and repository (default: this project's).";
+    return "Pass url, or number and repository (default: this project's).";
+  }
+}
+
+export class PullRequestNumberRequiredError extends Schema.TaggedError<PullRequestNumberRequiredError>()(
+  "PullRequestNumberRequiredError",
+  {},
+) {
+  override get message(): string {
+    return "Pass number with repository, or omit both for this thread's branch PR.";
   }
 }
 

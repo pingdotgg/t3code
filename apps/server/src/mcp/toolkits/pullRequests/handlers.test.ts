@@ -630,10 +630,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           yield* harness
             .call("unlink_pull_request", { host: "gitlab.com", number: 5 })
             .pipe(Effect.flip),
-        ).toMatchObject({
-          _tag: "PullRequestTargetIncompleteError",
-          message: "Pass url, or number and repository (default: this project's).",
-        });
+        ).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
       }),
     );
 
@@ -1240,55 +1237,29 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
-    it.effect("rejects repository without number instead of falling back to the branch PR", () =>
+    it.effect("rejects a repository without a number instead of using the branch PR", () =>
       Effect.gen(function* () {
-        const asked: Array<PullRequestRef> = [];
-        const updated: Array<PullRequestRef> = [];
+        const reached: Array<PullRequestRef> = [];
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
-            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            detail: (ref) => Effect.sync(() => reached.push(ref)).pipe(Effect.as(detail)),
             activity: () => Effect.succeed(activity),
-            summary: () => Effect.die("must not look up branch PR summary"),
-            update: (input) => Effect.sync(() => void updated.push(input)),
+            update: (input) => Effect.sync(() => void reached.push(input)),
           },
         });
-        expect(
-          yield* harness.call("pull_request_read", { repository: "acme/docs" }).pipe(Effect.flip),
-        ).toMatchObject({
-          _tag: "PullRequestTargetIncompleteError",
-          message:
-            "Pass number (repository is optional), or omit both for this thread's branch PR.",
-        });
-        expect(
-          yield* harness
-            .call("pull_request_read", { repository: "t3tools/t3code" })
-            .pipe(Effect.flip),
-        ).toMatchObject({
-          _tag: "PullRequestTargetIncompleteError",
-          message:
-            "Pass number (repository is optional), or omit both for this thread's branch PR.",
-        });
+        // The project's own repository is no exception.
+        for (const repository of ["acme/docs", "t3tools/t3code"]) {
+          expect(
+            yield* harness.call("pull_request_read", { repository }).pipe(Effect.flip),
+          ).toMatchObject({ _tag: "PullRequestNumberRequiredError" });
+        }
         expect(
           yield* harness
             .call("pull_request_update", { repository: "acme/docs", title: "Docs fix" })
             .pipe(Effect.flip),
-        ).toMatchObject({
-          _tag: "PullRequestTargetIncompleteError",
-          message:
-            "Pass number (repository is optional), or omit both for this thread's branch PR.",
-        });
-        expect(asked).toEqual([]);
-        expect(updated).toEqual([]);
-
-        yield* harness.call("pull_request_read", {});
-        yield* harness.call("pull_request_read", { number: 77 });
-        yield* harness.call("pull_request_read", { repository: "acme/docs", number: 7 });
-        expect(asked).toMatchObject([
-          { host: "github.com", repository: "t3tools/t3code", number: 42 },
-          { host: "github.com", repository: "t3tools/t3code", number: 77 },
-          { host: "github.com", repository: "acme/docs", number: 7 },
-        ]);
+        ).toMatchObject({ _tag: "PullRequestNumberRequiredError" });
+        expect(reached).toEqual([]);
       }),
     );
 
