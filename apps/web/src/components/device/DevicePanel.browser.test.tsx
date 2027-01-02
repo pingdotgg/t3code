@@ -247,3 +247,26 @@ describe("DevicePanel stopping devices", () => {
     );
   });
 });
+
+describe("DevicePanel discovery", () => {
+  // regression: #71937 a ready host with its first listing still running read as having no devices
+  it("says no devices were found only after the first listing finishes", async () => {
+    setup();
+    const listing = deferred();
+    mocks.list.mockReturnValue(listing.promise);
+    currentState = { ...deviceState, devices: [], sessions: [] };
+    // The probe is shared per environment, so this one must not have been probed by another test.
+    const unprobed = { ...threadA, environmentId: EnvironmentId.make("environment-unprobed") };
+    await using screen = await render(devicePanel(unprobed), { container });
+    await vi.waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+
+    expect(container.textContent).toContain("Finding devices…");
+    expect(container.textContent).not.toContain("No simulators or emulators were found");
+
+    await act(async () => listing.settle(opened));
+
+    await expect
+      .element(screen.getByText("No simulators or emulators were found on this environment."))
+      .toBeVisible();
+  });
+});
