@@ -326,6 +326,7 @@
     "./pull-request-checks": "./src/pullRequestChecks.ts",
     "./pull-request-actions": "./src/pullRequestActions.ts",
     "./pull-request-editing": "./src/pullRequestEditing.ts",
+    "./pull-request-files-viewed": "./src/pullRequestFilesViewed.ts",
     "./pull-request-reactions": "./src/pullRequestReactions.ts",
     "./pull-request-activity-filter": "./src/pullRequestActivityFilter.ts",
     "./pull-request-reply": "./src/pullRequestReply.ts",
