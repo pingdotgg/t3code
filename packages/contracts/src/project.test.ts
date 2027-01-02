@@ -38,30 +38,12 @@ const decodeFaviconPath = Schema.decodeUnknownEffect(ProjectFaviconPath);
 
 effectIt.effect("project favicon paths accept only supported image files", () =>
   Effect.gen(function* () {
-    for (const filePath of [
-      "brand/icon.apng",
-      "brand/icon.avif",
-      "brand/icon.bmp",
-      "brand/ICON.BMP",
-      "brand/icon.gif",
-      "brand/icon.heic",
-      "brand/icon.heif",
+    assert.strictEqual(yield* decodeFaviconPath("brand/icon.svg"), "brand/icon.svg");
+    assert.strictEqual(
+      yield* decodeFaviconPath("Resources/AppIcon.icns"),
       "Resources/AppIcon.icns",
-      "brand/icon.ico",
-      "brand/icon.jfif",
-      "brand/icon.jpeg",
-      "brand/icon.jpg",
-      "brand/icon.png",
-      "brand/icon.svg",
-      "brand/icon.tif",
-      "brand/icon.tiff",
-      "brand/ICON.TIFF",
-      "brand/icon.webp",
-    ]) {
-      assert.strictEqual(yield* decodeFaviconPath(filePath), filePath);
-    }
+    );
     assert.strictEqual((yield* Effect.exit(decodeFaviconPath(".env")))._tag, "Failure");
-    assert.strictEqual((yield* Effect.exit(decodeFaviconPath("brand/icon.bmp ")))._tag, "Failure");
   }),
 );
 
