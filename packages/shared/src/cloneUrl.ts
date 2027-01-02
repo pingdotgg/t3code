@@ -73,16 +73,22 @@ export function cloneUrlProtocol(url: string): CloneProtocol | null {
   return parseCloneUrl(url)?.protocol ?? null;
 }
 
+export function hasCustomClonePort(url: string): boolean {
+  return parseCloneUrl(url)?.customPort ?? false;
+}
+
 /**
  * Rewrites a clone URL to the other protocol, because the target machine may
  * only have SSH keys or only an HTTPS credential helper. Returns null when the
- * URL cannot be rewritten safely, such as a custom port.
+ * URL cannot be rewritten safely. A custom SSH port says nothing about HTTPS,
+ * so it is dropped; a custom HTTPS port cannot be guessed in reverse.
  */
 export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): string | null {
   const parsed = parseCloneUrl(url);
   if (!parsed) return null;
   if (parsed.protocol === protocol) return url.trim();
-  if (parsed.customPort || (parsed.scp && parsed.path.startsWith("/"))) return null;
+  if ((parsed.customPort && protocol === "ssh") || (parsed.scp && parsed.path.startsWith("/")))
+    return null;
   // SCP paths start in the login's home, so HTTPS would resolve `..` to another repository.
   if (parsed.scp && /(^|\/)\.\.?(\/|$)/.test(parsed.path)) return null;
   // `~/repo` and `~user/repo.git` are in a home folder on the SSH host. SourceHut and Launchpad
