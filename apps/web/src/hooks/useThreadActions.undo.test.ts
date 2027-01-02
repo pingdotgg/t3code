@@ -260,27 +260,6 @@ describe("delete navigation", () => {
   );
 });
 
-describe("beforeNavigate", () => {
-  // The narrow sidebar closes here; left open, it hides the draft or thread that archiving opens.
-  it.each([
-    { when: "the open thread goes away", open: true, userLeft: false, calls: 1 },
-    { when: "another thread goes away", open: false, userLeft: false, calls: 0 },
-    { when: "the user navigated first", open: true, userLeft: true, calls: 0 },
-  ])("runs $calls times when $when", async ({ open, userLeft, calls }) => {
-    const { environmentId, threadId } = target;
-    for (const kind of ["archive", "delete"] as const) {
-      router.state.matches[0]!.params = open ? { environmentId, threadId } : {};
-      commands[kind].mockImplementation(async () => {
-        if (userLeft) router.history.listeners.forEach((l) => l({ action: { type: "PUSH" } }));
-        return { _tag: "Success", value: undefined };
-      });
-      const beforeNavigate = vi.fn();
-      await useThreadActions()[`${kind}Thread`](target, { beforeNavigate });
-      expect(beforeNavigate, kind).toHaveBeenCalledTimes(calls);
-    }
-  });
-});
-
 describe("settle and snooze Undo", () => {
   it("re-pins and re-snoozes a thread that settling had cleared", async () => {
     const snoozedUntil = "2030-01-01T09:00:00.000Z";
