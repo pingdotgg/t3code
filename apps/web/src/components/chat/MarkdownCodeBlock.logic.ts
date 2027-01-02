@@ -16,6 +16,11 @@ export function extractFenceLanguage(className: string | undefined): string {
   return match?.[1] ?? "text";
 }
 
+/** The languages whose highlighter colors index.css overrides with the inherited one. */
+export function isPlainTextFence(language: string): boolean {
+  return /^(?:text|txt|plain|plaintext)$/i.test(language);
+}
+
 export function highlighterLanguageOf(language: string): string {
   const normalized = language.toLowerCase();
   // Shiki doesn't bundle a gitignore grammar; ini is a close match.
