@@ -1430,15 +1430,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* initRepo(repoDir);
       const originalRemoteDir = yield* createBareRemote();
       yield* runGit(repoDir, ["remote", "add", "origin", originalRemoteDir]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/repointed-lookup"]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/repointed-lookup"]);
+      const branch = "feature/Repointed.1+(lookup)";
+      yield* runGit(repoDir, ["checkout", "-b", branch]);
+      yield* runGit(repoDir, ["push", "-u", "origin", branch]);
       yield* configureVisibleRemoteUrlWithLocalRewrite(
         repoDir,
         "origin",
         "git@github.com:old-owner/old-repository.git",
         originalRemoteDir,
       );
+      const gitCommands: string[] = [];
       const { manager, providerCalls } = yield* makeManager({
+        gitCommands,
         ...(defaultBranchRead && { defaultBranchRead }),
         providerScenario: {
           ...(prListGate && { prListGate }),
@@ -1449,7 +1452,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                 title: "Old repository PR",
                 url: "https://github.com/old-owner/old-repository/pull/219",
                 baseRefName: "main",
-                headRefName: "feature/repointed-lookup",
+                headRefName: branch,
                 state: "merged",
                 updatedAt: "2026-04-06T15:00:00Z",
               },
@@ -1467,9 +1470,28 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         replacementRemoteDir,
       );
 
-      return { cwd: repoDir, branch: "feature/repointed-lookup", manager, providerCalls, repoint };
+      return { cwd: repoDir, branch, manager, providerCalls, repoint, gitCommands };
     });
   }
+
+  it.effect(
+    "a cold branch lookup reads origin with the branch and verifies it after the provider",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const { cwd, branch, manager, repoint, gitCommands } = yield* makeRepointedLookup(() =>
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        );
+        const lookup = yield* manager.branchPullRequest({ cwd, branch }).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        const beforeReply = gitCommands.filter((args) => args.startsWith("config "));
+        yield* repoint;
+        yield* Deferred.succeed(release, undefined);
+        expect(yield* Fiber.join(lookup)).toBeNull();
+        expect(beforeReply).toHaveLength(1);
+      }),
+  );
 
   it.effect("branch PR lookup does not reuse a cached PR after the remote is repointed", () =>
     Effect.gen(function* () {

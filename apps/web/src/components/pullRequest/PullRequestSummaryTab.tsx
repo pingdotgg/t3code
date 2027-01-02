@@ -483,7 +483,7 @@ export function PullRequestSection({
   openKey?: string;
   defaultOpen?: boolean;
   keepMounted?: boolean;
-  /** Reopens the section each time a link reveals it. */
+  /** Reopens the section each time it increases. */
   revealCount?: number;
   actions?: ReactNode;
   children: ReactNode;

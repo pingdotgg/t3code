@@ -580,6 +580,31 @@ it.effect("brings removed checkouts back on what they held, not on the thread's 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "gives a new worktree another folder while a removed one is to come back to its own",
+  () =>
+    Effect.gen(function* () {
+      const { fs, path, workspaceRoot: cwd, git, restore, thread } = yield* fixture;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const { branch } = thread;
+      const create = (input: { refName: string; newRefName?: string }) =>
+        driver.createWorktree({ cwd, path: null, ...input });
+      const first = (yield* create({ refName: "main", newRefName: branch })).worktree.path;
+      yield* git(first, ["switch", "--detach"]);
+      yield* fs.writeFileString(path.join(first, "notes.md"), "first");
+      yield* git(first, ["add", "."]);
+      yield* git(first, ["commit", "-m", "on no branch"]);
+      yield* driver.removeKeepingHead({ path: first, branch }, (headState) =>
+        driver.removeWorktree({ cwd, path: first, headState }),
+      );
+
+      const second = (yield* create({ refName: branch })).worktree.path;
+      assert.equal(second, `${first}-2`);
+      yield* restore.restore({ ...thread, worktreePath: first });
+      assert.equal(yield* fs.readFileString(path.join(first, "notes.md")), "first");
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("brings a branchless worktree deleted by hand back on the commit Git holds", () =>
   Effect.gen(function* () {
     const { fs, path, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;

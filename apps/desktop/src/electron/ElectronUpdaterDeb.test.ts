@@ -62,22 +62,16 @@ afterAll(() => {
 const inheritedPath = process.env.PATH ?? "";
 
 describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
-  it.live("keeps the main process responsive while dpkg installs, then quits", () =>
+  const setup = (dir: string, dpkg: string, aptGet: string) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-install-" });
       const bin = path.join(dir, "bin");
-      const startedPath = path.join(dir, "started");
-      const releasedPath = path.join(dir, "released");
-      const installedPath = path.join(dir, "installed");
       yield* fileSystem.makeDirectory(bin);
       const tools = {
         pkexec: '[ "$1" = --disable-internal-agent ] && shift\nexec "$@"',
-        // Blocks on one read of a FIFO that only the main event loop's watcher writes to. The
-        // read's bound only lets a blocked main thread (the bug) fail instead of hanging forever.
-        dpkg: `mkfifo '${releasedPath}'\nexec 3<>'${releasedPath}'\ntouch '${startedPath}'\nread -t 10 _ <&3 || exit 1\necho "$@" > '${installedPath}'`,
-        "apt-get": "exit 1",
+        dpkg,
+        "apt-get": aptGet,
       };
       for (const [name, script] of Object.entries(tools)) {
         yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
@@ -90,7 +84,9 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
 
       assert.instanceOf(autoUpdater, DebUpdater);
       autoUpdater.logger = null;
+      electronApp.relaunches = 0;
       Object.assign(autoUpdater, {
+        quitAndInstallCalled: false,
         downloadedUpdateHelper: {
           file: path.join(dir, "t3-code_1.0.1_amd64.deb"),
           downloadedFileInfo: { isAdminRightsRequired: false },
@@ -98,6 +94,50 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
       });
       const quit = yield* Deferred.make<void>();
       electronApp.onQuit = () => Deferred.doneUnsafe(quit, Effect.void);
+
+      const updater = yield* ElectronUpdater.ElectronUpdater;
+      return { quit, install: updater.quitAndInstall({ isSilent: true, isForceRunAfter: true }) };
+    });
+
+  it.live("only relaunches when apt can repair dependencies without removing packages", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-repair-" });
+      const available = path.join(dir, "dependency-available");
+      const { quit, install } = yield* setup(
+        dir,
+        "exit 1",
+        `if [[ " $* " == *" --no-remove "* && ! -f '${available}' ]]; then exit 100; fi`,
+      );
+
+      const failure = yield* Effect.flip(install);
+      assert.strictEqual(failure._tag, "ElectronUpdaterQuitAndInstallError");
+      assert.isFalse(yield* Deferred.isDone(quit));
+      assert.strictEqual(electronApp.relaunches, 0);
+
+      yield* fileSystem.writeFileString(available, "");
+      yield* install;
+      yield* Deferred.await(quit);
+      assert.strictEqual(electronApp.relaunches, 1);
+    }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+  );
+
+  it.live("keeps the main process responsive while dpkg installs, then quits", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-install-" });
+      const startedPath = path.join(dir, "started");
+      const releasedPath = path.join(dir, "released");
+      const installedPath = path.join(dir, "installed");
+      const { quit, install } = yield* setup(
+        dir,
+        // Blocks on one read of a FIFO that only the main event loop's watcher writes to. The
+        // read's bound only lets a blocked main thread (the bug) fail instead of hanging forever.
+        `mkfifo '${releasedPath}'\nexec 3<>'${releasedPath}'\ntouch '${startedPath}'\nread -t 10 _ <&3 || exit 1\necho "$@" > '${installedPath}'`,
+        "exit 1",
+      );
 
       // The watcher fires only if the main thread is free while dpkg runs.
       yield* Effect.acquireRelease(
@@ -119,8 +159,7 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
         (watcher) => Effect.sync(() => watcher.close()),
       );
 
-      const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
-      yield* electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+      yield* install;
       yield* Deferred.await(quit);
 
       assert.strictEqual(

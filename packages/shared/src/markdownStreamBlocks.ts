@@ -210,7 +210,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     const prose = stripCodeSpans(headingText, (span) => {
       hasPaddedCode ||= /^`+\s|\s`+$/.test(span);
     });
-    if (hasPaddedCode || /[_~[\]<&\\!$]|:(?!\s|$)/.test(prose)) return true;
+    if (hasPaddedCode || /[_~[\]<\\!$]|&(?![ \t]|$)|:(?!\s|$)/.test(prose)) return true;
     const slug = githubHeadingSlug(headingText);
     if (!slug) return false;
     // Markup next to a capital sigma decides which lowercase form it gets.
