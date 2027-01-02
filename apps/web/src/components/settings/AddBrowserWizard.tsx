@@ -64,19 +64,16 @@ const STEPS = [
   msg({ context: "step that pairs a browser with T3 Code" })`Pair`,
 ];
 
-const hostKeys = (hosts: ReadonlyArray<BrowserEnvironmentHosts>) =>
-  hosts.flatMap(({ environmentId, hosts: connected, offline = [] }) =>
-    [...connected, ...offline].map((host) => ({
-      key: `${environmentId}\n${host.clientId}`,
-      environmentId,
-      host,
-    })),
+const pairedIn = (environments: ReadonlyArray<BrowserEnvironmentHosts>) =>
+  environments.map(
+    ({ environmentId, hosts, offline = [] }) =>
+      [environmentId, new Set([...hosts, ...offline].map((host) => host.clientId))] as const,
   );
 
 interface AddBrowserProps {
   /** Where a browser could pair, this computer's environment first. */
   readonly environments: ReadonlyArray<PairingEnvironment>;
-  /** The browsers paired now, so the wizard sees a new one arrive. */
+  /** The browsers paired now, so the wizard sees a new one arrive. Only environments that reported. */
   readonly hosts: ReadonlyArray<BrowserEnvironmentHosts>;
   /** What the desktop app found on this computer; null in a browser. */
   readonly installed: ReadonlyArray<InstalledBrowser> | null;
@@ -117,8 +114,18 @@ function Steps({
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [elsewhere, setElsewhere] = useState(local === undefined);
   const [choice, setChoice] = useState<BrowserChoice | null>(null);
-  const [known] = useState(() => new Set(hostKeys(hosts).map(({ key }) => key)));
-  const added = hostKeys(hosts).find(({ key, host }) => !known.has(key) && isConnectedHost(host));
+  // What each environment had paired when it first reported, which can be after the wizard opens.
+  const [known, setKnown] = useState(() => new Map(pairedIn(hosts)));
+  const unseen = hosts.filter(({ environmentId }) => !known.has(environmentId));
+  if (unseen.length > 0) setKnown(new Map([...known, ...pairedIn(unseen)]));
+  const added = hosts
+    .flatMap(({ environmentId, hosts: connected }) =>
+      connected.map((host) => ({ environmentId, host })),
+    )
+    .find(
+      ({ environmentId, host }) =>
+        known.get(environmentId)?.has(host.clientId) === false && isConnectedHost(host),
+    );
 
   // A browser on another computer cannot open this one's own address, so the rest come first.
   const others = environments.filter((environment) => !environment.local);
@@ -130,31 +137,26 @@ function Steps({
   const install = useAtomCommand(previewEnvironment.externalBrowserInstall, {
     reportFailure: false,
   });
-  const [lastUnpacked, setUnpacked] = useState<
-    (Unpacked & { readonly target: ExternalBrowserTarget }) | null
-  >(null);
-  // Going back to pick another browser leaves the first one's folder arriving late.
-  const unpacked: Unpacked =
-    lastUnpacked !== null && lastUnpacked.target === choice?.target
-      ? lastUnpacked
-      : { status: "unpacking" };
+  // By target: going back to pick another browser leaves the first one's folder arriving late.
+  const [results, setResults] = useState<Partial<Record<ExternalBrowserTarget, Unpacked>>>({});
+  const unpacked: Unpacked = (choice && results[choice.target]) ?? { status: "unpacking" };
   /** Unpacks the extension on the environment's computer, where the browser loads it from. */
   const openInstallStep = async (target: ExternalBrowserTarget) => {
     setStep(1);
     if (elsewhere || local === undefined) return;
-    setUnpacked(null);
+    const show = (result: Unpacked) => setResults((current) => ({ ...current, [target]: result }));
+    show({ status: "unpacking" });
     const result = await install({
       environmentId: local.environmentId,
       input: { target },
     });
     if (result._tag === "Success") {
       const { directory, inApp } = result.value;
-      setUnpacked({ target, status: "unpacked", directory, inApp: inApp === true });
+      show({ status: "unpacked", directory, inApp: inApp === true });
       return;
     }
     const error = squashAtomCommandFailure(result);
-    setUnpacked({
-      target,
+    show({
       status: "failed",
       message: error instanceof Error ? error.message : null,
     });
