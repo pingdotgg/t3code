@@ -294,6 +294,13 @@ export function ChunkedMarkdown(props: {
     </div>
   );
   if (awaitingSaved) return spinner;
+  const savedIndex = saved && Math.min(saved.index, Math.max(pieces.length - 1, 0));
+  // A saved offset deep in a piece can be past its estimated height, outside what the list renders
+  // first. Keep that piece mounted so the list measures it before it settles the initial scroll.
+  const alwaysRenderedRows = [
+    ...(savedIndex === undefined ? [] : [savedIndex]),
+    ...(selectedRows ?? []),
+  ];
 
   const findText = (row: number) => {
     const piece = pieces[row];
@@ -367,12 +374,10 @@ export function ChunkedMarkdown(props: {
         key={positionKey}
         ref={listRef}
         data={pieces}
-        {...(saved && {
-          initialScrollIndex: {
-            index: Math.min(saved.index, Math.max(pieces.length - 1, 0)),
-            viewOffset: saved.viewOffset,
-          },
-        })}
+        {...(saved &&
+          savedIndex !== undefined && {
+            initialScrollIndex: { index: savedIndex, viewOffset: saved.viewOffset },
+          })}
         onScroll={() => {
           const list = listRef.current?.getState();
           if (!list) return;
@@ -383,7 +388,7 @@ export function ChunkedMarkdown(props: {
         }}
         // Rows re-render only when this changes; a new workspace revision re-mints their images.
         extraData={props.workspaceMutationId}
-        {...(selectedRows && { alwaysRender: { indices: selectedRows } })}
+        {...(alwaysRenderedRows.length > 0 && { alwaysRender: { indices: alwaysRenderedRows } })}
         keyExtractor={(_piece, index) => String(index)}
         estimatedItemSize={
           ((countLineBreaks(text) + 1) / Math.max(pieces.length, 1)) * ESTIMATED_LINE_PX
