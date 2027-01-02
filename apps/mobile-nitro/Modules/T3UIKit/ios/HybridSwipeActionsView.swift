@@ -272,8 +272,11 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     let width = actionsWidth
     let threshold = fullSwipeThreshold
     let isCompact = compact || height < Metrics.circle + Metrics.labelOffset * 2 + Metrics.labelHeight
-    let circle = isCompact ? Metrics.compactCircle : Metrics.circle
-    let showsLabel = !isCompact || height >= circle + 12
+    let showsLabel = !isCompact || height >= Metrics.compactCircle + 12
+    // An open row clips to its bounds, so a row too short for both gives the label its room first.
+    let compactCircle =
+      showsLabel ? min(Metrics.compactCircle, height - Metrics.labelHeight) : Metrics.compactCircle
+    let circle = isCompact ? compactCircle : Metrics.circle
     let stackHeight = circle + (showsLabel ? Metrics.labelHeight : 0)
     let circleTop = ((height - stackHeight) / 2).rounded()
     let stretch = max(reveal - width, 0)
@@ -635,8 +638,10 @@ private final class SwipeGapClose: NSObject {
     // An action that never removes the row (the list kept it) shows it again.
     giveUpTimer = Timer.scheduledTimer(withTimeInterval: Self.giveUpAfter, repeats: false) { [weak self] _ in
       guard let self else { return }
-      // Only while the row still waits here; a cell the list reused has nothing to give back.
-      if self.landed { self.finish() } else { self.giveUp() }
+      // Only while the row still waits here; a cell the list reused has nothing to give back,
+      // so the rows below go straight to their places.
+      if !self.landed { self.giveUp() }
+      if self.to != 0 { self.finish() }
     }
   }
 
@@ -661,8 +666,11 @@ private final class SwipeGapClose: NSObject {
     let t = min(1, (CACurrentMediaTime() - startedAt) / Self.duration)
     progress = from + (to - from) * Self.standard(CGFloat(t))
     rows.removeAll { row in
-      guard let cell = row.cell, cell.superview === list else { return true }
-      return false
+      guard let cell = row.cell else { return true }
+      guard cell.superview !== list else { return false }
+      // The list reuses the cell for another row, and nothing else clears its transform.
+      cell.layer.sublayerTransform = CATransform3DIdentity
+      return true
     }
     if !landed, rows.contains(where: { ($0.cell?.frame.minY ?? $0.top) != $0.top }) {
       landed = true

@@ -545,6 +545,8 @@ export interface ComposerDraft {
   readonly interactionMode?: ProviderInteractionMode;
   /** `/clear` armed this draft: its next message starts a fresh provider session. */
   readonly freshContext?: boolean;
+  /** `/captain` armed this new-task draft: its thread starts as a captain. */
+  readonly captain?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
   /** A new task started from a group heading: its thread joins this group. */
@@ -589,6 +591,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "runtimeMode"
   | "interactionMode"
   | "freshContext"
+  | "captain"
   | "workspaceSelection"
   | "project"
   | "group"
@@ -625,6 +628,7 @@ const ComposerDraftSchema = Schema.Struct({
   runtimeMode: Schema.optional(RuntimeModeSchema),
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
+  captain: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
   group: Schema.optional(ThreadGroupSchema),
@@ -859,6 +863,7 @@ function isEmptyDraft(draft: ComposerDraft): boolean {
     draft.runtimeMode === undefined &&
     draft.interactionMode === undefined &&
     draft.freshContext !== true &&
+    draft.captain !== true &&
     draft.workspaceSelection === undefined
   );
 }
@@ -1583,6 +1588,9 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
   await waitForComposerDraftsLoaded();
   const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
   const saved = cloud.signedOut[accountId];
+  // Most launches: the same account, with nothing to restore or save.
+  if (!saved && cloud.accountId === accountId && persistTimer === null && !persistRetryNeeded)
+    return;
   if (saved) {
     if (!(await threadOutboxManager.load()))
       throw new Error((await getMessages())(msg("Could not restore queued messages.")));
@@ -2223,6 +2231,7 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&
     a.freshContext === b.freshContext &&
+    a.captain === b.captain &&
     a.workspaceSelection === b.workspaceSelection
   );
 }
@@ -2253,6 +2262,7 @@ export function undoComposerDraftMergeState(
       | "runtimeMode"
       | "interactionMode"
       | "freshContext"
+      | "captain"
       | "workspaceSelection",
   >(
     key: K,
@@ -2274,6 +2284,7 @@ export function undoComposerDraftMergeState(
     runtimeMode: undoSetting("runtimeMode"),
     interactionMode: undoSetting("interactionMode"),
     freshContext: undoSetting("freshContext"),
+    captain: undoSetting("captain"),
     workspaceSelection: undoSetting("workspaceSelection"),
   };
   return withComposerDraft(current, draftKey, draft);
@@ -2571,7 +2582,7 @@ export const composerDraftUploadSourcesAtom = Atom.make((get): ComposerDraftUplo
 
 type ComposerDraftSettings = Pick<
   ComposerDraft,
-  "modelSelection" | "runtimeMode" | "interactionMode" | "freshContext"
+  "modelSelection" | "runtimeMode" | "interactionMode" | "freshContext" | "captain"
 >;
 const EMPTY_DRAFT_SETTINGS: ComposerDraftSettings = {};
 const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
@@ -2582,6 +2593,7 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
       runtimeMode: draft.runtimeMode,
       interactionMode: draft.interactionMode,
       freshContext: draft.freshContext,
+      captain: draft.captain,
     };
   }).pipe(
     Atom.withEquality(
@@ -2589,7 +2601,8 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
         a.modelSelection === b.modelSelection &&
         a.runtimeMode === b.runtimeMode &&
         a.interactionMode === b.interactionMode &&
-        a.freshContext === b.freshContext,
+        a.freshContext === b.freshContext &&
+        a.captain === b.captain,
     ),
   ),
 );

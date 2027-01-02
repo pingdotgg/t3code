@@ -22,7 +22,7 @@ import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { textDirection } from "~/textDirection";
 import { SidebarEnvironmentFilter } from "./SidebarEnvironmentFilter";
 import { ProjectRowActions } from "../ProjectComboboxRow";
-import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
+import { ProjectEnvironmentBadge, ProjectOfflineLabel } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import {
@@ -351,7 +351,7 @@ export function SidebarProjectScopeMenu({
             ) {
               event.preventDefault();
               event.stopPropagation();
-              toggleProjectGroupPin(project);
+              if (!event.repeat) toggleProjectGroupPin(project);
               return;
             }
             if (
@@ -447,6 +447,7 @@ export function SidebarProjectScopeMenu({
                 >
                   {label}
                 </span>
+                {project?.offline ? <ProjectOfflineLabel /> : null}
                 {project && showProjectEnvironments ? (
                   <ProjectEnvironmentBadge
                     group={project}

@@ -606,6 +606,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   // Each update lands in its own directory. Best effort: what stays is checked again on the next
   // start or update.
   const pruneNow = Effect.gen(function* () {
+    if (!(yield* fs.exists(activePath))) return;
     const active = yield* readRecord(activePath, ActiveRelease);
     const superseded: Array<string> = [];
     for (const entry of yield* fs.readDirectory(managedDirectory)) {
@@ -630,6 +631,14 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const pruneInactiveReleases = options.deleteUnusedReleases
     ? pruneNow.pipe(Effect.interruptible, Effect.forkIn(serviceScope), Effect.asVoid)
     : pruneNow;
+
+  // install creates the root before downloading, so a failed install can leave it empty.
+  // An unreadable root remains removable.
+  const holdsManagedRuntime = Effect.gen(function* () {
+    if (!(yield* fs.exists(managedDirectory))) return false;
+    const entries = yield* fs.readDirectory(managedDirectory).pipe(Effect.option);
+    return Option.isNone(entries) || entries.value.length > 0;
+  });
 
   const install = Effect.fn("CodexInstallation.install")(
     function* (release: CodexReleaseAsset) {
@@ -885,20 +894,25 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         yield* SubscriptionRef.set(state, next);
         const work = (release ? install(release) : reverify()).pipe(
           Effect.onError((cause) =>
-            SubscriptionRef.update(state, (value) => {
-              if (value.operationId !== operationId || value.phase === "succeeded") return value;
-              const error = Cause.findErrorOption(cause);
-              const cancelled = Cause.hasInterruptsOnly(cause);
-              return {
-                ...value,
-                phase: cancelled ? "cancelled" : "failed",
-                message: cancelled
-                  ? "Installation cancelled. The previous runtime is unchanged."
-                  : Option.isSome(error)
-                    ? error.value.detail
-                    : "Could not finish the Codex installation. Check disk space and directory access.",
-              } satisfies ProviderInstallState;
-            }),
+            SubscriptionRef.updateEffect(state, (value) =>
+              Effect.gen(function* () {
+                if (value.operationId !== operationId || value.phase === "succeeded") return value;
+                const error = Cause.findErrorOption(cause);
+                const cancelled = Cause.hasInterruptsOnly(cause);
+                return {
+                  ...value,
+                  phase: cancelled ? "cancelled" : "failed",
+                  canRemove: yield* holdsManagedRuntime.pipe(
+                    Effect.orElseSucceed(() => value.canRemove),
+                  ),
+                  message: cancelled
+                    ? "Installation cancelled. The previous runtime is unchanged."
+                    : Option.isSome(error)
+                      ? error.value.detail
+                      : "Could not finish the Codex installation. Check disk space and directory access.",
+                } satisfies ProviderInstallState;
+              }),
+            ),
           ),
           Effect.ignoreCause,
           Effect.ensuring(
@@ -985,7 +999,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
 
   yield* Effect.gen(function* () {
     // Shared-home installs do not refresh parent mtimes; remove only staging directories far older than the 45-minute download cap.
-    let canRemove = false;
+    // Keep the empty root to avoid racing new staging directories.
     if (yield* fs.exists(managedDirectory)) {
       const entries = yield* fs
         .readDirectory(managedDirectory)
@@ -1003,10 +1017,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         if (now - modifiedAt < STAGING_STALE_AFTER_MS) continue;
         yield* fs.remove(target, { recursive: true, force: true }).pipe(Effect.ignore);
       }
-      // Keep the empty root to avoid racing new staging directories; unreadable roots remain removable.
-      const remaining = yield* fs.readDirectory(managedDirectory).pipe(Effect.option);
-      canRemove = Option.isNone(remaining) || remaining.value.length > 0;
     }
+    const canRemove = yield* holdsManagedRuntime;
     yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
     if (yield* reuseLocal()) return;
     if (!(yield* fs.exists(activePath))) return;

@@ -1,4 +1,9 @@
-import { usageLimitsShowUsedAtom } from "../../state/preferences";
+import {
+  saveMobilePreferences,
+  usageLimitsShowOtherModelsAtom,
+  usageLimitsShowUsedAtom,
+} from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -8,7 +13,7 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  displayLimitWindows,
+  limitPageWindows,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -31,6 +36,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Menu } from "../../components/ui/Menu";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -572,6 +578,8 @@ export function UsageLimitsSection({
   readonly wide?: boolean;
 }) {
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
+  const showOtherModels = useAtomValue(usageLimitsShowOtherModelsAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const presentations = useAtomValueWhileVisible(
     environmentPresentations.presentationsWithProvidersAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
@@ -626,7 +634,7 @@ export function UsageLimitsSection({
         </View>
       ))}
       {pools.map((pool) => {
-        const windows = displayLimitWindows(pool);
+        const { windows, hasOtherModels } = limitPageWindows(pool, showOtherModels);
         const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
         const provider = providerClients.get(pool.driver)?.label ?? pool.driver;
         const account = single && accountName(single, m);
@@ -653,6 +661,32 @@ export function UsageLimitsSection({
               <View className="flex-row items-center gap-1" accessible accessibilityLabel={credits}>
                 <SymbolView name="ticket" size={13} tintColorClassName="accent-icon" />
                 <Text className="text-sm font-t3-medium tabular-nums text-foreground">{count}</Text>
+              </View>
+            ) : null}
+            {hasOtherModels ? (
+              // Android presses the menu's own wrapper, so the margins must sit outside it.
+              <View className="-my-[13px] -me-[13px] android:-my-[15px] android:-me-[15px]">
+                <Menu
+                  actions={[
+                    {
+                      id: "other-models",
+                      title: gt`Other models`,
+                      state: showOtherModels ? "on" : "off",
+                    },
+                  ]}
+                  isAnchoredToRight
+                  onPressAction={() =>
+                    void savePreferences({ usageLimitsShowOtherModels: !showOtherModels })
+                  }
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`More actions`}
+                    className="size-[44px] items-center justify-center active:opacity-60 android:size-[48px]"
+                  >
+                    <SymbolView name="ellipsis" size={18} tintColorClassName="accent-icon" />
+                  </Pressable>
+                </Menu>
               </View>
             ) : null}
           </View>
