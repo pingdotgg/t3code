@@ -8,7 +8,20 @@ import type * as Undici from "undici";
 
 // undici is external to the CLI bundle; Node single-executables can load it from disk only with require.
 const requireUndici = NodeModule.createRequire(import.meta.url);
-export const loadUndici = () => requireUndici("undici") as typeof Undici;
+export const loadUndici = () => {
+  const builtin = (globalThis as Record<symbol, object | undefined>)[
+    Symbol.for("undici.globalDispatcher.1")
+  ];
+  const undici = requireUndici("undici") as typeof Undici;
+  // Loading undici 8 on Node 24 replaces Node's global dispatcher, and with it the proxy settings.
+  if (
+    builtin?.constructor.name === "EnvHttpProxyAgent" &&
+    undici.getGlobalDispatcher().constructor.name !== "EnvHttpProxyAgent"
+  ) {
+    undici.setGlobalDispatcher(makeHttp1Dispatcher(undici, {}, {}));
+  }
+  return undici;
+};
 
 /** Node 26 bundles h2-capable undici 8; Electron stays on HTTP/1.1 with 7. */
 export const builtinFetchUsesHttp2 = (bundledUndiciVersion: string | undefined) =>
