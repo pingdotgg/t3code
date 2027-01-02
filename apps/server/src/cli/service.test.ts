@@ -172,6 +172,7 @@ it.layer(layerTest)("service commands", (it) => {
         ),
       );
       expect(uninstalls).toEqual(input.removed);
+      expect(yield* fs.exists(`${baseDir}/userdata`)).toBe(false);
       expect(output).toContain(input.otherHome ? "--base-dir '/home/me/.t3'" : "Removed");
     }),
   );
