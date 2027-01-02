@@ -34,7 +34,11 @@ export function CustomSnoozeDialogHost() {
 export function CaptainIconDialogHost() {
   const captain = useCaptainIconDialog((state) => state.captain);
   if (captain === null) return null;
-  const close = () => useCaptainIconDialog.setState({ captain: null });
+  // A save that ends after another dialog opened must not close that one.
+  const close = () =>
+    useCaptainIconDialog.setState((state) =>
+      state.captain === captain ? { captain: null } : state,
+    );
   return (
     <DialogWindow onWindowClosed={close}>
       <Suspense fallback={null}>

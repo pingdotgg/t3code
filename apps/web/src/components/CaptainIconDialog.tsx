@@ -96,7 +96,7 @@ export default function CaptainIconDialog(props: {
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
-            <div className="space-y-4">
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
               <div className="flex h-10 items-center gap-2 rounded-lg border border-border/60 px-2.5 text-sm font-medium">
                 {shown ? <CaptainIcon icon={shown} className="size-4.5" /> : null}
                 <span className="min-w-0 flex-1 truncate" dir={textDirection(thread.title)}>
@@ -152,7 +152,7 @@ export default function CaptainIconDialog(props: {
                   preview={null}
                 />
               ) : null}
-            </div>
+            </fieldset>
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
