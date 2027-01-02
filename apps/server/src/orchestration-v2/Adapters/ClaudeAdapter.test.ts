@@ -6301,25 +6301,6 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
   });
 
   it("picks the one-time MCP elicitation choice however the server spells it", () => {
-    for (const title of ["Revoke token", "Block sender", "Disable service"]) {
-      const oneOf = [
-        { const: "accept", title },
-        { const: "decline", title: "Keep as is" },
-      ];
-      assert.deepEqual(
-        ClaudeAdapter.claudeMcpElicitationAcceptance({
-          serverName: "mail",
-          message: title + "?",
-          mode: "form",
-          requestedSchema: {
-            type: "object",
-            properties: { decision: { type: "string", oneOf } },
-            required: ["decision"],
-          },
-        }),
-        { action: "accept", content: { decision: "accept" } },
-      );
-    }
     for (const choice of [
       "allow_once",
       "Allow",

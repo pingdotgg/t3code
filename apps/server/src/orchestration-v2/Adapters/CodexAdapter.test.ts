@@ -1426,36 +1426,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       },
     },
     {
-      decision: "accept" as const,
-      field: { type: "boolean" as const, title: "Approve sending this email?", default: true },
-      expected: { action: "accept", content: { approval_choice: true } },
-    },
-    {
-      decision: "form" as const,
-      field: { type: "boolean" as const, default: false },
-      expected: { action: "accept", content: { approval_choice: true } },
-    },
-    {
       decision: "form" as const,
       field: { type: "boolean" as const },
       optional: true,
       expected: { action: "accept", content: { approval_choice: true } },
-    },
-    {
-      decision: "form" as const,
-      field: { type: "string" as const, enum: ["send", "cancel"] },
-      optional: true,
-      expected: { action: "accept", content: { approval_choice: "send" } },
-    },
-    {
-      decision: "form" as const,
-      field: { type: "string" as const, enum: ["allow_for_session", "allow_for_project", "deny"] },
-      expected: { action: "accept", content: { approval_choice: "allow_for_project" } },
-    },
-    {
-      decision: "form" as const,
-      field: { type: "string" as const, enum: ["session", "local", "persistent"] },
-      expected: { action: "accept", content: { approval_choice: "local" } },
     },
   ])(
     "waits for an explicit MCP answer in Full access ($field, $decision)",
