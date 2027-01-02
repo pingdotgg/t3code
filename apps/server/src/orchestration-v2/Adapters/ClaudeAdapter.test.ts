@@ -2571,6 +2571,32 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         });
         assert.deepStrictEqual(sharedEnv, { PATH: "/usr/bin" });
 
+        yield* fileSystem.makeDirectory(
+          path.join(
+            home,
+            ".config/google-chrome/Default/Extensions/fcoeoabgfenejglbffodgkkbkcdhcgfn",
+          ),
+          { recursive: true },
+        );
+        // macOS privacy can deny listing the browser folder while exact paths stay readable.
+        const unlistable = yield* opened().pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fileSystem,
+            readDirectoryEntries: (root) =>
+              root === path.join(home, ".config/google-chrome")
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "PermissionDenied",
+                      module: "FileSystem",
+                      method: "readDirectoryEntries",
+                      pathOrDescriptor: root,
+                    }),
+                  )
+                : fileSystem.readDirectoryEntries(root),
+          }),
+        );
+        assert.strictEqual(unlistable.env?.CLAUDE_CODE_ENABLE_CFC, "1");
+
         const reading = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const stalled = yield* opened().pipe(

@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -93,17 +94,24 @@ export const hasClaudeInChromeExtension = Effect.fn("hasClaudeInChromeExtension"
   const path = yield* Path.Path;
   const roots = browserDataRoots(host.platform, host.home, host.environment, path);
   for (const root of roots) {
-    const entries = yield* probeRead(fileSystem.readDirectoryEntries(root)).pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
-    if (!entries) continue;
+    const listing = yield* probeRead(fileSystem.readDirectoryEntries(root)).pipe(Effect.result);
+    if (Result.isFailure(listing) && listing.failure.reason._tag === "NotFound") continue;
+    // macOS privacy can deny listing the folder while exact paths inside it stay readable.
+    const profiles = Result.isSuccess(listing)
+      ? directoryCandidateNames(listing.success).filter(isProfileFolder)
+      : ["Default"];
     // Opera keeps its one profile in the data folder itself.
-    const profiles = directoryCandidateNames(entries).filter(isProfileFolder);
     for (const profile of ["", ...profiles]) {
       const extension = path.join(root, profile, "Extensions", CLAUDE_IN_CHROME_EXTENSION_ID);
       if (yield* probeRead(fileSystem.exists(extension)).pipe(Effect.orElseSucceed(() => false))) {
         return true;
       }
+    }
+    if (Result.isFailure(listing)) {
+      yield* Effect.logWarning("Could not list a browser folder to look for Claude in Chrome", {
+        folder: root,
+        reason: listing.failure.reason._tag,
+      });
     }
   }
   return false;
