@@ -1,5 +1,7 @@
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2TurnItemJson } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
@@ -8,6 +10,9 @@ import {
 } from "@t3tools/shared/toolOutput";
 
 import { openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
+
+const encodeTurnItem = Schema.encodeSync(OrchestrationV2TurnItemJson);
+const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 
 describe("openCodeToolOutput", () => {
   it("preserves inline raster file content and leaves other files unserved", () => {
@@ -291,5 +296,48 @@ describe("openCodeToolTurnItem", () => {
         { fileName: "/repo/src/two.ts", line: 1, preview: "export const second = 2;" },
       ],
     });
+  });
+
+  it("keeps edge spaces in file paths through the wire codec", () => {
+    const base = {
+      id: TurnItemId.make("tool-item"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed" as const,
+      title: "tool",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-12-16T00:00:00Z"),
+    };
+    const overWire = (tool: Parameters<typeof openCodeToolTurnItem>[1]) =>
+      decodeTurnItem(encodeTurnItem(openCodeToolTurnItem(base, tool)));
+
+    expect(
+      overWire({
+        name: "apply_patch",
+        input: { patchText: "*** Begin Patch" },
+        output: "Success.",
+        completedMetadata: {
+          files: [{ filePath: " old.ts ", type: "move", movePath: " moved.ts " }],
+        },
+      }),
+    ).toMatchObject({
+      fileName: " moved.ts ",
+      changes: [{ path: " moved.ts ", oldPath: " old.ts " }],
+    });
+    expect(
+      overWire({
+        name: "glob",
+        input: { path: " src " },
+        output: " src /a.ts",
+        completedMetadata: undefined,
+      }),
+    ).toMatchObject({ results: [{ fileName: " src " }] });
   });
 });
