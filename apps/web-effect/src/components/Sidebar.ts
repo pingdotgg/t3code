@@ -132,7 +132,12 @@ import {
   sidebarMenuMessages,
   UndoNotice,
 } from "./sidebar/SidebarOverlays.ts";
-import { type PopoutMenuResult, SidebarPopoutMenu } from "./sidebar/popoutMenu.ts";
+import {
+  type PopoutDialogArgs,
+  type PopoutMenuResult,
+  SidebarPopoutDialog,
+  SidebarPopoutMenu,
+} from "./sidebar/popoutMenu.ts";
 import { CustomSnoozeDialog } from "./CustomSnoozeDialog.ts";
 import {
   DragBoundary,
@@ -1047,6 +1052,25 @@ function sidebarMenu(
     );
 }
 
+/** A dialog a pop-out's menu opened, drawn in that window. */
+function popoutDialog(
+  h: Html.H<SidebarMessage>,
+  popout: ScopedThreadRef,
+  locale: string,
+  dialog: Omit<PopoutDialogArgs, "popout" | "locale">,
+) {
+  return h.div
+    .key(
+      `popout-dialog:${dialog.confirm === undefined ? "snooze" : "confirm"}:${threadKey(popout)}`,
+    )
+    .attr("hidden", "")
+    .onMount(
+      SidebarPopoutDialog({ popout, locale, ...dialog }).pipe(
+        Mount.map((message: SidebarMessage) => message),
+      ),
+    );
+}
+
 export const SidebarNoDeps = SidebarDef.make({
   init: () => {
     return {
@@ -1158,13 +1182,19 @@ export const SidebarNoDeps = SidebarDef.make({
     DroppedOnGroupHeading: ($, { groupId, section, dragged }) =>
       $.combine(droppedOnGroupHeading(groupId, section, dragged)),
     DroppedGroup: ($, input) => $.combine(droppedGroup(input)),
-    // Only that thread's menu: the sidebar's selection is not what was right-clicked.
+    // Only that thread's menu: the sidebar's selection is not what was right-clicked. As
+    // apps/web's origin menu, it has no title to edit, so Rename is off.
     ReceivedThreadMenuRequest: ($, { thread, x, y, popout }) =>
       $.evolve({
-        menu:
-          popout === undefined
-            ? threadMenuOf([], thread, x, y)
-            : { target: "thread", thread, x, y, submenu: null, popout },
+        menu: {
+          target: "thread",
+          thread,
+          x,
+          y,
+          submenu: null,
+          origin: true,
+          ...(popout === undefined ? {} : { popout }),
+        },
       }),
     ReceivedGroupRequest: ($, { threads }) =>
       $.evolve({ groupDialog: { kind: "add", threads, group: null, name: "" } }),
@@ -3060,7 +3090,12 @@ export const SidebarNoDeps = SidebarDef.make({
                 wokeAtUnseen(snoozeThread, derived.now) !== null,
             ),
           model.guestShare !== null && GuestShareDialog(h, m, model.guestShare),
-          model.confirm !== null && ConfirmDialog(h, m, model.confirm),
+          model.confirm !== null &&
+            (model.confirm.popout === undefined
+              ? ConfirmDialog(h, m, model.confirm)
+              : popoutDialog(h, model.confirm.popout, h.reads.i18n.locale, {
+                  confirm: model.confirm,
+                })),
           model.groupDialog != null &&
             ThreadGroupDialog(
               h,
@@ -3071,7 +3106,12 @@ export const SidebarNoDeps = SidebarDef.make({
                 model.groupDialog.group?.id,
               ),
             ),
+          model.customSnooze?.popout !== undefined &&
+            popoutDialog(h, model.customSnooze.popout, h.reads.i18n.locale, {
+              customSnoozeOpenedAt: appClockMs(h.reads.now),
+            }),
           model.customSnooze !== null &&
+            model.customSnooze.popout === undefined &&
             CustomSnoozeDialog(h, {
               key: "custom-snooze",
               props: { openedAt: appClockMs(h.reads.now) },

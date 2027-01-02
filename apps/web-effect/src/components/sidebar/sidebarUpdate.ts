@@ -1523,7 +1523,7 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
       canToggleUnread:
         !isUnreadThread(thread) &&
         !ctx.model.readOnlyEnvironments.includes(thread.ref.environmentId),
-      canRename: true,
+      canRename: menu.origin !== true,
       snoozePresets: presets,
       canShareWithGuest: ctx.model.guestSharingEnvironments.includes(thread.ref.environmentId),
       // Subagent threads are never sidebar rows.
@@ -1653,7 +1653,27 @@ const closeAndEmit = (...events: ReadonlyArray<SidebarEvents>) =>
  * A menu item pressed. `menu` is the menu it belongs to, when that isn't the open one: a submenu's
  * item names its menu itself.
  */
+/**
+ * A choice in a pop-out's menu opens its dialog in that window, as apps/web's DialogWindow opens
+ * in the window the user is working in.
+ */
 export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
+  SidebarDef.update(($) => {
+    const open = menu ?? $.model.menu;
+    const popout = open?.target === "thread" || open?.target === "bulk" ? open.popout : undefined;
+    if (popout === undefined) return $.combine(pressedMenuItemHere(menuItemId, menu));
+    const before = $.model;
+    return $.combine(pressedMenuItemHere(menuItemId, menu), ($) =>
+      $.evolve({
+        confirm: (confirm) =>
+          confirm !== null && before.confirm === null ? { ...confirm, popout } : confirm,
+        customSnooze: (snooze) =>
+          snooze !== null && before.customSnooze === null ? { ...snooze, popout } : snooze,
+      }),
+    );
+  });
+
+const pressedMenuItemHere = (menuItemId: string, menu?: SidebarMenu) =>
   SidebarDef.update(($) => {
     const ctx = ctxFor($);
     const open = menu ?? $.model.menu;
