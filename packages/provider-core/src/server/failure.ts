@@ -400,7 +400,7 @@ function replaceUnsafeControlCharacters(value: string): string {
 // end of the line: an unrecognised shape loses trailing text instead of keeping a cookie.
 const QUOTED = String.raw`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`;
 const COOKIE_HEADER_VALUE = new RegExp(
-  String.raw`((?<![\w-])(?:set-)?cookie\\?["']?\s*[:=]\s*)(?:\[(?:${QUOTED}|[^\]"'])*\]|${QUOTED}|\\"(?:(?!\\").)*\\"|[^\r\n]*)`,
+  String.raw`((?<![\w-])(?:set-)?cookie\\?["']?\s*[:=]\s*)(?:\[(?:${QUOTED}|[^\]"'])*\]|${QUOTED}|[^\r\n]*)`,
   "giu",
 );
 

@@ -76,8 +76,10 @@ it("redacts cookie headers in every shape a provider error carries them", () => 
     '{"cookie":[REDACTED],"set-cookie":[REDACTED],"message":"unauthorized"}',
   );
   assert.equal(
-    redacted('body: {\\"cookie\\":\\"sid=nested-value\\",\\"message\\":\\"unauthorized\\"}'),
-    'body: {\\"cookie\\":[REDACTED],\\"message\\":\\"unauthorized\\"}',
+    redacted(
+      'body: {\\"cookie\\":\\"session=\\\\\\"nested-value\\\\\\"; csrf=second-value\\",\\"message\\":\\"unauthorized\\"}\nstatus 401',
+    ),
+    'body: {\\"cookie\\":[REDACTED]\nstatus 401',
   );
   assert.equal(redacted('{"set-cookie":["sid=cut-off'), '{"set-cookie":[REDACTED]');
 });
