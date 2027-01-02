@@ -15,6 +15,8 @@ import { thread } from "../testkit/FakeServer.ts";
 import { makeBrowserApp } from "../testkit/PlayApp.ts";
 import { savedRightPanels } from "../testkit/fixtures/RightPanel.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
+import * as Timeline from "../testkit/fixtures/Timeline.ts";
+import { NodeId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 
 const SETUP = { timeout: 30_000 };
 
@@ -324,6 +326,81 @@ it.live(
                 isOpen: true,
               },
             }),
+          },
+        }).pipe(Layer.merge(appHostLayer)),
+      ),
+    ),
+);
+
+it.live(
+  "a digit pressed while the command palette first loads leaves a question's options alone, as apps/web (#70045)",
+  () =>
+    Effect.gen(function* () {
+      yield* mountApp;
+      const sqlite = () =>
+        [...document.querySelectorAll<HTMLElement>("button[aria-pressed]")].find((button) =>
+          button.textContent?.startsWith("SQLite"),
+        );
+      yield* step(() =>
+        expect.poll(() => sqlite()?.getAttribute("aria-pressed"), SETUP).toBe("false"),
+      );
+      (document.activeElement as HTMLElement | null)?.blur();
+      pressMod(document.body, "k");
+      // Before the palette's module has loaded.
+      yield* step(() => userEvent.keyboard("1"));
+      yield* step(() =>
+        expect
+          .poll(() => document.querySelector('input[placeholder^="Search commands"]'), SETUP)
+          .not.toBeNull(),
+      );
+      expect(sqlite()?.getAttribute("aria-pressed")).toBe("false");
+    }).pipe(
+      Effect.provide(
+        makeBrowserApp({
+          url: "/local/thread-1",
+          primary: {
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Asking thread" })],
+            },
+            threads: {
+              timelines: {
+                "thread-1": {
+                  projection: {
+                    runtimeRequests: [
+                      {
+                        id: RuntimeRequestId.make("req-open"),
+                        nodeId: NodeId.make("node-question"),
+                        providerTurnId: null,
+                        nativeRequestRef: null,
+                        kind: "user_input" as const,
+                        status: "pending" as const,
+                        responseCapability: { type: "message" as const },
+                        createdAt: Timeline.at(1),
+                        resolvedAt: null,
+                      },
+                    ],
+                    visibleTurnItems: [
+                      Timeline.item("thread-1", 1, {
+                        id: "question-card",
+                        type: "user_input_request",
+                        status: "running",
+                        completedAt: null,
+                        requestId: RuntimeRequestId.make("req-open"),
+                        questions: [
+                          {
+                            id: "db",
+                            header: "Database",
+                            question: "Which database?",
+                            options: [{ label: "SQLite", description: "Local" }],
+                            allowCustomAnswer: true,
+                          },
+                        ],
+                      }),
+                    ],
+                  },
+                },
+              },
+            },
           },
         }).pipe(Layer.merge(appHostLayer)),
       ),

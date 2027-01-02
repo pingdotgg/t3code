@@ -681,8 +681,10 @@ export function AppView(
       ...(project?.faviconPath ? { projectFaviconPath: project.faviconPath } : {}),
       scripts: project?.scripts,
       modelOptions: modelOptionsFor(ref.environmentId),
-      diffPanelOpen: activeThread !== null && rightPanelOpenIn(model.panels, key),
-      diffPanelMounted: activeThread !== null && rightPanelOpenedIn(model.panels, key),
+      // apps/web's Settings and Usage are dialogs over the thread, which keeps its right panel.
+      diffPanelOpen: (activeThread !== null || overlaid) && rightPanelOpenIn(model.panels, key),
+      diffPanelMounted:
+        (activeThread !== null || overlaid) && rightPanelOpenedIn(model.panels, key),
       terminalOpen: terminalOpenIn(model.panels, key),
       terminalMounted: terminalOpenedIn(model.panels, key),
       theme: model.theme,
@@ -1422,6 +1424,13 @@ export function AppView(
           CommandPalette(h, {
             props: paletteProps(model.commandPaletteOpen && !paletteOpenInPopout(model)),
             onEmit: paletteMessageOf,
+            // apps/web's isCommandPaletteOpen: keys pressed while its first open loads the palette
+            // are the palette's, so nothing behind it, such as a question's digit, takes them.
+            fallback: () =>
+              h.dialog
+                .modal(model.commandPaletteOpen && !paletteOpenInPopout(model))
+                .attr("aria-label", m(msg("Command palette")))
+                .class("opacity-0 backdrop:bg-transparent"),
           }),
       )
   );

@@ -12,12 +12,14 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import * as Deferred from "effect/Deferred";
+import type { CommandsOptions } from "../testkit/server/Commands.ts";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
 import { AppRoute, threadRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
-import { storedLocally } from "../testkit/FakeBrowser.ts";
+import { storedLocally, writeFromAnotherTab } from "../testkit/FakeBrowser.ts";
 import { HtmlRenderEvent, MountHtmlRender } from "../src/components/thread/frames.ts";
 import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import type { PromptEditorEvent } from "../src/components/composer/promptEditor/PromptEditor.ts";
@@ -151,6 +153,7 @@ const sideChatTurn = {
 const openSideChat = (
   sideTurn: typeof sideChatTurn = sideChatTurn,
   desktop?: PlayAppOptions["desktop"],
+  commands?: CommandsOptions,
 ) =>
   Layer.mergeAll(
     makePlayApp({
@@ -165,6 +168,7 @@ const openSideChat = (
         }),
       },
       primary: {
+        ...(commands === undefined ? {} : { commands }),
         shell: {
           threads: [
             thread({ id: "thread-1", projectId: "proj-1", title: "Timeline thread" }),
@@ -237,6 +241,64 @@ it.effect(
       assert.isDefined(server.shell.thread(SIDE));
       const { local = {} } = yield* storedLocally;
       assert.include(local["t3code:closed-views:v2"] ?? "", `"threadId":"${SIDE}"`);
+    }).pipe(Effect.provide(openSideChat({ runs: [], messages: [], visibleTurnItems: [] }))),
+);
+
+const sidePrompt = Locator.inside(
+  Locator.attr("data-side-chat-pane"),
+  Locator.attr("data-composer-prompt", "true"),
+);
+const closeSideChat = HtmlLocator.role("button", { name: /^Close( side chat)?$/ });
+const savedSideDrafts = (drafts: Readonly<Record<string, unknown>>) =>
+  JSON.stringify({
+    state: {
+      draftsByThreadKey: drafts,
+      draftThreadsByThreadKey: {},
+      logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+    },
+    version: 9,
+  });
+
+it.effect(
+  "closing a side chat keeps it while another tab holds its draft, as apps/web (#70294)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.expect(sidePrompt).toExist();
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited("Mine"));
+      yield* TestClock.adjust("300 millis");
+      yield* writeFromAnotherTab(
+        "t3code:composer-drafts:v1",
+        savedSideDrafts({
+          [`${PRIMARY_ENVIRONMENT_ID}:${SIDE}`]: { prompt: "From the other tab", attachments: [] },
+        }),
+      );
+      // This tab clears its own and closes before the composer's next save.
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited(""));
+      yield* play.click(closeSideChat);
+      yield* play.expect(sideChatTab).toBeAbsent();
+      assert.isDefined(server.shell.thread(SIDE));
+    }).pipe(Effect.provide(openSideChat({ runs: [], messages: [], visibleTurnItems: [] }))),
+);
+
+it.effect(
+  "closing a side chat right after clearing its draft here discards it, as apps/web (#70294)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.expect(sidePrompt).toExist();
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited("Check the clamp bounds"));
+      yield* TestClock.adjust("300 millis");
+      // Cleared, and closed before the composer's next save.
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited(""));
+      yield* play.click(closeSideChat);
+      yield* play.expect(sideChatTab).toBeAbsent();
+      yield* TestClock.adjust("300 millis");
+      assert.isUndefined(server.shell.thread(SIDE));
     }).pipe(Effect.provide(openSideChat({ runs: [], messages: [], visibleTurnItems: [] }))),
 );
 
@@ -421,4 +483,82 @@ it.effect(
       assert.deepStrictEqual(yield* attached("thread-1"), ["shot.png"]);
     }).pipe(Effect.provide(openSideChat(sideChatTurn, captures.desktop)));
   },
+);
+
+it.effect(
+  "closing a side chat while typing keeps its draft and the side chat, as apps/web (#70038)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.expect(sidePrompt).toExist();
+      // Closed before typing pauses.
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited("Check the clamp bounds"));
+      yield* play.click(closeSideChat);
+      yield* play.expect(sideChatTab).toBeAbsent();
+      assert.isDefined(server.shell.thread(SIDE));
+      const { local = {} } = yield* storedLocally;
+      assert.include(local["t3code:composer-drafts:v1"] ?? "", "Check the clamp bounds");
+    }).pipe(Effect.provide(openSideChat({ runs: [], messages: [], visibleTurnItems: [] }))),
+);
+
+const messageArrives = Deferred.makeUnsafe<void>();
+
+it.effect(
+  "closing a side chat while its first message is on its way keeps the side chat, as apps/web (#70038)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.expect(sidePrompt).toExist();
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited("Check the clamp bounds"));
+      yield* play.keydown(sidePrompt, "Enter", { code: "Enter" });
+      yield* play.mounted(sidePrompt, MountPromptEditor, {
+        _tag: "SubmitRequested",
+        seq: 1,
+        value: "Check the clamp bounds",
+        cursor: 22,
+      });
+      assert.lengthOf(server.commands.messages(), 1);
+      yield* play.click(closeSideChat);
+      yield* play.expect(sideChatTab).toBeAbsent();
+      yield* Deferred.succeed(messageArrives, undefined);
+      yield* TestClock.adjust("300 millis");
+      assert.isDefined(server.shell.thread(SIDE));
+      assert.deepStrictEqual(
+        server.commands.messages().map((message) => message.text),
+        ["Check the clamp bounds"],
+      );
+      // The sent message is not left behind as a draft.
+      const { local = {} } = yield* storedLocally;
+      assert.notInclude(local["t3code:composer-drafts:v1"] ?? "", "Check the clamp bounds");
+    }).pipe(
+      Effect.provide(
+        openSideChat({ runs: [], messages: [], visibleTurnItems: [] }, undefined, {
+          decide: (command) =>
+            command.type === "message.dispatch" ? Deferred.await(messageArrives) : Effect.void,
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "keys pressed as Settings opens over a thread stay out of its side chat's draft, as apps/web (#69879)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const inertPrompt = Locator.inside(
+        Locator.attr("data-side-chat-pane"),
+        Locator.inside(Locator.attr("inert"), Locator.attr("data-composer-prompt", "true")),
+      );
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.expect(sidePrompt).toExist();
+      yield* play.expect(inertPrompt).toBeAbsent();
+      yield* (yield* Router.Router).push(
+        AppRoute.SettingsSection({ params: { section: "general" } }),
+      );
+      yield* play.expect(inertPrompt).toExist();
+    }).pipe(Effect.provide(openSideChatApp)),
 );

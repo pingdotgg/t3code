@@ -1292,7 +1292,12 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
           );
           return Component.noop;
         }
-        const send = api.sendPrompt(input).pipe(
+        const sendingKey = queuedKey ?? directKey;
+        const send = (
+          sendingKey === undefined
+            ? api.sendPrompt(input)
+            : api.keepSending(sendingKey, api.sendPrompt(input))
+        ).pipe(
           Effect.tap(() => reloadSkills),
           Effect.match({
             onSuccess: (): ComposerMessage | Component.Noop => Component.noop,
@@ -5836,24 +5841,24 @@ const pendingChipId = (entry: Pick<PendingAttachment, "type" | "id">) =>
   toKindScopedComposerContextId(entry.type, entry.id);
 
 // A queued message loaded for editing is not the thread's draft, so nothing saves over it.
-const persistKeyOf = ($: ComposerStep) =>
+const persistKeyOf = ($: Pick<ComposerStep, "model" | "props">) =>
   $.model.replacing === null ? storageKeyOf($.props) : null;
+
+const draftToSave = (model: ComposerModel) =>
+  storedDraft(
+    model.draft,
+    model.attachments,
+    model.previews,
+    model.imageBytes,
+    draftFiles(model, model.draft),
+  );
 
 /** The save of edits the autosave is still waiting on, if any. */
 const pendingDraftSave = ($: ComposerStep) => {
   const key = persistKeyOf($);
   return key === null || ($.model.unsavedEdits === 0 && $.model.saveRefused !== true)
     ? null
-    : PersistDraft.make({
-        key,
-        draft: storedDraft(
-          $.model.draft,
-          $.model.attachments,
-          $.model.previews,
-          $.model.imageBytes,
-          draftFiles($.model, $.model.draft),
-        ),
-      });
+    : PersistDraft.make({ key, draft: draftToSave($.model) });
 };
 
 const saveDraftNow = ($: ComposerStep) => {
@@ -12766,6 +12771,7 @@ export const ComposerNoDeps = ComposerDef.make({
     const model = withData(stored, queries, props);
     const onScreen = props.onScreen !== false;
     const oversized = oversizedUploads(model, props.environmentId);
+    const persistKey = persistKeyOf({ model, props });
     return [
       (oversized.length > 0 || model.limitHeld.length > 0) &&
         Subscription.make("upload-limit", JSON.stringify(oversized), () =>
@@ -12777,11 +12783,37 @@ export const ComposerNoDeps = ComposerDef.make({
         replyTo: model.replyTo,
       }),
       // Typing saves once it pauses: each edit is a new key, which restarts the wait. A closing tab
-      // is hidden first, which saves what is left.
+      // is hidden first, and a composer that goes away saves what is left.
       model.unsavedEdits > 0 &&
         Subscription.make("draft-autosave", model.unsavedEdits, () =>
           Stream.fromEffect(
-            Effect.as(Effect.sleep(DRAFT_SAVE_DELAY), ComposerMessage.PausedTyping()),
+            Effect.gen(function* () {
+              if (persistKey !== null) {
+                yield* (yield* ComposerApi.ComposerApi).holdUnsavedEdits(persistKey, () =>
+                  draftToSave(model),
+                );
+              }
+              yield* Effect.sleep(DRAFT_SAVE_DELAY);
+              return ComposerMessage.PausedTyping();
+            }),
+          ),
+        ),
+      persistKey !== null &&
+        model.unsavedEdits === 0 &&
+        model.saveRefused !== true &&
+        Subscription.make("draft-edits-saved", persistKey, (key) =>
+          Stream.fromEffect(
+            Effect.gen(function* () {
+              yield* (yield* ComposerApi.ComposerApi).dropUnsavedEdits(key);
+            }),
+          ).pipe(Stream.drain),
+        ),
+      persistKey !== null &&
+        Subscription.make("draft-save-on-close", persistKey, (key) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              return (yield* ComposerApi.ComposerApi).saveUnsavedEditsOnClose(key);
+            }),
           ),
         ),
       (model.unsavedEdits > 0 || model.saveRefused === true) &&

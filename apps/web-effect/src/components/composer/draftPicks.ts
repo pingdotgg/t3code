@@ -127,22 +127,25 @@ export const SaveDraftPickOptions = Command.make(
 
 /**
  * apps/web's finalizePromotedDraftThread moves a sent draft's composer draft to the thread it
- * started, so the thread keeps the draft's model (with its traits), permissions and mode.
+ * started, so the thread keeps the draft's model (with its traits), permissions and mode, and the
+ * draft's own entry (`from`) goes.
  */
 export const CarryDraftPicks = Command.make(
   "CarryDraftPicks",
   {
     args: {
       key: Schema.String,
+      from: Schema.optionalKey(Schema.String),
       model: DraftModelPick,
       runtimeMode: RuntimeModeValue,
       interactionMode: InteractionModeValue,
     },
   },
-  ({ key, model, runtimeMode, interactionMode }) =>
+  ({ key, from, model, runtimeMode, interactionMode }) =>
     Effect.sync(() => {
       writeDraftPick(key, { model, interactionMode });
       updateDraftEntry(key, (entry) => entryWithMode(entry, "runtimeMode", runtimeMode));
+      if (from !== undefined) updateDraftEntry(from, () => ({}));
       return Component.noop;
     }),
 );

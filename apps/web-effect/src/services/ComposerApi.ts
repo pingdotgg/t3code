@@ -101,6 +101,7 @@ import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -425,8 +426,22 @@ export class ComposerApi extends Context.Service<
      * under. Both stay as they are when `to` already holds a draft of its own.
      */
     readonly moveDraft: (from: string, to: string) => Effect.Effect<void>;
-    /** Part of apps/web's draftHasUnsentWork: content, context, review comments or pasted keys. */
+    /**
+     * Part of apps/web's draftHasUnsentWork: content, context, review comments or pasted keys,
+     * in this tab's unsaved edits or in a draft another tab saved.
+     */
     readonly holdsUnsentWork: (key: string) => Effect.Effect<boolean>;
+    /**
+     * Runs a composer's send to the end even once the composer goes away, as apps/web's does;
+     * until it is answered, thread key `key` holds unsent work.
+     */
+    readonly keepSending: <A, E>(key: string, send: Effect.Effect<A, E>) => Effect.Effect<A, E>;
+    /** A composer's edits while they wait for typing to pause, as apps/web's store holds them. */
+    readonly holdUnsavedEdits: (key: string, draft: () => StoredDraft) => Effect.Effect<void>;
+    /** A composer with nothing left to save, after a save or a send cleared it. */
+    readonly dropUnsavedEdits: (key: string) => Effect.Effect<void>;
+    /** Runs while a composer edits `key`; once it stops, the edits still unsaved are saved. */
+    readonly saveUnsavedEditsOnClose: (key: string) => Stream.Stream<never>;
     /**
      * The composer's save: images still uploading keep their bytes in the draft, as apps/web's.
      * When storage can't hold them, the draft is kept without them; answers those images' ids,
@@ -779,9 +794,25 @@ const hasDraftContent = (draft: StoredDraft | null): draft is StoredDraft =>
   draft !== null &&
   (draft.text.trim().length > 0 || draft.attachments.length > 0 || (draft.files ?? []).length > 0);
 
+// A composer's edits not saved yet, by key: this tab's live draft, as apps/web's store keeps it.
+// Each is read only when a close or a save needs it, so typing builds none.
+const unsavedDrafts = new Map<string, () => StoredDraft>();
+
+/**
+ * Whether the saved draft is unsent work: this tab's own once its edits are saved, else one
+ * another tab changed since, as apps/web's hasComposerDraftFromAnotherTab.
+ */
+const holdsSavedDraft = (key: string) => {
+  const unsaved = unsavedDrafts.get(key);
+  if (unsaved === undefined) return hasDraftContent(readStoredDraft(key));
+  if (hasDraftContent(unsaved())) return true;
+  const stored = Option.getOrNull(draftStore(key).read());
+  return hasDraftContent(stored) && !Equal.equals(stored, draftBaselines.get(key) ?? null);
+};
+
 /** Whether a draft holds anything of the user's that moving or clearing it would lose. */
 const holdsDraft = (registry: AtomRegistry.AtomRegistry | null, key: string) =>
-  hasDraftContent(readStoredDraft(key)) ||
+  holdsSavedDraft(key) ||
   !isEmptyDraftContext(readDraftContext(key)) ||
   (registry !== null && (hasReviewComments(registry, key) || hasPendingKeys(registry, key)));
 
@@ -1379,6 +1410,8 @@ const make = Effect.gen(function* () {
   const speechPrewarm = yield* SpeechPrewarm.SpeechPrewarm;
   // Held sends outlive their composer, so they run in the service's own scope.
   const scope = yield* Effect.scope;
+  // apps/web's sendingDraftsByThreadKey: sends the server has not answered yet, by thread key.
+  const sending = new Map<string, number>();
   const environments = yield* Environments.Environments;
   const shells = yield* EnvironmentShells.EnvironmentShells;
   const servers = yield* EnvironmentServers.EnvironmentServers;
@@ -1407,6 +1440,7 @@ const make = Effect.gen(function* () {
   );
 
   const saveDraft = Effect.fn("ComposerApi.saveDraft")(function* (key: string, draft: StoredDraft) {
+    unsavedDrafts.delete(key);
     const merged = yield* mergedDraft(key, draft);
     if (Option.isNone(merged)) return;
     if (yield* writeDraft(key, merged.value))
@@ -1428,6 +1462,8 @@ const make = Effect.gen(function* () {
     key: string,
     draft: StoredDraft,
   ) {
+    const unsaved = unsavedDrafts.get(key);
+    if (unsaved !== undefined && Equal.equals(unsaved(), draft)) unsavedDrafts.delete(key);
     const merged = yield* mergedDraft(key, draft);
     if (Option.isNone(merged)) return { unsaved: [], saved: true, warn: false };
     const saved = (written: StoredDraft) =>
@@ -2775,9 +2811,37 @@ const make = Effect.gen(function* () {
     }),
     holdsUnsentWork: Effect.fn("ComposerApi.holdsUnsentWork")(function* (key: string) {
       const registry = Option.getOrNull(yield* Effect.serviceOption(AtomRegistry.AtomRegistry));
-      return holdsDraft(registry, key);
+      return holdsDraft(registry, key) || (sending.get(key) ?? 0) > 0;
+    }),
+    keepSending: Effect.fn("ComposerApi.keepSending")(function* <A, E>(
+      key: string,
+      send: Effect.Effect<A, E>,
+    ) {
+      sending.set(key, (sending.get(key) ?? 0) + 1);
+      const done = Effect.sync(() => {
+        const left = (sending.get(key) ?? 1) - 1;
+        if (left === 0) sending.delete(key);
+        else sending.set(key, left);
+      });
+      const fiber = yield* send.pipe(Effect.ensuring(done), Effect.forkIn(scope));
+      return yield* Fiber.join(fiber);
     }),
     persistDraft,
+    holdUnsavedEdits: (key, draft) =>
+      Effect.sync(() => {
+        let built: StoredDraft | undefined;
+        unsavedDrafts.set(key, () => (built ??= draft()));
+      }),
+    dropUnsavedEdits: (key) => Effect.sync(() => void unsavedDrafts.delete(key)),
+    saveUnsavedEditsOnClose: (key) =>
+      Stream.callback<never>(() =>
+        Effect.addFinalizer(() =>
+          Effect.suspend(() => {
+            const draft = unsavedDrafts.get(key);
+            return draft === undefined ? Effect.void : Effect.ignore(persistDraft(key, draft()));
+          }),
+        ),
+      ),
     listStash: readStash,
     stash,
     saveStash: Effect.fn("ComposerApi.saveStash")(function* (input) {

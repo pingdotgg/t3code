@@ -5240,6 +5240,7 @@ const ThreadViewBase = Html.component({
                                           content: ThreadTimeline(h, {
                                             props: {
                                               ...(hidden ? { onScreen: false } : {}),
+                                              ...(model.findOpen ? { followPaused: true } : {}),
                                               rows: timelineRows,
                                               threadId: h.props.threadId,
                                               theme: h.props.theme,
@@ -5333,9 +5334,13 @@ const ThreadViewBase = Html.component({
                             !hasRows && footer,
                           ),
                       ),
-                    model.followRelease === "away" &&
+                    // While find holds the list, a reply growing past it offers the way back
+                    // without letting go of the live end, as apps/web's.
+                    (model.followRelease === "away" ||
+                      (model.findOpen &&
+                        model.followRelease === "following" &&
+                        model.anchor === null)) &&
                       !model.atBottom &&
-                      !model.findOpen &&
                       snapshot !== null &&
                       snapshot.rows.length > 0 &&
                       h.div
@@ -5742,6 +5747,7 @@ const ThreadViewBase = Html.component({
                     ? {}
                     : { homeEnvironmentId: h.props.homeEnvironmentId }),
                   ...(hidden || !h.props.diffPanelOpen ? { onScreen: false } : {}),
+                  ...(h.props.overlaid === true ? { overlaid: true } : {}),
                   ...(h.props.diffPanelOpen ? {} : { open: false }),
                   ...(Option.exists(
                     AsyncResult.value(h.queries.settings),
@@ -6589,7 +6595,12 @@ function restartFind<R, L>(
 }
 
 function closeFind<R, L>(step: ThreadViewStep<R, L>) {
-  return step.evolve(closedFind);
+  // A reply that outgrew the list while find held it resumes at the live end, as apps/web's.
+  const resumes =
+    step.model.findOpen && step.model.followRelease === "following" && !step.model.atBottom;
+  return step.evolve(
+    resumes ? { ...closedFind, scrollRequest: scrollToEnd(step.model.scrollRequest) } : closedFind,
+  );
 }
 
 /** apps/web ChatView's threadFindEnabled: the server advertises `threadFind`. */
