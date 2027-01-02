@@ -152,6 +152,12 @@ const wslDistroFamily = (distroName: string): string | undefined => {
   return WSL_DISTRO_FAMILIES.find(([prefix]) => name.startsWith(prefix))?.[1] ?? "other";
 };
 
+/** The tier an event may be sent at, and the reductions seen when that tier was read. */
+export interface TelemetryConsent {
+  readonly tier: TelemetryTier;
+  readonly revoked: { readonly all: number; readonly full: number };
+}
+
 export class AnalyticsService extends Context.Service<
   AnalyticsService,
   {
@@ -163,11 +169,20 @@ export class AnalyticsService extends Context.Service<
     /**
      * Whether the event was queued to send. False when telemetry is off or the event is not
      * sent at the current tier. Only the fields `eventProjection.ts` lists for the tier are kept.
+     * With `consent` the event is sent at that tier, and only while the tier has not been reduced
+     * since, even if it is back by now.
      */
     readonly record: (
       event: string,
       properties?: Readonly<Record<string, unknown>>,
+      consent?: TelemetryConsent,
     ) => Effect.Effect<boolean>;
+
+    /**
+     * Consent as it stands now. Read it when an event happens whose properties take time to
+     * gather or whose record may be retried, so a later raise adds nothing to it.
+     */
+    readonly consent: Effect.Effect<TelemetryConsent>;
 
     /** Queues an `error.reported` at Full, once per fingerprint per hour. */
     readonly recordError: (report: AnalyticsErrorReport) => Effect.Effect<boolean>;
@@ -466,12 +481,14 @@ export const make = Effect.gen(function* () {
   });
 
   const record: AnalyticsService["Service"]["record"] = Effect.fn("AnalyticsService.record")(
-    function* (event, properties) {
-      const tier = yield* sendingTier;
-      if (tier === "off") return false;
+    function* (event, properties, consent) {
+      const current = yield* sendingTier;
+      const tier = consent?.tier ?? current;
+      if (current === "off" || tier === "off") return false;
+      if (consent !== undefined && revokedSince(consent.revoked, tier)) return false;
       const projected = projectEvent(tier, event, properties);
       if (projected === undefined) return false;
-      const before = { ...revoked };
+      const before = consent?.revoked ?? { ...revoked };
       const { installId } = yield* identity;
       if (installId === null) return false;
 
@@ -534,6 +551,12 @@ export const make = Effect.gen(function* () {
       return true;
     },
   );
+
+  // Counted before the tier is read: a reduction in between leaves the consent already spent.
+  const consent: AnalyticsService["Service"]["consent"] = Effect.gen(function* () {
+    const before = { ...revoked };
+    return { tier: yield* sendingTier, revoked: before };
+  });
 
   const recordError: AnalyticsService["Service"]["recordError"] = Effect.fn(
     "AnalyticsService.recordError",
@@ -688,6 +711,7 @@ export const make = Effect.gen(function* () {
     status: syncStatus,
     statusChanges: SubscriptionRef.changes(statusRef),
     record,
+    consent,
     recordError,
     setTier,
     flush,

@@ -13,6 +13,7 @@ export const makeTestAnalytics = (
     statusChanges: Stream.empty,
     setTier: () => Effect.die("Unexpected telemetry change"),
     record,
+    consent: Effect.succeed({ tier: "minimal", revoked: { all: 0, full: 0 } }),
     recordError: () => Effect.succeed(false),
     flush: Effect.void,
     recordOwners: () => Effect.void,

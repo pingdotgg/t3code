@@ -244,6 +244,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
+  it.effect("an event recorded under earlier consent gains nothing from a raise", () =>
+    Effect.gen(function* () {
+      const batches = yield* sentBy((analytics) =>
+        Effect.gen(function* () {
+          const minimal = yield* analytics.consent;
+          yield* analytics.setTier({ tier: "full" });
+          assert.isTrue(yield* analytics.record("provider.turn.completed", TURN, minimal));
+          yield* analytics.flush;
+          const full = yield* analytics.consent;
+          yield* analytics.setTier({ tier: "off" });
+          const off = yield* analytics.consent;
+          yield* analytics.setTier({ tier: "full" });
+          // Consent that ended, or was never given, stays spent once telemetry is back.
+          assert.isFalse(yield* analytics.record("provider.turn.completed", TURN, full));
+          assert.isFalse(yield* analytics.record("provider.turn.completed", TURN, off));
+          yield* analytics.flush;
+        }),
+      );
+      assert.deepEqual(
+        batches.map((batch) => [batch.tier, batch.events.map((event) => event.properties)]),
+        [["minimal", [{ provider: "codex", model: "custom:codex" }]]],
+      );
+    }),
+  );
+
   it.effect("Full sends the Full fields and one error report per fingerprint", () =>
     Effect.gen(function* () {
       const batches = yield* sentBy(
