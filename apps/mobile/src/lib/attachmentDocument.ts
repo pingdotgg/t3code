@@ -1,3 +1,4 @@
+import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   errorDisplayMessage,
@@ -260,7 +261,8 @@ export function useAttachmentDocument(input: {
   return {
     kind: openNative ? ("unsupported" as const) : kind,
     ...presentation,
-    uri,
+    // An HTML file keeps its URL for a while, so a new try needs its own (see `pageAttemptUrl`).
+    uri: kind === "html" && !attachment && uri ? pageAttemptUrl(uri, revision) : uri,
     /** Native viewers resolve their own fresh URL from this instead of reusing `uri`. */
     resource,
     content,

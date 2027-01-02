@@ -14,6 +14,8 @@ import {
 } from "@t3tools/shared/mcpApp";
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
+  HTML_DOCUMENT_END_PARAM,
+  HTML_DOCUMENT_END_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
   HTML_RENDER_SELECTION_PARAM,
@@ -923,7 +925,9 @@ export const layerAssetRoute = HttpRouter.add(
             : "") +
           (url.value.searchParams.has(HTML_RENDER_SELECTION_PARAM)
             ? HTML_RENDER_SELECTION_SCRIPT
-            : ""),
+            : "") +
+          // Last, so everything before it has arrived when it runs.
+          (url.value.searchParams.has(HTML_DOCUMENT_END_PARAM) ? HTML_DOCUMENT_END_SCRIPT : ""),
       },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],

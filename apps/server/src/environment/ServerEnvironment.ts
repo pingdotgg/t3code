@@ -344,6 +344,7 @@ export const make = Effect.gen(function* () {
       shellOlderSettled: true,
       wrappedHistory: true,
       htmlPreviewTheme: true,
+      htmlDocumentEnd: true,
       agentFeedback: true,
       cloudMintKeyManifests: true,
       telemetryTiers: true,
