@@ -245,6 +245,29 @@ describe("HostResources.layer", () => {
     ),
   );
 
+  it.effect("measures a raised CPU quota without the usage from before the change", () =>
+    Effect.gen(function* () {
+      expect(yield* read).toMatchObject({ cpuCount: 1, cpuUtilization: 1 });
+      yield* TestClock.adjust("14800 millis");
+
+      // 15 s at one CPU, then all four CPUs of the new quota used during the 200 ms sample.
+      expect(yield* read).toMatchObject({ cpuCount: 4, cpuUtilization: 1 });
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          [`${cgroup}/cpu.max`]: ["100000 100000\n", "100000 100000\n", "400000 100000\n"],
+          [`${cgroup}/cpu.stat`]: [
+            "usage_usec 0\n",
+            "usage_usec 200000\n",
+            "usage_usec 15000000\n",
+            "usage_usec 15800000\n",
+          ],
+        }),
+      ),
+    ),
+  );
+
   it.effect("reports memory against the server cgroup's memory.max", () =>
     Effect.gen(function* () {
       const snapshot = yield* read;

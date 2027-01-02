@@ -761,15 +761,18 @@ const make = Effect.fn("makeHostResources")(function* () {
       readCpu(probes.cpus);
     const limits = new Map<string, CpuLimit>();
     if (cgroup !== null) {
-      for (const path of cgroupPaths(cgroup, yield* cgroupRoot)) {
-        const max = /^(\d+) (\d+)$/.exec((yield* readFile(`${path}/cpu.max`)).trim());
-        if (max) {
+      yield* Effect.forEach(
+        cgroupPaths(cgroup, yield* cgroupRoot),
+        Effect.fnUntraced(function* (path) {
+          const max = /^(\d+) (\d+)$/.exec((yield* readFile(`${path}/cpu.max`)).trim());
+          if (!max) return;
           limits.set(path, {
             quota: Number(max[1]) / Number(max[2]),
             usage: cgroupNumber(yield* readFile(`${path}/cpu.stat`), /^usage_usec (\d+)$/m),
           });
-        }
-      }
+        }),
+        { concurrency: "unbounded", discard: true },
+      );
     }
     return {
       ...cpu,
@@ -1314,8 +1317,8 @@ const make = Effect.fn("makeHostResources")(function* () {
     // Averaging since the last snapshot counts the bursts a 200 ms look would miss.
     if (
       cpuIdleBetween(lastCpu, cpu) === null ||
-      // A changed quota keeps its usage counter; only a new limit has nothing to compare with.
-      Array.from(cpu.limits.keys()).some((path) => !lastCpu?.limits.has(path))
+      // Usage from before a quota was added or changed says nothing about what is left of it now.
+      Array.from(cpu.limits).some(([path, { quota }]) => lastCpu?.limits.get(path)?.quota !== quota)
     ) {
       previousCpu = cpu;
       yield* Effect.sleep("200 millis");
@@ -1362,16 +1365,20 @@ const make = Effect.fn("makeHostResources")(function* () {
     if (cgroup !== null) {
       const root = yield* cgroupRoot;
       const agents = yield* agentScope.controlGroups;
-      for (const path of cgroupPaths(cgroup, root)) {
-        // A separate agents slice shares only the limits above both groups.
-        if (agents && !`${root}${agents.slice}/`.startsWith(`${path}/`)) continue;
-        const limit = parseCgroupMemoryLimit(yield* readFile(`${path}/memory.max`));
-        if (!Number.isFinite(limit)) continue;
-        const available = yield* cgroupMemoryAvailable(path, limit);
-        if (available === null) continue;
-        totalMemoryBytes = Math.min(totalMemoryBytes, limit);
-        availableMemoryBytes = Math.min(availableMemoryBytes, available);
-      }
+      yield* Effect.forEach(
+        cgroupPaths(cgroup, root),
+        Effect.fnUntraced(function* (path) {
+          // A separate agents slice shares only the limits above both groups.
+          if (agents && !`${root}${agents.slice}/`.startsWith(`${path}/`)) return;
+          const limit = parseCgroupMemoryLimit(yield* readFile(`${path}/memory.max`));
+          if (!Number.isFinite(limit)) return;
+          const available = yield* cgroupMemoryAvailable(path, limit);
+          if (available === null) return;
+          totalMemoryBytes = Math.min(totalMemoryBytes, limit);
+          availableMemoryBytes = Math.min(availableMemoryBytes, available);
+        }),
+        { concurrency: "unbounded", discard: true },
+      );
     }
     const { disk, disks } = yield* sampleDisks;
     yield* Ref.set(lastSnapshotCpu, cpu);
