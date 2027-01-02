@@ -991,6 +991,23 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  // The agents' own I/O PSI also counts waits with no disk behind them, such as raw SCSI reads of a CD.
+  it.effect("does not report the agents' I/O pressure while every disk is idle", () =>
+    Effect.gen(function* () {
+      expect((yield* readPressure).io).toBe("none");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/sys/fs/cgroup/agents/io.pressure": ["full avg10=80.00 avg60=75.00\n"],
+          "/proc/diskstats": [
+            " 259 0 nvme0n1 900 0 7200 300 800 0 6400 500 0 1000 800 0 0 0 0 0 0\n",
+          ],
+        }),
+      ),
+    ),
+  );
+
   // Docker without systemd: no agents slice, and /proc/pressure is the whole host's.
   it.effect("grades a container's own memory and I/O pressure, not the host's", () =>
     Effect.gen(function* () {
