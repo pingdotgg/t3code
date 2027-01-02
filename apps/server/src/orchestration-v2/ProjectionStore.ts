@@ -1590,7 +1590,7 @@ const pendingBackgroundTasksNeedStamps = (
  * Adapters resend whole rosters without runs, so a task keeps the run it first appeared under.
  * A wait that needs the user keeps the time it was marked, so a snooze outlasts later runs.
  */
-function attributePendingBackgroundTasks(
+export function attributePendingBackgroundTasks(
   next: OrchestrationV2ProviderThread,
   previous: Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks"> | undefined,
   event: Pick<OrchestrationV2DomainEvent, "runId" | "occurredAt">,

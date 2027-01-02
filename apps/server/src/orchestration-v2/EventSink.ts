@@ -1644,6 +1644,23 @@ const layerBase: Layer.Layer<
       if (input.ownerLostBefore === true) {
         const claim = yield* providerThreadClaim(input).pipe(NodeSqliteClient.readOnly);
         if (claim === undefined) return { committed: false, storedEvents: [] };
+        // Every older run hears of the same list, so most of them would store it unchanged.
+        if (claim === "roster") {
+          const stored = yield* readStoredProviderThread(input.providerThreadId).pipe(
+            NodeSqliteClient.readOnly,
+          );
+          const unchanged = input.events.every(
+            (event) =>
+              event.type === "provider-thread.updated" &&
+              event.payload.id === stored?.id &&
+              Equal.equals(
+                ProjectionStore.attributePendingBackgroundTasks(event.payload, stored, event)
+                  .pendingBackgroundTasks ?? [],
+                stored.pendingBackgroundTasks ?? [],
+              ),
+          );
+          if (unchanged) return { committed: false, storedEvents: [] };
+        }
       }
 
       return yield* commitThenPublish(
