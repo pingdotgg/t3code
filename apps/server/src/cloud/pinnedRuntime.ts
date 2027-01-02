@@ -798,7 +798,11 @@ export const ensurePinnedRuntimeInstalled = (input: PinnedRuntimeInstallInput) =
       Effect.catchTags({
         PatchedUnpackError: ({ cause }) =>
           skipPatch(Cause.fail(cause)).pipe(
-            Effect.andThen(Effect.scoped(installPinnedRuntime(input, false))),
+            Effect.andThen(
+              Effect.scoped(installPinnedRuntime(input, false)).pipe(
+                Effect.catchTags({ PatchedUnpackError: (error) => Effect.fail(error.cause) }),
+              ),
+            ),
           ),
       }),
     ),
