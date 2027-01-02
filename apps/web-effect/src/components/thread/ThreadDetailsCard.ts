@@ -3271,6 +3271,8 @@ function lineageSection(
               h.ul
                 .attr("tabindex", "-1")
                 .attr("aria-label", m(msg("Related threads")))
+                // A click focuses the list, and Space there scrolls it rather than the draft.
+                .attr("aria-keyshortcuts", "Space Shift+Space")
                 .class(
                   "m-0 max-h-[13.5rem] list-none overflow-y-auto p-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
                 )
