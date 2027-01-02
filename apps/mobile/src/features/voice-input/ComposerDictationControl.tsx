@@ -238,11 +238,13 @@ export function ComposerDictationError(props: {
   readonly error: string | null;
   readonly code?: VoiceInputErrorCode | undefined;
   readonly floating?: boolean;
+  readonly onUseBuiltInMic?: (() => void) | undefined;
   readonly onRetry?: (() => void) | undefined;
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
-  const heardNothing = props.error !== null && props.code === "no-speech";
+  const heardNothing =
+    props.error !== null && props.code === "no-speech" && props.onUseBuiltInMic === undefined;
   const { session } = useAtomValue(voiceInputAtom);
   const note = heardNothing ? props.error : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notify the session and VoiceOver when the note first becomes visible
@@ -269,6 +271,11 @@ export function ComposerDictationError(props: {
       >
         {props.error}
       </Text>
+      {props.onUseBuiltInMic ? (
+        <View>
+          <Button label={gt`Use built-in mic`} size="compact" onPress={props.onUseBuiltInMic} />
+        </View>
+      ) : null}
       {props.onRetry ? (
         <View>
           <Button label={gt`Retry`} size="compact" onPress={props.onRetry} />

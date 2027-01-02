@@ -158,7 +158,10 @@ export function useVoiceInputController(input: {
     session,
   ]);
   const owns = global.ownerKey === input.ownerKey;
-  const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
+  const globalNote =
+    !global.ownerFocused &&
+    global.state.errorCode === "no-speech" &&
+    global.silentBluetoothMicrophone === null;
   const state = owns && !globalNote ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
   const sendPending =
@@ -199,6 +202,8 @@ export function useVoiceInputController(input: {
     retry: state.hasRetainedRetry && isAvailable && !input.disabled ? start : undefined,
     stop: global.stop,
     cancel: global.cancel,
+    silentBluetoothMicrophone: owns ? global.silentBluetoothMicrophone : null,
+    switchToBuiltInMicrophone: global.switchToBuiltInMicrophone,
     discard: useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]),
     sendPending,
     /** Finishes dictation and calls `send` once the transcript is in the draft. */

@@ -44,6 +44,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
   ) => NativeVoiceRecorder<TStatus, TRecorderState>;
   readonly onStatus: (status: TStatus) => void;
   readonly selectInput?: (inputs: ReadonlyArray<VoiceRecordingInput>) => VoiceRecordingInput | null;
+  readonly onInputSelected?: (input: VoiceRecordingInput | null) => void;
 }): LazyVoiceRecorder<TRecorderState> {
   let recorder: NativeVoiceRecorder<TStatus, TRecorderState> | null = null;
   let destination: RecordingDestination | null = null;
@@ -91,6 +92,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
       const prepared = recorder;
       return track(
         prepared.prepareToRecordAsync().then(async () => {
+          input.onInputSelected?.(null);
           if (signal) throwIfVoiceTranscriptionAborted(signal);
           if (!input.selectInput) return;
           let selected: VoiceRecordingInput | null;
@@ -103,7 +105,10 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
           const uid = selected.uid;
           // Expo never settles a canceled coroutine function's promise, so stop waiting on abort.
           const abandoned = Promise.withResolvers<void>();
+          let setInputFailed = false;
+          let didAbandon = false;
           const abandon = () => {
+            didAbandon = true;
             prepared.cancelInputSelection?.();
             abandoned.resolve();
           };
@@ -111,10 +116,13 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
           abandonInputSelection = abandon;
           try {
             await Promise.race([
-              new Promise<void>((resolve) => resolve(prepared.setInput(uid))).catch(() => {}),
+              new Promise<void>((resolve) => resolve(prepared.setInput(uid))).catch(() => {
+                setInputFailed = true;
+              }),
               abandoned.promise,
             ]);
             if (signal) throwIfVoiceTranscriptionAborted(signal);
+            if (!setInputFailed && !didAbandon) input.onInputSelected?.(selected);
           } finally {
             signal?.removeEventListener("abort", abandon);
             if (abandonInputSelection === abandon) abandonInputSelection = null;

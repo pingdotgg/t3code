@@ -34,8 +34,11 @@ import {
   voiceRouteAtom,
 } from "../../state/voice.ts";
 import {
+  allowsBluetoothMicrophone,
+  isBluetoothMicrophoneInput,
   type MicrophoneEntry,
   microphoneOrder,
+  preferBuiltInOverBluetooth,
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "./microphonePriority.ts";
@@ -149,6 +152,7 @@ export type VoiceInputSnapshot = {
   /** A send waits until the recording or transcript is in the owner's draft. */
   readonly pendingSend: { readonly ownerKey: string; readonly committed: boolean } | null;
   readonly rawAudio: boolean;
+  readonly silentBluetoothMicrophone: { readonly uid: string; readonly name: string } | null;
 };
 
 const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
@@ -160,6 +164,7 @@ const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
   focusedOwners: new Set(),
   pendingSend: null,
   rawAudio: false,
+  silentBluetoothMicrophone: null,
 };
 
 function capturesAudio(phase: VoiceInputPhase): boolean {
@@ -186,6 +191,9 @@ class GlobalVoiceSession {
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeBluetoothMicrophone: { readonly uid: string; readonly name: string } | null = null;
+  private sampledMetering = false;
+  private heardAudio = false;
   private unsubscribeRoute: (() => void) | null = null;
   private unsubscribeRawAudio: (() => void) | null = null;
   private unsubscribeDictation: (() => void) | null = null;
@@ -277,6 +285,15 @@ class GlobalVoiceSession {
     this.controller?.cancel();
   }
 
+  switchToBuiltInMicrophone(): void {
+    const current = deviceMicrophoneOrder(readPreferences().microphones);
+    const updated = preferBuiltInOverBluetooth(current);
+    if (updated !== current) {
+      void savePreferences({ microphones: updated });
+    }
+    this.cancel();
+  }
+
   private setPendingSend(pendingSend: VoiceInputSnapshot["pendingSend"]): void {
     if (pendingSend === this.snapshot.pendingSend) return;
     this.publish({ ...this.snapshot, pendingSend });
@@ -340,10 +357,11 @@ class GlobalVoiceSession {
         return { granted: await voice.requestMicrophonePermission(), canAskAgain: false };
       },
       configureRecording: async () => {
+        this.activeBluetoothMicrophone = null;
         const voice = getNativeVoice();
         const knownOrder = deviceMicrophoneOrder(readPreferences().microphones);
-        const builtInFirst = Platform.OS === "ios" && knownOrder[0]?.kind === "builtIn";
-        await voice.configureRecordingSession(!builtInFirst);
+        const allowBluetooth = Platform.OS !== "ios" || allowsBluetoothMicrophone(knownOrder);
+        await voice.configureRecordingSession(allowBluetooth);
         const inputs = voice.availableInputs();
         const updatedOrder = rememberMicrophones(knownOrder, inputs);
         if (updatedOrder !== knownOrder) {
@@ -351,6 +369,10 @@ class GlobalVoiceSession {
         }
         const preferred = preferredMicrophoneInput(inputs, updatedOrder);
         await voice.setPreferredInput(preferred?.uid ?? "");
+        this.activeBluetoothMicrophone =
+          preferred && isBluetoothMicrophoneInput(preferred)
+            ? { uid: preferred.uid, name: preferred.name }
+            : null;
       },
       releaseRecording: () => getNativeVoice().releaseRecording(),
       deleteRecording: (path) => getNativeVoice().deleteRecording(path),
@@ -373,12 +395,42 @@ class GlobalVoiceSession {
     let elapsedSeconds = this.snapshot.elapsedSeconds;
     let levels = this.snapshot.levels;
     if (state.phase !== previousPhase) {
-      if (previousPhase === "recording") this.stopRecordingActivity();
+      if (previousPhase === "recording") {
+        this.sampleRecording(true);
+        this.stopRecordingActivity();
+      }
       if (capturesAudio(state.phase)) {
         levels = SILENT_LEVELS;
         elapsedSeconds = 0;
+        this.sampledMetering = false;
+        this.heardAudio = false;
       }
     }
+    if (state.phase === "idle") {
+      this.activeBluetoothMicrophone = null;
+    }
+    const silentBluetoothMicrophone =
+      state.phase === "error" &&
+      state.errorCode === "no-speech" &&
+      !this.snapshot.rawAudio &&
+      this.sampledMetering &&
+      !this.heardAudio
+        ? this.activeBluetoothMicrophone
+        : null;
+    const silentBluetoothMessage =
+      silentBluetoothMicrophone !== null
+        ? translatableMessage(
+            msg`No audio was received from ${{ microphone: silentBluetoothMicrophone.name }}.`,
+          )
+        : null;
+    const publishedState: VoiceInputState =
+      silentBluetoothMessage !== null
+        ? {
+            ...state,
+            error: silentBluetoothMessage.message,
+            i18nMessage: silentBluetoothMessage.i18nMessage,
+          }
+        : state;
     const pendingSend =
       this.snapshot.pendingSend !== null &&
       resolvePendingVoiceSend(state.phase, this.snapshot.pendingSend.committed) === "clear"
@@ -386,13 +438,14 @@ class GlobalVoiceSession {
         : this.snapshot.pendingSend;
     this.publish({
       ...this.snapshot,
-      state,
+      state: publishedState,
       rawAudio: Boolean(this.target?.recordingHandler),
       pendingSend,
       ownerKey: this.target?.ownerKey ?? null,
       label: this.target?.label ?? null,
       elapsedSeconds,
       levels,
+      silentBluetoothMicrophone,
     });
     if (state.phase === "recording" && previousPhase !== "recording") {
       this.startRecordingActivity();
@@ -400,9 +453,9 @@ class GlobalVoiceSession {
     // Silence is not a failure: its note clears itself.
     if (this.silenceTimer !== null) clearTimeout(this.silenceTimer);
     this.silenceTimer =
-      state.errorCode === "no-speech"
+      state.errorCode === "no-speech" && silentBluetoothMicrophone === null
         ? setTimeout(() => {
-            if (this.snapshot.state === state) this.controller?.cancel();
+            if (this.snapshot.state === publishedState) this.controller?.cancel();
           }, NO_SPEECH_NOTE_MS)
         : null;
   }
@@ -421,15 +474,20 @@ class GlobalVoiceSession {
     getNativeVoice().setKeepAwake(false);
   }
 
-  private sampleRecording(): void {
-    if (this.controller?.currentState.phase !== "recording") return;
+  private sampleRecording(finalSample = false): void {
+    if (!finalSample && this.controller?.currentState.phase !== "recording") return;
     const sample = getNativeVoice().sampleRecording();
     if (sample === undefined) {
       // iOS only pauses its recorder for a call. Stop closes the file before it is read.
-      void this.controller.stop();
+      if (!finalSample) void this.controller?.stop();
       return;
     }
     const nextLevel = normalizeDecibels(sample.metering);
+    if (Number.isFinite(sample.metering)) {
+      this.sampledMetering = true;
+      if (nextLevel > 0) this.heardAudio = true;
+    }
+    if (finalSample) return;
     const levelsChanged =
       nextLevel !== 0 || this.snapshot.levels.some((existing) => existing !== 0);
     const levels = levelsChanged
@@ -553,5 +611,6 @@ export function useGlobalVoiceInput() {
     stop: () => globalVoiceSession.stop(),
     cancel: () => globalVoiceSession.cancel(),
     retry: () => void globalVoiceSession.retry(),
+    switchToBuiltInMicrophone: () => globalVoiceSession.switchToBuiltInMicrophone(),
   };
 }

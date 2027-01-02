@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  allowsBluetoothMicrophone,
+  isBluetoothMicrophoneInput,
   type MicrophoneEntry,
   microphoneOrder,
+  preferBuiltInOverBluetooth,
   preferredMicrophoneInput,
 } from "./microphonePriority";
 
@@ -31,7 +34,47 @@ describe("preferredMicrophoneInput", () => {
     expect(preferredMicrophoneInput([airPods, iPhone], order)).toBe(iPhone);
     const headset = { uid: "android:7:headset", name: "Headset", type: "BluetoothSCO" };
     expect(preferredMicrophoneInput([headset, iPhone], microphoneOrder([], "android"))).toBe(
-      headset,
+      iPhone,
     );
+  });
+
+  it("defaults to built-in ahead of Bluetooth on both platforms and preserves saved orders", () => {
+    expect(microphoneOrder([], "ios")).toEqual([
+      { kind: "wired" },
+      { kind: "builtIn" },
+      { kind: "bluetooth" },
+      { kind: "carPlay" },
+    ]);
+    expect(microphoneOrder([], "android")).toEqual([
+      { kind: "wired" },
+      { kind: "builtIn" },
+      { kind: "bluetooth" },
+    ]);
+    const saved = microphoneOrder([{ kind: "bluetooth" }, { kind: "builtIn" }], "android");
+    expect(saved).toEqual([{ kind: "wired" }, { kind: "bluetooth" }, { kind: "builtIn" }]);
+  });
+
+  it("detects Bluetooth inputs, Bluetooth priority, and switches built-in ahead of Bluetooth", () => {
+    expect(isBluetoothMicrophoneInput(airPods)).toBe(true);
+    expect(isBluetoothMicrophoneInput({ type: "BluetoothSCO" })).toBe(true);
+    expect(isBluetoothMicrophoneInput(iPhone)).toBe(false);
+    expect(isBluetoothMicrophoneInput(usb)).toBe(false);
+
+    expect(allowsBluetoothMicrophone(microphoneOrder([], "ios"))).toBe(false);
+    const customBtFirst: MicrophoneEntry[] = [
+      { kind: "wired" },
+      { kind: "bluetooth", uid: "c30", name: "C30" },
+      { kind: "bluetooth" },
+      { kind: "builtIn" },
+    ];
+    expect(allowsBluetoothMicrophone(customBtFirst)).toBe(true);
+    expect(preferBuiltInOverBluetooth(customBtFirst)).toEqual([
+      { kind: "wired" },
+      { kind: "builtIn" },
+      { kind: "bluetooth", uid: "c30", name: "C30" },
+      { kind: "bluetooth" },
+    ]);
+    const alreadyBuiltIn = microphoneOrder([], "android");
+    expect(preferBuiltInOverBluetooth(alreadyBuiltIn)).toBe(alreadyBuiltIn);
   });
 });

@@ -400,8 +400,8 @@ function transcriptionFailure(error: unknown): VoiceInputFailure {
   }
   if (isVoiceTranscriptionError(error)) {
     const failure = messageFromError(error);
-    return error.code === "transcription-failed"
-      ? { ...failure, code: "transcription-failed" }
+    return error.code === "transcription-failed" || error.code === "no-speech"
+      ? { ...failure, code: error.code }
       : failure;
   }
   return {
@@ -769,6 +769,7 @@ export class VoiceInputController {
           if (
             this.dependencies.retryFailedRecording &&
             errorCode(error) !== "preparation-failed" &&
+            errorCode(error) !== "no-speech" &&
             fromFile &&
             recordingUri
           ) {

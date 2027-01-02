@@ -1,4 +1,4 @@
-const MICROPHONE_KINDS = ["wired", "bluetooth", "builtIn", "carPlay"] as const;
+const MICROPHONE_KINDS = ["wired", "builtIn", "bluetooth", "carPlay"] as const;
 
 export type MicrophoneKind = (typeof MICROPHONE_KINDS)[number];
 
@@ -95,6 +95,32 @@ export function rememberMicrophones(
     next.splice(kindRow === -1 ? next.length : kindRow, 0, device);
   }
   return next ?? order;
+}
+
+export function isBluetoothMicrophoneInput(input: Pick<MicrophoneInput, "type">): boolean {
+  return KIND_BY_PORT_TYPE[input.type] === "bluetooth";
+}
+
+/** True when any Bluetooth entry ranks ahead of the always-present built-in microphone. */
+export function allowsBluetoothMicrophone(order: ReadonlyArray<MicrophoneEntry>): boolean {
+  const builtInIndex = order.findIndex((entry) => entry.kind === "builtIn");
+  const bluetoothIndex = order.findIndex((entry) => entry.kind === "bluetooth");
+  return bluetoothIndex !== -1 && (builtInIndex === -1 || bluetoothIndex < builtInIndex);
+}
+
+/** Moves the built-in microphone ahead of all Bluetooth entries while keeping wired devices above it. */
+export function preferBuiltInOverBluetooth(
+  order: ReadonlyArray<MicrophoneEntry>,
+): ReadonlyArray<MicrophoneEntry> {
+  const firstBluetooth = order.findIndex((entry) => entry.kind === "bluetooth");
+  const builtInIndex = order.findIndex((entry) => entry.kind === "builtIn");
+  if (firstBluetooth === -1 || builtInIndex === -1 || builtInIndex < firstBluetooth) {
+    return order;
+  }
+  const next = [...order];
+  const [builtIn] = next.splice(builtInIndex, 1);
+  next.splice(firstBluetooth, 0, builtIn!);
+  return next;
 }
 
 /** The connected input of the first entry that has one, or null for the system default. */

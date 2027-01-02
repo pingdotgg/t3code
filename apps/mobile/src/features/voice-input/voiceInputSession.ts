@@ -1,3 +1,5 @@
+import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { msg } from "gt-react-native";
 import {
   VoiceInputController,
   retriesKeptDictation,
@@ -30,6 +32,11 @@ export type VoiceInputTarget = {
   readonly recordingHandler?: VoiceRecordingHandler | null;
 };
 
+export type SilentBluetoothMicrophone = {
+  readonly uid: string;
+  readonly name: string;
+};
+
 export type VoiceInputSnapshot = {
   readonly state: VoiceInputState;
   readonly ownerKey: string | null;
@@ -41,6 +48,7 @@ export type VoiceInputSnapshot = {
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
   readonly rawAudio: boolean;
+  readonly silentBluetoothMicrophone: SilentBluetoothMicrophone | null;
 };
 
 export type VoiceRecordingSample = {
@@ -65,6 +73,8 @@ export type VoiceInputSessionDependencies = Omit<
   readonly publishAudioLevels: (levels: ReadonlyArray<number>) => void;
   /** Holds the screen awake while recording; returns the release. */
   readonly keepAwake: () => () => void;
+  readonly getActiveBluetoothMicrophone?: () => SilentBluetoothMicrophone | null;
+  readonly switchToBuiltInMicrophone?: () => void;
 };
 
 export function createVoiceInputTarget(
@@ -117,9 +127,12 @@ export class VoiceInputSession {
     pendingSendOwnerKey: null,
     draftHadText: false,
     rawAudio: false,
+    silentBluetoothMicrophone: null,
   };
   private readonly listeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
+  private sampledMetering = false;
+  private heardAudio = false;
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -227,11 +240,21 @@ export class VoiceInputSession {
     if (ownerKey !== null && this.ownerKey === ownerKey) this.controller.cancel();
   }
 
+  switchToBuiltInMicrophone(): void {
+    this.dependencies.switchToBuiltInMicrophone?.();
+    this.cancel(this.ownerKey);
+  }
+
   // The first visible note starts the deadline. Moving between the composer and pill
   // must not restart it or announce the same result twice.
   showSilenceNote(): boolean {
     const { state } = this.snapshot;
-    if (state.errorCode !== "no-speech" || this.silenceTimer !== undefined) return false;
+    if (
+      state.errorCode !== "no-speech" ||
+      this.snapshot.silentBluetoothMicrophone !== null ||
+      this.silenceTimer !== undefined
+    )
+      return false;
     this.silenceTimer = setTimeout(() => {
       if (this.snapshot.state === state) this.controller.cancel();
     }, NO_SPEECH_NOTE_MS);
@@ -297,12 +320,39 @@ export class VoiceInputSession {
     const previousPhase = this.snapshot.state.phase;
     let elapsedSeconds = this.snapshot.elapsedSeconds;
     if (state.phase !== previousPhase) {
-      if (previousPhase === "recording") this.stopRecordingActivity();
+      if (previousPhase === "recording") {
+        this.sampleRecording(true);
+        this.stopRecordingActivity();
+      }
       if (capturesAudio(state.phase)) {
         if (this.audioLevels.some((level) => level !== 0)) this.setAudioLevels(SILENT_LEVELS);
+        this.sampledMetering = false;
+        this.heardAudio = false;
         elapsedSeconds = 0;
       }
     }
+    const silentBluetoothMicrophone =
+      state.phase === "error" &&
+      state.errorCode === "no-speech" &&
+      !this.snapshot.rawAudio &&
+      this.sampledMetering &&
+      !this.heardAudio
+        ? (this.dependencies.getActiveBluetoothMicrophone?.() ?? null)
+        : null;
+    const silentBluetoothMessage =
+      silentBluetoothMicrophone !== null
+        ? translatableMessage(
+            msg`No audio was received from ${{ microphone: silentBluetoothMicrophone.name }}.`,
+          )
+        : null;
+    const publishedState: VoiceInputState =
+      silentBluetoothMessage !== null
+        ? {
+            ...state,
+            error: silentBluetoothMessage.message,
+            i18nMessage: silentBluetoothMessage.i18nMessage,
+          }
+        : state;
     const pendingSend = this.pendingSend;
     const sendStep = pendingSend
       ? resolvePendingDictationSend({
@@ -315,12 +365,13 @@ export class VoiceInputSession {
     if (state.phase === "idle" && this.target?.recordingHandler) this.target = null;
     this.publish({
       ...this.snapshot,
-      state,
+      state: publishedState,
       rawAudio: Boolean(this.target?.recordingHandler),
       ownerKey: this.ownerKey,
       label: this.label,
       elapsedSeconds,
       pendingSendOwnerKey: this.pendingSend?.ownerKey ?? null,
+      silentBluetoothMicrophone,
     });
     if (sendStep === "send") pendingSend?.send();
     if (state.phase === "recording" && previousPhase !== "recording") {
@@ -341,12 +392,17 @@ export class VoiceInputSession {
     this.releaseKeepAwake = null;
   }
 
-  private sampleRecording(): void {
-    if (this.controller.currentState.phase !== "recording") return;
+  private sampleRecording(finalSample = false): void {
+    if (!finalSample && this.controller.currentState.phase !== "recording") return;
     const sample = this.dependencies.sampleRecording();
     if (!sample) return;
 
     const level = normalizeVoiceInputDecibels(sample.metering);
+    if (typeof sample.metering === "number" && Number.isFinite(sample.metering)) {
+      this.sampledMetering = true;
+      if (level > 0) this.heardAudio = true;
+    }
+    if (finalSample) return;
     if (level !== 0 || this.audioLevels.some((sample) => sample !== 0)) {
       this.setAudioLevels([...this.audioLevels.slice(1), level]);
     }

@@ -301,6 +301,11 @@ export function IssueCommentComposer(props: {
               <ComposerDictationError
                 error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
                 code={voiceInput.state.errorCode}
+                onUseBuiltInMic={
+                  voiceInput.silentBluetoothMicrophone
+                    ? voiceInput.switchToBuiltInMicrophone
+                    : undefined
+                }
                 onRetry={voiceInput.retry}
                 onDismiss={voiceInput.cancel}
               />
