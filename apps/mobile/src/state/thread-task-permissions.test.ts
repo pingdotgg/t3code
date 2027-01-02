@@ -589,6 +589,22 @@ describe("mobile task permissions", () => {
   });
 
   // `t3` in a folder makes one empty thread there on Codex, whether or not Codex is installed.
+  it("sends a message while /feedback is still uploading", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.projection = {
+      ...v2Projection,
+      thread: { ...state.thread, activeProviderThreadId: "provider-thread" },
+    } as unknown as OrchestrationV2ThreadProjection;
+    state.feedback.mockReturnValueOnce(new Promise(() => {}));
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    state.draft.text = "/feedback It stopped early";
+    expect(await composer.onSendMessage()).toBeNull();
+    expect(state.feedback).toHaveBeenCalledOnce();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    state.draft.text = "Carry on";
+    expect(await composer.onSendMessage()).toBe("message");
+  });
+
   it("sends an empty thread's first message to an installed agent when its stored one is missing", async () => {
     state.grantedEnvironments.add("secondary");
     const claude = ProviderInstanceId.make("claudeAgent");

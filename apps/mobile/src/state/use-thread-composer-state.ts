@@ -906,7 +906,8 @@ export function useThreadComposerState(input: {
         return null;
       }
       const metadata = makeQueuedMessageMetadata();
-      await submitCodexFeedback(
+      // Not awaited: messages can be sent while it uploads.
+      void submitCodexFeedback(
         {
           submission: {
             id: MessageId.make(metadata.messageId),
