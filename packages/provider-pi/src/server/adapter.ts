@@ -412,7 +412,7 @@ interface PendingPiPrompt {
   readonly encodeAnswer: PiAnswerEncoder | undefined;
 }
 
-/** Writes the checked option values and any other text as the one string a Pi dialog returns. */
+/** Writes the checked option values and any attachment text as the one string a Pi dialog returns. */
 type PiAnswerEncoder = (entries: ReadonlyArray<string>) => string;
 
 /**
@@ -6133,11 +6133,11 @@ function piUiResponse(
     return { cancelled: true };
   }
   const answer = answers?.[pending.questionId];
-  if (pending.encodeAnswer !== undefined && (typeof answer === "string" || Array.isArray(answer))) {
-    const entries = Array.isArray(answer) ? answer : [answer];
+  // Typed text can already be in the extension's own format, such as "1,3; custom text".
+  if (pending.encodeAnswer !== undefined && Array.isArray(answer)) {
     return {
       value: pending.encodeAnswer(
-        entries.filter((entry): entry is string => typeof entry === "string" && entry.length > 0),
+        answer.filter((entry): entry is string => typeof entry === "string" && entry.length > 0),
       ),
     };
   }

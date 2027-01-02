@@ -3255,7 +3255,7 @@ describe("PiAdapter", () => {
           "1,3; custom answer",
         ),
         required: undefined,
-        replies: { checked: "1,3", custom: "; Something else", none: "" },
+        replies: { checked: "1,3", custom: "Something else", typed: "1,3; mobile", none: "" },
       },
     ],
     "asks a multi-select as checkable options and answers in the extension's format: $name",
@@ -3294,7 +3294,9 @@ describe("PiAdapter", () => {
             },
           );
           const checked = [question.options[0]!.value, question.options[2]!.value];
-          const answer = { checked, custom: "Something else", none: [] }[kind];
+          const answer = { checked, custom: "Something else", typed: "1,3; mobile", none: [] }[
+            kind
+          ];
           yield* harness.session.respondToRuntimeRequest({
             requestId: item.requestId,
             answers: { [question.id]: answer },
