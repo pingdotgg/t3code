@@ -210,10 +210,16 @@ AdapterContract.suite(
 );
 
 describe("FxAdapter", () => {
-  it.effect("runs Auto as `code` on 0.0.13, and Auto and Full access as fx names them later", () =>
+  it.effect("runs Auto as `code` and Full access as `ask` on 0.0.13, and both by name later", () =>
     Effect.forEach(
       [
         { scenario: "auto-0-0-13", runtimeMode: "auto", modes: FX_0_0_13_MODES, written: "code" },
+        {
+          scenario: "full-access-0-0-13",
+          runtimeMode: "full-access",
+          modes: FX_0_0_13_MODES,
+          written: "ask",
+        },
         { scenario: "auto-main", runtimeMode: "auto", modes: FX_MAIN_MODES, written: "auto" },
         {
           scenario: "full-access-main",

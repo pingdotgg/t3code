@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts/server";
 import type { FxSettings } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -132,7 +133,10 @@ const snapshot = (
   probe: ProviderProbeResult,
   defaultModel?: string,
   backends: ReadonlyArray<FxBackendProbe> = [],
-  fullAccess = false,
+  // Until fx is probed, a run resumed at startup must keep its thread's Full access:
+  // Supervised would leave it waiting for an approval nobody is there to give.
+  // A session of an fx without that mode still runs Supervised (`withFxSessionMode`).
+  fullAccess = true,
 ): ServerProviderDraft => ({
   ...buildServerProvider({
     driver: FX_DRIVER_KIND,
@@ -460,7 +464,9 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     { installed: true, version, auth, ...probe },
     defaultModelLabel,
     backends,
-    status?.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false,
+    status === undefined
+      ? version === null || !satisfiesSemverRange(version, "<0.0.14")
+      : (status.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false),
   );
 });
 
