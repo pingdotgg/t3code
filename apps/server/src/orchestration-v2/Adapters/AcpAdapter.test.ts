@@ -2384,6 +2384,71 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reads Devin's T3 calls and exit codes, but never a merge it did not report", () =>
+    Effect.gen(function* () {
+      const input = { number: 7, auto: true };
+      const proxied = {
+        server_name: "t3-code",
+        tool_name: "tool_call",
+        arguments: { name: "pull_request_merge", arguments: input },
+      };
+      const start = (id: string, rawInput: unknown = proxied) =>
+        u.tc(id, "Calling tool_call from t3-code", "other", "in_progress", { rawInput });
+      const called = { title: "Called pull_request_merge from t3-code" };
+      const acp = yield* openAcpHarness({
+        clientTerminals: { shellCommands: true },
+        flavor: devinFlavor,
+        runtime: {
+          onPrompt: Effect.fn("devin.onPrompt")(function* (_p, _o, ctrl) {
+            const { terminalId } = yield* ctrl.createTerminal({
+              sessionId: SESSION_ID,
+              command: "exit 3",
+            });
+            yield* ctrl.terminalWaitForExit({ sessionId: SESSION_ID, terminalId });
+            yield* emit(
+              ctrl,
+              start("retitled"),
+              u.done("retitled", called),
+              start("repeated"),
+              u.done("repeated", { ...called, rawInput: structuredClone(proxied) }),
+              start("changed"),
+              u.tcu("changed", {
+                status: "in_progress",
+                rawInput: { ...proxied, arguments: { number: 7 } },
+              }),
+              u.done("changed", called),
+              start("cleared"),
+              u.done("cleared", { ...called, rawInput: null }),
+              start("foreign", { ...proxied, server_name: "other" }),
+              u.done("foreign", called),
+              start("unfinished"),
+              u.tc("sh", "Ran command", "execute", "completed", {
+                content: [{ type: "terminal", terminalId }],
+              }),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("merge");
+      const tool = (id: string) => {
+        const row = acp.items().findLast((item) => item.nativeItemRef?.nativeId === id);
+        return row?.type === "dynamic_tool" ? row : undefined;
+      };
+      for (const id of ["retitled", "repeated"]) {
+        assert.equal(tool(id)?.toolName, "t3-code.pull_request_merge");
+        assert.deepEqual(tool(id)?.input, input);
+      }
+      for (const id of ["changed", "cleared", "foreign"]) {
+        assert.equal(tool(id)?.toolName, called.title);
+      }
+      assert.equal(tool("unfinished")?.status, "completed");
+      assert.equal(tool("unfinished")?.toolName, "Calling tool_call from t3-code");
+      const command = acp.items().findLast((item) => item.type === "command_execution");
+      assert.equal(command?.exitCode, 3);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("routes interleaved Copilot subagent output into subagent threads", () =>
     Effect.gen(function* () {
       const routing = makeCopilotSubagentRouting();

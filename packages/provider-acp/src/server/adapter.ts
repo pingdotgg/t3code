@@ -123,6 +123,7 @@ import {
   acpContentBlockFullText,
   boundedContentText,
   embeddedTerminalIdsFromSessionUpdate,
+  extractDevinT3ToolCall,
   extractMcpToolCallIdentity,
   findModelConfigOption,
   makeAcpUnreadToolCalls,
@@ -2187,6 +2188,8 @@ interface ActiveAcpTurn {
   contextUsage: ThreadTokenUsageSnapshot | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState>;
+  /** Calls whose tool or arguments changed, so a Devin title no longer says what ran. */
+  readonly changedToolCallIds: Set<string>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
   readonly claimedToolResults: Map<string, unknown>;
   /** Image characters recovered into `claimedToolResults` this turn. */
@@ -3204,6 +3207,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               agentTerminalsById.get(sessionScopedId(sessionId, terminalId))?.command;
             return command === undefined ? [] : [command];
           });
+        const embeddedTerminalExitCode = (
+          sessionId: string,
+          toolCallId: string,
+        ): number | undefined => {
+          const terminalId = embeddedTerminalsByToolCallId
+            .get(sessionScopedId(sessionId, toolCallId))
+            ?.terminalIds.at(-1);
+          return terminalId === undefined
+            ? undefined
+            : (clientTerminals?.readOutputSnapshot(sessionId, terminalId)?.exitStatus?.exitCode ??
+                undefined);
+        };
         // Client terminals run with server privileges; apply turn policy and prior user approvals.
         const clientPolicyGrants = makeAcpClientPolicyGrants();
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = input.runtimePolicy;
@@ -7146,6 +7161,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : next;
           const toolCall = flavor.normalizeToolCall?.(merged) ?? merged;
           context.tools.set(toolCall.toolCallId, toolCall);
+          if (
+            previous?.data.rawInput !== undefined &&
+            ((extractDevinT3ToolCall(previous)?.tool ?? "") !==
+              extractDevinT3ToolCall(toolCall)?.tool ||
+              !Equal.equals(previous.data.rawInput, toolCall.data.rawInput))
+          ) {
+            context.changedToolCallIds.add(toolCall.toolCallId);
+          }
           // A failure racing Stop needs the provider's cancellation signal before relabeling it.
           const previousStatus = previous === undefined ? undefined : toolStatus(previous.status);
           if (
@@ -7281,12 +7304,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
           const rawInputRecord = unknownRecord(toolCall.data.rawInput);
           const rawOutputRecord = unknownRecord(rawOutput);
-          const mcpIdentity = extractMcpToolCallIdentity(toolCall, {
-            embeddedTerminalCommands: embeddedTerminalCommands(
-              context.nativeThreadId,
-              toolCall.toolCallId,
-            ),
-          });
+          const mcpIdentity =
+            extractMcpToolCallIdentity(toolCall, {
+              embeddedTerminalCommands: embeddedTerminalCommands(
+                context.nativeThreadId,
+                toolCall.toolCallId,
+              ),
+            }) ??
+            // The end of a turn completes calls Devin never finished, which is no result.
+            (projectedStatus === "completed" || context.changedToolCallIds.has(toolCall.toolCallId)
+              ? undefined
+              : extractDevinT3ToolCall(toolCall));
           let turnItem: OrchestrationV2TurnItem;
           if (toolCall.toolCallId.startsWith("acp-compaction:")) {
             const summary =
@@ -7510,6 +7538,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 context.input.runtimePolicy.cwd ?? process.cwd(),
               ),
             });
+            // Devin runs commands in T3's terminals and reports a failed one as completed.
+            const exitCode = embeddedTerminalExitCode(context.nativeThreadId, toolCall.toolCallId);
+            if (
+              turnItem.type === "command_execution" &&
+              turnItem.exitCode === undefined &&
+              (status === "completed" || status === "failed") &&
+              exitCode !== undefined
+            ) {
+              turnItem = { ...turnItem, exitCode };
+            }
           }
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           if (
@@ -13360,6 +13398,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               contextUsage: initialContextUsage,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
+              changedToolCallIds: new Set(),
               claimedToolResults: new Map(),
               recoveredImageChars: 0,
               drainedToolResultKeys: new Set(),

@@ -3,7 +3,7 @@ import {
   deriveToolActivityPresentation,
   mergeToolActivityData,
 } from "@t3tools/shared/toolActivity";
-import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import { resolveT3McpToolId, T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
@@ -1089,7 +1089,11 @@ export function extractMcpToolCallIdentity(
     (gooseExtension.length > 0 && !/^t3[-_ ]?code$/i.test(gooseExtension));
   // goose metadata also tags built-ins; retain their command/file projections instead of classifying as MCP.
   if (assertsForeignOrigin) {
-    if (metaServerId.length === 0 || metaToolName.length === 0) return undefined;
+    if (metaServerId.length === 0 || metaToolName.length === 0) {
+      // A title left from a T3 call must not name the row after T3's tool.
+      const tool = resolveT3McpToolId(toolCall.title);
+      return tool === null ? undefined : { server: metaServerId || gooseExtension, tool };
+    }
     const prefix = [`mcp__${metaServerId}__`, `mcp::${metaServerId}::`].find((prefix) =>
       metaToolName.startsWith(prefix),
     );
@@ -1166,6 +1170,39 @@ export function extractMcpToolCallIdentity(
     if (identity !== undefined) return unwrapT3ToolCallProxy(identity, identity.input);
   }
   return undefined;
+}
+
+const DEVIN_T3_TITLE =
+  /^(?:Calling|Called|Failed to call) (?<tool>[A-Za-z0-9_]+) from t3[-_ ]?code$/i;
+
+/** Devin names a T3 call only in its title. Anything unclear stays unread: a wrong guess loses a watch's wake. */
+export function extractDevinT3ToolCall(
+  toolCall: AcpToolCallState,
+): AcpMcpToolCallIdentity | undefined {
+  const { title, name, meta, rawInput } = toolCall.data;
+  const tool = DEVIN_T3_TITLE.exec(typeof title === "string" ? title : "")?.groups?.tool;
+  if (
+    tool === undefined ||
+    name !== undefined ||
+    (isRecord(meta) && Object.keys(meta).some((key) => /^(?:server|tool|goose|kiro)/i.test(key))) ||
+    !isRecord(rawInput) ||
+    !isRecord(rawInput.arguments) ||
+    Object.entries(rawInput).some(
+      ([key, value]) => /^server/i.test(key) && !/^t3[-_ ]?code$/i.test(String(value)),
+    ) ||
+    (toolCall.status === "completed" && /^failed/i.test(String(title)))
+  ) {
+    return undefined;
+  }
+  const input = rawInput.arguments;
+  const call = T3_MCP_TOOL_NAMES.has(String(input.name))
+    ? unwrapT3ToolCallProxy({ server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY }, input)
+    : { server: "t3-code", tool, input };
+  return T3_MCP_TOOL_NAMES.has(call.tool) &&
+    (tool === T3_MCP_TOOL_CALL_PROXY || tool === call.tool) &&
+    !isEmptyRecord(call.input)
+    ? call
+    : undefined;
 }
 
 // The first `acp-mcp-call <T3 tool>` in a command. Heredoc bodies and comment lines are text the shell
