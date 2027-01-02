@@ -643,10 +643,11 @@ export const make = Effect.gen(function* () {
               );
             }
             const nestedGitRoots: Array<string> = [];
-            // Git rejects paths beyond a symlink. Classify in-workspace targets by their real path.
-            const gitDirectory = isSameOrInside(root, directory)
-              ? relative.split(path.sep).join("/")
-              : target.relativePath;
+            // Git refuses paths beyond a symlink, so ask about the real folder when it is in the root.
+            const throughSymlink = !isSameOrInside(root, directory);
+            const gitDirectory = throughSymlink
+              ? target.relativePath
+              : relative.split(path.sep).join("/");
             const segments = gitDirectory.split("/").filter(Boolean);
             for (let index = 1; index <= segments.length; index += 1) {
               const candidate = segments.slice(0, index).join("/");
@@ -668,8 +669,7 @@ export const make = Effect.gen(function* () {
                   },
                 ];
               }),
-              // Git refuses to classify paths beyond a symbolic link.
-              throughSymlink: relative !== target.relativePath.split("/").join(path.sep),
+              throughSymlink,
             };
           },
           catch: toError,
@@ -705,7 +705,7 @@ export const make = Effect.gen(function* () {
           directoryGitPath !== "" &&
           !throughSymlink &&
           !/[*?[\\]/.test(directoryGitPath) &&
-          (yield* checkIgnore([target.relativePath]))?.exitCode === 0
+          (yield* checkIgnore([gitDirectory]))?.exitCode === 0
         ) {
           return {
             entries: entries.map((entry) => ({ ...entry, ignored: true })),
