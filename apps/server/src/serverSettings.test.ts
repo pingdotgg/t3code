@@ -2874,8 +2874,8 @@ it.effect(
       const report = yield* ServerSettingsModule.readServerSettingsFileReport;
       assert.isTrue(Option.isSome(report));
       if (Option.isSome(report)) {
-        assert.equal(report.value._tag, "SkippedProviderInstances");
-        if (report.value._tag === "SkippedProviderInstances") {
+        assert.equal(report.value._tag, "SkippedEntries");
+        if (report.value._tag === "SkippedEntries") {
           assert.deepEqual(report.value.skippedProviderInstanceIds, [longId, badPrefId, badGenId]);
         }
       }
@@ -2896,6 +2896,66 @@ it.effect(
       assert.isUndefined(
         afterManualRepair.projectSettingsOverrides?.[projectId]?.providerInstances?.[longId],
       );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(layerServerSettings(), ManagedPolicy.layerTest()).pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "skips invalid dictionary words and keeps them in the file until that list is edited",
+  () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const readFile = fs.readFileString(settingsPath).pipe(Effect.map((raw) => JSON.parse(raw)));
+      const projectId = ProjectId.make("project-dictionary");
+      const shared = [
+        { term: "Postgres", aliases: ["post gres", "POSTGRES"] },
+        { term: "Post Gres", aliases: [] },
+        { term: "Grafana" },
+      ];
+      const own = {
+        speechProjectCustomWords: [{ term: " ", aliases: [] }],
+        providerInstances: { "bad.key": { driver: "codex" } },
+      };
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({
+          // Loading migrates this retired key, which rewrites the file.
+          providers: { codex: { binaryPath: "/opt/codex" } },
+          speechAcceleration: "cpu",
+          speechProjectCustomWords: shared,
+          // The server trims project IDs.
+          projectSettingsOverrides: { [` ${projectId} `]: own },
+        }),
+      );
+      const report = Option.getOrThrow(yield* ServerSettingsModule.readServerSettingsFileReport);
+      assert.deepInclude(report, { skippedWords: ['"POSTGRES"', '"Post Gres"', '" "'] });
+
+      const loaded = yield* service.getSettings;
+      assert.equal(loaded.speechAcceleration, "cpu");
+      assert.deepEqual(loaded.speechProjectCustomWords, [
+        { term: "Postgres", aliases: ["post gres"] },
+        { term: "Grafana", aliases: [] },
+      ]);
+      assert.deepEqual(loaded.projectSettingsOverrides[projectId]?.speechProjectCustomWords, []);
+      const migrated = yield* readFile;
+      assert.notProperty(migrated, "providers");
+      assert.deepEqual(migrated.speechProjectCustomWords, shared);
+      assert.deepEqual(migrated.projectSettingsOverrides, { [projectId]: own });
+
+      yield* service.updateSettings({ defaultAutoPull: true });
+      assert.deepEqual((yield* readFile).speechProjectCustomWords, shared);
+
+      yield* service.updateSettings({ speechProjectCustomWords: [{ term: "Redis", aliases: [] }] });
+      const edited = yield* readFile;
+      assert.deepEqual(edited.speechProjectCustomWords, [{ term: "Redis", aliases: [] }]);
+      assert.deepEqual(edited.projectSettingsOverrides, { [projectId]: own });
     }).pipe(
       Effect.provide(
         Layer.mergeAll(layerServerSettings(), ManagedPolicy.layerTest()).pipe(

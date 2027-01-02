@@ -26,6 +26,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import { MAX_SPEECH_CUSTOM_WORDS, SpeechCustomWords } from "@t3tools/contracts/speech";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -62,6 +63,7 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@t3tools/shared/serverSettings";
+import { vocabularyKey } from "@t3tools/shared/speech";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -565,6 +567,7 @@ const PersistedServerSettings = Schema.Struct({
 const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Schema.Unknown));
 const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
 const decodeProviderInstanceIdExit = Schema.decodeUnknownExit(ProviderInstanceId);
+const isSpeechCustomWords = Schema.is(SpeechCustomWords);
 
 /**
  * The settings on disk with the managed policy laid over them, read without the service: no
@@ -591,12 +594,13 @@ type ServerSettingsFileReport =
   | { readonly _tag: "Unreadable"; readonly settingsPath: string; readonly reason: string }
   | { readonly _tag: "Rejected"; readonly settingsPath: string; readonly reason: string }
   | {
-      readonly _tag: "SkippedProviderInstances";
+      readonly _tag: "SkippedEntries";
       readonly settingsPath: string;
       readonly skippedProviderInstanceIds: ReadonlyArray<string>;
+      readonly skippedWords: ReadonlyArray<string>;
     };
 
-/** Report read errors, rejected settings and skipped provider instances. A missing file is normal. */
+/** Report read errors, rejected settings and skipped entries. A missing file is normal. */
 export const readServerSettingsFileReport = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -607,7 +611,10 @@ export const readServerSettingsFileReport = Effect.gen(function* () {
     if (reason === "NotFound") return Option.none<ServerSettingsFileReport>();
     return Option.some<ServerSettingsFileReport>({ _tag: "Unreadable", settingsPath, reason });
   }
-  const { failure, skippedProviderInstances } = decodeSettingsFile(raw.success, managed);
+  const { failure, skippedProviderInstances, skippedWords } = decodeSettingsFile(
+    raw.success,
+    managed,
+  );
   if (failure !== undefined) {
     const squashed = Cause.squash(failure);
     return Option.some<ServerSettingsFileReport>({
@@ -616,11 +623,12 @@ export const readServerSettingsFileReport = Effect.gen(function* () {
       reason: squashed instanceof Error ? squashed.message : String(squashed),
     });
   }
-  if (skippedProviderInstances.ids.length > 0) {
+  if (skippedProviderInstances.ids.length > 0 || skippedWords.length > 0) {
     return Option.some<ServerSettingsFileReport>({
-      _tag: "SkippedProviderInstances",
+      _tag: "SkippedEntries",
       settingsPath,
       skippedProviderInstanceIds: skippedProviderInstances.ids,
+      skippedWords,
     });
   }
   return Option.none<ServerSettingsFileReport>();
@@ -720,12 +728,15 @@ interface SkippedProviderInstances {
   readonly ids: ReadonlyArray<string>;
   readonly topLevel: ReadonlyArray<readonly [ProviderInstanceMapKey, SkippedRawEntries]>;
   readonly projectProviderInstances: ReadonlyArray<readonly [string, SkippedRawEntries]>;
+  /** Dictionaries that held invalid words, by project ID; `undefined` is the shared one. */
+  readonly dictionaries: ReadonlyMap<string | undefined, CleanedDictionary>;
 }
 
 const EMPTY_SKIPPED_PROVIDER_INSTANCES: SkippedProviderInstances = {
   ids: [],
   topLevel: [],
   projectProviderInstances: [],
+  dictionaries: new Map(),
 };
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
@@ -774,7 +785,8 @@ function skipInvalidProviderInstances(file: unknown): {
         if (!isPlainRecord(overrides)) return [projectId, overrides];
         const filtered = filterValidProviderInstanceKeys(overrides.providerInstances, skippedIds);
         if (filtered.skipped.length === 0) return [projectId, overrides];
-        projectProviderInstances.push([projectId, filtered.skipped]);
+        // The decoder trims project IDs, so an untrimmed one would be saved as a second project.
+        projectProviderInstances.push([projectId.trim(), filtered.skipped]);
         return [projectId, { ...overrides, providerInstances: filtered.value }];
       }),
     );
@@ -783,7 +795,12 @@ function skipInvalidProviderInstances(file: unknown): {
   if (skippedIds.size === 0) return { file, skipped: EMPTY_SKIPPED_PROVIDER_INSTANCES };
   return {
     file: nextFile,
-    skipped: { ids: [...skippedIds], topLevel, projectProviderInstances },
+    skipped: {
+      ...EMPTY_SKIPPED_PROVIDER_INSTANCES,
+      ids: [...skippedIds],
+      topLevel,
+      projectProviderInstances,
+    },
   };
 }
 
@@ -802,7 +819,16 @@ function mergeSkippedEntries(
 function restoreSkippedProviderInstances(
   encoded: unknown,
   skipped: SkippedProviderInstances,
+  settings: ServerSettings,
 ): unknown {
+  for (const { id, owner } of skipped.dictionaries.size > 0 ? dictionaryOwners(encoded) : []) {
+    const dictionary = skipped.dictionaries.get(id);
+    // The encoded file leaves out an empty shared dictionary, so compare with the settings.
+    const saved = (id === undefined ? settings : owner).speechProjectCustomWords;
+    if (dictionary && Equal.equals(dictionary.kept, saved)) {
+      owner.speechProjectCustomWords = dictionary.raw;
+    }
+  }
   if (skipped.ids.length === 0 || !isPlainRecord(encoded)) return encoded;
   const next: Record<string, unknown> = { ...encoded };
   for (const [key, entries] of skipped.topLevel) {
@@ -825,6 +851,71 @@ function restoreSkippedProviderInstances(
     next.projectSettingsOverrides = Object.fromEntries(mergedProjects);
   }
   return next;
+}
+
+interface CleanedDictionary {
+  readonly raw: ReadonlyArray<unknown>;
+  readonly kept: ReadonlyArray<SpeechCustomWords[number]>;
+}
+
+/** The records in a settings file that can hold a dictionary: the file itself and each project. */
+function dictionaryOwners(file: unknown) {
+  if (!isPlainRecord(file)) return [];
+  const projects = isPlainRecord(file.projectSettingsOverrides)
+    ? Object.entries(file.projectSettingsOverrides)
+    : [];
+  return [
+    { id: undefined, owner: file },
+    // The decoder trims project IDs, so a save writes them trimmed.
+    ...projects.flatMap(([id, owner]) => (isPlainRecord(owner) ? [{ id: id.trim(), owner }] : [])),
+  ];
+}
+
+/** Keeps the words the schema accepts. The first spelling wins, as in dictation. */
+function cleanDictionary(raw: ReadonlyArray<unknown>, skippedWords: string[]): CleanedDictionary {
+  const kept: Array<SpeechCustomWords[number]> = [];
+  const seen = new Set<string>();
+  // Checks one word at a time: checking the whole list for each spelling is quadratic.
+  const accept = (spelling: unknown, word: unknown) => {
+    const words: unknown = [word];
+    if (typeof spelling === "string" && isSpeechCustomWords(words)) {
+      const key = vocabularyKey(spelling);
+      if (!seen.has(key)) {
+        seen.add(key);
+        return words[0];
+      }
+    }
+    skippedWords.push(
+      typeof spelling === "string" ? JSON.stringify(spelling) : "(entry without a word)",
+    );
+    return undefined;
+  };
+  for (const entry of raw) {
+    const { term, aliases = [] } = isPlainRecord(entry) ? entry : {};
+    const isFull = kept.length >= MAX_SPEECH_CUSTOM_WORDS;
+    let word = accept(term, isFull ? undefined : { term, aliases: [] });
+    if (word === undefined) continue;
+    if (!Array.isArray(aliases)) accept(aliases, undefined);
+    for (const alias of Array.isArray(aliases) ? aliases : []) {
+      word = accept(alias, { term, aliases: [...word.aliases, alias] }) ?? word;
+    }
+    kept.push(word);
+  }
+  return { raw, kept };
+}
+
+/** Drops invalid dictionary words from a parsed file, in place. */
+function cleanDictionaries(file: unknown) {
+  const skippedWords: string[] = [];
+  const dictionaries = new Map<string | undefined, CleanedDictionary>();
+  for (const { id, owner } of dictionaryOwners(file)) {
+    const words = owner.speechProjectCustomWords;
+    if (!Array.isArray(words) || isSpeechCustomWords(words)) continue;
+    const cleaned = cleanDictionary(words, skippedWords);
+    dictionaries.set(id, cleaned);
+    owner.speechProjectCustomWords = cleaned.kept;
+  }
+  return { dictionaries, skippedWords };
 }
 
 /** Drivers read `config.binaryPath` only, so one written beside `driver` moves into `config`. */
@@ -887,11 +978,20 @@ function decodeSettingsFile(
   const sanitized = Exit.isFailure(parsed)
     ? parsed
     : Exit.succeed(skipInvalidProviderInstances(parsed.value));
-  const decoded = Exit.isFailure(sanitized)
-    ? sanitized
-    : decodePersistedServerSettingsExit(
-        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(sanitized.value.file))),
-      );
+  const decode = () =>
+    Exit.isFailure(sanitized)
+      ? sanitized
+      : decodePersistedServerSettingsExit(
+          managed.withDefaults(
+            readInstanceBinaryPaths(readMcpServerSnippets(sanitized.value.file)),
+          ),
+        );
+  let decoded = decode();
+  let cleaned: ReturnType<typeof cleanDictionaries> | undefined;
+  if (Exit.isFailure(decoded) && Exit.isSuccess(sanitized)) {
+    cleaned = cleanDictionaries(sanitized.value.file);
+    if (cleaned.dictionaries.size > 0) decoded = decode();
+  }
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
     ? decoded.cause
@@ -906,8 +1006,9 @@ function decodeSettingsFile(
     failure,
     skippedProviderInstances:
       failure === undefined && Exit.isSuccess(sanitized)
-        ? sanitized.value.skipped
+        ? { ...sanitized.value.skipped, ...(cleaned && { dictionaries: cleaned.dictionaries }) }
         : EMPTY_SKIPPED_PROVIDER_INSTANCES,
+    skippedWords: cleaned?.skippedWords ?? [],
   };
 }
 
@@ -1090,7 +1191,8 @@ function stripDefaultServerSettings(current: unknown, defaults: unknown): unknow
   ) {
     const currentRecord = current as Record<string, unknown>;
     const defaultsRecord = defaults as Record<string, unknown>;
-    const next: Record<string, unknown> = {};
+    // No prototype, so an entry named `__proto__` is stored like any other.
+    const next: Record<string, unknown> = Object.create(null);
 
     for (const key of Object.keys(currentRecord)) {
       if (ATOMIC_SETTINGS_KEYS.has(key)) {
@@ -1260,12 +1362,14 @@ const make = Effect.gen(function* () {
               ATOMIC_SETTINGS_KEYS.has(key),
             );
       const sparseSettingsJson =
-        skippedProviderInstances.ids.length === 0
+        skippedProviderInstances.ids.length === 0 &&
+        skippedProviderInstances.dictionaries.size === 0
           ? yield* encodeServerSettingsJson(sparseSettings)
           : yield* encodeUnknownJson(
               restoreSkippedProviderInstances(
                 yield* encodeSparseServerSettings(sparseSettings),
                 skippedProviderInstances,
+                settings,
               ),
             );
 
@@ -1363,6 +1467,12 @@ const make = Effect.gen(function* () {
           instanceIds: skippedProviderInstances.ids
             .slice(0, 20)
             .map((id) => (id.length > 128 ? `${id.slice(0, 125)}...` : id)),
+        });
+      }
+      if (file.failure === undefined && file.skippedWords.length > 0) {
+        yield* Effect.logWarning("skipped invalid dictionary words in settings.json", {
+          path: settingsPath,
+          skippedCount: file.skippedWords.length,
         });
       }
     }
