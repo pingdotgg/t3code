@@ -153,6 +153,8 @@ export const OrchestrationV2DelegatedFrom = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   title: Schema.String,
+  /** Set when a captain there took over a thread that was the user's. Names that one takeover. */
+  claimId: Schema.optional(TrimmedNonEmptyString),
 });
 export type OrchestrationV2DelegatedFrom = typeof OrchestrationV2DelegatedFrom.Type;
 
@@ -643,6 +645,17 @@ export const ThreadTakenOver = Schema.Struct({
 });
 export type ThreadTakenOver = typeof ThreadTakenOver.Type;
 
+/** A thread in a linked environment that this captain took over. It stays and runs there. */
+export const OrchestrationV2LinkedThreadClaim = Schema.Struct({
+  claimId: TrimmedNonEmptyString,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  label: Schema.String,
+  title: TrimmedNonEmptyString,
+  modelSelection: ModelSelection,
+});
+export type OrchestrationV2LinkedThreadClaim = typeof OrchestrationV2LinkedThreadClaim.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -712,6 +725,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   captainEndedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Set while a captain runs a thread it did not start. Not on shells. */
   takenOver: Schema.optional(Schema.NullOr(ThreadTakenOver)),
+  /** A captain's threads in linked environments that it did not start. Not on shells. */
+  linkedThreads: Schema.optional(Schema.Array(OrchestrationV2LinkedThreadClaim)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** When the last result before the latest quiet scheduled runs came in. Read only while `latestRunQuiet`. */
@@ -1260,6 +1275,8 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
   title: Schema.optional(Schema.String),
   /** The run there that carries the task; absent on tasks recorded before it was kept. */
   runId: Schema.optional(RunId),
+  /** The takeover this task belongs to. Once the captain no longer holds it, the task is inert. */
+  claimId: Schema.optional(TrimmedNonEmptyString),
   /**
    * Nothing is left to stop there: a stop reached it, was refused for good, or the thread
    * or link is gone. A run ending there by itself sets it too, unless the task here was
@@ -2541,6 +2558,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       captainThread: Schema.optional(
         Schema.Struct({
           threadId: ThreadId,
+          /** Set for a thread in a linked environment. */
+          environmentId: Schema.optional(EnvironmentId),
           title: TrimmedNonEmptyString,
           taken: Schema.Boolean,
           /** The captain's agent knows: it did this itself, or a message told it. */
@@ -4112,6 +4131,8 @@ export const OrchestrationV2Command = Schema.Union([
     until: Schema.optional(PullRequestWatchUntil),
     /** Whether CI was pending with no failure yet when the watch started, so any failure is news. */
     checksPending: Schema.optional(Schema.Boolean),
+    /** The caller could not tell the agent the checks status at the start, so a pass is news. */
+    checksUnknown: Schema.optional(Schema.Boolean),
     /**
      * With `watching`, the start time of the link's last ended watch (null: none) when the caller
      * looked. A stopped link whose last ended watch differs was stopped since, and stays stopped.
@@ -4562,6 +4583,33 @@ const OrchestrationV2InternalCommand = Schema.Union([
     parentThreadId: ThreadId,
     /** `environmentId` is this environment's own, which the orchestrator does not know. */
     sameEnvironment: Schema.optional(Schema.Boolean),
+  }),
+  /** Hands this thread to a captain in a linked environment, or with null releases that takeover. */
+  Schema.Struct({
+    type: Schema.Literal("thread.captain-claim.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    claimId: TrimmedNonEmptyString,
+    captain: Schema.NullOr(
+      Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, title: Schema.String }),
+    ),
+  }),
+  /** The captain's half: records a thread it took over in a linked environment, or its loss. */
+  Schema.Struct({
+    type: Schema.Literal("thread.linked-thread.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    /** The captain's own agent does this, so it needs no telling. */
+    byCaptain: Schema.optional(Schema.Boolean),
+    change: Schema.Union([
+      Schema.Struct({
+        type: Schema.Literal("add"),
+        linked: OrchestrationV2LinkedThreadClaim,
+        /** What the thread does now, which reports to the captain. */
+        runs: Schema.Array(Schema.Struct({ runId: RunId, queued: Schema.Boolean })),
+      }),
+      Schema.Struct({ type: Schema.Literal("remove"), claimId: TrimmedNonEmptyString }),
+    ]),
   }),
   /**
    * Sets where a thread is in a move to a linked environment, or clears it
@@ -5139,6 +5187,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   acceptPrunedOffWindowMessages: Schema.optionalKey(Schema.Boolean),
   /** The client draws history gaps, so a bounded snapshot may carry `historyGapCursor`. */
   acceptHistoryGap: Schema.optionalKey(Schema.Boolean),
+  /** The client keeps the thread warm with nobody reading it, so its progress may be saved less often. */
+  background: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 

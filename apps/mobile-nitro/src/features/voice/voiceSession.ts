@@ -425,13 +425,8 @@ class GlobalVoiceSession {
     if (this.controller?.currentState.phase !== "recording") return;
     const sample = getNativeVoice().sampleRecording();
     if (sample === undefined) {
-      // The recorder stops itself at the limit; the controller then transcribes what it has.
-      void this.controller.handleRecorderStatus({
-        isFinished: true,
-        hasError: false,
-        error: null,
-        url: this.recorder.uri,
-      });
+      // iOS only pauses its recorder for a call. Stop closes the file before it is read.
+      void this.controller.stop();
       return;
     }
     const nextLevel = normalizeDecibels(sample.metering);
