@@ -1,6 +1,7 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { openScratchProjectOrCached } from "@t3tools/client-runtime/state/scratch-project";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -49,6 +50,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
+  environmentProjects,
   type ComposerSettings,
   composerSettingsAtom,
   shownConnectionPhaseAtom,
@@ -301,12 +303,18 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     const request = new AbortController();
     pendingScratchRef.current = request;
     setOpeningScratch(true);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      projectEnvironment.openScratch,
-      { environmentId, input: {} },
-      { reportFailure: false, signal: request.signal },
-    );
+    const result = await openScratchProjectOrCached({
+      offlineProject: context.offlineScratchProject,
+      readCached: () =>
+        appAtomRegistry.get(environmentProjects.cachedScratchProjectAtom(environmentId)),
+      open: () =>
+        runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.openScratch,
+          { environmentId, input: {} },
+          { reportFailure: false, signal: request.signal },
+        ),
+    });
     if (request.signal.aborted || pendingScratchRef.current !== request) return;
     pendingScratchRef.current = null;
     setOpeningScratch(false);

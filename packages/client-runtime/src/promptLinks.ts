@@ -11,12 +11,15 @@ import type {
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import { resolveSelectableModel, type SelectableModelOption } from "@t3tools/shared/model";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
-import type {
-  NewThreadLink,
-  PromptLinkPullRequest,
-  PromptLinkRepository,
-  PromptLinkResult,
-  PromptLinkSourceControl,
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import {
+  readPrompt,
+  type NewThreadLink,
+  type PromptLinkPullRequest,
+  type PromptLinkRepository,
+  type PromptLinkResult,
+  type PromptLinkSourceControl,
 } from "@t3tools/shared/promptLinks";
 import {
   type PromptLinkFormatOptions,
@@ -250,6 +253,64 @@ export function parseNewThreadLink(
   options: PromptLinkFormatOptions & PromptLinkHosts = {},
 ): PromptLinkResult<NewThreadLink> {
   return parseNewThreadLinkWith(search, promptLinkSourceControl(options), resolve, options);
+}
+
+/** Whether a `/new` prompt link opens a "No project" draft directly instead of matching a repo or PR. */
+function newThreadLinkNeedsScratchProject(search: string): boolean {
+  const params = new URLSearchParams(search);
+  if (params.has("pr") || params.has("repo")) return false;
+  const prompt = readPrompt(params);
+  return prompt.ok && prompt.value !== null;
+}
+
+/**
+ * Holds a `/new` prompt link until its screen is focused and the state it needs has settled. One
+ * that opens a "No project" draft also waits for the caches of disconnected environments. A newer
+ * link replaces one still waiting.
+ */
+export function createPendingNewTaskPromptLink(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly shellsSettledAtom: Atom.Atom<boolean>;
+  readonly offlineScratchReadyAtom: Atom.Atom<boolean>;
+}) {
+  const pendingAtom = Atom.make<string | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel("prompt-link-pending"),
+  );
+  const readyAtom = Atom.make((get) => {
+    const search = get(pendingAtom);
+    return (
+      search !== null &&
+      get(input.shellsSettledAtom) &&
+      (!newThreadLinkNeedsScratchProject(search) || get(input.offlineScratchReadyAtom))
+    );
+  }).pipe(Atom.withLabel("prompt-link-ready"));
+  let stopWaiting: (() => void) | null = null;
+  const drop = () => {
+    stopWaiting?.();
+    stopWaiting = null;
+    input.registry.set(pendingAtom, null);
+  };
+
+  return {
+    hasPending: () => input.registry.get(pendingAtom) !== null,
+    take: (search: string) => input.registry.set(pendingAtom, search),
+    /** The link to apply now, or null. Calls `onReady` once a waiting link can be stepped again. */
+    step: (screenFocused: boolean, onReady: () => void): string | null => {
+      const search = input.registry.get(pendingAtom);
+      if (search === null) return null;
+      const ready = input.registry.get(readyAtom);
+      if (!screenFocused || ready) {
+        drop();
+        return screenFocused ? search : null;
+      }
+      // Deferred, because `take` can make a waiting link ready before its navigation is dispatched.
+      stopWaiting ??= input.registry.subscribe(readyAtom, (isReady) => {
+        if (isReady) queueMicrotask(onReady);
+      });
+      return null;
+    },
+  };
 }
 
 // GitCafe syncs a repository two-way with GitHub under the same path, so a checkout cloned from

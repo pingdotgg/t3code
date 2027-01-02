@@ -1,5 +1,5 @@
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { scratchProjectAvailability } from "@t3tools/client-runtime/state/scratch-project";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -9,7 +9,7 @@ import {
   selectGroupProjectPerEnvironment,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { useProjects } from "../state/entities";
+import { useOfflineScratchProjects, useProjects } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { useClientSettings } from "./useSettings";
 
@@ -21,6 +21,7 @@ export function useLogicalProjectEnvironments(
 ): readonly EnvironmentOption[] {
   const { environments } = useEnvironments();
   const allProjects = useProjects();
+  const offlineScratchProjects = useOfflineScratchProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
 
@@ -42,20 +43,24 @@ export function useLogicalProjectEnvironments(
   };
   if (scratchDraft) {
     for (const environment of environments) {
-      const scratchRoot = availableScratchWorkspaceRoot(
-        environment.connection.phase,
-        environment.serverConfig,
-      );
-      if (scratchRoot === null && environment.environmentId !== activeProject.environmentId)
-        continue;
+      const { environmentId, serverConfig } = environment;
+      const offlineProject = offlineScratchProjects.get(environmentId);
+      const { ready } = scratchProjectAvailability({
+        connected: environment.connection.phase === "connected",
+        serverConfig,
+        offlineProject,
+      });
+      if (!ready && environmentId !== activeProject.environmentId) continue;
       const scratchProject =
-        environment.environmentId === activeProject.environmentId
+        environmentId === activeProject.environmentId
           ? activeProject
-          : allProjects.find(
+          : (offlineProject ??
+            allProjects.find(
               (p) =>
-                p.environmentId === environment.environmentId && isScratchProject(p, scratchRoot),
-            );
-      pushEnvironment(environment.environmentId, scratchProject?.id ?? null);
+                p.environmentId === environmentId &&
+                isScratchProject(p, serverConfig?.scratchWorkspaceRoot),
+            ));
+      pushEnvironment(environmentId, scratchProject?.id ?? null);
     }
   } else {
     for (const project of selectGroupProjectPerEnvironment(

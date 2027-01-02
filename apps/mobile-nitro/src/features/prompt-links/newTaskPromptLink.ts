@@ -1,9 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { getCloneDirectoryName } from "@t3tools/client-runtime/operations/projects";
 import {
-  availableScratchWorkspaceRoot,
-  getCloneDirectoryName,
-} from "@t3tools/client-runtime/operations/projects";
-import {
+  createPendingNewTaskPromptLink,
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   parseNewThreadLink,
@@ -15,6 +13,10 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  openScratchProjectOrCached,
+  scratchEnvironments,
+} from "@t3tools/client-runtime/state/scratch-project";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -54,7 +56,6 @@ import {
   latestThreadEnvironmentIds,
   promptLinkNotice,
   promptLinkScratchEnvironmentId,
-  stepPendingPromptLink,
 } from "./prompt-link-model.ts";
 
 type LinkedDraftRequest = {
@@ -88,35 +89,21 @@ const shellsSettledAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:prompt-link-shells-settled"));
 
-let pendingLink: string | null = null;
-let stopWaitingForShells: (() => void) | null = null;
-
-function dropPendingLink(): void {
-  pendingLink = null;
-  stopWaitingForShells?.();
-  stopWaitingForShells = null;
-}
+const pendingNewTaskPromptLink = createPendingNewTaskPromptLink({
+  registry: appAtomRegistry,
+  shellsSettledAtom,
+  offlineScratchReadyAtom: environmentProjects.offlineScratchProjectsReadyAtom,
+});
 
 export function takeNewTaskPromptLink(search: string): void {
-  dropPendingLink();
-  pendingLink = search;
+  pendingNewTaskPromptLink.take(search);
 }
 
 export function resolvePendingNewTaskPromptLink(nav: NewTaskPromptLinkNavigation): void {
-  if (pendingLink === null) return;
-  const step = stepPendingPromptLink(pendingLink, {
-    screenOnStack: nav.isNewChatFocused(),
-    ready: appAtomRegistry.get(shellsSettledAtom),
-  });
-  if (step.pending === null) dropPendingLink();
-  else pendingLink = step.pending;
-  if (step.resolve !== null) {
-    resolveLink(step.resolve, nav);
-  } else if (step.pending !== null) {
-    stopWaitingForShells ??= appAtomRegistry.subscribe(shellsSettledAtom, (settled) => {
-      if (settled) resolvePendingNewTaskPromptLink(nav);
-    });
-  }
+  const resolved = pendingNewTaskPromptLink.step(nav.isNewChatFocused(), () =>
+    resolvePendingNewTaskPromptLink(nav),
+  );
+  if (resolved !== null) resolveLink(resolved, nav);
 }
 
 function runQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
@@ -256,18 +243,15 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
 }
 
 async function openScratchDraft(request: LinkedDraftRequest) {
-  const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
+  const offlineProjects = appAtomRegistry.get(environmentProjects.offlineScratchProjectsAtom);
+  const { ready } = scratchEnvironments(
+    appAtomRegistry.get(workspaceConnections.environmentsAtom),
+    (environmentId) => appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+    offlineProjects,
+  );
   const environmentId = promptLinkScratchEnvironmentId(
     latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
-    environments
-      .filter(
-        (environment) =>
-          availableScratchWorkspaceRoot(
-            environment.connectionState,
-            appAtomRegistry.get(serverEnvironment.configValueAtom(environment.environmentId)),
-          ) !== null,
-      )
-      .map((environment) => environment.environmentId),
+    ready.map((environment) => environment.environmentId),
   );
   if (environmentId === null) {
     alert(
@@ -276,12 +260,18 @@ async function openScratchDraft(request: LinkedDraftRequest) {
     );
     return;
   }
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    projectEnvironment.openScratch,
-    { environmentId, input: {} },
-    { reportFailure: false },
-  );
+  const result = await openScratchProjectOrCached({
+    offlineProject: offlineProjects.get(environmentId),
+    readCached: () =>
+      appAtomRegistry.get(environmentProjects.cachedScratchProjectAtom(environmentId)),
+    open: () =>
+      runAtomCommand(
+        appAtomRegistry,
+        projectEnvironment.openScratch,
+        { environmentId, input: {} },
+        { reportFailure: false },
+      ),
+  });
   if (result._tag === "Failure") {
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);

@@ -11,6 +11,7 @@ import {
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { openScratchProjectOrCached } from "@t3tools/client-runtime/state/scratch-project";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -37,7 +38,7 @@ import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -223,12 +224,18 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     }
     const request = new AbortController();
     pendingScratchRef.current = request;
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      projectEnvironment.openScratch,
-      { environmentId, input: {} },
-      { reportFailure: false, signal: request.signal },
-    );
+    const result = await openScratchProjectOrCached({
+      offlineProject: context.offlineScratchProject,
+      readCached: () =>
+        appAtomRegistry.get(environmentProjects.cachedScratchProjectAtom(environmentId)),
+      open: () =>
+        runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.openScratch,
+          { environmentId, input: {} },
+          { reportFailure: false, signal: request.signal },
+        ),
+    });
     if (request.signal.aborted || pendingScratchRef.current !== request) return;
     pendingScratchRef.current = null;
     if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;

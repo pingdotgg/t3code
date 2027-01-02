@@ -259,6 +259,7 @@ describe("resolveNewTaskScratchOption", () => {
           [otherId, { scratchWorkspaceRoot: "/other-scratch" }],
         ]),
         selectedEnvironmentId: environmentId,
+        offlineScratchProjects: new Map(),
       }),
     ).toEqual({ environmentId, ready: true });
   });

@@ -6,11 +6,9 @@ import {
   type PartialState,
   type StackActionType,
 } from "@react-navigation/native";
+import { getCloneDirectoryName } from "@t3tools/client-runtime/operations/projects";
 import {
-  availableScratchWorkspaceRoot,
-  getCloneDirectoryName,
-} from "@t3tools/client-runtime/operations/projects";
-import {
+  createPendingNewTaskPromptLink,
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   parseNewThreadLink,
@@ -22,6 +20,10 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  openScratchProjectOrCached,
+  scratchEnvironments,
+} from "@t3tools/client-runtime/state/scratch-project";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -56,7 +58,6 @@ import {
   promptLinkNotice,
   promptLinkScratchEnvironmentId,
   promptLinkSearchFromParams,
-  stepPendingPromptLink,
   withoutPromptLinkParams,
 } from "./prompt-link-model";
 
@@ -88,13 +89,16 @@ const shellsSettledAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("mobile:prompt-link-shells-settled"));
 
-let pendingLink: string | null = null;
-let stopWaitingForShells: (() => void) | null = null;
+const pendingNewTaskPromptLink = createPendingNewTaskPromptLink({
+  registry: appAtomRegistry,
+  shellsSettledAtom,
+  offlineScratchReadyAtom: environmentProjects.offlineScratchProjectsReadyAtom,
+});
 
 /**
  * `new?prompt=…&repo=…` drops its params as it arrives, so the screen never sees them and each
  * opening resolves once. It resolves when its screen is on the navigation state that follows and
- * the shells have settled; a newer link replaces one still waiting.
+ * the state it needs has settled; a newer link replaces one still waiting.
  */
 export function takeNewTaskPromptLink(
   state: PartialState<NavigationState> | undefined,
@@ -104,7 +108,7 @@ export function takeNewTaskPromptLink(
     route?.params as Readonly<Record<string, unknown>> | undefined,
   );
   if (search === null) return state;
-  pendingLink = search;
+  pendingNewTaskPromptLink.take(search);
   return updateLinkedRoute(state, NEW_TASK_ROUTES, (linked) => ({
     ...linked,
     params: withoutPromptLinkParams(linked.params),
@@ -113,27 +117,13 @@ export function takeNewTaskPromptLink(
 
 /** Wired to the navigation container's state changes. */
 export function resolvePendingNewTaskPromptLink(state: NavigationState | undefined): void {
-  if (pendingLink === null) return;
-  const step = stepPendingPromptLink(pendingLink, {
+  const resolved = pendingNewTaskPromptLink.step(
     // A screen pushed above New task (such as Add project) drops the link, so it never lands
     // over the wrong screen.
-    screenOnStack: findStackRoute(state, NEW_TASK_ROUTE)?.focused === true,
-    ready: appAtomRegistry.get(shellsSettledAtom),
-  });
-  if (step.pending === null) dropPendingLink();
-  else pendingLink = step.pending;
-  if (step.resolve !== null) void resolveLink(step.resolve);
-  else if (step.pending !== null) {
-    stopWaitingForShells ??= appAtomRegistry.subscribe(shellsSettledAtom, (settled) => {
-      if (settled) resolvePendingNewTaskPromptLink(rootNavigationRef.getRootState());
-    });
-  }
-}
-
-function dropPendingLink(): void {
-  pendingLink = null;
-  stopWaitingForShells?.();
-  stopWaitingForShells = null;
+    findStackRoute(state, NEW_TASK_ROUTE)?.focused === true,
+    () => resolvePendingNewTaskPromptLink(rootNavigationRef.getRootState()),
+  );
+  if (resolved !== null) void resolveLink(resolved);
 }
 
 /** Dispatches as the new-task screen would, so `replace` swaps that screen out. */
@@ -299,18 +289,15 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
 async function openScratchDraft(request: LinkedDraftRequest) {
   const m = await getMessages();
   const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
+  const offlineProjects = appAtomRegistry.get(environmentProjects.offlineScratchProjectsAtom);
+  const { ready } = scratchEnvironments(
+    appAtomRegistry.get(workspaceConnections.environmentsAtom),
+    (environmentId) => serverConfigs.get(environmentId),
+    offlineProjects,
+  );
   const environmentId = promptLinkScratchEnvironmentId(
     latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
-    appAtomRegistry
-      .get(workspaceConnections.environmentsAtom)
-      .filter(
-        (environment) =>
-          availableScratchWorkspaceRoot(
-            environment.connectionState,
-            serverConfigs.get(environment.environmentId),
-          ) !== null,
-      )
-      .map((environment) => environment.environmentId),
+    ready.map((environment) => environment.environmentId),
   );
   if (environmentId === null) {
     Dialog.alert(
@@ -319,12 +306,18 @@ async function openScratchDraft(request: LinkedDraftRequest) {
     );
     return;
   }
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    projectEnvironment.openScratch,
-    { environmentId, input: {} },
-    { reportFailure: false },
-  );
+  const result = await openScratchProjectOrCached({
+    offlineProject: offlineProjects.get(environmentId),
+    readCached: () =>
+      appAtomRegistry.get(environmentProjects.cachedScratchProjectAtom(environmentId)),
+    open: () =>
+      runAtomCommand(
+        appAtomRegistry,
+        projectEnvironment.openScratch,
+        { environmentId, input: {} },
+        { reportFailure: false },
+      ),
+  });
   if (result._tag === "Failure") {
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -385,7 +378,7 @@ function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftR
 async function resolveLink(linkSearch: string) {
   const m = await getMessages();
   if (
-    pendingLink !== null ||
+    pendingNewTaskPromptLink.hasPending() ||
     !findStackRoute(rootNavigationRef.getRootState(), NEW_TASK_ROUTE)?.focused
   )
     return;

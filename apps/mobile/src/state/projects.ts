@@ -3,13 +3,15 @@ import { createProjectEnvironmentAtoms } from "@t3tools/client-runtime/state/pro
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { environmentSnapshotAtom } from "./shell";
+import { environmentShell, environmentSnapshotAtom } from "./shell";
 import { serverEnvironment } from "./server";
 
 export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: environmentSnapshotAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
+  serverConfigLoadedAtom: serverEnvironment.configLoadedAtom,
+  shellStateValueAtom: environmentShell.stateValueAtom,
   connectionStateAtom: environmentCatalog.stateAtom,
 });
 export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {

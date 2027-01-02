@@ -1,12 +1,18 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import { PrimaryConnectionTarget } from "../connection/model.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import { createEnvironmentProjectAtoms } from "./projectEntities.ts";
+import { EMPTY_SHELL_STATE } from "./environmentShells.ts";
 import { v2Project, v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
 
 const environmentId = EnvironmentId.make("local");
@@ -30,6 +36,10 @@ function makeHarness(withConfig = true) {
   const configAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<(Pick<ServerConfig, "scratchWorkspaceRoot"> & { revision?: number }) | null>(null),
   );
+  const configLoadedAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(false));
+  const shellStateAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make({ ...EMPTY_SHELL_STATE }),
+  );
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map(
@@ -48,12 +58,27 @@ function makeHarness(withConfig = true) {
       ]),
     ),
   });
+  const connectionAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make(AsyncResult.success<SupervisorConnectionState>(AVAILABLE_CONNECTION_STATE)),
+  );
   const projects = createEnvironmentProjectAtoms({
+    connectionStateAtom: connectionAtom,
     catalogValueAtom,
     snapshotAtom,
-    ...(withConfig ? { serverConfigValueAtom: configAtom } : {}),
+    shellStateValueAtom: shellStateAtom,
+    ...(withConfig
+      ? { serverConfigValueAtom: configAtom, serverConfigLoadedAtom: configLoadedAtom }
+      : {}),
   });
-  return { registry: AtomRegistry.make(), projects, configAtom, snapshotAtom, catalogValueAtom };
+  return {
+    registry: AtomRegistry.make(),
+    projects,
+    configAtom,
+    configLoadedAtom,
+    connectionAtom,
+    snapshotAtom,
+    shellStateAtom,
+  };
 }
 
 describe("project scratch identity", () => {
@@ -90,6 +115,54 @@ describe("project scratch identity", () => {
 
       registry.set(configAtom(environmentId), null);
       expect(registry.get(projects.projectsAtom).every((project) => !project.isScratch)).toBe(true);
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("lists the unarchived scratch project of a disconnected environment only", () => {
+    const { registry, projects, configAtom, connectionAtom, snapshotAtom } = makeHarness();
+    try {
+      for (const id of [environmentId, remoteEnvironmentId]) {
+        registry.set(configAtom(id), { scratchWorkspaceRoot: v2Project.workspaceRoot });
+      }
+      registry.set(
+        connectionAtom(remoteEnvironmentId),
+        AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" as const }),
+      );
+      const offline = registry.get(projects.offlineScratchProjectsAtom);
+      expect([...offline.keys()]).toEqual([environmentId]);
+      expect(offline.get(environmentId)).toMatchObject({ id: v2Project.id, isScratch: true });
+
+      const snapshot = registry.get(snapshotAtom(environmentId));
+      registry.set(snapshotAtom(environmentId), {
+        ...snapshot,
+        projects: snapshot.projects.map((project) => ({
+          ...project,
+          archivedAt: v2Project.updatedAt,
+        })),
+      });
+      expect(registry.get(projects.offlineScratchProjectsAtom).size).toBe(0);
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("is ready for offline scratch links once each disconnected cache is read, even if empty", () => {
+    const { registry, projects, configLoadedAtom, connectionAtom, shellStateAtom } = makeHarness();
+    const ready = () => registry.get(projects.offlineScratchProjectsReadyAtom);
+    try {
+      // The connected environment's unread cache does not count.
+      registry.set(
+        connectionAtom(remoteEnvironmentId),
+        AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" as const }),
+      );
+      registry.set(shellStateAtom(environmentId), EMPTY_SHELL_STATE);
+      expect(ready()).toBe(false);
+      registry.set(configLoadedAtom(environmentId), true);
+      expect(ready()).toBe(false);
+      registry.set(shellStateAtom(environmentId), { ...EMPTY_SHELL_STATE });
+      expect(ready()).toBe(true);
     } finally {
       registry.dispose();
     }

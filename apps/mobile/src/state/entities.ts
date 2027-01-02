@@ -42,6 +42,14 @@ const EMPTY_THREAD_OUTLINE_ATOM = Atom.make<EnvironmentThreadOutline | null>(nul
   Atom.withLabel("mobile-thread-reported-model:empty"),
 );
 
+export function useOfflineScratchProjects() {
+  return useAtomValue(environmentProjects.offlineScratchProjectsAtom);
+}
+
+export function readCachedScratchProject(environmentId: EnvironmentId): EnvironmentProject | null {
+  return appAtomRegistry.get(environmentProjects.cachedScratchProjectAtom(environmentId));
+}
+
 export function waitForProject(
   ref: ScopedProjectRef,
   timeoutMs = 10_000,

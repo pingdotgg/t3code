@@ -1,5 +1,8 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import {
+  type OfflineScratchProjects,
+  scratchEnvironments,
+} from "@t3tools/client-runtime/state/scratch-project";
 import {
   findSameRepositoryFolderProject,
   isPickableProjectMember,
@@ -85,7 +88,7 @@ export function filterProjectScopes(
   );
 }
 
-// Cached configuration reserves the row; connection readiness only gates activation.
+// Cached configuration reserves the row; a connection or a cached scratch project activates it.
 export function resolveNewTaskScratchOption(input: {
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -93,17 +96,12 @@ export function resolveNewTaskScratchOption(input: {
   }>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
   readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly offlineScratchProjects: OfflineScratchProjects;
 }) {
-  const offering = input.environments.filter(
-    (environment) =>
-      (input.serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot ?? null) !== null,
-  );
-  const ready = offering.filter(
-    (environment) =>
-      availableScratchWorkspaceRoot(
-        environment.connectionState,
-        input.serverConfigs.get(environment.environmentId),
-      ) !== null,
+  const { offering, ready } = scratchEnvironments(
+    input.environments,
+    (environmentId) => input.serverConfigs.get(environmentId),
+    input.offlineScratchProjects,
   );
   const candidates = ready.length > 0 ? ready : offering;
   const environment =

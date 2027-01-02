@@ -26,6 +26,8 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: environmentSnapshotAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
+  serverConfigLoadedAtom: serverEnvironment.configLoadedAtom,
+  shellStateValueAtom: environmentShell.stateValueAtom,
   connectionStateAtom: environmentCatalog.stateAtom,
 });
 
