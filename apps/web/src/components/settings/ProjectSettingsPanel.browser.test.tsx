@@ -645,3 +645,26 @@ describe("project settings scope", () => {
     );
   });
 });
+
+describe("removing a project", () => {
+  it("can't be asked for twice while the first removal runs, even from the project list", async () => {
+    setup();
+    state.projects = [state.projects[0]!];
+    const removal = deferred<AsyncResult.Failure<void, Error>>();
+    state.delete.mockReturnValueOnce(removal.promise);
+    {
+      await using _panel = await mountPanel();
+      const button = page.getByRole("button", { name: "Remove project" });
+      await userEvent.click(button);
+      await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
+      await expect.element(button).toBeDisabled();
+    }
+
+    await using _list = await mountSettings({});
+    const trash = page.getByRole("button", { name: "Remove Shared repo" });
+    await expect.element(trash).toBeDisabled();
+
+    removal.resolve(AsyncResult.failure(Cause.fail(new Error("boom"))));
+    await expect.element(trash).toBeEnabled();
+  });
+});
