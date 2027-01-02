@@ -99,6 +99,28 @@ describe("htmlRenderHeightFollower", () => {
     vi.advanceTimersByTime(60_000);
     expect(applied).toEqual([600, 600]);
   });
+
+  it("stops a loop whose page is slow to react after a quiet second", () => {
+    vi.useFakeTimers();
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    const follow = htmlRenderHeightFollower();
+    let shown = 400;
+    const react = () =>
+      follow(shown < 500 ? 640 : 400, 728, (height) => {
+        shown = height;
+      });
+    const loop = () => {
+      for (const delay of [900, 160, 160, 160, 160, 160]) {
+        vi.advanceTimersByTime(delay);
+        react();
+      }
+      vi.advanceTimersByTime(1000);
+    };
+
+    for (let round = 0; round < 20; round++) loop();
+    expect(shown).toBe(640);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 describe("injectHtmlRenderBootstrap", () => {

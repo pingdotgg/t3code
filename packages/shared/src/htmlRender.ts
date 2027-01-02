@@ -328,12 +328,13 @@ export function readHtmlRenderContentHeight(data: unknown) {
 
 const GROWTH_PAUSE_MS = 300;
 const FLIP_WINDOW_MS = 1000;
+const FLIP_RELEASES = 6;
 
 /**
  * Holds the frame of a page that chases its height until its width changes: once it keeps changing
  * direction, or until it shrinks once it keeps growing. A chasing page is quiet while the frame
  * pauses and grows right after; the second pause is longer, so steady growth cannot match both.
- * A reader's toggling changes direction too, so that hold is released twice once the page is quiet.
+ * A reader's toggling changes direction too, so that hold ends once quiet, a limited number of times.
  */
 export function htmlRenderHeightFollower() {
   let previous: number | undefined;
@@ -344,7 +345,7 @@ export function htmlRenderHeightFollower() {
   let flipHeldUntil = 0;
   let flipReleasedAt = -Infinity;
   let flipsResumed = false;
-  let flipResumes = 0;
+  let flipReleases = FLIP_RELEASES;
   let lastReported = 0;
   let grows: number[] = [];
   let chases = 0;
@@ -363,6 +364,7 @@ export function htmlRenderHeightFollower() {
       flips = [];
       flipHeld = false;
       flipReleasedAt = -Infinity;
+      flipReleases = FLIP_RELEASES;
       grows = [];
       chases = 0;
       resumedAt = -Infinity;
@@ -388,7 +390,7 @@ export function htmlRenderHeightFollower() {
         flipReleasedAt = performance.now();
       });
     if (flipHeld) {
-      if (flipResumes === 2) return apply(previous!);
+      if (flipReleases <= 0) return apply(previous!);
       const change = Math.sign(height - lastReported);
       lastReported = height;
       if (change !== 0 && change === -direction) flipHeldUntil = now + FLIP_WINDOW_MS;
@@ -400,7 +402,8 @@ export function htmlRenderHeightFollower() {
     const next = Math.sign(height - shown);
     if (next !== 0 && next === -direction) {
       flips = flips.filter((at) => now - at < FLIP_WINDOW_MS);
-      if (flips.length === 0) flipsResumed = now - flipReleasedAt < FLIP_WINDOW_MS;
+      // A reversal takes two reactions, each up to a window late.
+      if (flips.length === 0) flipsResumed = now - flipReleasedAt < 2 * FLIP_WINDOW_MS;
       flips.push(now);
       flipHeld = flips.length >= 4;
     }
@@ -408,10 +411,11 @@ export function htmlRenderHeightFollower() {
     if (next > 0 && now - flipReleasedAt <= GROWTH_PAUSE_MS) flipsResumed = flipHeld = true;
     if (next !== 0) direction = next;
     if (flipHeld) {
-      flipResumes = flipsResumed ? flipResumes + 1 : 0;
+      // A page that reacts to its releases loops, so it gets two of them.
+      flipReleases -= flipsResumed ? FLIP_RELEASES / 2 : 1;
       flipHeldUntil = now + FLIP_WINDOW_MS;
       lastReported = height;
-      if (flipResumes < 2) releaseFlipsLater();
+      if (flipReleases > 0) releaseFlipsLater();
       previous = Math.max(height, shown);
       return apply(previous);
     }
