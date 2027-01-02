@@ -279,6 +279,8 @@ export type ProjectionLimitRecoveryCandidate = Pick<
    * refused with its source's reset. One that reports another reset worked and met a new limit.
    */
   readonly refusedContinuationOfRunId?: RunId;
+  /** The run `limitRecovery` names, when the latest run is a background wake that the same limit ended. */
+  readonly wakeAfterRunId?: RunId;
 };
 
 // Providers report the same reset a second or so apart.
@@ -7954,13 +7956,53 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const refusedContinuation = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
     )`;
+    // A background wake hits the limit the user already chose for; a message of theirs that ran since
+    // is a new attempt. Both lookups read one row, however many wakes the limit ended.
+    const wakeOfSameLimit = sql`(
+      json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
+      AND json_extract(t.payload_json, '$.limitRecovery.resetAt') = json_extract(item.payload_json, '$.failure.resetAt')
+      AND ${laterReset}
+      -- Mirrors isBufferedProviderNotification.
+      AND EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_messages wake
+        WHERE wake.message_id = json_extract(r.payload_json, '$.userMessageId')
+          AND CASE WHEN json_valid(wake.payload_json) THEN
+            json_extract(wake.payload_json, '$.createdBy') = 'agent'
+              AND json_extract(wake.payload_json, '$.creationSource') = 'provider'
+              AND json_extract(wake.payload_json, '$.notification') IS NOT NULL
+              AND json_extract(wake.payload_json, '$.delegatedCompletion') IS NULL
+            ELSE 0 END
+      )
+      AND COALESCE((
+        SELECT COALESCE(authored.status = 'queued' OR authored.ordinal <= source.ordinal, 1)
+        FROM orchestration_v2_projection_runs source
+        LEFT JOIN orchestration_v2_projection_runs authored ON authored.run_id = (
+          -- Spelled as in 184_LatestAuthoredMessageIndex so the partial index serves it.
+          SELECT message.run_id FROM orchestration_v2_projection_messages message
+          WHERE message.thread_id = t.thread_id
+            AND message.role = 'user'
+            AND json_valid(message.payload_json)
+            AND json_extract(message.payload_json, '$.createdBy') = 'user'
+            AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+          ORDER BY message.updated_at DESC, message.message_id DESC
+          LIMIT 1
+        )
+        WHERE source.run_id = json_extract(t.payload_json, '$.limitRecovery.runId')
+          AND source.thread_id = t.thread_id
+      ), 0)
+    )`;
     // A refusal that still waits for its source's reset, or for a retry after a backoff.
     const carriesRecovery = sql`(
-      (${refusedContinuation}
-        OR ABS(julianday(json_extract(item.payload_json, '$.failure.resetAt'))
-          - julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt'))) * 86400000 < ${SAME_RESET_MS})
-      AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
-      AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+      json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+      AND (
+        (
+          (${refusedContinuation}
+            OR ABS(julianday(json_extract(item.payload_json, '$.failure.resetAt'))
+              - julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt'))) * 86400000 < ${SAME_RESET_MS})
+          AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
+        )
+        OR ${wakeOfSameLimit}
+      )
     )`;
     // The reset a continuation was sent ahead of: its source's, when still ahead as it ended.
     const standingResetOf = (alias: string) => {
@@ -8023,6 +8065,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly requested_at: string;
           readonly failure_payload_json: string;
           readonly continuation_of_run_id: string | null;
+          readonly wake_after_run_id: string | null;
           readonly refusals: number;
           readonly standing_reset_at: string | null;
           readonly damaged_history: number;
@@ -8039,6 +8082,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
+            ${
+              options.activeLimitsOnly
+                ? sql`NULL`
+                : sql`CASE WHEN ${wakeOfSameLimit} THEN json_extract(t.payload_json, '$.limitRecovery.runId') END`
+            } AS wake_after_run_id,
             CASE WHEN ${refusedContinuation}
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
               ELSE 0
@@ -8153,7 +8201,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   -- The workflow owns its retries unless the user already chose to resume this run.
                   (${booleanInt(options.autoResume)} AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1)
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
-                  -- A per-thread resume of the run a refused continuation retries carries over.
+                  -- A per-thread resume carries over to a refused retry and to a wake.
                   OR (${carriesRecovery} AND (
                     json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1 OR ${mayBeExplicitResume}
                   ))
@@ -8233,6 +8281,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             (refusedSource === null && !repeatsSourceReset)
               ? {}
               : { refusedContinuationOfRunId: RunId.make(row.continuation_of_run_id) }),
+            ...(row.wake_after_run_id === null
+              ? {}
+              : { wakeAfterRunId: RunId.make(row.wake_after_run_id) }),
             latestRunId: RunId.make(row.run_id),
             ...(row.completed_at === null
               ? { latestRunRequestedAt: DateTime.makeUnsafe(row.requested_at) }

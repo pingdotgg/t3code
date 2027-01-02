@@ -353,6 +353,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   explicitLimitResume,
   limitRecoveryCommand,
+  limitSnoozeActive,
   MAX_OVERDUE_ARM_MS,
 } from "./usageLimitRecovery.ts";
 
@@ -658,6 +659,8 @@ type DispatchCommand =
     >
   | (Extract<OrchestrationV2ServerCommand, { readonly type: "thread.metadata.update" }> & {
       readonly automaticLimitRecovery?: true;
+      /** The arm moves the thread's current recovery to a background wake of the same limit. */
+      readonly carriesLimitRecovery?: true;
     })
   | RunInterruptCommand
   | QueuedRunEditCommand
@@ -751,6 +754,7 @@ export interface OrchestratorV2Shape {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
+    readonly wakeAfterRunId?: RunId | undefined;
   }) => Effect.Effect<void, OrchestratorV2Error>;
   /** Recheck explicit unsettle and new PR watches under the thread lock before settling or archiving. */
   readonly closeThreadIfUnchanged: (input: {
@@ -7033,6 +7037,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } else if (previous?.autoResume === true) {
         // A refused retry keeps the choice; a limit with a later reset is a new one.
         const carries =
+          command.carriesLimitRecovery === true ||
           (previous.runId === run.id && previous.resetAt === resetAt) ||
           (previous.runId === run.usageLimitContinuationOfRunId &&
             // An early try refused ahead of its reset still waits for the same one.
@@ -24630,13 +24635,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.limitRecovery.resetAt === input.limitRecovery.resetAt
           )
             return;
-          const armCommand = { type: "thread.metadata.update", ...input } as const;
+          // The choice can change after the sweep too; the next sweep reads the new one.
+          const carries = input.wakeAfterRunId !== undefined;
+          if (
+            carries &&
+            (thread.limitRecovery?.runId !== input.wakeAfterRunId ||
+              thread.limitRecovery.resetAt !== input.limitRecovery.resetAt ||
+              thread.limitRecovery.autoResume !== input.limitRecovery.autoResume)
+          )
+            return;
+          const armCommand = {
+            type: "thread.metadata.update",
+            commandId: input.commandId,
+            threadId: input.threadId,
+            limitRecovery: input.limitRecovery,
+          } as const;
           const snoozedUntilMs =
             thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
           // An automatic arm never replaces a snooze the user chose after the run ended, nor
           // shortens an older one. The failure already woke the thread from an older one.
           let keepsSnooze =
-            snoozedUntilMs !== null && snoozedUntilMs > Date.parse(input.limitRecovery.resetAt);
+            (carries && !limitSnoozeActive(thread)) ||
+            (snoozedUntilMs !== null && snoozedUntilMs > Date.parse(input.limitRecovery.resetAt));
           if (
             !keepsSnooze &&
             snoozedUntilMs !== null &&
@@ -24654,6 +24674,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           let command = {
             ...armCommand,
             automaticLimitRecovery: true,
+            ...(carries ? { carriesLimitRecovery: true as const } : {}),
             limitRecovery: keepsSnooze
               ? { ...input.limitRecovery, snooze: false }
               : input.limitRecovery,

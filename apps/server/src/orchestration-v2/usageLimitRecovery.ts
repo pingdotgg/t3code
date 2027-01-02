@@ -1,5 +1,6 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type {
+  OrchestrationV2AppThread,
   OrchestrationV2Command,
   OrchestrationV2LimitRecovery,
   OrchestrationV2Run,
@@ -175,6 +176,17 @@ export const makeRefillTracker = () => {
 
 const resumeIdentity = (threadId: string, runId: string) => `${threadId}:${runId}:`;
 
+/** Unsnoozing leaves `limitRecovery.snooze` set, so the thread's own snooze decides. */
+export function limitSnoozeActive(
+  thread: Pick<OrchestrationV2AppThread, "limitRecovery" | "snoozedUntil">,
+): boolean {
+  return (
+    thread.limitRecovery?.snooze === true &&
+    thread.snoozedUntil != null &&
+    DateTime.toEpochMillis(thread.snoozedUntil) === Date.parse(thread.limitRecovery.resetAt)
+  );
+}
+
 /** Whether the user chose the resume `recovery` holds. */
 export function explicitLimitResume(
   recovery: OrchestrationV2LimitRecovery,
@@ -233,10 +245,15 @@ export function limitRecoveryCommand(
   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
     // A per-thread resume of the run a refused continuation retries still applies.
-    const resumes =
-      (autoResume && !thread.lineage.workflowStep) ||
-      (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
-    if (!resumes && (!snooze || resetMs <= nowMs)) return null;
+    // A background wake is no new attempt, so what was chosen for this limit stands, a cancel included.
+    const chosen = recovery && recovery.runId === thread.wakeAfterRunId ? recovery : null;
+    const resumes = chosen
+      ? chosen.autoResume
+      : (autoResume && !thread.lineage.workflowStep) ||
+        (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
+    const snoozes = (chosen ? limitSnoozeActive(thread) : snooze) && resetMs > nowMs;
+    // A cancel moves to the wake too, so later sweeps see it without looking for the run it was for.
+    if (!resumes && !snoozes && (!chosen || thread.lineage.workflowStep)) return null;
     return {
       type: "thread.metadata.update",
       commandId: CommandId.make(`${LIMIT_RECOVERY_ARM_ID_PREFIX}${identity}`),
@@ -245,7 +262,7 @@ export function limitRecoveryCommand(
         runId: thread.latestRunId,
         resetAt: thread.usageLimitResetAt,
         autoResume: resumes,
-        snooze: snooze && resetMs > nowMs,
+        snooze: snoozes,
       },
     };
   }

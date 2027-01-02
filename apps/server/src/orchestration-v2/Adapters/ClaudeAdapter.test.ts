@@ -12917,6 +12917,86 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { sinceLimit: "nothing", expected: "failed" },
+    // The CLI throttles rate_limit_event, so the blocked response alone can name the window.
+    { sinceLimit: "nothing, no event", expected: "failed" },
+    { sinceLimit: "nothing, response disagrees", expected: "failed" },
+    { sinceLimit: "repeated rejection", expected: "failed" },
+    { sinceLimit: "another window allowed", expected: "failed" },
+    { sinceLimit: "allowed", expected: "completed" },
+    { sinceLimit: "reset passed", expected: "completed" },
+  ] as const)(
+    "an empty wake after a usage limit ends $expected (since the limit: $sinceLimit)",
+    ({ sinceLimit, expected }) =>
+      Effect.gen(function* () {
+        const resetsAt = 1790298600;
+        yield* TestClock.setTime((resetsAt - 3_600) * 1_000);
+        const h = yield* makeClaudeHarness();
+        const rejected = F.rateLimit({
+          status: "rejected",
+          rateLimitType: "five_hour",
+          resetsAt,
+          overageStatus: "rejected",
+        });
+        yield* h.startTurn("Run the build in the background.");
+        yield* h.claude.emitAll([
+          wakeTaskStarted,
+          ...(sinceLimit === "nothing, no event" ? [] : [rejected]),
+          sinceLimit === "nothing, no event" || sinceLimit === "nothing, response disagrees"
+            ? F.assistantError("rate_limit", {
+                apiErrorParams: {
+                  rate_limit_info: {
+                    status: "rejected",
+                    rateLimitType: "five_hour",
+                    resetsAt: sinceLimit === "nothing, no event" ? resetsAt : resetsAt + 3_600,
+                  },
+                },
+              })
+            : F.assistantError("rate_limit"),
+          F.result({
+            result: "You've hit your 5-hour limit · resets 1:10am (UTC)",
+            isError: true,
+            apiErrorStatus: 429,
+            terminalReason: "api_error",
+          }),
+        ]);
+        const limited = yield* h.awaitTerminal(1);
+        assert(limited.status === "failed");
+
+        if (sinceLimit === "repeated rejection") yield* h.claude.emitAndWait(rejected);
+        if (sinceLimit === "allowed" || sinceLimit === "another window allowed") {
+          yield* h.claude.emitAndWait(
+            F.rateLimit({
+              status: "allowed",
+              rateLimitType: sinceLimit === "allowed" ? "five_hour" : "seven_day",
+              resetsAt,
+            }),
+          );
+        }
+        if (sinceLimit === "reset passed") yield* TestClock.adjust("61 minutes");
+        yield* h.claude.emitAll([
+          wakeNotification,
+          wakeTurnInit,
+          F.result({
+            result: "",
+            numTurns: 0,
+            origin: { kind: "task-notification" },
+            terminalReason: null,
+          }),
+        ]);
+        yield* h.awaitContinuation(1);
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+        const wake = yield* h.awaitTerminal(2);
+        assert.equal(wake.status, expected);
+        if (wake.status !== "failed") return;
+        assert.equal(wake.failure.class, "usage_limit");
+        assert.equal(wake.failure.resetAt, "2026-09-25T01:10:00.000Z");
+        // Recovery matches the user's choice by this reset.
+        assert.equal(wake.failure.resetAt, limited.failure.resetAt);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "leaves buffered wake messages queued behind an intervening user turn and tracks late prompt suggestions",
     () =>
