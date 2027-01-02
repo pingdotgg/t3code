@@ -5,6 +5,7 @@ import type { EditorView } from "@tiptap/pm/view";
 
 import {
   isClosingFence,
+  nextCodeFence,
   parseInteractiveOpeningFence,
   parseOpeningFence,
 } from "@t3tools/shared/composerCodeFence";
@@ -206,6 +207,21 @@ function plainUnmarkedParagraph(node: ProseMirrorNode): boolean {
   return plain;
 }
 
+export function isInsideUnclosedCodeBlock(
+  doc: ProseMirrorNode,
+  blockIndex: number,
+  lineBefore: string,
+): boolean {
+  let openFence: string | undefined;
+  for (let i = 0; i < blockIndex; i += 1) {
+    const child = doc.child(i);
+    if (child.type.name === "paragraph") {
+      openFence = nextCodeFence(child.textContent, openFence);
+    }
+  }
+  return openFence !== undefined && !isClosingFence(lineBefore, openFence);
+}
+
 function openingCodeFenceAtRange(
   doc: ProseMirrorNode,
   range: { readonly from: number; readonly to: number },
@@ -222,6 +238,7 @@ function openingCodeFenceAtRange(
     return null;
   }
   const lineBefore = $from.parent.textBetween(0, $from.parentOffset);
+  if (isInsideUnclosedCodeBlock(doc, $from.index(0), lineBefore)) return null;
   const lineAfter = $from.parent.textBetween($to.parentOffset, $from.parent.content.size);
   const opening = parseInteractiveOpeningFence(lineBefore);
   if (!opening) return null;
@@ -234,6 +251,51 @@ function openingCodeFenceAtRange(
     language: opening.language,
     closeFence: afterEmpty ? opening.fence : lineAfter.replace(/\r$/, ""),
   };
+}
+
+/** Serialized draft length if rich-text paste converts an opening fence paragraph into a codeBlock. */
+export function richTextOpeningCodeFencePasteLength(input: {
+  readonly value: string;
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}): number | null {
+  if (!/[\r\n]/.test(input.text)) return null;
+  const boundedStart = Math.max(0, Math.min(input.value.length, input.start));
+  const boundedEnd = Math.max(boundedStart, Math.min(input.value.length, input.end));
+  if (input.value.slice(boundedStart, boundedEnd).includes("\n")) return null;
+  const lineStart = input.value.lastIndexOf("\n", boundedStart - 1) + 1;
+  const nextNewline = input.value.indexOf("\n", boundedEnd);
+  const lineEnd = nextNewline === -1 ? input.value.length : nextNewline;
+  const lineBefore = input.value.slice(lineStart, boundedStart);
+  if (lineStart > 0) {
+    let openFence: string | undefined;
+    for (const line of input.value.slice(0, lineStart - 1).split("\n")) {
+      openFence = nextCodeFence(line, openFence);
+    }
+    if (openFence !== undefined && !isClosingFence(lineBefore, openFence)) return null;
+  }
+  const opening = parseInteractiveOpeningFence(lineBefore);
+  if (!opening) return null;
+  const lineAfter = input.value.slice(boundedEnd, lineEnd);
+  const afterEmpty = /^\r?$/.test(lineAfter);
+  if (!afterEmpty && !isClosingFence(lineAfter, opening.fence)) return null;
+  const body = input.text.replace(/\r\n?/g, "\n").replace(/^\n/, "").replace(/\n$/, "");
+  let fence = opening.fence;
+  let closeFence = afterEmpty ? opening.fence : lineAfter.replace(/\r$/, "");
+  const longest = Math.max(
+    0,
+    ...body
+      .split("\n")
+      .filter((line) => isClosingFence(line.replace(/^ {1,3}/, ""), fence))
+      .map((line) => /^ {0,3}([`~]+)/.exec(line)![1]!.length),
+  );
+  if (longest > 0) {
+    fence = fence[0]!.repeat(longest + 1);
+    closeFence = fence;
+  }
+  const serializedBlock = `${fence}${opening.language}${body ? `\n${body}` : ""}\n${closeFence}`;
+  return input.value.length - (lineEnd - lineStart) + serializedBlock.length;
 }
 
 export function isSelectionAtOpeningCodeFence(

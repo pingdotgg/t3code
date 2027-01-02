@@ -531,6 +531,42 @@ class ComposerPasteTest {
     assertEquals("beforehello", target.text.toString())
   }
 
+  @Test
+  fun keyboardClipboardInsertPadsOpeningCodeFence() {
+    editor.textPasteThresholdBytes = 0
+    editor.setText("``````")
+    editor.setSelection(3)
+    val connection = editor.onCreateInputConnection(EditorInfo())!!
+
+    assertTrue(connection.commitText("first line\nsecond line", 1))
+    assertEquals("```\nfirst line\nsecond line\n```", editor.text.toString())
+    assertEquals("```\nfirst line\nsecond line".length, editor.selectionStart)
+    assertEquals(editor.selectionStart, editor.selectionEnd)
+  }
+
+  @Test
+  fun openingFencePasteSkipsInnerFenceInsideUnclosedOuterBlock() {
+    clipboard.setPrimaryClip(ClipData.newPlainText("test", "first line\nsecond line"))
+    editor.setText("````\n```\n````")
+    editor.setSelection(8)
+
+    assertTrue(editor.onTextContextMenuItem(android.R.id.paste))
+    assertEquals("````\n```first line\nsecond line\n````", editor.text.toString())
+  }
+
+  @Test
+  fun openingFencePasteDoesNotDropWhenInterceptionDisabledAtLimit() {
+    editor.textPasteThresholdBytes = 0
+    editor.pasteTextListener = null
+    val prefix = "x".repeat(119_993)
+    editor.setText("$prefix\n```")
+    editor.setSelection(editor.length())
+    clipboard.setPrimaryClip(ClipData.newPlainText("test", "a\nb"))
+
+    assertTrue(editor.onTextContextMenuItem(android.R.id.paste))
+    assertEquals("$prefix\n```\na\nb", editor.text.toString())
+  }
+
   private class DropImageProvider : ContentProvider() {
     override fun onCreate() = true
 

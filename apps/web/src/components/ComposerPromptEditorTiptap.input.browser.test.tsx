@@ -1552,6 +1552,12 @@ it.each([
     pasted: "first line\nsecond line",
     expected: "```\nfirst line\nsecond line|\n```",
   },
+  {
+    richText: false,
+    marked: "````\n```|\n````",
+    pasted: "first line\nsecond line",
+    expected: "````\n```first line\nsecond line|\n````",
+  },
 ])(
   "keeps line 1 of a multiline paste inside $marked out of the fence info string (richText: $richText)",
   async ({ richText, marked, pasted, expected }) => {

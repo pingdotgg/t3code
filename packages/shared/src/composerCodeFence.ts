@@ -41,7 +41,7 @@ export function padMultilinePasteAtOpeningFence(input: {
   const afterEmpty = /^\r?$/.test(input.lineAfter);
   const closesAfter = !afterEmpty && isClosingFence(input.lineAfter, opening.fence);
   if (!afterEmpty && !closesAfter) return null;
-  const prefix = /^\r?\n/.test(input.text) ? "" : "\n";
+  const prefix = /^[\r\n]/.test(input.text) ? "" : "\n";
   const suffix = closesAfter && !/[\r\n]$/.test(input.text) ? "\n" : "";
   return {
     prefix,

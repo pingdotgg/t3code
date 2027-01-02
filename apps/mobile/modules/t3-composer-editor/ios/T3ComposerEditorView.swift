@@ -338,6 +338,9 @@ private final class ComposerTextView: UITextView {
   private static let openingFenceRegex = try? NSRegularExpression(
     pattern: "^(`{3,}|~{3,})[ \\t]*[^\\s`~]*[ \\t]*\\r?$"
   )
+  private static let codeFenceRegex = try? NSRegularExpression(
+    pattern: "^(`{3,}|~{3,})([^\\n]*)$"
+  )
   private static let closingFenceRegex = try? NSRegularExpression(
     pattern: "^(`{3,}|~{3,})[ \\t]*\\r?$"
   )
@@ -349,9 +352,37 @@ private final class ComposerTextView: UITextView {
     return nsText.substring(with: match.range(at: 1))
   }
 
+  private static func openingFencePrefix(_ line: String) -> String? {
+    let nsLine = line as NSString
+    let range = NSRange(location: 0, length: nsLine.length)
+    guard let match = codeFenceRegex?.firstMatch(in: line, range: range) else { return nil }
+    let fence = nsLine.substring(with: match.range(at: 1))
+    let info = nsLine.substring(with: match.range(at: 2))
+    return fence.hasPrefix("`") && info.contains("`") ? nil : fence
+  }
+
   private static func isClosingFence(_ lineAfter: String, matching fence: String) -> Bool {
     guard let closeFence = matchedFence(lineAfter, regex: closingFenceRegex) else { return false }
     return closeFence.first == fence.first && closeFence.count >= fence.count
+  }
+
+  private static func nextCodeFence(_ line: String, openFence: String?) -> String? {
+    guard let openFence else { return openingFencePrefix(line) }
+    return isClosingFence(line, matching: openFence) ? nil : openFence
+  }
+
+  private static func isInsideUnclosedCodeBlock(
+    in nsText: NSString,
+    lineStartIndex: Int,
+    lineBefore: String
+  ) -> Bool {
+    guard lineStartIndex > 0 else { return false }
+    let prefix = nsText.substring(to: lineStartIndex - 1)
+    var openFence: String?
+    for line in prefix.components(separatedBy: "\n") {
+      openFence = nextCodeFence(line, openFence: openFence)
+    }
+    return openFence.map { !isClosingFence(lineBefore, matching: $0) } ?? false
   }
 
   private static func hasLineBreak(_ text: String) -> Bool {
@@ -359,13 +390,13 @@ private final class ComposerTextView: UITextView {
   }
 
   private static func leadingFencePadding(_ pasted: String) -> String {
-    (pasted.hasPrefix("\n") || pasted.hasPrefix("\r\n")) ? "" : "\n"
+    let first = pasted.unicodeScalars.first
+    return (first == "\n" || first == "\r") ? "" : "\n"
   }
 
   private static func trailingFencePadding(_ pasted: String, closesAfter: Bool) -> String {
-    let endsWithBreak =
-      pasted.hasSuffix("\n") || pasted.hasSuffix("\r") || pasted.hasSuffix("\r\n")
-    return closesAfter && !endsWithBreak ? "\n" : ""
+    let last = pasted.unicodeScalars.last
+    return closesAfter && last != "\n" && last != "\r" ? "\n" : ""
   }
 
   private static func padOpeningFencePaste(
@@ -397,33 +428,66 @@ private final class ComposerTextView: UITextView {
     return found
   }
 
-  private func pasteIntoOpeningFence(_ pasted: String) -> Bool {
-    let nsText = attributedText.string as NSString
-    let start = min(max(0, selectedRange.location), nsText.length)
-    let end = min(max(start, NSMaxRange(selectedRange)), nsText.length)
+  private func openingFenceLineBounds(
+    in nsText: NSString,
+    start: Int,
+    end: Int
+  ) -> (lineStart: Int, lineEnd: Int) {
     let beforeSlice = start > 0 ? nsText.substring(to: start) : ""
     let lineStart = (beforeSlice as NSString).range(of: "\n", options: .backwards).location
     let lineStartIndex = lineStart == NSNotFound ? 0 : lineStart + 1
     let afterSearch = NSRange(location: end, length: nsText.length - end)
     let nextNewline = nsText.range(of: "\n", options: [], range: afterSearch).location
     let lineEndIndex = nextNewline == NSNotFound ? nsText.length : nextNewline
+    return (lineStartIndex, lineEndIndex)
+  }
+
+  private func textRange(start: Int, end: Int) -> UITextRange? {
+    guard let startPos = position(from: beginningOfDocument, offset: start),
+          let endPos = position(from: beginningOfDocument, offset: end) else {
+      return nil
+    }
+    return textRange(from: startPos, to: endPos)
+  }
+
+  private func shouldRedirectOpeningFenceOverflow(_ paddedText: String) -> Bool {
+    !bypassTextPasteInterception &&
+      textPasteThresholdBytes > 0 &&
+      onPasteText != nil &&
+      exceedsInputLimit(paddedText)
+  }
+
+  private func pasteIntoOpeningFence(_ pasted: String) -> Bool {
+    let nsText = attributedText.string as NSString
+    let start = min(max(0, selectedRange.location), nsText.length)
+    let end = min(max(start, NSMaxRange(selectedRange)), nsText.length)
+    let (lineStartIndex, lineEndIndex) = openingFenceLineBounds(
+      in: nsText,
+      start: start,
+      end: end
+    )
     let lineRange = NSRange(location: lineStartIndex, length: lineEndIndex - lineStartIndex)
-    guard !lineHasAttachment(lineRange) else { return false }
     let lineBefore = nsText.substring(
       with: NSRange(location: lineStartIndex, length: start - lineStartIndex)
     )
+    guard !lineHasAttachment(lineRange),
+      !Self.isInsideUnclosedCodeBlock(
+        in: nsText,
+        lineStartIndex: lineStartIndex,
+        lineBefore: lineBefore
+      ) else {
+      return false
+    }
     let lineAfter = nsText.substring(with: NSRange(location: end, length: lineEndIndex - end))
     guard let padded = Self.padOpeningFencePaste(
       lineBefore: lineBefore,
       lineAfter: lineAfter,
       pasted: pasted
     ),
-      let startPos = position(from: beginningOfDocument, offset: start),
-      let endPos = position(from: beginningOfDocument, offset: end),
-      let replaceRange = textRange(from: startPos, to: endPos) else {
+      let replaceRange = textRange(start: start, end: end) else {
       return false
     }
-    if !bypassTextPasteInterception && shouldInterceptTextPaste(padded.padded) {
+    if shouldRedirectOpeningFenceOverflow(padded.padded) {
       onPasteText?(pasted, selectedRange)
       return true
     }
@@ -432,18 +496,23 @@ private final class ComposerTextView: UITextView {
     return true
   }
 
-  private func shouldInterceptTextPaste(_ text: String) -> Bool {
-    guard textPasteThresholdBytes > 0, !text.isEmpty else { return false }
+  private func exceedsInputLimit(_ text: String) -> Bool {
     let pastedLength = (text as NSString).length
-    if pastedLength >= textPasteThresholdBytes || text.utf8.count >= textPasteThresholdBytes {
-      return true
-    }
     // Chips occupy one display character but expand to their source in the
     // submitted message. Measure that source, including the replaced selection.
     let sourceLength = sourceOffset(forDisplayOffset: attributedText.length)
     let selectedLength = sourceOffset(forDisplayOffset: NSMaxRange(selectedRange)) -
       sourceOffset(forDisplayOffset: selectedRange.location)
     return sourceLength - selectedLength + pastedLength > maxInputChars
+  }
+
+  private func shouldInterceptTextPaste(_ text: String) -> Bool {
+    guard textPasteThresholdBytes > 0, !text.isEmpty else { return false }
+    let pastedLength = (text as NSString).length
+    if pastedLength >= textPasteThresholdBytes || text.utf8.count >= textPasteThresholdBytes {
+      return true
+    }
+    return exceedsInputLimit(text)
   }
 
   override func deleteBackward() {

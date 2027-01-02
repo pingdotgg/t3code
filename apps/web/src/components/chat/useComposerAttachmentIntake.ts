@@ -54,6 +54,7 @@ import {
   pastedTextDisposition,
   wouldTextPasteExceedLimit,
 } from "@t3tools/client-runtime/text-paste";
+import { richTextOpeningCodeFencePasteLength } from "@t3tools/client-runtime/composer-editor/code-block";
 import { padMultilinePasteInText } from "@t3tools/shared/composerCodeFence";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import {
@@ -94,6 +95,7 @@ export function useComposerAttachmentIntake(input: {
   readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
   readonly supportsQuestionAttachments: boolean;
   readonly isLiteralPendingAnswer: boolean;
+  readonly composerRichTextEnabled?: boolean | undefined;
   readonly projectSelectionRequired: boolean;
   readonly questionAttachmentTarget: DraftId | null;
   readonly attachmentTargetKey: string;
@@ -159,6 +161,7 @@ export function useComposerAttachmentIntake(input: {
     pendingUserInputs,
     supportsQuestionAttachments,
     isLiteralPendingAnswer,
+    composerRichTextEnabled = false,
     projectSelectionRequired,
     questionAttachmentTarget,
     attachmentTargetKey,
@@ -785,12 +788,22 @@ export function useComposerAttachmentIntake(input: {
         end: effectiveSelection.end,
         text: plainText,
       })?.text ?? plainText;
-    const wouldExceedInputLimit = wouldTextPasteExceedLimit({
-      valueLength: promptRef.current.length,
-      selection: effectiveSelection,
-      textLength: effectiveText.length,
-      maxLength: PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-    });
+    const richTextResultLength = composerRichTextEnabled
+      ? richTextOpeningCodeFencePasteLength({
+          value: promptRef.current,
+          start: effectiveSelection.start,
+          end: effectiveSelection.end,
+          text: plainText,
+        })
+      : null;
+    const wouldExceedInputLimit =
+      wouldTextPasteExceedLimit({
+        valueLength: promptRef.current.length,
+        selection: effectiveSelection,
+        textLength: effectiveText.length,
+        maxLength: PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+      }) ||
+      (richTextResultLength !== null && richTextResultLength > PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
     const shouldFold =
       pastedTextDisposition({
         text: plainText,
