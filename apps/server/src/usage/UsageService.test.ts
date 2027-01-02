@@ -4746,6 +4746,36 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect("re-reads a same-size replacement transcript that keeps its mtime", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+      const { transcript, home, settings } = yield* setup;
+      yield* Effect.promise(() => seedOldTranscript(transcript, 1, 5));
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const first = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(first), 5);
+        yield* service.awaitPersisted;
+
+        const restarted = yield* UsageService.make;
+        const conditional = { ...WINDOW, ifRevision: first.revision };
+        assert.strictEqual((yield* restarted.readSummary(conditional)).notModified, true);
+
+        yield* Effect.promise(async () => {
+          const next = `${transcript}.next`;
+          await seedOldTranscript(next, 1, 9);
+          await NodeFSP.rename(next, transcript);
+        });
+        const replaced = yield* restarted.readSummary(conditional);
+        assert.isUndefined(replaced.notModified);
+        assert.strictEqual(totalOutputTokens(replaced), 9);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-same-size-replacement", home, settings })),
+      );
+    }),
+  );
+
   it.effect("counts a Pi session as T3 Code's by its stored file, for Pi's records only", () =>
     Effect.gen(function* () {
       const { home, settings, transcript } = yield* setup;
