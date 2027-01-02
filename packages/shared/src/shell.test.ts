@@ -551,6 +551,8 @@ describe("runsGitWithoutConsole", () => {
     [["rev-parse", "--symbolic-full-name", "a@{upstream}", "refs/remotes/origin/HEAD"], true],
     [["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "HEAD^{tree}"], false],
     [["for-each-ref", "--format=%(refname)%00%(upstream:short)", "refs/heads/a", "refs/b"], true],
+    [["for-each-ref", "--format=%(HEAD)%(objectname) %(refname)", "refs/heads"], true],
+    [["for-each-ref", "--format=%(HEAD)%(contents)", "refs/heads"], false],
     [["for-each-ref", "--format=%(upstream:track)", "refs/heads"], false],
     [["for-each-ref", "--format=%(refname)", "--contains", "HEAD"], false],
   ])("Git for Windows %j without a console: %s", (args, expected) => {

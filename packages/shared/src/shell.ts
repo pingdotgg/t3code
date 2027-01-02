@@ -1607,7 +1607,7 @@ const GIT_ARGUMENTS = new Map([
   // Only fields git fills from the ref or config. `upstream:track` and `contents` read objects.
   [
     "--format=<ref-fields>",
-    /^--format=(?:%\((?:refname|objectname|upstream|worktreepath)(?::(?:short|remotename|remoteref|l?strip=\d))?\)|%00|[ \t])+$/,
+    /^--format=(?:%\((?:refname|objectname|upstream|worktreepath)(?::(?:short|remotename|remoteref|l?strip=\d))?\)|%\(HEAD\)|%00|[ \t])+$/,
   ],
 ]);
 
@@ -1617,8 +1617,13 @@ const CONSOLE_FREE_GIT_READS = [
   "rev-parse --git-path index",
   "rev-parse --git-common-dir",
   "rev-parse --show-toplevel",
+  "rev-parse --is-inside-work-tree --show-toplevel --git-common-dir",
   "rev-parse --git-common-dir --show-toplevel",
+  "rev-parse --git-common-dir --show-toplevel --absolute-git-dir",
   "rev-parse --path-format=absolute --git-path index --git-common-dir --show-toplevel",
+  // Read HEAD as a ref only. Peeling it with ^{commit} or ^{tree} can start a lazy fetch.
+  "rev-parse --path-format=absolute --git-common-dir --git-path index --show-toplevel --show-prefix --verify --quiet HEAD",
+  "rev-parse --path-format=absolute --git-path index --git-common-dir --show-toplevel --symbolic-full-name --verify --quiet HEAD",
   "rev-parse --symbolic-full-name <ref>",
   "rev-parse --symbolic-full-name <ref> refs/remotes/origin/HEAD",
   "rev-parse --verify --quiet --symbolic-full-name <ref>",
