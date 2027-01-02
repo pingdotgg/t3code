@@ -1,5 +1,5 @@
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useRef, useSyncExternalStore, use } from "react";
+import { useSyncExternalStore, use } from "react";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -20,6 +20,10 @@ import {
   type UnifiedSettings,
 } from "@t3tools/contracts/settings";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
+import {
+  createModelFavoriteWrites,
+  shownModelFavorites,
+} from "@t3tools/client-runtime/provider-models";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -491,17 +495,35 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
   };
 }
 
-/** Send the desired state so two clients adding a favorite do not cancel each other. */
-export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId | null) {
+const noEnvironmentSettingsAtom = Atom.make<ServerSettings | null>(null);
+
+const favoriteWrites = createModelFavoriteWrites();
+const subscribeToNothing = () => () => {};
+
+/**
+ * A picker's favorites and the star toggle. A toggle sends the desired state, so two clients
+ * adding a favorite do not cancel each other, and shows before the environment reports it.
+ * A picker mounted ahead of its opening (`preparing`) does not follow other pickers' stars.
+ */
+export function useEnvironmentModelFavorites(
+  environmentId: EnvironmentId | null,
+  preparing = false,
+) {
   const m = useMessages();
   const registry = use(RegistryContext);
-  const pendingFavorites = useRef(
-    new Map<string, { favorite: boolean; settings: ServerSettings; pending: boolean }>(),
+  const settingsAtom = environmentId
+    ? serverEnvironment.settingsValueAtom(environmentId)
+    : noEnvironmentSettingsAtom;
+  const settings = useAtomValue(settingsAtom);
+  const legacy = useClientSettings(selectLegacyModelPreferences);
+  const shown = useSyncExternalStore(
+    preparing ? subscribeToNothing : favoriteWrites.subscribe,
+    favoriteWrites.read,
+    favoriteWrites.read,
   );
-  const save = useUpdateEnvironmentModelPreferences(environmentId);
-  return async (provider: ProviderInstanceId, model: string) => {
+  const send = useAtomCommand(serverEnvironment.updateSettings, "model preferences update");
+  const toggle = async (provider: ProviderInstanceId, model: string) => {
     if (!environmentId) return;
-    const settingsAtom = serverEnvironment.settingsValueAtom(environmentId);
     const settings = registry.get(settingsAtom);
     if (!settings) return;
     if (settings.favorites === null) {
@@ -517,52 +539,43 @@ export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId |
       }
     }
     const currentSettings = registry.get(settingsAtom) ?? settings;
-    const favorites = resolveModelPreferences(currentSettings, getClientSettings()).favorites;
-    const key = JSON.stringify([environmentId, provider, model]);
-    const previous = pendingFavorites.current.get(key);
-    // Keep the acknowledged choice until the config stream catches up with the RPC reply.
-    const previousFavorite =
-      previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
-        ? previous.favorite
-        : favorites.some((favorite) => favorite.provider === provider && favorite.model === model);
-    const pending = {
-      favorite: !previousFavorite,
-      settings: currentSettings,
-      pending: true,
-    };
-    pendingFavorites.current.set(key, pending);
-    const result = await save({
-      setModelFavorites: [{ provider, model, favorite: pending.favorite }],
+    const favorite = !shownModelFavorites(
+      favoriteWrites.read(),
+      environmentId,
+      currentSettings,
+      getClientSettings(),
+    ).some((entry) => entry.provider === provider && entry.model === model);
+    const failed = await favoriteWrites.save({
+      environmentId,
+      registry,
+      settings: settingsAtom,
+      sessions: environmentCatalog.sessionGenerationAtom(environmentId),
+      patch: {
+        // Shown too: the first write claims the list with the favorites this client kept.
+        ...modelPreferencesMigrationPatch(currentSettings, getClientSettings()),
+        setModelFavorites: [{ provider, model, favorite }],
+      },
+      send: (patch) => send({ environmentId, input: { patch } }),
     });
-    if (
-      result &&
-      AsyncResult.isSuccess(result) &&
-      registry.get(settingsAtom)?.favorites === currentSettings.favorites
-    ) {
-      pending.pending = false;
-    }
-    if (pending.pending && pendingFavorites.current.get(key) === pending) {
-      if (
-        previous &&
-        !previous.pending &&
-        registry.get(settingsAtom)?.favorites === previous.settings.favorites
-      ) {
-        pendingFavorites.current.set(key, previous);
-      } else {
-        pendingFavorites.current.delete(key);
-      }
+    if (failed && !isAtomCommandInterrupted(failed)) {
+      const error = squashAtomCommandFailure(failed);
+      toastManager.add({
+        type: "error",
+        title: m(msg("Model preferences not saved")),
+        description:
+          error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : undefined,
+      });
     }
   };
-}
-
-const noEnvironmentSettingsAtom = Atom.make<ServerSettings | null>(null);
-
-export function useEnvironmentModelPreferences(environmentId: EnvironmentId | null) {
-  const settings = useAtomValue(
-    environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
-  );
-  const legacy = useClientSettings(selectLegacyModelPreferences);
-  return resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, legacy);
+  return {
+    favorites: shownModelFavorites(
+      shown,
+      environmentId,
+      settings ?? DEFAULT_SERVER_SETTINGS,
+      legacy,
+    ),
+    toggle,
+  };
 }
 
 export function readEnvironmentSettings(environmentId: EnvironmentId): UnifiedSettings {
