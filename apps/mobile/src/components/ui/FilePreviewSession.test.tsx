@@ -61,19 +61,31 @@ vi.mock("expo-file-system", () => ({
   FileMode: { ReadOnly: "r" },
 }));
 vi.mock("../MediaPreviewHeader", () => ({
-  MediaPreviewHeader: ({ media }: { media: ReturnType<typeof useMediaActions> }) =>
-    media.actions
-      .filter(({ id }) => id === "save" || id === "save-to-library")
-      .map(({ id, disabled, run, title }) => (
-        <button
-          key={id}
-          data-action={id === "save" ? "share" : id}
-          disabled={disabled}
-          onClick={run}
-        >
-          {title}
-        </button>
-      )),
+  MediaPreviewHeader: ({
+    closeAccessibilityLabel,
+    media,
+    onClose,
+  }: {
+    closeAccessibilityLabel: string;
+    media: ReturnType<typeof useMediaActions>;
+    onClose: () => void;
+  }) => (
+    <>
+      {media.actions
+        .filter(({ id }) => id === "save" || id === "save-to-library")
+        .map(({ id, disabled, run, title }) => (
+          <button
+            key={id}
+            data-action={id === "save" ? "share" : id}
+            disabled={disabled}
+            onClick={run}
+          >
+            {title}
+          </button>
+        ))}
+      <button data-action="close" aria-label={closeAccessibilityLabel} onClick={onClose} />
+    </>
+  ),
 }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
 vi.mock("../../state/session", () => ({
@@ -288,4 +300,17 @@ it("loads a workspace PDF when retried after reconnecting through a new address"
   )!;
   await act(async () => retry.click());
   expect(preview.container.textContent).toBe("Project manual");
+});
+
+it("renders the safe-area close header on Android images without actionsSource", async () => {
+  const inlineImage: FilePreviewItem = {
+    kind: "image",
+    uri: "https://example.test/diagram.png",
+    name: "diagram.png",
+  };
+  await using preview = await openGallery(inlineImage, [inlineImage], false);
+  const close = preview.container.querySelector<HTMLButtonElement>('button[data-action="close"]');
+  expect(close?.getAttribute("aria-label")).toBe("Close image");
+  await act(async () => close!.click());
+  expect(preview.onRequestClose).toHaveBeenCalledOnce();
 });
