@@ -41,6 +41,7 @@ import { countToolNames, toolNameKey } from "../telemetry/toolNames.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
+import { untellMoves } from "./captain.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isDelegatedResultItem, isLaunchNoticeItem } from "./NotificationMailbox.ts";
@@ -955,7 +956,12 @@ export const layer: Layer.Layer<
                 return [];
               }
               const occurredAt = yield* DateTime.now;
+              const untold =
+                status === "cancelled"
+                  ? yield* untellMoves(projections, item.threadId, [item.id], occurredAt)
+                  : [];
               return [
+                ...(yield* Effect.forEach(untold, (event) => makeDomainEvent(input, event))),
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: item.threadId,
@@ -1065,6 +1071,15 @@ export const layer: Layer.Layer<
           ),
       );
 
+    const publishError = (input: ProviderEventIngestInput, cause: EventSink.EventSinkV2Error) =>
+      Effect.fail(
+        new ProviderEventPublishError({
+          providerSessionId: input.providerSessionId,
+          eventCount: 1,
+          cause,
+        }),
+      );
+
     return ProviderEventIngestorV2.of({
       normalize,
       ingestNormalized:
@@ -1147,6 +1162,17 @@ export const layer: Layer.Layer<
               .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
             return result.storedEvents;
           },
+          // A captain can be recorded as told while its unread steer is cancelled. One transaction
+          // reads and resets that.
+          (effect, input) =>
+            input.event.type === "steer.updated" && input.event.status === "cancelled"
+              ? eventSink.withProviderBatch(effect).pipe(
+                  Effect.catchTags({
+                    EventSinkWriteError: (cause) => publishError(input, cause),
+                    EventSinkStreamError: (cause) => publishError(input, cause),
+                  }),
+                )
+              : effect,
           (effect, input) =>
             effect.pipe(
               Effect.tap((storedEvents) =>

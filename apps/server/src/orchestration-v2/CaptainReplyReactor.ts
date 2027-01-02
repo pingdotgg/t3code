@@ -32,6 +32,8 @@ const isUntoldMove = (
   event.payload.type === "system_notice" &&
   event.payload.status === "completed" &&
   event.payload.captainThread?.told === false &&
+  // One whose message went unread waits for the next message: Stop must not wake the captain.
+  event.payload.captainThread.toldBy === undefined &&
   event.payload.captainThread.said === undefined;
 
 /** Cards that wait for the user. A captain's chat also shows the ones of the threads it runs. */
@@ -163,8 +165,14 @@ const make = Effect.gen(function* () {
           DateTime.isGreaterThanOrEqualTo(run.completedAt, event.occurredAt),
       );
       if (stopped && !active) return;
-      // A thread that left matters now only to a captain that may be about to use it.
-      if (!active && !moves.some(({ captainThread }) => captainThread.taken)) {
+      // A thread that left matters now only to a captain that may be about to use it. A move whose
+      // message went unread waits for the next message.
+      if (
+        !active &&
+        !moves.some(
+          ({ captainThread }) => captainThread.taken && captainThread.toldBy === undefined,
+        )
+      ) {
         return;
       }
       yield* engine.dispatch(

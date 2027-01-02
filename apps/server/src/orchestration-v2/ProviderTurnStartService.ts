@@ -2508,7 +2508,7 @@ export const layer: Layer.Layer<
       const untoldMoves =
         projection.thread.captain == null || plainText
           ? []
-          : yield* readUntoldMoves(projectionStore, threadId);
+          : yield* readUntoldMoves(projectionStore, threadId, providerMessage.id);
       const captainInstructions =
         projection.thread.captain == null ? null : yield* readCaptainInstructions();
       const notedText =

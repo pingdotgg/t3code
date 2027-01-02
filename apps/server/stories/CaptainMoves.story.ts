@@ -129,6 +129,210 @@ describe("Spec: what a working captain hears of moved threads", () => {
     ),
   );
 
+  it.effect("a captain stopped before it read about a move hears of it with its next message", () =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      ...give(login),
+      Story.when(Thread.steer(captain, "take care of the login thread")),
+      Story.call(Provider.steerTurn, {
+        threadId: captain,
+        text: /assigned these threads[\s\S]*login/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(captain, { status: "pending" })),
+      Story.when(Thread.stop(captain)),
+      Story.call(Provider.interruptTurn, { threadId: captain }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(captain)),
+      Story.advance("10 seconds"),
+      ...reactorRuns,
+      Story.when(Thread.send(captain, "are you there?")),
+      Story.turnStarts(captain, /are you there[\s\S]*assigned these threads[\s\S]*login/),
+    ),
+  );
+
+  it.effect(
+    "a captain stopped before it read about a move is not woken when a thread leaves it",
+    () =>
+      story(
+        ...idleThread(login),
+        ...busyCaptain,
+        ...give(login),
+        Story.when(Thread.steer(captain, "take care of the login thread")),
+        Story.call(Provider.steerTurn, {
+          threadId: captain,
+          text: /assigned these threads[\s\S]*login/,
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(captain, { status: "pending" })),
+        Story.when(Thread.stop(captain)),
+        Story.call(Provider.interruptTurn, { threadId: captain }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(captain)),
+        Story.advance("10 seconds"),
+        ...reactorRuns,
+        Story.when(Thread.removeFromCaptain(login)),
+        Story.advance("3 seconds"),
+        ...reactorRuns,
+        // The wake of the move itself was queued behind the turn, and Stop holds it.
+        Story.runs(captain, ["interrupted", "queued:held"]),
+      ),
+  );
+
+  it.effect(
+    "a captain stopped after it gave a thread back does not hear that it still has it",
+    () =>
+      story(
+        ...idleThread(login),
+        ...busyCaptain,
+        ...give(login),
+        Story.when(Thread.steer(captain, "take care of the login thread")),
+        Story.call(Provider.steerTurn, {
+          threadId: captain,
+          text: /assigned these threads[\s\S]*login/,
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(captain, { status: "pending" })),
+        Story.when(Thread.removeFromCaptain(login, true)),
+        Story.when(Thread.stop(captain)),
+        Story.call(Provider.interruptTurn, { threadId: captain }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(captain)),
+        Story.advance("10 seconds"),
+        ...reactorRuns,
+        Story.when(Thread.send(captain, "are you there?")),
+        Story.turnStarts(captain, /are you there(?![\s\S]*assigned these threads)/),
+      ),
+  );
+
+  it.effect(
+    "a captain stopped after it gave a thread back does not hear what you wrote in it",
+    () =>
+      story(
+        ...idleThread(login),
+        ...busyCaptain,
+        ...give(login),
+        ...turnEnds,
+        Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
+        Story.emit(sent("told", "I have it.")),
+        Story.when(Thread.send(login, "use passkeys")),
+        Story.turnStarts(login),
+        Story.when(Thread.steer(captain, "how is it going?")),
+        Story.call(Provider.steerTurn, { threadId: captain, text: /use passkeys/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(captain, { status: "pending" })),
+        Story.when(Thread.removeFromCaptain(login, true)),
+        Story.when(Thread.stop(captain)),
+        Story.call(Provider.interruptTurn, { threadId: captain }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(captain)),
+        Story.advance("10 seconds"),
+        ...reactorRuns,
+        Story.when(Thread.send(captain, "are you there?")),
+        Story.turnStarts(captain, /are you there(?![\s\S]*use passkeys)/),
+      ),
+  );
+
+  it.effect("a captain hears of a move whose message you removed from the queue unread", () =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      // The message goes out before the move wakes the captain by itself.
+      Story.when(Thread.moveToCaptain(login, captain)),
+      Story.when(Thread.steer(captain, "take care of the login thread")),
+      Story.call(Provider.steerTurn, {
+        threadId: captain,
+        text: /assigned these threads[\s\S]*login/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(captain, { status: "pending" })),
+      Story.emit(Provider.turnFailed(captain, { message: "provider disconnected" })),
+      Story.advance("10 seconds"),
+      ...reactorRuns,
+      Story.runs(captain, ["failed", "queued:held"]),
+      Story.when(Thread.cancelQueued(captain)),
+      Story.when(Thread.send(captain, "are you there?")),
+      Story.turnStarts(captain, /are you there[\s\S]*assigned these threads[\s\S]*login/),
+    ),
+  );
+
+  it.effect(
+    "a captain stopped before it read a thread's result still hears it has the thread",
+    () =>
+      story(
+        ...Story.runningTurn(login, "fix the login"),
+        ...busyCaptain,
+        Story.when(Thread.moveToCaptain(login, captain)),
+        // The result arrives first, and takes the move along.
+        Story.emit(Provider.turnCompleted(login)),
+        Story.call(Provider.steerTurn, {
+          threadId: captain,
+          text: /assigned these threads[\s\S]*login/,
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(captain, { status: "pending" })),
+        Story.when(Thread.stop(captain)),
+        Story.call(Provider.interruptTurn, { threadId: captain }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(captain)),
+        Story.advance("10 seconds"),
+        ...reactorRuns,
+        Story.when(Thread.send(captain, "are you there?")),
+        Story.turnStarts(captain, /are you there[\s\S]*assigned these threads[\s\S]*login/),
+      ),
+  );
+
+  it.effect("a captain made one again hears nothing of threads that left with the role", () =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      // The message goes out before the move wakes the captain by itself.
+      Story.when(Thread.moveToCaptain(login, captain)),
+      Story.when(Thread.steer(captain, "take care of the login thread")),
+      Story.call(Provider.steerTurn, {
+        threadId: captain,
+        text: /assigned these threads[\s\S]*login/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(captain, { status: "pending" })),
+      Story.when(Thread.stop(captain)),
+      Story.call(Provider.interruptTurn, { threadId: captain }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(captain)),
+      Story.advance("10 seconds"),
+      ...reactorRuns,
+      Story.when(Thread.captain(captain, false)),
+      Story.call(Provider.unloadThread, { threadId: captain }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.captain(captain, true)),
+      Story.when(Thread.send(captain, "are you there?")),
+      Story.turnStarts(captain, /are you there(?![\s\S]*assigned these threads)/),
+    ),
+  );
+
+  it.effect("a captain made one again hears of a thread its last role gave back unheard", () =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      ...give(login),
+      ...turnEnds,
+      Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
+      Story.emit(sent("told", "I have it.")),
+      ...turnEnds,
+      // An idle captain is not woken for a thread that left, so this stays unheard.
+      Story.when(Thread.removeFromCaptain(login)),
+      Story.advance("3 seconds"),
+      ...reactorRuns,
+      Story.when(Thread.captain(captain, false)),
+      Story.call(Provider.unloadThread, { threadId: captain }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.captain(captain, true)),
+      ...give(login),
+      Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
+    ),
+  );
+
   const hearsOfLogin = [
     ...give(login),
     Story.turnStarts(captain, /assigned these threads[\s\S]*login/),

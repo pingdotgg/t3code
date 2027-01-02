@@ -1,6 +1,7 @@
 import {
   type EnvironmentId,
   EventId,
+  type MessageId,
   type NodeId,
   type ProviderThreadId,
   type ThreadId,
@@ -23,6 +24,7 @@ import {
   USER_STATUS_UPDATE_TOOL_NAME,
 } from "@t3tools/shared/toolOutput";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -160,20 +162,89 @@ export const captainSaidNotice = (
   },
 });
 
-/** What happened to this captain's threads that its agent has not heard of, oldest first. */
-export const readUntoldMoves = Effect.fn("Captain.readUntoldMoves")(function* (
-  projections: ProjectionStoreV2["Service"],
-  captainThreadId: ThreadId,
-) {
-  const { turnItems } = yield* projections.getThreadRecords(captainThreadId, ["turnItems"], {
-    turnItemTypes: ["system_notice"],
-    turnItemStatuses: ["completed"],
-  });
+/** The moves of this captain role, oldest first. What left with an earlier role is no news to it. */
+export const movesOfRole = (
+  { captain }: Pick<OrchestrationV2AppThread, "captain">,
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+) => {
+  if (captain == null) return [];
+  const promotedAtMs = Date.parse(captain.promotedAt);
   return turnItems.flatMap((item) =>
-    item.type === "system_notice" && item.captainThread?.told === false
+    item.type === "system_notice" &&
+    item.captainThread !== undefined &&
+    item.status !== "cancelled" &&
+    DateTime.toEpochMillis(item.startedAt ?? item.updatedAt) >= promotedAtMs
       ? [{ ...item, captainThread: item.captainThread }]
       : [],
   );
+};
+
+const readMoves = Effect.fn("Captain.readMoves")(function* (
+  projections: ProjectionStoreV2["Service"],
+  captainThreadId: ThreadId,
+) {
+  const { thread, turnItems } = yield* projections.getThreadRecords(
+    captainThreadId,
+    ["turnItems"],
+    { turnItemTypes: ["system_notice"], turnItemStatuses: ["completed"] },
+  );
+  return movesOfRole(thread, turnItems);
+});
+
+/**
+ * What happened to this captain's threads that its agent has not heard of, oldest first. A message
+ * that is being sent again told it nothing.
+ */
+export const readUntoldMoves = Effect.fn("Captain.readUntoldMoves")(function* (
+  projections: ProjectionStoreV2["Service"],
+  captainThreadId: ThreadId,
+  sendingAgain?: MessageId,
+) {
+  const moves = yield* readMoves(projections, captainThreadId);
+  const isUntold = ({ captainThread: { told, toldBy } }: (typeof moves)[number]) =>
+    !told || (toldBy !== undefined && toldBy === sendingAgain);
+  const untold = moves.filter(isUntold);
+  if (untold.length === 0) return untold;
+  // The agent may have given a thread back since. Where a thread is now is all that counts.
+  const latest = new Map(
+    moves
+      .filter(({ captainThread }) => captainThread.said === undefined)
+      .map((move) => [move.captainThread.threadId, move]),
+  );
+  return untold.filter(({ captainThread: { said, threadId } }) => {
+    const last = latest.get(threadId);
+    return last === undefined || isUntold(last) || (said !== undefined && last.captainThread.taken);
+  });
+});
+
+/** The moves these messages carried, as untold again: the agent never read the messages. */
+export const untellMoves = Effect.fn("Captain.untellMoves")(function* (
+  projections: ProjectionStoreV2["Service"],
+  captainThreadId: ThreadId,
+  unreadItemIds: ReadonlyArray<TurnItemId>,
+  now: DateTime.Utc,
+) {
+  if ((yield* projections.getThread(captainThreadId)).captain == null) return [];
+  const unread = new Set(unreadItemIds);
+  return (yield* readMoves(projections, captainThreadId)).flatMap((item) => {
+    const { told, toldBy } = item.captainThread;
+    return told &&
+      toldBy !== undefined &&
+      unread.has(IdAllocator.derive.userTurnItem({ messageId: toldBy }))
+      ? [
+          {
+            type: "turn-item.updated" as const,
+            threadId: captainThreadId,
+            occurredAt: now,
+            payload: {
+              ...item,
+              updatedAt: now,
+              captainThread: { ...item.captainThread, told: false },
+            },
+          },
+        ]
+      : [];
+  });
 });
 
 /** When this conversation was last compacted. */
@@ -204,11 +275,17 @@ export const markMovesTold = Effect.fn("Captain.markMovesTold")(function* (
     ids.has(item.id)
       ? [
           {
-            id: EventId.make(`event:captain-told:${item.id}:${message.id}`),
+            // The same message can tell it again after an unread attempt.
+            id: EventId.make(
+              `event:captain-told:${item.id}:${message.id}:${DateTime.toEpochMillis(item.updatedAt)}`,
+            ),
             type: "turn-item.updated" as const,
             threadId: message.threadId,
             occurredAt: now,
-            payload: { ...item, captainThread: { ...item.captainThread, told: true } },
+            payload: {
+              ...item,
+              captainThread: { ...item.captainThread, told: true, toldBy: message.id },
+            },
           },
         ]
       : [],

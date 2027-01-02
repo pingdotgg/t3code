@@ -345,6 +345,8 @@ import {
   readLastRunEnd,
   readRunsForCaptain,
   readUntoldMoves,
+  movesOfRole,
+  untellMoves,
 } from "./captain.ts";
 import { hasReleasableDelegationClaim } from "./remoteDelegatedTask.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
@@ -3314,7 +3316,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Another message told the captain of its moved threads already, or the moves were undone.
     if (messageId.startsWith("message:captain-moved:")) {
       const threadId = projection.thread.id;
-      const untold = yield* readUntoldMoves(projectionStore, threadId).pipe(
+      const untold = yield* readUntoldMoves(projectionStore, threadId, messageId).pipe(
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       );
       return untold.every(({ captainThread }) => captainThread.said !== undefined);
@@ -4864,11 +4866,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.orElseSucceed(() => false),
   );
 
-  const stoppedSteerEvents = (
+  const stoppedSteerEvents = Effect.fn("Orchestrator.stoppedSteerEvents")(function* (
     run: OrchestrationV2Run,
     item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
-    now: DateTime.Utc,
-  ) => {
+  ) {
+    const now = yield* DateTime.now;
     const base = {
       type: "turn-item.updated" as const,
       threadId: run.threadId,
@@ -4906,8 +4908,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
         },
       },
+      ...(yield* untellMoves(projectionStore, run.threadId, [item.id], now)),
     ];
-  };
+  });
 
   const sentSteer = Effect.fn("Orchestrator.sentSteer")(function* (
     threadId: ThreadId,
@@ -4942,7 +4945,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           continue;
         const run = yield* projectionStore.getRun(effect.threadId, steer.runId);
         if (run === undefined) continue;
-        yield* writeSystemEvents(stoppedSteerEvents(run, steer, yield* DateTime.now));
+        yield* writeSystemEvents(yield* stoppedSteerEvents(run, steer));
       }
     },
     // Stop has committed, so a failed notice must not fail it.
@@ -5023,7 +5026,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         item.type === "user_message" &&
         (yield* projectionStore.hasRunInterruptRequest(threadId, run.id))
       ) {
-        yield* writeSystemEvents(stoppedSteerEvents(run, item, yield* DateTime.now));
+        yield* writeSystemEvents(yield* stoppedSteerEvents(run, item));
         continue;
       }
       // The message's first steer effect recorded which runs were queued before it was sent.
@@ -9903,7 +9906,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
           if (steer?.runId === source.id) {
             yield* Effect.forEach(
-              stoppedSteerEvents(source, steer, yield* DateTime.now),
+              yield* stoppedSteerEvents(source, steer).pipe(mapDispatchError(command)),
               emit(events, command),
               { discard: true },
             );
@@ -14082,20 +14085,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     now: DateTime.Utc,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
-    const { turnItems } = yield* projectionStore
+    const { thread: captain, turnItems } = yield* projectionStore
       .getThreadRecords(captainThreadId, ["turnItems"], { turnItemTypes: ["system_notice"] })
       .pipe(mapDispatchError(command));
-    const last = turnItems.findLast(
-      (item) =>
-        item.type === "system_notice" &&
-        item.captainThread?.threadId === thread.id &&
-        item.captainThread.environmentId === thread.environmentId &&
-        item.captainThread.said === undefined &&
-        item.status !== "cancelled",
+    const last = movesOfRole(captain, turnItems).findLast(
+      ({ captainThread }) =>
+        captainThread.threadId === thread.id &&
+        captainThread.environmentId === thread.environmentId &&
+        captainThread.said === undefined,
     );
     const untold =
-      last?.type === "system_notice" &&
-      last.captainThread?.told === false &&
+      last?.captainThread.told === false &&
+      // The agent may have read a message that Stop cancelled, so that move is not undone.
+      last.captainThread.toldBy === undefined &&
       last.captainThread.taken !== taken
         ? last
         : undefined;
@@ -14106,7 +14108,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (thread.environmentId !== undefined) {
         if (thread.workedUntil == null) return false;
         // Without a link the user freed the thread on its own machine, which noted when.
-        const before = givenBack.captainThread?.workedUntil;
+        const before = givenBack.captainThread.workedUntil;
         const since = before === undefined ? thread.releasedAt : before;
         return (
           since !== undefined &&
@@ -17308,6 +17310,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       endedAt,
     });
     const emitEvent = emit(events, command);
+    // A steer the captain never read waits in the queue with the moves it carried.
+    if (queuedMessage !== undefined) {
+      const itemId = idAllocator.derive.userTurnItem({ messageId: queuedMessage.id });
+      yield* Effect.forEach(
+        yield* untellMoves(projectionStore, command.threadId, [itemId], now).pipe(
+          mapDispatchError(command),
+        ),
+        emitEvent,
+        { discard: true },
+      );
+    }
     const guest = queuedMessage?.context?.guest;
     if (guest !== undefined) {
       const thread = guestShareAfterCancelledSend(currentThread, guest, now);
@@ -21855,18 +21868,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       if (unread.length === 0) return;
       const now = yield* DateTime.now;
-      const settled = (entries: typeof unread, status: "interrupted" | "cancelled") =>
-        entries.map(({ item }) => ({
-          type: "turn-item.updated" as const,
-          threadId,
-          runId,
-          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-          occurredAt: now,
-          payload: { ...item, status, completedAt: now, updatedAt: now },
-        }));
+      const settled = Effect.fnUntraced(function* (
+        entries: typeof unread,
+        status: "interrupted" | "cancelled",
+      ) {
+        const itemIds = entries.map(({ item }) => item.id);
+        return [
+          ...entries.map(({ item }) => ({
+            type: "turn-item.updated" as const,
+            threadId,
+            runId,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            occurredAt: now,
+            payload: { ...item, status, completedAt: now, updatedAt: now },
+          })),
+          ...(yield* untellMoves(projectionStore, threadId, itemIds, now)),
+        ];
+      });
       // A pending item means its result is still owed, so none may stay pending past this.
       if (yield* projectionStore.hasRunInterruptRequest(threadId, runId)) {
-        yield* writeSystemEvents(settled(unread, "cancelled"));
+        yield* writeSystemEvents(yield* settled(unread, "cancelled"));
         return;
       }
       for (const parentRunId of new Set(unread.map(({ ownership }) => ownership.parentRunId))) {
@@ -21879,7 +21900,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const cohort = parentRun?.delegatedCompletion;
         const ofParent = unread.filter(({ ownership }) => ownership.parentRunId === parentRunId);
         if (parentRun === undefined || cohort === undefined || cohort.disposition !== "open") {
-          yield* writeSystemEvents(settled(ofParent, "cancelled"));
+          yield* writeSystemEvents(yield* settled(ofParent, "cancelled"));
           continue;
         }
         // An unaccepted wake is still the cohort's delivery and is offered again as it is.
@@ -21887,7 +21908,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ({ message }) => cohort.delivery?.messageId === message.id,
         );
         if (unaccepted.length > 0) {
-          yield* writeSystemEvents(settled(unaccepted, "cancelled"));
+          yield* writeSystemEvents(yield* settled(unaccepted, "cancelled"));
           yield* offerDelegatedCompletionDelivery(threadId, parentRunId);
         }
         const accepted = ofParent.filter(
@@ -21911,7 +21932,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         // Interrupted marks a dropped wake as handed to a new one, so it is reopened only once.
         // It commits with the tasks' reset, so neither can land without the other.
-        const markers = settled(accepted, "interrupted");
+        const markers = yield* settled(accepted, "interrupted");
         if (nextTaskStates.size === 0) {
           yield* writeSystemEvents(markers);
           continue;
@@ -22339,22 +22360,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadMutation(command, events, effects);
         if (!command.captain) {
           yield* closeCaptainQuestions(command, events, effects);
-          // The next captain it becomes must not hear of threads that left with this role.
-          const untold = yield* readUntoldMoves(projectionStore, command.threadId).pipe(
-            mapDispatchError(command),
-          );
-          for (const item of untold) {
-            yield* emit(
-              events,
-              command,
-            )({
-              type: "turn-item.updated",
-              threadId: command.threadId,
-              cleanup: true,
-              occurredAt: yield* DateTime.now,
-              payload: { ...item, captainThread: { ...item.captainThread, told: true } },
-            });
-          }
         }
         break;
       }
