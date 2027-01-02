@@ -2582,6 +2582,18 @@ export const layerServerConfigWsRpc = (options: {
               );
               return { providers: [] };
             }
+            if (input.updatesOnly === true) {
+              const providers = yield* providerRegistry.refreshUpdates(input.instanceId);
+              if (input.omitProviders === true) {
+                return { providers: [] };
+              }
+              if (input.workspaceSnapshotsOnDemand !== true) return { providers };
+              const commandProviders =
+                input.usageLimitsCommand === true
+                  ? withUsageLimitsCommands(providers, yield* usageLimitSources.current)
+                  : providers;
+              return { providers: withoutWorkspaceSnapshots(commandProviders) };
+            }
             if (input.refreshModels) {
               yield* providerRegistry.invalidateModelCaches({
                 instanceId: input.instanceId,
@@ -2636,6 +2648,28 @@ export const layerServerConfigWsRpc = (options: {
                   )
                 )
                   continue;
+                if (input.instanceId === undefined) {
+                  // An environment-wide refresh must not abort on one signed-out or broken instance.
+                  const refreshed = yield* instance.refreshModels().pipe(
+                    Effect.as(true),
+                    Effect.catch((error) =>
+                      Effect.logWarning(
+                        "provider model refresh failed during full refresh",
+                        error,
+                      ).pipe(
+                        Effect.annotateLogs({
+                          instanceId: instance.instanceId,
+                          driver: instance.driverKind,
+                        }),
+                        Effect.as(false),
+                      ),
+                    ),
+                  );
+                  if (refreshed) {
+                    providers = yield* providerRegistry.refreshInstance(instance.instanceId);
+                  }
+                  continue;
+                }
                 yield* instance.refreshModels().pipe(
                   Effect.mapError(
                     (error) =>
