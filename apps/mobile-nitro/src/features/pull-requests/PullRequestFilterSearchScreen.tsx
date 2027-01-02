@@ -1,6 +1,8 @@
+import { pullRequestLabelTitles } from "@t3tools/client-runtime/pull-request-selection";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   pullRequestFilterChoices,
+  pullRequestFilterTargets,
   pullRequestLabelColors,
   toggledPullRequestLabels,
 } from "@t3tools/client-runtime/pull-request-list";
@@ -118,20 +120,21 @@ export function PullRequestFilterSearchScreen() {
   const [query, setQuery] = useState("");
   const sent = query.trim().slice(0, 100);
   const key = JSON.stringify(
-    environmentIds.map((id) => ({
-      environmentId: EnvironmentId.make(id),
-      input: {
-        kind,
-        ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
-        ...(sent ? { query: sent } : {}),
-      },
-    })),
+    pullRequestFilterTargets(
+      environmentIds.map((id) => ({
+        environmentId: EnvironmentId.make(id),
+        input: controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {},
+      })),
+      kind,
+      sent,
+    ),
   );
   const hosted = useAtomValue(optionsFamily(key));
   const selectedLabels = controls.filters.labels?.flat() ?? [];
   const author = menuFilters.author;
   const selected = kind === "labels" ? selectedLabels : author ? [author] : [];
   const rows = pullRequestFilterChoices({
+    kind,
     selected,
     suggestions,
     hosted: hosted.values.flatMap((options) =>
@@ -141,6 +144,7 @@ export function PullRequestFilterSearchScreen() {
     ),
     query,
   });
+  const labelTitle = kind === "labels" ? pullRequestLabelTitles(rows) : undefined;
   const hostedColors = pullRequestLabelColors(hosted.values.flatMap((options) => options.labels));
   // A label picked from an earlier search keeps its dot once the host answers a new query without it.
   const [seenColors, setSeenColors] = useState(hostedColors);
@@ -185,7 +189,7 @@ export function PullRequestFilterSearchScreen() {
             {rows.map((row) => (
               <ChoiceRow
                 key={row.toLowerCase()}
-                title={row}
+                title={labelTitle?.(row) ?? row}
                 selected={isSelected(row)}
                 multiple={kind === "labels"}
                 dot={kind === "labels" ? (colors[row.toLowerCase()] ?? null) : undefined}

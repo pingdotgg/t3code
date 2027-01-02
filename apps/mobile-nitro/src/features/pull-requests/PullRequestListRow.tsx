@@ -118,6 +118,7 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
       }
       updatedAt={entry.updatedAt}
       title={entry.title}
+      expandLabelEmoji
       labels={entry.labels}
       reserveFooter
       hasTrailing={Boolean(checks || review || diff)}

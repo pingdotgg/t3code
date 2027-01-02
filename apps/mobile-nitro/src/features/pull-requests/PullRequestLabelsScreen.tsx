@@ -4,6 +4,7 @@ import {
   emptySelection,
   isSelected,
   matchingPullRequestLabels,
+  pullRequestLabelTitles,
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
@@ -117,7 +118,9 @@ export function PullRequestLabelsScreen() {
   const [draft, setDraft] = useState(emptySelection<PullRequestLabelCandidate>);
   const searching = query.trim().length > 0;
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = matchingPullRequestLabels(data?.candidates ?? [], query);
+  const allLabels = data?.candidates ?? [];
+  const labelTitle = pullRequestLabelTitles(allLabels.map((label) => label.name));
+  const candidates = matchingPullRequestLabels(allLabels, query);
 
   const latest = useRef({ draft, candidates: data?.candidates });
   useLayoutEffect(() => {
@@ -182,7 +185,7 @@ export function PullRequestLabelsScreen() {
               return (
                 <SelectionRow
                   key={label.name}
-                  title={label.name}
+                  title={labelTitle(label.name)}
                   {...(label.description
                     ? { subtitle: withTextDirectionMark(label.description) }
                     : {})}

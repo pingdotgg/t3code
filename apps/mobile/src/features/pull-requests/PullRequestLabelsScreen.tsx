@@ -9,6 +9,7 @@ import {
   isSelected,
   changeBatches,
   matchingPullRequestLabels,
+  pullRequestLabelTitles,
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
@@ -66,7 +67,9 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
   const [draft, setDraft] = useState(emptySelection<PullRequestLabelCandidate>);
   const searching = query.trim().length > 0;
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = matchingPullRequestLabels(result.data?.candidates ?? [], query);
+  const allLabels = result.data?.candidates ?? [];
+  const labelTitle = pullRequestLabelTitles(allLabels.map((label) => label.name));
+  const candidates = matchingPullRequestLabels(allLabels, query);
   const latest = result.data?.candidates;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
@@ -138,7 +141,7 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
           }
           renderItem={({ item, index }) => (
             <SelectionRow
-              title={item.name}
+              title={labelTitle(item.name)}
               {...(item.description ? { subtitle: withTextDirectionMark(item.description) } : {})}
               role="checkbox"
               // Sent when the sheet closes; a failure puts the host's answer back.

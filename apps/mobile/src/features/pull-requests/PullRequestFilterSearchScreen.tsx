@@ -1,3 +1,5 @@
+import { pullRequestFilterTargets } from "@t3tools/client-runtime/pull-request-list";
+import { pullRequestLabelTitles } from "@t3tools/client-runtime/pull-request-selection";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
@@ -80,20 +82,21 @@ export function PullRequestFilterSearchScreen({
   // Until the search catches up with the typing, the host's answers are for older text.
   const settled = sent === typed;
   const key = JSON.stringify(
-    environmentIds.map((id) => ({
-      environmentId: EnvironmentId.make(id),
-      input: {
-        kind,
-        ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
-        ...(sent ? { query: sent } : {}),
-      },
-    })),
+    pullRequestFilterTargets(
+      environmentIds.map((id) => ({
+        environmentId: EnvironmentId.make(id),
+        input: controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {},
+      })),
+      kind,
+      sent,
+    ),
   );
   const hosted = useAtomValue(optionsFamily(key));
   const selectedLabels = controls.filters.labels?.flat() ?? [];
   const author = menuFilters.author;
   const selected = kind === "labels" ? selectedLabels : author ? [author] : [];
   const rows = pullRequestFilterChoices({
+    kind,
     selected,
     suggestions,
     hosted: (settled ? hosted.values : []).flatMap((options) =>
@@ -103,6 +106,7 @@ export function PullRequestFilterSearchScreen({
     ),
     query,
   });
+  const labelTitle = kind === "labels" ? pullRequestLabelTitles(rows) : undefined;
   const hostedColors = pullRequestLabelColors(hosted.values.flatMap((options) => options.labels));
   // A label picked from an earlier search keeps its dot once the host answers a new query without it.
   const [seenColors, setSeenColors] = useState(hostedColors);
@@ -160,7 +164,7 @@ export function PullRequestFilterSearchScreen({
           contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom }}
           renderItem={({ item, index }) => (
             <SelectionRow
-              title={item}
+              title={labelTitle?.(item) ?? item}
               role={kind === "labels" ? "checkbox" : "radio"}
               selected={isSelected(item)}
               isFirst={index === 0}

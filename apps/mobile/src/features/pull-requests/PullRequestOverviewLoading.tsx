@@ -1,3 +1,4 @@
+import { pullRequestLabelChipTitles } from "@t3tools/client-runtime/pull-request-selection";
 import { Chip } from "../../components/ui/Chip";
 import { PullRequestSectionHeading } from "./PullRequestSectionHeading";
 import type { PullRequestListEntry, PullRequestSummary } from "@t3tools/contracts/pullRequest";
@@ -28,6 +29,8 @@ export function PullRequestOverviewLoading({
     },
     m,
   );
+  const labels = "labels" in summary ? summary.labels : [];
+  const labelTitle = pullRequestLabelChipTitles(labels);
   const conflicting = summary.mergeability === "conflicting";
   const clean = summary.mergeability === "mergeable";
   return (
@@ -98,10 +101,10 @@ export function PullRequestOverviewLoading({
           <View className="h-11 rounded-xl bg-subtle-strong" />
         </View>
       </PullRequestCardGroup>
-      {"labels" in summary && summary.labels.length ? (
+      {labels.length ? (
         <View className="flex-row flex-wrap gap-2">
-          {summary.labels.map((label) => (
-            <Chip key={label.name} label={label.name} size="small" />
+          {labels.map((label) => (
+            <Chip key={label.name} label={labelTitle(label.name)} size="small" />
           ))}
         </View>
       ) : null}

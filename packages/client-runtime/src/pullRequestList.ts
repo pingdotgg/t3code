@@ -4,12 +4,15 @@ import {
   PullRequestListFilters,
   PullRequestListState,
   resolvePullRequestAuthorFilter,
+  type PullRequestFilterOptionKind,
+  type PullRequestFilterOptionsInput,
   type PullRequestListEntry,
   type PullRequestListResult,
 } from "@t3tools/contracts/pullRequest";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
 
+import { expandGithubEmojiAliases, githubEmojiSearchQueries } from "./pullRequestMarkdown.ts";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
@@ -116,29 +119,49 @@ export function pullRequestListKey(
 
 const FILTER_CHOICE_LIMIT = 100;
 
-/**
- * A filter picker's rows: what is picked stays in view, then the loaded rows' values that match,
- * then the host's answers, each once. The host matched its own way (an author's display name, say),
- * so its answers are not narrowed again here.
- */
+export function pullRequestFilterTargets(
+  scope: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly input: Omit<PullRequestFilterOptionsInput, "kind" | "query">;
+  }>,
+  kind: PullRequestFilterOptionKind,
+  query: string,
+) {
+  const queries = kind === "labels" ? githubEmojiSearchQueries(query) : [query];
+  return queries.flatMap((term) =>
+    scope.map(({ environmentId, input }) => ({
+      environmentId,
+      input: { ...input, kind, ...(term ? { query: term } : {}) },
+    })),
+  );
+}
+
+export function pullRequestFilterMatcher(kind: PullRequestFilterOptionKind, query: string) {
+  const plain = query.trim().toLowerCase();
+  const folded = foldPullRequestCompletionSearch(query.trim());
+  const matches = (value: string) =>
+    value.toLowerCase().includes(plain) || foldPullRequestCompletionSearch(value).includes(folded);
+  return (value: string) =>
+    matches(value) ||
+    (kind === "labels" && value.includes(":") && matches(expandGithubEmojiAliases(value)));
+}
+
+/** Keep picks visible. Only narrow hosted labels: author matches can be on a display name. */
 export function pullRequestFilterChoices(input: {
+  readonly kind: PullRequestFilterOptionKind;
   readonly selected: readonly string[];
   readonly suggestions: readonly string[];
   readonly hosted: readonly string[];
   readonly query: string;
 }): readonly string[] {
-  const plain = input.query.trim().toLowerCase();
-  const folded = foldPullRequestCompletionSearch(input.query.trim());
-  const loaded = input.suggestions.filter(
-    (value) =>
-      value.toLowerCase().includes(plain) ||
-      foldPullRequestCompletionSearch(value).includes(folded),
-  );
+  const matches = pullRequestFilterMatcher(input.kind, input.query);
+  const loaded = input.suggestions.filter(matches);
+  const hosted = input.kind === "labels" ? input.hosted.filter(matches) : input.hosted;
   return distinctIgnoringCase([
     ...input.selected,
     // Loaded matches alone could fill the list, so the host's answers get room after the first half.
     ...loaded.slice(0, FILTER_CHOICE_LIMIT / 2),
-    ...input.hosted,
+    ...hosted,
     ...loaded.slice(FILTER_CHOICE_LIMIT / 2),
   ]).slice(0, FILTER_CHOICE_LIMIT);
 }

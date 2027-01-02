@@ -2,6 +2,7 @@ import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
 import { blankMarkdownCode, markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
+import emojiRegex from "emoji-regex";
 import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };
 import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t3tools/contracts/assets";
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -727,10 +728,7 @@ const githubEmojiAlias = /:([a-z\d_+-]+)(?=:)/gu;
 // emojibase leaves U+FE0F off a single symbol that shows as text without it.
 const textSymbol = /^\P{Emoji_Presentation}$/u;
 
-/** GitHub's `:alias:` emoji in `text`; a colon closes one alias only, so `:tada:tada:` has one. */
-export function githubEmojiAliases(
-  text: string,
-): ReadonlyArray<{ readonly index: number; readonly text: string; readonly emoji: string }> {
+function githubEmojis() {
   githubEmojiByAlias ??= new Map(
     Object.entries(githubShortcodes).flatMap(([hexcode, aliases]) => {
       const symbol = String.fromCodePoint(
@@ -740,10 +738,32 @@ export function githubEmojiAliases(
       return [aliases].flat().map((alias) => [alias, emoji] as const);
     }),
   );
+  return githubEmojiByAlias;
+}
+
+/** Keep the full query first: the host can truncate results for a single emoji before local matching. */
+export function githubEmojiSearchQueries(query: string) {
+  const pattern = emojiRegex();
+  const emoji = pattern.exec(query)?.[0];
+  if (!emoji) return [query];
+  const search = pattern.test(query) ? emoji : query;
+  const queries = search === query ? [query] : [query, search];
+  for (const [alias, symbol] of githubEmojis()) {
+    if (symbol === emoji) queries.push(search.replace(emoji, `:${alias}:`).slice(0, 100));
+  }
+  return queries;
+}
+
+/** GitHub's `:alias:` emoji in `text`; a colon closes one alias only, so `:tada:tada:` has one. */
+export function githubEmojiAliases(
+  text: string,
+): ReadonlyArray<{ readonly index: number; readonly text: string; readonly emoji: string }> {
+  if (!text.includes(":")) return [];
+  const emojis = githubEmojis();
   const found: { index: number; text: string; emoji: string }[] = [];
   let end = 0;
   for (const match of text.matchAll(githubEmojiAlias)) {
-    const emoji = githubEmojiByAlias.get(match[1]!);
+    const emoji = emojis.get(match[1]!);
     if (emoji === undefined || match.index < end) continue;
     end = match.index + match[0].length + 1;
     found.push({ index: match.index, text: `${match[0]}:`, emoji });

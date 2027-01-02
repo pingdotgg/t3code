@@ -13,6 +13,7 @@ import {
   isSelected,
   changeBatches,
   matchingPullRequestLabels,
+  pullRequestLabelTitles,
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
@@ -46,7 +47,9 @@ export function PullRequestLabelPicker({
     reportFailure: false,
   });
 
-  const candidates = matchingPullRequestLabels(candidatesQuery.data?.candidates ?? [], query);
+  const allLabels = candidatesQuery.data?.candidates ?? [];
+  const labelTitle = pullRequestLabelTitles(allLabels.map((label) => label.name));
+  const candidates = matchingPullRequestLabels(allLabels, query);
 
   const send = async (labels: ReadonlyArray<PullRequestLabelCandidate>, applied: boolean) => {
     for (const batch of changeBatches(labels)) await sendBatch(batch, applied);
@@ -119,7 +122,7 @@ export function PullRequestLabelPicker({
               {...(dot ? { style: { backgroundColor: dot } } : {})}
             />
             <span dir="auto" className="min-w-0 flex-1 truncate">
-              {candidate.name}
+              {labelTitle(candidate.name)}
               {candidate.description ? (
                 <span className="text-muted-foreground">
                   {" "}

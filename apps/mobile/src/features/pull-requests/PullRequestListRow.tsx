@@ -1,3 +1,4 @@
+import { pullRequestLabelChipTitles } from "@t3tools/client-runtime/pull-request-selection";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useGT, useMessages, select } from "gt-react-native";
@@ -35,6 +36,7 @@ import { PullRequestGlyph } from "./pullRequestGlyphs";
 
 /** A label as list rows show it: small, tinted by its color, truncating. */
 export function ListRowLabel(props: {
+  readonly title?: string;
   readonly label: { readonly name: string; readonly color: string | null };
   readonly textClassName: string;
 }) {
@@ -48,7 +50,7 @@ export function ListRowLabel(props: {
         <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: color }} />
       ) : null}
       <Text className={cn("shrink text-2xs font-t3-medium", props.textClassName)} numberOfLines={1}>
-        {props.label.name}
+        {props.title ?? props.label.name}
       </Text>
     </View>
   );
@@ -82,6 +84,7 @@ export const PullRequestListRow = memo(
         : "text-foreground-tertiary";
     const gt = useGT();
     const m = useMessages();
+    const labelTitle = pullRequestLabelChipTitles(item.labels);
     const status = pullRequestStatus(item, m);
     const conflict = pullRequestConflict(item, m);
     const review = pullRequestListReviewStatus(item, m);
@@ -134,7 +137,9 @@ export const PullRequestListRow = memo(
               item.stack
                 ? gt`stack ${{ position: item.stack.position }} of ${{ size: item.stack.size }}`
                 : null,
-              item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
+              item.labels.length
+                ? item.labels.map((label) => labelTitle(label.name)).join(", ")
+                : null,
               pullRequestListDiffStatsLabel(item, m),
             ]
               .filter((part) => part !== null)
@@ -220,7 +225,12 @@ export const PullRequestListRow = memo(
               <View className="min-h-[20px] flex-row items-center gap-1.5">
                 <View className="min-w-0 flex-1 flex-row items-center gap-1">
                   {item.labels.slice(0, 2).map((label) => (
-                    <ListRowLabel key={label.name} label={label} textClassName={mutedForeground} />
+                    <ListRowLabel
+                      title={labelTitle(label.name)}
+                      key={label.name}
+                      label={label}
+                      textClassName={mutedForeground}
+                    />
                   ))}
                   {item.labels.length > 2 ? (
                     <Text className={cn("shrink-0 text-2xs", tertiaryForeground)}>

@@ -1,3 +1,4 @@
+import { pullRequestLabelChipTitles } from "@t3tools/client-runtime/pull-request-selection";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -1014,6 +1015,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
   const { params, permissions } = useOverview();
   const editable = permissions.canEditLabels;
   if (props.pr.labels.length === 0 && !editable) return null;
+  const labelTitle = pullRequestLabelChipTitles(props.pr.labels);
   return (
     <View
       layout={{
@@ -1051,7 +1053,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
               />
             ) : null}
             <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
-              {label.name}
+              {labelTitle(label.name)}
             </Text>
           </View>
         );
@@ -1153,6 +1155,7 @@ export function PullRequestOverviewLoading(props: {
     const conflicting = summary.mergeability === "conflicting";
     const clean = summary.mergeability === "mergeable";
     const labels = "labels" in summary ? summary.labels : [];
+    const labelTitle = pullRequestLabelChipTitles(labels);
     return (
       <View layout={{ gap: 20, paddingBottom: 20 }}>
         <PullRequestStackCard number={summary.number} />
@@ -1246,7 +1249,7 @@ export function PullRequestOverviewLoading(props: {
                 style={{ background: labelColor(label.color) ?? theme.subtle, cornerRadius: 16 }}
               >
                 <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-                  {label.name}
+                  {labelTitle(label.name)}
                 </Text>
               </View>
             ))}
