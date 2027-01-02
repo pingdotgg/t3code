@@ -1,5 +1,6 @@
 import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -520,6 +521,7 @@ function UsageUpdating({
   readonly children: ReactNode;
 }) {
   const reduceMotion = useReduceMotionEnabled();
+  const progressLabel = useDelayedStatus("usage", label, 150);
   // The delay keeps a quick refresh from flashing the content.
   const dimStyle = {
     opacity: dimmed ? 0.5 : 1,
@@ -530,22 +532,20 @@ function UsageUpdating({
 
   return (
     <View>
+      {progressLabel !== null ? (
+        <Animated.View
+          entering={FadeIn.duration(150).reduceMotion(ReduceMotion.System)}
+          accessibilityLiveRegion="polite"
+          pointerEvents="none"
+          className="mb-2 flex-row items-center justify-end gap-1.5 px-4"
+        >
+          <AppActivityIndicator size="small" colorClassName="accent-adaptive-sky-600-400" />
+          <Text className="shrink text-sm text-adaptive-sky-600-400">{progressLabel}</Text>
+        </Animated.View>
+      ) : null}
       <Animated.View style={dimStyle} className="gap-6" accessibilityState={{ busy: dimmed }}>
         {children}
       </Animated.View>
-      {label !== null ? (
-        <Animated.View
-          entering={FadeIn.delay(150).duration(150).reduceMotion(ReduceMotion.System)}
-          accessibilityLiveRegion="polite"
-          pointerEvents="none"
-          className="absolute right-4 top-4 h-5 max-w-[55%] flex-row items-center gap-1.5"
-        >
-          <AppActivityIndicator size="small" colorClassName="accent-adaptive-sky-600-400" />
-          <Text className="shrink text-sm text-adaptive-sky-600-400" numberOfLines={1}>
-            {label}
-          </Text>
-        </Animated.View>
-      ) : null}
     </View>
   );
 }

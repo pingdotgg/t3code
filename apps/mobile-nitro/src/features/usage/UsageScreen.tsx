@@ -39,6 +39,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { useDelayedStatus } from "../../lib/useDelayedStatus.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
@@ -170,6 +171,7 @@ export function UsageScreen() {
         },
         m,
       );
+  const progressLabel = useDelayedStatus("usage", progress.label, 150);
 
   const selectView = useCallback((next: UsageView) => {
     if (next !== "limits") {
@@ -423,6 +425,21 @@ export function UsageScreen() {
       const dim = (node: ReactNode) => (
         <View style={{ opacity: progress.dimmed ? 0.5 : 1 }}>{node}</View>
       );
+      if (progressLabel !== null) {
+        add(
+          "progress",
+          <Text
+            fontSize={14}
+            color={theme.working}
+            textAlign="end"
+            numberOfLines={0}
+            layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 8 }}
+          >
+            {progressLabel}
+          </Text>,
+          JSON.stringify([progressLabel, theme.working]),
+        );
+      }
       add(
         "chart",
         dim(
@@ -435,7 +452,6 @@ export function UsageScreen() {
             sinceDay={window.sinceDay}
             untilDay={window.untilDay}
             timeZone={window.timeZone}
-            progressLabel={progress.label}
           />,
         ),
       );
@@ -614,7 +630,6 @@ function ChartCard(props: {
   readonly sinceDay: string;
   readonly untilDay: string;
   readonly timeZone: string;
-  readonly progressLabel: string | null;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -637,51 +652,36 @@ function ChartCard(props: {
       layout={{ gap: 16, padding: 16 }}
       style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
     >
-      <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-        <View layout={{ flex: 1 }}>
-          {scrubbed !== null ? (
-            <View layout={{ gap: 2 }}>
-              <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-                <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
-                  {props.metric === "cost"
-                    ? formatUsd(scrubbed.total, locale)
-                    : formatTokens(scrubbed.total, locale)}
-                </Text>
-                <Text fontSize={14} color={theme.secondary}>
-                  {axisLabel(scrubIndex!, scrubbed.day)}
-                </Text>
-              </View>
-              <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
-                {scrubbed.values.length > 0
-                  ? scrubbed.values
-                      .map(
-                        (entry) =>
-                          `${PROVIDER_LABEL[entry.provider]} ${
-                            props.metric === "cost"
-                              ? formatUsd(entry.value, locale)
-                              : formatTokens(entry.value, locale)
-                          }`,
-                      )
-                      .join(" · ")
-                  : m(msg("No activity in this window."))}
-              </Text>
-            </View>
-          ) : (
-            <UsageSummary merged={props.merged} metric={props.metric} />
-          )}
-        </View>
-        {props.progressLabel === null ? null : (
-          <Text
-            fontSize={14}
-            color={theme.working}
-            numberOfLines={1}
-            iosRenderer="label"
-            layout={{ maxWidth: 180 }}
-          >
-            {props.progressLabel}
+      {scrubbed !== null ? (
+        <View layout={{ gap: 2 }}>
+          <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+            <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
+              {props.metric === "cost"
+                ? formatUsd(scrubbed.total, locale)
+                : formatTokens(scrubbed.total, locale)}
+            </Text>
+            <Text fontSize={14} color={theme.secondary}>
+              {axisLabel(scrubIndex!, scrubbed.day)}
+            </Text>
+          </View>
+          <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+            {scrubbed.values.length > 0
+              ? scrubbed.values
+                  .map(
+                    (entry) =>
+                      `${PROVIDER_LABEL[entry.provider]} ${
+                        props.metric === "cost"
+                          ? formatUsd(entry.value, locale)
+                          : formatTokens(entry.value, locale)
+                      }`,
+                  )
+                  .join(" · ")
+              : m(msg("No activity in this window."))}
           </Text>
-        )}
-      </View>
+        </View>
+      ) : (
+        <UsageSummary merged={props.merged} metric={props.metric} />
+      )}
       {hasActivity ? (
         <UsageDailyChart
           days={props.days}
