@@ -24,7 +24,7 @@ export interface BackgroundThreadSnapshot {
   readonly request: "approval" | "input" | null;
   /** Null for a subagent's request, which the parent's shell only knows by kind. */
   readonly requestId: string | null;
-  /** A captain with what its threads ask the user. Null for other threads and its own request. */
+  /** A captain with what it and its threads wait for. Null for others, and when `requestId` is set. */
   readonly captain: {
     readonly shell: Pick<OrchestrationV2ThreadShell, "latestRunId" | "status">;
     readonly asks: ReadonlyArray<string>;

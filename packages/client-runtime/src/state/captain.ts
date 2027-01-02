@@ -827,33 +827,38 @@ export function captainRowRemoval(
 /** The asks an alerter has already told the user of, for one captain. */
 export interface CaptainAskMemory {
   readonly known: ReadonlySet<string>;
+  /** The run of the last news. */
+  readonly toldRunId: string | null;
   readonly restedRunId: string | null;
 }
 
 /**
  * Whether a captain has news in `asks`. Its next turn hides a thread's question and brings it back,
- * so what was told is kept until a turn ends with nothing open. The run that told it is kept too:
- * its id as an ask is news only from a later run.
+ * so what was told is kept until a turn ends with nothing open. With `spoke`, a turn that told the
+ * user something makes open asks news again, unless that turn had news before.
  */
 export function observeCaptainAsks(
   before: CaptainAskMemory | undefined,
   captain: Pick<OrchestrationV2ThreadShell, "latestRunId" | "status">,
   asks: ReadonlyArray<string>,
+  spoke = false,
 ): { readonly news: boolean; readonly memory: CaptainAskMemory } {
   const resting = captain.status === "idle" || terminalRunStatus(captain.status);
   const restedRunId = resting ? captain.latestRunId : (before?.restedRunId ?? null);
   const known = before?.known ?? new Set<string>();
-  const news = asks.some((id) => !known.has(id));
+  const unknown = asks.some((id) => !known.has(id));
+  const news = unknown || (spoke && asks.length > 0 && before?.toldRunId !== captain.latestRunId);
   // A resting captain also hides a new question until it wakes for it, which ends no turn.
   const turnEnded = resting && restedRunId !== before?.restedRunId;
   return {
     news,
     memory: {
-      known: news
-        ? new Set([...known, ...asks, captain.latestRunId ?? ""])
+      known: unknown
+        ? new Set([...known, ...asks])
         : asks.length === 0 && turnEnded
           ? new Set()
           : known,
+      toldRunId: news ? captain.latestRunId : (before?.toldRunId ?? null),
       restedRunId,
     },
   };

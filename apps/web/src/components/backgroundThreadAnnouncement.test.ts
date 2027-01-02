@@ -73,7 +73,7 @@ describe("nextBackgroundThreadAnnouncement", () => {
   it("names a question of a captain's thread once, not after its every quiet turn", () => {
     const turn = (latestRunId: RunId, status: "running" | "completed", ...asks: string[]) =>
       login({
-        request: asks.length > 0 ? "input" : null,
+        request: asks.length === 0 ? null : asks.includes("approval") ? "approval" : "input",
         captain: { shell: { latestRunId, status }, asks },
         runId: latestRunId,
         // A quiet run has no outcome.
@@ -85,8 +85,15 @@ describe("nextBackgroundThreadAnnouncement", () => {
         { threads: [turn(firstRun, "completed", "question-1")] },
         { threads: [turn(secondRun, "running")] },
         { threads: [turn(secondRun, "completed", "question-1")] },
+        // A question that opened behind an approval is named once that is gone.
+        { threads: [turn(secondRun, "completed", "approval")] },
+        { threads: [turn(secondRun, "completed", "question-2")] },
       ]),
-    ).toEqual(["Needs your input: Fix login redirect"]);
+    ).toEqual([
+      "Needs your input: Fix login redirect",
+      "Needs approval: Fix login redirect",
+      "Needs your input: Fix login redirect",
+    ]);
   });
 
   it("announces each run's ending once", () => {

@@ -64,7 +64,10 @@ export function startBackgroundThreadAnnouncements(
           thread.source.captain && request.requestId === null
             ? {
                 shell: thread.source,
-                asks: threadAsks ? [...threadAsks.askIds, ...userAskIds(thread.source)] : [],
+                asks: [
+                  ...(threadAsks?.askIds ?? []),
+                  ...userAskIds(thread.source, thread.pendingSubagentRequest ?? "user_input"),
+                ],
               }
             : null,
         runId: thread.latestRun?.runId ?? null,

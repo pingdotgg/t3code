@@ -688,8 +688,15 @@ describe("v2 thread shell lists", () => {
       const [first, second] = waits.map((wait) => `waits:${wait.taskId}:${wait.needsUserActionAt}`);
       show(captain, { ...worker("waits", null), pendingBackgroundTasks: waits.slice(0, 1) });
       expect(asks()).toEqual([first]);
-      show(captain, { ...worker("waits", null), pendingBackgroundTasks: waits }, approval);
-      expect(asks()).toEqual([first, second, "a"]);
+      const waiting = { ...worker("waits", null), pendingBackgroundTasks: waits };
+      const rested = { ...captain, latestRunCompletedAt: v2Now };
+      show(rested, waiting);
+      expect(asks()).toEqual([first, second]);
+      // The row says "approval" then, so what it does not say is not counted as told.
+      show(rested, waiting, approval, question);
+      expect(asks()).toEqual(["a"]);
+      show(rested, waiting, question);
+      expect(asks()).toEqual([first, second, "q"]);
       dispose();
     } finally {
       vi.useRealTimers();

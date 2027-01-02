@@ -388,12 +388,16 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
   // A turn that told the user something still notifies.
   turn("turn-7", ["command"], { quiet: false });
   await alerts(4);
-  // The captain can wait for the user itself while an approval is open.
-  turn("turn-8", ["command", "approval"], { approval: true });
+  // What opens behind an approval, the captain's own wait too, is told once the approval is gone.
+  turn("turn-8", ["approval"], { approval: true });
   await alerts(5);
   const own = [{ taskId: "own", kind: "command", needsUserAction: true }];
-  turn("turn-9", ["command", "approval"], { approval: true, own });
+  turn("turn-9", ["approval"], { approval: true, own });
+  await alerts(5);
+  turn("turn-10", ["command"], { own });
   await alerts(6);
+  const kinds = TestNotification.sent.slice(4).map(({ title }) => title);
+  expect(kinds).toEqual(["Approval needed", "Input needed"]);
 });
 
 it("uses native Windows completion notifications without a persistent browser banner", async () => {

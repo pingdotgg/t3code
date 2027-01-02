@@ -593,15 +593,16 @@ export function startThreadNotifications(
             status === "approval"));
       const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
       const runId = thread.latestRun?.runId ?? "";
-      const threadAsks = rawThread.captain ? subagentAsks.get(rawThread.id)?.askIds : undefined;
-      // A turn that spoke is news too, unless it alerted before it ended.
       const spoke = RESTING_STATUSES.has(rawThread.status) && rawThread.latestRunQuiet !== true;
-      const asks = threadAsks
-        ? [...threadAsks, ...userAskIds(rawThread), ...(spoke ? [runId] : [])]
+      const asks = rawThread.captain
+        ? [
+            ...(subagentAsks.get(rawThread.id)?.askIds ?? []),
+            ...userAskIds(rawThread, subagentRequest ?? "user_input"),
+          ]
         : [];
       const observed =
         rawThread.captain && requestId === null
-          ? observeCaptainAsks(prior?.captainAsks, rawThread, asks)
+          ? observeCaptainAsks(prior?.captainAsks, rawThread, asks, spoke)
           : null;
       // Queued messages become the latest run while a request stays pending, so a request
       // with an id is keyed by that id alone and announces once.
