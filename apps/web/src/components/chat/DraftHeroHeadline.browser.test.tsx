@@ -88,3 +88,73 @@ it("lays a right-to-left project name out right to left in the project tooltip",
   });
   expect(tooltip.element().closest("[dir]")?.getAttribute("dir")).toBe("rtl");
 });
+
+it("opens the project picker from the header of an unsent draft and keeps its text", async () => {
+  const otherProjectId = ProjectId.make("project-other");
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [{ id: otherProjectId, title: "Other project" }],
+  });
+  const draftId = DraftId.make("draft-header-project-picker");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, otherProjectId), draftId);
+  store.setPrompt(draftId, "Fix the login redirect");
+
+  await using _app = await openApp(`/draft/${draftId}`);
+
+  const breadcrumb = page.getByRole("navigation", { name: "Thread breadcrumb" });
+  const headerProject = breadcrumb.getByRole("button", { name: "Other project" });
+  const search = page.getByRole("combobox", { name: "Search projects" });
+  await headerProject.click();
+  await expect.element(search).toBeVisible();
+  await headerProject.click();
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(headerProject).toHaveFocus();
+
+  const composer = page.getByRole("textbox", { name: /^Message/ });
+  await headerProject.click();
+  await expect.element(search).toBeVisible();
+  // The open picker covers the middle of the composer.
+  await composer.click({ position: { x: composer.element().clientWidth - 8, y: 12 } });
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(composer).toHaveFocus();
+
+  await headerProject.click();
+  const options = page.getByRole("option");
+  await expect.element(options.nth(1)).toBeVisible();
+  const picked = options
+    .elements()
+    .find((option) => !/Other project|Add project/.test(option.textContent ?? ""));
+  await userEvent.click(picked!);
+
+  await expect.element(headerProject).not.toBeInTheDocument();
+  await expect.element(composer).toHaveTextContent("Fix the login redirect");
+  expect(useComposerDraftStore.getState().getDraftSession(draftId)?.projectId).toBe(PROJECT_ID);
+});
+
+it("focuses the header picker's search on a touch device only when opened from the keyboard", async () => {
+  const realMatchMedia = window.matchMedia.bind(window);
+  using _touchOnly = vi
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query) => realMatchMedia(query === "(pointer: coarse)" ? "all" : query));
+  using _environment = installFakeEnvironment([]);
+  const draftId = DraftId.make("draft-header-project-picker-touch");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId);
+
+  await using _app = await openApp(`/draft/${draftId}`);
+
+  const headerProject = page
+    .getByRole("navigation", { name: "Thread breadcrumb" })
+    .getByRole("button")
+    .first();
+  const search = page.getByRole("combobox", { name: "Search projects" });
+  await headerProject.click();
+  await expect.element(search).toBeVisible();
+  await expect.element(headerProject).toHaveFocus();
+  await headerProject.click();
+  await expect.element(search).not.toBeInTheDocument();
+
+  await userEvent.keyboard("{Enter}");
+  await expect.element(search).toHaveFocus();
+});

@@ -11,7 +11,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
 import { FolderPlusIcon, ListTreeIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useRef, useState } from "react";
+import { type Ref, useImperativeHandle, useRef, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -22,6 +22,7 @@ import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { readNewThreadProject } from "~/lib/newThreadProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "~/hooks/useSettings";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
@@ -69,13 +70,21 @@ function identityKey(value: string) {
   return value;
 }
 
+export interface DraftProjectPickerHandle {
+  /** Opens the picker under `anchor`, or closes it when it is already open there. */
+  readonly toggleAt: (anchor: HTMLElement, fromKeyboard: boolean) => void;
+}
+
 interface DraftHeroHeadlineProps {
+  /** Null while the draft shows no picker. */
+  readonly pickerRef: Ref<DraftProjectPickerHandle>;
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
 }
 
 export function DraftHeroHeadline({
+  pickerRef,
   draftId,
   activeProjectRef,
   activeProjectTitle,
@@ -187,6 +196,7 @@ export function DraftHeroHeadline({
 
   const projectSelector = shouldShowProjectMenu ? (
     <DraftHeroProjectPicker
+      ref={pickerRef}
       pickableGroups={pickableGroups}
       activeProjectRef={activeProjectRef}
       activeProjectKey={activeProjectKey}
@@ -283,6 +293,7 @@ export function DraftHeroHeadline({
 }
 
 function DraftHeroProjectPicker({
+  ref,
   pickableGroups,
   activeProjectRef,
   activeProjectKey,
@@ -296,6 +307,7 @@ function DraftHeroProjectPicker({
   onSelectProject,
   onOpenAddProject,
 }: {
+  readonly ref: Ref<DraftProjectPickerHandle>;
   readonly pickableGroups: readonly SidebarProjectSnapshot[];
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectKey: string;
@@ -315,6 +327,9 @@ function DraftHeroProjectPicker({
     : (resolvedProjectTitle ?? gt`Choose a project`);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [popupMounted, setPopupMounted] = useState(false);
+  // Set while the popup hangs from another button, and kept until it has closed.
+  const [externalAnchor, setExternalAnchor] = useState<HTMLElement | null>(null);
+  const [openedFromKeyboard, setOpenedFromKeyboard] = useState(false);
   const hasPopupContent = pickerOpen || popupMounted;
   const [pickerQuery, setPickerQuery] = useState("");
   const baseFilter = ComboboxPrimitive.useFilter();
@@ -371,6 +386,21 @@ function DraftHeroProjectPicker({
     ? shortcutLabelForCommand(keybindings, "thread.pin")
     : null;
 
+  const handleOpenChange = (open: boolean) => {
+    setPickerOpen(open);
+    if (open) setPopupMounted(true);
+    setPickerQuery("");
+    if (!open) combobox.clearHighlight();
+  };
+  const toggleAt = useStableCallback((anchor: HTMLElement, fromKeyboard: boolean) => {
+    if (!pickerOpen) {
+      setExternalAnchor(anchor);
+      setOpenedFromKeyboard(fromKeyboard);
+    }
+    handleOpenChange(!pickerOpen);
+  });
+  useImperativeHandle(ref, () => ({ toggleAt }), [toggleAt]);
+
   const commitSelection = (key: string) => {
     setPickerOpen(false);
     setPickerQuery("");
@@ -405,11 +435,17 @@ function DraftHeroProjectPicker({
       onItemHighlighted={(key, eventDetails) => {
         combobox.onItemHighlighted(pickerOpen, key, eventDetails);
       }}
-      onOpenChange={(open) => {
-        setPickerOpen(open);
-        if (open) setPopupMounted(true);
-        setPickerQuery("");
-        if (!open) combobox.clearHighlight();
+      onOpenChange={(open, eventDetails) => {
+        // The anchor's own click closes the picker; closing on its press would reopen it.
+        if (
+          eventDetails.reason === "outside-press" &&
+          externalAnchor?.contains(eventDetails.event.target as Node)
+        ) {
+          eventDetails.cancel();
+          return;
+        }
+        if (open) setExternalAnchor(null);
+        handleOpenChange(open);
       }}
       onOpenChangeComplete={(open) => {
         if (!open) setPopupMounted(false);
@@ -441,7 +477,27 @@ function DraftHeroProjectPicker({
         ) : null}
       </Tooltip>
       <ComboboxPopup
-        align="center"
+        align={externalAnchor ? "start" : "center"}
+        anchor={externalAnchor ?? undefined}
+        // Base UI knows only its own trigger was tapped, so focusing search here would raise the keyboard.
+        initialFocus={
+          externalAnchor
+            ? () => openedFromKeyboard || !window.matchMedia("(pointer: coarse)").matches
+            : undefined
+        }
+        // A press that closed the picker may have focused something else, such as the composer.
+        finalFocus={
+          externalAnchor
+            ? () => {
+                const focused = document.activeElement;
+                const focusLeft =
+                  focused !== null &&
+                  focused !== document.body &&
+                  !focused.closest("[data-slot=combobox-popup]");
+                return focusLeft ? false : externalAnchor;
+              }
+            : undefined
+        }
         className="w-72 overflow-hidden"
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
