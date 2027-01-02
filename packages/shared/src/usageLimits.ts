@@ -357,21 +357,20 @@ const nativeRowKey = (
   provider: ServerProvider,
 ) => resolveKey(nativeReport(provider)) ?? `${environmentId}:${provider.instanceId}`;
 
-function hubRowKeys(
+const hubSeatKey = (hub: string, account: UsageLimitSourceAccount) =>
+  `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+
+function hubRowKey(
   resolveKey: ReturnType<typeof accountKeyResolver>,
   environmentId: EnvironmentId,
   source: UsageLimitSourceSnapshot,
   account: UsageLimitSourceAccount,
 ) {
   const resolved = resolveKey(account);
-  const hub = resolved ? null : hubIdentity(environmentId, source);
-  const rowKey = resolved ?? JSON.stringify([hub, account.driver, account.id, account.workspaceId]);
-  // An anonymous remote seat can outlive the environment that first reported it.
-  const publicKey =
-    hub === source.endpoint
-      ? rowKey
-      : `${environmentId}:${source.id}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
-  return { rowKey, publicKey };
+  if (resolved) return resolved;
+  const hub = hubIdentity(environmentId, source);
+  // Environments read a shared hub at different times, so a reused filename can name two providers.
+  return hubSeatKey(hub === source.endpoint ? `${hub}:${account.driver}` : hub, account);
 }
 
 // Source ids are environment-local, so only a remote endpoint names the same hub across environments.
@@ -436,14 +435,23 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
+interface LimitRoute {
+  readonly environmentId: EnvironmentId;
+  readonly sources: UsageLimitSourceSnapshots;
+  readonly matches: (account: UsageLimitSourceAccount) => boolean;
+}
+
 export function collectLimitAccounts(
   presentations: LimitPresentations,
-  route?: {
-    readonly environmentId: EnvironmentId;
-    readonly sources: UsageLimitSourceSnapshots;
-    readonly matches: (account: UsageLimitSourceAccount) => boolean;
-  },
+  route?: LimitRoute,
 ): readonly LimitAccount[] {
+  return [...limitAccountRows(presentations, route).values()];
+}
+
+function limitAccountRows(
+  presentations: LimitPresentations,
+  route?: LimitRoute,
+): ReadonlyMap<string, LimitAccount> {
   // Resolve ambiguous emails across all environments before limiting membership to the local route.
   const resolveKey = limitAccountKeyResolver(presentations);
   const routedKeys =
@@ -452,7 +460,7 @@ export function collectLimitAccounts(
       route.sources.flatMap((source) =>
         source.accounts
           .filter(route.matches)
-          .map((account) => hubRowKeys(resolveKey, route.environmentId, source, account).rowKey),
+          .map((account) => hubRowKey(resolveKey, route.environmentId, source, account)),
       ),
     );
   const accounts = new Map<string, LimitAccount>();
@@ -557,9 +565,10 @@ export function collectLimitAccounts(
         : source.label;
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) !== null) continue;
-        const { rowKey, publicKey } = hubRowKeys(resolveKey, environmentId, source, account);
+        const rowKey = hubRowKey(resolveKey, environmentId, source, account);
         merge(rowKey, {
-          key: publicKey,
+          // A resolved account already has an identity; its public key must stay distinct from others'.
+          key: resolveKey(account) ? hubSeatKey(`${environmentId}:${source.id}`, account) : rowKey,
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),
           email: account.email,
@@ -582,7 +591,21 @@ export function collectLimitAccounts(
       }
     }
   }
-  return [...accounts.values()];
+  return accounts;
+}
+
+/** The connected environments' reports, with one environment's replaced by what its thread shows. */
+export function withEnvironmentReports(
+  presentations: LimitPresentations | undefined,
+  environmentId: EnvironmentId,
+  providers: readonly ServerProvider[],
+  usageLimitSources: UsageLimitSourceSnapshots,
+): LimitPresentations {
+  return new Map(presentations).set(environmentId, {
+    // No label: a thread does not prefix its own hubs with its machine.
+    entry: { target: { label: "" } },
+    serverConfig: { providers, usageLimitSources },
+  });
 }
 
 function isDirectLogin({ auth }: ServerProvider) {
@@ -654,7 +677,7 @@ export function unshownFailedHubAccounts(
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) === null) {
-          shownRows.add(hubRowKeys(resolveKey, environmentId, source, account).rowKey);
+          shownRows.add(hubRowKey(resolveKey, environmentId, source, account));
         }
       }
     }
@@ -664,7 +687,7 @@ export function unshownFailedHubAccounts(
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       for (const account of source.accounts) {
         if (account.usageLimits.unavailable?.reason !== "probeFailed") continue;
-        const row = hubRowKeys(resolveKey, environmentId, source, account).rowKey;
+        const row = hubRowKey(resolveKey, environmentId, source, account);
         if (shownRows.has(row)) continue;
         shownRows.add(row);
         failed.set(account, account.email ?? hubAccountName(account));
@@ -1300,12 +1323,54 @@ export function hubRoutes(
     account.models ? listed(account) : serving.has(account.driver) || account.driver === driver;
 }
 
+/** Newest readings for a report's accounts. Credits stay the account's own: they redeem locally. */
+function latestReadings(
+  connected: { readonly environmentId: EnvironmentId; readonly presentations: LimitPresentations },
+  providers: readonly ServerProvider[],
+  sources: UsageLimitSourceSnapshots,
+  routed: boolean,
+) {
+  const { environmentId } = connected;
+  const reports = withEnvironmentReports(
+    connected.presentations,
+    environmentId,
+    providers,
+    sources,
+  );
+  const resolveKey = limitAccountKeyResolver(reports);
+  const rows = limitAccountRows(reports);
+  const keepCredits = (
+    reading: ServerProviderUsageLimits | undefined,
+    own: ServerProviderUsageLimits,
+  ): ServerProviderUsageLimits =>
+    reading === undefined || reading.checkedAt === own.checkedAt
+      ? own
+      : { ...reading, resetCredits: own.resetCredits };
+  return {
+    native: (provider: ServerProvider, own: ServerProviderUsageLimits) => {
+      if (!routed) return keepCredits(resolveLatestAccountUsageLimits(provider, reports), own);
+      return isDirectLogin(provider) && limitsNotice(own) === null
+        ? keepCredits(rows.get(nativeRowKey(resolveKey, environmentId, provider))?.limits, own)
+        : own;
+    },
+    hub: (source: UsageLimitSourceSnapshot, account: UsageLimitSourceAccount) =>
+      keepCredits(
+        rows.get(hubRowKey(resolveKey, environmentId, source, account))?.limits,
+        account.usageLimits,
+      ),
+  };
+}
+
 export function collectProviderUsageLimits(
   instanceId: ProviderInstanceId,
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
   now: number,
   model: string | null = null,
+  connected?: {
+    readonly environmentId: EnvironmentId;
+    readonly presentations: LimitPresentations;
+  },
 ): UsageLimitsReport | null {
   const selected = providers.find((provider) => provider.instanceId === instanceId);
   if (!selected) return null;
@@ -1332,6 +1397,7 @@ export function collectProviderUsageLimits(
     hubs.length > 0
       ? new Set(hubs.flatMap((source) => source.accounts.filter(routes).map(resolveKey)))
       : null;
+  const latest = connected && latestReadings(connected, providers, sources, hubs.length > 0);
   type NativeSnapshot = { provider: ServerProvider; limits: ServerProviderUsageLimits };
   const nativeByAccount = new Map<
     string,
@@ -1341,7 +1407,8 @@ export function collectProviderUsageLimits(
     if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
     const accountKey = resolveKey(nativeReport(provider));
     if (routedKeys && (accountKey === null || !routedKeys.has(accountKey))) continue;
-    const snapshot = { provider, limits: provider.usageLimits };
+    const own = { provider, limits: provider.usageLimits };
+    const snapshot = latest ? { provider, limits: latest.native(provider, own.limits) } : own;
     const key = accountKey ?? `instance:${provider.instanceId}`;
     const previous = nativeByAccount.get(key);
     const previousUsable = previous ? limitsNotice(previous.usage.limits) === null : false;
@@ -1353,10 +1420,10 @@ export function collectProviderUsageLimits(
         Date.parse(snapshot.limits.checkedAt) > Date.parse(previous.usage.limits.checkedAt));
     const previousCredit = previous?.credits;
     const credits =
-      snapshot.limits.resetCredits &&
+      own.limits.resetCredits &&
       (!previousCredit ||
-        Date.parse(snapshot.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
-        ? snapshot
+        Date.parse(own.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
+        ? own
         : (previousCredit ?? null);
     nativeByAccount.set(key, {
       usage: providerWins ? snapshot : previous.usage,
@@ -1442,7 +1509,10 @@ export function collectProviderUsageLimits(
           : {}),
         ...(account.plan ? { plan: account.plan } : {}),
         ...(account.email ? { email: account.email } : {}),
-        limits: withOrderedWindows(account.driver, account.usageLimits),
+        limits: withOrderedWindows(
+          account.driver,
+          latest ? latest.hub(source, account) : account.usageLimits,
+        ),
       });
     }
     if (source.error && (matching.length > 0 || source.accounts.length === 0)) {

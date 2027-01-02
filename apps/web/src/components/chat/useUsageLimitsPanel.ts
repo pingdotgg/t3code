@@ -6,15 +6,21 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import {
+  collectProviderUsageLimits,
+  hasProviderUsageLimits,
+  type LimitPresentations,
+} from "@t3tools/shared/usageLimits";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { toastManager } from "../ui/toast";
 import { usageLimitsBannerItem } from "./ComposerUsageLimits";
 
 const noLiveProvidersAtom = Atom.make<ReadonlyArray<ServerProvider> | null>(null);
+const noPresentationsAtom = Atom.make<LimitPresentations>(new Map());
 
 /** Keep opened data live. Retain hidden panels during reconnect; clear when quota-spending work resumes. */
 export function useUsageLimitsPanel(input: {
@@ -61,6 +67,11 @@ export function useUsageLimitsPanel(input: {
     useAtomValue(
       activePanel !== null && liveProvidersAtom !== null ? liveProvidersAtom : noLiveProvidersAtom,
     ) ?? providers;
+  const presentations = useAtomValue(
+    activePanel !== null
+      ? environmentPresentations.presentationsWithProvidersAtom
+      : noPresentationsAtom,
+  );
   const report =
     activePanel !== null && providerInstanceId !== null
       ? collectProviderUsageLimits(
@@ -69,6 +80,7 @@ export function useUsageLimitsPanel(input: {
           sources,
           activePanel.now,
           model,
+          { environmentId: providerEnvironmentId ?? environmentId, presentations },
         )
       : null;
   const banner =

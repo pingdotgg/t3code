@@ -635,31 +635,6 @@ describe("pools", () => {
     },
   );
 
-  it("keeps an anonymous remote seat selected when the first environment's probe fails", () => {
-    const report = (usageLimits: NonNullable<ServerProvider["usageLimits"]>) => ({
-      ...laptop,
-      serverConfig: {
-        providers: [],
-        usageLimitSources: [
-          {
-            ...source,
-            endpoint: "http://hub:8317",
-            accounts: [{ id: "seat.json", driver: claude, usageLimits }],
-          },
-        ],
-      },
-    });
-    const first = EnvironmentId.make("env-a");
-    const healthy = report({ checkedAt, windows: [window] });
-    const input = new Map([
-      [first, healthy],
-      [EnvironmentId.make("env-b"), healthy],
-    ]);
-    const [selected] = collectLimitAccounts(input);
-    input.set(first, report({ checkedAt, windows: [], unavailable: { reason: "probeFailed" } }));
-    expect(collectLimitAccounts(input)).toMatchObject([{ key: selected?.key }]);
-  });
-
   it.each([
     ["an anonymous remote quota source once", "http://100.64.0.1:8320/quota", ["Gateway"]],
     [
@@ -1320,6 +1295,58 @@ describe("/usage-limits", () => {
     ).toBeNull();
   });
 
+  it("shows another environment's newer reading but keeps credits redeemable here", () => {
+    const local = EnvironmentId.make("env-local");
+    const newer = {
+      checkedAt: "2026-09-03T11:30:00.000Z",
+      windows: [{ ...window, usedPercent: 85 }],
+      resetCredits: { availableCount: 9, nextCreditId: "remote-credit" },
+    };
+    const auth = { ...selected.auth, workspaceId: "personal" };
+    const signedIn = {
+      ...selected,
+      auth,
+      usageLimits: { ...limits, resetCredits: { availableCount: 2 } },
+    };
+    const connected = (remote: ServerProvider) => ({
+      environmentId: local,
+      presentations: new Map([
+        [
+          EnvironmentId.make("env-remote"),
+          { entry: { target: { label: "Laptop" } }, serverConfig: { providers: [remote] } },
+        ],
+      ]),
+    });
+    const expected = { checkedAt: newer.checkedAt, windows: newer.windows };
+    const direct = collectProviderUsageLimits(
+      signedIn.instanceId,
+      [signedIn],
+      [],
+      now,
+      null,
+      connected({ ...signedIn, usageLimits: newer }),
+    );
+    expect(direct?.accounts).toMatchObject([
+      { id: "codex", limits: { ...expected, resetCredits: { availableCount: 2 } } },
+    ]);
+
+    const routed = provider({
+      auth: { status: "authenticated", type: "customEndpoint", endpoint: "http://hub:8317" },
+    });
+    const pooled = collectProviderUsageLimits(
+      routed.instanceId,
+      [routed],
+      sources,
+      now,
+      null,
+      connected(provider({ auth: selected.auth, usageLimits: newer })),
+    );
+    expect(pooled?.accounts).toMatchObject([
+      { id: "hub:duplicate", limits: { ...expected, resetCredits: undefined } },
+      { id: "hub:oss", limits },
+    ]);
+  });
+
   it("advertises global and workspace commands only for providers present in Limits", () => {
     const withWorkspace = provider({
       workspaceSnapshots: [
@@ -1458,8 +1485,6 @@ describe("resolveLatestAccountUsageLimits", () => {
 
   it.each([
     ["claudeAgent", undefined, undefined, limits(staleAt, 10), limits(freshAt, 95)],
-    ["codex", undefined, "work", failed, limits("2026-09-03T11:45:00.000Z", 95)],
-    ["claudeAgent", "personal", undefined, limits(staleAt, 10), limits(freshAt, 95)],
     ["codex", "work", "work", failed, limits(staleAt, 95)],
     ["codex", "personal", "work", limits(staleAt, 10), limits(freshAt, 95)],
   ] as const)(

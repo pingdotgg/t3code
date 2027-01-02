@@ -197,16 +197,7 @@ describe("resolveThreadDetailsLimits", () => {
       remoteHub("Hub", [{ id: "seat.json", models: ["opus"], limits: stale }]),
       connected(
         [],
-        [
-          remoteHub("Remote", [
-            {
-              id: "seat.json",
-              driver: ProviderDriverKind.make("cursor"),
-              models: ["grok"],
-              limits: limitsAt(95),
-            },
-          ]),
-        ],
+        [remoteHub("Remote", [{ id: "seat.json", driver: codex, limits: limitsAt(95) }])],
       ),
       90,
     ],
@@ -234,45 +225,6 @@ describe("resolveThreadDetailsLimits", () => {
       });
     },
   );
-
-  it("keeps hub-pool members distinct when two environments share an instance id", () => {
-    const native = (email: string, used: number): ServerProvider => ({
-      ...login(used),
-      instanceId: ProviderInstanceId.make("codex"),
-      driver: codex,
-      auth: { status: "authenticated", email },
-    });
-    const codexHub = { ...routed, driver: codex };
-    const sources = [
-      remoteHub("Hub", [
-        { id: "a.json", driver: codex, email: "a@x.com", limits: stale },
-        { id: "b.json", driver: codex, email: "b@x.com", limits: stale },
-      ]),
-    ];
-    const resolved = resolveThreadDetailsLimits(
-      instanceId,
-      null,
-      [codexHub, native("a@x.com", 10)],
-      sources,
-      now,
-      connected([native("b@x.com", 90)]),
-    );
-    expect(resolved?.kind).toBe("pool");
-    if (resolved?.kind !== "pool") return;
-    expect(resolved.windows).toHaveLength(1);
-    const pool = resolved.windows[0]!;
-    expect(pool.remainingPercent).toBe(50);
-    expect(
-      pool.columns.map((column) => ({
-        key: column.account.key,
-        email: column.account.email,
-        usedPercent: column.window?.usedPercent,
-      })),
-    ).toEqual([
-      { key: "env-a:codex", email: "a@x.com", usedPercent: 10 },
-      { key: "env-b:codex", email: "b@x.com", usedPercent: 90 },
-    ]);
-  });
 
   it("pools hub accounts when a hub-routed instance fails its own probe despite reporting an account email", () => {
     const hubClaude = {

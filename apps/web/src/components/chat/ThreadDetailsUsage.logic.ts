@@ -12,6 +12,7 @@ import {
   hubRoutes,
   instanceHubs,
   resolveLatestAccountUsageLimits,
+  withEnvironmentReports,
   type LimitPoolWindow,
   type LimitPresentations,
 } from "@t3tools/shared/usageLimits";
@@ -38,10 +39,12 @@ export function resolveThreadDetailsLimits(
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   if (!provider) return null;
   const environmentId = options?.environmentId ?? CARD_ENVIRONMENT;
-  const presentations = new Map(options?.presentations).set(environmentId, {
-    entry: { target: { label: "" } },
-    serverConfig: { providers, usageLimitSources: sources },
-  });
+  const presentations = withEnvironmentReports(
+    options?.presentations,
+    environmentId,
+    providers,
+    sources,
+  );
   const own = resolveLatestAccountUsageLimits(provider, presentations);
   if (!own) return null;
   const hubs = instanceHubs(provider, sources);
