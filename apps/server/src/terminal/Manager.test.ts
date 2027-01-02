@@ -979,6 +979,34 @@ it.layer(
     }),
   );
 
+  it.effect("filters each reply sequence independently inside a batched write", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      const attach = (id: string) =>
+        manager.attachStream(openInput(), () => Effect.void, undefined, id);
+      const reply = (id: string, data: string) =>
+        manager.write({ ...target, data, reply: true }, id);
+      const cursor = "\x1b[1;1R";
+      const decrqss = "\x1bP1$r0m\x1b\\";
+      const resize = "\x1b[48;25;81;400;648t";
+      const grid = "\x1b[8;25;81t";
+      const cell = "\x1b[6;16;8t";
+      const stopWeb = yield* attach("web");
+      const stopPhone = yield* attach("phone");
+      const stopTablet = yield* attach("tablet");
+      yield* Effect.addFinalizer(() => Effect.sync(() => (stopWeb(), stopPhone(), stopTablet())));
+      // First viewer claims resize and size owners independently without claiming cursor replies.
+      yield* reply("phone", resize + grid);
+      yield* reply("tablet", resize + grid);
+      yield* reply("web", resize + cursor);
+      // Existing cursor owner still lets another viewer's batched size reply through.
+      yield* reply("phone", cursor + decrqss + cell);
+      yield* reply("tablet", decrqss + grid + cell);
+      expect(ptyAdapter.processes[0]!.writes).toEqual([resize + grid, cursor, cell]);
+    }),
+  );
+
   it.effect.each(["complete", "abort", "timeout", "close"] as const)(
     "releases pending terminal input after paste %s",
     (interruption) =>

@@ -2916,19 +2916,33 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return size[1] === "48" ? "reportsResize" : "answersSizeQueries";
   };
 
-  // The first attached viewer to answer a query keeps answering until it detaches or falls behind.
-  const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined, data: string) => {
+  // Android batches Ghostty responses into one write; split only before a new escape sequence
+  // (never before ESC \), matching chunkTerminalReplies, and elect each reply by its own kind.
+  const filterQueryReplies = (sessionKey: string, viewerId: string | undefined, data: string) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
-    if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return false;
-    const owner = replyOwnerKey(data);
-    if (viewer?.[owner]) return true;
-    for (const other of viewers?.values() ?? []) {
-      if (other[owner] && other.behindStreams === 0) return false;
+    if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return "";
+    let accepted = "";
+    for (const reply of data.split(/(?=\x1b(?!\\))/)) {
+      if (!reply) continue;
+      const owner = replyOwnerKey(reply);
+      if (viewer?.[owner]) {
+        accepted += reply;
+        continue;
+      }
+      let claimed = false;
+      for (const other of viewers?.values() ?? []) {
+        if (other[owner] && other.behindStreams === 0) {
+          claimed = true;
+          break;
+        }
+      }
+      if (claimed) continue;
+      for (const other of viewers?.values() ?? []) other[owner] = false;
+      if (viewer) viewer[owner] = true;
+      accepted += reply;
     }
-    for (const other of viewers?.values() ?? []) other[owner] = false;
-    if (viewer) viewer[owner] = true;
-    return true;
+    return accepted;
   };
 
   // The smallest attached viewer bounds each axis, so every viewer can draw the whole grid.
@@ -4977,7 +4991,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    if (input.reply && !acceptsQueryReply(sessionKey, viewerId, input.data)) return;
+    const data = input.reply ? filterQueryReplies(sessionKey, viewerId, input.data) : input.data;
+    if (input.reply && !data) return;
     // Older mobile clients send unmarked replies, so any write retires delivered queries.
     const delivered =
       viewerId === undefined
@@ -5128,7 +5143,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return yield* writeError("Input cancelled before the shell was ready");
     }
     if (phase !== "start" || viewerId === undefined) {
-      yield* writeData(input.data, input.binary);
+      yield* writeData(data, input.binary);
       return true;
     }
     if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
