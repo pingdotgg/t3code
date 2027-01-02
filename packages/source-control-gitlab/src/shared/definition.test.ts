@@ -92,11 +92,13 @@ describe("GitLab remotes", () => {
       name: "GitLab",
       baseUrl: "https://gitlab.com:8443",
     });
-    expect(recognize("ssh://git@gitlab.example.test:24/group/repo.git")).toEqual({
-      kind: "gitlab",
-      name: "GitLab Self-Hosted",
-      baseUrl: "https://gitlab.example.test",
-    });
+    for (const protocol of ["ssh", "git+ssh", "ssh+git", "GIT+SSH", "SSH+GIT"]) {
+      expect(recognize(`${protocol}://git@gitlab.example.test:24/group/repo.git`)).toEqual({
+        kind: "gitlab",
+        name: "GitLab Self-Hosted",
+        baseUrl: "https://gitlab.example.test",
+      });
+    }
     expect(recognize("gitlab@gitlab.example.com:group/project.git")?.baseUrl).toBe(
       "https://gitlab.example.com",
     );
