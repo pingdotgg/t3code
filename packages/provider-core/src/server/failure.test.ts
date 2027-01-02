@@ -82,6 +82,7 @@ it("redacts cookie headers in every shape a provider error carries them", () => 
     'body: {\\"cookie\\":[REDACTED]\nstatus 401',
   );
   assert.equal(redacted('{"set-cookie":["sid=cut-off'), '{"set-cookie":[REDACTED]');
+  assert.equal(redacted('Cookie: "bare-value"; csrf=second\nnext'), "Cookie: [REDACTED]\nnext");
   assert.equal(
     redacted('{"cookie":"next=\\"https://example.test/path\\"; csrf=after-url","message":"no"}'),
     '{"cookie":[REDACTED],"message":"no"}',
