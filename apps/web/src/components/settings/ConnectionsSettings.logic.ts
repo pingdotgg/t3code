@@ -1,3 +1,4 @@
+import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";
@@ -5,6 +6,7 @@ import { mSource, msg } from "gt-react";
 import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
+import { ipcErrorMessage } from "../../lib/ipcError";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import type { AuthClientMetadata, ServerAuthPolicy } from "@t3tools/contracts/auth";
 import type {
@@ -149,6 +151,7 @@ export function parseManualDesktopSshTarget(
     }
   }
 
+  hostname = hostname.replace(/:[\d\u0660-\u0669\u06f0-\u06f9]+$/u, toAsciiDigits);
   const bracketedHostMatch = /^\[([^\]]+)\](?::(\d+))?$/u.exec(hostname);
   if (bracketedHostMatch) {
     hostname = bracketedHostMatch[1]!.trim();
@@ -163,7 +166,7 @@ export function parseManualDesktopSshTarget(
     }
   }
 
-  const rawPort = input.port.trim();
+  const rawPort = toAsciiDigits(input.port.trim());
   if (rawPort.length > 0) {
     port = /^\d+$/u.test(rawPort) ? Number.parseInt(rawPort, 10) : Number.NaN;
   }
@@ -246,12 +249,7 @@ export function formatDesktopSshConnectionError(
   const fallback = resolve(msg("Failed to connect SSH host."));
   const rawMessage =
     error instanceof Error ? (thrownErrorMessage(error, resolve) ?? error.message) : fallback;
-  const withoutIpcPrefix = rawMessage.replace(
-    /^Error invoking remote method 'desktop:ensure-ssh-environment':\s*/u,
-    "",
-  );
-  const withoutTaggedErrorPrefix = withoutIpcPrefix.replace(/^Ssh[A-Za-z]+Error:\s*/u, "");
-  return withoutTaggedErrorPrefix.trim() || fallback;
+  return ipcErrorMessage(rawMessage).trim() || fallback;
 }
 
 /** A loopback server advertises a direct endpoint only once its Tailscale Serve URL answers. */

@@ -89,7 +89,8 @@ function summarize(
             },
     };
   }
-  const link = parseNewThreadLink(url.search, resolve, { locale });
+  // This page may have no environment to ask. The app that opens the link checks its host.
+  const link = parseNewThreadLink(url.search, resolve, { locale, anyHost: true });
   if (!link.ok) return link;
   if (link.value.kind === "pull-request") {
     const { repository, number } = link.value.pullRequest;

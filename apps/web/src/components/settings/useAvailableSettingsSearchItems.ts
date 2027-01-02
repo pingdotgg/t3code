@@ -1,5 +1,7 @@
 import { useClientSettings } from "~/hooks/useSettings";
 import { useMessages } from "gt-react";
+import { hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
+import { phoneAlertHoldTargets } from "@t3tools/client-runtime/phone-alert-hold";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
 
@@ -16,6 +18,7 @@ import {
   isDefaultEnvironmentCandidate,
   canChooseDefaultEnvironment,
 } from "@t3tools/client-runtime/state/presentation";
+import { useHiddenSettingsState } from "./useHiddenSettings";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
 import {
@@ -69,12 +72,19 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
+  const showsHiddenSettings = hiddenSettingsVisible(useHiddenSettingsState());
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const canMaintain = useEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope);
   const hasPeerLinkHost = usePeerLinkHosts().length > 0;
   const cloudLinkState = usePrimaryCloudLinkState().data;
+  const hasPhoneAlertHoldEnvironment =
+    phoneAlertHoldTargets(
+      environments,
+      () => true,
+      cloudLinkState?.publishAgentActivity === true ? primaryEnvironmentId : null,
+    ).length > 0;
   // Same fallback as the Connections row: older servers imply a tunnel from `linked`.
   const managedTunnelActive =
     cloudLinkState?.linkRevoked !== true &&
@@ -106,6 +116,8 @@ export function useAvailableSettingsSearchItems() {
     hasPeerLinkHost,
     hasFastWorktreeCheckoutEnvironment,
     hasDeleteOldToolCallsEnvironment,
+    hasPhoneAlertHoldEnvironment,
+    hiddenSettingsVisible: showsHiddenSettings,
     hasAgentFeedbackEnvironment,
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,

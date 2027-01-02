@@ -50,6 +50,7 @@ import {
 } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
+import { ACP_QUOTA_EXCEEDED } from "./requestRefusal.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -91,8 +92,6 @@ export interface AcpRegistryAdapterOptions {
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
 
-// ACP added this error in schema-v1.36.0 (unstable), after the pinned schema.
-const ACP_QUOTA_EXCEEDED = -32003;
 // Without an offset the time would be read in the server's zone, and Date rolls February 30 into March.
 const hasQuotaReset = Schema.is(
   Schema.Struct({
@@ -369,14 +368,16 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             ),
           ...(isDevin
             ? {
-                rewriteUserText: (text) =>
+                // Code left open in inline handoff history must not run on into this turn's message.
+                rewriteUserText: (text, { inlineContextLength = 0 }) =>
                   runtimeCoordinator.getAvailableCommands(options.instanceId).pipe(
                     Effect.map(
                       Option.match({
                         onNone: () => text,
                         onSome: ({ skills }) =>
+                          text.slice(0, inlineContextLength) +
                           rewriteDevinSkillMentions(
-                            text,
+                            text.slice(inlineContextLength),
                             new Set(skills.map((skill) => skill.name)),
                           ),
                       }),

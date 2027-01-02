@@ -3,6 +3,8 @@ import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts/keybindings";
+import { hiddenSettingsTitle } from "@t3tools/client-runtime/hidden-settings";
+import { PHONE_ALERT_HOLD_TITLE } from "@t3tools/client-runtime/phone-alert-hold";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
@@ -80,6 +82,9 @@ export interface SettingsSearchItem {
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly deleteOldToolCallsOnly?: boolean;
+  readonly phoneAlertHoldOnly?: boolean;
+  /** Listed only while the hidden Labs section shows. */
+  readonly hiddenOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
@@ -99,6 +104,8 @@ export interface SettingsSearchAvailability {
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
+  readonly hasPhoneAlertHoldEnvironment?: boolean;
+  readonly hiddenSettingsVisible?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
@@ -568,8 +575,8 @@ const SETTINGS_ROWS = [
   {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
-    to: "/settings/labs",
-    searchTerms: [msg("beta folders project tree classic sidebar")],
+    to: "/settings/general",
+    searchTerms: [msg("folders project tree classic sidebar")],
   },
   {
     id: "thread-groups",
@@ -583,18 +590,22 @@ const SETTINGS_ROWS = [
     ],
   },
   {
-    id: "thread-group-tint",
-    title: msg("Group color background"),
+    id: "captains",
+    title: msg("T3 Captains"),
     to: "/settings/labs",
-    searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
+    scope: "environment-defaults",
+    hiddenOnly: true,
+    searchTerms: [
+      msg("beta captain coordinator orchestrator manager agents delegate threads message user"),
+    ],
   },
   {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
-    to: "/settings/labs",
+    to: "/settings/general",
     // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
     targetId: "boring-sidebar",
-    searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
+    searchTerms: [msg("boring sidebar folder rows multiline branch pull request details")],
   },
   {
     id: "broadcast-mode",
@@ -613,6 +624,7 @@ const SETTINGS_ROWS = [
     id: "fold-background-updates",
     title: msg("Fold background updates"),
     to: "/settings/labs",
+    hiddenOnly: true,
     searchTerms: [msg("beta collapse hide subagent review pull request watch status replies chat")],
   },
 
@@ -676,15 +688,6 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
-    id: "workflow-skipped-runs",
-    title: msg("Skipped runs kept"),
-    to: "/settings/labs",
-    // Shown only while workflows are on, so search lands on the switch that turns them on.
-    targetId: "workflows-beta",
-    scope: "environment-defaults",
-    searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
-  },
-  {
     id: "background-compaction-beta",
     title: msg("Background compaction"),
     to: "/settings/labs",
@@ -696,10 +699,13 @@ const SETTINGS_ROWS = [
   {
     id: "worktree-fast-checkout",
     title: msg("Fast worktree checkout"),
-    to: "/settings/labs",
+    to: "/settings/worktrees",
     scope: "environment",
     fastWorktreeCheckoutOnly: true,
-    searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
+    searchTerms: [
+      msg({ context: "settings section about creating worktrees" })`Creation`,
+      msg("fast worktree checkout clone apfs copy-on-write cache macos speed"),
+    ],
   },
   {
     id: "delete-old-tool-calls",
@@ -778,17 +784,23 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "speech-cleanup-instructions",
+    title: msg("Cleanup instructions"),
+    to: "/settings/voice",
+    searchTerms: [msg("Custom cleanup instructions")],
+  },
+  {
     id: "speech-post-processing-model",
     title: msg("Cleanup model"),
     to: "/settings/voice",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [msg("speech voice transcript cleanup provider model post-processing")],
   },
   {
     id: "speech-correction-word",
     title: msg("Correction cue"),
     to: "/settings/voice",
-    searchTerms: [msg("speech voice cleanup sorry scratch that fix mistake")],
+    searchTerms: [msg("Cleanup"), msg("speech voice cleanup sorry scratch that fix mistake")],
   },
   {
     id: "speech-silence-filtering",
@@ -924,6 +936,13 @@ const SETTINGS_ROWS = [
     title: msg("Only when a thread needs you"),
     to: "/settings/general",
     searchTerms: [msg("notification sound quiet completion finished approval input failure")],
+  },
+  {
+    id: "phone-alert-hold",
+    title: PHONE_ALERT_HOLD_TITLE,
+    to: "/settings/general",
+    phoneAlertHoldOnly: true,
+    searchTerms: [msg("mobile push notification delay quiet mute read active desk away")],
   },
   {
     id: "host-request-notifications",
@@ -1102,6 +1121,10 @@ const SETTINGS_ROWS = [
       msg(
         "balanced performance battery saver advanced git fetch provider health refresh host power monitor idle policy",
       ),
+      msg("Balanced"),
+      msg("Performance"),
+      msg("Battery saver"),
+      msg({ context: "background activity power profile" })`Advanced`,
     ],
   },
   {
@@ -1133,7 +1156,7 @@ const SETTINGS_ROWS = [
   },
   {
     id: "add-project-starts-in",
-    title: msg("Add project starts in"),
+    title: msg("Projects folder"),
     to: "/settings/threads",
     scope: "environment-defaults",
     searchTerms: [msg("base directory folder browser path home")],
@@ -1849,13 +1872,21 @@ const SETTINGS_SUBSECTIONS = {
     rows: [
       "thread-notifications",
       "notifications-only-when-needed",
+      "phone-alert-hold",
       "in-app-notifications",
       "host-request-notifications",
     ],
   },
   sidebar: {
     title: msg("Sidebar"),
-    rows: ["navigation-entries", "project-grouping", "project-order", "working-shelf"],
+    rows: [
+      "navigation-entries",
+      "project-grouping",
+      "project-order",
+      "working-shelf",
+      "boring-sidebar",
+      "boring-sidebar-multiline",
+    ],
   },
   confirmations: {
     title: msg("Confirmations"),
@@ -2021,6 +2052,7 @@ const SETTINGS_SUBSECTIONS = {
       "speech-models",
       "transcription-test",
       "speech-project-dictionary",
+      "speech-cleanup-instructions",
       "speech-post-processing-model",
       "speech-correction-word",
     ],
@@ -2029,21 +2061,19 @@ const SETTINGS_SUBSECTIONS = {
   beta: {
     title: msg("Beta"),
     rows: [
-      "boring-sidebar",
-      "boring-sidebar-multiline",
       "thread-groups",
-      "thread-group-tint",
       "broadcast-mode",
       "thread-popout-windows",
-      "fold-background-updates",
       "guest-links",
       "workflows-beta",
-      "workflow-skipped-runs",
       "background-compaction-beta",
-      "worktree-fast-checkout",
       "keep-running-in-tray",
       "delete-old-tool-calls",
     ],
+  },
+  "hidden-settings": {
+    title: hiddenSettingsTitle,
+    rows: ["captains", "fold-background-updates"],
   },
   about: {
     title: msg("App"),
@@ -2109,6 +2139,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/appearance",
   "/settings/source-control",
   "/settings/connections",
+  "/settings/labs",
   ...RENAMED_SETTINGS_PATHS.keys(),
 ]);
 // Section anchors that moved but are not search results themselves.
@@ -2235,6 +2266,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
+      (!item.phoneAlertHoldOnly || availability.hasPhoneAlertHoldEnvironment === true) &&
+      (!item.hiddenOnly || availability.hiddenSettingsVisible === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),

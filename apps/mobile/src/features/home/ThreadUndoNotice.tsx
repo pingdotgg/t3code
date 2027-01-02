@@ -1,6 +1,5 @@
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
-import { type ReactNode, use, useRef, useState } from "react";
-import { useKeyboardState } from "react-native-keyboard-controller";
+import { type ReactNode, use, useEffect, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { part, plural, useGT } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,6 +10,7 @@ import {
   useNativeLayoutMetrics,
   useNativeColumnLayoutMetrics,
 } from "../../native/native-layout-metrics";
+import { usePageKeyboardHeight } from "../keyboard/usePageKeyboardHeight";
 import { workspaceSearchBottomClearance } from "../layout/workspace/workspace-tabs-state";
 import {
   useWorkspaceTabControls,
@@ -22,6 +22,7 @@ import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import {
   dismissThreadUndoNotice,
   readThreadUndoNotice,
+  registerUndoNoticeList,
   useThreadUndoNotice,
 } from "./thread-undo-notice";
 
@@ -47,7 +48,7 @@ export function ThreadUndoNotice(props: {
   const workspace = useWorkspaceTabControls();
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const deviceType = useDeviceType();
-  const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
+  const keyboardHeight = usePageKeyboardHeight();
   const fabTop = use(FabTopContext);
   const horizontalInsets =
     Platform.OS === "ios"
@@ -59,7 +60,8 @@ export function ThreadUndoNotice(props: {
   const workspacePadding =
     useDuoBottomBarInset() === undefined
       ? deviceType === "phone" && keyboardHeight === 0
-        ? Math.min(32, insets.bottom)
+        ? // The compact workspace zeroes `insets.bottom` for its content; the clearance has the real one.
+          Math.min(32, rootMetrics?.safeArea.bottom ?? insets.bottom)
         : 16
       : 8;
   // Replacing a notice must also cancel the native gesture tracking the old one.
@@ -67,11 +69,16 @@ export function ThreadUndoNotice(props: {
   // Kept while the undo notice stands in for the pill; cleared once the slot is empty.
   const pillHeight = useRef<number | null>(null);
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
-  if (!props.visible) return null;
   const hasSelectionBar = props.selectionBar !== undefined && props.selectionBar !== null;
+  const showsNotice = props.visible && !hasSelectionBar;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells screens beside the list that the module-level notice already shows here
+  useEffect(() => (showsNotice ? registerUndoNoticeList() : undefined), [showsNotice]);
+  if (!props.visible) return null;
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
+    // Without the rail the tabs run along the bottom, where level with them means behind them.
+    rootMetrics.verticalBarEdge !== "none" &&
     threadsTab?.searchMode === "resting";
   const bottom =
     Platform.OS === "ios"
@@ -138,7 +145,11 @@ export function ThreadUndoNotice(props: {
           ? gt`Settled thread`
           : notice.action === "Snoozed"
             ? gt`Snoozed thread`
-            : gt`Unpinned thread`;
+            : notice.action === "MovedToCaptain"
+              ? gt`Moved to captain`
+              : notice.action === "RemovedFromCaptain"
+                ? gt`Removed from captain`
+                : gt`Unpinned thread`;
   return (
     <View
       key={hasSelectionBar ? "selection-bar" : instance.key}

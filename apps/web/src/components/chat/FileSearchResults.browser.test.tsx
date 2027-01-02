@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -93,6 +95,26 @@ describe("FileSearchResults", () => {
       { router: false },
     );
     expect(marks(screen.container)).toEqual(["🚀", "🎉"]);
+  });
+  it("shows the leading spaces that tell two file names apart", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern="needle"
+        workspaceRoot={undefined}
+        results={[
+          { fileName: "a.ts", line: 1, preview: "needle" },
+          { fileName: " a.ts", line: 2, preview: "needle" },
+        ]}
+      />,
+      { router: false },
+    );
+    // innerText is what gets drawn: collapsed spaces are gone from it, unlike textContent.
+    expect(
+      Array.from(
+        screen.container.querySelectorAll<HTMLElement>("section > div:first-child > span"),
+        (path) => path.innerText,
+      ),
+    ).toEqual(["a.ts", " a.ts"]);
   });
   it("shows original paths only for files whose labels collide", async () => {
     await using screen = await render(

@@ -261,42 +261,36 @@ describe("Codex replay fixtures", () => {
   );
 });
 
-it.effect(
-  "persists recorded Codex snapshots through provider transactions in the real run consumer",
-  () =>
-    Effect.gen(function* () {
-      const fixture = findReplayFixture("multi_turn")!;
-      const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
-      const writes: number[] = [];
-      const tracer = Tracer.make({
-        span(options) {
-          const span = new Tracer.NativeSpan(options);
-          const end = span.end.bind(span);
-          span.end = (time, exit) => {
-            end(time, exit);
-            if (span.name === "orchestrationV2.EventSink.providerBatch") {
-              writes.push(Number(span.attributes.get("orchestration_v2.batch_writes")));
-            }
-          };
-          return span;
-        },
-      });
-      yield* runReplayFixture({
-        fixtureName: fixture.name,
-        buildInput: fixture.buildInput,
-        driver,
-        harness: CodexOrchestratorReplayHarness,
-        materializeWorkspace: (transcript, workspace) =>
-          Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
-      }).pipe(
-        Effect.withTracer(tracer),
-        Effect.withTracerEnabled(true),
-        Effect.provide(NodeCrypto.layerSecureRandom),
-      );
-      assert.equal(
-        writes.reduce((total, count) => total + count, 0),
-        6,
-      );
-      assert.isTrue(writes.every((count) => count <= 3));
-    }),
+it.effect("buffers recorded Codex progress in the real run consumer", () =>
+  Effect.gen(function* () {
+    const fixture = findReplayFixture("multi_turn")!;
+    const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
+    let buffered = 0;
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (time, exit) => {
+          end(time, exit);
+          if (span.name === "orchestrationV2.EventSink.write") {
+            buffered += Number(span.attributes.get("orchestration_v2.buffered_events") ?? 0);
+          }
+        };
+        return span;
+      },
+    });
+    yield* runReplayFixture({
+      fixtureName: fixture.name,
+      buildInput: fixture.buildInput,
+      driver,
+      harness: CodexOrchestratorReplayHarness,
+      materializeWorkspace: (transcript, workspace) =>
+        Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
+    }).pipe(
+      Effect.withTracer(tracer),
+      Effect.withTracerEnabled(true),
+      Effect.provide(NodeCrypto.layerSecureRandom),
+    );
+    assert.isAbove(buffered, 0);
+  }),
 );
