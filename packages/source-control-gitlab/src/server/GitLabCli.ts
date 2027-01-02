@@ -253,6 +253,27 @@ export class GitLabRepositoryDecodeError extends Schema.TaggedError<GitLabReposi
   }
 }
 
+export class GitLabRepositoryUrlError extends Schema.TaggedError<GitLabRepositoryUrlError>()(
+  "GitLabRepositoryUrlError",
+  {
+    operation: Schema.Literal("getRepositoryCloneUrls"),
+    command: Schema.Literal("glab"),
+    cwd: Schema.String,
+  },
+) {
+  get userFacingDetail(): string {
+    return "Enter a valid GitLab project URL.";
+  }
+
+  get detail(): string {
+    return this.userFacingDetail;
+  }
+
+  override get message(): string {
+    return `GitLab CLI failed in ${this.operation}: ${this.detail}`;
+  }
+}
+
 export class GitLabNamespaceDecodeError extends Schema.TaggedError<GitLabNamespaceDecodeError>()(
   "GitLabNamespaceDecodeError",
   {
@@ -298,6 +319,7 @@ export const GitLabCliError = Schema.Union([
   GitLabMergeRequestListDecodeError,
   GitLabMergeRequestDecodeError,
   GitLabRepositoryDecodeError,
+  GitLabRepositoryUrlError,
   GitLabNamespaceDecodeError,
   GitLabMergeRequestBodyReadError,
 ]);
@@ -502,7 +524,7 @@ function parseRepositoryPath(repository: string): {
 function parseRepositoryLookup(repository: string): {
   readonly host: string | null;
   readonly projectPath: string;
-} {
+} | null {
   const trimmed = repository.trim();
   if (!/^https?:\/\//i.test(trimmed)) return { host: null, projectPath: repository };
   try {
@@ -511,11 +533,9 @@ function parseRepositoryLookup(repository: string): {
       .replace(/\/-(?:\/.*)?$/, "")
       .replace(/^\/+|\/+$/g, "")
       .replace(/\.git$/, "");
-    return projectPath.length === 0
-      ? { host: null, projectPath: repository }
-      : { host: url.host, projectPath };
+    return projectPath.length === 0 ? null : { host: url.host, projectPath };
   } catch {
-    return { host: null, projectPath: repository };
+    return null;
   }
 }
 
@@ -894,7 +914,17 @@ export const make = Effect.gen(function* () {
       );
     }),
     getRepositoryCloneUrls: Effect.fn("GitLabCli.getRepositoryCloneUrls")(function (input) {
-      const { host, projectPath } = parseRepositoryLookup(input.repository);
+      const lookup = parseRepositoryLookup(input.repository);
+      if (lookup === null) {
+        return Effect.fail(
+          new GitLabRepositoryUrlError({
+            operation: "getRepositoryCloneUrls",
+            command: "glab",
+            cwd: input.cwd,
+          }),
+        );
+      }
+      const { host, projectPath } = lookup;
       return execute({
         cwd: input.cwd,
         ...(host === null ? {} : { callerNamedHost: host }),
