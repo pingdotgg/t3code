@@ -35,10 +35,16 @@ export const canImportAcpSession = ({
 }: Pick<ServerProvider, "nativeSessions">): boolean =>
   nativeSessions?.canLoad === true || nativeSessions?.canResume === true;
 
-/** An imported session whose history copy failed is imported again to finish it. */
+/**
+ * An imported session whose history copy failed is imported again to finish it, unless the agent
+ * can only resume sessions and never has a history to copy.
+ */
 export const needsAcpSessionImport = (
   session: Pick<AcpRegistrySession, "importedThreadId" | "nativeHistoryPending">,
-): boolean => session.importedThreadId === null || session.nativeHistoryPending === true;
+  { nativeSessions }: Pick<ServerProvider, "nativeSessions">,
+): boolean =>
+  session.importedThreadId === null ||
+  (session.nativeHistoryPending === true && nativeSessions?.canLoad !== false);
 
 /** What a list row says about a session. */
 export function acpSessionText(

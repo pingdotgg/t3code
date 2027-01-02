@@ -190,6 +190,7 @@ function SessionList(props: {
         {sessions.map((session) => (
           <SessionRow
             key={session.sessionId}
+            provider={provider}
             session={session}
             busy={importingId === session.sessionId || deletingId === session.sessionId}
             canImport={canOperate && canImportAcpSession(provider) && importingId === null}
@@ -219,6 +220,7 @@ function SessionList(props: {
 }
 
 function SessionRow(props: {
+  readonly provider: ServerProvider;
   readonly session: AcpRegistrySession;
   readonly busy: boolean;
   readonly canImport: boolean;
@@ -232,7 +234,7 @@ function SessionRow(props: {
   const { session, busy } = props;
   const { name, line } = acpSessionText(session, m);
   const threadId = session.importedThreadId;
-  const needsImport = needsAcpSessionImport(session);
+  const needsImport = needsAcpSessionImport(session, props.provider);
   const label = needsImport
     ? gt("Import", { $context: "verb" })
     : gt("Open", { $context: "verb, opens a link" });

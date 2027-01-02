@@ -454,12 +454,12 @@ function InstanceSessionManagement(
                         disabled={
                           !canOperate ||
                           !canImport ||
-                          !needsAcpSessionImport(session) ||
+                          !needsAcpSessionImport(session, props.provider) ||
                           importingId !== null
                         }
                         onClick={() => void importNativeSession(session)}
                       >
-                        {!needsAcpSessionImport(session)
+                        {!needsAcpSessionImport(session, props.provider)
                           ? gt("Imported")
                           : importingId === session.sessionId
                             ? gt("Importing")

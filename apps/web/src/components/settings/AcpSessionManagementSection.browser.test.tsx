@@ -90,14 +90,20 @@ const replacement = {
 };
 type Projects = ComponentProps<typeof AcpSessionManagementSection>["projects"];
 
-async function renderSection(options: { canList?: boolean; projects?: Projects } = {}) {
+async function renderSection(
+  options: { canList?: boolean; canLoad?: boolean; projects?: Projects } = {},
+) {
   const section = (projects = options.projects ?? [project]) => (
     <AcpSessionManagementSection
       environmentId={environmentId}
       instanceId={instanceId}
       provider={{
         ...provider,
-        nativeSessions: { ...provider.nativeSessions, canList: options.canList ?? true },
+        nativeSessions: {
+          ...provider.nativeSessions,
+          canList: options.canList ?? true,
+          canLoad: options.canLoad ?? true,
+        },
       }}
       projects={projects}
       readOnly={false}
@@ -192,6 +198,25 @@ it("keeps Delete off and Import retryable after a failed history copy", async ()
   await screen.click("Import");
   await expect.element(screen.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Import", exact: true })).toBeEnabled();
+});
+
+it("counts a session as imported when its agent has no history to copy", async () => {
+  setup();
+  commands.import.mockResolvedValueOnce(
+    AsyncResult.fail(
+      new AcpRegistryOperationError({
+        reason: "session_import_failed",
+        message: "This agent can resume the session but cannot load its history.",
+        threadId: ThreadId.make("thread-history-pending"),
+      }),
+    ),
+  );
+  await using screen = await renderSection({ canLoad: false });
+  await screen.click("List sessions");
+  await screen.click("Import");
+  await expect
+    .element(screen.getByRole("button", { name: "Imported", exact: true }))
+    .toBeDisabled();
 });
 
 it.each([
