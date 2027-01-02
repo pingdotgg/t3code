@@ -13,7 +13,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2LinkedSender,
+  OrchestrationV2WorkflowOrigin,
+} from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import {
@@ -22,8 +25,11 @@ import {
   splitUserMessageFileQuotes,
   withLiteralBareMarkers,
 } from "@t3tools/client-runtime/user-message";
-import { Link } from "@tanstack/react-router";
-import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
+import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  SideThreadsOpenContext,
+  WorkflowRunEnvironmentsContext,
+} from "../../hooks/useSideThreadTrigger";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -55,6 +61,7 @@ import {
   Redo2Icon,
   PencilIcon,
   LinkIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -435,6 +442,7 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   const item = row.projectedItem?.item;
   const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
   const note = useModelSwitchNote(ctx.activeThreadEnvironmentId, modelSwitch);
+  const { attribution } = resolveUserMessagePresentation(row.message);
   const specialRow =
     ctx.workflowOpening?.messageId === row.message.id ? (
       <WorkflowOpeningBlock
@@ -459,8 +467,10 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
           {specialRow}
           {note ? <div className="flex justify-end pe-1 pt-1">{note}</div> : null}
         </>
-      ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
+      ) : attribution === "automation" ? (
         <AutomationMessageRow row={row} note={note} />
+      ) : attribution === "workflow" ? (
+        <FoldedPromptRow row={row} note={note} />
       ) : (
         <UserTimelineRow row={row} note={note} />
       )}
@@ -522,23 +532,33 @@ function ThreadMovedRow(props: {
   );
 }
 
-/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
-function AutomationMessageRow({
+function AutomationMessageRow(props: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  note: ReactNode;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const { scheduledTaskId } = resolveUserMessagePresentation(props.row.message);
+  const taskTitle = useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId);
+  return <FoldedPromptRow {...props} taskTitle={taskTitle} />;
+}
+
+/** Automation and workflow prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
+function FoldedPromptRow({
   row,
   note,
+  taskTitle,
 }: {
   row: Extract<TimelineRow, { kind: "message" }>;
   note: ReactNode;
+  taskTitle?: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
-  const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
-  const summary =
-    useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
-    text.trim().split(/\r?\n/, 1)[0] ??
-    "";
+  const { text, scheduledTaskId, workflowRun } = resolveUserMessagePresentation(row.message);
+  const openRun = useOpenWorkflowRun(workflowRun);
+  const summary = taskTitle ?? text.trim().split(/\r?\n/, 1)[0] ?? "";
 
   const revertTurnCount = row.revertTurnCount;
   const promptLink = promptLinkFor(text);
@@ -546,7 +566,10 @@ function AutomationMessageRow({
   const bodyMounted = expanded || ctx.findActive;
 
   return (
-    <div className="group flex flex-col items-end gap-1" data-user-message-attribution="automation">
+    <div
+      className="group flex flex-col items-end gap-1"
+      data-user-message-attribution={workflowRun ? "workflow" : "automation"}
+    >
       <UserMessageDeliveryMarker row={row} />
       <div
         className={cn(
@@ -556,11 +579,17 @@ function AutomationMessageRow({
         )}
         data-user-message-bubble=""
       >
-        <MessageAuthorHeading>{gt`Automation`}</MessageAuthorHeading>
+        <MessageAuthorHeading>{workflowRun ? gt`Workflow` : gt`Automation`}</MessageAuthorHeading>
         <FoldedMessageHeader
-          icon={CalendarClockIcon}
-          label={gt`Automation`}
-          fitLabel
+          icon={workflowRun ? WorkflowIcon : CalendarClockIcon}
+          label={workflowRun?.workflow ?? gt`Automation`}
+          fitLabel={workflowRun === undefined}
+          {...(workflowRun && openRun
+            ? {
+                onOpenLabel: openRun,
+                openLabelTooltip: gt`Open workflow run: ${{ title: workflowRun.workflow }}`,
+              }
+            : {})}
           summary={summary}
           expanded={expanded}
           onToggle={() => setExpanded((value) => !value)}
@@ -620,6 +649,17 @@ function AutomationMessageRow({
   );
 }
 
+function useOpenWorkflowRun(run: OrchestrationV2WorkflowOrigin | undefined) {
+  const navigate = useNavigate();
+  const canOpenThreads = use(SideThreadsOpenContext);
+  const environments = use(WorkflowRunEnvironmentsContext);
+  if (run === undefined) return undefined;
+  if (!canOpenThreads && !environments.includes(run.environmentId)) return undefined;
+  return () => {
+    void navigate({ to: "/workflows", search: { env: run.environmentId, run: run.runId } });
+  };
+}
+
 export function useScheduledTaskTitle(
   environmentId: EnvironmentId,
   scheduledTaskId: ScheduledTaskId | undefined,
@@ -640,6 +680,8 @@ export function FoldedMessageHeader(props: {
   onToggle: () => void;
   /** Opens what `label` names, which then is a link beside the toggle instead of part of it. */
   onOpenLabel?: (() => void) | undefined;
+  /** What `onOpenLabel` opens, when it is not the thread `label` names. */
+  openLabelTooltip?: string | undefined;
 }) {
   const gt = useGT();
   const Icon = props.icon;
@@ -699,7 +741,7 @@ export function FoldedMessageHeader(props: {
             dir={labelDirection}
           />
         }
-        label={gt`Open thread ${{ title: props.label }}`}
+        label={props.openLabelTooltip ?? gt`Open thread ${{ title: props.label }}`}
       >
         {props.label}
       </SharedTooltipTrigger>

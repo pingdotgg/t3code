@@ -686,6 +686,12 @@ describe("withMessageSenderNote", () => {
     creationSource: "mcp",
     senderThreadId: ThreadId.make("t"),
   } as const;
+  const workflowRun = {
+    environmentId: EnvironmentId.make("e"),
+    runId: "r",
+    workflow: "pr-review",
+    step: "s",
+  };
   it.each([
     [thread, "Hi", '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\nHi'],
     [thread, " /git/review staged", " /git/review staged"],
@@ -713,6 +719,16 @@ describe("withMessageSenderNote", () => {
       { createdBy: "agent", creationSource: "mcp" },
       "Hi",
       "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nHi",
+    ],
+    [
+      { createdBy: "agent", creationSource: "mcp", workflowRun },
+      "Hi",
+      '[T3 Code: the workflow "pr-review" on another environment "e" sent this message. The user did not type it. You are running on the machine it was sent to, not on that environment.]\n\nHi',
+    ],
+    [
+      { createdBy: "system", creationSource: "server", workflowRun },
+      "Hi",
+      '[T3 Code: the workflow "pr-review", which the user set up, sent this message on their behalf. The user did not type it.]\n\nHi',
     ],
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {

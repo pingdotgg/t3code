@@ -651,6 +651,7 @@ export function useThreadComposerState(input: {
       input: {
         threadId: thread.id,
         runId: edit.runId,
+        creationSource: "mobile",
         text: restoreAttachmentOnlyBootstrapPrompt(text, payload.attachments.length > 0),
         ...(!edit.followsThreadSelection || draft.modelSelection
           ? { modelSelection: draft.modelSelection ?? thread.modelSelection }

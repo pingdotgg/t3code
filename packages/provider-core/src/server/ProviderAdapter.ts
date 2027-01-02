@@ -137,6 +137,7 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
   delegatedCompletion: OrchestrationV2ConversationMessage.fields.delegatedCompletion,
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
+  workflowRun: OrchestrationV2ConversationMessage.fields.workflowRun,
   /** Pending steers included in this prompt, in delivery order. */
   carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
 });

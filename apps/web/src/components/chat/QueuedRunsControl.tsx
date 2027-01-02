@@ -32,6 +32,7 @@ import {
   ChevronUpIcon,
   Clock3Icon,
   MessagesSquareIcon,
+  WorkflowIcon,
   PencilIcon,
   XIcon,
 } from "lucide-react";
@@ -596,6 +597,7 @@ function QueuedMessage(props: {
   const presentation = props.message ? resolveUserMessagePresentation(props.message) : null;
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
+  const workflowRun = presentation?.workflowRun;
   const sender =
     attribution === "agent" && props.message ? messageSenderReference(props.message) : null;
   const senderRef = sender === null ? null : threadReferenceRef(sender, props.environmentId);
@@ -614,16 +616,24 @@ function QueuedMessage(props: {
           fitLabel: true,
           summary: taskTitle ?? summaryText.split(/\r?\n/, 1)[0] ?? "",
         }
-      : attribution === "agent"
+      : workflowRun
         ? {
-            icon: MessagesSquareIcon,
-            label:
-              senderTitle ||
-              gt({ context: "fallback name of the agent that sent a message" })`Agent`,
-            fitLabel: !senderTitle,
-            summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
+            icon: WorkflowIcon,
+            label: workflowRun.workflow,
+            fitLabel: false,
+            // Briefs can be long; only the first line is shown.
+            summary: assistantCitationsToPlainText(/\S.*/.exec(props.previewText)?.[0] ?? ""),
           }
-        : null;
+        : attribution === "agent"
+          ? {
+              icon: MessagesSquareIcon,
+              label:
+                senderTitle ||
+                gt({ context: "fallback name of the agent that sent a message" })`Agent`,
+              fitLabel: !senderTitle,
+              summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
+            }
+          : null;
   const bodyVisible = fold === null || expanded;
 
   return (

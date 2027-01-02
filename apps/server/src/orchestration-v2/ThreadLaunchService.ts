@@ -1868,6 +1868,7 @@ const make = Effect.gen(function* () {
               threadId,
               modelSelection: input.modelSelection,
               dispatchMode: { type: "defer_start", workspaceStrategy },
+              ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
             })

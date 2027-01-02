@@ -9,6 +9,7 @@ import type {
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
+  OrchestrationV2WorkflowOrigin,
   OrchestrationV2IdleCompaction,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
@@ -169,11 +170,14 @@ export function resolveUserMessagePresentation(message: {
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin | undefined;
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
   readonly text: string;
-  readonly attribution: "automation" | "agent" | "t3code" | "guest" | null;
+  readonly attribution: "automation" | "workflow" | "agent" | "t3code" | "guest" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
+  /** Set when `attribution` is "workflow". */
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
 } {
@@ -198,6 +202,14 @@ export function resolveUserMessagePresentation(message: {
       scheduledTaskId: MOVED_MESSAGE_ID.test(message.id ?? "")
         ? undefined
         : message.scheduledTaskId,
+    };
+  }
+  if (message.workflowRun !== undefined) {
+    return {
+      text: message.text,
+      attribution: "workflow",
+      scheduledTaskId: undefined,
+      workflowRun: message.workflowRun,
     };
   }
   const legacyPrefix = LEGACY_AUTOMATION_PREFIX.exec(message.text);

@@ -3318,8 +3318,9 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                         ThreadManagementService.withCreationProvenance(command, {
                           createdBy: "user",
                           creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
+                            "creationSource" in command && command.creationSource === "mobile"
+                              ? "mobile"
+                              : "web",
                         }),
                         {
                           managesProviders:

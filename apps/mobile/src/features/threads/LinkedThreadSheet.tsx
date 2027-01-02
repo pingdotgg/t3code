@@ -20,7 +20,10 @@ import {
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadState,
 } from "@t3tools/client-runtime/state/threads";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2WorkflowOrigin } from "@t3tools/contracts/orchestrationV2";
+import { useAtomValue } from "@effect/atom-react";
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
@@ -29,11 +32,13 @@ import { AppState, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useEnvironments } from "../../state/environments";
+import { environmentPresentations } from "../../state/presentation";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -155,6 +160,49 @@ function ActivityRow(props: {
   );
 }
 
+/** A workflow's message: names the workflow, and opens its run where this app is connected to it. */
+function LinkedWorkflowMessage(props: {
+  readonly text: string;
+  readonly run: OrchestrationV2WorkflowOrigin;
+  readonly onOpenRun: (run: OrchestrationV2WorkflowOrigin) => void;
+}) {
+  const { run } = props;
+  const gt = useGT();
+  const connected = useAtomValue(
+    environmentPresentations.connectionPhaseAtom(run.environmentId),
+    (phase) => phase === "connected",
+  );
+  return (
+    <View className="max-w-[88%] items-end gap-1 self-end">
+      <View className="gap-1 rounded-2xl bg-user-bubble px-3.5 py-2.5">
+        <View className="flex-row items-center gap-1.5">
+          <SymbolView
+            name="point.3.connected.trianglepath.dotted"
+            size={14}
+            weight="medium"
+            tintColorClassName="accent-user-bubble-foreground-muted"
+            type="monochrome"
+          />
+          <Text
+            numberOfLines={1}
+            className="shrink font-t3-medium text-sm text-user-bubble-foreground-muted"
+          >
+            {run.workflow}
+          </Text>
+        </View>
+        <Text selectable className="text-sm text-user-bubble-foreground">
+          {props.text}
+        </Text>
+      </View>
+      {connected ? (
+        <Pressable accessibilityRole="link" hitSlop={6} onPress={() => props.onOpenRun(run)}>
+          <Text className="font-t3-medium text-xs text-foreground-secondary">{gt`Open run`}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 /**
  * One entry of the thread's feed, as the thread screen's own feed model has it. Only reading
  * rows are drawn: what needs the thread's environment (files, visuals, apps) is left out.
@@ -162,6 +210,7 @@ function ActivityRow(props: {
 function LinkedThreadEntry(props: {
   readonly entry: ThreadFeedEntry;
   readonly target: LinkedThreadTarget;
+  readonly onOpenRun: (run: OrchestrationV2WorkflowOrigin) => void;
 }) {
   const { entry } = props;
   const styles = useMarkdownPreviewStyles();
@@ -185,6 +234,10 @@ function LinkedThreadEntry(props: {
     );
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
+  const { text, workflowRun } = resolveUserMessagePresentation(entry.message);
+  if (entry.message.role === "user" && workflowRun) {
+    return <LinkedWorkflowMessage text={text} run={workflowRun} onOpenRun={props.onOpenRun} />;
+  }
   return entry.message.role === "user" ? (
     <View className="max-w-[88%] self-end rounded-2xl bg-user-bubble px-3.5 py-2.5">
       <Text selectable className="text-sm text-user-bubble-foreground">
@@ -452,6 +505,11 @@ export function LinkedThreadView(props: {
       navigation.dispatch(StackActions.replace("ConnectionsNew", { linked: target.environmentId }));
     }
   };
+  const openRun = (run: OrchestrationV2WorkflowOrigin) => {
+    // Closing first lands on the run when the thread was opened from it.
+    if (!inInspector) navigation.goBack();
+    navigation.navigate("WorkflowRun", { environmentId: run.environmentId, runId: run.runId });
+  };
   return (
     <View collapsable={false} className={inInspector ? "flex-1 bg-screen" : "flex-1 bg-sheet"}>
       <ThreadInspectorHeader
@@ -599,7 +657,12 @@ export function LinkedThreadView(props: {
                 </Text>
               ) : null}
               {feed.map((entry) => (
-                <LinkedThreadEntry key={entry.id} entry={entry} target={target} />
+                <LinkedThreadEntry
+                  key={entry.id}
+                  entry={entry}
+                  target={target}
+                  onOpenRun={openRun}
+                />
               ))}
               {failure === null ? null : <FailureCard failure={failure} stale onRetry={retry} />}
             </>

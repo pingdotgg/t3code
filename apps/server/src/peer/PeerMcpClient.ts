@@ -1,5 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2LinkedSender,
+  OrchestrationV2WorkflowOrigin,
+} from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { PeerLinkError } from "@t3tools/contracts/peerLink";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -50,6 +53,8 @@ export class PeerMcpClient extends Context.Service<
       readonly captainClaimId?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
+      /** The workflow run here the call is made for, sent as `T3-Workflow-Run`. */
+      readonly workflowRun?: OrchestrationV2WorkflowOrigin;
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
@@ -330,6 +335,21 @@ const make = Effect.gen(function* () {
                 .map((part) => encodeURIComponent(part.toWellFormed()))
                 .join("/"),
             };
+      const workflowRun =
+        input.workflowRun && McpInvocationContext.withShortWorkflowNames(input.workflowRun);
+      const workflowHeader =
+        workflowRun === undefined
+          ? {}
+          : {
+              [McpInvocationContext.WORKFLOW_RUN_HEADER]: [
+                workflowRun.environmentId,
+                workflowRun.runId,
+                workflowRun.workflow,
+                workflowRun.step,
+              ]
+                .map((part) => encodeURIComponent(part.toWellFormed()))
+                .join("/"),
+            };
       // The peer keeps the name this environment paired with; this one follows a rename.
       const labelHeader = {
         [McpInvocationContext.LINK_LABEL_HEADER]: encodeURIComponent(
@@ -350,6 +370,7 @@ const make = Effect.gen(function* () {
           {
             ...callHeaders,
             ...senderHeader,
+            ...workflowHeader,
             ...(input.questionCursor === undefined
               ? {}
               : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),

@@ -526,13 +526,16 @@ export function automationRowId(messageId: string): string {
   return `automation:${messageId}`;
 }
 
-/** Whether the message draws as a folded bubble: an automation's prompt or another agent's message. */
+/**
+ * Whether the message draws as a folded bubble: an automation's or a workflow's prompt, or another
+ * agent's message.
+ */
 export function isAutomationMessage(
   message: Extract<ThreadFeedEntry, { type: "message" }>["message"],
 ): boolean {
   if (message.role !== "user" || isThreadMoveMessage(message)) return false;
   const { attribution } = resolveUserMessagePresentation(message);
-  return attribution === "automation" || attribution === "agent";
+  return attribution === "automation" || attribution === "workflow" || attribution === "agent";
 }
 
 function UserMessageBubbleContent(props: {
@@ -692,8 +695,8 @@ function DeliveryBadge(props: {
 }
 
 /**
- * Automation prompts are long, repeated runbooks, and another agent's messages are not the user's
- * own; a folded bubble keeps both out of the way, as apps/mobile's does.
+ * Automation and workflow prompts are long, repeated runbooks, and another agent's messages are not
+ * the user's own; a folded bubble keeps them out of the way, as apps/mobile's does.
  */
 const AutomationMessage = memo(function AutomationMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
@@ -755,7 +758,8 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   const hasBody =
     text.length > 0 || attachments.length > 0 || citations.length > 0 || body.quotes.length > 0;
   const rowId = automationRowId(message.id);
-  const scheduledTaskId = presentation.scheduledTaskId;
+  const { scheduledTaskId, workflowRun } = presentation;
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
 
   return (
     <View>
@@ -768,7 +772,13 @@ const AutomationMessage = memo(function AutomationMessage(props: {
         >
           <Pressable onPress={() => toggleRow(rowId)} layout={AUTOMATION_HEADER_LAYOUT}>
             <Icon
-              name={fromAgent ? "bubble.left.and.bubble.right" : "calendar.badge.clock"}
+              name={
+                workflowRun
+                  ? "point.3.connected.trianglepath.dotted"
+                  : fromAgent
+                    ? "bubble.left.and.bubble.right"
+                    : "calendar.badge.clock"
+              }
               size={14}
               color={theme.userBubbleForegroundMuted}
             />
@@ -778,11 +788,11 @@ const AutomationMessage = memo(function AutomationMessage(props: {
               color={theme.userBubbleForegroundMuted}
               numberOfLines={1}
               iosRenderer="label"
-              layout={fromAgent ? AGENT_SENDER_LAYOUT : NO_SHRINK}
+              layout={fromAgent || workflowRun ? AGENT_SENDER_LAYOUT : NO_SHRINK}
             >
               {fromAgent
                 ? senderShellTitle || message.linkedSender?.title.trim() || m(msg("Agent"))
-                : m(msg("Automation"))}
+                : (workflowRun?.workflow ?? m(msg("Automation")))}
             </Text>
             {summary.length > 0 ? (
               <Text
@@ -833,6 +843,22 @@ const AutomationMessage = memo(function AutomationMessage(props: {
               >
                 <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
                   {m(msg("Open automation"))}
+                </Text>
+              </Pressable>
+            ) : null}
+            {workflowRun ? (
+              <Pressable
+                onPress={() =>
+                  navigation.push("WorkflowRun", {
+                    environmentId: workflowRun.environmentId,
+                    runId: workflowRun.runId,
+                    title: workflowRun.workflow,
+                  })
+                }
+                layout={AUTOMATION_LINK_LAYOUT}
+              >
+                <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+                  {m(msg("Open run"))}
                 </Text>
               </Pressable>
             ) : null}

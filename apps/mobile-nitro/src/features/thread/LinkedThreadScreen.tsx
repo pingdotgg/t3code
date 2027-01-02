@@ -17,14 +17,16 @@ import {
   type ThreadFeedActivity,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2WorkflowOrigin } from "@t3tools/contracts/orchestrationV2";
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState } from "react";
-import { useRoute } from "nitro-ui-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
@@ -34,6 +36,7 @@ import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
+import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -174,10 +177,65 @@ function ActivityRow(props: {
   );
 }
 
+/** A workflow's message: names the workflow, and opens its run where this app is connected to it. */
+function LinkedWorkflowMessage(props: {
+  readonly text: string;
+  readonly run: OrchestrationV2WorkflowOrigin;
+  readonly onOpenRun: (run: OrchestrationV2WorkflowOrigin) => void;
+}) {
+  const { run } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const connected = useAtomValue(
+    environmentPresentations.connectionPhaseAtom(run.environmentId),
+    (phase) => phase === "connected",
+  );
+  return (
+    <View layout={{ alignSelf: "flex-end", alignItems: "flex-end", marginLeft: 40, gap: 4 }}>
+      <View
+        layout={{ gap: 4, paddingLeft: 14, paddingRight: 14, paddingTop: 10, paddingBottom: 10 }}
+        style={{ background: theme.userBubble, cornerRadius: 18 }}
+      >
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Icon
+            name="point.3.connected.trianglepath.dotted"
+            size={14}
+            color={theme.userBubbleForegroundMuted}
+          />
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={theme.userBubbleForegroundMuted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: 1 }}
+          >
+            {run.workflow}
+          </Text>
+        </View>
+        <Text fontSize={14} color={theme.userBubbleForeground} numberOfLines={0}>
+          {props.text}
+        </Text>
+      </View>
+      {connected ? (
+        <Pressable
+          onPress={() => props.onOpenRun(run)}
+          layout={{ minHeight: 28, justifyContent: "center" }}
+        >
+          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+            {m(msg("Open run"))}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: {
   readonly entry: ThreadFeedEntry;
   readonly target: LinkedThreadTarget;
+  readonly onOpenRun: (run: OrchestrationV2WorkflowOrigin) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -195,6 +253,10 @@ function LinkedThreadEntry(props: {
     return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
+  const { text, workflowRun } = resolveUserMessagePresentation(entry.message);
+  if (entry.message.role === "user" && workflowRun) {
+    return <LinkedWorkflowMessage text={text} run={workflowRun} onOpenRun={props.onOpenRun} />;
+  }
   return entry.message.role === "user" ? (
     <View
       layout={{
@@ -266,6 +328,16 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
   const footerBottom = useFloatingBottom(6, 10);
   const routeParams = useRoute().params as DetailRoutes["LinkedThread"];
   const inspector = props?.inspector;
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const openRun = (run: OrchestrationV2WorkflowOrigin) => {
+    // Closing first lands on the run when the thread was opened from it.
+    if (inspector === undefined) navigation.goBack();
+    navigation.navigate("WorkflowRun", {
+      environmentId: run.environmentId,
+      runId: run.runId,
+      title: run.workflow,
+    });
+  };
   const params = inspector ?? routeParams;
   const [target] = useState<LinkedThreadTarget>(() => ({
     viaEnvironmentId: EnvironmentId.make(params.viaEnvironmentId),
@@ -379,7 +451,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
               </Text>
             ) : null}
             {feed.map((entry) => (
-              <LinkedThreadEntry key={entry.id} entry={entry} target={target} />
+              <LinkedThreadEntry key={entry.id} entry={entry} target={target} onOpenRun={openRun} />
             ))}
             {failure === null ? null : (
               <FailureCard key="failure" failure={failure} stale onRetry={retry} />
