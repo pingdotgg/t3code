@@ -80,3 +80,65 @@ export function forgetSavedTextDrafts<Key extends string>(
   }
   return { ...drafts, texts };
 }
+
+/** The texts being typed, and the unsaved texts of selections left before them. */
+export interface SettingsTextDraftsBySelection<Key extends string> {
+  readonly current: SettingsTextDrafts<Key> | null;
+  /** By `targetsKey`. Only texts no save is known to have stored, so it is empty as a rule. */
+  readonly left: Readonly<Record<string, SettingsTextDrafts<Key>>>;
+}
+
+const hasTexts = (drafts: SettingsTextDrafts<string>) => Object.keys(drafts.texts).length > 0;
+
+export function settingsTextDraftsFor<Key extends string>(
+  all: SettingsTextDraftsBySelection<Key>,
+  targetsKey: string,
+): SettingsTextDrafts<Key> | null {
+  return all.current?.targetsKey === targetsKey ? all.current : (all.left[targetsKey] ?? null);
+}
+
+/**
+ * The first edit of another selection sets the texts before it aside rather than dropping them:
+ * their save may still be running, and it may fail.
+ */
+export function typeSettingsText<Key extends string>(
+  all: SettingsTextDraftsBySelection<Key>,
+  targetsKey: string,
+  key: Key,
+  edit: Parameters<typeof withSettingsTextDraft>[3],
+): SettingsTextDraftsBySelection<Key> {
+  const { current, left } = all;
+  if (current === null || current.targetsKey === targetsKey) {
+    return { current: withSettingsTextDraft(current, targetsKey, key, edit), left };
+  }
+  const returning = left[targetsKey];
+  const next = withSettingsTextDraft(returning ?? null, targetsKey, key, edit);
+  if (returning === undefined && !hasTexts(current)) return { current: next, left };
+  const others = { ...left };
+  delete others[targetsKey];
+  if (hasTexts(current)) others[current.targetsKey] = current;
+  return { current: next, left: others };
+}
+
+/** Replaces the texts of one selection, wherever they are kept. Without texts they are dropped. */
+export function putSettingsTextDrafts<Key extends string>(
+  all: SettingsTextDraftsBySelection<Key>,
+  drafts: SettingsTextDrafts<Key>,
+): SettingsTextDraftsBySelection<Key> {
+  if (all.current?.targetsKey === drafts.targetsKey) return { ...all, current: drafts };
+  if (all.left[drafts.targetsKey] === undefined && !hasTexts(drafts)) return all;
+  const left = { ...all.left };
+  if (hasTexts(drafts)) left[drafts.targetsKey] = drafts;
+  else delete left[drafts.targetsKey];
+  return { ...all, left };
+}
+
+/** `forgetSavedTextDrafts` for the selection `sent` was saved to, which may have been left since. */
+export function forgetSavedSelectionTexts<Key extends string>(
+  all: SettingsTextDraftsBySelection<Key>,
+  sent: SettingsTextDrafts<Key>,
+  patch: Partial<Record<Key, string>>,
+): SettingsTextDraftsBySelection<Key> {
+  const rest = forgetSavedTextDrafts(settingsTextDraftsFor(all, sent.targetsKey), sent, patch);
+  return rest === null ? all : putSettingsTextDrafts(all, rest);
+}

@@ -1,9 +1,10 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ReactNode } from "react";
-import { act } from "react";
+import { act, useReducer } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Alert } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -18,6 +19,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     updateSettings: vi.fn(),
     alert: vi.fn<typeof Alert.alert>(),
     targets: [] as ReturnType<typeof environment>[],
+    rerender: () => {},
     readOnly: new Set<string>(),
     projectSelected: false,
   },
@@ -166,21 +168,24 @@ vi.mock("./components/SettingsSelectRow", () => ({
 }));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
 vi.mock("./settings-environment-filter", () => ({
-  useSettingsEnvironmentFilter: () => ({
-    selectedTargets: mocks.targets,
-    projectGroups: [
-      {
-        key: "project",
-        label: "Project",
-        members: mocks.targets.flatMap(({ environmentId }) =>
-          ["project", "second-checkout"].map((id) => ({
-            project: { environmentId, id, workspaceRoot: `/work/${id}` },
-          })),
-        ),
-      },
-    ],
-    selectedProjectKey: mocks.projectSelected ? "project" : null,
-  }),
+  useSettingsEnvironmentFilter: () => {
+    [, mocks.rerender] = useReducer((count: number) => count + 1, 0);
+    return {
+      selectedTargets: mocks.targets,
+      projectGroups: [
+        {
+          key: "project",
+          label: "Project",
+          members: mocks.targets.flatMap(({ environmentId }) =>
+            ["project", "second-checkout"].map((id) => ({
+              project: { environmentId, id, workspaceRoot: `/work/${id}` },
+            })),
+          ),
+        },
+      ],
+      selectedProjectKey: mocks.projectSelected ? "project" : null,
+    };
+  },
 }));
 
 import {
@@ -284,6 +289,38 @@ describe("SettingsServerControlsRouteScreen", () => {
       environmentId: "local",
       input: { patch: { branchNamePrefix: "feat/", branchNameInstructions: "New rules." } },
     });
+  });
+
+  // regression: #70677 text survives a save that fails after typing for another environment
+  it("keeps text whose save fails after typing for another environment", async () => {
+    const local = environment("local", "Local");
+    const remote = environment("remote", "Remote");
+    const prefix = () => mocks.worktree.texts!.field("branchNamePrefix");
+    const show = (target: typeof local) =>
+      act(async () => {
+        mocks.targets = [target];
+        mocks.rerender();
+      });
+    const first = Promise.withResolvers<AsyncResult.Failure<never, string>>();
+    mocks.updateSettings.mockReturnValueOnce(first.promise);
+
+    mocks.targets = [local];
+    act(() => root.render(<SettingsWorktreesRouteScreen />));
+    act(() => prefix().setText("feat/"));
+    await show(remote);
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { patch: { branchNamePrefix: "feat/" } },
+    });
+    act(() => prefix().setText("fix/"));
+    await act(async () => first.resolve(AsyncResult.failure(Cause.fail("offline"))));
+    expect(mocks.alert).toHaveBeenCalledOnce();
+    await show(local);
+
+    expect(prefix().text).toBe("feat/");
+    expect(mocks.worktree.texts!.changed).toBe(true);
+    await show(remote);
+    expect(prefix().text).toBe("fix/");
   });
 
   it("disables auto-settle when a selected environment cannot save settings", () => {
