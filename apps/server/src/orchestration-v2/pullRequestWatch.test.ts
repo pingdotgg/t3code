@@ -4,6 +4,7 @@ import { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import { assert, describe, it } from "@effect/vitest";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 
+import { planClaudeSkillDispatch } from "../provider/Drivers/ClaudeSkillDispatch.ts";
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
   evaluatePullRequestWatch as evaluate,
@@ -1312,6 +1313,29 @@ The guide gains a section called Failed checks.
 });
 
 describe("pullRequestWatchMessage", () => {
+  // A commenter is not the user, so their words must not run the user's skills.
+  it("quotes a comment without running the skills or files it mentions", () => {
+    const { text } = pullRequestWatchMessage({
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+      baseBranch: "main",
+      headSha: "0123456789abcdef",
+      report: {
+        changes: [
+          {
+            kind: "remarks",
+            remarks: [remark("outsider", STARTED, "My $implement was blocked, see @notes.md")],
+          },
+        ],
+        next: watch(),
+        exhausted: false,
+      },
+    });
+    const skills = new Map([["implement", { path: "/skills/implement/SKILL.md" }]]);
+    assert.isUndefined(planClaudeSkillDispatch(text, skills));
+    assert.include(text, '"My $\u2060implement was blocked, see @\u2060notes.md"');
+  });
+
   it("is never offered back as a Tab suggestion", () => {
     const { text } = pullRequestWatchMessage({
       number: 42,

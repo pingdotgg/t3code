@@ -12,6 +12,7 @@ import type {
   ThreadPullRequestLink,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts/threadPullRequest";
+import { withInertMentions } from "../scheduledTasks/webhookTemplate.ts";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
@@ -730,7 +731,7 @@ function changeLines(
           const verdict = remark.reviewState ?? "reviewed";
           const said =
             body.length > 0
-              ? `"${body}"`
+              ? `"${withInertMentions(body)}"`
               : remark.approvalConfirmed === false
                 ? `${verdict} (not confirmed as current)`
                 : verdict;
