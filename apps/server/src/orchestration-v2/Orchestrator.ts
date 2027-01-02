@@ -23855,11 +23855,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const senderThreadId = message.senderThreadId;
         if (senderThreadId === undefined || senderThreadId === threadId) continue;
         const refused = message.id === refusedMessageId;
-        // A parent hears of its refused follow-up as that task's failed result.
+        // A parent hears of its refused follow-up as that task's failed result. Only the stored run
+        // names the task: the update that ends a run leaves it out.
         if (
           refused &&
-          run.delegatedTaskId !== undefined &&
-          senderThreadId === thread.lineage.parentThreadId
+          senderThreadId === thread.lineage.parentThreadId &&
+          (yield* projectionStore.getRun(threadId, run.id))?.delegatedTaskId !== undefined
         )
           continue;
         const sender = yield* projectionStore.getThreadShell(senderThreadId);
