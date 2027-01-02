@@ -1699,6 +1699,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const threadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
   const loadError =
     projection === null && threadError !== null ? threadErrorText(threadError, m) : null;
+  const deleted = useAtomValue(environmentThreadDetails.statusAtom(threadRef)) === "deleted";
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
   const foldBackgroundUpdates = useAtomValue(preferencesAtom, (p) => p.foldBackgroundUpdates);
   const openAtLastUserMessage = useAtomValue(
@@ -2416,6 +2417,15 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         <ThreadPlaceholder
           title={m(msg("Could not load conversation"))}
           detail={loadError}
+          left={contentSidesLeft}
+          right={contentSidesRight}
+        />
+      ) : null}
+      {/* A new thread is also missing on the server until its first message is delivered. */}
+      {deleted && pendingEntry === null ? (
+        <ThreadPlaceholder
+          title={m(msg("Thread unavailable"))}
+          detail={m(msg("This thread was deleted or is no longer available."))}
           left={contentSidesLeft}
           right={contentSidesRight}
         />
