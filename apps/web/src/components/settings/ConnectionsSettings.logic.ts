@@ -3,7 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";
 
-import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
+import { getPairingTokenFromUrl, withDefaultRemoteScheme } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
 import { ipcErrorMessage } from "../../lib/ipcError";
@@ -194,10 +194,7 @@ export function parsePairingUrlFields(
   if (!trimmed) return null;
 
   try {
-    const urlLikeInput =
-      /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed) || trimmed.startsWith("//")
-        ? trimmed
-        : `https://${trimmed}`;
+    const urlLikeInput = trimmed.startsWith("//") ? trimmed : withDefaultRemoteScheme(trimmed);
     const url = new URL(urlLikeInput, window.location.origin);
     const hostedPairingRequest = readHostedPairingRequest(url);
     if (hostedPairingRequest) {
