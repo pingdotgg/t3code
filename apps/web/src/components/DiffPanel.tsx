@@ -6,9 +6,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@t3tools/contracts/checkpointDiff";
@@ -1250,7 +1250,7 @@ export default function DiffPanel({
       kind: "workspace-file",
       threadId: threadRef === null ? null : panelThreadRef.threadId,
       workspaceRoot: activeCwd,
-      absolutePath,
+      path: absolutePath,
     });
     return resource._tag === "workspace-file" ||
       resource._tag === "media-file" ||

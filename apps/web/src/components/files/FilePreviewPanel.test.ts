@@ -472,7 +472,7 @@ describe("document preview contents", () => {
     }
   });
 
-  it("decodes DOS PC-8 (437) and PC-850 RTF text like LibreOffice", () => {
+  it("decodes DOS RTF text from document and font code pages", () => {
     const dos = String.raw`R\'82sum\'82: Price 10\'9b`;
     for (const [source, text] of [
       [String.raw`{\rtf1\pc ${dos}}`, "Résumé: Price 10¢"],
@@ -480,6 +480,8 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\pca ${dos}}`, "Résumé: Price 10ø"],
       [String.raw`{\rtf1\ansi\ansicpg850 ${dos}}`, "Résumé: Price 10ø"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg850 D;}}\f0 ${dos}}`, "Résumé: Price 10ø"],
+      [String.raw`{\rtf1\ansi\ansicpg852 Hello, \'9d\'a2d\'ab!}`, "Hello, Łódź!"],
+      [String.raw`{\rtf1\ansi\ansicpg850{\fonttbl{\f1\cpg852 D;}}{\f1 \'9d}\'9d}`, "ŁØ"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
@@ -775,6 +777,50 @@ describe("document preview contents", () => {
         openNotebook(bytes(JSON.stringify({ nbformat: 4, metadata, cells: [] }))),
       ).toMatchObject({ language });
     }
+    // .NET notebooks mix languages, so each cell saves its own; language_info can name none of them.
+    const savedLanguages = (metadata: object) =>
+      openNotebook(
+        bytes(
+          JSON.stringify({
+            nbformat: 4,
+            metadata,
+            cells: [
+              {
+                cell_type: "markdown",
+                metadata: { polyglot_notebook: { kernelName: "markdown" } },
+              },
+              ...[
+                { dotnet_interactive: { language: "fsharp" } },
+                {
+                  dotnet_interactive: { language: "csharp" },
+                  polyglot_notebook: { kernelName: "pwsh" },
+                },
+                { polyglot_notebook: { kernelName: "sql-sales" } },
+                {},
+              ].map((metadata) => ({ cell_type: "code", metadata, source: "x" })),
+            ],
+          }),
+        ),
+      );
+    const cells = [undefined, "F#", "PowerShell", "sql", undefined].map((language) => ({
+      language,
+    }));
+    expect(
+      savedLanguages({
+        kernelspec: { name: ".net-csharp", language: "C#" },
+        language_info: { name: "polyglot-notebook" },
+      }),
+    ).toMatchObject({ language: "C#", cells });
+    // VS Code can leave out the kernelspec and save "python".
+    expect(savedLanguages({ language_info: { name: "python" } })).toMatchObject({
+      language: "F#",
+      cells,
+    });
+    // A notebook moved to Python can keep stale .NET languages.
+    expect(savedLanguages({ kernelspec })).toMatchObject({
+      language: "python",
+      cells: cells.map(() => ({ language: undefined })),
+    });
     // IPython traceback frames can omit trailing newlines or place ANSI resets after them.
     const failed = openNotebook(
       bytes(

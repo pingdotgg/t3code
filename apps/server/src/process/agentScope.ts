@@ -424,6 +424,20 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  // uresourced --user <= 0.5.4 recursively watches app.slice for IN_ATTRIB and loops at 100% CPU
+  // on units with ManagedOOMPreference=avoid; skip the preference when user uresourced is loaded.
+  const canAvoidOomd = Effect.fn("agentScope.canAvoidOomd")(function* (systemctl: string) {
+    const shown = yield* run(systemctl, [
+      "--user",
+      "show",
+      "uresourced.service",
+      "--property=LoadState",
+    ]);
+    if (shown._tag === "None" || shown.value.code !== 0) return false;
+    const loadState = parseKeyValues(shown.value.stdout).get("LoadState");
+    return loadState === "not-found" || loadState === "masked";
+  });
+
   const findSystemd = Effect.fn("agentScope.findSystemd")(function* () {
     const runtimeDir = hostEnvironment.XDG_RUNTIME_DIR;
     if (runtimeDir === undefined || runtimeDir.length === 0) {
@@ -465,6 +479,22 @@ export const make = Effect.gen(function* () {
       yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
       return undefined;
     }
+    // Checked on shared launches, so setup stays short. Only a passed probe is kept, so masking
+    // uresourced or recovering from a systemd timeout enables the preference without a restart.
+    let managedOomPreferenceWorks = false;
+    const canSetManagedOomPreference = Effect.fn("agentScope.canSetManagedOomPreference")(
+      function* () {
+        if (!(yield* canAvoidOomd(systemctl))) return false;
+        // Launches can overlap: a probe that fails late must not undo one that passed.
+        if (
+          !managedOomPreferenceWorks &&
+          (yield* probe([...SCOPE_OPTIONS, "--property=ManagedOOMPreference=avoid"]))
+        ) {
+          managedOomPreferenceWorks = true;
+        }
+        return managedOomPreferenceWorks;
+      },
+    );
     const setProperties = Effect.fn("agentScope.setProperties")(function* (
       slice: string,
       properties: ReadonlyArray<string>,
@@ -531,6 +561,7 @@ export const make = Effect.gen(function* () {
       systemctl,
       runtimeDir,
       supportsOomPolicy,
+      canSetManagedOomPreference,
       applyMemoryLimits,
     };
   });
@@ -915,6 +946,7 @@ export const make = Effect.gen(function* () {
       const owned = threadId !== undefined && !(continuing && shared === true);
       if (threadId !== undefined)
         yield* track(scope.systemctl, threadId, owned ? unit : undefined, shared === true);
+      const avoidOomd = shared === true && (yield* scope.canSetManagedOomPreference());
       const systemdScope: AgentSystemdScope = {
         systemdRun: scope.systemdRun,
         runtimeDir: scope.runtimeDir,
@@ -927,6 +959,7 @@ export const make = Effect.gen(function* () {
           ...(scope.supportsOomPolicy
             ? [`--property=OOMPolicy=${continuing ? "continue" : "stop"}`]
             : []),
+          ...(avoidOomd ? ["--property=ManagedOOMPreference=avoid"] : []),
           ...(owned ? [] : ["--collect"]),
         ],
       };

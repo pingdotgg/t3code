@@ -5,43 +5,43 @@ import { workspaceAssetResource } from "./workspaceAssetResource.ts";
 
 describe("workspaceAssetResource", () => {
   const threadId = ThreadId.make("thread-1");
-  const input = {
-    kind: "workspace-file" as const,
-    workspaceRoot: "/repo",
-    absolutePath: "/repo/docs/index.html",
-  };
 
   // regression: #21067 images outside the workspace load through the host media resource
-  it("serves a file outside the workspace as host media and keeps workspace files on workspace access", () => {
-    expect(
-      workspaceAssetResource({ ...input, threadId, absolutePath: "/tmp/screenshots/shot.png" }),
-    ).toEqual({ _tag: "media-file", threadId, path: "/tmp/screenshots/shot.png" });
-    expect(workspaceAssetResource({ ...input, threadId })).toEqual({
-      _tag: "workspace-file",
+  it.each([
+    ["docs/index.html", "workspace-file", "/repo/docs/index.html"],
+    ["clip.mp4", "media-file", "/repo/clip.mp4"],
+    ["/tmp/screenshots/shot.png", "media-file", "/tmp/screenshots/shot.png"],
+  ])("serves a thread's %s as a %s", (path, _tag, absolutePath) => {
+    expect(workspaceAssetResource({ threadId, workspaceRoot: "/repo", path })).toEqual({
+      _tag,
       threadId,
-      path: "/repo/docs/index.html",
+      path: absolutePath,
     });
-    expect(
-      workspaceAssetResource({
-        ...input,
-        threadId,
-        kind: "media-file",
-        absolutePath: "/repo/clip.mp4",
-      }),
-    ).toEqual({ _tag: "media-file", threadId, path: "/repo/clip.mp4" });
   });
 
-  it.each([
-    ["/repo", "/repo/docs/index.html", "docs/index.html"],
-    ["/repo", "/elsewhere/index.html", "/elsewhere/index.html"],
-    ["/repo", "/repo/~/index.html", "./~/index.html"],
-    ["C:\\repo", "C:\\repo\\docs\\index.html", "docs/index.html"],
-  ])(
-    "names the workspace %s for a draft and sends %s as %s",
-    (workspaceRoot, absolutePath, path) => {
-      expect(
-        workspaceAssetResource({ ...input, threadId: null, workspaceRoot, absolutePath }),
-      ).toEqual({ _tag: "draft-workspace-file", cwd: workspaceRoot, path });
+  it("keeps workspace access only inside the workspace when the viewer asks for it", () => {
+    const input = { kind: "workspace-file", threadId, workspaceRoot: "/repo" } as const;
+    expect(workspaceAssetResource({ ...input, path: "/repo/a.png" })._tag).toBe("workspace-file");
+    expect(workspaceAssetResource({ ...input, path: "/tmp/a.png" })._tag).toBe("media-file");
+  });
+
+  it("serves a thread's absolute path while its workspace is unknown", () => {
+    const path = "/repo/diagram.png";
+    expect(workspaceAssetResource({ threadId, workspaceRoot: null, path })).toEqual({
+      _tag: "media-file",
+      threadId,
+      path,
+    });
+  });
+
+  it.each(["docs/index.html", "clip.mp4", "/tmp/shot.png"])(
+    "names the workspace for a draft's %s, which the server cannot resolve from a thread",
+    (path) => {
+      expect(workspaceAssetResource({ threadId: null, workspaceRoot: "/repo", path })).toEqual({
+        _tag: "draft-workspace-file",
+        cwd: "/repo",
+        path,
+      });
     },
   );
 });

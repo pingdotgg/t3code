@@ -15,13 +15,20 @@ const require = NodeModule.createRequire(import.meta.url);
 interface ListInternals {
   readonly checkAtBottom: (ctx: unknown) => void;
   readonly settleUserScroll: (ctx: unknown) => void;
+  readonly findAvailableContainers: (
+    ctx: unknown,
+    needNewContainers: ReadonlyArray<number>,
+    startBuffered: number,
+    endBuffered: number,
+    pendingRemoval: ReadonlyArray<number>,
+  ) => ReadonlyArray<{ readonly containerIndex: number }>;
 }
 
-// The end checks are internal to the patched bundle; expose them from the native build as seen on iOS.
+// The end checks and container reuse are internal to the patched bundle; expose them from the native build as seen on iOS.
 function loadPatchedListInternals(): ListInternals {
   const webBundlePath = require.resolve("@legendapp/list/react-native");
   const bundlePath = NodePath.join(NodePath.dirname(webBundlePath), "react-native.js");
-  const source = `${NodeFS.readFileSync(bundlePath, "utf8")}\nmodule.exports.internals = { checkAtBottom, settleUserScroll };`;
+  const source = `${NodeFS.readFileSync(bundlePath, "utf8")}\nmodule.exports.internals = { checkAtBottom, settleUserScroll, findAvailableContainers };`;
   const inert: object = new Proxy(function () {}, {
     get: (_target, key) => (key === Symbol.toPrimitive ? () => "" : inert),
     apply: () => inert,
@@ -43,7 +50,7 @@ function loadPatchedListInternals(): ListInternals {
   return internals;
 }
 
-const { checkAtBottom } = loadPatchedListInternals();
+const { checkAtBottom, findAvailableContainers } = loadPatchedListInternals();
 
 // iPhone 17 Pro thread feed: header inset 116, composer inset 142.5, rows 693.29,
 // so the end rests at -38.21 and the start at -116.
@@ -92,5 +99,40 @@ describe("patched LegendList end detection in the thread feed", () => {
       "a feed pulled to its start edge (scroll -116) is 77.8pt from its end",
     ).toBe(false);
     expect(isAtEnd(-114), "a feed just below its start edge is 75.8pt from its end").toBe(false);
+  });
+});
+
+describe("patched LegendList container reuse in animated lists", () => {
+  it("reuses a container that scrolled away, but keeps one whose row is about to animate out", () => {
+    const data = Array.from({ length: 100 }, (_, index) => `row-${index}`);
+    const positions = data.map((_, index) => index * 64);
+    // One container shows row 0 in an animated, recycling list like the home thread list.
+    const ctx = {
+      values: new Map<string, unknown>([
+        ["numContainers", 1],
+        ["containerItemKey0", "row-0"],
+        ["containerPosition0", 0],
+      ]),
+      listeners: new Map(),
+      state: {
+        containerItemMetadata: new Map(),
+        indexByKey: new Map(data.map((key, index) => [key, index])),
+        positions,
+        stickyContainerPool: new Set(),
+        props: {
+          data,
+          recycleItems: true,
+          positionComponentInternal: () => null,
+          stickyHeaderIndicesSet: new Set(),
+        },
+      },
+    };
+    // The container for row 50 once row 0 is outside the buffer: 0 reuses it, 1 mounts another.
+    const containerForRow50 = () =>
+      findAvailableContainers(ctx, [50], 40, 60, [])[0]?.containerIndex;
+
+    expect(containerForRow50()).toBe(0);
+    positions[0] = 64;
+    expect(containerForRow50()).toBe(1);
   });
 });

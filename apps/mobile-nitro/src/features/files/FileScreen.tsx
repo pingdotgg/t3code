@@ -107,25 +107,6 @@ function isAssetView(view: FileView): view is AssetViewKind {
   return view !== "text" && view !== "markdown" && view !== "svg" && view !== "html";
 }
 
-/** What the server may sign for `path`: video and audio, or files outside the workspace, as media. */
-function fileAssetResource({
-  threadRef,
-  isDraft,
-  cwd,
-  path,
-}: Pick<FileProps, "threadRef" | "isDraft" | "cwd" | "path">) {
-  const kind = filePreviewKind({ name: path });
-  return workspaceAssetResource({
-    kind:
-      kind === "video" || kind === "audio" || isAbsolutePath(path)
-        ? "media-file"
-        : "workspace-file",
-    threadId: isDraft ? null : threadRef.threadId,
-    workspaceRoot: cwd,
-    absolutePath: resolveWorkspaceFilePath(path, cwd),
-  });
-}
-
 /**
  * Whether `path` is a folder, which a link does not say. The viewer's own read tells, so opening a
  * file asks nothing more; media and HTML previews are read only once the host refuses their URL.
@@ -140,7 +121,11 @@ function useIsFolder(
   const view = fileView(path);
   const resource =
     cwd !== null && (isAssetView(view) || (view === "html" && rendersHtml))
-      ? fileAssetResource({ threadRef, isDraft, cwd, path })
+      ? workspaceAssetResource({
+          threadId: isDraft ? null : threadRef.threadId,
+          workspaceRoot: cwd,
+          path,
+        })
       : null;
   const asset = useAssetUrlState(threadRef.environmentId, resource);
   const read = useOptionalAtomValue(
@@ -312,7 +297,14 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const [player, setPlayer] = useState<NativeVideoPlayerView | null>(null);
   const theme = useTheme();
   const m = useMessages();
-  const url = useAssetUrl(props.threadRef.environmentId, fileAssetResource(props));
+  const url = useAssetUrl(
+    props.threadRef.environmentId,
+    workspaceAssetResource({
+      threadId: props.isDraft ? null : props.threadRef.threadId,
+      workspaceRoot: props.cwd,
+      path: props.path,
+    }),
+  );
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -383,7 +375,13 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const previewsHtml = props.kind === "html" && rendered;
   const htmlUrl = useAssetUrl(
     threadRef.environmentId,
-    previewsHtml ? fileAssetResource(props) : null,
+    previewsHtml
+      ? workspaceAssetResource({
+          threadId: props.isDraft ? null : threadRef.threadId,
+          workspaceRoot: cwd,
+          path,
+        })
+      : null,
   );
   // The HTML preview loads the file itself; its source is read only when shown.
   const fileResult: Atom.Type<typeof fileAtom> = useAtomValue(
@@ -579,7 +577,12 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
               paddingRight: insets.right + 16,
             }}
           >
-            <MessageMarkdown threadRef={threadRef} text={file.contents} directory={fileDirectory} />
+            <MessageMarkdown
+              threadRef={threadRef}
+              isDraft={props.isDraft}
+              text={file.contents}
+              directory={fileDirectory}
+            />
           </ScrollViewContent>
         </ScrollView>
       );

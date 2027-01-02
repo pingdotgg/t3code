@@ -151,7 +151,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
           kind: "workspace-file",
           threadId: input.draft === true ? null : input.threadRef.threadId,
           workspaceRoot: input.workspaceRoot,
-          absolutePath: input.filePath,
+          path: input.filePath,
         });
   const assetResult = await input.createAssetUrl({
     environmentId: input.threadRef.environmentId,
