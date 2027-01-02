@@ -187,7 +187,19 @@ async function simulator(id: string, model: string): Promise<Phone> {
     launch: async (appId, url) => {
       await simctl("terminate", id, appId).catch(() => {});
       if (url === undefined) await simctl("launch", id, appId);
-      else await simctl("openurl", id, url);
+      else {
+        // Without this, the simulator first asks whether to open the app.
+        await simctl(
+          "spawn",
+          id,
+          "defaults",
+          "write",
+          "com.apple.launchservices.schemeapproval",
+          `com.apple.CoreSimulator.CoreSimulatorBridge-->${new URL(url).protocol.slice(0, -1)}`,
+          appId,
+        );
+        await simctl("openurl", id, url);
+      }
     },
     leave: async () => void (await simctl("launch", id, "com.apple.Preferences")),
     comeBack: async (appId) => void (await simctl("launch", id, appId)),
