@@ -10,6 +10,7 @@ import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -159,6 +160,8 @@ interface CodexInstallationService {
   ) => Effect.Effect<ProviderInstallState, CodexInstallationError>;
   readonly state: Effect.Effect<ProviderInstallState>;
   readonly changes: Stream.Stream<ProviderInstallState>;
+  /** `changes` for server-wide listeners: waits for discovery without being a reason to run it. */
+  readonly passiveChanges: Stream.Stream<ProviderInstallState>;
   /**
    * Looks up OpenAI's newest Codex release, at most hourly, and offers it
    * through `state.version` when it is newer than the managed install.
@@ -179,12 +182,18 @@ export class CodexInstallation extends Context.Service<
       return yield* makeCodexInstallation({
         baseDir: config.baseDir,
         deleteUnusedReleases: yield* makeDeleteUnusedReleases,
+        deferDiscovery: true,
       });
     }),
   ).pipe(Layer.provide(ProcessRunner.layer));
 }
 export interface CodexInstallationOptions {
   readonly baseDir: string;
+  /**
+   * Returns before discovery, which starts Codex to check it. Without a managed directory to
+   * maintain, discovery waits until something uses this service.
+   */
+  readonly deferDiscovery?: boolean;
   /** Checks for other users before deleting superseded releases; without it only leases count, at startup. */
   readonly deleteUnusedReleases?: Effect.Success<typeof makeDeleteUnusedReleases>;
   readonly releaseAsset?: CodexReleaseAsset | null;
@@ -402,6 +411,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     ),
   );
   const acquire = Effect.fn("CodexInstallation.acquire")(function* () {
+    yield* ready;
     return yield* Effect.acquireRelease(
       gate.withPermit(
         resolve().pipe(
@@ -544,6 +554,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     Effect.orElseSucceed(() => null),
   );
   const resolve = Effect.fn("CodexInstallation.resolve")(function* () {
+    yield* ready;
     const local = yield* resolveLocal();
     return local ?? (yield* resolveManaged());
   });
@@ -929,6 +940,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     .pipe(Effect.mapError(wrapFailure("start", "Could not start the Codex installation.")));
 
   const cancel = Effect.fn("CodexInstallation.cancel")(function* (operationId: string) {
+    yield* ready;
     return yield* gate.withPermit(
       Effect.gen(function* () {
         const current = yield* SubscriptionRef.get(state);
@@ -948,6 +960,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
 
   const remove = Effect.fn("CodexInstallation.remove")(
     function* (protectedBinaryPaths: ReadonlyArray<string> = []) {
+      yield* ready;
       yield* gate.withPermit(
         Effect.gen(function* () {
           if (isRunning(yield* SubscriptionRef.get(state)) || leases.size > 0) {
@@ -997,7 +1010,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     ),
   );
 
-  yield* Effect.gen(function* () {
+  const discover = Effect.gen(function* () {
     // Shared-home installs do not refresh parent mtimes; remove only staging directories far older than the 45-minute download cap.
     // Keep the empty root to avoid racing new staging directories.
     if (yield* fs.exists(managedDirectory)) {
@@ -1053,19 +1066,37 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     ),
   );
 
-  // A startup install prunes when it activates; pruning now could delete the release it is verifying.
-  if (!isRunning(yield* SubscriptionRef.get(state))) yield* pruneInactiveReleases;
+  const demanded = yield* Deferred.make<void>();
+  const discovery = yield* fs.exists(managedDirectory).pipe(
+    Effect.orElseSucceed(() => true),
+    Effect.flatMap((hasManaged) => (hasManaged ? Effect.void : Deferred.await(demanded))),
+    Effect.andThen(discover),
+    // A startup install prunes when it activates; pruning now could delete the release it is verifying.
+    Effect.andThen(
+      pruneInactiveReleases.pipe(
+        Effect.when(SubscriptionRef.get(state).pipe(Effect.map((current) => !isRunning(current)))),
+      ),
+    ),
+    Effect.interruptible,
+    Effect.forkIn(serviceScope),
+  );
+  const discovered = Fiber.join(discovery);
+  // Await this before taking `gate`: discovery takes it to start an update.
+  const ready = Deferred.succeed(demanded, undefined).pipe(Effect.andThen(discovered));
+  if (!options.deferDiscovery) yield* ready;
 
   return CodexInstallation.of({
     managedDirectory,
     resolve,
     acquire,
     compatibility,
-    start,
+    // Discovery runs `start` itself, so only the public one waits.
+    start: Effect.andThen(ready, start),
     cancel,
-    state: SubscriptionRef.get(state),
-    changes: SubscriptionRef.changes(state),
-    checkForUpdate,
+    state: Effect.andThen(ready, SubscriptionRef.get(state)),
+    changes: Stream.unwrap(Effect.as(ready, SubscriptionRef.changes(state))),
+    passiveChanges: Stream.unwrap(Effect.as(discovered, SubscriptionRef.changes(state))),
+    checkForUpdate: Effect.andThen(ready, checkForUpdate),
     remove,
   });
 });

@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as ModelManifest from "./ModelManifest.ts";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -11,6 +12,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -19,6 +21,8 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 
 const archive = Buffer.from(
@@ -34,6 +38,8 @@ const asset = {
 const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   input: {
     options?: Partial<CodexInstallation.CodexInstallationOptions>;
+    /** Builds the layer the server runs, which ignores `options`. */
+    production?: boolean;
     manifestCurrent?: Effect.Effect<ModelManifest.ModelManifestData>;
     body?: Stream.Stream<Uint8Array, HttpClientError.HttpClientError>;
     baseDir?: string;
@@ -63,12 +69,20 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   const digest = yield* Digest.Digest;
   const sha256 = Hex.encode(yield* digest.digest(Digest.sha256, archive).pipe(Effect.orDie));
   const spawner = input.spawner ?? (yield* ChildProcessSpawner.ChildProcessSpawner);
-  const installation = yield* CodexInstallation.makeCodexInstallation({
-    baseDir,
-    releaseAsset: { ...asset, sha256 },
-    validate: () => Effect.void,
-    ...input.options,
-  }).pipe(
+  const build = input.production
+    ? Layer.build(CodexInstallation.CodexInstallation.layer).pipe(
+        Effect.map(Context.get(CodexInstallation.CodexInstallation)),
+      )
+    : CodexInstallation.makeCodexInstallation({
+        baseDir,
+        releaseAsset: { ...asset, sha256 },
+        validate: () => Effect.void,
+        ...input.options,
+      });
+  const installation = yield* build.pipe(
+    Effect.provide(
+      Layer.merge(ServerConfig.layerTest(process.cwd(), baseDir), ServerSettings.layerTest()),
+    ),
     Effect.provideService(ModelManifest.ModelManifest, {
       current: input.manifestCurrent ?? Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       refresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
@@ -108,7 +122,9 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     downloads: () => downloads,
   };
 });
-const terminalState = (installation: CodexInstallation.CodexInstallation["Service"]) =>
+const terminalState = (
+  installation: Pick<CodexInstallation.CodexInstallation["Service"], "changes">,
+) =>
   installation.changes.pipe(
     Stream.filter((state) => ["succeeded", "failed", "cancelled"].includes(state.phase)),
     Stream.runHead,
@@ -144,6 +160,64 @@ it.effect.each(["0.156.0"])(
       expect(yield* h.fs.exists(h.localBinaryPath)).toBe(true);
       expect((yield* h.installation.state).source).toBe("local");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+it.effect("starts no Codex while managed setup is unused, then checks it once for its users", () =>
+  Effect.gen(function* () {
+    const local = { version: "0.156.0" };
+    const h = yield* makeHarness({ local, production: true });
+    const launches = h.fs.readFileString(h.probeLog).pipe(
+      Effect.map((log) => log.trim().split("\n")),
+      Effect.orElseSucceed(() => []),
+    );
+    expect(yield* launches, "Codex launches while managed setup is unused").toEqual([]);
+    const passive = yield* h.installation.passiveChanges.pipe(Stream.runHead, Effect.forkChild);
+    // A second home runs its whole check here, so one the listener had started would show.
+    yield* makeHarness({ local });
+    expect(yield* launches).toEqual([]);
+
+    const [state, change, resolved, acquired] = yield* Effect.all(
+      [
+        h.installation.state,
+        h.installation.changes.pipe(Stream.runHead, Effect.map(Option.getOrThrow)),
+        h.installation.resolve(),
+        h.installation.acquire().pipe(Effect.scoped),
+      ],
+      { concurrency: "unbounded" },
+    );
+    expect(state).toMatchObject({
+      source: "local",
+      phase: "succeeded",
+      installedVersion: local.version,
+      executablePath: h.localBinaryPath,
+    });
+    // The first state a listener gets is the finished one, which refresh listeners skip.
+    expect(change).toEqual(state);
+    expect(Option.getOrThrow(yield* Fiber.join(passive))).toEqual(state);
+    expect(resolved).toMatchObject({ source: "local", executablePath: h.localBinaryPath });
+    expect(acquired).toEqual(resolved);
+    expect(yield* launches).toEqual(["--version", "app-server --help"]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+it.effect("stops a Codex check that is still running when the server shuts down", () =>
+  Effect.gen(function* () {
+    const checking = yield* Deferred.make<void>();
+    const stopped = yield* Deferred.make<void>();
+    const server = yield* Scope.make();
+    const h = yield* makeHarness({
+      local: { version: "0.156.0" },
+      options: { deferDiscovery: true },
+      spawner: ChildProcessSpawner.make(() =>
+        Effect.acquireRelease(Deferred.succeed(checking, undefined), () =>
+          Deferred.succeed(stopped, undefined),
+        ).pipe(Effect.andThen(Effect.never)),
+      ),
+    }).pipe(Scope.provide(server));
+    const reader = yield* Effect.forkChild(h.installation.state);
+    yield* Deferred.await(checking);
+    yield* Scope.close(server, Exit.void);
+    expect(yield* Deferred.isDone(stopped)).toBe(true);
+    expect(Exit.hasInterrupts(yield* Fiber.await(reader))).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 it.effect("probes an installed Codex without the server's AppImage runtime", () =>
   Effect.gen(function* () {
@@ -339,7 +413,10 @@ it.effect(
 );
 
 /** Restarts on a home whose managed install is `version` instead of the pinned release. */
-const restartOnOlderInstall = Effect.fn("test.restartOnOlderInstall")(function* (version: string) {
+const restartOnOlderInstall = Effect.fn("test.restartOnOlderInstall")(function* (
+  version: string,
+  options?: Partial<CodexInstallation.CodexInstallationOptions>,
+) {
   const { installation, fs, baseDir } = yield* makeHarness();
   yield* installation.start;
   yield* terminalState(installation);
@@ -357,7 +434,7 @@ const restartOnOlderInstall = Effect.fn("test.restartOnOlderInstall")(function* 
     `${installation.managedDirectory}/active.json`,
     JSON.stringify({ version }),
   );
-  return yield* makeHarness({ baseDir });
+  return yield* makeHarness({ baseDir, ...(options ? { options } : {}) });
 });
 
 it.effect("requires an update before running an older activated managed installation", () =>
@@ -375,9 +452,11 @@ it.effect("requires an update before running an older activated managed installa
 
 it.effect("updates an older supported managed installation to the pinned release on startup", () =>
   Effect.gen(function* () {
-    const restarted = yield* restartOnOlderInstall("0.156.0");
-    expect((yield* restarted.installation.state).operationId).not.toBeNull();
-    expect((yield* terminalState(restarted.installation)).phase).toBe("succeeded");
+    const restarted = yield* restartOnOlderInstall("0.156.0", { deferDiscovery: true });
+    // Only listens, so the update cannot depend on something using managed Codex.
+    const updated = yield* terminalState({ changes: restarted.installation.passiveChanges });
+    expect(updated.phase).toBe("succeeded");
+    expect(updated.operationId).not.toBeNull();
     expect((yield* restarted.installation.resolve()).version).toBe("0.156.1");
     expect(restarted.downloads()).toBe(1);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
