@@ -159,7 +159,7 @@ function ProviderModels(props: {
       save: (next) => saveInstance(withCustomModels(description.instance, next)),
       removed: (slug) => {
         const patch = forgetModelPatch(settings, providers, instanceId, lists, locks, slug);
-        if (patch !== null) void write(patch);
+        if (patch !== null) void write(patch, { mirrorFavorites: false });
       },
     });
   });

@@ -1,6 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch, resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
@@ -19,6 +19,8 @@ import {
   forgetModelPatch,
   hideModelsPatch,
   listProviderModels,
+  mirrorModelFavoritePatches,
+  mirrorModelFavorites,
   moveProviderModel,
   outstandingModelWrites,
   settleModelWrite,
@@ -222,5 +224,127 @@ describe("provider models", () => {
     expect(resolveModelPreferences(saved, { favorites }).favorites).toEqual([
       { provider, model: "retained" },
     ]);
+  });
+
+  describe("mirroring favorites across environments", () => {
+    const primary = EnvironmentId.make("primary");
+    const mini = EnvironmentId.make("mini");
+    const readonlyEnv = EnvironmentId.make("readonly");
+    const managedEnv = EnvironmentId.make("managed");
+    const differentProviderEnv = EnvironmentId.make("other-provider");
+    const codex = ProviderInstanceId.make("codex");
+    const claude = ProviderInstanceId.make("claudeAgent");
+
+    const providerFixture = (instanceId: ProviderInstanceId): ServerProvider =>
+      ({
+        instanceId,
+        driver: instanceId === claude ? "claudeAgent" : "codex",
+        models: [model("gpt-6.3-astra")],
+      }) as unknown as ServerProvider;
+
+    it("mirrors only to writable, unlocked environments that share the provider and differ", () => {
+      const patches = mirrorModelFavoritePatches(
+        primary,
+        [{ provider: codex, model: "gpt-6.3-astra", favorite: true }],
+        [
+          {
+            environmentId: primary,
+            settings: { ...DEFAULT_SERVER_SETTINGS, favorites: [] },
+            providers: [providerFixture(codex)],
+            canWriteSettings: true,
+          },
+          {
+            environmentId: mini,
+            settings: { ...DEFAULT_SERVER_SETTINGS, favorites: [] },
+            providers: [providerFixture(codex)],
+            canWriteSettings: true,
+          },
+          {
+            environmentId: readonlyEnv,
+            settings: { ...DEFAULT_SERVER_SETTINGS, favorites: [] },
+            providers: [providerFixture(codex)],
+            canWriteSettings: false,
+          },
+          {
+            environmentId: managedEnv,
+            settings: { ...DEFAULT_SERVER_SETTINGS, favorites: [] },
+            providers: [providerFixture(codex)],
+            managedPolicy: { organization: "Acme", lockedSettings: ["favorites"] } as never,
+            canWriteSettings: true,
+          },
+          {
+            environmentId: differentProviderEnv,
+            settings: { ...DEFAULT_SERVER_SETTINGS, favorites: [] },
+            providers: [providerFixture(claude)],
+            canWriteSettings: true,
+          },
+        ],
+      );
+      expect(patches).toEqual([
+        {
+          environmentId: mini,
+          patch: {
+            setModelFavorites: [{ provider: codex, model: "gpt-6.3-astra", favorite: true }],
+          },
+        },
+      ]);
+    });
+
+    it("skips no-op mirrors and carries legacy favorites for unmigrated target environments", () => {
+      const legacy = [{ provider: claude, model: "claude-opus-5-6" }];
+      const patches = mirrorModelFavoritePatches(
+        primary,
+        [{ provider: codex, model: "gpt-6.3-astra", favorite: true }],
+        [
+          {
+            environmentId: mini,
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              favorites: [{ provider: codex, model: "gpt-6.3-astra" }],
+            },
+            providers: [providerFixture(codex)],
+            canWriteSettings: true,
+          },
+          {
+            environmentId: differentProviderEnv,
+            settings: { ...DEFAULT_SERVER_SETTINGS, favorites: null },
+            providers: [providerFixture(codex)],
+            canWriteSettings: true,
+            legacyFavorites: legacy,
+          },
+        ],
+      );
+      expect(patches).toEqual([
+        {
+          environmentId: differentProviderEnv,
+          patch: {
+            migrateModelPreferences: { favorites: legacy },
+            setModelFavorites: [{ provider: codex, model: "gpt-6.3-astra", favorite: true }],
+          },
+        },
+      ]);
+    });
+
+    it("sends only to connected environments with loaded configs", () => {
+      const sent: Array<{ environmentId: EnvironmentId; favorite: boolean }> = [];
+      mirrorModelFavorites({
+        sourceEnvironmentId: primary,
+        changes: [{ provider: codex, model: "gpt-6.3-astra", favorite: false }],
+        environmentIds: [primary, mini, readonlyEnv],
+        isConnected: (id) => id === mini,
+        readConfig: () => ({
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            favorites: [{ provider: codex, model: "gpt-6.3-astra" }],
+          },
+          providers: [providerFixture(codex)],
+        }),
+        canWriteSettings: () => true,
+        send: (environmentId, patch) => {
+          sent.push({ environmentId, favorite: patch.setModelFavorites?.[0]?.favorite ?? true });
+        },
+      });
+      expect(sent).toEqual([{ environmentId: mini, favorite: false }]);
+    });
   });
 });

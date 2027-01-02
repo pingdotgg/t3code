@@ -227,7 +227,7 @@ function ProviderModels(props: {
           onSave={saveCustomModels}
           onRemoved={(slug) => {
             const patch = forgetModelPatch(settings, providers, instanceId, lists, locks, slug);
-            if (patch !== null) void write(patch);
+            if (patch !== null) void write(patch, { mirrorFavorites: false });
           }}
           onClose={() => setEditing(null)}
         />

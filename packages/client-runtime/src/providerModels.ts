@@ -308,6 +308,7 @@ export function createModelFavoriteWrites() {
       /** The count of sessions the environment has had, as `sessionGenerationAtom` gives it. */
       readonly sessions: Atom.Atom<number>;
       readonly send: (patch: ServerSettingsPatch) => Promise<Result>;
+      readonly onSaved?: () => void;
     }) => {
       const { environmentId, patch, registry } = input;
       const current = registry.get(input.settings);
@@ -337,6 +338,7 @@ export function createModelFavoriteWrites() {
         if (failed._tag === "Success") {
           stop();
           settle(registry.get(input.settings));
+          input.onSaved?.();
           return null;
         }
         if (!wasNeverSent(failed)) {
@@ -549,4 +551,127 @@ export function providerModelsNote(
       : []),
     ...new Set([resolve(msg`Saved on ${{ environment }} for all your devices.`), ...reasons]),
   ].join("\n");
+}
+
+export interface ModelFavoriteMirrorTarget {
+  readonly environmentId: EnvironmentId;
+  readonly settings: ServerSettings;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
+  readonly canWriteSettings: boolean;
+  readonly legacyFavorites?: ModelPreferences["favorites"] | undefined;
+}
+
+/**
+ * Builds per-environment patches to mirror a favorite change onto every other writable
+ * environment that has the provider instance and does not already hold the same state.
+ */
+export function mirrorModelFavoritePatches(
+  sourceEnvironmentId: EnvironmentId,
+  changes: ServerSettingsPatch["setModelFavorites"],
+  targets: ReadonlyArray<ModelFavoriteMirrorTarget>,
+): ReadonlyArray<{
+  readonly environmentId: EnvironmentId;
+  readonly patch: ServerSettingsPatch;
+}> {
+  if (!changes || changes.length === 0) return [];
+  const patches: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly patch: ServerSettingsPatch;
+  }> = [];
+  for (const target of targets) {
+    if (target.environmentId === sourceEnvironmentId) continue;
+    if (!target.canWriteSettings) continue;
+    if (
+      target.managedPolicy !== undefined &&
+      isManagedSettingPath(target.managedPolicy, "favorites")
+    ) {
+      continue;
+    }
+    const instanceIds = new Set(target.providers.map((provider) => provider.instanceId));
+    const relevant = changes.filter((change) => instanceIds.has(change.provider));
+    if (relevant.length === 0) continue;
+
+    const legacy =
+      target.legacyFavorites === undefined ? {} : { favorites: target.legacyFavorites };
+    const currentFavorites = resolveModelPreferences(target.settings, legacy).favorites;
+    const expanded = relevant.flatMap((change) =>
+      modelFavoriteChanges(
+        target.providers,
+        currentFavorites,
+        { provider: change.provider, model: change.model },
+        change.favorite,
+      ),
+    );
+    if (expanded.length === 0) continue;
+
+    const deduped = [
+      ...new Map(expanded.map((entry) => [`${entry.provider}\0${entry.model}`, entry])).values(),
+    ];
+    const baseSettings =
+      target.settings.favorites === null
+        ? { ...target.settings, favorites: currentFavorites }
+        : target.settings;
+    const updatedFavorites = applyServerSettingsPatch(baseSettings, {
+      setModelFavorites: deduped,
+    }).favorites;
+    const sameFavorites =
+      updatedFavorites !== null &&
+      updatedFavorites.length === currentFavorites.length &&
+      updatedFavorites.every(
+        (entry, index) =>
+          entry.provider === currentFavorites[index]?.provider &&
+          entry.model === currentFavorites[index]?.model,
+      );
+    if (sameFavorites) continue;
+
+    patches.push({
+      environmentId: target.environmentId,
+      patch: {
+        ...(target.settings.favorites === null && target.legacyFavorites !== undefined
+          ? { migrateModelPreferences: { favorites: target.legacyFavorites } }
+          : {}),
+        setModelFavorites: deduped,
+      },
+    });
+  }
+  return patches;
+}
+
+/** Sends a saved favorite change to every other connected writable environment that shares the provider. */
+export function mirrorModelFavorites(input: {
+  readonly sourceEnvironmentId: EnvironmentId;
+  readonly changes: ServerSettingsPatch["setModelFavorites"];
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  readonly isConnected: (environmentId: EnvironmentId) => boolean;
+  readonly readConfig: (
+    environmentId: EnvironmentId,
+  ) => Pick<ModelFavoriteMirrorTarget, "settings" | "providers" | "managedPolicy"> | null;
+  readonly canWriteSettings: (environmentId: EnvironmentId) => boolean;
+  readonly legacyFavorites?: ModelPreferences["favorites"] | undefined;
+  readonly send: (environmentId: EnvironmentId, patch: ServerSettingsPatch) => void;
+}): void {
+  if (!input.changes || input.changes.length === 0) return;
+  const targets: ModelFavoriteMirrorTarget[] = [];
+  for (const environmentId of input.environmentIds) {
+    if (environmentId === input.sourceEnvironmentId) continue;
+    if (!input.isConnected(environmentId)) continue;
+    const config = input.readConfig(environmentId);
+    if (config === null) continue;
+    targets.push({
+      environmentId,
+      settings: config.settings,
+      providers: config.providers,
+      managedPolicy: config.managedPolicy,
+      canWriteSettings: input.canWriteSettings(environmentId),
+      legacyFavorites: input.legacyFavorites,
+    });
+  }
+  for (const { environmentId, patch } of mirrorModelFavoritePatches(
+    input.sourceEnvironmentId,
+    input.changes,
+    targets,
+  )) {
+    input.send(environmentId, patch);
+  }
 }

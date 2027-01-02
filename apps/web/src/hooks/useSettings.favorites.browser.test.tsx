@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
     readonly entries: ReadonlyMap<string, unknown>;
   }>,
   settings: new Map<string, unknown>(),
+  configs: new Map<string, unknown>(),
+  permissions: new Map<string, unknown>(),
   connections: new Map<
     EnvironmentId,
     Atom.Writable<AsyncResult.AsyncResult<SupervisorConnectionState>>
@@ -66,6 +68,12 @@ vi.mock(import("~/state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       settingsValueAtom: ((id: EnvironmentId) => state.settings.get(id)) as never,
+      configValueAtom: ((id: EnvironmentId) => state.configs.get(id) ?? Atom.make(null)) as never,
+      updateSettings: {
+        ...actual.serverEnvironment.updateSettings,
+        permissionAtom: ((id: EnvironmentId) =>
+          state.permissions.get(id) ?? Atom.make(true)) as never,
+      } as never,
     },
   };
 });
@@ -122,7 +130,10 @@ async function setup() {
   await using stack = new AsyncDisposableStack();
   const registry = stack.adopt(AtomRegistry.make(), (registry) => registry.dispose());
   state.settings.clear();
+  state.configs.clear();
+  state.permissions.clear();
   state.connections.clear();
+  registry.set(state.catalog, { isReady: true, entries: new Map() });
   const durable = new Map<EnvironmentId, ServerSettings>();
   const toggles: Array<() => Promise<void>> = [];
   const writes: Write[] = [];
@@ -236,6 +247,48 @@ describe("environment favorite toggles", () => {
     writes[1]!.finish(false);
     await act(() => second);
     expect(starred()).toBe(true);
+  });
+
+  it("mirrors a saved favorite toggle onto other connected writable environments", async () => {
+    await using fixture = await setup();
+    const { registry, writes, mount, click } = fixture;
+    const providerEntry = { instanceId: provider, models: [{ slug: model, name: model }] };
+    for (const id of [primaryId, remoteId]) {
+      state.configs.set(id, Atom.make({ settings: initialSettings, providers: [providerEntry] }));
+      state.permissions.set(id, Atom.make(true));
+      state.connections.set(
+        id,
+        Atom.make<AsyncResult.AsyncResult<SupervisorConnectionState>>(
+          AsyncResult.success({
+            ...AVAILABLE_CONNECTION_STATE,
+            desired: true,
+            generation: 1,
+            phase: "connected" as const,
+          }),
+        ),
+      );
+    }
+    registry.set(state.catalog, {
+      isReady: true,
+      entries: new Map([
+        [primaryId, {}],
+        [remoteId, {}],
+      ]),
+    });
+
+    await mount(primaryId);
+    const pending = click();
+    await act(async () => {});
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.environmentId).toBe(primaryId);
+
+    writes[0]!.finish(true);
+    await act(() => pending);
+    await act(async () => {});
+
+    expect(writes).toHaveLength(2);
+    expect(writes[1]!.environmentId).toBe(remoteId);
+    expect(writes[1]!.patch.setModelFavorites).toEqual([{ provider, model, favorite: true }]);
   });
 });
 

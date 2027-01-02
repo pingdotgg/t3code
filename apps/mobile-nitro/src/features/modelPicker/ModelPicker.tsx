@@ -69,6 +69,7 @@ import {
   rememberModelPick,
 } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { mirrorNitroModelFavorites } from "../settings/mirrorModelFavorites.ts";
 import {
   isQueuedRunEditSaving,
   selectComposerModel,
@@ -961,6 +962,8 @@ function ModelPickerContent() {
           settings: serverEnvironment.settingsValueAtom(environmentId),
           sessions: environmentCatalog.sessionGenerationAtom(environmentId),
           send: (patch) => saveEnvironmentSettings(environmentId, patch),
+          onSaved: () =>
+            mirrorNitroModelFavorites(appAtomRegistry, environmentId, patch.setModelFavorites),
         });
       },
       setOption: (id, value) => {

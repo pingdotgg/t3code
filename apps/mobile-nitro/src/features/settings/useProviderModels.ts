@@ -21,6 +21,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { alert } from "../../ui/uikit.ts";
 import { type SettingsTarget, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { mirrorNitroModelFavorites } from "./mirrorModelFavorites.ts";
 import { saveEnvironmentSettings } from "./settingsWrites.ts";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
 
@@ -60,14 +61,19 @@ export function useProviderModels(
     }),
     saveInstance: save,
     /** Hides, stars or orders models. The page shows it at once and takes it back if it fails. */
-    write: async (patch: ServerSettingsPatch) => {
+    write: async (patch: ServerSettingsPatch, options?: { readonly mirrorFavorites?: boolean }) => {
       setWrites((current) => [...current, { patch, saved: null }]);
       const result = await saveEnvironmentSettings(environmentId, patch);
       const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
       setWrites((current) =>
         settleModelWrite(current, patch, result._tag === "Success" ? (latest ?? settings) : null),
       );
-      if (result._tag === "Success") return;
+      if (result._tag === "Success") {
+        if (options?.mirrorFavorites !== false && patch.setModelFavorites?.length) {
+          mirrorNitroModelFavorites(appAtomRegistry, environmentId, patch.setModelFavorites);
+        }
+        return;
+      }
       alert(
         mNow(msg("Model preferences not saved")),
         providerInstanceFailureText(result, mNow) ??
