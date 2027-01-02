@@ -15,6 +15,7 @@ import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
+import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
@@ -42,6 +43,111 @@ function startOfLocalDay(ms: number) {
   return day;
 }
 
+type TimeSegment = "hour" | "minute" | "meridiem";
+
+function clockPart(value: string, fallback: number) {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) ? parsed : fallback;
+}
+
+function formatClock(hour: number, minute: number) {
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+function browserHour12() {
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12 === true;
+}
+
+function displayHour(hour: number, hour12: boolean) {
+  if (!hour12) return hour;
+  const shown = hour % 12;
+  return shown === 0 ? 12 : shown;
+}
+
+function hourFromDisplay(shown: number, pm: boolean, hour12: boolean) {
+  if (!hour12) return shown;
+  if (shown === 12) return pm ? 12 : 0;
+  if (shown === 0) return pm ? 12 : 0;
+  return pm ? shown + 12 : shown;
+}
+
+function measureTimeText(input: HTMLInputElement, text: string) {
+  const style = getComputedStyle(input);
+  const canvas = input.ownerDocument.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (context === null) return text.length * 8;
+  context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  return context.measureText(text).width;
+}
+
+function timeSegmentFromClick(
+  input: HTMLInputElement,
+  clientX: number,
+  hour12: boolean,
+): TimeSegment {
+  const style = getComputedStyle(input);
+  const x =
+    clientX - input.getBoundingClientRect().left - (Number.parseFloat(style.paddingLeft) || 0);
+  if (x < measureTimeText(input, "00:")) return "hour";
+  if (!hour12 || x < measureTimeText(input, "00:00 ")) return "minute";
+  return "meridiem";
+}
+
+function nextTimeSegment(segment: TimeSegment, hour12: boolean, backwards: boolean): TimeSegment {
+  if (backwards) {
+    if (segment === "meridiem") return "minute";
+    return "hour";
+  }
+  if (segment === "hour") return "minute";
+  if (segment === "minute" && hour12) return "meridiem";
+  return segment;
+}
+
+/** Native time inputs ignore Persian and Arabic-Indic digits, so apply typed digits ourselves. */
+function applyTimeDigit(
+  time: string,
+  segment: TimeSegment,
+  digit: number,
+  pending: boolean,
+  hour12: boolean,
+): { time: string; segment: TimeSegment; pending: boolean } {
+  if (segment === "meridiem") return { time, segment, pending: false };
+  const [hourText = "0", minuteText = "0"] = time.split(":");
+  let hour = clockPart(hourText, 0);
+  let minute = clockPart(minuteText, 0);
+  if (segment === "hour") {
+    const pm = hour >= 12;
+    const shown = displayHour(hour, hour12);
+    if (!pending) {
+      const nextShown = hour12 ? (digit === 0 ? 12 : digit) : digit;
+      hour = hourFromDisplay(nextShown, pm, hour12);
+      const advance = hour12 ? digit > 1 : digit > 2;
+      return {
+        time: formatClock(hour, minute),
+        segment: advance ? "minute" : "hour",
+        pending: !advance,
+      };
+    }
+    const first = hour12 ? (shown === 12 ? 0 : shown) : hour;
+    const nextShown = first * 10 + digit;
+    const max = hour12 ? 12 : 23;
+    const committed = nextShown >= (hour12 ? 1 : 0) && nextShown <= max ? nextShown : digit;
+    hour = hourFromDisplay(hour12 && committed === 0 ? 12 : committed, pm, hour12);
+    return { time: formatClock(hour, minute), segment: "minute", pending: false };
+  }
+  if (!pending) {
+    minute = digit;
+    return {
+      time: formatClock(hour, minute),
+      segment: "minute",
+      pending: digit <= 5,
+    };
+  }
+  const next = minute * 10 + digit;
+  minute = next <= 59 ? next : digit;
+  return { time: formatClock(hour, minute), segment: "minute", pending: false };
+}
+
 export function CustomSnoozeDialog() {
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -59,6 +165,10 @@ export function CustomSnoozeDialog() {
   const [unit, setUnit] = useState<"minutes" | "hours" | "days">("hours");
   const [error, setError] = useState<string | null>(null);
   const amountInputRef = useRef<HTMLInputElement>(null);
+  const timeSegment = useRef<TimeSegment>("hour");
+  const timeDigitPending = useRef(false);
+  const timeRef = useRef(time);
+  const hour12 = browserHour12();
   // Base UI reports no number for text it can't parse, so remember what was typed since the last one.
   const unparsedAmounts = useRef(new Set<string>());
   const input: CustomSnoozeInput =
@@ -168,7 +278,81 @@ export function CustomSnoozeDialog() {
                         type="time"
                         required
                         value={time}
+                        onBlur={() => {
+                          timeSegment.current = "hour";
+                          timeDigitPending.current = false;
+                        }}
+                        onClick={(event) => {
+                          timeSegment.current = timeSegmentFromClick(
+                            event.currentTarget,
+                            event.clientX,
+                            hour12,
+                          );
+                          timeDigitPending.current = false;
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Tab") {
+                            timeSegment.current = nextTimeSegment(
+                              timeSegment.current,
+                              hour12,
+                              event.shiftKey,
+                            );
+                            timeDigitPending.current = false;
+                            return;
+                          }
+                          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                            timeSegment.current = nextTimeSegment(
+                              timeSegment.current,
+                              hour12,
+                              event.key === "ArrowLeft",
+                            );
+                            timeDigitPending.current = false;
+                            return;
+                          }
+                          if (!/^\d$/.test(event.key)) return;
+                          event.preventDefault();
+                          const next = applyTimeDigit(
+                            timeRef.current,
+                            timeSegment.current,
+                            Number(event.key),
+                            timeDigitPending.current,
+                            hour12,
+                          );
+                          timeSegment.current = next.segment;
+                          timeDigitPending.current = next.pending;
+                          timeRef.current = next.time;
+                          setTime(next.time);
+                          setError(null);
+                        }}
+                        onBeforeInput={(event) => {
+                          const data = event.data;
+                          if (data === null) return;
+                          const ascii = toAsciiDigits(data);
+                          if (ascii === data || !/^\d+$/.test(ascii)) return;
+                          event.preventDefault();
+                          let nextTime = timeRef.current;
+                          let segment = timeSegment.current;
+                          let pending = timeDigitPending.current;
+                          for (const digit of ascii) {
+                            const next = applyTimeDigit(
+                              nextTime,
+                              segment,
+                              Number(digit),
+                              pending,
+                              hour12,
+                            );
+                            nextTime = next.time;
+                            segment = next.segment;
+                            pending = next.pending;
+                          }
+                          timeSegment.current = segment;
+                          timeDigitPending.current = pending;
+                          timeRef.current = nextTime;
+                          setTime(nextTime);
+                          setError(null);
+                        }}
                         onChange={(event) => {
+                          timeRef.current = event.target.value;
                           setTime(event.target.value);
                           setError(null);
                         }}
