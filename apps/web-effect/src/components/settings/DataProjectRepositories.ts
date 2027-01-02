@@ -270,8 +270,11 @@ export const DataProjectRepositories = Html.component({
         return $.evolve({ adding: memberId, folderQuery });
       },
       RequestedCloseDialog: ($) => $.evolve({ adding: null }),
-      UpdatedFolderQuery: ($, { query }) => $.evolve({ folderQuery: query }),
-      PressedBrowseEntry: ($, { path }) => $.evolve({ folderQuery: path }),
+      // apps/web: the folder being added stays the one shown until its save settles.
+      UpdatedFolderQuery: ($, { query }) =>
+        $.model.saving ? $.model : $.evolve({ folderQuery: query }),
+      PressedBrowseEntry: ($, { path }) =>
+        $.model.saving ? $.model : $.evolve({ folderQuery: path }),
       SubmittedFolder: ($) => {
         const memberId = $.model.adding;
         const browse = dialogBrowse($.model, $.props.members);
@@ -490,7 +493,7 @@ function memberRows(
 }
 
 const BROWSE_ROW =
-  "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
+  "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
 
 function AddFolderDialog(
   h: H,
@@ -558,7 +561,8 @@ function AddFolderDialog(
                     .attr("id", "tracked-folder-path")
                     .attr("autocomplete", "off")
                     .attr("spellcheck", "false")
-                    .attr("placeholder", "/path/to/repository"),
+                    .attr("placeholder", "/path/to/repository")
+                    .attr("readonly", model.saving ? "" : undefined),
                 ),
               ),
               Dialog.Panel(h).children(
@@ -569,6 +573,7 @@ function AddFolderDialog(
                         onPress: DataProjectRepositoriesMessage.PressedBrowseEntry({
                           path: parentPath,
                         }),
+                        props: { disabled: model.saving },
                       })
                         .key("..")
                         .class(BROWSE_ROW)
@@ -578,6 +583,7 @@ function AddFolderDialog(
                       onPress: DataProjectRepositoriesMessage.PressedBrowseEntry({
                         path: appendBrowsePathSegment(directoryPath, entry.name),
                       }),
+                      props: { disabled: model.saving },
                     })
                       .key(entry.fullPath)
                       .class(BROWSE_ROW)
