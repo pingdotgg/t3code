@@ -328,15 +328,21 @@ export function createAssetEnvironmentAtoms<R, E>(
       resource.hostOnly ||
       !(resource.path.startsWith("/") || isWindowsAbsolutePath(resource.path)) ||
       mediaMimeTypeFromExtension(resource.path.slice(resource.path.lastIndexOf("."))) === null
-    )
+    ) {
+      yield* noteMissingFile(error);
       return yield* error;
+    }
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     // Map the full cause so retry defects and interruption survive.
-    const asset = yield* registry
-      .run(local.environmentId, minter.mint(input))
-      .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
+    const asset = yield* registry.run(local.environmentId, minter.mint(input)).pipe(
+      // The file is missing only if both lack it; any other local failure may pass.
+      Effect.tapError((localError) =>
+        isFileNotFound(localError) ? noteMissingFile(error) : Effect.void,
+      ),
+      Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))),
+    );
     return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
-  }, Effect.tapError(noteMissingFile));
+  });
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",
     execute,
