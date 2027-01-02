@@ -2,7 +2,10 @@ import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { Button } from "../../components/ui/Button";
 import { QuestionAttachments } from "./QuestionAttachments";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  userInputVoiceOwnerKey,
+  type ThreadUserInputQuestion,
+} from "@t3tools/client-runtime/state/thread-requests";
 import {
   markdownFieldsDirection,
   markdownProseDirection,
@@ -39,6 +42,8 @@ import {
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useLiveThreadLinkLabels } from "./useLiveThreadLinkLabels";
 import { serverEnvironment } from "../../state/server";
+import { readUserInputCustomAnswer } from "../../state/use-selected-thread-requests";
+import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import {
   isPendingUserInputOptionSelected,
   type PendingUserInputDraftAnswer,
@@ -54,6 +59,8 @@ interface PendingUserInputBodyProps {
   readonly pendingUserInput: PendingUserInput;
   /** The most room the card around the questions may take. */
   readonly maxHeight: DerivedValue<number>;
+  /** The card is folded away over the questions. */
+  readonly collapsed?: boolean;
   readonly onInputFocusChange?: (focused: boolean) => void;
   readonly drafts: Record<string, PendingUserInputDraftAnswer>;
   readonly answers: Record<string, string | ReadonlyArray<string>> | null;
@@ -191,6 +198,16 @@ export function PendingUserInputBody(
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
   const responseDisabled = !canRespond || isResponding;
+  const voice = useGlobalVoiceInput();
+  const voiceOwnerKeyFor = (question: ThreadUserInputQuestion) =>
+    userInputVoiceOwnerKey(
+      props.environmentId,
+      props.threadId,
+      props.pendingUserInput.requestId,
+      question.id,
+    );
+  const isDictating = (question: ThreadUserInputQuestion) =>
+    voice.isBusy && voice.ownerKey === voiceOwnerKeyFor(question);
   const setDirection = markdownFieldsDirection(
     props.pendingUserInput.questions.flatMap((question) => [
       question.header,
@@ -217,6 +234,8 @@ export function PendingUserInputBody(
         ) : null}
         {props.pendingUserInput.questions.map((question, index) => {
           const draft = props.drafts[question.id];
+          // Picking an option clears the answer that the transcript is about to land in.
+          const optionsDisabled = responseDisabled || isDictating(question);
           return (
             <QuestionLayout
               key={question.id}
@@ -263,11 +282,11 @@ export function PendingUserInputBody(
                     >
                       <Pressable
                         accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
-                        accessibilityState={{ checked: selected, disabled: responseDisabled }}
-                        disabled={responseDisabled}
+                        accessibilityState={{ checked: selected, disabled: optionsDisabled }}
+                        disabled={optionsDisabled}
                         className={cn(
                           "min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
-                          responseDisabled && "opacity-45",
+                          optionsDisabled && "opacity-45",
                         )}
                         onPress={() =>
                           props.onSelectOption(
@@ -335,7 +354,17 @@ export function PendingUserInputBody(
                   question={question}
                   questions={props.pendingUserInput.questions}
                   disabled={responseDisabled}
+                  hidden={props.collapsed === true}
+                  voiceOwnerKey={voiceOwnerKeyFor(question)}
                   value={draft?.customAnswer ?? ""}
+                  readValue={() =>
+                    readUserInputCustomAnswer(
+                      props.environmentId,
+                      props.threadId,
+                      props.pendingUserInput.requestId,
+                      question,
+                    )
+                  }
                   onChangeText={(value) =>
                     props.onChangeCustomAnswer(props.pendingUserInput.requestId, question.id, value)
                   }
@@ -361,7 +390,12 @@ export function PendingUserInputBody(
               }
               fullWidth
               tone={props.answers ? "primary" : "secondary"}
-              disabled={!props.canOperateThread || responseDisabled || props.answers === null}
+              disabled={
+                !props.canOperateThread ||
+                responseDisabled ||
+                props.answers === null ||
+                props.pendingUserInput.questions.some(isDictating)
+              }
               onPress={() => void props.onSubmit()}
             />
           </View>
