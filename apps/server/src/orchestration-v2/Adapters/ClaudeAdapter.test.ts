@@ -5511,6 +5511,127 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("only a new steer retries a thinking interrupt after rejection or timeout", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: {
+          onInterrupt: (cli) => {
+            if (cli.interrupts() === 1)
+              return Effect.fail(claudeRunnerError("interrupt", "rejected"));
+            return cli.interrupts() === 2 ? Effect.never : Effect.void;
+          },
+        },
+      });
+      const turn = yield* h.startTurn("Plan the migration.");
+      const progress = () =>
+        h.claude
+          .emitAndWait(
+            F.streamDelta({
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "thinking_delta", thinking: "Planning" },
+            }),
+          )
+          .pipe(Effect.andThen(TestClock.adjust("100 millis")));
+
+      yield* h.steerTurn(turn, "Just review the schema.");
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "queued"));
+      yield* h.claude.emit(F.streamDelta({ type: "message_start", message: { id: "plan" } }));
+      yield* h.claude.emit(
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "" },
+        }),
+      );
+      yield* progress();
+      assert.equal(h.claude.interrupts(), 1);
+      yield* progress();
+      assert.equal(h.claude.interrupts(), 1);
+      yield* h.steerTurn(turn, "Only review the indexes.");
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(2), "queued"));
+      yield* progress();
+      assert.equal(h.claude.interrupts(), 2);
+      yield* TestClock.adjust("10 seconds");
+      yield* progress();
+      assert.equal(h.claude.interrupts(), 2);
+      yield* h.steerTurn(turn, "Focus on the unique indexes.");
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(3), "queued"));
+      yield* progress();
+      assert.equal(h.claude.interrupts(), 3);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("a steer interrupt never reaches a tool that Claude has started", () =>
+    Effect.gen(function* () {
+      const interrupting = yield* Deferred.make<void>();
+      const handled = yield* Deferred.make<void>();
+      const h = yield* makeClaudeHarness({
+        query: {
+          onInterrupt: () =>
+            Deferred.succeed(interrupting, undefined).pipe(Effect.andThen(Deferred.await(handled))),
+        },
+      });
+      const turn = yield* h.startTurn("Plan the migration.");
+      const startTool = (toolUseId: string) =>
+        Effect.promise((signal) =>
+          h.claude.latestOptions()!.hooks!.PreToolUse![0]!.hooks[0]!(
+            {
+              hook_event_name: "PreToolUse",
+              session_id: NATIVE_SESSION,
+              transcript_path: "/tmp/transcript.jsonl",
+              cwd: "/tmp",
+              tool_name: "mcp__db__migrate",
+              tool_input: {},
+              tool_use_id: toolUseId,
+            },
+            toolUseId,
+            { signal },
+          ),
+        );
+      const steerThought = (text: string, prompt: number) =>
+        Effect.gen(function* () {
+          yield* h.steerTurn(turn, text);
+          yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(prompt), "queued"));
+          yield* h.claude.emitAndWait(
+            F.streamDelta({
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "thinking_delta", thinking: "Planning" },
+            }),
+          );
+        });
+      yield* h.claude.emit(F.streamDelta({ type: "message_start", message: { id: "plan" } }));
+      yield* h.claude.emitAndWait(
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "" },
+        }),
+      );
+
+      // The tool starts before any of its frames arrive, so only the hook shows it.
+      yield* steerThought("Just review the schema.", 1);
+      yield* startTool("toolu_running");
+      yield* TestClock.adjust("100 millis");
+      assert.equal(h.claude.interrupts(), 0);
+      yield* h.claude.emitAndWait(
+        F.toolResult({ toolUseId: "toolu_running", content: "Migrated." }),
+      );
+
+      // A tool that asks while the interrupt is in transit waits until Claude has handled it.
+      yield* steerThought("Only review the indexes.", 2);
+      yield* TestClock.adjust("50 millis");
+      yield* Deferred.await(interrupting);
+      const late = yield* Effect.forkChild(startTool("toolu_late"), { startImmediately: true });
+      yield* Effect.yieldNow;
+      assert.isUndefined(late.pollUnsafe());
+      yield* Deferred.succeed(handled, undefined);
+      yield* Fiber.join(late);
+      assert.equal(h.claude.interrupts(), 1);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #23948 steers stay pending until command_lifecycle: started and keep the turn open
   it.effect("keeps a steer pending until Claude starts it", () =>
     Effect.gen(function* () {
@@ -5523,6 +5644,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       const steerStatuses = () =>
         Object.fromEntries(h.harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]));
 
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "queued"));
       yield* h.claude.emitAndWait(F.assistantText("Still building."));
       yield* h.harness.awaitEventOf("message.updated", (e) => e.message.text === "Still building.");
       assert.deepEqual(steerStatuses(), {
@@ -7928,31 +8050,49 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         const turn = yield* h.startTurn("Audit the settings pages.");
-        if (steered) {
-          yield* h.steerTurn(turn, "Include the hierarchy mock.");
-          assert.equal(h.claude.offers()[1]?.priority, "next");
-        }
-        const partialText = "The audit covers the `integ";
-        if (!queryExits) {
-          yield* h.claude.emitAll([
+        const thinking = terminalReason === "aborted_streaming";
+        if (thinking) {
+          yield* h.claude.emit(
             F.streamDelta({ type: "message_start", message: { id: "steering-thinking" } }),
+          );
+          yield* h.claude.emitAndWait(
             F.streamDelta({
               type: "content_block_start",
               index: 0,
               content_block: { type: "thinking", thinking: "" },
             }),
+          );
+        }
+        if (steered) {
+          yield* h.steerTurn(turn, "Include the hierarchy mock.");
+          assert.equal(h.claude.offers()[1]?.priority, "next");
+          yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "queued"));
+          assert.equal(h.claude.interrupts(), 0);
+        }
+        const partialText = "The audit covers the `integ";
+        if (thinking) {
+          yield* h.claude.emitAndWait(
             F.streamDelta({
               type: "content_block_delta",
               index: 0,
               delta: { type: "thinking_delta", thinking: "Weighing the mock" },
             }),
-            ...(streamed
+          );
+          if (streamed) {
+            // The final thinking delta and the start of the reply can arrive together.
+            yield* h.claude.emitAndWait(
+              F.streamDelta({
+                type: "content_block_start",
+                index: 1,
+                content_block: { type: "text", text: "" },
+              }),
+            );
+          }
+          yield* TestClock.adjust("100 millis");
+          assert.equal(h.claude.interrupts(), steered && !streamed ? 1 : 0);
+          yield* h.claude.emitAll(
+            streamed
               ? [
-                  F.streamDelta({
-                    type: "content_block_start",
-                    index: 1,
-                    content_block: { type: "text", text: "" },
-                  }),
                   F.streamDelta({
                     type: "content_block_delta",
                     index: 1,
@@ -7961,8 +8101,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
                   F.streamDelta({ type: "content_block_stop", index: 1 }),
                   F.streamDelta({ type: "message_stop" }),
                 ]
-              : [F.assistantText(partialText)]),
-          ]);
+              : [F.assistantText(partialText)],
+          );
         }
         yield* h.claude.emitAndWait(
           F.result({

@@ -966,10 +966,11 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
         ...(options.mcp?.unavailableMcpServers === undefined
           ? {}
           : { unavailableMcpServers: options.mcp.unavailableMcpServers }),
-        interrupt: Effect.suspend(() => {
-          interruptCount += 1;
-          return options.onInterrupt?.(controller, processIndex) ?? Effect.void;
-        }),
+        interrupt: () =>
+          Effect.suspend(() => {
+            interruptCount += 1;
+            return options.onInterrupt?.(controller, processIndex) ?? Effect.void;
+          }),
         close: Effect.suspend(() => {
           closes += 1;
           const finish = shouldEndOnClose ? controller.endProcess(processIndex) : Effect.void;

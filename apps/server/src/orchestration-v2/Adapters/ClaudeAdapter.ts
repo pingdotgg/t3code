@@ -524,6 +524,7 @@ const CLAUDE_SUBAGENT_TRANSCRIPT_LOCATE_ATTEMPTS = 10;
 // Claude Code can take about three seconds to register a shell as a movable task.
 const STEER_TOOL_GRACE_MS = 3_000;
 const STEER_MOVE_RETRY_WINDOW = "15 seconds";
+const CLAUDE_REASONING_FLUSH_MS = 50;
 // Calls queued behind others in their batch keep starting this long after a person steers, so a
 // few quick edits are not turned away.
 const STEER_QUEUED_CALL_GRACE_MS = 3_000;
@@ -2799,25 +2800,30 @@ export const makeClaudeQueryRunner = (
           Effect.map(({ state }) => state.rules),
           Effect.mapError((cause) => queryRunnerError(cause, "listPermissionRules")),
         ),
-        interrupt: Effect.tryPromise({
-          try: () => {
-            stopped = true;
-            return queryRuntime.interrupt();
-          },
-          catch: (cause) => queryRunnerError(cause, "interrupt"),
-        }).pipe(
-          // Rejected, so the CLI goes on and a later close is no Stop.
-          Effect.tapError(() => Effect.sync(() => (stopped = false))),
-          Effect.tap(() =>
-            logProtocolEvent({
-              direction: "outgoing",
-              stage: "decoded",
-              payload: {
-                type: "query.interrupt",
-              },
-            }),
+        interrupt: (reason) =>
+          Effect.tryPromise({
+            try: () => {
+              if (reason === "stop") stopped = true;
+              return queryRuntime.interrupt();
+            },
+            catch: (cause) => queryRunnerError(cause, "interrupt"),
+          }).pipe(
+            // Rejected, so the CLI goes on and a later close is no Stop.
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                if (reason === "stop") stopped = false;
+              }),
+            ),
+            Effect.tap(() =>
+              logProtocolEvent({
+                direction: "outgoing",
+                stage: "decoded",
+                payload: {
+                  type: "query.interrupt",
+                },
+              }),
+            ),
           ),
-        ),
         // A job started since the last poll is recorded before the CLI is told to exit.
         close: Effect.suspend(() => {
           stopper.beginTeardown();
@@ -6742,6 +6748,8 @@ interface ActiveClaudeTurnContext {
   };
   readonly reasoning: {
     messageId: string | null;
+    // A direct steer can target the open thought or the first one about to start.
+    steer?: { readonly uuid: string; state: "offered" | "queued" | "scheduled" } | undefined;
     readonly streamBlocks: Map<number, string>;
     readonly nextBlockIndex: Map<string, number>;
     readonly snapshotBlockIndex: Map<string, number>;
@@ -6840,6 +6848,10 @@ interface ActiveClaudeTurnContext {
   readonly skippedForSteer: Set<string>;
   // Top-level tool uses without a result yet, in arrival order, keyed to their assistant message id.
   readonly unresolvedToolUseBatches: Map<string, string>;
+  // Top-level calls Claude asked to start. Its hook can arrive before the call's own frames.
+  readonly startedToolUseIds: Set<string>;
+  // Set while a steer interrupt is decided and sent; tool calls wait for it.
+  steerInterrupt?: Latch.Latch | undefined;
   // Calls Claude Code blocked, by notice: a retry shares its row. One stands until Claude gets past
   // it. `batch` is the assistant message id.
   readonly blockedToolCalls: Map<
@@ -12319,7 +12331,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
         const reasoningDeltas = yield* makeProviderTextDeltaCoalescer({
-          flushIntervalMs: 50,
+          flushIntervalMs: CLAUDE_REASONING_FLUSH_MS,
           emit:
             /* Provider events include streaming deltas; avoid a span for each update. */
             Effect.fnUntraced(function* (update) {
@@ -12744,6 +12756,59 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
+        const canSteerThinking = (context: ActiveClaudeTurnContext) =>
+          context.assistant.streamBlocks.size === 0 &&
+          context.unresolvedToolUseBatches.size === 0 &&
+          context.startedToolUseIds.size === 0 &&
+          context.toolCalls.size === 0;
+
+        // A final thinking delta and the first tool frame can arrive together. Give Claude
+        // one reasoning flush interval to finish the block, then check the live state.
+        const interruptThinking = Effect.fn("ClaudeAdapter.interruptThinking")(function* (
+          context: ActiveClaudeTurnContext,
+          uuid: string,
+          block: string,
+        ) {
+          yield* Effect.sleep(CLAUDE_REASONING_FLUSH_MS);
+          const steer = context.pendingSteers.get(uuid);
+          if (!steer || context.reasoning.steer?.uuid !== uuid) return;
+          // A skipped, rejected or timed-out interrupt leaves the next steer free to try.
+          // More thinking deltas alone must not retry the same request.
+          const release = () => {
+            if (context.reasoning.steer?.uuid === uuid) context.reasoning.steer = undefined;
+          };
+          const live = steer.liveQuery;
+          const handled = Latch.makeUnsafe(false);
+          context.steerInterrupt = handled;
+          yield* Effect.gen(function* () {
+            if (
+              context.steersClosed ||
+              live.stopping ||
+              (yield* Ref.get(activeTurn)) !== context ||
+              (yield* Ref.get(queryContext)) !== live ||
+              (yield* Ref.get(interruptedTurns)).has(context.providerTurnId) ||
+              !canSteerThinking(context) ||
+              context.reasoning.messageId === null ||
+              context.reasoning.streamBlocks.values().next().value !== block ||
+              // A CLI interrupt also stops background agents.
+              (yield* liveProcessRunsBackgroundWork(live))
+            )
+              return release();
+            // Claude reads its input in order, so it handles this before a hook answer sent later.
+            yield* live.query.interrupt("steer").pipe(
+              Effect.timeout("10 seconds"),
+              Effect.tapError(() => Effect.sync(release)),
+            );
+          }).pipe(
+            Effect.ensuring(
+              Effect.suspend(() => {
+                context.steerInterrupt = undefined;
+                return handled.open;
+              }),
+            ),
+          );
+        });
+
         // The steer's item stays pending, so the orchestrator sends it as the next turn once this
         // run ends.
         const dropUnreadSteer = Effect.fnUntraced(function* (
@@ -12773,6 +12838,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Completed alone is not proof of acceptance: Claude also completes
           // prompts it never started.
           const lifecycle = claudePromptLifecycle(message);
+          // Wait for Claude to queue the steer before interrupting. It is still unread.
+          if (lifecycle?.state === "queued") {
+            const steer = context.reasoning.steer;
+            if (steer?.uuid === lifecycle.uuid && steer.state === "offered") {
+              steer.state = "queued";
+            }
+            return;
+          }
           const accepted =
             lifecycle === null
               ? claudeEchoedPromptUuids(message)
@@ -14831,6 +14904,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
             const event = message.event;
             const reasoning = context.reasoning;
+            // An unread steer must not carry over into a later block or a replacement reply.
+            if (
+              event.type === "content_block_stop" ||
+              event.type === "message_stop" ||
+              (event.type === "message_start" && reasoning.messageId !== null) ||
+              (event.type === "content_block_start" && event.content_block.type !== "thinking")
+            ) {
+              reasoning.steer = undefined;
+            }
             if (event.type === "message_start") {
               if (input.replayed !== true) {
                 yield* clearPinnedConversationHead(context);
@@ -14887,6 +14969,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               const itemId = reasoning.streamBlocks.get(event.index);
               if (itemId !== undefined) {
+                // A tool can start while a steer is in transit. Require fresh progress on
+                // the same thought after Claude queues it.
+                const steer = reasoning.steer;
+                if (!input.replayed && steer?.state === "queued") {
+                  steer.state = "scheduled";
+                  yield* interruptThinking(context, steer.uuid, itemId).pipe(
+                    Effect.ignore,
+                    Effect.forkIn(sessionScope),
+                  );
+                }
                 yield* reasoningDeltas.append({
                   turnId: context.nativeTurnId,
                   itemId,
@@ -15993,6 +16085,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               passClaudeBlockedCalls(context, batch);
             }
             context.unresolvedToolUseBatches.delete(toolResult.tool_use_id);
+            context.startedToolUseIds.delete(toolResult.tool_use_id);
             const subagent = yield* resolveSubagentByToolUseId(context, toolResult.tool_use_id);
             const runHandles = parseClaudeWorkflowRunHandles(claudeNativeToolOutputValue(output));
             if (subagent !== undefined && runHandles !== undefined) {
@@ -17735,7 +17828,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const context = yield* Ref.get(activeTurn);
                 if (context === null) return {};
                 const now = yield* Clock.currentTimeMillis;
-                if (!isCallStopped(context, hookInput.tool_use_id, now)) return {};
+                if (!isCallStopped(context, hookInput.tool_use_id, now)) {
+                  // A tool that asks first blocks a thinking interrupt. If the interrupt
+                  // is already in flight, wait for Claude to handle it before allowing the tool.
+                  context.startedToolUseIds.add(hookInput.tool_use_id);
+                  if (context.steerInterrupt !== undefined) yield* context.steerInterrupt.await;
+                  return {};
+                }
                 context.skippedForSteer.add(hookInput.tool_use_id);
                 return {
                   hookSpecificOutput: {
@@ -18793,6 +18892,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               movedForSteer: new Map(),
               skippedForSteer: new Set(),
               unresolvedToolUseBatches: new Map(),
+              startedToolUseIds: new Set(),
               blockedToolCalls: new Map(),
               heldResult: undefined,
               executedModel: undefined,
@@ -19221,7 +19321,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Effect.map((closed) => closed || existing.streamEnded),
             );
             if (!(yield* isClosed)) {
-              yield* existing.query.interrupt.pipe(
+              yield* existing.query.interrupt("stop").pipe(
                 Effect.timeoutOption("10 seconds"),
                 // Teardown can close the CLI between the check and the write.
                 Effect.catch((error) =>
@@ -19406,6 +19506,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               // Register before offering: Claude can start the steer and end the turn before offer returns.
               currentTurn.steerUuids.add(steerUuid);
+              const previous = currentTurn.reasoning.steer;
+              if (
+                direct &&
+                canSteerThinking(currentTurn) &&
+                (!previous || !currentTurn.pendingSteers.has(previous.uuid))
+              ) {
+                currentTurn.reasoning.steer = { uuid: steerUuid, state: "offered" };
+              }
               currentTurn.pendingSteers.set(steerUuid, {
                 messageId,
                 text: turnInput.message.text,
