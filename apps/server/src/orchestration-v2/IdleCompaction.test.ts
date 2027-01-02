@@ -312,7 +312,7 @@ function scheduledFreshRunAfterConversation(
 function makeIdleCompactionRuntime(input: {
   readonly settings: Partial<Parameters<typeof ServerSettings.layerTest>[0]>;
   readonly tasks?: ReadonlyMap<ScheduledTaskId, ScheduledTask>;
-  readonly onHistoryRead?: () => void;
+  readonly onHistoryRead?: Effect.Effect<unknown>;
   readonly onDispatch?: (commandId: CommandId) => void;
 }) {
   const databaseLayer = SqlitePersistence.layerMemory;
@@ -325,8 +325,9 @@ function makeIdleCompactionRuntime(input: {
       settings: input.settings,
     },
   );
+  const { onHistoryRead } = input;
   const layerProjectionStore =
-    input.onHistoryRead === undefined
+    onHistoryRead === undefined
       ? Layer.empty
       : Layer.effect(
           ProjectionStore.ProjectionStoreV2,
@@ -334,10 +335,11 @@ function makeIdleCompactionRuntime(input: {
             const store = yield* ProjectionStore.ProjectionStoreV2;
             return ProjectionStore.ProjectionStoreV2.of({
               ...store,
-              getThreadRecords: (targetThreadId, fields, options) => {
-                input.onHistoryRead?.();
-                return store.getThreadRecords(targetThreadId, fields, options);
-              },
+              getThreadRecords: (targetThreadId, fields, options) =>
+                Effect.andThen(
+                  onHistoryRead,
+                  store.getThreadRecords(targetThreadId, fields, options),
+                ),
             });
           }),
         ).pipe(Layer.provide(baseRuntime));
@@ -426,8 +428,11 @@ describe("IdleCompactionService", () => {
     { mode: "beforeCacheExpires", projectDisabled: true, reads: 0 },
     { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
     { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
+    { mode: "beforeCacheExpires", compactSnoozed: true, reads: 1 },
+    { mode: "beforeCacheExpires", compactSnoozed: true, turnedOn: "duringRead", reads: 2 },
+    { mode: "beforeCacheExpires", compactSnoozed: true, turnedOn: "afterRead", reads: 2 },
   ] as const)(
-    "loads history only for eligible idle compaction: $mode/$override/$projectDisabled/$instance/$unconfigured",
+    "loads history only for eligible idle compaction: $mode/$override/$projectDisabled/$instance/$unconfigured/$compactSnoozed/$turnedOn",
     (scenario) => {
       const test = {
         override: "default",
@@ -447,6 +452,7 @@ describe("IdleCompactionService", () => {
             ...base.thread,
             providerInstanceId: selectedInstance,
             modelSelection: { ...base.thread.modelSelection, instanceId: selectedInstance },
+            snoozedUntil: "compactSnoozed" in test ? at(60 * MINUTE_MS) : null,
           },
           runs: base.runs.map((run) => ({
             ...run,
@@ -461,6 +467,8 @@ describe("IdleCompactionService", () => {
         };
         let historyReads = 0;
         let dispatches = 0;
+        let duringRead: Effect.Effect<unknown> = Effect.void;
+        const historyRead = yield* Deferred.make<void>();
         const done = yield* Deferred.make<void>();
         const tracer = Tracer.make({
           span(options) {
@@ -478,6 +486,7 @@ describe("IdleCompactionService", () => {
         const runtimeLayer = makeIdleCompactionRuntime({
           settings: {
             idleCompaction: test.mode,
+            compactSnoozedThreads: "compactSnoozed" in test && !("turnedOn" in test),
             providerInstances:
               "unconfigured" in test
                 ? {}
@@ -496,9 +505,10 @@ describe("IdleCompactionService", () => {
                 }
               : {},
           },
-          onHistoryRead: () => {
+          onHistoryRead: Effect.suspend(() => {
             historyReads++;
-          },
+            return Effect.andThen(duringRead, Deferred.succeed(historyRead, undefined));
+          }),
           onDispatch: () => {
             dispatches++;
           },
@@ -506,6 +516,9 @@ describe("IdleCompactionService", () => {
         yield* Effect.gen(function* () {
           const sink = yield* EventSink.EventSinkV2;
           yield* sink.write({ events: seedEventsFromRecords(data, "eligible") });
+          const settings = yield* ServerSettings.ServerSettingsService;
+          const turnOn = Effect.orDie(settings.updateSettings({ compactSnoozedThreads: true }));
+          if ("turnedOn" in test && test.turnedOn === "duringRead") duringRead = turnOn;
           const service = yield* IdleCompactionService.make;
           yield* service.start();
           yield* Effect.yieldNow;
@@ -521,10 +534,15 @@ describe("IdleCompactionService", () => {
               },
             ],
           });
+          if ("turnedOn" in test && test.turnedOn === "afterRead") {
+            yield* Deferred.await(historyRead);
+            expect(dispatches).toBe(0);
+            yield* turnOn;
+          }
           yield* Deferred.await(done);
         }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
         expect(historyReads).toBe(test.reads);
-        expect(dispatches).toBe(test.reads);
+        expect(dispatches).toBe(Math.min(test.reads, 1));
       });
     },
   );
@@ -894,14 +912,21 @@ describe("IdleCompactionService", () => {
     }),
   );
 
-  // A Snooze or Settle that commits after the service's snapshot must not be undone by the stale
-  // /compact. After a fresh-session schedule run, the /compact would hand the other provider's
-  // conversation to an empty session, where it fails and marks the thread failed.
+  // A Snooze or Settle that commits after the service's snapshot must not be undone by the /compact,
+  // whether it is dropped or, with `compactSnoozedThreads`, still runs. After a fresh-session
+  // schedule run, the /compact would hand the other provider's conversation to an empty session,
+  // where it fails and marks the thread failed.
   it.effect.each([
     {
       label: "the user snoozed",
       seed: records,
       command: { type: "thread.snooze", snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)) },
+    },
+    {
+      label: "the user snoozed (snoozed included)",
+      seed: records,
+      command: { type: "thread.snooze", snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)) },
+      compactSnoozed: true,
     },
     { label: "the user settled", seed: records, command: { type: "thread.settle" } },
     {
@@ -918,7 +943,10 @@ describe("IdleCompactionService", () => {
   ] as const)("does not undo the state of a thread $label with an idle compaction", (test) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
-      const settings = { idleCompaction: "beforeCacheExpires" } as const;
+      const settings = {
+        idleCompaction: "beforeCacheExpires",
+        compactSnoozedThreads: "compactSnoozed" in test,
+      } as const;
       const adapterFor = (driver: string) => ({
         instanceId: ProviderInstanceId.make(driver),
         driver: ProviderDriverKind.make(driver),
@@ -969,7 +997,11 @@ describe("IdleCompactionService", () => {
           expect(after.thread.settledOverride).toBe("active");
           return;
         }
-        expect(after.runs.map((run) => run.id)).toEqual(data.runs.map((run) => run.id));
+        if ("compactSnoozed" in test) {
+          expect(after.runs).toHaveLength(data.runs.length + 1);
+        } else {
+          expect(after.runs.map((run) => run.id)).toEqual(data.runs.map((run) => run.id));
+        }
         if (test.command?.type === "thread.snooze") {
           expect(after.thread.snoozedUntil).not.toBeNull();
         } else if (test.command?.type === "thread.settle") {

@@ -386,6 +386,10 @@ export function EnvironmentProviderSettings({
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.projectProviderInstanceOverrides === true,
   );
+  const supportsCompactSnoozed = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config && config.environment.capabilities.compactSnoozedThreads === true,
+  );
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -913,6 +917,27 @@ export function EnvironmentProviderSettings({
           }
         />
         <CompactIdleThreadsRow />
+        <SettingsRow
+          serverScoped
+          {...searchableSetting("compact-snoozed-threads")}
+          settingKeys={["compactSnoozedThreads"]}
+          description={gt`Include snoozed Claude threads when compacting before the cache expires. They stay snoozed.`}
+          status={
+            supportsCompactSnoozed === false
+              ? gt`This environment does not support this setting. Update T3 Code on it.`
+              : null
+          }
+          control={
+            <Switch
+              checked={settings.compactSnoozedThreads}
+              disabled={!canWriteSettings || !supportsCompactSnoozed}
+              onCheckedChange={(checked) =>
+                updateSettings({ compactSnoozedThreads: Boolean(checked) })
+              }
+              aria-label={gt`Compact snoozed threads`}
+            />
+          }
+        />
       </SettingsSection>
 
       {isAddInstanceDialogOpen && !readOnly ? (
