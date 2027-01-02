@@ -202,13 +202,21 @@ export function buildUsageSourceRows(
 
 /** The second line of a plain row: why its limits can't be read, or what it is. */
 export function usageSourceRowNote(
-  { kind, url, cells }: UsageSourceRow,
+  { kind, name, url, cells }: UsageSourceRow,
   resolve: M = mSource,
-): { readonly tone: "danger" | "muted"; readonly text: string } {
+): {
+  readonly tone: "danger" | "muted";
+  readonly text: string;
+  readonly accessibilityDetail?: string | undefined;
+} {
   const error = cells.map(usageSourceError).find((text) => text !== undefined);
   return error === undefined
     ? { tone: "muted", text: `${usageSourceKindLabel(kind, resolve)} · ${url}` }
-    : { tone: "danger", text: error };
+    : {
+        tone: "danger",
+        text: error,
+        accessibilityDetail: name === url || error.includes(url) ? undefined : url,
+      };
 }
 
 /** Why a session can't change an environment's sources, in one short line, or null when it can. */
