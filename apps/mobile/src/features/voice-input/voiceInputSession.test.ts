@@ -478,22 +478,38 @@ describe("global voice input", () => {
 
   it("keeps a dictation whose transcription failed and retries the same audio", async () => {
     const deleteRecording = vi.fn();
-    const { session, recorder, prepare } = createSession({ deleteRecording });
+    let dictationAvailable = true;
+    const { session, recorder, prepare } = createSession({
+      deleteRecording,
+      canStart: (rawAudio) => rawAudio || dictationAvailable,
+    });
     const transcribe = vi
       .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockRejectedValueOnce(new Error("Voice transcription failed."))
       .mockRejectedValueOnce(new Error("Voice transcription failed."))
       .mockResolvedValue("spoken text");
     // The environment transcriber's start resolves null: the whole file is sent after Stop.
     prepare.mockResolvedValue({ locale: "en-US", start: async () => null, transcribe });
     const commit = vi.fn();
-    await session.start(createVoiceInputTarget("draft", () => "", commit, { start: 0, end: 0 }));
+    const target = createVoiceInputTarget("draft", () => "", commit, { start: 0, end: 0 });
+    await session.start(target);
     await session.controller.stop();
     expect(session.controller.currentState.phase).toBe("error");
     expect(deleteRecording).not.toHaveBeenCalled();
 
     await session.retry();
+    expect(deleteRecording).not.toHaveBeenCalled();
+
+    // The model chosen since then takes raw audio, which must not replace the kept dictation.
+    const recordingHandler = vi.fn(async () => {});
+    dictationAvailable = false;
+    await session.start({ ...target, recordingHandler });
+    expect(deleteRecording).not.toHaveBeenCalled();
+    dictationAvailable = true;
+    await session.start({ ...target, recordingHandler });
+    expect(recordingHandler).not.toHaveBeenCalled();
     expect(recorder.record).toHaveBeenCalledOnce();
-    expect(transcribe).toHaveBeenCalledTimes(2);
+    expect(transcribe).toHaveBeenCalledTimes(3);
     expect(commit).toHaveBeenCalledOnce();
   });
 });

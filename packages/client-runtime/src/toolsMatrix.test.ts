@@ -2,6 +2,7 @@ import type { AgentMcpServer, McpServerConfig } from "@t3tools/contracts/agentTo
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
@@ -279,16 +280,17 @@ describe("tools matrix", () => {
       },
     );
     const row = buildToolRows([legacy], [], null).find(({ key }) => key === "linear-docs")!;
-    const patches: unknown[] = [];
+    let saved = legacy.settings!;
     await writeToolAction("agent-off", row, row.cells, () => ({
       signOut: async () => AsyncResult.success(undefined),
-      save: async (patch) => {
-        patches.push(patch);
+      save: async (change) => {
+        saved = applyServerSettingsPatch(
+          saved,
+          typeof change === "function" ? change(saved) : change,
+        );
         return AsyncResult.success(undefined);
       },
     }));
-    expect(patches.at(-1)).toEqual({
-      disabledAgentMcpServers: ["other", "Linear Docs", "linear-docs"],
-    });
+    expect(saved.disabledAgentMcpServers).toEqual(["other", "Linear Docs", "linear-docs"]);
   });
 });

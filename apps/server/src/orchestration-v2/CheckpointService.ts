@@ -186,6 +186,14 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
   return nested as NestedScopePaths;
 });
 
+interface RepositoryScopesInput {
+  readonly rootScope: OrchestrationV2CheckpointScope;
+  readonly projectId: ProjectId;
+  readonly worktreePath: string | null;
+  /** Only for the baseline captured under the turn's checkout leases. */
+  readonly folders?: ReadonlyArray<WorkspaceFolders.ThreadFolder> | undefined;
+}
+
 export interface CheckpointServiceV2Shape {
   readonly prepareRootRunScope: (input: {
     readonly threadId: ThreadId;
@@ -200,17 +208,13 @@ export interface CheckpointServiceV2Shape {
    * on the thread and the tracked path, so every run names the same scope. Empty when the folders
    * cannot be read: the thread then runs with its root scope alone.
    */
-  readonly repositoryScopes: (input: {
-    readonly rootScope: OrchestrationV2CheckpointScope;
-    readonly projectId: ProjectId;
-    readonly worktreePath: string | null;
-  }) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope>>;
+  readonly repositoryScopes: (
+    input: RepositoryScopesInput,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope>>;
   /** As `repositoryScopes`, but null when the folders cannot be read: a rewind must not guess. */
-  readonly repositoryScopesIfReadable: (input: {
-    readonly rootScope: OrchestrationV2CheckpointScope;
-    readonly projectId: ProjectId;
-    readonly worktreePath: string | null;
-  }) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope> | null>;
+  readonly repositoryScopesIfReadable: (
+    input: RepositoryScopesInput,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2CheckpointScope> | null>;
   readonly nestedScopePaths: (
     scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>,
   ) => Effect.Effect<NestedScopePaths>;
@@ -225,6 +229,7 @@ export interface CheckpointServiceV2Shape {
      * the budget has no baseline this turn.
      */
     readonly thread?: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
+    readonly folders?: ReadonlyArray<WorkspaceFolders.ThreadFolder> | undefined;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly materializeBaselineCheckpoint: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
@@ -612,6 +617,11 @@ export const layer: Layer.Layer<
       repositoryStates.set(scopeId, { ...state, seenAt });
     });
 
+    const hasRepeatedTimeouts = (cwd: string) =>
+      Cache.getOption(captureTimeouts, cwd).pipe(
+        Effect.map((timeouts) => Option.isSome(timeouts) && timeouts.value >= 2),
+      );
+
     const skipBaselineAfterRepeatedTimeouts = Effect.fnUntraced(function* (input: {
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
@@ -621,8 +631,7 @@ export const layer: Layer.Layer<
         return true;
       }
       if (yield* FiberMap.has(preparations, input.scope.cwd)) return true;
-      const timeouts = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
-      if (Option.isNone(timeouts) || timeouts.value < 2) return false;
+      if (!(yield* hasRepeatedTimeouts(input.scope.cwd))) return false;
       yield* Effect.logWarning(
         "orchestration V2 checkpoint baseline skipped after repeated capture timeouts",
         { scopeId: input.scope.id, ordinalWithinScope: input.ordinalWithinScope },
@@ -709,6 +718,38 @@ export const layer: Layer.Layer<
         return;
       }
       return yield* captureScopeBaselineLocked(input);
+    });
+
+    // Most turns inherit the snapshot the turn before them left. Finding it needs neither the
+    // repositories inside the folder nor a probe that the folder is one itself. Any doubt answers
+    // no, and `captureScopeBaseline` then looks again and reports what is wrong.
+    const hasInheritedBaseline = Effect.fnUntraced(function* (input: {
+      readonly scope: OrchestrationV2CheckpointScope;
+      readonly ordinalWithinScope: number;
+      readonly sourceOrdinalWithinScope?: number | undefined;
+    }) {
+      // A thread's first turn has none.
+      if (input.ordinalWithinScope === 0) return false;
+      // `captureScopeBaseline` may skip these without the lock. It decides after the scan, as
+      // another thread's capture can end the backoff meanwhile.
+      if (
+        input.sourceOrdinalWithinScope === undefined &&
+        (oversizedScopes.has(input.scope.id) ||
+          (yield* FiberMap.has(preparations, input.scope.cwd)) ||
+          (yield* hasRepeatedTimeouts(input.scope.cwd)))
+      ) {
+        return false;
+      }
+      const checkpointRef = yield* checkpointRefFor({
+        scopeId: input.scope.id,
+        ordinalWithinScope: input.ordinalWithinScope,
+      });
+      // Under the lock, to wait for a snapshot of the folder already in progress. Another thread can
+      // still start one while the folders are scanned.
+      return yield* withWorkspaceLock(
+        input.scope.cwd,
+        checkpointStore.hasCheckpointRef({ cwd: input.scope.cwd, checkpointRef }),
+      ).pipe(Effect.orElseSucceed(() => false));
     });
 
     // A clean repository is only noted, which costs one status. One with uncommitted work is
@@ -992,27 +1033,30 @@ export const layer: Layer.Layer<
           const files =
             !previousExists || range?.unchanged === true
               ? []
-              : yield* Effect.all([
-                  checkpointStore.diffCheckpoints({
-                    ...refs,
-                    fallbackFromToHead: false,
-                    ignoreWhitespace: false,
-                    format: "numstat",
-                    // An earlier checkpoint can predate a nested folder getting its own scope.
-                    ...(input.excludePaths === undefined
-                      ? {}
-                      : { excludePaths: input.excludePaths }),
-                  }),
-                  checkpointStore.listAuthoredPaths(refs).pipe(
-                    Effect.catch((cause) =>
-                      Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
-                        scopeId: input.scope.id,
-                        checkpointRef,
-                        cause: String(cause),
-                      }).pipe(Effect.as(null)),
+              : yield* Effect.all(
+                  [
+                    checkpointStore.diffCheckpoints({
+                      ...refs,
+                      fallbackFromToHead: false,
+                      ignoreWhitespace: false,
+                      format: "numstat",
+                      // An earlier checkpoint can predate a nested folder getting its own scope.
+                      ...(input.excludePaths === undefined
+                        ? {}
+                        : { excludePaths: input.excludePaths }),
+                    }),
+                    checkpointStore.listAuthoredPaths(refs).pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
+                          scopeId: input.scope.id,
+                          checkpointRef,
+                          cause: String(cause),
+                        }).pipe(Effect.as(null)),
+                      ),
                     ),
-                  ),
-                ]).pipe(
+                  ],
+                  { concurrency: 2 },
+                ).pipe(
                   Effect.map(([diff, authoredPaths]) =>
                     parseTurnDiffFilesFromNumstat(diff)
                       .filter((file) => !isGitImport(file, authoredPaths))
@@ -1326,13 +1370,10 @@ export const layer: Layer.Layer<
     const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =
       Effect.fn("CheckpointService.repositoryScopes")(
         function* (input) {
-          const workspace = yield* workspaceFolders.forThread(input);
-          const submodules = yield* workspaceFolders.submodules({
-            ...input,
-            folders: workspace.folders,
-          });
+          const folders = input.folders ?? (yield* workspaceFolders.forThread(input)).folders;
+          const submodules = yield* workspaceFolders.submodules({ ...input, folders });
           return yield* Effect.forEach(
-            [...workspace.folders.filter((folder) => folder.isGitRepository), ...submodules],
+            [...folders.filter((folder) => folder.isGitRepository), ...submodules],
             (folder) =>
               idAllocator.allocate
                 .checkpointScope({
@@ -1562,11 +1603,17 @@ export const layer: Layer.Layer<
     const captureBaseline: CheckpointServiceV2Shape["captureBaseline"] = Effect.fn(
       "CheckpointService.captureBaseline",
     )(function* (input) {
-      const repositories =
-        input.thread === undefined
-          ? []
-          : yield* repositoryScopes({ rootScope: input.scope, ...input.thread });
+      const [inherited, repositories] = yield* Effect.all(
+        [
+          hasInheritedBaseline(input),
+          input.thread === undefined
+            ? Effect.succeed([])
+            : repositoryScopes({ rootScope: input.scope, ...input.thread, folders: input.folders }),
+        ],
+        { concurrency: 2 },
+      );
       if (repositories.length === 0) {
+        if (inherited) return;
         return yield* captureScopeBaseline({ ...input, excludePaths: undefined });
       }
       const nested = yield* resolveNestedScopePaths([input.scope, ...repositories]);
@@ -1574,7 +1621,11 @@ export const layer: Layer.Layer<
       // is still the caller's to report once they have had their turn.
       const [root] = yield* Effect.all(
         [
-          Effect.exit(captureScopeBaseline({ ...input, excludePaths: nested.get(input.scope.id) })),
+          inherited
+            ? Effect.succeed(Exit.void)
+            : Effect.exit(
+                captureScopeBaseline({ ...input, excludePaths: nested.get(input.scope.id) }),
+              ),
           captureRepositoryBaselines({
             scopes: repositories,
             ordinalWithinScope: input.ordinalWithinScope,

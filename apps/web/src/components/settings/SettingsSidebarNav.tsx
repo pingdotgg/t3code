@@ -42,10 +42,12 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, part, plural } from "gt-react";
 
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { isLayerOpenAboveAppModal } from "../chat/composerFocusRedirect";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { PickerRowContent } from "../ui/picker-row-content";
@@ -153,6 +155,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const compactSearchButtonRef = useRef<HTMLButtonElement>(null);
+  const tabPressedRef = useRef(false);
   const [query, setQuery] = useState("");
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
@@ -189,13 +192,16 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         !event.altKey;
       if (!isFindShortcut && !isSlashShortcut) return;
 
+      if (isCommandPaletteOpen() || isLayerOpenAboveAppModal()) return;
+
       const target = event.target;
       if (
-        target instanceof HTMLElement &&
-        ((isSlashShortcut &&
+        (isSlashShortcut &&
+          target instanceof HTMLElement &&
           (target.tagName === "INPUT" ||
             target.tagName === "TEXTAREA" ||
             target.isContentEditable)) ||
+        (target instanceof Element &&
           target.closest(
             '[role="dialog"]:not([data-app-modal]), [aria-modal="true"]:not([data-app-modal]), [data-slot$="popup"]:not([data-app-modal]), [data-context-menu="true"], [data-keybinding-capture]',
           ) !== null)
@@ -300,7 +306,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   };
 
   const handleNavKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const isComposing = event.nativeEvent.isComposing || event.keyCode === 229;
+    tabPressedRef.current = event.key === "Tab" && !event.ctrlKey && !isComposing;
+    if (event.key !== "Escape" || isComposing) return;
     if (isSearching && event.target instanceof Node && event.currentTarget.contains(event.target)) {
       event.preventDefault();
       event.stopPropagation();
@@ -321,7 +329,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       role="navigation"
       onKeyDown={handleNavKeyDown}
       onBlur={(event) => {
-        if (!isSearching && !event.currentTarget.contains(event.relatedTarget)) {
+        const movedByTab = tabPressedRef.current;
+        tabPressedRef.current = false;
+        // Tabbing out drops a search so it does not cover the focused control. Focus that moves
+        // any other way, such as to a toast or the command palette, keeps the typed text.
+        if ((!isSearching || movedByTab) && !event.currentTarget.contains(event.relatedTarget)) {
           setCompactSearchOpen(false);
         }
       }}
@@ -484,7 +496,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       <SidebarMenu key={environmentId}>
                         <SidebarMenuItem>
                           <SidebarMenuButton
-                            size="lg"
+                            className="h-auto min-h-8"
                             aria-label={mcpIssues.length > 1 ? `${message} (${label})` : message}
                             onClick={() => {
                               setCompactSearchOpen(false);

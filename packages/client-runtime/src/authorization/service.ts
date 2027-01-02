@@ -30,7 +30,7 @@ import {
   type ConnectionAttemptError,
   type DirectDpopConnection,
 } from "../connection/model.ts";
-import { isNearbyAddress } from "../connection/routes.ts";
+import { isLanAddress } from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -156,6 +156,16 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
   }
 >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
 
+/**
+ * What the connect attempt around an authorization has itself just read from an address, while that
+ * still holds. Every direct address counts here, because only that attempt sees it.
+ */
+export const AttemptDescriptor = Context.Reference<
+  (httpBaseUrl: string) => Effect.Effect<Option.Option<ExecutionEnvironmentDescriptor>>
+>("@t3tools/client-runtime/authorization/service/AttemptDescriptor", {
+  defaultValue: () => () => Effect.succeedNone,
+});
+
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 // Then the host is asked as well, and the first of the two to let the device in wins. Early enough
@@ -164,8 +174,9 @@ const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 const RELAY_PATIENCE_MS = 15_000;
 const CLOUD_SESSION_LOAD_GRACE_NANOS = 30_000_000_000n;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
-// A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
-const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
+// A LAN host answers well inside this, so one the device has left frees its attempt sooner. Loopback
+// gets the ordinary timeout: a silent server there is busy, not out of reach.
+const LAN_DESCRIPTOR_TIMEOUT_MS = 3_000;
 
 /** A token with the descriptor its mint read. A cached token has none. */
 type RelayAnswer = "approved" | ManagedRelay.ManagedRelayClientError;
@@ -188,6 +199,12 @@ function mapDpopSocketError(
     ? error
     : mapRemoteDpopEnvironmentError(error, connectionMethod);
 }
+
+/** The host never judged the token: no answer came, or only the tunnel's own error page. */
+const isUndelivered = (error: RemoteEnvironmentAuthError | ConnectionAttemptError) =>
+  error._tag === "RemoteEnvironmentAuthTimeoutError" ||
+  error._tag === "RemoteEnvironmentAuthFetchError" ||
+  (error._tag === "RemoteEnvironmentAuthUndeclaredStatusError" && error.status >= 500);
 
 function approvalPendingError(
   hostLabel: string,
@@ -273,6 +290,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     }) {
       const checked = checkedDescriptors.get(input.httpBaseUrl);
       checkedDescriptors.delete(input.httpBaseUrl);
+      const attempt = yield* (yield* AttemptDescriptor)(input.httpBaseUrl);
+      if (Option.isSome(attempt) && attempt.value.environmentId === input.expectedEnvironmentId) {
+        return attempt.value;
+      }
       // A remembered mismatch still reads again, so a host that answers for the
       // right environment a moment later is not blocked.
       const descriptor =
@@ -283,9 +304,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           : yield* fetchDescriptor(
               input.httpBaseUrl,
               input.connectionMethod,
-              // An SSH forward listens on loopback but reaches a remote host.
-              input.connectionMethod === "direct" && isNearbyAddress(input.httpBaseUrl)
-                ? NEARBY_DESCRIPTOR_TIMEOUT_MS
+              input.connectionMethod === "direct" && isLanAddress(input.httpBaseUrl)
+                ? LAN_DESCRIPTOR_TIMEOUT_MS
                 : undefined,
             ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
@@ -426,7 +446,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     }
   });
 
-  // A token the host or its tunnel turned down is never used again. It stays saved as expired,
+  // A token the host turned down is never used again. It stays saved as expired,
   // because during a relay outage it is what this device renews with.
   const expireRejectedToken = Effect.fnUntraced(function* (
     environmentId: EnvironmentId,
@@ -445,6 +465,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       tokenCacheVersions.set(environmentId, ++tokenCacheVersion);
     }
   });
+
+  // The host refused nothing, so direct addresses go on with the saved token. T3 Connect asks the
+  // relay for a new one, which can name another tunnel.
+  const markTunnelFailed = (token: TokenStore.RemoteDpopAccessToken) =>
+    tokenLock.withPermits(1)(
+      tokenStore.markTunnelFailed(token.environmentId, token.endpoint.httpBaseUrl),
+    );
 
   const obtainBootstrap = Effect.fn("relay.connection.bootstrap.obtain")(function* (
     environmentId: EnvironmentId,
@@ -601,6 +628,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         label: descriptor.label,
         accessToken: access.access_token,
         expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
+        tunnelFailed: false,
       });
       return Option.some<IssuedDpopToken>({
         token,
@@ -714,7 +742,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         yield* readSavedToken,
         (token) =>
           token.expiresAtEpochMs > now + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS &&
-          token.accessToken !== input.rejectedAccessToken,
+          token.accessToken !== input.rejectedAccessToken &&
+          (input.directHttpBaseUrl !== undefined || token.tunnelFailed !== true),
       );
     });
     const selected = yield* tokenLock.withPermits(1)(
@@ -1072,14 +1101,21 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
         }
         yield* assertSession(selected.identity);
-        selected = yield* getDpopToken({
-          ...request,
-          rejectedAccessToken: selected.token.accessToken,
-        });
+        if (isUndelivered(cachedSocket.failure)) {
+          yield* markTunnelFailed(selected.token);
+          selected = yield* getDpopToken(request);
+        } else {
+          selected = yield* getDpopToken({
+            ...request,
+            rejectedAccessToken: selected.token.accessToken,
+          });
+        }
       }
       const socket = yield* openSocket(selected);
       if (Result.isFailure(socket)) {
-        if (endpoint === undefined || socket.failure._tag === "ConnectionBlockedError") {
+        if (endpoint === undefined && isUndelivered(socket.failure)) {
+          yield* markTunnelFailed(selected.token);
+        } else if (endpoint === undefined || socket.failure._tag === "ConnectionBlockedError") {
           yield* tokenLock.withPermits(1)(
             expireRejectedToken(input.expectedEnvironmentId, selected.token.accessToken),
           );

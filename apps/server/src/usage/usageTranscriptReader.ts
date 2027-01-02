@@ -28,6 +28,7 @@ export interface TranscriptFile {
   readonly path: string;
   readonly size: number;
   readonly mtimeMs: number;
+  readonly inode: number;
 }
 
 /** Resume only if the same file's bytes before resumeOffset match the guard hash; rewritten files would corrupt totals. */
@@ -88,13 +89,14 @@ function fnv1a(buffer: Buffer): number {
 export async function listTranscriptFiles(
   roots: readonly string[],
   sinceMs: number,
-  options?: { readonly fileName?: string },
+  options?: { readonly fileName?: string; readonly signal?: AbortSignal },
 ): Promise<{
   readonly files: readonly TranscriptFile[];
   readonly walked: readonly string[];
   readonly failedPaths: number;
 }> {
   const fileName = options?.fileName;
+  const signal = options?.signal;
   let failedPaths = 0;
   let reading = 0;
   const waiting: Array<() => void> = [];
@@ -113,6 +115,7 @@ export async function listTranscriptFiles(
     else await new Promise<void>((resume) => waiting.push(resume));
     let entries;
     try {
+      if (signal?.aborted) return { files: [], links: [] };
       entries = await NodeFSP.readdir(dir, { withFileTypes: true });
     } catch {
       failedPaths += 1;
@@ -121,8 +124,11 @@ export async function listTranscriptFiles(
       // A waiting directory takes over this slot, so the count only drops when none waits.
       const next = waiting.shift();
       if (next === undefined) reading -= 1;
+      // Cancelled walkers skip I/O, so a direct handoff would drain the whole queue in microtasks.
+      else if (signal?.aborted) setImmediate(next);
       else next();
     }
+    signal?.throwIfAborted();
     const found = await Promise.all(
       entries.map(async (entry) => {
         const child = NodePath.join(dir, entry.name);
@@ -154,6 +160,7 @@ export async function listTranscriptFiles(
   const candidates: string[] = [];
   const pending = [...roots];
   for (let index = 0; index < pending.length; index += 1) {
+    signal?.throwIfAborted();
     const dir = pending[index]!;
     let realDir: string;
     try {
@@ -172,11 +179,12 @@ export async function listTranscriptFiles(
   const queue = candidates.entries();
   const statQueued = async (): Promise<void> => {
     for (const [index, path] of queue) {
+      if (signal?.aborted) return;
       try {
         const stats = await statFile(path);
         // Opening a FIFO or device for reading can block forever; stat still follows symlinks.
         if (stats.isFile() && stats.mtimeMs >= sinceMs) {
-          found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
+          found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs, inode: stats.ino };
         }
       } catch (error) {
         if (!isMissing(error)) failedPaths += 1;
@@ -186,6 +194,7 @@ export async function listTranscriptFiles(
   await Promise.all(
     Array.from({ length: Math.min(STAT_CONCURRENCY, candidates.length) }, statQueued),
   );
+  signal?.throwIfAborted();
   return { files: found.filter((file) => file !== undefined), walked: candidates, failedPaths };
 }
 
@@ -530,6 +539,15 @@ function formatHelpersFor<State>(
   };
   formatHelpersCache.set(format, created as unknown as CompiledFormatHelpers<never>);
   return created;
+}
+
+/**
+ * Ignores the device, whose number can change on a reboot or remount and would re-read every
+ * transcript. A bigint stat reports the inode signed, a plain one as an unsigned double.
+ */
+export function isSameInode(fileId: string, inode: number): boolean {
+  const saved = BigInt(fileId.slice(fileId.indexOf(":") + 1));
+  return Number(BigInt.asUintN(64, saved)) === inode;
 }
 
 /** Returns null on read failure or abort; caching it as empty would hide usage until size/mtime changes. */

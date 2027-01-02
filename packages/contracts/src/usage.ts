@@ -113,6 +113,25 @@ export const UsageSource = Schema.Struct({
   message: Schema.NullOr(TrimmedNonEmptyString),
   /** Cached response during refresh; repeat with awaitRefresh for fresh data. */
   refreshing: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * On an account's history, which several environments can read: how many events it has in each
+   * bucket period (`hourStart`, else `day`), before model filtering.
+   */
+  accountEvents: Schema.optionalKey(Schema.Record(Schema.String, NonNegativeInt)),
+  /** On turns this server recorded to fill gaps in the account history at `account`. */
+  accountFill: Schema.optionalKey(
+    Schema.Struct({
+      account: NonBlankString,
+      /** First and last period in which an event could cover the turns bucketed in a period. */
+      spans: Schema.optionalKey(
+        Schema.Record(Schema.String, Schema.Tuple([Schema.String, Schema.String])),
+      ),
+      /** This source's distinct sessions, grouped by the periods they were counted in. */
+      sessions: Schema.Array(
+        Schema.Struct({ count: NonNegativeInt, periods: Schema.Array(Schema.String) }),
+      ),
+    }),
+  ),
 });
 export type UsageSource = typeof UsageSource.Type;
 

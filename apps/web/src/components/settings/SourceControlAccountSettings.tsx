@@ -5,21 +5,20 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   accountRuleChange,
   hostAccountSettings,
-  hostAccountsPatch,
+  hostAccountsUpdate,
   newOverrideAccount,
   projectAccountChoice,
   ruledForge,
 } from "@t3tools/client-runtime/source-control-accounts";
 import { BookMarkedIcon, EyeIcon, EyeOffIcon, PlusIcon, UsersIcon, XIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { environmentProjects } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -31,7 +30,8 @@ import {
   type SourceControlDefinition,
   type SourceControlHostCredentials,
 } from "@t3tools/client-runtime/source-control-clients";
-import { redactedPlaceholder } from "./RedactedSensitiveText";
+import { redactedPlaceholder, type RevealControl } from "./RedactedSensitiveText";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 /** Sentinel select value for "follow the CLI's active login"; logins never contain spaces. */
 const ACTIVE_ACCOUNT = "active cli account";
@@ -246,12 +246,15 @@ export function SourceControlAccountSettings({
   definition,
   credentials,
   auth,
+  accountReveal,
   onSaved,
 }: {
   readonly environmentId: EnvironmentId;
   readonly definition: SourceControlDefinition;
   readonly credentials: SourceControlHostCredentials;
   readonly auth: SourceControlProviderAuth;
+  /** The account named above these settings; the eye button covers it as well. */
+  readonly accountReveal: RevealControl;
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
@@ -260,11 +263,10 @@ export function SourceControlAccountSettings({
   );
   const { label } = definition;
   const { cliName } = credentials;
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: `save ${label} account settings`,
-  });
+  const m = useMessages();
   const [saving, setSaving] = useState(false);
   const [revealed, setRevealed] = useState(false);
+  const anyRevealed = revealed || accountReveal.revealed;
 
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const projects = useAtomValue(environmentProjects.projectsAtom);
@@ -277,12 +279,13 @@ export function SourceControlAccountSettings({
       .map((project) => project.repositoryIdentity),
   );
 
-  const save = async (host: string, change: Parameters<typeof hostAccountsPatch>[3]) => {
+  const save = async (host: string, change: Parameters<typeof hostAccountsUpdate>[3]) => {
     setSaving(true);
-    const result = await updateSettings({
+    const result = await saveEnvironmentSettings(
       environmentId,
-      input: { patch: hostAccountsPatch(definition.kind, hosts, host, change) },
-    });
+      (latest) => hostAccountsUpdate(latest, definition.kind, host, change),
+      m,
+    );
     setSaving(false);
     if (result._tag === "Success") onSaved();
   };
@@ -316,11 +319,16 @@ export function SourceControlAccountSettings({
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          onClick={() => setRevealed((current) => !current)}
-          aria-label={revealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`}
-          aria-pressed={revealed}
+          onClick={() => {
+            setRevealed(!anyRevealed);
+            accountReveal.onRevealedChange(!anyRevealed);
+          }}
+          aria-label={
+            anyRevealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`
+          }
+          aria-pressed={anyRevealed}
         >
-          {revealed ? <EyeOffIcon /> : <EyeIcon />}
+          {anyRevealed ? <EyeOffIcon /> : <EyeIcon />}
         </Button>
       </div>
       {groups.map((entry) => {
@@ -349,7 +357,7 @@ export function SourceControlAccountSettings({
                 checked={enabled}
                 disabled={saving}
                 aria-label={gt`Use ${{ label }} on ${{ host: group.host }}`}
-                onCheckedChange={(checked) => void save(group.host, { enabled: checked })}
+                onCheckedChange={(checked) => void save(group.host, () => ({ enabled: checked }))}
               />
             </div>
             {group.selectable.length > 1 ? (
@@ -363,9 +371,9 @@ export function SourceControlAccountSettings({
                     disabled={disabled}
                     onValueChange={(value) => {
                       if (typeof value !== "string") return;
-                      void save(group.host, {
+                      void save(group.host, () => ({
                         account: value === ACTIVE_ACCOUNT ? null : value,
-                      });
+                      }));
                     }}
                   >
                     <SelectTrigger
@@ -438,7 +446,7 @@ export function SourceControlAccountSettings({
                   size="xs"
                   variant="outline"
                   disabled={saving}
-                  onClick={() => void save(group.host, { account: null })}
+                  onClick={() => void save(group.host, () => ({ account: null }))}
                 >
                   <T>Use active login</T>
                 </Button>
@@ -487,7 +495,9 @@ export function SourceControlAccountSettings({
                     onAdd={(kind, name) => {
                       const account = newOverrideAccount(group, choice, kind, name);
                       if (account === null) return;
-                      void save(group.host, accountRuleChange(choice, kind, name, account));
+                      void save(group.host, (latest) =>
+                        accountRuleChange(latest, kind, name, account),
+                      );
                     }}
                   />
                 </div>
@@ -508,9 +518,8 @@ export function SourceControlAccountSettings({
                             : gt`${{ label }} account for ${{ repository: override.name }} on ${{ host: group.host }}`
                         }
                         onChange={(account) =>
-                          void save(
-                            group.host,
-                            accountRuleChange(choice, override.kind, override.name, account),
+                          void save(group.host, (latest) =>
+                            accountRuleChange(latest, override.kind, override.name, account),
                           )
                         }
                       />
@@ -561,9 +570,7 @@ export function ProjectSourceControlAccountRow({
   );
   const settings = useEnvironmentSettings(environmentId);
   const account = projectAccountChoice(settings, project?.repositoryIdentity, discovery.data);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "save repository account",
-  });
+  const m = useMessages();
   const [saving, setSaving] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
@@ -571,10 +578,7 @@ export function ProjectSourceControlAccountRow({
   const { group, owner, repository, rule, stale } = account;
   const save = async (next: string | null) => {
     setSaving(true);
-    await updateSettings({
-      environmentId,
-      input: { patch: account.patch(settings, next) },
-    });
+    await saveEnvironmentSettings(environmentId, (latest) => account.patch(latest, next), m);
     setSaving(false);
   };
   const { label } = account.definition;

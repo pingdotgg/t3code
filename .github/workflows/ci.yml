@@ -212,6 +212,15 @@ jobs:
           done
           exit "$failed"
 
+      # Runs even when a check above failed, so one run reports both.
+      - name: Require GitHub to credit every co-author
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/co-author-credit.mjs
+
   build:
     permissions:
       contents: read
@@ -959,6 +968,7 @@ jobs:
             !/apps/mobile/assets/
             !/apps/mobile/modules/t3-terminal/Vendor/
             !/apps/mobile/modules/t3-highlights/Vendor/
+            !/apps/mobile/modules/t3-zstd/Vendor/
             !/packages/client-runtime/*
             /packages/client-runtime/package.json
             !/assets/dev/

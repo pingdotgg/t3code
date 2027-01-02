@@ -15,9 +15,45 @@ import {
   projectChangeRequestHost,
   remoteWebOrigin,
 } from "@t3tools/source-control-core/shared/definition";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { icon } from "./icon.ts";
 
-const CHECKOUT_COMMAND = /^(?:(?:fj|gt)\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
+const CHECKOUT_COMMAND = /^(?:(fj|gt)\s+pr|(tea)\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
+
+// The options of each program that only affect the local checkout. tea's `--branch` takes no value.
+const CHECKOUT_OPTIONS = {
+  fj: {
+    skip: /^(?:-S|--ssh(?:=.+)?|--(?:branch-name|identity-file)=.+)$/,
+    skipWithValue: /^(?:--branch-name|-I|--identity-file)$/,
+  },
+  gt: {
+    skip: /^(?:-f|--force|--detach|--update|--branch=.+)$/,
+    skipWithValue: /^(?:-b|--branch)$/,
+  },
+  tea: { skip: /^(?:-b|--branch(?:=.+)?)$/, skipWithValue: null },
+};
+
+function checkoutCommandArgument(input: string) {
+  const command = CHECKOUT_COMMAND.exec(input);
+  if (!command) return null;
+  const program = (command[1] ?? command[2])?.toLowerCase() as keyof typeof CHECKOUT_OPTIONS;
+  const options = CHECKOUT_OPTIONS[program];
+  const args = tokenizeCliArgs(command[3]).values();
+  let reference: string | null = null;
+  for (const arg of args) {
+    if (options.skip.test(arg)) continue;
+    if (options.skipWithValue?.test(arg)) {
+      const value = args.next().value;
+      if (!value || value.startsWith("-")) return null;
+      continue;
+    }
+    // Never drop a repository override and resolve its number against the current project.
+    if (arg.startsWith("-") || reference !== null) return null;
+    reference = arg;
+  }
+  return reference;
+}
+
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/\s]+\/(?:[^/\s]+\/)+[^/\s]+\/pulls\/(\d+)(?:[/?#].*)?$/i;
 
@@ -32,7 +68,7 @@ const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit
 const ROOT_MOUNTED_HOSTS = new Set(["codeberg.org", "gitea.com"]);
 // An owner's own boards are at `/owner/-/projects`, which names no repository.
 const ROOT_MOUNTED_PAGE_PATH =
-  /^\/(?!(?:org|user|-)\/)([^/]+\/(?!-\/)[^/]+)\/(?:src|raw|blame|search|commits?|graph|issues|pulls|compare|releases|tags|branches|labels|milestones|activity|actions|projects|packages|forks|stars|watchers|settings|wiki)(?:\/|$)/u;
+  /^\/(?!(?:org|user|-)\/)([^/]+\/(?!-\/)[^/]+)\/(?:src|raw|media|blame|find|archive|rss|atom|search|commits?|graph|issues|pulls|compare|releases|tags|branches|labels|milestones?|activity|actions|projects|packages|forks|stars|watchers|settings|wiki)(?:\/|$)/u;
 // The repository's own page, which a README heading's link opens with a fragment.
 const REPOSITORY_HOME_PATH =
   /^\/(?!(?:explore|notifications|org|repo|user|-)\/)([^/]+\/[^/]+)\/?$/u;
@@ -150,7 +186,7 @@ export const definition = defineSourceControl({
   githubEmoji: true,
   // Forgejo refuses a change request review without a summary, even with inline comments.
   reviewSummaryRequired: (verdict) => verdict === "request-changes",
-  checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
+  checkoutCommandArgument,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
   checkoutChangeRequestHost: () => null,
   changeRequestHeadRef,
