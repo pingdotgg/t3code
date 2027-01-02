@@ -685,7 +685,8 @@ export const make = Effect.gen(function* () {
               ),
             })),
           ),
-          commits: commits.items.map(forgejoCommit),
+          // Forgejo lists commits newest first; activity commits are oldest first.
+          commits: commits.items.map(forgejoCommit).toReversed(),
           reactions: forgejoReactions(reactions.items, viewer),
         };
       },
