@@ -71,6 +71,7 @@ import { normalizeCodexThreadLoadModelSelection } from "./Adapters/CodexAdapter.
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
@@ -2198,6 +2199,21 @@ it.effect.each([
     runtimeIdleTimeoutMs: 30 * 60_000,
     minutes: 30,
   },
+  {
+    resume: "its own process and idle timeout and an exhausted quota",
+    supportsNativeResume: false,
+    shared: false,
+    runtimeIdleTimeoutMs: 30 * 60_000,
+    quotaResetAt: null,
+    minutes: 2,
+  },
+  {
+    resume: "its own process and a quota about to reset",
+    supportsNativeResume: false,
+    shared: false,
+    quotaResetAt: "1970-01-01T00:01:00.000Z",
+    minutes: 30,
+  },
 ])(
   "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
   ({
@@ -2206,6 +2222,7 @@ it.effect.each([
     runtimeIdleTimeoutMs,
     shared = true,
     viewed,
+    quotaResetAt,
     minutes,
   }) =>
     Effect.gen(function* () {
@@ -2248,6 +2265,31 @@ it.effect.each([
             Effect.void,
           );
           yield* runtime.resumeThread({ providerThread: makeProviderThread(thread) });
+        }
+        if (quotaResetAt !== undefined) {
+          const subscription = yield* runtime.subscribeEvents!();
+          const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+          yield* Queue.offer(queue!, {
+            type: "turn.terminal",
+            driver: CODEX_DRIVER,
+            providerThreadId: idAllocator.derive.providerThread({
+              driver: CODEX_DRIVER,
+              nativeThreadId: "quota-thread",
+            }),
+            providerTurnId: idAllocator.derive.providerTurn({
+              driver: CODEX_DRIVER,
+              nativeTurnId: "quota-turn",
+            }),
+            runOrdinal: 1,
+            failureItemOrdinal: 1,
+            status: "failed",
+            failure: makeProviderFailure({ class: "usage_limit", resetAt: quotaResetAt }),
+            threadDisposition: "reusable",
+          });
+          yield* subscription.events.pipe(
+            Stream.filter((event) => event.type === "turn.terminal"),
+            Stream.runHead,
+          );
         }
         yield* TestClock.adjust(minutes * 60_000 - 1_000);
         assert.isTrue(yield* manager.isLive(providerSessionId));
