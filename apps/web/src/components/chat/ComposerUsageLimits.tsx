@@ -26,6 +26,14 @@ function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
     : driver;
 }
 
+// Whole-token match: "someone@example.com" must not hide "one@example.com".
+function labelNamesEmail(label: string, email: string): boolean {
+  return label
+    .toLowerCase()
+    .split(/[\s()<>,;[\]]+/)
+    .includes(email.toLowerCase());
+}
+
 function AccountSummary({
   account,
   showEmail = false,
@@ -50,7 +58,7 @@ function AccountSummary({
         label
       )}
       {account.plan ? ` · ${account.plan}` : null}
-      {showEmail && account.email && !label.includes(account.email) ? (
+      {showEmail && account.email && !labelNamesEmail(label, account.email) ? (
         <RedactedSensitiveText
           key={account.email}
           value={account.email}
