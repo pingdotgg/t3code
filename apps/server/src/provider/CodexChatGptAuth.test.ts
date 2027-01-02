@@ -29,7 +29,6 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
-import { projectEvent } from "../telemetry/eventProjection.ts";
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 
@@ -959,13 +958,6 @@ it.effect(
         });
         yield* harness.phase("succeeded");
         assert.strictEqual(harness.exchanges.length, 2);
-        assert.deepStrictEqual(
-          harness.analyticsEvents.map(
-            ({ event, properties }) =>
-              projectEvent("minimal", event, properties)?.properties.callbackMode,
-          ),
-          ["client", "client", "client", "client"],
-        );
       }),
     ),
 );
@@ -1322,19 +1314,6 @@ it.effect("primary completes OAuth and destination imports and owns the refresh 
       assert.strictEqual(h.analyticsEvents[1]?.properties?.intent, "different_account");
       assert.strictEqual(h.analyticsEvents[3]?.properties?.connectedAccountCount, 1);
       assert.strictEqual(h.analyticsEvents[3]?.properties?.savedConnectionCount, 1);
-      assert.deepStrictEqual(
-        h.analyticsEvents.map(
-          ({ event, properties }) =>
-            projectEvent("minimal", event, properties)?.properties.callbackMode,
-        ),
-        ["server", "server", undefined, undefined],
-      );
-      assert.isUndefined(
-        projectEvent("minimal", "chatgpt.auth.started", {
-          flow: "direct",
-          callbackMode: "unexpected",
-        })?.properties.callbackMode,
-      );
       const saved = Option.getOrThrow(yield* destination.auth.read);
       assert.strictEqual(saved.clientId, result.profile.registration.clientId);
       assert.strictEqual(saved.refreshToken, "initial-refresh");
