@@ -1886,6 +1886,8 @@ function renderUserMessage(
               : h.div
             )
               .attr("hidden", folded && !foldOpen ? "" : undefined)
+              // apps/web: Space scrolls a focused folded body instead of typing into the prompt.
+              .attr("aria-keyshortcuts", folded ? "Space Shift+Space" : undefined)
               .class(folded ? "max-h-96 overflow-auto px-3 pb-3" : "")
               .children(
                 !mediaAboveText && mediaBlock,
