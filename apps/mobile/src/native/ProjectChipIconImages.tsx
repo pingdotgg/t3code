@@ -11,11 +11,12 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { Component, useSyncExternalStore, type ReactNode } from "react";
 import { Platform, View } from "react-native";
-import Svg, { parse, Rect, SvgAst, Text, type JsxAST } from "react-native-svg";
+import Svg, { Rect, SvgAst, Text, type JsxAST } from "react-native-svg";
 import { inlineStyles } from "react-native-svg/css";
 import { useResolveClassNames } from "uniwind";
 
 import { resolveSvgImageSize } from "../features/threads/markdownImageSize";
+import { parseSvg } from "../lib/parseSvg";
 import {
   countGlyphs,
   projectIconColorClassNames,
@@ -82,7 +83,7 @@ const SVG_DATA_URL_PREFIX = "data:image/svg+xml;base64,";
 
 function svgTile(uri: string, scheme: FaviconColorScheme): TileContent {
   const xml = Result.getOrThrow(Base64.decodeString(uri.slice(SVG_DATA_URL_PREFIX.length)));
-  const ast = parse(resolveSvgColorScheme(xml, scheme), inlineStyles);
+  const ast = parseSvg(resolveSvgColorScheme(xml, scheme), inlineStyles);
   if (!ast) throw new Error("SVG has no root element");
   // The tile overrides width and height. Keep the drawing's coordinate system when it has no viewBox.
   if (!ast.props.viewBox) {
