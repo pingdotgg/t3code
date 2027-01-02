@@ -142,7 +142,7 @@ import {
   combineQueuedCheckNotice,
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
-import { outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
+import { outputRequestProblem, startedByAnswerMessage, wasCutOwingOutput } from "./runOutput.ts";
 import {
   BACKGROUND_WORK_REFUSALS,
   SKILL_REQUIRES_NEW_TURN,
@@ -9821,15 +9821,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runId === null || runId === cut.id ? [] : [runId],
     );
     if (runIds.length === 0) return false;
-    const { runs: answers } = yield* projectionStore.getThreadRecords(cut.threadId, ["runs"], {
-      runIds,
-      includeRestartContinuations: true,
-    });
+    const { runs: answers, turnItems: answerItems } = yield* projectionStore.getThreadRecords(
+      cut.threadId,
+      ["runs", "turnItems"],
+      {
+        runIds,
+        includeRestartContinuations: true,
+        turnItemRunIds: runIds,
+        turnItemTypes: ["user_message"],
+      },
+    );
     // Runs are in ordinal order. Follow only turns started by answers, not unrelated
     // turns that took an answer as a steer.
     const answerRunIds = new Set<RunId>();
     for (const run of answers) {
-      const answered = run.outputSchema !== undefined && messageIds.includes(run.userMessageId);
+      const answered =
+        run.outputSchema !== undefined && startedByAnswerMessage(run, messageIds, answerItems);
       const resumed =
         run.restartContinuationOfRunId !== undefined &&
         answerRunIds.has(run.restartContinuationOfRunId);
@@ -17362,6 +17369,73 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Run ${command.runId} was stopped and takes no result.`,
       });
+    }
+    // Reconcile ownership under the thread lock so a stale submission for a completed-empty or
+    // waiting run cannot accept a result after a later run or answer already took it over.
+    if (!claimsOutput(run)) {
+      const { runs } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"])
+        .pipe(mapDispatchError(command));
+      const superseded = runs.some(
+        (candidate) =>
+          candidate.ordinal > run.ordinal &&
+          candidate.outputSchema !== undefined &&
+          candidate.status !== "queued" &&
+          !cancelledBeforeStart(candidate),
+      );
+      if (superseded) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Run ${command.runId} no longer owes a result because a later run took it over.`,
+        });
+      }
+      const cuts: Array<OrchestrationV2Run> = [];
+      const visited = new Set<RunId>([run.id]);
+      let root = run;
+      while (root.restartContinuationOfRunId !== undefined) {
+        const parent = runs.find((candidate) => candidate.id === root.restartContinuationOfRunId);
+        if (parent === undefined || visited.has(parent.id)) break;
+        visited.add(parent.id);
+        if (wasCutOwingOutput(parent)) cuts.push(parent);
+        root = parent;
+      }
+      if (runs.some(wasCutOwingOutput)) {
+        let rootMessageId: MessageId | undefined = root.userMessageId.startsWith("async-answer:")
+          ? root.userMessageId
+          : undefined;
+        if (rootMessageId === undefined) {
+          const { turnItems } = yield* projectionStore
+            .getThreadRecords(command.threadId, ["turnItems"], {
+              turnItemRunIds: [root.id],
+              turnItemTypes: ["user_message"],
+            })
+            .pipe(mapDispatchError(command));
+          rootMessageId = turnItems.find(
+            (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+              item.type === "user_message" &&
+              (item.inputIntent === "turn_start" || item.inputIntent === "queued_turn") &&
+              item.messageId.startsWith("async-answer:"),
+          )?.messageId;
+        }
+        if (rootMessageId !== undefined) {
+          const answeredCut = yield* cutRunAnsweredBy(command.threadId, runs, rootMessageId).pipe(
+            mapDispatchError(command),
+          );
+          if (answeredCut !== undefined && !visited.has(answeredCut.id)) {
+            cuts.push(answeredCut);
+          }
+        }
+      }
+      for (const cut of cuts) {
+        if (yield* cutRunIsCarriedOn(cut).pipe(mapDispatchError(command))) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Run ${command.runId} no longer owes a result because another run took it over.`,
+          });
+        }
+      }
     }
     const now = yield* DateTime.now;
     yield* emit(

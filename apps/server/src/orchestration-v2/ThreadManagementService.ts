@@ -111,7 +111,12 @@ import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
-import { checkOutput, outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
+import {
+  checkOutput,
+  outputRequestProblem,
+  startedByAnswerMessage,
+  wasCutOwingOutput,
+} from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 /** The run without lost work of runs the wait is not for, which is only recorded on it. */
@@ -1588,10 +1593,14 @@ const make = Effect.gen(function* () {
       );
       if (runIds.length === 0) return undefined;
       const runs = yield* readRunsWith(runIds);
+      const { turnItems: answerItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
+        turnItemRunIds: runIds,
+        turnItemTypes: ["user_message"],
+      });
       // A queued answer takes on the owed result only once it starts.
       const answers = runs.filter(
         (run) =>
-          messageIds.includes(run.userMessageId) &&
+          startedByAnswerMessage(run, messageIds, answerItems) &&
           (run.outputSchema !== undefined || run.status === "queued"),
       );
       const answer = answers.find((run) => run.output !== undefined) ?? answers.at(-1);

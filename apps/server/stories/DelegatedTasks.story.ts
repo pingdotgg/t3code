@@ -886,6 +886,36 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     );
   });
 
+  it.effect("answering another question steers an answer run that was restarted in place", () => {
+    const thread = Thread.ref("restarted-answer");
+    const outputSchema = { type: "object" };
+    return autoContinueStory(
+      Story.runningTurn(thread, "get ready"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
+      Story.turnStarts(thread, /ask for a color/),
+      askQuestion(thread, "color"),
+      askQuestion(thread, "size"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /./),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
+      Story.turnStarts(thread, /Teal/),
+      Story.when(Thread.restart(thread, "actually use navy")),
+      Story.call(Provider.interruptTurn, { threadId: thread }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.turnStarts(thread, /actually use navy/),
+      Story.when(Thread.respond(thread, "size", { answers: { size: "Large" } })),
+      Story.call(Provider.steerTurn, { threadId: thread }),
+      Story.succeed(Provider.steerTurn),
+      Story.projection(thread, (p) => {
+        assert.lengthOf(p.runs, 4);
+        assert.deepEqual(p.runs[3]?.outputSchema, outputSchema);
+      }),
+    );
+  });
+
   it.effect("[PR #15323] settles a restart-cancelled child when continuation is disabled", () => {
     const parent = Thread.ref("no-cont-child-parent");
     const child = Thread.ref("no-cont-child-worker");

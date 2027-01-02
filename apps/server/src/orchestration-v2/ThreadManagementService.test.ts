@@ -40,6 +40,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Scheduler from "effect/Scheduler";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -1252,6 +1253,72 @@ it.effect("waitForThread follows a retried continuation past the cut run's open 
       run: { id: retry.id },
     });
   }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect(
+  "submitRunOutput rejects a stale continuation submission after an answer claims the schema",
+  () =>
+    Effect.gen(function* () {
+      const { threads, orchestrator, sink, now, thread, continuation, outputSchema } =
+        yield* runCutOnQuestion;
+      const providerThread = makeProviderThread(
+        thread.id,
+        ProviderThreadId.make("provider-thread:active"),
+        now,
+      );
+      const active = makeRun(thread.id, RunId.make("active"), now, {
+        ordinal: 3,
+        status: "running",
+        completedAt: null,
+        providerThreadId: providerThread.id,
+      });
+      yield* sink.write({
+        events: [
+          providerThreadUpdatedEvent("active-provider-thread", providerThread),
+          runEvent("continued", "run.created", continuation),
+          runEvent("active", "run.created", active),
+        ],
+      });
+      const dispatch = orchestrator.dispatch;
+      let raced = false;
+      let answered = false;
+      vi.spyOn(orchestrator, "dispatch").mockImplementation((command) => {
+        if (!raced && command.type === "run.output.submit") {
+          raced = true;
+          return dispatch({
+            type: "runtime-request.respond",
+            commandId: CommandId.make("answer-race"),
+            threadId: thread.id,
+            requestId: RuntimeRequestId.make("request:color"),
+            answers: { color: "Teal" },
+          }).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                answered = true;
+              }),
+            ),
+            Effect.andThen(dispatch(command)),
+          );
+        }
+        return dispatch(command);
+      });
+      const result = yield* threads
+        .submitRunOutput({
+          threadId: thread.id,
+          commandId: CommandId.make("submit-stale"),
+          json: '{"color":"Teal"}',
+        })
+        .pipe(Effect.result);
+      expect(raced).toBe(true);
+      expect(answered).toBe(true);
+      expect(Result.isFailure(result)).toBe(true);
+      const runs = (yield* orchestrator.getThreadProjection(thread.id)).runs;
+      expect(runs.find((run) => run.id === continuation.id)?.output).toBeUndefined();
+      const answer = runs.find(
+        (run) => run.userMessageId === MessageId.make("async-answer:request:color"),
+      );
+      expect(answer).toMatchObject({ status: "queued", outputSchema });
+    }).pipe(Effect.provide(makeLayer())),
 );
 
 it.effect.each(["dismissed", "stopped"] as const)(
