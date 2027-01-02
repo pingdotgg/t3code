@@ -29,6 +29,8 @@ Declining an action does not end the turn. Copilot is told you declined and carr
 
 Company policies and sandbox escapes can still require approval in Full access. Project hooks, language servers and project MCP servers can run in Full access or after trusting the repository in Copilot CLI. Review them before granting trust.
 
+If your Copilot CLI can't check repository trust before loading extensions, T3 Code turns them off for the session. Update the CLI to remove this restriction.
+
 **Stop** ends background agents. Close a conversation in the Copilot CLI before resuming it here.
 
 ## Coming from the ACP Registry

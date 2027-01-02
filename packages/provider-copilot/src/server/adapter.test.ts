@@ -24,7 +24,9 @@ import {
 } from "./fakeCopilotSdk.ts";
 import { copilotProviderModels } from "./models.ts";
 import {
+  COPILOT_ISOLATED_SESSION,
   CopilotSdk,
+  copilotCall,
   copilotEnvironmentProvider,
   copilotInstanceEnvironment,
   type CopilotMessageOptions,
@@ -1185,6 +1187,78 @@ describe("CopilotAdapter", () => {
           yield* thread.turn(text, { inlineContextLength: text.length - userText.length });
           assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
           assert.notInclude(sent[1]?.prompt, "DEPLOY INSTRUCTIONS");
+        }),
+      ),
+    );
+
+    it.effect("keeps helpers isolated and disables extensions on older Copilot runtimes", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const unknownOption = (name: string) =>
+            Object.assign(new Error(`Unknown session option '${name}'`), { code: -32602 });
+          const client = CopilotClient.prototype;
+          const session = {
+            sessionId: "test-session",
+            sendAndWait: async () => ({ data: { content: "Title" } }),
+            disconnect: async () => {},
+          };
+          const create = vi.spyOn(client, "createSession").mockResolvedValue(session as never);
+          const resume = vi.spyOn(client, "resumeSession").mockResolvedValue(session as never);
+          const spies = [
+            create,
+            resume,
+            vi.spyOn(client, "start").mockResolvedValue(undefined),
+            vi.spyOn(client, "stop").mockResolvedValue(undefined as never),
+            vi.spyOn(client, "deleteSession").mockResolvedValue(undefined),
+            vi.spyOn(client, "rpc", "get").mockReturnValue({
+              mcp: { discover: async () => ({ servers: [{ name: "local" }] }) },
+            } as never),
+          ];
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              for (const spy of spies) spy.mockRestore();
+            }),
+          );
+          const copilot = yield* (yield* CopilotSdk).open({
+            binaryPath: process.execPath,
+            environment: {},
+            cwd: CWD,
+          });
+          create.mockRejectedValueOnce(unknownOption("hooks.enableHostHooks"));
+          const title = yield* Effect.promise(() =>
+            copilot.complete(COPILOT_ISOLATED_SESSION, { prompt: "Title" }),
+          );
+          assert.equal(title, "Title");
+          assert.isFalse(create.mock.calls[0]?.[0].hooks?.enableHostHooks);
+          const helper = create.mock.calls[1]?.[0];
+          assert.deepEqual(helper?.hooks, { enableRepositoryHooks: false });
+          assert.isFalse(helper?.enableConfigDiscovery);
+          assert.deepEqual(helper?.mcp?.disabledServers, ["github-mcp-server", "local"]);
+          assert.isTrue(helper?.github?.fetchManagedSettings);
+
+          resume.mockRejectedValueOnce(unknownOption("extensions.requireRepositoryTrust"));
+          yield* Effect.promise(() =>
+            copilot.resumeSession(session.sessionId, {
+              extensions: { requireRepositoryTrust: true },
+            }),
+          );
+          assert.isTrue(resume.mock.calls[0]?.[1].extensions?.requireRepositoryTrust);
+          assert.deepEqual(resume.mock.calls[1]?.[1].extensions, { enabled: false });
+          assert.isTrue(resume.mock.calls[1]?.[1].github?.fetchManagedSettings);
+
+          for (const [rejected, options] of [
+            [unknownOption("github.fetchManagedSettings"), COPILOT_ISOLATED_SESSION],
+            [
+              unknownOption("hooks.enableHostHooks"),
+              { ...COPILOT_ISOLATED_SESSION, enableConfigDiscovery: true },
+            ],
+          ] as const) {
+            create.mockRejectedValueOnce(rejected);
+            const failure = yield* Effect.flip(
+              copilotCall("complete", () => copilot.complete(options, { prompt: "Title" })),
+            );
+            assert.strictEqual(failure.cause, rejected);
+          }
         }),
       ),
     );
