@@ -3,6 +3,9 @@ package expo.modules.t3voicetranscription
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.log10
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -10,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,8 +21,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
+private val ZERO_READ_RETRY_DELAY = 10.milliseconds
+private val ZERO_READ_STALL_TIMEOUT = 2500.milliseconds
+
 internal interface PcmCaptureSource {
   val capacityBytes: Int
+  val isActive: Boolean get() = true
 
   fun start()
 
@@ -33,7 +41,8 @@ internal data class CaptureProgress(val bytes: Long = 0L, val finished: Boolean 
 
 internal class LivePcmCapture(
   private val source: PcmCaptureSource,
-  val file: File
+  val file: File,
+  private val clock: TimeSource = TimeSource.Monotonic
 ) {
   @Volatile private var worker: Job? = null
   private val completion = CompletableDeferred<Result<Unit>>()
@@ -92,6 +101,7 @@ internal class LivePcmCapture(
   private suspend fun captureChunks(seconds: Double) {
     val buffer = ByteArray(3200)
     var drained = 0
+    var stalledSince: TimeMark? = null
     file.outputStream().use { stream ->
       while (true) {
         currentCoroutineContext().ensureActive()
@@ -104,9 +114,17 @@ internal class LivePcmCapture(
           "The microphone returned incomplete audio."
         }
         if (count == 0) {
-          requireCompleteAudio(draining || stopping) { "The microphone stopped supplying audio." }
-          break
+          if (draining || stopping) break
+          // Android blocking AudioRecord.read() can return 0 transiently during route setup or
+          // audio-focus/HAL hiccups; retry briefly while the AudioRecord remains active.
+          val since = stalledSince ?: clock.markNow().also { stalledSince = it }
+          requireCompleteAudio(source.isActive && since.elapsedNow() < ZERO_READ_STALL_TIMEOUT) {
+            "The microphone stopped supplying audio."
+          }
+          delay(ZERO_READ_RETRY_DELAY)
+          continue
         }
+        stalledSince = null
         if (draining) {
           drained += count
           requireCompleteAudio(drained <= source.capacityBytes + buffer.size) {
