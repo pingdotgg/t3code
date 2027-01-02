@@ -3,6 +3,7 @@ import {
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   decodeStoredServerConfig,
   HOME_SHELL_VERSION,
+  HostYield,
   isServerConfigDigest,
   decodeStoredThreadSnapshot,
   Persistence,
@@ -15,7 +16,7 @@ import {
   makeThreadCacheWriteOrder,
   storedThreadIsOlderThan,
   writeHomeShell,
-  yieldToHostTimer,
+  yieldToHost,
 } from "@t3tools/client-runtime/platform";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
@@ -39,7 +40,9 @@ import {
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
 
-const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
+const yieldToScrollIdle = yieldToHost.pipe(Effect.andThen(waitUntilScrollIdle));
+// Only saves wait until scrolling stops, not everything that yields.
+const encodeWhileIdle = Effect.updateService(HostYield, Effect.andThen(waitUntilScrollIdle));
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 /** Shells stored without a home row, as by an older app version, get one once the launch is over. */
@@ -236,9 +239,9 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
   attachProjectFaviconDatabase(database, launchFresh);
   // A list asks for its icons itself once it is there. Reading them all before that held up the app.
   void launchFresh().then(() => projectFaviconDatabaseCache.hydrate());
-  const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
-    yieldToHost: yieldToScrollIdle,
-  });
+  const encodeShell = makeStoredShellSnapshotEncoder();
+  const encodeStoredShellSnapshot = (stored: Parameters<typeof encodeShell>[0]) =>
+    encodeShell(stored).pipe(encodeWhileIdle);
   const encodeStoredServerConfig = makeStoredServerConfigEncoder();
   const serverConfigs = makeSharedServerConfigs<Persistence.ConnectionPersistenceError>(
     (environmentId) => database.cacheRevision(environmentId, "server-config"),
@@ -295,10 +298,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
         ),
       ),
     );
-  const encodeThreadText = makeStoredThreadSnapshotEncoder({
-    format: "compact",
-    yieldToHost: yieldToScrollIdle,
-  });
+  const encodeThreadText = makeStoredThreadSnapshotEncoder({ format: "compact" });
   const packThread = (text: string) =>
     Effect.tryPromise({
       try: () => compress(text),
@@ -306,6 +306,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     });
   const encodeStoredThreadSnapshot = (stored: Parameters<typeof encodeThreadText>[0]) =>
     encodeThreadText(stored).pipe(
+      encodeWhileIdle,
       Effect.flatMap((text) => Effect.transposeOption(Option.map(text, packThread))),
     );
   const threadWriteOrder = makeThreadCacheWriteOrder();

@@ -307,6 +307,9 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsLabs: [
     msg({ context: "settings search keyword" })`beta`,
     msg({ context: "settings search keyword" })`background compaction`,
+    msg("Thread groups"),
+    msg("Guest links"),
+    msg("Workflows"),
     msg("Delete old tool calls"),
   ],
   SettingsEnvironmentMaintenance: [

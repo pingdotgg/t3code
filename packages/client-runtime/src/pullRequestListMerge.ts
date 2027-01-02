@@ -102,12 +102,13 @@ export function mergePullRequestLists(
       );
     }
     for (const entry of answer.entries) {
-      const held = entries.get(entry.url);
+      const key = entry.url.toLowerCase();
+      const held = entries.get(key);
       if (
         held === undefined ||
         (held.environmentId === environmentId && comparePullRequestsByRecency(entry, held) < 0)
       ) {
-        entries.set(entry.url, { ...entry, environmentId });
+        entries.set(key, { ...entry, environmentId });
       }
     }
     errors.push(...answer.errors.map((error) => ({ ...error, environmentId })));

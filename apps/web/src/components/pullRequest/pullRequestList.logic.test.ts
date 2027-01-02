@@ -356,7 +356,15 @@ describe("partitioning with the hosts' own priority reads", () => {
       viewerReviewRequested: true,
       updatedAt: "2026-06-02T00:00:00Z",
     });
-    const groups = partitionPullRequestsWithPriority([], [both], [both, requestedOlder, requested]);
+    const respelled = (row: typeof both) => ({
+      ...row,
+      url: row.url.replace("pingdotgg", "PingDotGG"),
+    });
+    const groups = partitionPullRequestsWithPriority(
+      [respelled(requested), respelled(both)],
+      [both],
+      [respelled(both), requestedOlder, requested],
+    );
     expect(groups.map((group) => group.key)).toEqual(["authored", "reviewRequested"]);
     expect(groups[0]!.entries.map((item) => item.number)).toEqual([1]);
     expect(groups[1]!.entries.map((item) => item.number)).toEqual([2, 3]);
@@ -432,7 +440,10 @@ describe("merging the environments' own listings", () => {
     const rows = reverse ? [newer, older] : [older, newer];
     const merged = mergePullRequestLists([
       ...rows.map((row) => [ENV_1, answer({ entries: [row] })] as const),
-      [ENV_2, answer({ entries: [older] })],
+      [
+        ENV_2,
+        answer({ entries: [{ ...older, url: older.url.replace("pingdotgg", "PingDotGG") }] }),
+      ],
     ]);
     expect(merged?.entries).toEqual([{ ...newer, environmentId: ENV_1 }]);
   });
