@@ -471,14 +471,15 @@ export function useComposerSend(input: ComposerSendInput) {
 
   // After a wait the composer can show another draft: another thread's, a question's answer, or a
   // queued message opened for an edit. Then only the store takes the prompt.
-  const writeToEditor = (
-    prompt: string,
-    cursorState?: { readonly cursor: number; readonly detectTrigger: boolean },
-  ) => {
+  const writeToEditor = (prompt: string, options?: { readonly detectTrigger: boolean }) => {
     const composer = composerRef.current;
     if (composer?.getAttachmentTargetKey() !== composerTargetKey(composerDraftTarget)) return false;
     promptRef.current = prompt;
-    composer.resetCursorState({ prompt, ...cursorState });
+    composer.resetCursorState({
+      prompt,
+      cursor: collapseExpandedComposerCursor(prompt, prompt.length),
+      ...options,
+    });
     return true;
   };
   const onSend = async (
@@ -842,11 +843,11 @@ export function useComposerSend(input: ComposerSendInput) {
           if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
         }
         if (!startedOk) {
-          const restoredPrompt =
+          writeToEditor(
             useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ??
-            promptAtSend;
-          const cursor = collapseExpandedComposerCursor(restoredPrompt, restoredPrompt.length);
-          writeToEditor(restoredPrompt, { cursor, detectTrigger: true });
+              promptAtSend,
+            { detectTrigger: true },
+          );
         }
         return;
       }
@@ -2020,11 +2021,7 @@ export function useComposerSend(input: ComposerSendInput) {
       } else {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
         if (wasFollowUpDraft) markFollowUpDraft(composerDraftTarget);
-        const cursor = collapseExpandedComposerCursor(
-          sendSnapshot.draftText,
-          sendSnapshot.draftText.length,
-        );
-        if (writeToEditor(sendSnapshot.draftText, { cursor, detectTrigger: true })) {
+        if (writeToEditor(sendSnapshot.draftText, { detectTrigger: true })) {
           composerImagesRef.current = retryComposerImages;
           composerFilesRef.current = composerFilesSnapshot;
           composerTerminalContextsRef.current = composerTerminalContextsSnapshot;

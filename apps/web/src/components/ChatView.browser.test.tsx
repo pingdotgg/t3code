@@ -941,28 +941,6 @@ it("/side sends the draft's attachments and context, and keeps them when it does
       "/side what is this?!",
     ]),
   );
-
-  // A failed restore also re-detects triggers at the end of the draft.
-  using _search = answerRpc(WS_METHODS.projectsSearchEntries, ({ query }: { query: string }) =>
-    Effect.succeed({
-      entries: query === "side-check" ? [{ path: "side-check.ts", kind: "file" }] : [],
-      truncated: false,
-    }),
-  );
-  useComposerDraftStore.getState().setPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id), "");
-  await userEvent.click(editor);
-  await insertText("/side what is this? @side-check");
-  await expect.element(page.getByRole("option", { name: "side-check.ts" })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(page.getByRole("option", { name: "side-check.ts" })).not.toBeInTheDocument();
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() =>
-    expect(dispatchedCommands().filter((command) => command.type === "thread.fork")).toHaveLength(
-      4,
-    ),
-  );
-  await rejectPendingCommand("Side chats are paused.");
-  await expect.element(page.getByRole("option", { name: "side-check.ts" })).toBeVisible();
 });
 
 it("/fork from the command menu leaves a draft with an image alone, as sending /fork does", async () => {

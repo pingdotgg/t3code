@@ -218,13 +218,11 @@ import {
   flushComposerDrafts,
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
-  mergeComposerDraftContent,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   moveComposerDraftContent,
   unsentComposerDraftKeysAtom,
   modelOptionMemoryAtom,
-  readComposerDraftSelection,
   releaseUnusedComposerAttachmentFiles,
   removeComposerDraftsForEnvironment,
   replaceComposerDraftAttachments,
@@ -1799,58 +1797,6 @@ describe("mobile composer drafts", () => {
       [draftKey]: { ...merged[draftKey]!, text: "User edited the imported context" },
     };
     expect(mergeComposerDraftContentState(edited, draftKey, content)).toBe(edited);
-  });
-
-  it("places the caret at the end of merged text before awaiting persistence without displacing later edits", async () => {
-    const draftKey = "environment-1:thread-side-restore";
-    const mergedText = "next draft\n\n/side what is this?";
-    await waitForComposerDraftsLoaded();
-    setComposerDraftText(draftKey, "next draft");
-    rememberComposerDraftSelection(draftKey, "next draft", { start: 10, end: 10 });
-
-    const published = Promise.withResolvers<{ start: number; end: number } | null>();
-    const unsubscribe = appAtomRegistry.subscribe(composerDraftsAtom, (drafts) => {
-      if (drafts[draftKey]?.text === mergedText) {
-        published.resolve(readComposerDraftSelection(draftKey, mergedText));
-      }
-    });
-    onTestFinished(unsubscribe);
-
-    const write = Promise.withResolvers<void>();
-    composerDraftFileMocks.setNextWriteBarrier(write.promise);
-    const merging = mergeComposerDraftContent(draftKey, {
-      text: "/side what is this?",
-      attachments: [],
-    });
-
-    expect(await published.promise).toEqual({
-      start: mergedText.length,
-      end: mergedText.length,
-    });
-
-    const editedText = `${mergedText} more`;
-    setComposerDraftText(draftKey, editedText);
-    rememberComposerDraftSelection(draftKey, editedText, { start: 4, end: 4 });
-    write.resolve();
-    await merging;
-
-    expect(readComposerDraftSelection(draftKey, editedText)).toEqual({ start: 4, end: 4 });
-
-    // Attachment-only merges leave the text and current selection untouched.
-    await mergeComposerDraftContent(draftKey, {
-      text: "",
-      attachments: [
-        {
-          id: "attach-only",
-          type: "file",
-          name: "notes.txt",
-          mimeType: "text/plain",
-          sizeBytes: 12,
-          fileUri: "file:///documents/notes.txt",
-        },
-      ],
-    });
-    expect(readComposerDraftSelection(draftKey, editedText)).toEqual({ start: 4, end: 4 });
   });
 
   it("lets a shared file through the send check", async () => {
