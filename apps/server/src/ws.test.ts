@@ -1197,16 +1197,29 @@ it.effect(
         { kind: "synchronized", throughSequence: afterLongFiltered, eventLogId: store.eventLogId },
       ]);
 
-      // Oversize event replay falls back to verified changed-key replay when covered, or refuses when not.
+      // The same 900-message gap fits in the ring but exceeds the 8 MiB replay budget.
+      const oversizeAfter = afterLongFiltered - 900;
+      const recent = new RecentEvents(oversizeAfter);
+      const text = "x".repeat(10 * 1024);
+      recent.publish(
+        store.recent
+          .all(oversizeAfter, afterLongFiltered)!
+          .map((entry) =>
+            "event" in entry && entry.event.type === "message.updated"
+              ? { ...entry, event: { ...entry.event, payload: { ...entry.event.payload, text } } }
+              : entry,
+          ),
+      );
+      assert.lengthOf(recent.all(oversizeAfter, afterLongFiltered)!, 900);
       const oversizeStore: OrchestrationEventStore.OrchestrationEventStore["Service"] = {
         ...store,
         streamProjectedApplicationEvents: () => Stream.empty,
-        recent: new RecentEvents(Number.MAX_SAFE_INTEGER),
+        recent,
       };
       const oversizeCovered = Array.from(
         yield* runShell(
           {
-            afterSequence: afterSecondGap,
+            afterSequence: oversizeAfter,
             httpSnapshotFallback: true,
             requestCompletionMarker: true,
           },
@@ -1216,6 +1229,11 @@ it.effect(
       assert.deepEqual(oversizeCovered, [
         { kind: "synchronized", throughSequence: afterLongFiltered, eventLogId: store.eventLogId },
       ]);
+      const oversizeRefused = yield* runShell(
+        { afterSequence: oversizeAfter, httpSnapshotFallback: true, requestCompletionMarker: true },
+        { ...oversizeStore, shellChangesAfter: () => Effect.undefined },
+      );
+      assert.deepEqual(Array.from(oversizeRefused), [{ kind: "snapshot-required" }]);
 
       // Evicting the cursor from ShellChangeLog (> 50 distinct keys) forces snapshot-required or an
       // authoritative snapshot without throughSequence.
@@ -1259,17 +1277,6 @@ it.effect(
         evictedSnapshot.map((item) => (item.kind === "synchronized" ? item : { kind: item.kind })),
         [{ kind: "snapshot" }, { kind: "synchronized", eventLogId: store.eventLogId }],
       );
-      const oversizeEvicted = Array.from(
-        yield* runShell(
-          {
-            afterSequence: afterLongFiltered,
-            httpSnapshotFallback: true,
-            requestCompletionMarker: true,
-          },
-          oversizeStore,
-        ),
-      );
-      assert.deepEqual(oversizeEvicted, [{ kind: "snapshot-required" }]);
       // The client has already seen the last event, but its save was refused.
       const cursor = yield* store.latestApplicationSequence;
       const live = yield* runShell(

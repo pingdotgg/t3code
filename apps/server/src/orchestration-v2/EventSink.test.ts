@@ -958,6 +958,24 @@ describe("EventSinkV2 batching and isolation", () => {
           [node],
         );
         assert.deepEqual((yield* store.getThreadProjection(threadId)).nodes, [node]);
+        // A flush can split a provider's node update from its matching item update.
+        const other = { ...node, id: NodeId.make("node:other-step") };
+        yield* sink.write({
+          events: [
+            turnItemUpdatedEvent("step:other-item", {
+              ...item,
+              id: TurnItemId.make("item:other-step"),
+              nodeId: other.id,
+              providerThreadId: attempt.providerThreadId,
+            }),
+            nodeUpdatedEvent("step:other-node", other),
+          ],
+        });
+        yield* store.getThreadSnapshot(threadId);
+        assert.deepEqual(
+          (yield* store.getThreadRecords(threadId, ["nodes"], { nodeIds: [other.id] })).nodes,
+          [other],
+        );
         yield* sink.write({
           events: [
             {
@@ -984,7 +1002,10 @@ describe("EventSinkV2 batching and isolation", () => {
           ],
         });
         assert.lengthOf(yield* stored, 1);
-        assert.deepEqual((yield* store.getThreadProjection(threadId)).nodes, [node]);
+        assert.sameDeepMembers(
+          [...(yield* store.getThreadProjection(threadId)).nodes],
+          [node, other],
+        );
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

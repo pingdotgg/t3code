@@ -3990,6 +3990,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "node.updated": {
               const payloadJson = encoded ?? (yield* encodeNodePayload(event.payload));
               const payload = parseEncodedPayload(payloadJson);
+              const startedAt = nullableStringField(payload, "startedAt");
+              const completedAt = nullableStringField(payload, "completedAt");
               const insert = sql`
               INSERT INTO orchestration_v2_projection_nodes (
                 node_id,
@@ -4011,8 +4013,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.rootNodeId},
                 ${event.payload.kind},
                 ${event.payload.status},
-                ${nullableStringField(payload, "startedAt")},
-                ${nullableStringField(payload, "completedAt")},
+                ${startedAt},
+                ${completedAt},
                 ${payloadJson}
             `;
               // Items are saved first. Keep an existing node, and omit only an exact step
@@ -4020,6 +4022,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const node = event.payload;
               const storeNode =
                 buffered &&
+                node.parentNodeId === node.rootNodeId &&
                 !node.countsForRun &&
                 node.runtimeRequestId === null &&
                 node.checkpointScopeId === null
@@ -4032,6 +4035,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND CASE WHEN item.type IN ('assistant_message', 'reasoning')
                         THEN item.type ELSE 'tool_call' END = ${node.kind}
                       AND item.status = ${node.status} AND attempt.root_node_id = ${node.rootNodeId}
+                      AND item.provider_thread_id IS ${node.providerThreadId}
+                      AND item.provider_turn_id IS ${node.providerTurnId}
+                      AND item.payload_json -> '$.nativeItemRef' IS (${payloadJson} -> '$.nativeItemRef')
+                      AND json_extract(item.payload_json, '$.startedAt') IS ${startedAt}
+                      AND json_extract(item.payload_json, '$.completedAt') IS ${completedAt}
                       AND attempt.attempt_ordinal = 1 AND attempt.status <> 'superseded'
                       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts
                         WHERE run_id = item.run_id AND attempt_ordinal > 1)
