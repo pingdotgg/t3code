@@ -15207,7 +15207,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               new ProviderAdapter.ProviderAdapterOpenSessionError({
                 driver,
                 providerSessionId: input.providerSessionId,
-                ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
+                ...(flavor.requiresSignIn?.(cause) === true ||
+                AcpSessionRuntime.isAcpSignInUnfinished(cause)
+                  ? { requiresSignIn: true }
+                  : {}),
                 cause,
               }),
           ),

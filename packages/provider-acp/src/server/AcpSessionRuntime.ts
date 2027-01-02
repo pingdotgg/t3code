@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -68,8 +69,9 @@ export type AcpSessionRuntimeEvent =
 
 // A live child that never answers the handshake would otherwise hold the start open forever.
 const startupRequestTimeout = Duration.seconds(90);
-// An agent that asked the user something during sign-in can wait for their browser after the answer.
-const interactiveSignInTimeout = Duration.minutes(10);
+// An agent that asks for sign-in may open a browser and answer only once the user is done. Longer
+// than the ten minutes that a sign-in link shown by T3 Code stays valid.
+const requiredSignInTimeout = Duration.minutes(15);
 const cancelTimeout = Duration.seconds(15);
 const maxStartupMetadataUpdates = 32;
 // Antigravity can emit an accepted 16 KiB Google authorization URL on stderr.
@@ -177,9 +179,19 @@ export function selectAcpAgentAuthMethod(
   return authMethods?.find((method) => method.type === undefined || method.type === "agent");
 }
 
+const isAcpError = Schema.is(EffectAcpErrors.AcpError);
+const isAcpTransportError = Schema.is(EffectAcpErrors.AcpTransportError);
+
 function isAcpAuthenticationRequired(error: EffectAcpErrors.AcpError): boolean {
   return error._tag === "AcpRequestError" && error.code === -32000;
 }
+
+/** The agent asked for a sign-in that nobody finished. Starting again would only ask again. */
+export const isAcpSignInUnfinished = (error: unknown): boolean =>
+  isAcpTransportError(error) &&
+  error.method === "authenticate" &&
+  isAcpError(error.cause) &&
+  isAcpAuthenticationRequired(error.cause);
 
 export const acceptsHttpMcpServers = (
   initializeResult: EffectAcpSchema.InitializeResponse,
@@ -536,22 +548,24 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const logRequest = (event: AcpSessionRequestLogEvent) =>
     options.requestLogger ? options.requestLogger(event) : Effect.void;
 
-  const startupTimeoutError = (method: string) =>
-    new EffectAcpErrors.AcpTransportError({
-      operation: "call-rpc",
-      method,
-      detail: `${method} timed out waiting for RPC response`,
-      cause: undefined,
-    });
-
   const withStartupTimeout = <A>(
     method: string,
     effect: Effect.Effect<A, EffectAcpErrors.AcpError>,
+    duration = startupRequestTimeout,
+    cause?: EffectAcpErrors.AcpError,
   ): Effect.Effect<A, EffectAcpErrors.AcpError> =>
     effect.pipe(
       Effect.timeoutOrElse({
-        duration: startupRequestTimeout,
-        orElse: () => Effect.fail(startupTimeoutError(method)),
+        duration,
+        orElse: () =>
+          Effect.fail(
+            new EffectAcpErrors.AcpTransportError({
+              operation: "call-rpc",
+              method,
+              detail: `${method} timed out waiting for RPC response`,
+              cause,
+            }),
+          ),
       }),
     );
 
@@ -1076,53 +1090,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     };
   };
 
-  let openElicitations = 0;
-  let elicitationAnsweredAt: bigint | undefined;
-  const handleElicitation: typeof acp.handleElicitation = (handler) =>
-    acp.handleElicitation((request, context) =>
-      Effect.suspend(() => {
-        openElicitations += 1;
-        return handler(request, context);
-      }).pipe(
-        Effect.ensuring(
-          Effect.map(Clock.monotonicTimeNanos, (now) => {
-            openElicitations -= 1;
-            elicitationAnsweredAt = now;
-          }),
-        ),
-      ),
-    );
-
-  const authenticateOnStart = (payload: EffectAcpSchema.AuthenticateRequest) => {
-    const request = acp.agent.authenticate(payload);
-    // Counts an agent's silence, not the time its user takes to sign in.
-    const wentSilent = Effect.gen(function* () {
-      const startedAt = yield* Clock.monotonicTimeNanos;
-      let wait = startupRequestTimeout;
-      while (true) {
-        yield* Effect.sleep(wait);
-        if (openElicitations > 0) {
-          wait = startupRequestTimeout;
-          continue;
-        }
-        if (elicitationAnsweredAt === undefined || elicitationAnsweredAt < startedAt) return;
-        const silentFor = Duration.nanos((yield* Clock.monotonicTimeNanos) - elicitationAnsweredAt);
-        if (Duration.isGreaterThanOrEqualTo(silentFor, interactiveSignInTimeout)) return;
-        wait = Duration.subtract(interactiveSignInTimeout, silentFor);
-      }
-    });
-    return runLoggedRequest(
-      "authenticate",
-      payload,
-      options.callerLimitsSignIn === true
-        ? request
-        : Effect.raceFirst(
-            request,
-            wentSilent.pipe(Effect.andThen(Effect.fail(startupTimeoutError("authenticate")))),
-          ),
-    );
-  };
-
   const startOnce = Effect.gen(function* () {
     const initializeResult = yield* initialize;
     const configuredAuthMethodId = (
@@ -1168,7 +1135,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         const authenticatePayload = {
           methodId: authMethodId,
         } satisfies EffectAcpSchema.AuthenticateRequest;
-        yield* authenticateOnStart(authenticatePayload);
+        yield* runLoggedRequest(
+          "authenticate",
+          authenticatePayload,
+          withStartupTimeout(
+            "authenticate",
+            acp.agent.authenticate(authenticatePayload),
+            requiredSignInTimeout,
+            authRequiredError,
+          ),
+        );
       },
     );
 
@@ -1235,7 +1211,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       const authenticatePayload = {
         methodId: configuredAuthMethodId ?? "",
       } satisfies EffectAcpSchema.AuthenticateRequest;
-      yield* authenticateOnStart(authenticatePayload);
+      const authenticate = acp.agent.authenticate(authenticatePayload);
+      yield* runLoggedRequest(
+        "authenticate",
+        authenticatePayload,
+        options.callerLimitsSignIn === true
+          ? authenticate
+          : withStartupTimeout("authenticate", authenticate),
+      );
     }
     const { sessionId, sessionSetupResult } = yield* setupSession.pipe(
       Effect.catchIf(
@@ -1434,7 +1417,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   return {
     handleRequestPermission: acp.handleRequestPermission,
-    handleElicitation,
+    handleElicitation: acp.handleElicitation,
     handleMcpConnect: acp.handleMcpConnect,
     handleMcpMessage: acp.handleMcpMessage,
     handleMcpDisconnect: acp.handleMcpDisconnect,

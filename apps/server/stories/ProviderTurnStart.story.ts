@@ -887,7 +887,14 @@ describe("Regressions: Provider turn startup", () => {
     "[#71729] an unanswered %s at resume keeps the native conversation",
     (method) => {
       const thread = Thread.ref(`resume-unanswered-${method}`);
-      const unanswered = [
+      return Story.make({
+        name: `resume-unanswered-${method}`,
+        providers: { codex: { scriptResumeThread: true } },
+      })(
+        Story.runningTurn(thread, "Baseline"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.emit(Provider.streamEnded(thread)),
+        Story.when(Thread.send(thread, "Continue here")),
         Story.call(Provider.resumeThread, { threadId: thread }),
         Story.fail(
           Provider.resumeThread,
@@ -899,17 +906,6 @@ describe("Regressions: Provider turn startup", () => {
               cause: handshakeTimeout(method),
             }),
         ),
-      ];
-      return Story.make({
-        name: `resume-unanswered-${method}`,
-        providers: { codex: { scriptResumeThread: true } },
-      })(
-        Story.runningTurn(thread, "Baseline"),
-        Story.emit(Provider.turnCompleted(thread)),
-        Story.emit(Provider.streamEnded(thread)),
-        Story.when(Thread.send(thread, "Continue here")),
-        unanswered,
-        ...retryDelays.map((delay) => [Story.advance(delay), ...unanswered]),
         ...assertKeepsNativeConversation(thread),
       );
     },

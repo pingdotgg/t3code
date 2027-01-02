@@ -2447,10 +2447,15 @@ export const layer: Layer.Layer<
       }
       const loadFromProvider = Effect.fn("ProviderTurnStartService.loadFromProvider")(function* (
         load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterError>,
+        options?: { readonly retry: boolean },
       ) {
         const loaded = yield* Effect.result(load);
         if (loaded._tag === "Success") return loaded.success;
-        if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
+        if (
+          input.willRetry === true &&
+          options?.retry !== false &&
+          !outcomeUnknown(loaded.failure)
+        ) {
           return yield* loaded.failure;
         }
         yield* settleStartFailure({
@@ -3795,7 +3800,10 @@ export const layer: Layer.Layer<
             handshakeFailed(resumed.failure) ||
             outcomeUnknown(resumed.failure))
         ) {
-          return yield* loadFromProvider(Effect.fail(resumed.failure));
+          return yield* loadFromProvider(Effect.fail(resumed.failure), {
+            // Each try would wait out the whole handshake again.
+            retry: !handshakeFailed(resumed.failure),
+          });
         }
 
         yield* Effect.logWarning("Recovering provider context in a fresh native session", {
