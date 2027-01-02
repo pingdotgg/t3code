@@ -7876,6 +7876,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     string,
     { readonly directory: string; readonly stamp: string }
   >();
+  // Indexes, with their stamp, in which a review's diff found stale entries. Looking for them walks
+  // the whole worktree and takes every edited file for one, so reviews do it only for these.
+  const staleReviewIndexes = new Map<string, string>();
   const removeReviewCopy = (directory: string) =>
     fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore);
   yield* Effect.addFinalizer(() =>
@@ -8181,6 +8184,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     knownIndexPath: string | undefined,
     isolated: boolean,
     gitConfigArgs: ReadonlyArray<string>,
+    forReview: boolean,
   ) {
     const [stagedDeletionsStdout, indexValue] = yield* Effect.all(
       [
@@ -8270,12 +8274,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "core.splitIndex=false",
       "-c",
       "splitIndex.sharedIndexExpire=never",
+      // Hashing a large index takes over a third of this add, and nothing verifies this one.
+      "-c",
+      "index.skipHash=true",
     ];
-    let refresh: Fiber.Fiber<void> | undefined;
+    let finish: Effect.Effect<unknown> = Effect.void;
+    let unchecked: { readonly indexPath: string; readonly indexStamp: string } | undefined;
     if (!isolated) {
       const indexPath = knownIndexPath ?? path.resolve(cwd, indexValue.replace(/\n$/, ""));
       const exists = yield* fileSystem.exists(indexPath);
-      const stamp = exists ? ((yield* readReviewIndexStamp(cwd, indexPath))?.key ?? null) : null;
+      if (exists && forReview) {
+        const indexStamp = yield* readIndexStamp(cwd, indexPath).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (indexStamp !== null && staleReviewIndexes.get(indexPath) !== indexStamp) {
+          unchecked = { indexPath, indexStamp };
+        }
+      }
+      const stamp =
+        exists && unchecked === undefined
+          ? ((yield* readReviewIndexStamp(cwd, indexPath))?.key ?? null)
+          : null;
       const copy = reviewIndexCopies.get(indexPath);
       const copiedRefreshed =
         copy !== undefined &&
@@ -8295,7 +8314,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       if (!copiedRefreshed && stamp !== null) {
         // Runs beside the rest of this read for the reads after it, and ends with this read.
-        refresh = yield* refreshReviewIndexCopy(cwd, indexPath, stamp).pipe(Effect.forkScoped);
+        finish = Fiber.await(
+          yield* refreshReviewIndexCopy(cwd, indexPath, stamp).pipe(Effect.forkScoped),
+        );
       }
     }
     const addSparse = yield* gitAtLeast(cwd, 34);
@@ -8324,7 +8345,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (added.exitCode !== 0) {
       return { unavailable: "Untracked files changed while they were being counted." };
     }
-    return { env, omitted, refresh };
+    if (unchecked !== undefined) {
+      const { indexPath, indexStamp } = unchecked;
+      const readTempStamp = readIndexStamp(cwd, tempIndexPath).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      const beforeDiff = yield* readTempStamp;
+      // `git diff` rewrites its index only when it found unchanged files with stale entries.
+      finish = Effect.map(readTempStamp, (afterDiff) => {
+        if (afterDiff !== beforeDiff) staleReviewIndexes.set(indexPath, indexStamp);
+      });
+    }
+    return { env, omitted, finish };
   });
 
   const readEmptyTreeHash = Effect.fn("readEmptyTreeHash")(function* (cwd: string) {
@@ -8383,6 +8415,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     gitConfigArgs: ReadonlyArray<string> = [],
     /** What `pathArgs` name, when all of it is already listed as untracked. */
     listed?: ReadonlyArray<string>,
+    forReview = false,
   ) {
     // Only the untracked path itself in the pathspec: a rename's tracked previous path needs its
     // real index entry.
@@ -8412,6 +8445,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       knownIndexPath,
       isolated,
       gitConfigArgs,
+      forReview,
     ).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
@@ -8445,6 +8479,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       undefined,
       undefined,
       listed,
+      true,
     ).pipe(Effect.map((result) => ("unavailable" in result ? null : result)));
 
   const resolveReviewMergeBase = Effect.fn("resolveReviewMergeBase")(function* (
@@ -8675,7 +8710,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       insertions += file.additions;
       deletions += file.deletions;
     }
-    if ("refresh" in untracked && untracked.refresh) yield* Fiber.await(untracked.refresh);
+    if ("finish" in untracked) yield* untracked.finish;
     return { baseRef, insertions, deletions };
   }, Effect.scoped);
 
@@ -10022,7 +10057,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       env?: NodeJS.ProcessEnv,
       probeEol = true,
     ) {
-      const args = [...diffArgs, "--raw", "--no-abbrev", "--numstat", "-z"];
+      const args = [
+        // The rewrite that reveals stale entries, which a user can turn off for their own index.
+        ...(env ? ["-c", "diff.autoRefreshIndex=true"] : []),
+        ...diffArgs,
+        "--raw",
+        "--no-abbrev",
+        "--numstat",
+        "-z",
+      ];
       const result = yield* executeGit(
         "GitVcsDriver.getReviewDiffPreview.stat",
         cwd,
@@ -10173,7 +10216,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ],
               { concurrency: 2 },
             );
-      if (index && "refresh" in index && index.refresh) yield* Fiber.await(index.refresh);
+      if (index && "finish" in index) yield* index.finish;
       if (complete) return [dirty, base, false] as const;
       const incomplete = (ref: string | null, result: typeof dirty) =>
         ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };

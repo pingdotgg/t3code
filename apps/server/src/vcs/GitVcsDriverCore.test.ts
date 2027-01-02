@@ -6701,6 +6701,61 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux" || !gitAtLeast(41))(
+      "Changes looks for stale index entries only after a diff found some",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "stale.txt", "same\n");
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["commit", "-m", "stale"]);
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const commands: Array<ReadonlyArray<string>> = [];
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make((command) =>
+                Effect.gen(function* () {
+                  const args = ChildProcess.isStandardCommand(command)
+                    ? command.args.map(String)
+                    : [];
+                  commands.push(args);
+                  return yield* delegate.spawn(command);
+                }),
+              ),
+            ),
+            Effect.provide(layerServerConfig),
+          );
+          const read = Effect.gen(function* () {
+            commands.length = 0;
+            const preview = yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" });
+            const ran = (name: string) => commands.some((args) => args.includes(name));
+            return {
+              paths: preview.sources[0]!.files?.map((file) => file.path),
+              checked: ran("diff-files"),
+              refreshed: ran("update-index"),
+            };
+          });
+          const paths = ["README.md", "new.txt"];
+
+          yield* writeTextFile(cwd, "README.md", "# test\nedited\n");
+          yield* writeTextFile(cwd, "new.txt", "new\n");
+          assert.deepStrictEqual(yield* read, { paths, checked: false, refreshed: false });
+
+          const fileSystem = yield* FileSystem.FileSystem;
+          yield* fileSystem.utimes(`${cwd}/stale.txt`, 1_700_000_000, 1_700_000_000);
+          // A refreshed copy is kept only if its files changed in an earlier second.
+          yield* TestClock.setTime(NodeFS.statSync(`${cwd}/stale.txt`).ctimeMs + 1_000);
+          assert.deepStrictEqual(yield* read, { paths, checked: false, refreshed: false });
+          assert.deepStrictEqual(yield* read, { paths, checked: true, refreshed: true });
+          assert.deepStrictEqual(yield* read, { paths, checked: true, refreshed: false });
+
+          yield* git(cwd, ["add", "README.md"]);
+          assert.deepStrictEqual(yield* read, { paths, checked: false, refreshed: false });
+        }).pipe(Effect.provide(TestClock.layer())),
+    );
+
     it.effect("Changes on the default branch compares with its remote copy", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
