@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   buildHomeProjectScopes,
+  filterProjectScopes,
   type HomeProjectScope,
   sortHomeProjectScopes,
 } from "@t3tools/client-runtime/state/home-project-scopes";
@@ -18,7 +19,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -178,23 +178,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
         isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
       ),
   );
-  const fold = (text: string) =>
-    foldLatinDiacritics(text)
-      .toLowerCase()
-      .replace(/[\u2018\u2019]/g, "'");
-  const needle = fold(query.trim());
-  const visible =
-    needle === ""
-      ? listed
-      : listed.filter(
-          (scope) =>
-            fold(scope.title).includes(needle) ||
-            scope.projects.some(
-              (project) =>
-                fold(project.title).includes(needle) ||
-                fold(project.workspaceRoot).includes(needle),
-            ),
-        );
+  const visible = filterProjectScopes(listed, query);
   const connected = new Set(
     targets.flatMap((target) => (target.connected ? [target.environmentId] : [])),
   );

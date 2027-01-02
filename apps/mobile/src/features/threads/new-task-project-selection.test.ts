@@ -1,10 +1,10 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
+import { filterProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { type HomeProjectScope } from "../home/homeThreadList";
 import {
-  filterProjectScopes,
   getProjectScopeSelectionTarget,
   isSameRepository,
   newTaskDestination,
@@ -88,6 +88,11 @@ describe("filterProjectScopes", () => {
     ]);
     expect(filterProjectScopes([composed], "resume")).toEqual([composed]);
     expect(filterProjectScopes([decomposed], "résumé")).toEqual([decomposed]);
+  });
+
+  it("finds a project when a dictated query ends with a period", () => {
+    const scope = makeScope([makeProject("acme-os")]);
+    expect(filterProjectScopes([scope], "acme-os.")).toEqual([scope]);
   });
 });
 

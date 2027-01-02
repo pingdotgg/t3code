@@ -9,7 +9,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
+import { fileBasename } from "@t3tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";
@@ -63,26 +63,6 @@ export function getProjectScopeSelectionTarget(
   );
   if (!project) throw new Error("A pickable project group must have an open workspace");
   return project;
-}
-
-export function filterProjectScopes(
-  scopes: ReadonlyArray<HomeProjectScope>,
-  searchText: string,
-): ReadonlyArray<HomeProjectScope> {
-  const fold = (text: string) =>
-    foldLatinDiacritics(text)
-      .toLowerCase()
-      .replace(/[\u2018\u2019]/g, "'");
-  const query = fold(searchText.trim());
-  if (!query) return scopes;
-  return scopes.filter(
-    (scope) =>
-      fold(scope.title).includes(query) ||
-      scope.projects.some(
-        (project) =>
-          fold(project.title).includes(query) || fold(project.workspaceRoot).includes(query),
-      ),
-  );
 }
 
 // Cached configuration reserves the row; connection readiness only gates activation.

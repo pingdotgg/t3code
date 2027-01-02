@@ -371,8 +371,17 @@ export function foldWords(text: string): string {
     .join(" ");
 }
 
+/**
+ * Dictation ends a query like a sentence: "Acme OS.". Only a period right after a word goes,
+ * so "." and "..." stay searchable.
+ */
+export function withoutTrailingPeriod(query: string): string {
+  return query.replace(/(?<=[\p{L}\p{M}\p{N}])\.$/u, "");
+}
+
 function foldQueryWords(query: string): string {
-  return foldWords(unwrapQuery(query));
+  const words = foldWords(unwrapQuery(query));
+  return isExactQuery(query) ? words : withoutTrailingPeriod(words);
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { filterProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
   groupIconFallbacks,
   pickableProjectGroups,
@@ -48,7 +49,6 @@ import { useIncomingShare } from "../sharing/IncomingShareProvider";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import { useNewTaskProjectScopes } from "./use-new-task-project-scopes";
 import {
-  filterProjectScopes,
   getProjectScopeSelectionTarget,
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";

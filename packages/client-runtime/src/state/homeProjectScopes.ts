@@ -4,6 +4,8 @@ import type {
   SidebarProjectGroupingMode,
   SidebarProjectSortOrder,
 } from "@t3tools/contracts/settings";
+import { withoutTrailingPeriod } from "@t3tools/shared/paletteSearch";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { mSource, type M } from "gt-i18n";
@@ -79,6 +81,27 @@ export function buildHomeProjectScopes(
       offline: group.offline,
     };
   });
+}
+
+/** The scopes a project picker lists for what was typed in its search field. */
+export function filterProjectScopes(
+  scopes: ReadonlyArray<HomeProjectScope>,
+  searchText: string,
+): ReadonlyArray<HomeProjectScope> {
+  const fold = (text: string) =>
+    foldLatinDiacritics(text)
+      .toLowerCase()
+      .replace(/[\u2018\u2019]/g, "'");
+  const query = fold(withoutTrailingPeriod(searchText.trim()));
+  if (!query) return scopes;
+  return scopes.filter(
+    (scope) =>
+      fold(scope.title).includes(query) ||
+      scope.projects.some(
+        (project) =>
+          fold(project.title).includes(query) || fold(project.workspaceRoot).includes(query),
+      ),
+  );
 }
 
 /** For each checkout, the projects in its group whose icons its rows try when it has none. */
