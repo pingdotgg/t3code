@@ -85,12 +85,19 @@ export function useCompactBeforeSend(
   };
 }
 
+/** The control's width before layout: its padding, icon, gap and about 0.55 em per character. */
+export function compactBeforeSendWidth(tokens: number): number {
+  return 12 + 14 + 5 + formatTokens(tokens).length * 0.55 * 13;
+}
+
 /** apps/mobile's compact control by the model chip: highlighted while the next send compacts. */
 export function CompactBeforeSendControl(props: {
   readonly composerKey: string;
   readonly tokens: number;
   readonly keepFullHistory: boolean;
   readonly enabled: boolean;
+  /** Gives way to the message field beside it. */
+  readonly shrinks: boolean;
 }) {
   const theme = useTheme();
   const label = formatTokens(props.tokens);
@@ -108,7 +115,7 @@ export function CompactBeforeSendControl(props: {
         height: 40,
         paddingLeft: 6,
         paddingRight: 6,
-        flexShrink: 0,
+        flexShrink: props.shrinks ? 1 : 0,
       }}
       style={{ opacity: props.enabled ? 1 : 0.45 }}
     >
@@ -117,7 +124,14 @@ export function CompactBeforeSendControl(props: {
         size={14}
         color={compacts ? theme.foreground : theme.iconSubtle}
       />
-      <Text fontSize={13} fontWeight="medium" color={color} numberOfLines={1} iosRenderer="label">
+      <Text
+        fontSize={13}
+        fontWeight="medium"
+        color={color}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={{ flexShrink: 1 }}
+      >
         {label}
       </Text>
     </Pressable>

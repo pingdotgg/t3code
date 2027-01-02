@@ -43,7 +43,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Keyboard, Platform, useWindowDimensions, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -126,7 +126,8 @@ import {
   isModelSelectionUnavailable,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
-import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
+import { useComposerTextRole, useScaledTextRole } from "../settings/appearance/useScaledTextRole";
+import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
 import {
@@ -241,8 +242,10 @@ export interface ThreadComposerProps {
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
 
-// A collapsed field narrower than the buttons beside it is too small to read or tap.
-const COLLAPSED_FIELD_MIN_WIDTH = 44;
+// The attach, mic and send buttons; a collapsed field narrower than one is too small to tap.
+const CONTROL_WIDTH = 44;
+// The average width of a character in a count such as "218K".
+const COUNT_CHARACTER_EM = 0.55;
 // A 30 pt thumbnail and the 4 pt before it.
 const COMPACT_THUMBNAIL_SLOT = 34;
 const COMPOSER_ATTACHMENT_ENTERING =
@@ -670,6 +673,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
+  const { scale: controlScale, smallIconSize } = useAndroidControlSizing();
+  const countText = useScaledTextRole(usesLargeControls ? "body" : "footnote");
+  const { width: windowWidth, fontScale } = useWindowDimensions();
   const showsCommandMenu =
     !isEditorLocked &&
     composerMenu.trigger !== null &&
@@ -700,20 +706,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ? replacedSuggestion.height
       : 0,
   );
-  // The collapsed field's width if no thumbnails shared its row; null until it is laid out.
-  const [fieldRoom, setFieldRoom] = useState<number | null>(null);
-  const compactThumbnailsWidth =
-    Math.min(stripAttachments.length, compactAttachmentLimit + 1) * COMPACT_THUMBNAIL_SLOT;
-  const thumbnailsCrowdField =
-    stripAttachments.length > 0 &&
-    !compactEditor.isExpanded &&
-    fieldRoom !== null &&
-    fieldRoom - compactThumbnailsWidth < COLLAPSED_FIELD_MIN_WIDTH;
-  const showAttachmentStrip =
-    isExpanded ||
-    thumbnailsCrowdField ||
-    stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
-    queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
     (height) => rowHeight?.set(height),
@@ -997,6 +989,33 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ? props.compactBeforeSend
       : null;
   const compactTokens = compactBeforeSend ? formatTokens(compactBeforeSend.tokens) : null;
+  // Added up rather than measured, so a crowded draft opens with its photos already in the strip.
+  const controlIconSize = usesLargeControls ? 20 : smallIconSize;
+  const collapsedControlsWidth =
+    CONTROL_WIDTH +
+    (compactTokens === null
+      ? 0
+      : 24 +
+        controlIconSize +
+        compactTokens.length * COUNT_CHARACTER_EM * countText.fontSize * fontScale) +
+    (24 +
+      controlIconSize +
+      (currentModelOption?.providerBadge?.showBadge ? 18 : 0) +
+      Math.round((usesLargeControls ? 12 : 10) * controlScale)) +
+    (voiceInput.isAvailable ? CONTROL_WIDTH : 0) +
+    (usesLargeControls ? 62 : CONTROL_WIDTH);
+  const thumbnailsCrowdField =
+    stripAttachments.length > 0 &&
+    !compactEditor.isExpanded &&
+    (compactRowWidth || windowWidth - 24) -
+      collapsedControlsWidth -
+      Math.min(stripAttachments.length, compactAttachmentLimit + 1) * COMPACT_THUMBNAIL_SLOT <
+      CONTROL_WIDTH;
+  const showAttachmentStrip =
+    isExpanded ||
+    thumbnailsCrowdField ||
+    stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
+    queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const compactControl =
     compactBeforeSend && compactTokens !== null ? (
       <ComposerInlineControl
@@ -1184,20 +1203,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               <Animated.View
                 ref={rowRef}
                 className="min-w-0 flex-1"
-                onLayout={(event) => {
-                  compactEditor.onEditorLayout(event);
-                  if (compactEditor.isExpanded) return;
-                  const { width } = event.nativeEvent.layout;
-                  // The extra point keeps pixel rounding from flipping the photos back and forth.
-                  setFieldRoom(showAttachmentStrip ? width : width + compactThumbnailsWidth + 1);
-                }}
+                onLayout={compactEditor.onEditorLayout}
                 style={[
                   {
-                    minWidth:
-                      compactEditor.isExpanded ||
-                      stripAttachments.length > 0 ||
-                      compactControl !== null
-                        ? 0
+                    minWidth: compactEditor.isExpanded
+                      ? 0
+                      : stripAttachments.length > 0 || compactControl !== null
+                        ? CONTROL_WIDTH
                         : INLINE_EDITOR_MIN_WIDTH,
                   },
                   compactEditor.containerStyle,
@@ -1407,7 +1419,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   className="min-w-0 shrink flex-row items-center"
                   entering={compactEditor.toolbarControlsEntering}
                 >
-                  {compactControl}
+                  {/* Beside a collapsed field at its minimum width, the count truncates first. */}
+                  <View className={compactEditor.isExpanded ? "shrink-0" : "min-w-0 shrink"}>
+                    {compactControl}
+                  </View>
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationButton

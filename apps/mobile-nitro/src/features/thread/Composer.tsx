@@ -199,7 +199,11 @@ import {
   goToCitedMessage,
   openAssistantCitationSheet,
 } from "./AssistantCitationSheet.tsx";
-import { CompactBeforeSendControl, useCompactBeforeSend } from "./CompactBeforeSend.tsx";
+import {
+  CompactBeforeSendControl,
+  compactBeforeSendWidth,
+  useCompactBeforeSend,
+} from "./CompactBeforeSend.tsx";
 import { composerChips } from "./composerChips.ts";
 import { nextComposerTextSize } from "./composerTextSize.logic.ts";
 import {
@@ -246,6 +250,8 @@ const EXPANDED_TEXT_INSET = 14;
 const COLLAPSED_FIELD_MIN_WIDTH = BUTTON;
 // A 30 pt thumbnail and the 4 pt before it.
 const COMPACT_THUMBNAIL_SLOT = 34;
+// The icon-only model chip: its padding, 16 pt icon, gap and chevron.
+const MODEL_CHIP_WIDTH = 43;
 const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
 const ANDROID_EXPANDED_LAYOUT = { flex: 1, paddingTop: TEXT_INSET } as const;
 
@@ -1819,14 +1825,24 @@ export const Composer = memo(function Composer(props: {
         );
     setSuggestionSize({ runId: offerId, height: measured.height, expanded: !fitsInline });
   }, [offeredPromptSuggestion, offerId, suggestionHint, textSize.inlineWidth]);
-  // The collapsed field's width if no thumbnails shared its row; null until it is laid out.
-  const [fieldRoom, setFieldRoom] = useState<number | null>(null);
   const compactAttachmentLimit = splitExpanded ? 3 : 1;
-  // The row also puts a 2 pt gap before the thumbnails.
-  const compactThumbnailsWidth =
-    Math.min(attachments.length, compactAttachmentLimit + 1) * COMPACT_THUMBNAIL_SLOT + 2;
-  const thumbnailsCrowdField =
-    fieldRoom !== null && fieldRoom - compactThumbnailsWidth < COLLAPSED_FIELD_MIN_WIDTH;
+  const thumbnailsWidth =
+    Math.min(attachments.length, compactAttachmentLimit + 1) * COMPACT_THUMBNAIL_SLOT;
+  // Added up rather than measured, so a crowded draft opens with its photos already in the strip,
+  // and because iOS reports no size for a field squeezed to zero.
+  const inlineControlWidths = [
+    BUTTON,
+    thumbnailsWidth,
+    ...(compaction.tokens === null ? [] : [compactBeforeSendWidth(compaction.tokens)]),
+    MODEL_CHIP_WIDTH + (summary.badge?.showBadge === true ? 18 : 0),
+    ...(dictation.isAvailable || dictating ? [BUTTON] : []),
+    usesLargeControls ? 52 : BUTTON,
+  ];
+  const fieldWidth = inlineControlWidths.reduce(
+    (room, width) => room - width - 2,
+    sides.contentWidth - 24 - 2 * rowPadding - 2,
+  );
+  const thumbnailsCrowdField = sides.contentWidth > 0 && fieldWidth < COLLAPSED_FIELD_MIN_WIDTH;
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     ((expanded || thumbnailsCrowdField) && attachments.length > 0) ||
@@ -1996,6 +2012,7 @@ export const Composer = memo(function Composer(props: {
         tokens={compaction.tokens}
         keepFullHistory={compaction.keepFullHistory}
         enabled={canOperate}
+        shrinks={!expanded}
       />
     );
   const trailingControls = (
@@ -2088,8 +2105,9 @@ export const Composer = memo(function Composer(props: {
     () => ({
       flex: 1,
       // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
-      // one-row composer unless attachments or the compaction control need it.
-      minWidth: expanded || hasCompactAttachments ? 0 : ("40%" as const),
+      // one-row composer unless attachments or the compaction control need it. It stays tappable
+      // at any system font size: the compaction count shrinks first.
+      minWidth: expanded ? 0 : hasCompactAttachments ? COLLAPSED_FIELD_MIN_WIDTH : ("40%" as const),
       height: editorHeight,
       // apps/mobile's inline editor starts 4 pt after the attach button.
       marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
@@ -2370,13 +2388,6 @@ export const Composer = memo(function Composer(props: {
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}
                 onContentSizeChange={(width, height, viewWidth) => {
-                  if (!expanded) {
-                    const thumbnailsInline = attachments.length > 0 && !showAttachmentStrip;
-                    // The extra point keeps pixel rounding from flipping the photos back and forth.
-                    setFieldRoom(
-                      thumbnailsInline ? viewWidth + compactThumbnailsWidth + 1 : viewWidth,
-                    );
-                  }
                   // The editor changes width when it expands. Only a resize of the whole row
                   // invalidates both the suggestion and the saved inline width.
                   const rowWidth = pillRow.current?.getFrame().width ?? 0;
