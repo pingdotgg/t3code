@@ -5786,8 +5786,8 @@
       }
     ]
   ],
-  "c9cebcbb002b8170": "Garder les pièces jointes sur cette machine",
-  "57c5c4fe882f1167": "Retirez les pièces jointes avant de choisir le routage automatique, puis joignez-les sur la machine sélectionnée.",
+  "b6243116dca3230d": "Joignez à nouveau les fichiers pour utiliser la répartition automatique",
+  "e3183b67f7a0860d": "Les fichiers restaurés après un rechargement ne peuvent pas passer sur une autre machine. Retirez-les, choisissez Répartition automatique, puis joignez-les à nouveau.",
   "f7f2709e6c390635": "Impossible de changer de machine",
   "1d682d16a7fd7437": "Ce projet n’est plus disponible.",
   "36a3e7febd54104c": "Vérification des machines…",
