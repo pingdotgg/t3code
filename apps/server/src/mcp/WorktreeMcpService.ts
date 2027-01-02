@@ -555,16 +555,15 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const isRepository = (cwd: string) =>
+    gitWorkflow.repositoryRoot(cwd).pipe(Effect.map((root) => root !== null));
+
   // A removed worktree's leftover folder has no `.git`, so Git answers for a repository around it.
   const isOwnCheckout = (worktreePath: string) =>
     fileSystem
       .exists(path.join(worktreePath, ".git"))
       .pipe(
-        Effect.flatMap((hasGit) =>
-          hasGit
-            ? gitWorkflow.repositoryRoot(worktreePath).pipe(Effect.map((root) => root !== null))
-            : Effect.succeed(false),
-        ),
+        Effect.flatMap((hasGit) => (hasGit ? isRepository(worktreePath) : Effect.succeed(false))),
       );
 
   const status: WorktreeMcpService["Service"]["status"] = Effect.fn("WorktreeMcpService.status")(
@@ -582,7 +581,8 @@ const make = Effect.gen(function* () {
         Effect.filterOrElse(
           (branch) => branch !== null || recordedBranch === null,
           () =>
-            isOwnCheckout(checkout).pipe(
+            // A project can be a subfolder of its repository, with no `.git` of its own.
+            (worktreePath === null ? isRepository(checkout) : isOwnCheckout(checkout)).pipe(
               Effect.map((detached) => (detached ? null : recordedBranch)),
             ),
         ),

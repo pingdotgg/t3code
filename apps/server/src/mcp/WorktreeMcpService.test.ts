@@ -603,36 +603,52 @@ describe("t3_worktree_handoff", () => {
 });
 
 describe("t3_worktree_status", () => {
-  it.live("follows a branch switch in the project checkout before handoff", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const git = yield* GitVcsDriver.GitVcsDriver;
-      const repo = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-status-" });
-      for (const args of [
-        ["init", "-b", "main"],
-        ["switch", "-c", "feature"],
-      ])
-        yield* git.execute({ operation: "status-test", cwd: repo, args });
-      const harness = makeHarness({
-        realRefs: true,
-        workspaceRoot: repo,
-        thread: { branch: "main" },
-      });
-      yield* Effect.gen(function* () {
-        const service = yield* WorktreeMcpService.WorktreeMcpService;
-        const result = yield* service.status(harness.scope);
-        expect(result.attached).toBe(false);
-        expect(result.branch).toBe("feature");
-      }).pipe(Effect.provide(harness.layer));
-    }).pipe(
-      Effect.provide(
-        GitVcsDriver.layer.pipe(
-          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "mcp-status-" })),
-          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  it.live(
+    "reports the branch checked out in the project folder, and none for a detached HEAD",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const repo = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-status-" });
+        const projectFolder = `${repo}/packages/app`;
+        yield* fs.makeDirectory(projectFolder, { recursive: true });
+        const run = (...args: ReadonlyArray<string>) =>
+          git.execute({ operation: "status-test", cwd: repo, args });
+        yield* run("init", "-b", "main");
+        yield* run("switch", "-c", "feature");
+        const harness = makeHarness({
+          realRefs: true,
+          workspaceRoot: projectFolder,
+          thread: { branch: "main" },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* WorktreeMcpService.WorktreeMcpService;
+          const result = yield* service.status(harness.scope);
+          expect(result.attached).toBe(false);
+          expect(result.branch).toBe("feature");
+
+          yield* run(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "base",
+          );
+          yield* run("switch", "--detach");
+          expect((yield* service.status(harness.scope)).branch).toBeNull();
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(
+        Effect.provide(
+          GitVcsDriver.layer.pipe(
+            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "mcp-status-" })),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
         ),
+        Effect.scoped,
       ),
-      Effect.scoped,
-    ),
   );
 
   it.live(
