@@ -145,7 +145,7 @@ export function ScheduledTaskBranchPickerRouteScreen() {
       }
       query={query}
       onQueryChange={setQuery}
-      loading={sanitizedQuery !== debouncedQuery || (branches.isPending && branches.data === null)}
+      loading={sanitizedQuery !== debouncedQuery || branches.loadingInitial}
       error={project ? branches.error : gt`This project is no longer available.`}
       refreshing={branches.isFetchingNextPage}
       hasMore={branches.data?.nextCursor != null}

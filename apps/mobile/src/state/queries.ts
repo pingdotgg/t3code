@@ -411,7 +411,7 @@ export function usePaginatedBranches(
       ),
     [pageAtoms, targetKey],
   );
-  const { results, data, failed } = useAtomValue(pagesAtom);
+  const { results, data, failed, loadingInitial } = useAtomValue(pagesAtom);
   const isPending = results.some((result) => result.waiting);
   // A new search keeps showing the last refs from the same checkout until its first page arrives.
   const sourceKey = targetKey === null ? null : JSON.stringify([target.environmentId, target.cwd]);
@@ -470,6 +470,8 @@ export function usePaginatedBranches(
     refs: shownData?.refs ?? EMPTY_REFS,
     error,
     isPending,
+    /** No page for this query has answered yet, even while the last search's refs still show. */
+    loadingInitial,
     isFetchingNextPage,
     refresh,
     loadNext,
