@@ -5,14 +5,48 @@ import type {
   StartThreadTurnInput,
 } from "../operations/index.ts";
 import type { AtomCommandResult } from "./runtime.ts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  type ProviderInteractionMode,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
 
 type Command<Input, E> = (request: {
   readonly environmentId: EnvironmentId;
   readonly input: Input;
 }) => Promise<AtomCommandResult<unknown, E>>;
+
+/**
+ * Sends a user's message to an existing thread. Plan mode is not offered to users, and a turn runs
+ * with the thread's saved mode, so a thread still saved in plan mode leaves it first.
+ */
+export async function sendInDefaultMode<A, E>(input: {
+  readonly thread: {
+    readonly environmentId: EnvironmentId;
+    readonly id: ThreadId;
+    readonly interactionMode: ProviderInteractionMode;
+  };
+  readonly waitForSession: boolean;
+  readonly setInteractionMode: Command<SetThreadInteractionModeInput, E>;
+  readonly send: () => Promise<AtomCommandResult<A, E>>;
+}): Promise<AtomCommandResult<A, E>> {
+  const { thread, waitForSession } = input;
+  if (thread.interactionMode !== DEFAULT_PROVIDER_INTERACTION_MODE) {
+    const saved = await input.setInteractionMode({
+      environmentId: thread.environmentId,
+      input: {
+        threadId: thread.id,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        waitForSession,
+      },
+    });
+    if (saved._tag === "Failure") return AsyncResult.failure(saved.cause);
+  }
+  return input.send();
+}
 
 /** Resolves to the first failed command's result, or the last successful one. */
 export async function resumeThread<E>(input: {

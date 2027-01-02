@@ -177,6 +177,8 @@ export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
 
 export interface SetThreadInteractionModeInput extends ThreadCommandInput {
   readonly interactionMode: ProviderInteractionMode;
+  /** As on the turn this precedes: wait for a reconnect instead of failing. */
+  readonly waitForSession?: boolean;
 }
 
 export interface SetThreadToolOverridesInput extends ThreadCommandInput {
@@ -960,6 +962,7 @@ export const setThreadRuntimeMode = Effect.fn("EnvironmentCommands.setThreadRunt
 
 export const setThreadInteractionMode = Effect.fn("EnvironmentCommands.setThreadInteractionMode")(
   function* (input: SetThreadInteractionModeInput) {
+    if (input.waitForSession) yield* awaitSession();
     return yield* dispatch({
       type: "thread.interaction-mode.set",
       commandId: yield* allocateCommandId(input),

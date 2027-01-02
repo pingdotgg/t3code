@@ -9,13 +9,19 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { describe } from "vite-plus/test";
 
-import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
-import { makeOpenCode2ModelLoader, readSettledOpenCode2Catalog } from "./status.ts";
+import {
+  loadOpenCode2Catalog,
+  loadOpenCode2DirectoryCatalog,
+  type OpenCode2AgentMemory,
+} from "./openCode2Catalog.ts";
+import { makeOpenCode2CatalogLoader, readSettledOpenCode2Catalog } from "./status.ts";
 import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
 
 const MODELS_BODY = `{"location":{"directory":"/project"},"data":[{"id":"step-5-preview-free","modelID":"step-5-preview-free","providerID":"opencode-go","name":"Step 5 Preview Free","compatibility":{"reasoningField":"reasoning_content"},"package":"@opencode/ai/providers/openai-compatible","settings":{"apiKey":"sk-demo-not-real","baseURL":"http://127.0.0.1:48990/v1","provider":"opencode-go"},"capabilities":{"tools":true,"input":["text","image","video"],"output":["text"]},"variants":[{"id":"low","settings":{"reasoningEffort":"low"}},{"id":"medium","settings":{"reasoningEffort":"medium"}},{"id":"high","settings":{"reasoningEffort":"high"}}],"time":{"released":1789516800000},"cost":[{"input":0,"output":0,"cache":{"read":0,"write":0}}],"status":"active","enabled":true,"limit":{"context":1000000,"input":1000000,"output":65536}},{"id":"step-5-preview-free","modelID":"step-5-preview-free","providerID":"opencode","name":"Step 5 Preview Free","compatibility":{"reasoningField":"reasoning_content"},"package":"@opencode/ai/providers/openai-compatible","settings":{"apiKey":"public","baseURL":"https://opencode.ai/zen/v1","provider":"opencode"},"capabilities":{"tools":true,"input":["text","image","video"],"output":["text"]},"variants":[{"id":"low","settings":{"reasoningEffort":"low"}},{"id":"medium","settings":{"reasoningEffort":"medium"}},{"id":"high","settings":{"reasoningEffort":"high"}}],"time":{"released":1789516800000},"cost":[{"input":0,"output":0,"cache":{"read":0,"write":0}}],"status":"active","enabled":true,"limit":{"context":1000000,"input":1000000,"output":65536}}]}`;
 
 const PROVIDERS_BODY = `{"location":{"directory":"/project"},"data":[{"id":"opencode-go","integrationID":"opencode-go","name":"OpenCode Go","activation":"enabled","package":"@opencode/ai/providers/openai-compatible","settings":{"apiKey":"sk-demo-not-real","baseURL":"http://127.0.0.1:48990/v1","provider":"opencode-go"}},{"id":"opencode","integrationID":"opencode","name":"OpenCode Zen","activation":"enabled","package":"@opencode/ai/providers/openai-compatible","settings":{"apiKey":"public","baseURL":"https://opencode.ai/zen/v1"}}]}`;
+
+const AGENTS_BODY = `{"location":{"directory":"/project"},"data":[{"id":"build","name":"Build","request":{"settings":{},"headers":{},"body":{}},"mode":"primary","hidden":false,"permissions":[]},{"id":"security-researcher","name":"Security Researcher","request":{"settings":{},"headers":{},"body":{}},"mode":"all","hidden":false,"permissions":[]},{"id":"Scout","name":"Scout","request":{"settings":{},"headers":{},"body":{}},"mode":"subagent","hidden":false,"permissions":[]}]}`;
 
 const PLUGINS_ACTIVATING_BODY =
   '{"_tag":"ServiceUnavailableError","message":"Location plugins did not finish activating","service":"plugin"}';
@@ -54,6 +60,7 @@ const readCatalog = (
   bodies: Readonly<Record<string, Reply | Effect.Effect<Reply>>>,
   hanging: ReadonlyArray<string> = [],
   load: typeof loadOpenCode2Catalog = loadOpenCode2Catalog,
+  agentMemory: OpenCode2AgentMemory = new Map(),
 ) =>
   Effect.gen(function* () {
     const opencode = yield* OpenCode2Client.OpenCode2Client;
@@ -61,7 +68,7 @@ const readCatalog = (
       baseUrl: "http://127.0.0.1:4096",
       password: "secret",
     });
-    return yield* load(client, "/project");
+    return yield* load(client, "/project", agentMemory);
   }).pipe(
     Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(layerServerReplying(bodies, hanging)))),
   );
@@ -69,13 +76,13 @@ const readCatalog = (
 describe("loadOpenCode2Catalog", () => {
   it.effect("names the provider each listed model came from", () =>
     Effect.gen(function* () {
-      const models = yield* readCatalog({
+      const catalog = yield* readCatalog({
         "/api/model": MODELS_BODY,
         "/api/provider": PROVIDERS_BODY,
       });
 
       assert.deepStrictEqual(
-        models.map((model) => [`${model.providerID}/${model.id}`, model.providerName]),
+        catalog.models.map((model) => [`${model.providerID}/${model.id}`, model.providerName]),
         [
           ["opencode-go/step-5-preview-free", "OpenCode Go"],
           ["opencode/step-5-preview-free", "OpenCode Zen"],
@@ -84,10 +91,36 @@ describe("loadOpenCode2Catalog", () => {
     }),
   );
 
+  it.effect("keeps the agents a directory listed when a later read fails", () =>
+    Effect.gen(function* () {
+      const bodies = { "/api/model": MODELS_BODY, "/api/provider": PROVIDERS_BODY };
+      const memory: OpenCode2AgentMemory = new Map();
+      const listed = yield* readCatalog(
+        { ...bodies, "/api/agent": AGENTS_BODY },
+        [],
+        loadOpenCode2Catalog,
+        memory,
+      );
+      const failed = yield* readCatalog(
+        { ...bodies, "/api/agent": { status: 503, body: PLUGINS_ACTIVATING_BODY } },
+        [],
+        loadOpenCode2Catalog,
+        memory,
+      );
+
+      assert.deepStrictEqual(listed.agents, [
+        { id: "build", name: "Build", mode: "primary", hidden: false },
+        { id: "security-researcher", name: "Security Researcher", mode: "all", hidden: false },
+        { id: "Scout", name: "Scout", mode: "subagent", hidden: false },
+      ]);
+      assert.deepStrictEqual(failed.agents, listed.agents);
+    }),
+  );
+
   it.effect("marks the model OpenCode itself defaults to", () =>
     Effect.gen(function* () {
       const defaultModel = JSON.parse(MODELS_BODY).data[1];
-      const models = yield* readCatalog({
+      const catalog = yield* readCatalog({
         "/api/model": MODELS_BODY,
         "/api/model/default": JSON.stringify({
           location: { directory: "/project" },
@@ -97,7 +130,7 @@ describe("loadOpenCode2Catalog", () => {
       });
 
       assert.deepStrictEqual(
-        models.map((model) => model.isDefault),
+        catalog.models.map((model) => model.isDefault),
         [undefined, true],
       );
     }),
@@ -115,48 +148,50 @@ describe("loadOpenCode2Catalog", () => {
         yield* Effect.sleep("14 seconds");
         return { status: 503, body: PLUGINS_ACTIVATING_BODY };
       });
-      const load = yield* makeOpenCode2ModelLoader(
+      const load = yield* makeOpenCode2CatalogLoader(
         readCatalog({ "/api/model": listModels, "/api/provider": PROVIDERS_BODY }),
       );
       const fiber = yield* Effect.forkChild(load);
       yield* TestClock.adjust("2 minutes");
 
-      assert.strictEqual((yield* Fiber.join(fiber)).length, 2);
+      assert.strictEqual((yield* Fiber.join(fiber)).models.length, 2);
     }),
   );
 });
 
 describe("loadOpenCode2DirectoryCatalog", () => {
-  it.effect("settles a project catalog while OpenCode never answers its default model", () =>
-    Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(
-        Effect.gen(function* () {
-          const opencode = yield* OpenCode2Client.OpenCode2Client;
-          const { client } = yield* opencode.connect({
-            baseUrl: "http://127.0.0.1:4096",
-            password: "secret",
-          });
-          return yield* readSettledOpenCode2Catalog(
-            loadOpenCode2DirectoryCatalog(client, "/project"),
-          );
-        }).pipe(
-          Effect.provide(
-            OpenCode2Client.layer.pipe(
-              Layer.provide(
-                layerServerReplying(
-                  { "/api/model": MODELS_BODY, "/api/provider": PROVIDERS_BODY },
-                  ["/api/model/default"],
+  it.effect(
+    "settles a project catalog while OpenCode never answers its default model or agents",
+    () =>
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          Effect.gen(function* () {
+            const opencode = yield* OpenCode2Client.OpenCode2Client;
+            const { client } = yield* opencode.connect({
+              baseUrl: "http://127.0.0.1:4096",
+              password: "secret",
+            });
+            return yield* readSettledOpenCode2Catalog(
+              loadOpenCode2DirectoryCatalog(client, "/project", new Map()),
+            );
+          }).pipe(
+            Effect.provide(
+              OpenCode2Client.layer.pipe(
+                Layer.provide(
+                  layerServerReplying(
+                    { "/api/model": MODELS_BODY, "/api/provider": PROVIDERS_BODY },
+                    ["/api/model/default", "/api/agent"],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      );
-      yield* TestClock.adjust("10 seconds");
+        );
+        yield* TestClock.adjust("10 seconds");
 
-      const settled = yield* Fiber.join(fiber);
-      assert.strictEqual(Option.getOrThrow(settled).length, 2);
-    }),
+        const settled = yield* Fiber.join(fiber);
+        assert.strictEqual(Option.getOrThrow(settled).models.length, 2);
+      }),
   );
 
   // regression: #60119 a cold Windows location boots in about 3.5 seconds before naming providers
@@ -174,9 +209,9 @@ describe("loadOpenCode2DirectoryCatalog", () => {
       );
       yield* TestClock.adjust("10 seconds");
 
-      const models = yield* Fiber.join(fiber);
+      const catalog = yield* Fiber.join(fiber);
       assert.deepStrictEqual(
-        models.map((model) => model.providerName),
+        catalog.models.map((model) => model.providerName),
         ["OpenCode Go", "OpenCode Zen"],
       );
     }),

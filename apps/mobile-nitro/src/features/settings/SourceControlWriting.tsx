@@ -247,6 +247,7 @@ function ModelRow(props: {
               openModelPickerForDraft({
                 environmentId: target.environment.environmentId,
                 projectId: target.projectId,
+                cwd: null,
                 selection: mixed ? null : selection,
                 offersProvider: (provider) => providerFitsModelSetting(setting, provider),
                 textGeneration: true,
