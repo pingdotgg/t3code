@@ -2249,7 +2249,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             ],
           },
           git: { coauthorEnabled: config.user.coauthor },
-          state: { memory: { enabled: config.user.memory } },
+          state: {
+            memory: { enabled: config.user.memory },
+            // Copilot's CLI has this on; the SDK leaves it off, and `session_store_sql` with it.
+            enableCrossSessionStore: true,
+          },
           tools: {
             imageGeneration: { enabled: config.user.imageGeneration },
             ...(config.user.programmaticToolCalling === undefined
