@@ -33,11 +33,13 @@ it("reports a transport failure category without exposing request or cause detai
         cause: new Error("private cause details"),
       }),
     }),
+    "desktop",
   );
 
   expect(error).toMatchObject({ _tag: "RelayRequestError", rejection: "unavailable" });
   expect(error.message).toContain("TransportError");
   expect(error.message).toContain("network connection");
+  expect(error.message).toContain("system proxy");
   expect(error.message).not.toContain("relay.example.test");
   expect(error.message).not.toContain("private");
   expect(shouldRetryRelayRequest(error)).toBe(true);
