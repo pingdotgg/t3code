@@ -16,7 +16,9 @@ import {
 } from "@t3tools/contracts/relay";
 import {
   type SubagentRequestAwareness,
+  captainMayAnswer,
   projectThreadAwarenessV2,
+  subagentQuestion,
   subagentUserWait,
   turnItemCanChangeUserWait,
 } from "@t3tools/shared/agentAwareness";
@@ -368,9 +370,6 @@ interface SubagentWait extends SubagentRequestAwareness {
   readonly child: WaitingChild;
 }
 
-const waitingUser = (thread: AgentAwarenessThread | null) =>
-  thread !== null && thread.archivedAt === null ? subagentUserWait(thread) : null;
-
 const hasSideChatResult = (environmentId: EnvironmentId, thread: AgentAwarenessThread) =>
   thread.lineage.sideChat === true &&
   thread.archivedAt === null &&
@@ -477,8 +476,9 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   const projectById = new Map(input.projects.map((project) => [project.id, project]));
   return input.threads
     .filter((thread) => {
-      // Publishing a waiting subagent republishes its top-level thread.
-      if (subagentUserWait(thread) !== null) return true;
+      // Publishing a waiting subagent republishes its top-level thread. So does a question, which a
+      // captain may have left to the user.
+      if (subagentUserWait(thread) !== null || subagentQuestion(thread) !== null) return true;
       const project = projectById.get(thread.projectId);
       if (!project) {
         return false;
@@ -1144,6 +1144,19 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
   // The subagent helpers below are untraced: they run per event inside
   // publishThreadUnsafe, whose span already covers them.
+  const waitingUser = Effect.fnUntraced(function* (thread: AgentAwarenessThread | null) {
+    if (thread === null || thread.archivedAt !== null) return null;
+    const wait = subagentUserWait(thread);
+    if (wait !== null) return { ...wait, withCaptain: false };
+    const question = subagentQuestion(thread);
+    const { parentThreadId } = thread.lineage;
+    if (question === null || parentThreadId === null) return null;
+    const parent = yield* readAwarenessThread(parentThreadId);
+    if (parent?.captain == null) return null;
+    const withCaptain = captainMayAnswer(parent, question.createdAt);
+    return { id: question.id, waitsForInput: true, withCaptain };
+  });
+
   const findTopLevelThreadId = Effect.fnUntraced(function* (child: AgentAwarenessThread) {
     const seen = new Set<ThreadId>([child.id]);
     let current: AgentAwarenessThread | null = child;
@@ -1163,7 +1176,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     threadId: ThreadId,
     threadShell: AgentAwarenessThread | null,
   ) {
-    const requestId = waitingUser(threadShell)?.id;
+    const requestId = (yield* waitingUser(threadShell))?.id;
     const previous = subagentRequests.get(threadId);
     // An unchanged wait still republishes its parent: a relink catch-up reaches it only here.
     if (threadShell === null || requestId === undefined) {
@@ -1172,10 +1185,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       yield* enqueueTopLevelPublish(previous.topLevelThreadId);
       return;
     }
-    const topLevelThreadId =
-      previous?.topLevelThreadId ?? (yield* findTopLevelThreadId(threadShell));
+    const topLevelThreadId = yield* findTopLevelThreadId(threadShell);
+    // A move to or from a captain gives a waiting thread another top.
+    if (previous !== undefined && previous.topLevelThreadId !== topLevelThreadId) {
+      subagentRequests.delete(threadId);
+      yield* enqueueTopLevelPublish(previous.topLevelThreadId);
+    }
     if (topLevelThreadId === null) return;
-    if (previous === undefined) subagentRequests.set(threadId, { topLevelThreadId });
+    if (!subagentRequests.has(threadId)) subagentRequests.set(threadId, { topLevelThreadId });
     yield* enqueueTopLevelPublish(topLevelThreadId);
   });
 
@@ -1186,11 +1203,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     for (const [childId, entry] of subagentRequests) {
       if (entry.topLevelThreadId !== topLevelThreadId) continue;
       const child = yield* readAwarenessThread(childId);
-      const wait = waitingUser(child);
+      const wait = yield* waitingUser(child);
       if (child === null || wait === null) {
         subagentRequests.delete(childId);
         continue;
       }
+      // The end of the captain's turn publishes it again. What it left to the user once stays theirs
+      // until the server restarts.
+      if (wait.withCaptain && entry.alert?.requestId !== wait.id) continue;
       // The newest wait is the one to announce.
       if (pending === null || DateTime.isGreaterThan(child.updatedAt, pending.updatedAt)) {
         pending = {
