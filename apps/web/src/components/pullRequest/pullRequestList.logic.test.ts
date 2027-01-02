@@ -1,5 +1,6 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestAction, PullRequestListEntry } from "@t3tools/contracts/pullRequest";
+import { rankPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   comparePullRequestsByRecency,
@@ -25,7 +26,6 @@ import {
   mergePullRequestDiffStats,
   partitionPullRequestsWithPriority,
   pullRequestAuthorChoices,
-  rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
   sortPullRequestGroups,
   applyPullRequestOverrides,

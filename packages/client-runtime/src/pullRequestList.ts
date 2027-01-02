@@ -10,10 +10,12 @@ import {
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
 
+import { compareUpdateTimestamps } from "./pullRequestListMerge.ts";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
+import { toSortableTimestamp } from "./state/threadSort.ts";
 
 /** Newest update first, parsing each row's time once; an unreadable time sorts as 0. */
 export function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "updatedAt">>(
@@ -288,6 +290,78 @@ function pullRequestListEntryRepositoryKey(
   return sourceControlClients.canonicalRepositoryKey(
     `${entry.host}/${entry.repository}`.toLowerCase(),
   );
+}
+
+const NUMBER_TERM = /^#?\d+$/u;
+
+/**
+ * Scores how plainly a row shows what a search asked for, parsing the search once for all rows.
+ * Host search also matches bodies and commits absent from visible row fields; those score 10.
+ */
+export function pullRequestMatchScorer(query: string): (entry: PullRequestListEntry) => number {
+  const needle = foldPullRequestCompletionSearch(query.trim());
+  if (needle.length === 0) return () => 0;
+  const loneNumber = needle.replace(/^#/u, "");
+  const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
+  const several = terms.length > 1;
+  const numbers = new Set(
+    several
+      ? terms.flatMap((term) => (NUMBER_TERM.test(term) ? [term.replace(/^#/u, "")] : []))
+      : [],
+  );
+  return (entry) => {
+    const number = String(entry.number);
+    if (number === loneNumber) return 100;
+    const title = foldPullRequestCompletionSearch(entry.title);
+    if (title === needle) return 90;
+    if (title.includes(needle)) return 80;
+
+    let branch: string | undefined;
+    let author: string | undefined;
+    let repository: string | undefined;
+    const everyTermShown = () => {
+      const shownBranch = (branch ??= foldPullRequestCompletionSearch(entry.headBranch));
+      const shownAuthor = (author ??= foldPullRequestCompletionSearch(entry.author?.login ?? ""));
+      const shownRepository = (repository ??= foldPullRequestCompletionSearch(entry.repository));
+      return terms.every(
+        (term) =>
+          title.includes(term) ||
+          shownBranch.includes(term) ||
+          shownAuthor.includes(term) ||
+          shownRepository.includes(term) ||
+          `#${number}`.includes(term),
+      );
+    };
+    // The row a search names by number stays ahead of rows that mention that number.
+    const named = numbers.has(number);
+    if (named && everyTermShown()) return 75;
+    if (several && terms.every((term) => title.includes(term))) return 70;
+    branch ??= foldPullRequestCompletionSearch(entry.headBranch);
+    if (branch.includes(needle)) return 60;
+    author ??= foldPullRequestCompletionSearch(entry.author?.login ?? "");
+    if (author.includes(needle)) return 50;
+    repository ??= foldPullRequestCompletionSearch(entry.repository);
+    if (repository.includes(needle)) return 40;
+    if (several && !named && everyTermShown()) return 35;
+    if (terms.some((term) => title.includes(term))) return 30;
+    return 10;
+  };
+}
+
+export function rankPullRequestMatches<Entry extends PullRequestListEntry>(
+  entries: ReadonlyArray<Entry>,
+  query: string,
+): ReadonlyArray<Entry> {
+  if (query.trim().length === 0) return entries;
+  const score = pullRequestMatchScorer(query);
+  return entries
+    .map((entry) => ({
+      entry,
+      score: score(entry),
+      updated: toSortableTimestamp(entry.updatedAt),
+    }))
+    .sort((a, b) => b.score - a.score || compareUpdateTimestamps(a.updated, b.updated))
+    .map(({ entry }) => entry);
 }
 
 export function filterPullRequestList<

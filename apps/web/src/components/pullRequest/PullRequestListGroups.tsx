@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestAction } from "@t3tools/contracts/pullRequest";
+import { pullRequestMatchScorer } from "@t3tools/client-runtime/pull-request-list";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type LucideIcon } from "lucide-react";
 import { useMessages } from "gt-react";
@@ -7,11 +8,7 @@ import { Fragment, useDeferredValue, type RefCallback } from "react";
 
 import { cn } from "~/lib/utils";
 import { Separator } from "../ui/separator";
-import {
-  pullRequestEntryKey,
-  scorePullRequestMatch,
-  type PullRequestGroup,
-} from "./pullRequestList.logic";
+import { pullRequestEntryKey, type PullRequestGroup } from "./pullRequestList.logic";
 import { PullRequestRow, type PullRequestRowTarget } from "./PullRequestRow";
 import {
   PullRequestSpeedModeProvider,
@@ -96,6 +93,7 @@ export function PullRequestListGroups({
   // opening the page from blocking on the whole list.
   const shownGroups = useDeferredValue(groups, firstPaintGroups(groups));
   const counts = new Map(groups.map((group) => [group.key, group.entries.length]));
+  const scoreMatch = pullRequestMatchScorer(query);
   return (
     <PullRequestSpeedModeProvider>
       <div className={cn("space-y-3", sweepingKeys.size > 0 && "**:pointer-events-none")}>
@@ -121,8 +119,7 @@ export function PullRequestListGroups({
                     showProvider={showProvider}
                     {...(environmentLabel !== undefined ? { environmentLabel } : {})}
                     matchedElsewhere={
-                      query.length > 0 &&
-                      scorePullRequestMatch(entry, query) <= MATCHED_ELSEWHERE_SCORE
+                      query.length > 0 && scoreMatch(entry) <= MATCHED_ELSEWHERE_SCORE
                     }
                     selected={
                       selected?.environmentId === entry.environmentId &&

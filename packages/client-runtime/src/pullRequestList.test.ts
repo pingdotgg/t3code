@@ -6,6 +6,8 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
+  rankPullRequestMatches,
+  pullRequestMatchScorer,
   type PullRequestListControls,
 } from "./pullRequestList.ts";
 
@@ -84,5 +86,66 @@ describe("filterPullRequestList", () => {
     expect(filtered("review:approved")).toEqual([2]);
     expect(filtered("review:changes-requested")).toEqual([]);
     expect(filtered("review:none")).toEqual([1]);
+  });
+});
+
+describe("ranking what a pull request search found", () => {
+  const julius = { login: "julius", name: null, avatarUrl: null };
+  const row = (number: number, updatedAt: string, fields: Partial<PullRequestListEntry>) => ({
+    ...entry(number, "2026-01-01T00:00:00Z", updatedAt),
+    ...fields,
+  });
+  const ranked = (rows: ReadonlyArray<PullRequestListEntry>, query: string) =>
+    rankPullRequestMatches(rows, query).map((pullRequest) => pullRequest.number);
+
+  it("ranks a search whose words sit in different row fields as a visible match", () => {
+    const hidden = row(1, "2026-08-03T00:00:00Z", { title: "Unrelated work" });
+    const partial = row(2, "2026-08-02T00:00:00Z", { title: "Layout notes" });
+    const spread = row(3, "2026-07-01T00:00:00Z", { title: "Fix sidebar layout", author: julius });
+    const offTitle = row(47, "2026-06-01T00:00:00Z", {
+      title: "Unrelated work",
+      headBranch: "fix/layout",
+      author: julius,
+    });
+
+    expect(ranked([hidden, partial, spread, offTitle], "layout julius")).toEqual([3, 47, 2, 1]);
+    expect(pullRequestMatchScorer("layout julius")(offTitle)).toBeGreaterThan(10);
+    expect(pullRequestMatchScorer("layout julius")(hidden)).toBe(10);
+  });
+
+  it("keeps the pull request a search names by number above ones that mention that number", () => {
+    const named = row(1574, "2026-07-01T00:00:00Z", { title: "Update docs", author: julius });
+    const mentions = row(1575, "2026-08-01T00:00:00Z", {
+      title: "Fix #1574 columns",
+      author: julius,
+    });
+
+    for (const query of ["#1574", "#1574 julius", "julius 1574"]) {
+      expect(ranked([mentions, named], query)).toEqual([1574, 1575]);
+    }
+    expect(pullRequestMatchScorer("#1574 hidden")(named)).toBe(10);
+  });
+
+  it("keeps a title that says the search above a row that only has its number", () => {
+    const numbered = row(2, "2026-08-01T00:00:00Z", { title: "Phase 1: schema" });
+    const titled = row(3, "2026-07-01T00:00:00Z", { title: "Phase 2: API" });
+
+    expect(ranked([numbered, titled], "phase 2")).toEqual([3, 2]);
+  });
+
+  it("leaves a mobile list in the date order its sort control names while searching", () => {
+    const named = row(1574, "2026-07-01T00:00:00Z", { title: "Update docs" });
+    const mentions = row(1575, "2026-08-01T00:00:00Z", { title: "Fix #1574 columns" });
+    const filtered = (sort: PullRequestListControls["sort"]) =>
+      filterPullRequestList(
+        [named, mentions],
+        { ...DEFAULT_PR_LIST_CONTROLS, sort },
+        {},
+        "#1574 code",
+        new Set(["github.com"]),
+      ).map((pullRequest) => pullRequest.number);
+
+    expect(filtered("updated")).toEqual([1575, 1574]);
+    expect(filtered("oldest")).toEqual([1574, 1575]);
   });
 });
