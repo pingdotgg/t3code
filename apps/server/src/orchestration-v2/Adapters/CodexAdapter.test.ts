@@ -4296,6 +4296,54 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #71421 outer forkThread mapError must not double-wrap ProviderAdapterForkThreadError
+  it.effect("preserves Codex's fork error cause without double-wrapping", () =>
+    Effect.gen(function* () {
+      const codexMessage =
+        "failed to prepare paginated fork: error returned from database: (code: 11) database disk image is malformed";
+      const { thread } = yield* openCodexHarness({
+        scenario: "codex-fork-preserves-cause",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/fork"
+              ? Effect.fail(codexRpcError(method, -32603, codexMessage))
+              : fallback(),
+        },
+      });
+      yield* thread.turn("Finish.");
+      const providerThread = thread.currentProviderThread();
+      const firstTurn = makeSourceTurn({
+        id: "provider-turn-first",
+        ordinal: 1,
+        nativeId: "native-turn-first",
+        providerThreadId: providerThread.id,
+        now: yield* DateTime.now,
+      });
+
+      const rpcError = yield* thread
+        .fork({
+          sourceProviderTurns: [firstTurn],
+          providerTurnId: firstTurn.id,
+          targetThreadId: ThreadId.make("thread-fork-error-target"),
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(rpcError, ProviderAdapter.ProviderAdapterForkThreadError);
+      assert.instanceOf(rpcError.cause, CodexError.CodexAppServerRequestError);
+      assert.equal(rpcError.cause.message, codexMessage);
+
+      const missingTurnError = yield* thread
+        .fork({
+          sourceProviderTurns: [firstTurn],
+          providerTurnId: ProviderTurnId.make("provider-turn-missing"),
+          targetThreadId: ThreadId.make("thread-fork-missing-turn-target"),
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(missingTurnError, ProviderAdapter.ProviderAdapterForkThreadError);
+      assert.isString(missingTurnError.cause);
+      assert.include(missingTurnError.cause, "source turn was not found");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing
   it.effect("waits for thread/closed after a closing error on resume", () =>
     Effect.gen(function* () {
