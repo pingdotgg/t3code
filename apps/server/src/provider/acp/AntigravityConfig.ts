@@ -8,6 +8,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+/** The custom agent a captain runs as. agy saves the name with each session. */
+export const ANTIGRAVITY_CAPTAIN_AGENT = "t3-captain";
+
 export function parseAntigravityVersion(version: string | null | undefined) {
   const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? "");
   return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];

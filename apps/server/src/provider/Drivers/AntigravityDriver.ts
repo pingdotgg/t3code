@@ -74,6 +74,7 @@ import {
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
+  writeAntigravityCaptainAgent,
   resolveAntigravityInstanceDirectories,
   splitSessionEnvironment,
   type AntigravityAuthConfig,
@@ -132,8 +133,11 @@ const sharedProcessKey = (
   executable: AntigravityInstallation.AntigravityExecutable,
   { process, session }: ReturnType<typeof splitSessionEnvironment>,
   mcpServers: ReadonlyArray<McpServer>,
+  captain: boolean,
 ) =>
   JSON.stringify([
+    // The agent is picked at launch and applies to every new session of the process.
+    captain,
     executable.executablePath,
     executable.version,
     process,
@@ -664,6 +668,7 @@ export const AntigravityDriver: ProviderDriver<
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      captain = false,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -719,6 +724,12 @@ export const AntigravityDriver: ProviderDriver<
               : cause,
         ),
       );
+      if (captain) {
+        yield* writeAntigravityCaptainAgent(profileDirectory).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+      }
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
       const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
@@ -745,6 +756,7 @@ export const AntigravityDriver: ProviderDriver<
           baseEnv,
           auth,
           logFile,
+          captain,
         }),
       };
     });
@@ -848,6 +860,7 @@ export const AntigravityDriver: ProviderDriver<
         processEnvironment: threadEnvironment,
         profileMcpLogFile,
         profileMcpCsrfToken,
+        captain = false,
         ...runtimeInput
       } = input;
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
@@ -856,6 +869,7 @@ export const AntigravityDriver: ProviderDriver<
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
+        captain,
       );
       // Kept out of `spawn`: a token of its own in the shared process key would stop all sharing.
       const csrfEnvironment =
@@ -891,7 +905,7 @@ export const AntigravityDriver: ProviderDriver<
               threadId: shared.session.T3CODE_THREAD_ID,
               connect: sharedProcesses
                 .connect({
-                  key: sharedProcessKey(executable, shared, mcpServers),
+                  key: sharedProcessKey(executable, shared, mcpServers, captain),
                   start: startSharedProcess(
                     spawnAcpAgent,
                     // The process outlives this thread, so it must not hold on to its worktree.

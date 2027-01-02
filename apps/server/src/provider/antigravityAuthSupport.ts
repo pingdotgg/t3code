@@ -21,6 +21,7 @@ import * as AcpErrors from "effect-acp/errors";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { ANTIGRAVITY_CAPTAIN_AGENT } from "./acp/AntigravityConfig.ts";
 import {
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
@@ -814,6 +815,41 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   return profile;
 });
 
+// agy skips an agent without a description and then runs its default one, with every tool.
+// `inheritMcp` is about the servers of the profile. The ones T3 sends with a session stay.
+const captainAgentDefinition = `---
+name: ${ANTIGRAVITY_CAPTAIN_AGENT}
+description: T3 Code captain
+tools: []
+inheritMcp: false
+subagent: false
+---
+`;
+
+/** Call before launching a captain. Fails the launch, as agy falls back to an agent with every tool. */
+export const writeAntigravityCaptainAgent = Effect.fn("writeAntigravityCaptainAgent")(function* (
+  profileDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const filePath = path.join(
+    profileDirectory,
+    "config",
+    "agents",
+    ANTIGRAVITY_CAPTAIN_AGENT,
+    "agent.md",
+  );
+  const current = yield* fs
+    .readFileString(filePath)
+    .pipe(Effect.orElseSucceed((): string | undefined => undefined));
+  if (current === captainAgentDefinition) return;
+  yield* writeFileStringAtomically({ filePath, contents: captainAgentDefinition }).pipe(
+    Effect.mapError((cause) =>
+      authSupportError("The Antigravity captain agent could not be written.", cause),
+    ),
+  );
+});
+
 export function buildAntigravityAcpSpawnInput(input: {
   readonly installation: { readonly executablePath: string };
   readonly profile: AntigravityProfile;
@@ -821,6 +857,7 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
   readonly logFile?: string | undefined;
+  readonly captain?: boolean;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
@@ -832,6 +869,7 @@ export function buildAntigravityAcpSpawnInput(input: {
       // The CLI joins this beneath gemini-dir, including when the value is absolute.
       "antigravity-acp",
       ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
+      ...(input.captain === true ? ["--agent", ANTIGRAVITY_CAPTAIN_AGENT] : []),
     ],
     cwd: input.cwd,
     env: antigravityEnvironment(

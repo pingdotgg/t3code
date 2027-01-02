@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -46,7 +47,10 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
+import {
+  antigravitySessionBelongsToOtherWorkspace,
+  readAntigravitySession,
+} from "../../provider/acp/AntigravitySessionFiles.ts";
 import {
   antigravitySteerWasRead,
   readAntigravityTurnUsage,
@@ -119,6 +123,8 @@ export type AntigravityAdapterRuntimeInput = Omit<
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly profileMcpLogFile?: string;
   readonly profileMcpCsrfToken?: string;
+  /** Starts agy as the captain agent, which has none of its own tools. */
+  readonly captain?: boolean;
 };
 
 // A child transcript can still encode the thinking level in the model ID.
@@ -272,6 +278,30 @@ export function makeAntigravityAcpAdapterFlavor(
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
       return {
         ...runtime,
+        // The driver shows these in every thread of the folder, and a captain's agent has fewer.
+        getEvents: () =>
+          input.captain === true
+            ? runtime
+                .getEvents()
+                .pipe(Stream.filter((event) => event._tag !== "AvailableCommandsUpdated"))
+            : runtime.getEvents(),
+        // A fork keeps the captain agent, so it would leave an ordinary thread without tools.
+        forkSession: Effect.fn("AntigravityAdapter.forkSession")(function* (
+          ...args: Parameters<typeof runtime.forkSession>
+        ) {
+          if (
+            input.captain !== true &&
+            profileDirectory !== undefined &&
+            (yield* readAntigravitySession({ profileDirectory, sessionId: args[0] }))?.captain
+          ) {
+            return yield* new EffectAcpErrors.AcpRequestError({
+              code: -32602,
+              method: "session/fork",
+              errorMessage: "The Antigravity session belongs to a captain.",
+            });
+          }
+          return yield* runtime.forkSession(...args);
+        }),
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
             handler(request, context).pipe(
@@ -388,24 +418,35 @@ export function makeAntigravityAcpAdapterFlavor(
         start: Effect.fn("AntigravityAdapter.start")(
           function* () {
             const { resumeSessionId } = input;
-            if (
-              resumeSessionId !== undefined &&
-              profileDirectory !== undefined &&
-              (yield* antigravitySessionBelongsToOtherWorkspace({
-                profileDirectory,
-                sessionId: resumeSessionId,
-                cwd: input.cwd,
-              }).pipe(
-                Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-                Effect.provideService(Path.Path, options.path),
-              ))
-            ) {
+            if (resumeSessionId !== undefined && profileDirectory !== undefined) {
+              const session = { profileDirectory, sessionId: resumeSessionId };
+              const recorded = yield* readAntigravitySession(session);
               // A failed resume makes the adapter start a fresh session with the thread's history.
-              return yield* new EffectAcpErrors.AcpRequestError({
-                code: -32602,
-                method: "session/resume",
-                errorMessage: "The Antigravity session belongs to another workspace.",
-              });
+              const refuse = (errorMessage: string) =>
+                new EffectAcpErrors.AcpRequestError({
+                  code: -32602,
+                  method: "session/resume",
+                  errorMessage,
+                });
+              if (
+                yield* antigravitySessionBelongsToOtherWorkspace({
+                  ...session,
+                  cwd: input.cwd,
+                  recorded,
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+                  Effect.provideService(Path.Path, options.path),
+                )
+              ) {
+                return yield* refuse("The Antigravity session belongs to another workspace.");
+              }
+              // agy resumes a session with the agent it began with, whatever `--agent` says. An
+              // unreadable record must not hand a captain every tool.
+              if (
+                input.captain === true ? recorded?.captain !== true : recorded?.captain === true
+              ) {
+                return yield* refuse("The Antigravity session began in another role.");
+              }
             }
             return yield* runtime.start();
           },

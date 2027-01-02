@@ -3723,6 +3723,68 @@ describe("AntigravityAdapter workspace change", () => {
   );
 });
 
+// regression: #71702 agy resumes a session with the agent it began with, whatever `--agent` says
+describe("AntigravityAdapter captain sessions", () => {
+  const NATIVE_SESSION_ID = "1b0e1c3c-6a0e-4f0e-9a53-0c8f4b8c7d21";
+  const field = (number: number, value: string | Uint8Array) => {
+    const bytes = Buffer.from(value);
+    return Buffer.concat([Buffer.from([number * 8 + 2, bytes.length]), bytes]);
+  };
+
+  it.effect.each([
+    { recorded: "ordinary", opened: "captain", resumes: false },
+    { recorded: "captain", opened: "ordinary", resumes: false },
+    { recorded: "captain", opened: "captain", resumes: true },
+  ] as const)("opens a session of $recorded as $opened: resumes $resumes", (row) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const profile = yield* makeAgyProfile("t3-agy-captain-");
+      const database = new NodeSqlite.DatabaseSync(
+        path.join(profile.dir, "antigravity-acp", "conversations", `${NATIVE_SESSION_ID}.db`),
+      );
+      database.exec("CREATE TABLE trajectory_metadata_blob (id TEXT PRIMARY KEY, data BLOB)");
+      database
+        .prepare("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)")
+        .run(
+          Buffer.concat([
+            ...(row.recorded === "captain" ? [field(4, field(1, "t3-captain"))] : []),
+            field(6, NATIVE_SESSION_ID),
+          ]),
+        );
+      database.close();
+      const threadId = ThreadId.make("thread-antigravity-captain");
+      const instanceId = ProviderInstanceId.make("antigravity-captain-test");
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("env-antigravity-captain"),
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-captain"),
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer antigravity-captain-token",
+        browserToolsAvailable: false,
+        capabilities: new Set(row.opened === "captain" ? ["captain"] : []),
+      });
+      const opened: Array<readonly [string | undefined, boolean]> = [];
+      yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        threadId,
+        instanceId,
+        initialNativeThreadId: NATIVE_SESSION_ID,
+        ensureThread: false,
+        runtime: (_index, input) => {
+          opened.push([input.resumeSessionId, input.captain === true]);
+          return {};
+        },
+      });
+      const captain = row.opened === "captain";
+      assert.deepEqual(opened, [
+        [NATIVE_SESSION_ID, captain],
+        ...(row.resumes ? [] : [[undefined, captain] as const]),
+      ]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapter session system prompt", () => {
   it.effect(
     "carries PR linking once per turn on 1.5.1, which does not advertise a system prompt append",

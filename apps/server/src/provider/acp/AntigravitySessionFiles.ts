@@ -6,7 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { protoFields } from "./AntigravityConfig.ts";
+import { ANTIGRAVITY_CAPTAIN_AGENT, protoFields } from "./AntigravityConfig.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
@@ -17,6 +17,8 @@ const decodeSessionMetadata = Schema.decodeEffect(
 // Field numbers from the runtime's TrajectoryMetadata proto in trajectory_metadata_blob.
 const TRAJECTORY_WORKSPACES = 1;
 const WORKSPACE_URI = 1;
+const TRAJECTORY_AGENT = 4;
+const AGENT_NAME = 1;
 const TRAJECTORY_SESSION_ID = 6;
 const TRAJECTORY_WORKSPACE_URIS = 7;
 const MAX_METADATA_BLOB_BYTES = 1024 * 1024;
@@ -27,15 +29,22 @@ function decodeTrajectoryOwnership(blob: Uint8Array):
   | {
       readonly sessionId: string | undefined;
       readonly workspaceUris: ReadonlyArray<string>;
+      readonly captain: boolean;
     }
   | undefined {
   try {
     let sessionId: string | undefined;
     const workspaceUris: Array<string> = [];
+    let captain = false;
     for (const [field, value] of protoFields(blob)) {
       if (field === TRAJECTORY_SESSION_ID && sessionId === undefined) {
         const decoded = utf8Decoder.decode(value).trim();
         if (decoded.length > 0) sessionId = decoded;
+      } else if (field === TRAJECTORY_AGENT) {
+        captain = protoFields(value).some(
+          ([nestedField, name]) =>
+            nestedField === AGENT_NAME && utf8Decoder.decode(name) === ANTIGRAVITY_CAPTAIN_AGENT,
+        );
       } else if (field === TRAJECTORY_WORKSPACES) {
         for (const [nestedField, nestedValue] of protoFields(value)) {
           if (nestedField !== WORKSPACE_URI) continue;
@@ -47,16 +56,22 @@ function decodeTrajectoryOwnership(blob: Uint8Array):
         if (uri.length > 0) workspaceUris.push(uri);
       }
     }
-    return { sessionId, workspaceUris };
+    return { sessionId, workspaceUris, captain };
   } catch {
     return undefined;
   }
 }
 
-async function readDatabaseWorkspacePaths(
+interface RecordedSession {
+  readonly workspacePaths: ReadonlyArray<string>;
+  /** Whether the session runs as the captain agent, which resume and fork both keep. */
+  readonly captain: boolean;
+}
+
+async function readSessionDatabase(
   profileDirectory: string,
   sessionId: string,
-): Promise<ReadonlyArray<string> | undefined> {
+): Promise<RecordedSession | undefined> {
   const profileRoot = await antigravityProfileRoot(profileDirectory);
   if (profileRoot === undefined) return undefined;
   const databasePath = (
@@ -88,12 +103,14 @@ async function readDatabaseWorkspacePaths(
     const metadata = decodeTrajectoryOwnership(row.data);
     if (
       metadata === undefined ||
-      metadata.workspaceUris.length === 0 ||
       (metadata.sessionId !== undefined && metadata.sessionId !== sessionId)
     ) {
       return undefined;
     }
-    return metadata.workspaceUris.map((uri) => NodeURL.fileURLToPath(uri));
+    return {
+      workspacePaths: metadata.workspaceUris.map((uri) => NodeURL.fileURLToPath(uri)),
+      captain: metadata.captain,
+    };
   } catch {
     return undefined;
   } finally {
@@ -113,6 +130,15 @@ const pathKey = Effect.fnUntraced(function* (
   return path.sep === "\\" ? resolved.toLowerCase() : resolved;
 });
 
+/** What agy recorded about a native session; `undefined` when there is nothing we can read. */
+export const readAntigravitySession = (input: {
+  readonly profileDirectory: string;
+  readonly sessionId: string;
+}) =>
+  isNativeSessionId(input.sessionId)
+    ? Effect.promise(() => readSessionDatabase(input.profileDirectory, input.sessionId))
+    : Effect.undefined;
+
 /**
  * Whether `cwd` is every (or, with `some`, one) workspace the runtime recorded for the native
  * session; `undefined` when it recorded none we can read.
@@ -122,6 +148,7 @@ const sessionWorkspaceMatches = Effect.fnUntraced(function* (input: {
   readonly sessionId: string;
   readonly cwd: string;
   readonly some?: boolean;
+  readonly recorded: RecordedSession | undefined;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -138,9 +165,7 @@ const sessionWorkspaceMatches = Effect.fnUntraced(function* (input: {
     return metadata.cwd === input.cwd;
   }
   // Antigravity CLI 1.5+ writes no `.meta` sidecar; workspace URIs live in the session DB.
-  const workspacePaths = yield* Effect.promise(() =>
-    readDatabaseWorkspacePaths(input.profileDirectory, input.sessionId),
-  );
+  const workspacePaths = input.recorded?.workspacePaths;
   if (workspacePaths === undefined || workspacePaths.length === 0) return undefined;
   const cwdKey = yield* pathKey(fs, path, input.cwd);
   for (const workspacePath of workspacePaths) {
@@ -158,6 +183,7 @@ export const antigravitySessionBelongsToOtherWorkspace = (input: {
   readonly profileDirectory: string;
   readonly sessionId: string;
   readonly cwd: string;
+  readonly recorded: RecordedSession | undefined;
 }) =>
   isNativeSessionId(input.sessionId)
     ? sessionWorkspaceMatches({ ...input, some: true }).pipe(
@@ -177,7 +203,8 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
     if (sessionId === undefined || !isNativeSessionId(sessionId)) {
       return;
     }
-    if ((yield* sessionWorkspaceMatches({ ...input, sessionId })) !== true) {
+    const recorded = yield* readAntigravitySession({ ...input, sessionId });
+    if ((yield* sessionWorkspaceMatches({ ...input, sessionId, recorded })) !== true) {
       return;
     }
     const fs = yield* FileSystem.FileSystem;

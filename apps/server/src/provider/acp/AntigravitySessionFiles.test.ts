@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 
 import {
   antigravitySessionBelongsToOtherWorkspace,
+  readAntigravitySession,
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "./AntigravitySessionFiles.ts";
@@ -172,11 +173,13 @@ it.layer(NodeServices.layer)("antigravitySessionBelongsToOtherWorkspace", (it) =
       const fixture = yield* makeNativeSessionFixture({
         workspacePaths: [checkout, attachmentsDir],
       });
+      const recorded = yield* readAntigravitySession(fixture);
       const belongsElsewhere = (cwd: string) =>
         antigravitySessionBelongsToOtherWorkspace({
           profileDirectory: fixture.profileDirectory,
           sessionId: fixture.sessionId,
           cwd,
+          recorded,
         });
 
       expect(yield* belongsElsewhere(checkout)).toBe(false);
