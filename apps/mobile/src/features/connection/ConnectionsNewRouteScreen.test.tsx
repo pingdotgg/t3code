@@ -130,6 +130,7 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
   }),
 }));
 
+import { useRelayRefreshOnFocus } from "./useRelayRefreshOnFocus";
 import { ConnectionsNewRouteScreen } from "./ConnectionsNewRouteScreen";
 
 it("splits a pasted pairing link and preserves the code during address edits", () => {
@@ -168,6 +169,33 @@ it("splits a pasted pairing link and preserves the code during address edits", (
       expect(address.value).toBe(value);
       expect(code.value).toBe("replacement-code");
     }
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("refreshes once per focused visit and skips signed-out visits", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.createElement("div"));
+  const refresh = vi.fn();
+  function List({ signedIn }: { signedIn: boolean }) {
+    useRelayRefreshOnFocus(signedIn, () => refresh());
+    return null;
+  }
+  const render = (focused: boolean, signedIn = true) => {
+    harness.isFocused = focused;
+    act(() => root.render(<List signedIn={signedIn} />));
+  };
+  try {
+    render(true);
+    render(true);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    render(false);
+    render(true);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    render(false, false);
+    render(true, false);
+    expect(refresh).toHaveBeenCalledTimes(2);
   } finally {
     act(() => root.unmount());
   }

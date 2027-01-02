@@ -1,3 +1,4 @@
+import { useRelayRefreshOnFocus } from "./useRelayRefreshOnFocus";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -74,6 +75,8 @@ function CloudEnvironmentRowsContent(
   const gt = useGT();
   const controller = useConnectionController();
   const discoveryAvailable = props.discoveryAvailable ?? true;
+  const discoverOnOpen = discoveryAvailable && props.showcaseSignedIn === undefined;
+  useRelayRefreshOnFocus(discoverOnOpen, controller.refreshRelayEnvironments);
   const availableCloudEnvironments = discoveryAvailable
     ? (props.showcaseAvailableEnvironments ?? controller.availableRelayEnvironments)
     : [];

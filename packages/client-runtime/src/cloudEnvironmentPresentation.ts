@@ -38,7 +38,9 @@ export function availableCloudEnvironmentPresentation(
       summary: resolve(msg("Client not supported")),
     };
   }
-  if (input.status?.status === "online") {
+  // Cached descriptors still identify incompatible hosts, but their health may be stale.
+  const currentStatus = input.isStatusPending || input.statusError ? null : input.status;
+  if (currentStatus?.status === "online") {
     return {
       connectionError: null,
       connectionErrorTraceId: null,
@@ -48,14 +50,14 @@ export function availableCloudEnvironmentPresentation(
     };
   }
 
-  if (input.status?.status === "offline") {
+  if (currentStatus?.status === "offline") {
     const connectionError =
-      relayOfflineReasonMessage(input.status, resolve) ??
-      input.status.error ??
+      relayOfflineReasonMessage(currentStatus, resolve) ??
+      currentStatus.error ??
       resolve(msg("Relay is offline."));
     return {
       connectionError,
-      connectionErrorTraceId: input.status.traceId ?? null,
+      connectionErrorTraceId: currentStatus.traceId ?? null,
       connectionState: "error",
       statusText: connectionError,
       summary: resolve(msg({ context: "connection status" })`Offline`),

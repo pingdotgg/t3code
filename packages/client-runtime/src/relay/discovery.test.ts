@@ -77,6 +77,7 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
   const secondListCall = yield* Deferred.make<void>();
   const clerkToken = yield* Ref.make<string | null>(fakeClerkToken("account-1"));
   const sessionIdentity = { accountId: "account-1" };
+  const otherIdentity = { accountId: "account-2" };
   const wakeups = yield* SubscriptionRef.make<{
     readonly sequence: number;
     readonly reason: ConnectionWakeups.ConnectionWakeup;
@@ -160,7 +161,11 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
           ClientCapabilities.CloudSession.of({
             identity: Ref.get(clerkToken).pipe(
               Effect.map((token) =>
-                token === null ? Option.none() : Option.some(sessionIdentity),
+                token === null
+                  ? Option.none()
+                  : Option.some(
+                      token === fakeClerkToken("account-2") ? otherIdentity : sessionIdentity,
+                    ),
               ),
             ),
             clerkToken: Ref.get(clerkToken).pipe(
@@ -235,7 +240,7 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
 });
 
 describe("RelayEnvironmentDiscovery", () => {
-  it.effect("fetches a fresh list after removal while an older refresh is checking statuses", () =>
+  const checkQueuedRefresh = (command: "refreshAfterMutation" | "refreshOnOpen") =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       yield* Effect.gen(function* () {
@@ -261,8 +266,8 @@ describe("RelayEnvironmentDiscovery", () => {
           { startImmediately: true },
         );
         yield* Ref.set(harness.listedEnvironments, [environments[1]!]);
-        const mutationRefresh = yield* Effect.forkChild(
-          Effect.exit(atoms.refreshAfterMutation.run(registry, undefined)),
+        const queuedRefresh = yield* Effect.forkChild(
+          Effect.exit(atoms[command].run(registry, undefined)),
           { startImmediately: true },
         );
 
@@ -273,7 +278,7 @@ describe("RelayEnvironmentDiscovery", () => {
             status(environment, "online"),
           );
         }
-        const results = yield* Fiber.joinAll([refresh, coalescedRefresh, mutationRefresh]);
+        const results = yield* Fiber.joinAll([refresh, coalescedRefresh, queuedRefresh]);
         for (const result of results) {
           expect(result._tag).toBe("Success");
         }
@@ -282,7 +287,10 @@ describe("RelayEnvironmentDiscovery", () => {
         expect([...complete.environments.keys()]).toEqual([environments[1]!.environmentId]);
         expect(complete.refreshing).toBe(false);
       }).pipe(Effect.provide(harness.layer));
-    }),
+    });
+  it.effect.each(["refreshAfterMutation", "refreshOnOpen"] as const)(
+    "fetches a fresh list for %s while an older refresh is checking statuses",
+    checkQueuedRefresh,
   );
 
   it.effect("publishes each environment status as soon as that lookup completes", () =>
@@ -704,7 +712,7 @@ describe("RelayEnvironmentDiscovery", () => {
     }),
   );
 
-  it.effect("clears previously discovered rows when a refresh fails", () =>
+  it.effect("keeps rows on a failed opening only for the same account", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       yield* Effect.gen(function* () {
@@ -719,6 +727,32 @@ describe("RelayEnvironmentDiscovery", () => {
         yield* discovery.refresh;
         expect((yield* SubscriptionRef.get(discovery.state)).environments.size).toBe(2);
 
+        yield* Ref.set(
+          harness.listFailure,
+          new ManagedRelay.ManagedRelayRequestFailedError({
+            action: "list relay-managed environments",
+            cause: new Error("Relay request failed."),
+          }),
+        );
+        yield* discovery.relist;
+        const cached = yield* SubscriptionRef.get(discovery.state);
+        expect(cached.environments.size).toBe(2);
+        expect(cached.refreshing).toBe(false);
+        expect(
+          RelayEnvironmentDiscovery.relayEnvironmentRegistration(
+            cached,
+            environments[0]!.environmentId,
+          ),
+        ).toBe("unknown");
+        expect(Option.isSome(cached.error)).toBe(true);
+
+        yield* Ref.set(harness.clerkToken, fakeClerkToken("account-2"));
+        yield* discovery.relist;
+        expect((yield* SubscriptionRef.get(discovery.state)).environments.size).toBe(0);
+
+        yield* Ref.set(harness.listFailure, null);
+        yield* discovery.relist;
+        expect((yield* SubscriptionRef.get(discovery.state)).environments.size).toBe(2);
         yield* Ref.set(
           harness.listFailure,
           new ManagedRelay.ManagedRelayRequestFailedError({

@@ -1,3 +1,4 @@
+import { useRelayRefreshOnFocus } from "../connection/useRelayRefreshOnFocus";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { groupEnvironments } from "@t3tools/client-runtime/environment-page";
@@ -46,6 +47,10 @@ export function SettingsEnvironmentsRouteScreen() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const permissions = useAtomValue(environmentCatalog.pullRequestRoutingPermissionsValueAtom);
   const relaySession = useAtomValue(managedRelaySessionAtom);
+  useRelayRefreshOnFocus(
+    !SHOWCASE_ENABLED && relaySession !== null,
+    controller.refreshRelayEnvironments,
+  );
   const headerIconColor = useUniwindTheme()["--color-icon"];
   const signedIn = SHOWCASE_ENABLED || relaySession !== null;
   const environments = SHOWCASE_ENABLED

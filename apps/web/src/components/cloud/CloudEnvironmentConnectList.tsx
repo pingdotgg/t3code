@@ -109,7 +109,7 @@ export function CloudEnvironmentConnectRows({
   const registerEnvironment = useAtomCommand(environmentCatalog.register, {
     reportFailure: false,
   });
-  const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+  const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshOnOpen, {
     reportFailure: false,
   });
   const refreshDiscoveryWhenIdle = useEffectEvent(async () => {
@@ -219,7 +219,7 @@ export function CloudEnvironmentConnectRows({
   const visibleEnvironments = [...discovered.values()].filter(({ environment }) =>
     isVisibleEnvironment(environment.environmentId),
   );
-  // Discovery clears its list on refresh, so poll only until a machine appears.
+  // Poll only until a machine appears.
   const shouldRefreshWhileEmpty =
     refreshWhileEmpty && visibleEnvironments.length === 0 && !environmentsState.offline;
 
@@ -273,12 +273,13 @@ export function CloudEnvironmentConnectRows({
     return <RemoteEnvironmentRowsSkeleton />;
   }
 
-  if (standalone && visibleEnvironments.length === 0) {
+  let listingError = null;
+  if (standalone) {
     const discoveryProblem = environmentsState.offline
       ? gt`You appear to be offline.`
       : thrownErrorMessage(Option.getOrNull(environmentsState.error), m);
     if (discoveryProblem !== null && !environmentsState.refreshing) {
-      return (
+      listingError = (
         <div className={ITEM_ROW_CLASSNAME}>
           <p className="text-sm font-medium text-destructive">
             <T>Could not load T3 Connect environments</T>
@@ -295,10 +296,10 @@ export function CloudEnvironmentConnectRows({
         </div>
       );
     }
-    return empty;
+    if (visibleEnvironments.length === 0) return listingError ?? empty;
   }
 
-  return visibleEnvironments.map(({ environment, availability, error, status }) => {
+  const rows = visibleEnvironments.map(({ environment, availability, error, status }) => {
     const savedEnvironment = savedById.get(environment.environmentId);
     const compatibilityError = discoveredCompatibilityError(status);
     const unsupported =
@@ -502,4 +503,10 @@ export function CloudEnvironmentConnectRows({
       </div>
     );
   });
+  return (
+    <>
+      {listingError}
+      {rows}
+    </>
+  );
 }
