@@ -2,12 +2,14 @@ import * as NodeSqlite from "node:sqlite";
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -61,6 +63,7 @@ vi.mock("node:worker_threads", async (importOriginal) => {
 
 const withReaderClient = <A, E>(
   use: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, SqlClient.SqlClient>,
+  clock?: Clock.Clock,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -73,7 +76,13 @@ const withReaderClient = <A, E>(
       yield* sql`CREATE TABLE entries(name TEXT NOT NULL)`;
       yield* sql`INSERT INTO entries VALUES ('first')`;
       return yield* use(sql);
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, readerWorker: true })));
+    }).pipe(
+      Effect.provide(
+        SqliteClient.layer({ filename, readerWorker: true }).pipe(
+          Layer.provide(clock ? Layer.succeed(Clock.Clock, clock) : Layer.empty),
+        ),
+      ),
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 const countEntries = (sql: SqlClient.SqlClient) =>
@@ -163,19 +172,21 @@ it.effect.each([false, true])("batches worker results without losing rows (reade
         assert.equal(narrowRows.length, 10_000);
         assert.deepEqual(narrowRows.at(-1), reader ? [10_000] : { n: 10_000 });
         assert.equal(batches.length, 1);
-        if (!reader) {
-          const [first, empty, last] = yield* sql.batch([narrow, sql`SELECT 1 WHERE 0`, narrow]);
-          assert.deepEqual(first, narrowRows);
-          assert.deepEqual(empty, []);
-          assert.deepEqual(last, narrowRows);
-          const large = "x".repeat(70_000);
-          const lengths = yield* sql.batch([
+        const [first, empty, last] = yield* route(
+          sql.batch([narrow, sql`SELECT 1 WHERE 0`, narrow]),
+        );
+        assert.equal(first.length, 10_000);
+        assert.deepEqual(empty, []);
+        assert.deepEqual(last.at(-1), { n: 10_000 });
+        const large = "x".repeat(70_000);
+        const lengths = yield* route(
+          sql.batch([
             sql`SELECT length(${large}) AS size`,
             sql`SELECT 1 WHERE 0`,
             sql`SELECT length(${large + "!"}) AS size`,
-          ]);
-          assert.deepEqual(lengths, [[{ size: 70_000 }], [], [{ size: 70_001 }]]);
-        }
+          ]),
+        );
+        assert.deepEqual(lengths, [[{ size: 70_000 }], [], [{ size: 70_001 }]]);
       }).pipe(Effect.ensuring(Effect.sync(() => worker.off("message", record))));
     }).pipe(
       Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorker: true })),
@@ -630,6 +641,126 @@ it.effect("gives a queued read the first reader that frees up", () =>
 );
 
 // regression: #19226 read-only transactions run on the separate reader connection
+// Every look at this clock finds 10 ms gone, so the event loop always seems slow until it stops.
+const makeSlowLoopClock = Effect.gen(function* () {
+  const clock = yield* Clock.Clock;
+  let elapsed = 0n;
+  let step = 10_000_000n;
+  return {
+    clock: {
+      ...clock,
+      currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+      currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+      monotonicTimeNanosUnsafe: () => (elapsed += step),
+      sleep: (duration) => clock.sleep(duration),
+    } satisfies Clock.Clock,
+    stop: () => {
+      step = 0n;
+    },
+  };
+});
+
+// Starts the four readers in order and keeps each in a transaction until its latch opens.
+const holdReaders = (sql: SqlClient.SqlClient) =>
+  Effect.forEach([0, 1, 2, 3], () =>
+    Effect.gen(function* () {
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      yield* countEntries(sql).pipe(
+        Effect.andThen(Deferred.succeed(held, undefined)),
+        Effect.andThen(Deferred.await(release)),
+        sql.withTransaction,
+        SqliteClient.readOnly,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(held);
+      return Deferred.succeed(release, undefined);
+    }),
+  );
+
+it.effect("pipelines standalone reads on a slow event loop, but never into a transaction", () =>
+  Effect.gen(function* () {
+    const { clock, stop } = yield* makeSlowLoopClock;
+    yield* withReaderClient(
+      (sql) =>
+        Effect.gen(function* () {
+          const releases = yield* holdReaders(sql);
+          const worker = startedWorkers.at(-1)!;
+          const read = countEntries(sql).pipe(SqliteClient.readOnly);
+          const fork = <A, E>(effect: Effect.Effect<A, E>) =>
+            Effect.forkChild(effect, { startImmediately: true });
+          const canceled = yield* Effect.forEach(Array.from({ length: 16 }), () => fork(read));
+          const queued = yield* Effect.forEach(Array.from({ length: 4 }), () => fork(read));
+          const transaction = yield* fork(
+            sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly),
+          );
+          const last = yield* fork(read);
+
+          // Unanswered requests on the one free reader after each post.
+          const unanswered: Array<number> = [];
+          let count = 0;
+          const post = worker.postMessage.bind(worker);
+          using _posts = vi.spyOn(worker, "postMessage").mockImplementation((message) => {
+            post(message);
+            if (message.id === undefined) return;
+            unanswered.push(++count);
+            // No reply can arrive before this turn ends, so all 16 are still with the worker.
+            if (unanswered.length === 16) for (const fiber of canceled) fiber.interruptUnsafe();
+            // Time standing still keeps the second group on this reader.
+            if (unanswered.length === 20) stop();
+          });
+          worker.prependListener("message", (reply: { id?: number }) => {
+            if (reply.id !== undefined) count--;
+          });
+          yield* releases[3]!;
+
+          assert.deepEqual(yield* Effect.forEach(queued, Fiber.join), [1, 1, 1, 1]);
+          assert.equal(yield* Fiber.join(transaction), 1);
+          assert.equal(yield* Fiber.join(last), 1);
+          const upTo = (length: number) => Array.from({ length }, (_, index) => index + 1);
+          assert.deepEqual(unanswered, [...upTo(16), ...upTo(4), 1, 1]);
+          yield* Effect.all(releases.slice(0, 3));
+        }),
+      clock,
+    );
+  }),
+);
+
+it.effect("moves reads stuck behind a slow one to the next free reader", () =>
+  Effect.gen(function* () {
+    const { clock } = yield* makeSlowLoopClock;
+    yield* withReaderClient(
+      (sql) =>
+        Effect.gen(function* () {
+          const releases = yield* holdReaders(sql);
+          const worker = startedWorkers.at(-1)!;
+          const [slow, ...stuck] = yield* Effect.forEach(Array.from({ length: 8 }), () =>
+            Effect.forkChild(countEntries(sql).pipe(SqliteClient.readOnly), {
+              startImmediately: true,
+            }),
+          );
+          const post = worker.postMessage.bind(worker);
+          const undelivered: Array<Parameters<typeof post>> = [];
+          const assigned = yield* Deferred.make<void>();
+          using _posts = vi.spyOn(worker, "postMessage").mockImplementation((...message) => {
+            if (message[0].id === undefined) post(...message);
+            else if (undelivered.push(message) === 8) Deferred.doneUnsafe(assigned, Effect.void);
+          });
+          yield* releases[3]!;
+          yield* Deferred.await(assigned);
+          yield* releases[2]!;
+
+          assert.deepEqual(yield* Effect.forEach(stuck, Fiber.join), [1, 1, 1, 1, 1, 1, 1]);
+          assert.isUndefined(slow!.pollUnsafe());
+          for (const message of undelivered) post(...message);
+          assert.equal(yield* Fiber.join(slow!), 1);
+          yield* Effect.all(releases.slice(0, 2));
+        }),
+      clock,
+    );
+  }),
+);
+
 it.effect("rejects a write in a read-only transaction", () =>
   withReaderClient((sql) =>
     Effect.gen(function* () {
