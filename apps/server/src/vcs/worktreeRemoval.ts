@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import { HEAD_FILES } from "./worktreeContentsWorker.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STATUS_CHECK_MAX_BYTES = 64 * 1024;
@@ -151,6 +152,19 @@ export const undoStoppedRemoval = Effect.fn("WorktreeRemoval.undoStoppedRemoval"
         aside,
       });
   }
+  // The worker's lock on HEAD is a link to what it locks, which a lock of Git's never is.
+  for (const name of HEAD_FILES) {
+    const file = path.join(adminDir, name);
+    const lock = `${file}.lock`;
+    const ours = yield* Effect.all([fileSystem.stat(file), fileSystem.stat(lock)]).pipe(
+      Effect.map(
+        ([a, b]) =>
+          a.dev === b.dev && Option.isSome(a.ino) && a.ino.value === Option.getOrUndefined(b.ino),
+      ),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+    );
+    if (ours) yield* fileSystem.remove(lock, { force: true });
+  }
   yield* fileSystem.remove(mark, { force: true });
 });
 
@@ -207,7 +221,7 @@ const runRemovalWorker = Effect.fn("WorktreeRemoval.runRemovalWorker")(function*
  */
 const removalFailureReason = (output: string) => {
   const refused =
-    /^Error: '(.+)' is (a mount point|on another filesystem|still there after deleting it)$/m.exec(
+    /^Error: '(.+)' is (a mount point|on another filesystem|on another commit or branch now|in use by a Git command|still there after deleting it)$/m.exec(
       output,
     );
   if (refused) return `'${refused[1]}' is ${refused[2]}`;
@@ -266,6 +280,8 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly worktreePath: string;
   readonly force: boolean;
   readonly allowUntracked?: boolean;
+  /** From `readHeadState`. The worktree stays if its HEAD has moved since or is being moved. */
+  readonly headState?: string | undefined;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
@@ -469,6 +485,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     worktreePath,
     path.join(adminDir, REMOVAL_MARK),
     String(process.pid),
+    ...(input.headState === undefined ? [] : [input.headState]),
   ]).pipe(
     Effect.mapError(failedToDelete),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
