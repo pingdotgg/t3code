@@ -311,6 +311,49 @@ it.effect(
 );
 
 it.effect(
+  "another environment's pairing link offers the addresses it is reached at, as apps/web (#69847)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Create link" }));
+      yield* play.click(
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-footer"),
+          Locator.text("Create link", { exact: false }),
+        ),
+      );
+      const linkPage = HtmlLocator.role("dialog", { name: "Pairing link" });
+      // The address this client reaches it by comes first; the ones it reports follow.
+      yield* play
+        .expect(
+          Locator.inside(
+            linkPage,
+            Locator.text("http://env-build-box.test/pair", { exact: false }),
+          ),
+        )
+        .toExist();
+      yield* play
+        .expect(Locator.inside(linkPage, Locator.text("Tailscale", { exact: false })))
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        layerApp(
+          [
+            {
+              environmentId: BUILD_BOX,
+              label: "Build box",
+              serverConfig: {
+                directEndpoints: [{ kind: "tailnet", httpBaseUrl: "http://100.64.0.10:3774" }],
+              },
+            },
+          ],
+          "/settings/access?machine=env-build-box",
+        ),
+      ),
+    ),
+);
+
+it.effect(
   "all environments sign out other clients on each, and Create link opens the picked environment's dialog, as apps/web (#64329)",
   () =>
     Effect.gen(function* () {

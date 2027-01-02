@@ -1159,15 +1159,13 @@ export const BackgroundWorkLine = Html.component({
             "mx-auto grid w-full max-w-(--chat-content-max-width) grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity] duration-200 ease-out starting:grid-rows-[0fr] starting:opacity-0 motion-reduce:transition-none",
           )
           .children(
-            h.div
-              .class("min-h-0 overflow-hidden")
-              .children(
-                h.div
-                  .class("relative mb-1.5 max-h-96 overflow-y-auto pe-0.5")
-                  .children(
-                    detailSections(h, m, sections, watches, h.props, model.expandedCommands),
-                  ),
-              ),
+            h.div.class("min-h-0 overflow-hidden").children(
+              h.div
+                // Space scrolls the focused list, as its other scrollers, not the draft.
+                .attr("aria-keyshortcuts", "Space Shift+Space")
+                .class("relative mb-1.5 max-h-96 overflow-y-auto pe-0.5")
+                .children(detailSections(h, m, sections, watches, h.props, model.expandedCommands)),
+            ),
           );
       const remoteMenu = model.remoteMenu;
       return h.div

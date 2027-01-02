@@ -6983,11 +6983,14 @@ function revealCitation<R, L>(
   // rest use up the budget.
   const folds = snapshot.meta.deferredTurnFolds;
   const attempts = request.attempts + (folds >= request.folds ? 1 : 0);
-  if (hasUnloadedHistory(snapshot) && attempts < MAX_CITATION_PAGES) {
+  const unloaded = hasUnloadedHistory(snapshot);
+  if (unloaded && attempts < MAX_CITATION_PAGES) {
     return step
       .evolve({ citationReveal: { ...request, state: "loading", attempts, folds } })
       .run(LoadCitedPage.make({ threadId, messageId: request.messageId, nonce: request.nonce }));
   }
+  // With nothing older to load, it can still be newer than the copy shown while the thread syncs.
+  if (!unloaded && snapshot.meta.catchingUp) return step;
   return step.evolve({
     citationReveal: null,
     actionError: m(msg("Could not open the cited response")),

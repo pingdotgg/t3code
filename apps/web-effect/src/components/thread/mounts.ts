@@ -376,7 +376,7 @@ export const WatchCiteSelection = Mount.makeStream(
           }
           return false;
         };
-        const update = (releaseX: number | null) => {
+        const update = (releaseX: number | null, touchClearance: number) => {
           const captured = captureAssistantTextSelection(viewport, document.getSelection());
           const messageId = captured?.source.dataset.assistantCitationSource;
           if (!captured || !messageId) return report(CiteSelectionReport.Cleared());
@@ -417,6 +417,7 @@ export const WatchCiteSelection = Mount.makeStream(
                 // The message's own edge, so selections without a release point share one column.
                 anchorLeft: captured.source.getBoundingClientRect().left,
                 releaseX,
+                touchClearance,
               },
             }),
           );
@@ -426,6 +427,14 @@ export const WatchCiteSelection = Mount.makeStream(
           getActionElement: button,
           restoreAfterScroll: true,
           immediateMultiClick: true,
+          // A touch long press on a response's text keeps Cite, clear of the browser's handles.
+          canHandleTouchSelection: (target) =>
+            isElementOfAnyWindow(target) &&
+            !target.closest("a, button, img, [role=button]") &&
+            !isEditableTarget(target) &&
+            captureAssistantTextSelection(viewport, document.getSelection())?.source.contains(
+              target,
+            ) === true,
           onSelection: update,
           onDismiss: () => report(CiteSelectionReport.Cleared()),
         });

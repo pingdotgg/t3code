@@ -1006,6 +1006,8 @@ export const ThreadMeta = Schema.Struct({
   ),
   /** Completed turns the server folded behind their Worked-for row, whose replies load on opening. */
   deferredTurnFolds: Schema.Number,
+  /** client-runtime isThreadCatchingUp: the sync can still add messages newer than these rows. */
+  catchingUp: Schema.Boolean,
   /**
    * What `/fork` forks (client-runtime latestForkTargetAtom): the last completed reply's run, or
    * the history to load first when that reply may sit in turns not loaded yet. `cursor` changes
@@ -1071,6 +1073,7 @@ export const emptyThreadMeta: ThreadMeta = {
   earlierError: null,
   historyGaps: [],
   deferredTurnFolds: 0,
+  catchingUp: false,
   pendingQuestions: [],
   extensionStatuses: [],
   worktreePending: false,
@@ -2862,6 +2865,8 @@ export interface ThreadHistoryState {
   readonly gaps?: ReadonlyArray<ThreadHistoryGapSeam> | undefined;
   /** Deferred-work anchors whose last load failed. */
   readonly failedWork?: ReadonlySet<string>;
+  /** A sync is under way that can still add messages newer than the loaded copy. */
+  readonly catchingUp?: boolean | undefined;
 }
 
 const NO_HISTORY: ThreadHistoryState = {
@@ -3066,7 +3071,7 @@ const readByThreadView = (item: OrchestrationV2TurnItem) =>
 
 export function projectThreadSnapshot(
   projection: OrchestrationV2ThreadProjection,
-  { failedWork, gaps = [], ...history }: ThreadHistoryState = NO_HISTORY,
+  { failedWork, gaps = [], catchingUp = false, ...history }: ThreadHistoryState = NO_HISTORY,
   toolCallVisibility: ToolCallVisibility = "showAll",
   revealedMessageId?: string,
   /** The environment's provider instances, so a starting run names its instance. */
@@ -4225,6 +4230,7 @@ export function projectThreadSnapshot(
         : null,
       workflowOpening: workflowOpeningOf(projection),
       ...history,
+      catchingUp,
       historyGaps: gapAnchors(projection, rows, gaps),
       deferredTurnFolds: projection.visibleTurnItems.filter(
         ({ item }) => item.deferredWork?.deferredTurn === true,

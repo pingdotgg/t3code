@@ -455,9 +455,10 @@ export const DIFF_SURFACE_CSS = `
     color-mix(in srgb, var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition))
   );
   --diffs-bg-addition-hover-override: color-mix(in srgb, var(--code-background) 85%, var(--diff-addition));
+  /* Not rgb(from ...): Chrome 123 and 124 crash when its origin is a light-dark() color. */
   --diffs-bg-addition-emphasis: light-dark(
-    rgb(from var(--diffs-addition-base) r g b / 15%),
-    rgb(from var(--diffs-addition-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
+    color-mix(in srgb, var(--diffs-addition-base) 15%, transparent),
+    color-mix(in srgb, var(--diffs-addition-base) calc(20% + var(--appearance-contrast-boost, 0%) / 4), transparent)
   );
   --diffs-bg-deletion-override: light-dark(
     color-mix(in srgb, var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion)),
@@ -469,8 +470,8 @@ export const DIFF_SURFACE_CSS = `
   );
   --diffs-bg-deletion-hover-override: color-mix(in srgb, var(--code-background) 85%, var(--diff-deletion));
   --diffs-bg-deletion-emphasis: light-dark(
-    rgb(from var(--diffs-deletion-base) r g b / 15%),
-    rgb(from var(--diffs-deletion-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
+    color-mix(in srgb, var(--diffs-deletion-base) 15%, transparent),
+    color-mix(in srgb, var(--diffs-deletion-base) calc(20% + var(--appearance-contrast-boost, 0%) / 4), transparent)
   );
   background-color: var(--diffs-bg) !important;
   color: var(--code-foreground) !important;

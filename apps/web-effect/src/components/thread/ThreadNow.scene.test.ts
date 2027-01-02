@@ -317,6 +317,14 @@ describe("BackgroundWorkLine", () => {
             Locator.text("Waiting", { exact: false }),
           ),
         )
+        .toExist()
+        // Space scrolls the focused list instead of typing into the composer, as apps/web.
+        .expect(
+          Locator.inside(
+            HtmlLocator.role("region", { name: "Background work" }),
+            Locator.attr("aria-keyshortcuts", "Space Shift+Space"),
+          ),
+        )
         .toExist();
     }),
   );
