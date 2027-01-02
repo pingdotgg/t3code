@@ -199,7 +199,49 @@ it("offers a thread found by a typo only when no other result holds the typed te
   expect(offered("model", [{ label: "model.ts" }])).toEqual(["Remodel settings", "model.ts"]);
 });
 
+it("keeps active threads in the list when opened settled threads match equally well", () => {
+  const now = Date.parse("2026-10-23T00:00:00.000Z");
+  const updatedAt = "2026-10-22T23:00:00.000Z";
+  const openedAt = Date.parse(updatedAt);
+  const items = matchComposerThreadItems({
+    threadOpens: makeThreadOpenLedger(),
+    shells: [
+      ...["SSD swap", "Grafana alerts", "Proxmox move", "DNS broken", "backup restore"].map(
+        (name, index) =>
+          shell(`settled-${index}`, `Homelab ${name}`, {
+            updatedAt,
+            settledOverride: "settled",
+            opens: { openedAt, scoredAt: openedAt, score: 1, picks: [] },
+          }),
+      ),
+      shell("active-acls", "Homelab Tailscale ACLs", { updatedAt }),
+      shell("active-kernel", "Upgrade homelab kernel", { updatedAt }),
+    ],
+    environmentId,
+    linkedEnvironments: new Map(),
+    excludeThreadId: null,
+    query: "homelab",
+    now,
+  });
+  expect(items.map((item) => item.thread.threadId)).toEqual(
+    expect.arrayContaining(["active-acls", "active-kernel"]),
+  );
+});
+
 describe("matchComposerEnvironmentItems", () => {
+  it("offers a machine whose name is one typo away, as thread mentions do", () => {
+    expect(
+      matchComposerEnvironmentItems({
+        environments: [
+          { environmentId: EnvironmentId.make("env-lab"), label: "homelab", machine: "server" },
+        ],
+        linkedEnvironments: new Map(),
+        environmentId: EnvironmentId.make("env-here"),
+        query: "homlab",
+      }).map((item) => item.label),
+    ).toEqual(["homelab"]);
+  });
+
   const environments = [
     { environmentId: EnvironmentId.make("env-here"), label: "Laptop", machine: "laptop" },
     { environmentId: EnvironmentId.make("env-vps"), label: "Hetzner VPS", machine: "cloud" },
