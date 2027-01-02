@@ -1,7 +1,11 @@
 import type { SDKJsonValue } from "@cursor/sdk";
 
 import { disabledCursorSkillsMarker, hideDisabledCursorSkills } from "./disabledSkills.ts";
-import { type CursorProjectRulesLoader, loadCursorProjectRules } from "./projectRules.ts";
+import {
+  type CursorProjectRulesLoader,
+  loadCursorProjectRules,
+  onlyCursorUserRules,
+} from "./projectRules.ts";
 
 /** Changes to the context Cursor's SDK sends with one run. Plain data, so it crosses to the worker. */
 export interface CursorRequestContextEdits {
@@ -9,8 +13,11 @@ export interface CursorRequestContextEdits {
   readonly instructions?: string;
   /** Names of the skills the user switched off. */
   readonly disabledSkills?: ReadonlyArray<string>;
-  /** Adds the workspace's rule files when the agent was opened without `"project"` settings. */
-  readonly projectRules?: boolean;
+  /**
+   * Adds the workspace's rule files when the agent was opened without `"project"` settings.
+   * `"user"` adds only those of the user's home folder.
+   */
+  readonly projectRules?: true | "user";
 }
 
 interface CursorRule {
@@ -93,7 +100,11 @@ function editsHook(
 ): CursorRequestContextHook {
   // Starts now, while the SDK prepares the run.
   const addProjectRules = loadCursorProjectRules(
-    projectRules === true ? loadProjectRules : undefined,
+    projectRules === "user" && loadProjectRules !== undefined
+      ? onlyCursorUserRules(loadProjectRules)
+      : projectRules === true
+        ? loadProjectRules
+        : undefined,
   );
   return async (context) => {
     (await addProjectRules)(context);
