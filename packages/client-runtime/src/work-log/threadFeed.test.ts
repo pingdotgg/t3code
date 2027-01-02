@@ -885,6 +885,35 @@ describe("buildThreadFeed", () => {
     expect(fold).toMatchObject({ label: "Worked for 1s", createdAt: "2026-06-20T00:00:02.000Z" });
   });
 
+  it("counts a failed turn's retries once a newer run follows it", () => {
+    const later = RunId.make("run-2");
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(command(), 1),
+      projected(
+        {
+          ...base("retry-failure", "2026-06-20T00:00:03.000Z", 2),
+          type: "error",
+          status: "failed",
+          completedAt: DateTime.makeUnsafe("2026-06-20T00:02:06.000Z"),
+          failure: {
+            class: "provider_error",
+            message: "Service unavailable",
+            code: null,
+            retryable: false,
+          },
+          retry: { attempt: 3, maxAttempts: null, retryDelayMs: null },
+        },
+        2,
+      ),
+      projected({ ...assistantMessage("2026-06-20T00:05:00.000Z"), runId: later }, 3),
+    ]);
+    const fold = deriveThreadFeedPresentation(feed, null, new Set()).find(
+      (entry) => entry.id === "run-fold:run-1",
+    );
+    expect(fold).toMatchObject({ label: "Worked for 2m 5s" });
+  });
+
   it("keeps async answers in question history instead of user bubbles", () => {
     const requestId = RuntimeRequestId.make("question");
     const answer = { requestId, answers: { color: "", sizes: [] }, attachmentsByQuestionId: {} };

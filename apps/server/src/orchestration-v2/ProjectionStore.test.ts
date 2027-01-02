@@ -124,12 +124,21 @@ const traceSqlStatements = () => {
         end(endTime, exit);
         const query = span.attributes.get("db.query.text");
         if (typeof query === "string") {
-          statements.push(query);
+          // A batch's span joins its statements with "; ".
+          const queries = query.split(/; (?=\s*(?:SELECT|WITH)\b)/);
           let parent = Option.getOrUndefined(span.parent);
-          while (parent?._tag === "Span" && parent.name !== "sql.transaction") {
+          while (
+            parent?._tag === "Span" &&
+            parent.name !== "sql.transaction" &&
+            parent.name !== "SqliteClient.atomicReadBatch"
+          ) {
             parent = Option.getOrUndefined(parent.parent);
           }
-          queryTransactions.push(parent?._tag === "Span" ? parent.spanId : null);
+          const txId = parent?._tag === "Span" ? parent.spanId : null;
+          for (const item of queries) {
+            statements.push(item);
+            queryTransactions.push(txId);
+          }
         }
       };
       return span;
@@ -146,7 +155,8 @@ const countQueryWaits = <A, E, R>(read: Effect.Effect<A, E, R>) =>
     const tracer = Tracer.make({
       span(options) {
         const span = new Tracer.NativeSpan(options);
-        if (options.kind !== "client" || !/^SELECT\b|^sqlite\b/.test(options.name)) return span;
+        if (options.kind !== "client" || !/^SELECT\b|^sqlite\b|^BATCH\b/.test(options.name))
+          return span;
         if (open++ === 0) waits++;
         const end = span.end.bind(span);
         span.end = (endTime, exit) => {
@@ -543,9 +553,26 @@ it.effect("routes full projection reads to readers and retains uncommitted write
         ),
         countQueryWaits(store.getTurnStartContext(parentId, parent.runs[0]!.id)),
         countQueryWaits(store.getCheckpointContext(parentId)),
+        countQueryWaits(store.getThreadShell(parentId)),
+        countQueryWaits(store.getThreadShell(threadId)),
+        countQueryWaits(store.getShellSnapshot()),
+        countQueryWaits(store.getThreadSnapshot(parentId)),
+        countQueryWaits(store.getAgentAwarenessSnapshot()),
+        countQueryWaits(store.getPullRequestSnapshot({})),
+        countQueryWaits(store.getPendingGuestSnapshot()),
+        countQueryWaits(store.getPendingHandoffSnapshot()),
+        countQueryWaits(store.getPlan(parentId, PlanId.make("plan:missing"))),
+        countQueryWaits(store.getRunMessage(parentId, parent.runs[0]!.id)),
+        countQueryWaits(store.canStartQueuedRun(parentId)),
       ]),
-      [2, 4, 1],
+      [2, 4, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1],
     );
+    // Single-thread atomic shell reads match the multi-thread snapshot shell for both roots and forks.
+    const snapshotById = new Map(
+      (yield* store.getShellSnapshot()).threads.map((shell) => [shell.id, shell]),
+    );
+    assert.deepEqual(yield* store.getThreadShell(parentId), snapshotById.get(parentId) ?? null);
+    assert.deepEqual(yield* store.getThreadShell(threadId), snapshotById.get(threadId) ?? null);
     const commitRequested = yield* Deferred.make<void>();
     const writer = yield* Deferred.await(commitRequested).pipe(
       Effect.andThen(
