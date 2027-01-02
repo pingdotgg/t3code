@@ -62,6 +62,13 @@ describe("readSample", () => {
     expect(sample.missing).toContain("allCurrent");
   });
 
+  it("counts a launch that never drew anything as the whole wait", () => {
+    const blank = native.filter((event) => event.e !== "firstFrame");
+    const sample = readSample({ native: blank, js }, expected);
+    expect(sample.times.allCurrentVisible).toBe(2_300);
+    expect(sample.missing).toContain("firstFrame");
+  });
+
   it.each([
     ["another bundle", native, [{ ...js[0]!, id: "bundle-a" }, ...js.slice(1)]],
     ["another build", [{ ...native[0]!, shell: "other" }, ...native.slice(1)], js],

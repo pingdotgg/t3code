@@ -284,6 +284,12 @@ AppState.addEventListener("change", (state) => {
 async function changeMachines({ forget, pair }: RecorderRequest) {
   const { runAtomCommand } =
     require("@t3tools/client-runtime/state/runtime") as typeof import("@t3tools/client-runtime/state/runtime");
+  // Before the saved machines are read, every one of them looks forgotten already.
+  await new Promise<void>((resolve) => {
+    watch(environmentCatalog.catalogValueAtom, ({ isReady }) => {
+      if (isReady) resolve();
+    });
+  });
   for (const id of forget) {
     if (![...machines].some((machine) => machine === id)) continue;
     await runAtomCommand(appAtomRegistry, environmentCatalog.remove, id as EnvironmentId, {

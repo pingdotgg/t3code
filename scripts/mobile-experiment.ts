@@ -79,6 +79,13 @@ function number(name: keyof typeof values, least: number): number {
   return value;
 }
 
+function delays(): number[] {
+  const list = values.delay.split(",").map(Number);
+  if (!list.every((delay) => Number.isFinite(delay) && delay >= 0))
+    throw new Error("--delay is a list of ms, such as 40,40,200.");
+  return list;
+}
+
 async function buildArms(target: Target, abis: ReadonlyArray<string>, separate: boolean) {
   if (values.a === undefined || values.b === undefined) throw new Error("Name both --a and --b.");
   const arms = [await resolveArm("a", values.a), await resolveArm("b", values.b)];
@@ -120,7 +127,7 @@ const hostOptions = (commit: string, lan: boolean) => ({
   lan,
   count: number("hosts", 1),
   threads: number("threads", 1),
-  delays: values.delay.split(",").map(Number),
+  delays: delays(),
 });
 
 async function run() {
@@ -133,6 +140,9 @@ async function run() {
     throw new Error("--offline needs --hosts, and must leave one machine on.");
   if (scenario === "thread" && values.thread === undefined && !withHosts)
     throw new Error("Name the thread to open with --thread, or use --hosts.");
+  if (values.thread !== undefined && !/^[^/]+\/[^/]+$/u.test(values.thread))
+    throw new Error("--thread is <environment>/<thread>.");
+  delays();
   const looks = planLooks(number("max-pairs", 8));
   const settings = {
     worthwhile: number("worthwhile", 0),

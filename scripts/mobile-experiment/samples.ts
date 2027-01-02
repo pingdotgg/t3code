@@ -61,6 +61,8 @@ function readWindow(
   until: number,
   machines: number,
   thread: string | null,
+  /** Only a launch has a first frame. */
+  launch: boolean,
 ) {
   const inside = [...native, ...js].filter((event) => event.t >= from && event.t <= until);
   const first = (match: (event: Event) => boolean) => {
@@ -88,13 +90,13 @@ function readWindow(
     allCurrent: live[machines - 1],
     halfConnected: connected[half],
     allConnected: connected[machines - 1],
-    ...(frame === null
-      ? {}
-      : {
+    ...(launch
+      ? {
           firstFrame: frame,
           rowsLaidOut: first(named("rows")),
           allCurrentVisible: later(live[machines - 1], frame),
-        }),
+        }
+      : {}),
     ...(thread === null
       ? {}
       : {
@@ -102,7 +104,7 @@ function readWindow(
             (event) => event.e === "thread" && event.shown === true && event.thread === thread,
           ),
           threadCurrent: threadFresh,
-          ...(frame === null ? {} : { threadCurrentVisible: later(threadFresh, frame) }),
+          ...(launch ? { threadCurrentVisible: later(threadFresh, frame) } : {}),
         }),
   };
   return { found, reached: live.length };
@@ -183,7 +185,7 @@ export function readSample(recording: Recording, expected: Expected): Sample {
   const expectedMachines = Math.max(1, request.machines || machines);
   const read = windows.map(({ from, until }) => ({
     wait: until - from,
-    ...readWindow(recording, from, until, expectedMachines, request.thread),
+    ...readWindow(recording, from, until, expectedMachines, request.thread, returns === 0),
   }));
   const names = [...new Set(read.flatMap(({ found }) => Object.keys(found)))];
   const missing = names.filter((name) => read.some(({ found }) => found[name] == null));

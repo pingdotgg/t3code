@@ -136,8 +136,13 @@ export async function acquireLock(name: string, owner: string): Promise<() => vo
       if (!(error instanceof Error && /locked|busy/iu.test(error.message))) throw error;
     }
     if (attempt === 0) {
-      const holder = NodeFS.existsSync(ownerFile) ? NodeFS.readFileSync(ownerFile, "utf8") : "";
-      log(`Waiting for ${name}. In use by ${holder || "another run"}.`);
+      let holder = "another run";
+      try {
+        holder = NodeFS.readFileSync(ownerFile, "utf8") || holder;
+      } catch {
+        // It can be released right now.
+      }
+      log(`Waiting for ${name}. In use by ${holder}.`);
     }
     await wait(2_000);
   }

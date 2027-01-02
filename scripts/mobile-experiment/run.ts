@@ -258,6 +258,7 @@ export async function runExperiment(options: RunOptions) {
         // A B, B A, A B: neither arm is always first, and phones start with different ones.
         const order = (pair + place) % 2 === 1 ? builds : [builds[1], builds[0]];
         const mine: Run[] = [];
+        const records: string[] = [];
         for (const build of order) {
           if (await install(build)) await warmUp(build, 1);
           const { sample, saved, expected } = await start(build, build.arm.name);
@@ -266,10 +267,9 @@ export async function runExperiment(options: RunOptions) {
             ...[configProblem(sample)].filter((problem) => problem !== null),
           ];
           const entry = { arm: build.arm.name, pair, phone: phone.id, model: phone.model, celsius };
-          NodeFS.writeFileSync(
-            NodePath.join(saved, "run.json"),
-            JSON.stringify({ ...entry, expected, problems }),
-          );
+          const record = NodePath.join(saved, "run.json");
+          NodeFS.writeFileSync(record, JSON.stringify({ ...entry, expected, problems }));
+          records.push(record);
           if (problems.length > 0) {
             log(`${phone.id}: pair ${pair} is invalid: ${problems.join("; ")}`);
             discarded.push(problems.join("; "));
@@ -288,6 +288,11 @@ export async function runExperiment(options: RunOptions) {
           throw new Error(
             `There is no time "${plan.metric}" here. Use --metric with one of ${Object.keys(times).join(", ")}.`,
           );
+        if (decided.has(phone.model)) {
+          // Another phone settled it meanwhile, and the answer holds for the pairs it had.
+          for (const file of records) NodeFS.rmSync(file);
+          break;
+        }
         runs.push(...mine);
         log(
           `${phone.id}: pair ${pair}, ${plan.metric} ${mine
