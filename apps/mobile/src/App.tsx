@@ -24,6 +24,11 @@ import * as Function from "effect/Function";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
 import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet";
+import {
+  RenderErrorBoundary,
+  RenderFailureView,
+  type RenderFailureProps,
+} from "./components/RenderErrorBoundary";
 import * as Dialog from "./components/ui/Dialog";
 import { useAuth } from "@clerk/expo";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -446,13 +451,28 @@ function AfterLaunch(props: { readonly children: ReactNode }) {
   return ready ? props.children : null;
 }
 
+function AppRenderFallback(props: RenderFailureProps) {
+  const { themeAppearance } = useAppearancePreferences();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an error during launch unmounts SplashScreenCoordinator, which would leave the native splash over this screen
+  useEffect(() => void SplashScreen.hide(), []);
+  return (
+    <>
+      <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />
+      <RenderFailureView {...props} />
+    </>
+  );
+}
+
 export default function App() {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
       <CloudAuthProvider>
         <AppearancePreferencesProvider>
           <I18nProvider>
-            <AppContent />
+            {/* Inside the providers: the fallback needs the theme and the language. */}
+            <RenderErrorBoundary renderFallback={(fallback) => <AppRenderFallback {...fallback} />}>
+              <AppContent />
+            </RenderErrorBoundary>
           </I18nProvider>
         </AppearancePreferencesProvider>
       </CloudAuthProvider>

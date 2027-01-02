@@ -8,6 +8,7 @@ import {
   createStackNavigator,
   NavigationContainer,
 } from "nitro-ui-navigation";
+import { Text } from "nitro-ui-renderer";
 
 import pullRequestIcon from "./assets/pull-request.png";
 import barChartFillIcon from "./ui/icons/pierre/bar-chart-fill.svg";
@@ -66,6 +67,7 @@ import { installMovedThreadDrafts } from "./state/threadRun.ts";
 import { onAppStateChange } from "./platform/deviceSignals.ts";
 import { flushComposerDrafts } from "./state/composerDrafts.ts";
 import { useAppearanceTypography } from "./ui/fonts.ts";
+import { Pressable } from "./ui/Pressable.tsx";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
 
@@ -221,6 +223,28 @@ export function App() {
       <GlobalVoiceInputControl />
       <HardwareKeyboardCommandProvider />
     </RegistryContext.Provider>
+  );
+}
+
+/** For the failure screen in index.tsx. Its colors are fixed because the theme may be what failed. */
+export function AppRetryButton(props: { readonly onPress: () => void }) {
+  const m = useMessages();
+  return (
+    <Pressable
+      onPress={props.onPress}
+      layout={{
+        alignSelf: "flex-start",
+        justifyContent: "center",
+        minHeight: 44,
+        paddingLeft: 24,
+        paddingRight: 24,
+      }}
+      style={{ background: 0x1c1c1eff, cornerRadius: 22 }}
+    >
+      <Text fontSize={16} fontWeight="medium" color={0xffffffff}>
+        {m(msg("Try again"))}
+      </Text>
+    </Pressable>
   );
 }
 

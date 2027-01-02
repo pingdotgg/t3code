@@ -19,7 +19,7 @@ import {
 import { readPreferencesFile } from "./state/preferencesFile.ts";
 
 // Pool simulators do not stream app logs back, so startup failures render on screen.
-function FailureScreen(props: { readonly error: unknown }) {
+function FailureScreen(props: { readonly error: unknown; readonly children?: ReactNode }) {
   const error = props.error;
   const text =
     error instanceof Error
@@ -32,6 +32,7 @@ function FailureScreen(props: { readonly error: unknown }) {
           {/* oxlint-disable-next-line t3code/no-untranslated-copy -- renders before the app and its catalogs load */}
           T3 Nitro failed to start
         </Text>
+        {props.children}
         <Text fontSize={12} color={0x1c1c1eff}>
           {text}
         </Text>
@@ -40,7 +41,13 @@ function FailureScreen(props: { readonly error: unknown }) {
   );
 }
 
-class Boundary extends Component<{ readonly children: ReactNode }, { error: unknown }> {
+class Boundary extends Component<
+  {
+    readonly children: ReactNode;
+    readonly RetryButton: ComponentType<{ readonly onPress: () => void }>;
+  },
+  { error: unknown }
+> {
   override state = { error: undefined as unknown };
   static getDerivedStateFromError(error: unknown) {
     return { error };
@@ -50,11 +57,15 @@ class Boundary extends Component<{ readonly children: ReactNode }, { error: unkn
       .then(({ recordStartupCrash }) => recordStartupCrash(error, info.componentStack ?? undefined))
       .catch(() => undefined);
   }
+  private readonly retry = () => this.setState({ error: undefined });
   override render() {
+    const { children, RetryButton } = this.props;
     return this.state.error === undefined ? (
-      this.props.children
+      children
     ) : (
-      <FailureScreen error={this.state.error} />
+      <FailureScreen error={this.state.error}>
+        <RetryButton onPress={this.retry} />
+      </FailureScreen>
     );
   }
 }
@@ -62,7 +73,9 @@ class Boundary extends Component<{ readonly children: ReactNode }, { error: unkn
 // Started ahead of the modules below, so it is done by the time they need it.
 void readPreferencesFile();
 
-type AppLoad = { App: ComponentType; stopPrewarming: () => void } | { error: unknown };
+type AppLoad =
+  | (Pick<typeof import("./App.tsx"), "App" | "AppRetryButton"> & { stopPrewarming: () => void })
+  | { error: unknown };
 
 // Start evaluating the app before the first React commit. Keep evaluation failures renderable.
 // GT must be set up before any shared runtime code runs: client-runtime renders English error
@@ -186,9 +199,9 @@ const appLoad = import("./platform/intlPolyfills.ts")
         }
         // Before the first render, so Chats lays out its shelves and filters once.
         await (await import("./state/preferences.ts")).loadPreferences();
-        const { App } = await import("./App.tsx");
+        const { App, AppRetryButton } = await import("./App.tsx");
         markStartupPhase("App module evaluated");
-        return { App, stopPrewarming };
+        return { App, AppRetryButton, stopPrewarming };
       } catch (error) {
         stopPrewarming();
         void import("./features/settings/crashLog.ts")
@@ -240,7 +253,7 @@ function Root() {
   if (loaded === null) return null;
   if ("error" in loaded) return <FailureScreen error={loaded.error} />;
   return (
-    <Boundary>
+    <Boundary RetryButton={loaded.AppRetryButton}>
       <loaded.App />
     </Boundary>
   );
