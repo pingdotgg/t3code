@@ -96,6 +96,36 @@ export function holdIssuePages(
   return next;
 }
 
+/**
+ * Holds the pages of connected machines beside the lists of machines that are not. What a machine
+ * answered before it disconnected counts as a saved list: its rows stay, but they give way to a
+ * connected machine's answer, and nothing offers a read the machine cannot serve.
+ */
+export function holdIssuePagesWithOffline(
+  connected: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
+  offline: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
+  pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+  keys: IssueListKeys = "",
+): ReadonlyMap<EnvironmentId, HeldIssuePage> {
+  if (offline.length === 0) return holdIssuePages(connected, pages, keys);
+  // `groupIssues` gives a shared issue to the first machine, so the order cannot follow connections.
+  const answers = [...connected, ...offline].sort(([left], [right]) => left.localeCompare(right));
+  const held = new Map(holdIssuePages(answers, pages, keys));
+  for (const [environmentId] of offline) {
+    const page = held.get(environmentId)!;
+    const answer = { ...page.answer, saved: true };
+    held.set(environmentId, {
+      ...page,
+      answer,
+      errors: [],
+      nextCursors: {},
+      moreFailure: null,
+      rereading: null,
+    });
+  }
+  return held;
+}
+
 /** Applies settled continuations against the first pages available at the time of the write. */
 export function applyIssueContinuations(
   pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,

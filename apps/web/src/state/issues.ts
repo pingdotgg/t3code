@@ -80,6 +80,11 @@ export function useIssueList(targets: ReadonlyArray<IssueListTarget>): Omit<
   };
 }
 
+/** What the machines the list does not wait for answered last. */
+export function useOfflineIssueList(targets: ReadonlyArray<IssueListTarget>) {
+  return useAtomValue(mergedIssueLists.offlineAtom(targets));
+}
+
 /** After a write made beside the list, such as a state change in the detail panel. */
 export function refreshIssueLists(environmentId: EnvironmentId) {
   mergedIssueLists.refreshEnvironment(appAtomRegistry, environmentId);

@@ -1,10 +1,11 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
-  continueIssuePage,
+  applyIssueContinuations,
+  createIssuePageRereader,
   type EnvironmentIssueEntry,
   groupIssues,
   type HeldIssuePage,
-  holdIssuePages,
+  holdIssuePagesWithOffline,
   issueFilterScopes,
   issueOrder,
   issueProjectChoiceKey,
@@ -12,27 +13,19 @@ import {
   type IssueProjectFilter,
 } from "@t3tools/client-runtime/issue-list";
 import { issueKeyIncludesScope } from "@t3tools/client-runtime/issue-presentation";
-import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
+import type { MergedIssueList, OfflineIssueList } from "@t3tools/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   IssueInvolvement,
+  IssueListCursors,
   IssueListInput,
   IssueListSort,
   IssueListState,
 } from "@t3tools/contracts/issue";
 import { msg, type Msg } from "gt-i18n";
-import {
-  createContext,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
@@ -183,10 +176,17 @@ const renderers: ListRenderers<Rows> = {
   more: ({ item }) => <MoreRow loading={item.data.loading} failure={item.data.failure} />,
 };
 
+/** The pages "Load more" carries on; one being read again gets its cursors with the new rows. */
+const continuablePages = (held: ReadonlyMap<EnvironmentId, HeldIssuePage>) =>
+  [...held].filter(
+    ([, page]) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
+  );
+
 /** What the list shows for the pages it holds: rows, notices, and the empty state. */
 function issueListModel(input: {
   readonly held: ReadonlyMap<EnvironmentId, HeldIssuePage>;
   readonly list: MergedIssueList;
+  readonly offlineList: OfflineIssueList;
   readonly environments: ReadonlyArray<ForgeEnvironment>;
   readonly projects: Parameters<typeof groupIssues>[2];
   readonly project: IssueProjectFilter | null;
@@ -196,7 +196,7 @@ function issueListModel(input: {
   readonly returning: boolean;
   readonly resolve: MessageResolver;
 }) {
-  const { held, list, environments, project, query, sort, resolve: m } = input;
+  const { held, list, offlineList, environments, project, query, sort, resolve: m } = input;
   const capable = environments.filter((environment) => environment.issues);
   const reachable = capable.filter((environment) => environment.connected);
   const scopedCapable =
@@ -270,9 +270,10 @@ function issueListModel(input: {
     emptyMessage,
     loadingFirst:
       (list.awaitingFirstAnswer && list.answers.length === 0) ||
+      (offlineList.loading && held.size === 0) ||
       (input.returning && scopedCapable.length > 0 && scopedReachable.length === 0),
     moreFailure,
-    continuable: [...held.values()].some((page) => Object.keys(page.nextCursors).length > 0),
+    continuable: continuablePages(held).length > 0,
   };
 }
 
@@ -316,82 +317,81 @@ export function IssuesScreen() {
   const capable = environments.filter((environment) => environment.issues);
   const targets = capable
     .filter(
-      (environment) =>
-        environment.connected &&
-        (project === null || environment.environmentId === project.environmentId),
+      (environment) => project === null || environment.environmentId === project.environmentId,
     )
     .map((environment) => ({ environmentId: environment.environmentId, input }));
-  const list = useAtomValue(mergedIssueLists.atom(targets));
+  const connectedIds = new Set(
+    environments.filter((each) => each.connected).map((each) => each.environmentId),
+  );
+  const connectedTargets = targets.filter((target) => connectedIds.has(target.environmentId));
+  const list = useAtomValue(mergedIssueLists.atom(connectedTargets));
+  const offlineTargets = targets.filter((target) => !connectedIds.has(target.environmentId));
+  const offlineList = useAtomValue(mergedIssueLists.offlineAtom(offlineTargets));
   const returning = useAtomValue(appReturningAtom);
   const listKey = JSON.stringify(targets);
   // The pull-to-refresh spinner follows the reads it started, on the list it started on.
   if (pulledKey !== null && (pulledKey !== listKey || !list.isPending)) setPulledKey(null);
 
-  const [pagesState, setPagesState] = useState<{
-    readonly generation: number;
-    readonly map: ReadonlyMap<EnvironmentId, HeldIssuePage>;
-    readonly loadingMore: boolean;
-  }>({ generation: 0, map: new Map(), loadingMore: false });
+  // `loadingMore` is the "Load more" the list waits for. Starting over lets go of it, so the next
+  // one can run and the old one's rows stay out of the new list.
+  const [{ pages, loadingMore }, setPagesState] = useState<{
+    readonly pages: ReadonlyMap<EnvironmentId, HeldIssuePage>;
+    readonly loadingMore: object | null;
+  }>({ pages: new Map(), loadingMore: null });
+  const resetPages = () => setPagesState({ pages: new Map(), loadingMore: null });
   // The label and assignee filters change on their picker screen; pages past the head go with them.
   const filtersKey = JSON.stringify([labels, assignee?.login ?? null]);
   const [pagesScope, setPagesScope] = useState({ filtersKey, listKey });
   if (pagesScope.filtersKey !== filtersKey || pagesScope.listKey !== listKey) {
     setPagesScope({ filtersKey, listKey });
-    setPagesState((current) => ({
-      generation: current.generation + 1,
-      map: new Map(),
-      loadingMore: false,
-    }));
+    resetPages();
   }
-  const activeListKey = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    activeListKey.current = listKey;
-    return () => {
-      activeListKey.current = null;
-    };
-  }, [listKey]);
   const held = useMemo(
-    () => holdIssuePages(list.answers, pagesState.map, listKey),
-    [list.answers, pagesState.map, listKey],
+    () => holdIssuePagesWithOffline(list.answers, offlineList.answers, pages, listKey),
+    [list.answers, listKey, offlineList.answers, pages],
   );
-  const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
+  const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      issues.listPage,
+      { environmentId, input: { ...input, cursors } },
+      { reportFailure: false },
+    );
+    return result._tag === "Success"
+      ? result.value
+      : { failure: commandError(result) ?? mNow(msg("The next page failed.")) };
+  };
+  const [rereadPages] = useState(createIssuePageRereader);
+  // A refreshed first page reads the pages "Load more" had reached again, so they show what changed.
+  useEffect(() => {
+    rereadPages(held, readPage, (environmentId, next) =>
+      setPagesState((current) => ({
+        ...current,
+        pages: new Map(current.pages).set(environmentId, next),
+      })),
+    );
+  });
 
   const loadMore = (retry: boolean) => {
-    if (pagesState.loadingMore || continuable.length === 0) return;
+    const continuable = continuablePages(held);
+    if (loadingMore !== null || continuable.length === 0) return;
     // A failed page waits for Try again rather than re-firing on every Load more.
     if (!retry && [...held.values()].some((page) => page.moreFailure)) return;
-    const requestListKey = listKey;
-    const requestGeneration = pagesState.generation;
-    setPagesState((current) =>
-      current.generation === requestGeneration ? { ...current, loadingMore: true } : current,
-    );
+    const request = {};
+    setPagesState((current) => ({ ...current, loadingMore: request }));
     void Promise.all(
-      continuable.map(async ([environmentId, page]) => {
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          issues.listPage,
-          { environmentId, input: { ...input, cursors: page.nextCursors } },
-          { reportFailure: false },
-        );
-        const failure = commandError(result);
-        return [
-          environmentId,
-          continueIssuePage(
-            page,
-            result._tag === "Success"
-              ? result.value
-              : { failure: failure ?? mNow(msg("The next page failed.")) },
-          ),
-        ] as const;
-      }),
+      continuable.map(async ([environmentId, page]) => ({
+        environmentId,
+        page,
+        result: await readPage(environmentId, page.nextCursors),
+      })),
     ).then((loaded) => {
-      if (activeListKey.current !== requestListKey) return;
+      const { answers } = appAtomRegistry.get(mergedIssueLists.atom(connectedTargets));
       setPagesState((current) =>
-        current.generation === requestGeneration
+        current.loadingMore === request
           ? {
-              generation: current.generation,
-              map: new Map([...held, ...loaded]),
-              loadingMore: false,
+              pages: applyIssueContinuations(current.pages, answers, listKey, loaded),
+              loadingMore: null,
             }
           : current,
       );
@@ -414,6 +414,7 @@ export function IssuesScreen() {
       issueListModel({
         held,
         list,
+        offlineList,
         environments,
         projects: scopedProjects,
         project,
@@ -422,15 +423,9 @@ export function IssuesScreen() {
         returning,
         resolve: m,
       }),
-    [environments, held, list, m, project, query, returning, scopedProjects, sort],
+    [environments, held, list, m, offlineList, project, query, returning, scopedProjects, sort],
   );
 
-  const resetPages = () =>
-    setPagesState((current) => ({
-      generation: current.generation + 1,
-      map: new Map(),
-      loadingMore: false,
-    }));
   const filterScopes = issueFilterScopes(held, scopedProjects);
   const projectChoices = issueProjectChoices(projects, {
     environmentLabels: new Map(
@@ -643,7 +638,7 @@ export function IssuesScreen() {
               type: "more" as const,
               // Each page mounts a new footer, so one still in view asks for the next.
               key: `more:${model.entries.length}:${model.moreFailure === null ? "" : "error"}`,
-              data: { loading: pagesState.loadingMore, failure: model.moreFailure },
+              data: { loading: loadingMore !== null, failure: model.moreFailure },
             },
           ]
         : []),
@@ -651,10 +646,13 @@ export function IssuesScreen() {
   });
 
   const refresh = () => {
-    if (pulledKey !== null || targets.length === 0) return;
+    if (pulledKey !== null || connectedTargets.length === 0) return;
     setPulledKey(listKey);
-    resetPages();
-    mergedIssueLists.refresh(appAtomRegistry, targets, "manual");
+    setPagesState((current) => ({
+      pages: new Map([...current.pages].filter(([id]) => !connectedIds.has(id))),
+      loadingMore: null,
+    }));
+    mergedIssueLists.refresh(appAtomRegistry, connectedTargets, "manual");
   };
 
   const forgeTitle = useForgeListTitle("issues");

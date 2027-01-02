@@ -30,6 +30,11 @@ export function useIssueList(targets: ReadonlyArray<IssueListTarget>) {
   };
 }
 
+/** What the machines that are not connected answered last. */
+export function useOfflineIssueList(targets: ReadonlyArray<IssueListTarget>) {
+  return useAtomValue(mergedIssueLists.offlineAtom(targets));
+}
+
 /** After a write the list cannot see, such as a new issue filed from a sheet. */
 export function refreshIssueLists(environmentId: EnvironmentId) {
   mergedIssueLists.refreshEnvironment(appAtomRegistry, environmentId);

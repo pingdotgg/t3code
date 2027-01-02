@@ -3,7 +3,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
   applyIssueContinuations,
   groupIssues,
-  holdIssuePages,
+  holdIssuePagesWithOffline,
   issueFilterScopes,
   issueOrder,
   issueProjectChoiceKey,
@@ -43,7 +43,7 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useProjects } from "../../state/entities";
-import { issueEnvironment, useIssueList } from "../../state/issues";
+import { issueEnvironment, useIssueList, useOfflineIssueList } from "../../state/issues";
 import { useDebouncedValue } from "../../state/queries";
 import { environmentPresentations } from "../../state/presentation";
 import { appReturningAtom } from "../../state/threads";
@@ -173,10 +173,14 @@ export function IssuesScreen(
     project === null
       ? connected
       : connected.filter((environment) => environment.environmentId === project.environmentId);
-  const targets = scopedConnected
+  const targets = scopedCapable
     .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
-  const list = useIssueList(targets);
+  const connectedIds = new Set(scopedConnected.map((environment) => environment.environmentId));
+  const list = useIssueList(targets.filter((target) => connectedIds.has(target.environmentId)));
+  const offlineList = useOfflineIssueList(
+    targets.filter((target) => !connectedIds.has(target.environmentId)),
+  );
   const listKey = JSON.stringify(targets);
   // Only a pull may show the refresh control. A background read can start it before the bar inset
   // settles, and iOS then ends the refresh with the list resting under the header.
@@ -189,7 +193,7 @@ export function IssuesScreen(
     Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
   );
   const [pages, setPages] = useAtom(pagesAtom);
-  const held = holdIssuePages(list.answers, pages, listKey);
+  const held = holdIssuePagesWithOffline(list.answers, offlineList.answers, pages, listKey);
   const activeListKey = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks which listing is mounted when a continuation settles.
   useLayoutEffect(() => {
@@ -612,7 +616,8 @@ export function IssuesScreen(
           ) : undefined
         }
         ListEmptyComponent={
-          reconnecting || (list.awaitingFirstAnswer && list.answers.length === 0) ? (
+          reconnecting ||
+          ((list.awaitingFirstAnswer || offlineList.loading) && list.answers.length === 0) ? (
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>
