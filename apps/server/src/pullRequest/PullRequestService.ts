@@ -295,8 +295,6 @@ export class PullRequestService extends Context.Service<
         readonly reuseWatched?: boolean;
       },
     ) => Effect.Effect<PullRequestDetail, PullRequestError>;
-    /** A watch checked the host: the details read since the last invalidation are still current. */
-    readonly confirmWatched: (input: PullRequestRef) => Effect.Effect<void>;
     readonly preview: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestPreview, PullRequestError>;
@@ -305,6 +303,10 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<PullRequestChecks | null, PullRequestError>;
     /** A dedicated checks read can stand in for host events while CI runs. */
     readonly pollsChecks: (kind: SourceControlProviderKind) => boolean;
+    /**
+     * Only for a watch, which invalidates the pull request when the answer moved. An answer lets
+     * `detail` reuse what was read since the last invalidation.
+     */
     readonly watchFingerprint: (
       input: PullRequestRef,
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;
@@ -4341,11 +4343,6 @@ const make = Effect.gen(function* () {
     timeToLive: WATCH_CONFIRMATION_TTL,
     lookup: (_scope: string) => Effect.void,
   });
-  const confirmWatched: PullRequestService["Service"]["confirmWatched"] = (input) =>
-    canonicalRef(input).pipe(
-      Effect.flatMap((ref) => Cache.set(watchConfirmations, watchScope(ref), undefined)),
-      Effect.ignore,
-    );
   let watchedDetailsAfter = -Infinity;
   // Untraced, like `detail` below: the caller's span covers what is mostly a cache lookup.
   const watchedDetail = Effect.fnUntraced(function* (input: PullRequestRef, key: string) {
@@ -5431,7 +5428,6 @@ const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
-    confirmWatched,
     checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
     pollsChecks: (kind) =>
       registry
@@ -5443,7 +5439,13 @@ const make = Effect.gen(function* () {
             api.getChangeRequestChecks !== undefined,
         ),
     watchFingerprint: credentialCached((input) =>
-      Cache.get(watchFingerprintCache, refCacheKey(input)),
+      Cache.get(watchFingerprintCache, refCacheKey(input)).pipe(
+        Effect.tap((fingerprint) =>
+          fingerprint === null
+            ? Effect.void
+            : Cache.set(watchConfirmations, watchScope(input), undefined),
+        ),
+      ),
     ),
     activity: credentialCached(activity),
     artifacts: credentialCached((input: PullRequestArtifactsInput) =>

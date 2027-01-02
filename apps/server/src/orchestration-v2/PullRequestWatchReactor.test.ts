@@ -114,7 +114,6 @@ const layerWatchSource = (
     pollsChecks: () => false,
     watchFingerprint: () => Effect.succeed(null),
     invalidate: () => Effect.void,
-    confirmWatched: () => Effect.void,
     changes: () => Effect.succeed(Stream.never),
     withSharedProjectReads: (effect) => effect,
     ...overrides,
@@ -2413,6 +2412,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
 
         let reads = 0;
         let state = { title: "Old title", headSha: "a".repeat(40) };
+        const pushedSha = "b".repeat(40);
         let paused = false;
         const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           changeRequestEvents: () => Stream.never,
@@ -2479,7 +2479,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* reactor.start();
 
         // Clients reread an open view's detail on this interval and when the server notifies them.
-        let shown: PullRequestDetail | undefined;
+        const answers: Array<{ title: string; headSha: string | undefined; reads: number }> = [];
         const refreshes = yield* Queue.sliding<void>(1);
         yield* service.subscribeRefreshEvents.pipe(
           Stream.runForEach(() => Queue.offer(refreshes, undefined)),
@@ -2488,7 +2488,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* service.detail(reference, { reuseWatched: true }).pipe(
           // An open view keeps reading while background reads wait out a rate limit.
           Effect.provideService(SourceControlRateLimit.Interactive, true),
-          Effect.tap((detail) => Effect.sync(() => void (shown = detail))),
+          Effect.tap(({ title, headSha }) =>
+            Effect.sync(() => {
+              answers.push({ title, headSha, reads });
+              // Pushing right after this read leaves a fresh copy, so only a sweep can find it.
+              if (title === "New title") state = { ...state, headSha: pushedSha };
+            }),
+          ),
           Effect.ignore,
           Effect.andThen(Effect.race(Effect.sleep("65 seconds"), Queue.take(refreshes))),
           Effect.forever,
@@ -2510,22 +2516,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         assert.isAtMost(watchedHour, 13);
 
         // The fingerprint misses a new title, so the view shows it when the held detail ages out.
+        // It does not miss the push that follows: a sweep reads it once and the view gets that read.
         state = { ...state, title: "New title" };
-        // Stopping at that read leaves a fresh copy, so only a sweep can find the push below.
-        for (let second = 0; second < 370 && shown?.title !== state.title; second += 1) {
-          yield* TestClock.adjust("1 second");
-        }
-        assert.equal(shown?.title, "New title");
-
-        // A push moves the fingerprint. The next sweep tells the view, and both share one read.
-        state = { ...state, headSha: "b".repeat(40) };
-        let pushReads = 0;
-        for (let second = 0; second < 125 && pushReads === 0; second += 1) {
-          pushReads += yield* readsDuring("1 second");
-        }
-        pushReads += yield* readsDuring("2 seconds");
-        assert.equal(pushReads, 1);
-        assert.equal(shown?.headSha, state.headSha);
+        yield* TestClock.adjust("10 minutes");
+        const titleAnswer = answers.find(({ title }) => title === "New title");
+        const pushAnswer = answers.find(({ headSha }) => headSha === pushedSha);
+        assert.isDefined(titleAnswer);
+        assert.isDefined(pushAnswer);
+        assert.equal(pushAnswer.reads - titleAnswer.reads, 1);
 
         // Agents pin merges to what they read, so their reads never get the held copy.
         yield* TestClock.adjust("61 seconds");
@@ -2538,7 +2536,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         state = { ...state, title: "Agent title" };
         yield* service.refreshAfterTurn(projectId);
         yield* TestClock.adjust("2 seconds");
-        assert.equal(shown?.title, "Agent title");
+        assert.equal(answers.at(-1)?.title, "Agent title");
 
         paused = true;
         yield* TestClock.adjust("5 minutes");
