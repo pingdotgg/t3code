@@ -38,36 +38,28 @@ describe("query persistence", () => {
     ),
   );
 
-  it.effect("keeps pull request stats when host or repository capitalization differs", () => {
-    const records = new Map<string, string>();
+  it.effect("saves pull request stats the server answers in another capitalization", () => {
     const stats = persistPullRequestStats();
     const projectId = ProjectId.make("project");
-    const key = (host: string, repository: string) =>
-      JSON.stringify(["listStats", { refs: [{ projectId, host, repository, number: 7 }] }]);
-    const stat = { projectId, host: "github.com", repository: "Org/Repo", number: 7, deletions: 3 };
+    const key = JSON.stringify([
+      "listStats",
+      { refs: [{ projectId, host: "GitHub.com", repository: "org/repo", number: 7 }] },
+    ]);
+    const answer = {
+      stats: [
+        {
+          projectId,
+          host: "github.com",
+          repository: "Org/Repo",
+          number: 7,
+          additions: 12,
+          deletions: 3,
+        },
+      ],
+    };
     return Effect.gen(function* () {
-      // A row saved before keys ignored capitals stays readable under its own spelling.
-      records.set(
-        `${env}:${JSON.stringify(["pull-request-stat", projectId, "github.com", "Org/Repo", 7])}`,
-        JSON.stringify({ ...stat, additions: 5 }),
-      );
-      expect(yield* stats.load(env, key("github.com", "Org/Repo"))).toEqual(
-        Option.some({ stats: [{ ...stat, additions: 5 }] }),
-      );
-      // The server answers in its project's spelling, whatever the request used.
-      yield* stats.save(env, key("GitHub.com", "org/repo"), {
-        stats: [{ ...stat, additions: 12 }],
-      });
-      expect(yield* stats.load(env, key("github.com", "Org/Repo"))).toEqual(
-        Option.some({ stats: [{ ...stat, additions: 12 }] }),
-      );
-      yield* stats.save(env, key("github.com", "ORG/REPO"), {
-        stats: [{ ...stat, additions: 20 }],
-      });
-      expect(yield* stats.load(env, key("GitHub.com", "org/repo"))).toEqual(
-        Option.some({ stats: [{ ...stat, additions: 20 }] }),
-      );
-      expect(records.size).toBe(2);
-    }).pipe(Effect.provideService(EnvironmentQueryStore, store(records)));
+      yield* stats.save(env, key, answer);
+      expect(yield* stats.load(env, key)).toEqual(Option.some(answer));
+    }).pipe(Effect.provideService(EnvironmentQueryStore, store()));
   });
 });

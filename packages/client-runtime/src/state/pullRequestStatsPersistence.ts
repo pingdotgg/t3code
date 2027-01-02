@@ -10,18 +10,7 @@ import * as Schema from "effect/Schema";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 
 const requestKey = Schema.fromJsonString(Schema.Tuple([Schema.String, PullRequestListStatsInput]));
-// Hosts and repository names are case-insensitive, and a server answers in its project's
-// spelling, not the request's: one row per pull request, whichever spelling asks for it.
 const statKey = (ref: PullRequestRef) =>
-  JSON.stringify([
-    "pull-request-stat",
-    ref.projectId,
-    ref.host?.toLowerCase() ?? "",
-    ref.repository.toLowerCase(),
-    ref.number,
-  ]);
-
-const exactStatKey = (ref: PullRequestRef) =>
   JSON.stringify(["pull-request-stat", ref.projectId, ref.host ?? "", ref.repository, ref.number]);
 
 export function persistPullRequestStats(): QueryPersistence<PullRequestListStatsResult> {
@@ -32,15 +21,7 @@ export function persistPullRequestStats(): QueryPersistence<PullRequestListStats
         const [, input] = yield* Schema.decodeEffect(requestKey)(key);
         const rows = yield* Effect.forEach(
           input.refs,
-          (ref) => {
-            const key = statKey(ref);
-            const saved = row.load(environmentId, key);
-            // Rows saved before keys ignored capitals sit under the request's own spelling.
-            const exact = exactStatKey(ref);
-            return exact === key
-              ? saved
-              : Effect.filterOrElse(saved, Option.isSome, () => row.load(environmentId, exact));
-          },
+          (ref) => row.load(environmentId, statKey(ref)),
           { concurrency: "unbounded" },
         );
         const stats = rows.flatMap((value) => (Option.isSome(value) ? [value.value] : []));
@@ -52,6 +33,7 @@ export function persistPullRequestStats(): QueryPersistence<PullRequestListStats
       function* (environmentId, key, result) {
         const [, input] = yield* Schema.decodeEffect(requestKey)(key);
         yield* Effect.forEach(result.stats, (stat) => {
+          // The server answers in its project's spelling of the repository, not the request's.
           const repository = stat.repository.toLowerCase();
           const ref = input.refs.find(
             (ref) =>
