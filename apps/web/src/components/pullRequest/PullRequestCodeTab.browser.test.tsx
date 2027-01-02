@@ -386,6 +386,7 @@ it("leaves another file's conversation alone during a review and still marks Shi
   const expand = screen.getByRole("button", { name: "Expand diff", exact: true });
   const lines = screen.getByText("three()", { exact: true });
   await expect.element(checkboxes.nth(3)).toBeInTheDocument();
+  expect(mocks.conversationRenders, "comments drawn in a file that never opened").toBe(0);
   await expand.first().click();
   await expect.element(screen.getByRole("button", { name: "Open · 1 comment" })).toBeVisible();
   // The checkbox is slotted into a shadow root, where Playwright's hit test rejects pointer clicks.
