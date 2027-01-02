@@ -17,6 +17,7 @@ import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests
 import * as React from "react";
 import { type M, type Msg, mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import {
   isAtomCommandInterrupted,
   type AtomCommandResult,
@@ -1529,4 +1530,8 @@ export function sortScopedProjectsForSidebar<
       left.environmentId.localeCompare(right.environmentId) ||
       left.id.localeCompare(right.id),
   );
+}
+
+export function isPlatformModKey(event: { readonly metaKey: boolean; readonly ctrlKey: boolean }) {
+  return isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
 }
