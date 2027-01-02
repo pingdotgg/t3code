@@ -42,14 +42,22 @@ it.each([
 
 // md4c, unlike micromark, also needs a space between nested marks.
 it.each([
-  ["**注意：**请先备份", "Strong[注意：]请先备份"],
-  ["**重要\\***请", "Strong[重要*]请"],
-  ["这是~~**「重要」**~~内容", "这是Strikethrough[Strong[「重要」]]内容"],
-  ["这是**（https://example.com/a）**请", "这是Strong[（Link[https://example.com/a]）]请"],
-  ["**_重要_**请 $x$", "**Emphasis[重要]**请 LatexMathInline[x]"],
-  ["调用**_foo**方法", "调用Strong[_foo]方法"],
-  ["~~**_重要_**~~内容", "~~Strong[Emphasis[重要]]~~内容"],
-  ["请**https://example.com/a**\n\n`src/a.ts`", "请Strong[Link[https://example.com/a]]"],
+  ["**注意：**请先备份", "Paragraph[Strong[注意：]请先备份]"],
+  ["**重要\\***请", "Paragraph[Strong[重要*]请]"],
+  ["这是~~**「重要」**~~内容", "Paragraph[这是Strikethrough[Strong[「重要」]]内容]"],
+  [
+    "这是**（https://example.com/a）**请",
+    "Paragraph[这是Strong[（Link[https://example.com/a]）]请]",
+  ],
+  ["**_重要_**请 $x$", "Paragraph[**Emphasis[重要]**请 LatexMathInline[x]]"],
+  ["调用**_foo**方法", "Paragraph[调用Strong[_foo]方法]"],
+  ["~~**_重要_**~~内容", "Paragraph[~~Strong[Emphasis[重要]]~~内容]"],
+  [
+    "请**https://example.com/a**\n\n`src/a.ts`",
+    "Paragraph[请Strong[Link[https://example.com/a]]]Paragraph[Link[src/a.ts]]",
+  ],
+  ["~~~math\nx^2\n~~~\n    **注意。**请", "CodeBlock[x^2\n]CodeBlock[**注意。**请\n]"],
+  [`**注意。**请 \`${"*".repeat(60)}\``, `Paragraph[Strong[注意。]请 Code[${"*".repeat(60)}]]`],
 ])("styles %s next to Chinese text", async (markdown, expected) => {
   type Tree = Awaited<ReturnType<typeof parseEnrichedMarkdown>>;
   const outline = (node: Tree): string =>
@@ -60,7 +68,7 @@ it.each([
     latexMath: true,
     permissiveAutolinks: true,
   });
-  expect(outline(tree).replaceAll("\u200B", "")).toContain(`Document[Paragraph[${expected}]`);
+  expect(outline(tree).replaceAll("\u200B", "")).toBe(`Document[${expected}]`);
 });
 
 describe("bare URLs", () => {

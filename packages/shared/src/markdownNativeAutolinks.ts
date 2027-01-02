@@ -164,8 +164,10 @@ const CJK_DELIMITER = (() => {
 })();
 // Wrapping a URL puts `<` or `>` beside the mark.
 const CJK_BESIDE_MARK = new RegExp(`${CJK}[*~]|[*~]${CJK}`, "u");
-// No one writes this many, and the parser takes seconds over thousands.
-const LONG_RUN = /\*{50}|~{50}/;
+// No one writes this many as bold, and the parser takes seconds over thousands.
+const LONG_RUN = /\*{50,}|~{50,}/g;
+// A line that is a rule or a fence, where the run is not bold in the first place.
+const RULE_OR_FENCE = /^[\s>]*(?:(?:[-+*]|\d+[.)])\s+)*(?:\*+[^\S\n]*$|~+)/;
 const PUNCTUATION_BEFORE = /(?<=[\p{P}\p{S}])/uy;
 const PUNCTUATION_AFTER = /(?=[\p{P}\p{S}])/uy;
 const LETTER_BEFORE = /(?<=[^\s\p{P}\p{S}])/uy;
@@ -189,14 +191,21 @@ function isEscaped(source: string, index: number): boolean {
  * md4c follows plain CommonMark and shows the `**`, so a zero-width space goes between the two.
  */
 function markdownWithCjkDelimiters(markdown: string): string {
-  if (!CJK_DELIMITER.test(markdown) || LONG_RUN.test(markdown)) return markdown;
+  if (!CJK_DELIMITER.test(markdown)) return markdown;
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
   // GFM would link a URL inside a formula and pair up the marks in it.
-  let text = source;
+  let text = source.replace(LONG_RUN, (run, at: number) => {
+    const lineStart = source.lastIndexOf("\n", at) + 1;
+    const lineEnd = source.indexOf("\n", at);
+    const line = source.slice(lineStart, lineEnd < 0 ? undefined : lineEnd);
+    return at - lineStart < 50 && RULE_OR_FENCE.test(line) ? run : "x".repeat(run.length);
+  });
   // Where no space can go: md4c reads `_` and a formula's `$` by what is right beside them.
   const fixed = new Set<number>();
   for (const { start, end } of markdownMathRanges(source.replaceAll("://", ":__"))) {
+    // A fenced formula is code to the parser already.
+    if (source[start] === "`" || source[start] === "~") continue;
     const inner = source
       .slice(start, end)
       .replaceAll(/[*~]|:\/\//g, (found) => "x".repeat(found.length));
