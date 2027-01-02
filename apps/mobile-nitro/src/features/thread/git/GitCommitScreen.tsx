@@ -21,7 +21,6 @@ import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useDiffCountColors } from "../../review/useDiffColors.ts";
 import { useTheme } from "../../../ui/theme.ts";
 import { dismissKeyboard } from "../../../ui/uikit.ts";
-import { CardGroup } from "../../pull-requests/PullRequestUI.tsx";
 import { SelectionRow } from "../../pull-requests/PullRequestLabelsScreen.tsx";
 import {
   pendingCreatedBranchForDraft,
@@ -188,6 +187,8 @@ export function GitCommitScreen() {
       return next;
     });
 
+  const listsFiles = !isFilesLoading && filesError === null && hasCurrentFiles && files.length > 0;
+
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -196,13 +197,16 @@ export function GitCommitScreen() {
           subtitle: status?.refName ?? m(msg("(detached HEAD)")),
         }}
       />
-      <ScrollPage lazy gap={20} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+      {/* A repository can have thousands of changed files, so each row is its own block of the lazy page. */}
+      <ScrollPage lazy paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
         {status?.isDefaultRef === true ? (
-          <Text key="default" fontSize={14} color={theme.warningForeground} numberOfLines={0}>
-            {m(msg("You’re on the default branch. You can create a new branch when committing."))}
-          </Text>
+          <View key="default" layout={{ paddingBottom: 20 }}>
+            <Text fontSize={14} color={theme.warningForeground} numberOfLines={0}>
+              {m(msg("You’re on the default branch. You can create a new branch when committing."))}
+            </Text>
+          </View>
         ) : null}
-        <View key="message" layout={{ gap: 8 }}>
+        <View key="message" layout={{ gap: 8, paddingBottom: 20 }}>
           <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
             {m(msg("Commit message"))}
           </Text>
@@ -223,7 +227,7 @@ export function GitCommitScreen() {
             {m(msg("Leave empty to generate a message automatically."))}
           </Text>
         </View>
-        <View key="files" layout={{ gap: 8 }}>
+        <View key="files" layout={{ gap: 8, paddingBottom: listsFiles ? 8 : 20 }}>
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <View layout={{ flex: 1, gap: 2 }}>
               <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
@@ -274,46 +278,63 @@ export function GitCommitScreen() {
                 }}
               />
             </View>
-          ) : !hasCurrentFiles || files.length === 0 ? (
+          ) : !listsFiles ? (
             <Text fontSize={14} color={theme.secondary}>
               {m(msg("No changed files to commit."))}
             </Text>
-          ) : (
-            <CardGroup>
-              {files.map((file) => {
-                const included = !excluded.has(file.path);
-                const slash = file.path.lastIndexOf("/");
-                return (
-                  <SelectionRow
-                    key={file.path}
-                    title={file.path.slice(slash + 1)}
-                    {...(slash >= 0 ? { subtitle: file.path.slice(0, slash) } : {})}
-                    selected={included}
-                    disabled={false}
-                    leading={
-                      <Icon
-                        name={included ? "checkmark.circle.fill" : "circle"}
-                        size={20}
-                        color={included ? theme.primary : theme.iconMuted}
-                      />
-                    }
-                    trailing={
-                      <View layout={{ flexDirection: "row", gap: 6 }}>
-                        <Text fontSize={12} color={diffColors.added}>
-                          {`+${formatDiffCount(file.insertions)}`}
-                        </Text>
-                        <Text fontSize={12} color={diffColors.removed}>
-                          {`−${formatDiffCount(file.deletions)}`}
-                        </Text>
-                      </View>
-                    }
-                    onPress={() => toggle(file.path)}
-                  />
-                );
-              })}
-            </CardGroup>
-          )}
+          ) : null}
         </View>
+        {listsFiles
+          ? files.map((file, index) => {
+              const included = !excluded.has(file.path);
+              const slash = file.path.lastIndexOf("/");
+              const first = index === 0;
+              const last = index === files.length - 1;
+              return (
+                <View key={`file:${file.path}`} layout={{ paddingBottom: last ? 20 : 0 }}>
+                  <View
+                    layout={{ overflow: "hidden" }}
+                    style={{
+                      background: theme.groupedCard,
+                      cornerRadius: first || last ? 22 : 0,
+                      maskedCorners: [
+                        ...(first ? (["topLeft", "topRight"] as const) : []),
+                        ...(last ? (["bottomLeft", "bottomRight"] as const) : []),
+                      ],
+                    }}
+                  >
+                    {first ? null : (
+                      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
+                    )}
+                    <SelectionRow
+                      title={file.path.slice(slash + 1)}
+                      {...(slash >= 0 ? { subtitle: file.path.slice(0, slash) } : {})}
+                      selected={included}
+                      disabled={false}
+                      leading={
+                        <Icon
+                          name={included ? "checkmark.circle.fill" : "circle"}
+                          size={20}
+                          color={included ? theme.primary : theme.iconMuted}
+                        />
+                      }
+                      trailing={
+                        <View layout={{ flexDirection: "row", gap: 6 }}>
+                          <Text fontSize={12} color={diffColors.added}>
+                            {`+${formatDiffCount(file.insertions)}`}
+                          </Text>
+                          <Text fontSize={12} color={diffColors.removed}>
+                            {`−${formatDiffCount(file.deletions)}`}
+                          </Text>
+                        </View>
+                      }
+                      onPress={() => toggle(file.path)}
+                    />
+                  </View>
+                </View>
+              );
+            })
+          : null}
         <View key="submit" layout={{ gap: 8 }}>
           <Button
             label={m(msg("Commit changes"))}
