@@ -139,7 +139,8 @@ export interface EventSinkV2Shape {
 
   readonly write: (input: {
     readonly importedOrdinals?: boolean;
-    readonly skipUnchangedNode?: boolean;
+    /** Skip a repeated node or a running tool update that only changed its timestamp. */
+    readonly skipUnchanged?: boolean;
     /** Every event was just decoded with the domain schema, so the store may skip encoding it again. */
     readonly decoded?: boolean;
     /** Return no events if another thread owns this native session at commit time. */
@@ -511,7 +512,11 @@ const layerBase: Layer.Layer<
     recent.live = true;
     const running = new Map<
       RunId,
-      { run: OrchestrationV2Run; nodes: Map<NodeId, OrchestrationV2ExecutionNode> }
+      {
+        run: OrchestrationV2Run;
+        nodes: Map<NodeId, OrchestrationV2ExecutionNode>;
+        tools: Map<OrchestrationV2TurnItem["id"], OrchestrationV2TurnItem>;
+      }
     >();
     const turns = new Map<ProviderTurnId, OrchestrationV2ProviderTurn>();
     const linkStreamingText = makeStreamingTextLinker();
@@ -529,14 +534,23 @@ const layerBase: Layer.Layer<
               if (event.type === "run.created" || event.type === "run.updated") {
                 const run = event.payload;
                 if (run.status === "running") {
-                  running.set(run.id, { run, nodes: running.get(run.id)?.nodes ?? new Map() });
+                  const previous = running.get(run.id);
+                  running.set(run.id, {
+                    run,
+                    nodes: previous?.nodes ?? new Map(),
+                    tools: previous?.tools ?? new Map(),
+                  });
                 } else running.delete(run.id);
               } else if (event.type === "provider-turn.updated") {
                 if (event.payload.status === "running" && event.payload.runAttemptId !== null)
                   turns.set(event.payload.id, event.payload);
                 else turns.delete(event.payload.id);
-              } else if (event.type === "turn-item.updated" && !buffered) {
-                turnItemPositions.persisted(event.payload);
+              } else if (event.type === "turn-item.updated") {
+                const item = event.payload;
+                if (!buffered) turnItemPositions.persisted(item);
+                const tools = item.runId === null ? undefined : running.get(item.runId)?.tools;
+                if (item.status === "running" && isStepNodeItem(item)) tools?.set(item.id, item);
+                else tools?.delete(item.id);
               } else if (event.type === "node.updated" && event.payload.runId !== null) {
                 running.get(event.payload.runId)?.nodes.set(event.payload.id, event.payload);
               }
@@ -1153,6 +1167,7 @@ const layerBase: Layer.Layer<
     const bufferProgress = Effect.fnUntraced(function* (
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       decoded: boolean,
+      skipUnchanged: boolean,
     ) {
       if (progress.blocked()) yield* progress.flush();
       const prepared: Array<{
@@ -1206,6 +1221,14 @@ const layerBase: Layer.Layer<
                 event.type === "turn-item.updated" && claim
                   ? { ...event, payload: { ...event.payload, ordinal: claim() } }
                   : event;
+              // The progress lane publishes before SQLite sees the item. Compare with the last
+              // publication here and with the stored row in the transactional path below.
+              if (skipUnchanged && normalized.type === "turn-item.updated" && events.length === 1) {
+                const item = normalized.payload;
+                const previous = owner.tools.get(item.id);
+                if (previous && Equal.equals(previous, { ...item, updatedAt: previous.updatedAt }))
+                  continue;
+              }
               const record = {
                 sequence: recent.head + stored.length + 1,
                 commandId: null,
@@ -1229,7 +1252,7 @@ const layerBase: Layer.Layer<
           Parameters<EventSinkV2Shape["write"]>[0],
           | "importedOrdinals"
           | "moveTurnItemToEnd"
-          | "skipUnchangedNode"
+          | "skipUnchanged"
           | "decoded"
           | "replaceProviderSessionSequences"
         >,
@@ -1259,7 +1282,11 @@ const layerBase: Layer.Layer<
         !input.keepStoredContextUsage &&
         Option.isNone(yield* Effect.serviceOption(sql.transactionService))
       ) {
-        const buffered = yield* bufferProgress(input.events, input.decoded === true);
+        const buffered = yield* bufferProgress(
+          input.events,
+          input.decoded === true,
+          input.skipUnchanged === true,
+        );
         if (buffered !== undefined) {
           yield* Effect.annotateCurrentSpan("orchestration_v2.buffered_events", buffered.length);
           return buffered;
@@ -1272,7 +1299,7 @@ const layerBase: Layer.Layer<
         input.replaceProviderSessionSequences === undefined &&
         input.updateDelegatedCompletionOnly !== true &&
         input.guardPendingRequestCancellations !== true &&
-        input.skipUnchangedNode !== true &&
+        input.skipUnchanged !== true &&
         Option.isNone(yield* Effect.serviceOption(sql.transactionService))
       ) {
         const outcomes = yield* prepareKnownOutcomes(input.events);
@@ -1295,7 +1322,7 @@ const layerBase: Layer.Layer<
         projectedThreadIds(input.events),
         Effect.gen(function* () {
           if (
-            input.skipUnchangedNode &&
+            input.skipUnchanged &&
             event?.type === "node.updated" &&
             input.events.length === 1 &&
             (yield* projectionStore.isNodeStored(event.payload))
@@ -1360,6 +1387,14 @@ const layerBase: Layer.Layer<
                 input.moveTurnItemToEnd,
                 input.keepStoredContextUsage,
               );
+          const item = normalized[0];
+          if (
+            input.skipUnchanged &&
+            item?.type === "turn-item.updated" &&
+            normalized.length === 1 &&
+            (yield* projectionStore.isTurnItemRepeated(item.payload))
+          )
+            return { committed: [], outcomes: [] };
           const committed = yield* append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,

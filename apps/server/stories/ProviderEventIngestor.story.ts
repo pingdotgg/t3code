@@ -97,6 +97,44 @@ describe("Spec: Provider Event Ingestion", () => {
     },
   );
 
+  it.effect("stores a running command again only when more than its update time changed", () => {
+    const t1 = Thread.ref("repeated-running-command");
+    const report = (output: string) => [
+      Story.advance("1 second"),
+      Story.emit(
+        Provider.noWait(Provider.commandItem(t1, { id: "tests", command: "vp test", output })),
+      ),
+    ];
+    return story(
+      Story.runningTurn(t1, "run the tests"),
+      Story.emit(Provider.commandItem(t1, { id: "tests", command: "vp test", output: "" })),
+      ...report(""),
+      ...report(""),
+      ...report("1 passed"),
+      ...report("1 passed"),
+      Story.advance("1 second"),
+      Story.emit(
+        Provider.commandItem(t1, {
+          id: "tests",
+          command: "vp test",
+          output: "1 passed",
+          status: "completed",
+        }),
+      ),
+      Story.events(t1, (events) =>
+        assert.deepEqual(
+          events.flatMap(({ type, payload }) =>
+            type === "turn-item.updated" && payload.type === "command_execution"
+              ? [`${payload.status}: ${payload.output}`]
+              : [],
+          ),
+          ["running: ", "running: 1 passed", "completed: 1 passed"],
+        ),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   it.effect("settles a failed run's background command when a later run reports it", () => {
     const t1 = Thread.ref("inherited-background-command");
     return story(
