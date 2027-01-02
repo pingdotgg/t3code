@@ -252,7 +252,8 @@ function LinkRowImpl({
                   }),
                 )
         }
-        className="flex min-w-0 flex-1"
+        // Keeps both lines clear of the actions button's touch area, which spans the row's height.
+        className="flex min-w-0 flex-1 pointer-coarse:pr-9"
         data-workspace-focus-default={focusDefault ? "" : undefined}
       >
         <PullRequestRowLines
@@ -369,7 +370,8 @@ function LinkRowImpl({
               {author ? (
                 <PullRequestRowAuthor
                   actor={author}
-                  className="shrink-0"
+                  // In a narrow, indented row a long name would push the date under the actions button.
+                  className="shrink-0 pointer-coarse:max-w-2/5"
                   labelClassName="max-w-28"
                 />
               ) : null}
@@ -410,7 +412,13 @@ function LinkRowImpl({
         className={cn(
           "absolute right-0 bottom-0.5 flex items-center rounded-r-md bg-background pr-1 pl-5",
           "[mask-image:linear-gradient(to_right,transparent,black_1rem)]",
-          // Hidden controls would intercept link taps on touch screens.
+          // Hidden controls would intercept link taps, so touch screens always show them.
+          "pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
+          // The fade also cuts the button's touch area, and its padding would take taps meant for the
+          // link; the link is padded clear of the button.
+          "pointer-coarse:bg-transparent pointer-coarse:pl-0 pointer-coarse:[mask-image:none]",
+          // Ends the button's 44px touch area with its own row; centered, it reached under the next one.
+          "pointer-coarse:[&>button]:after:-bottom-[3px]",
           "pointer-events-none opacity-0 group-hover/pr-row:pointer-events-auto group-hover/pr-row:opacity-100",
           "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",
           "has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
@@ -418,7 +426,7 @@ function LinkRowImpl({
           speedMode && hasQuickActions && "hidden",
         )}
       >
-        <span aria-hidden className="absolute inset-0 bg-accent/60" />
+        <span aria-hidden className="absolute inset-0 bg-accent/60 pointer-coarse:hidden" />
         <Menu
           open={menuOpen}
           onOpenChange={(open) => {
