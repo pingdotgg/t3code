@@ -144,6 +144,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
               miss,
               { ...miss, mode: "missing_prefix" },
               { ...read, callerProvider: "claudeAgent" },
+              { ...read, callerOrigin: "cli" },
             ]) {
               yield* analytics.record("mcp.tool.invoked", {
                 ...properties,
@@ -167,6 +168,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           { ...read, delivery: "linked", batchSize: 1 },
           { ...miss, mode: "missing_prefix", batchSize: 1 },
           { ...read, callerProvider: "claudeAgent", batchSize: 1 },
+          { ...read, callerOrigin: "cli", batchSize: 1 },
           miss,
         ],
       );

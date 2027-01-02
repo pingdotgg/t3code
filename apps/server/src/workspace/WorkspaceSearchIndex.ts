@@ -414,9 +414,9 @@ function preserveRegexWhitespace(query: string): string {
   return result;
 }
 
-// fff greps a lone `src/` or `/src` folder word as text.
+// A lone path regex such as `api/[a-z]+` has no other search term to filter.
 function isLonePathSearchWord(word: string, wordCount: number): boolean {
-  return wordCount === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(word);
+  return wordCount === 1 && word.includes("/") && !/^[*!]/.test(word);
 }
 
 // Filter words as fff's plain mode reads them. Its regex mode also reads a brace glob without a `/`
