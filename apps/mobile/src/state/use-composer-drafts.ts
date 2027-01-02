@@ -549,6 +549,8 @@ export interface ComposerDraft {
   readonly captain?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
+  /** Only a machine picked in the composer overrides the default for the next project. */
+  readonly explicitEnvironmentId?: EnvironmentId;
   /** A new task started from a group heading: its thread joins this group. */
   readonly group?: ThreadGroup;
 }
@@ -594,6 +596,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "captain"
   | "workspaceSelection"
   | "project"
+  | "explicitEnvironmentId"
   | "group"
 >;
 
@@ -631,6 +634,7 @@ const ComposerDraftSchema = Schema.Struct({
   captain: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
+  explicitEnvironmentId: Schema.optional(EnvironmentIdSchema),
   group: Schema.optional(ThreadGroupSchema),
 });
 
@@ -2065,6 +2069,7 @@ export function clearComposerDraftContentState(
     modelSelection,
     workspaceSelection,
     project: _project,
+    explicitEnvironmentId: _explicitEnvironmentId,
     group: _group,
     ...retained
   } = existing;

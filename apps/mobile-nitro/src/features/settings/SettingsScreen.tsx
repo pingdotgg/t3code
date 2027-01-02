@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  canChooseDefaultEnvironment,
+  defaultEnvironmentCandidateCount,
+} from "@t3tools/client-runtime/state/presentation";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
@@ -21,7 +25,7 @@ import {
 } from "../../navigation/splitView.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
-import { environmentCatalog } from "../../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { GroupedRow, GroupedSection, SidebarList } from "../../ui/Grouped.tsx";
@@ -95,6 +99,7 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly showDefaultEnvironment: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -197,7 +202,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`boring sidebar`,
             msg({ context: "settings search keyword" })`group by project`,
             msg({ context: "settings search keyword" })`project folders`,
-            msg("Default environment"),
+            ...(input.showDefaultEnvironment ? [msg("Default environment")] : []),
             msg({ context: "settings search keyword" })`use last project`,
             msg({ context: "settings search keyword" })`new threads`,
           ],
@@ -596,6 +601,14 @@ export function SettingsScreen() {
   const account = useAtomValue(cloudAccountAtom);
   const accountLoaded = useAtomValue(cloudAccountLoadedAtom);
   const preferences = useAtomValue(preferencesAtom);
+  const candidateCount = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    defaultEnvironmentCandidateCount,
+  );
+  const showDefaultEnvironment = canChooseDefaultEnvironment(
+    candidateCount,
+    preferences.defaultEnvironmentId,
+  );
   const environmentMenu = useSettingsEnvironmentMenu();
   const m = useMessages();
   const [query, setQuery] = useState("");
@@ -620,6 +633,7 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
+        showDefaultEnvironment,
         m,
       }),
     [
@@ -629,6 +643,7 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
+      showDefaultEnvironment,
       m,
     ],
   );

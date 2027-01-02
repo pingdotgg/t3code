@@ -181,7 +181,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { boundEnvironmentId, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const { explicitEnvironmentId, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const projectScopes = useNewTaskProjectScopes();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
@@ -252,7 +252,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           environments: connectedEnvironments,
           writable,
           serverConfigs,
-          defaultEnvironmentId: boundEnvironmentId ?? defaultEnvironmentId,
+          explicitEnvironmentId,
+          defaultEnvironmentId,
           selectedEnvironmentId,
         })
       : null;
@@ -323,7 +324,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
-    void selectProject(readNewThreadProject(project, boundEnvironmentId));
+    void selectProject(readNewThreadProject(project, explicitEnvironmentId));
   }
 
   async function startScratch(): Promise<void> {
@@ -562,7 +563,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   : null;
                 const selectionTarget = getProjectScopeSelectionTarget(
                   scope,
-                  selectedEnvironmentId,
+                  explicitEnvironmentId ?? selectedEnvironmentId,
                   connectedEnvironmentIds,
                 );
                 if (Platform.OS === "android") {

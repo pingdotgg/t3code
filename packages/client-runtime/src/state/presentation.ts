@@ -262,6 +262,16 @@ export function isDefaultEnvironmentCandidate(environment: EnvironmentPresentati
   return environment.entry.enabled && environment.connection.phase !== "unsupported";
 }
 
+export function defaultEnvironmentCandidateCount(
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
+) {
+  let count = 0;
+  for (const environment of presentations.values()) {
+    if (isDefaultEnvironmentCandidate(environment)) count++;
+  }
+  return count;
+}
+
 export function canChooseDefaultEnvironment(count: number, defaultId: string | null) {
   return count > 1 || defaultId !== null;
 }

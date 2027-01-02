@@ -268,6 +268,20 @@ describe("resolveNewTaskScratchOption", () => {
       }),
     ).toEqual({ environmentId, ready: true });
     expect(resolveNewTaskScratchOption({ ...input, writable: new Set() })).toBeNull();
+    expect(
+      resolveNewTaskScratchOption({
+        ...input,
+        explicitEnvironmentId: environmentId,
+        defaultEnvironmentId: otherId,
+      }),
+    ).toEqual({ environmentId, ready: true });
+    expect(
+      resolveNewTaskScratchOption({
+        ...input,
+        explicitEnvironmentId: EnvironmentId.make("offline"),
+        defaultEnvironmentId: otherId,
+      }),
+    ).toEqual({ environmentId: otherId, ready: true });
     expect(resolveNewTaskScratchOption(input)).toEqual({ environmentId, ready: true });
     expect(resolveNewTaskScratchOption({ ...input, defaultEnvironmentId: otherId })).toEqual({
       environmentId: otherId,

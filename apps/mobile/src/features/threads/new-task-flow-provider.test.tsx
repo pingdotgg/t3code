@@ -328,6 +328,9 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
   using screen = setup();
   await screen.render(true, screen.projects[2]);
   expect(screen.current.selectedProject).toEqual(screen.projects[2]);
+  expect(screen.current.explicitEnvironmentId).toBeNull();
+  await act(async () => screen.current.switchEnvironment(EnvironmentId.make("two")));
+  expect(screen.current.explicitEnvironmentId).toBe("two");
   expect(screen.snapshot(screen.current.draftKey).project).toEqual({
     environmentId: "two",
     projectId: "b",
@@ -478,7 +481,9 @@ it("owns a status stream only while the draft is active, retaining draft choices
   expect(screen.current.prompt).toBe("keep this draft");
   expect(screen.current.draftKey).toBe(draftKey);
   expect(screen.events).toEqual(["start:/a", "start:/b"]);
-  await act(async () => screen.current.selectEnvironment(EnvironmentId.make("two")));
+  expect(screen.current.explicitEnvironmentId).toBeNull();
+  await act(async () => screen.current.switchEnvironment(EnvironmentId.make("two")));
+  expect(screen.current.explicitEnvironmentId).toBe("two");
   expect(screen.current.selectedProject).toEqual(screen.projects[2]);
   expect(screen.snapshot(draftKey).project).toEqual({
     environmentId: "two",
