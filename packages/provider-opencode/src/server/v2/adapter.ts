@@ -316,6 +316,7 @@ interface OpenBlock {
   readonly kind: "text" | "reasoning";
   readonly startedAt: DateTime.Utc;
   text: string;
+  published: boolean;
   /** Who the block's node was last published for. A new call to a running child can move it. */
   publishedFor?: ThreadState["subagent"];
 }
@@ -828,6 +829,7 @@ const executionFailure = (error: EventOf<"session.execution.failed">["data"]["er
   });
 
 const INTERRUPT_TIMEOUT = 10_000;
+const TEXT_COALESCE_WINDOW = "50 millis";
 const INSTRUCTIONS_KEY = "t3-code";
 const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY = Duration.seconds(2);
@@ -1240,7 +1242,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }).pipe(Effect.timeoutOption(remaining));
     });
-    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
+    type QueuedEvent =
+      | ProviderAdapter.ProviderAdapterEvent
+      | { readonly flushBarrier: Deferred.Deferred<void> };
+    const events = yield* Queue.unbounded<QueuedEvent, Cause.Done>();
     const threads = new Map<string, ThreadState>();
     type McpTarget = { readonly name: string; readonly directory: string };
     const mcpKey = (mcp: McpTarget) => `${mcp.directory}\0${mcp.name}`;
@@ -1275,8 +1280,63 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (sessionId == null) return effect;
         return sessionGates.withLock(sessionId, effect);
       };
-    const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
-      Queue.offer(events, event).pipe(Effect.asVoid);
+    // Later running snapshots of a published block wait here, and go out before any other event.
+    const pendingText = new Map<
+      OpenBlock,
+      { readonly state: ThreadState; readonly turn: ActiveTurn }
+    >();
+    let textFlushScheduled = false;
+    const drainPendingText = (now: DateTime.Utc) => {
+      const out: Array<ProviderAdapter.ProviderAdapterEvent> = [];
+      for (const [open, { state, turn }] of pendingText) {
+        if (state.active === turn) out.push(...textEvents(state, turn, open, false, now));
+      }
+      pendingText.clear();
+      return out;
+    };
+    // Runs in one step, so the timer needs no lock and slow work under it cannot hold text back.
+    const flushPendingText = () =>
+      Effect.map(DateTime.now, (now) => {
+        const out = drainPendingText(now);
+        if (out.length > 0) Queue.offerAllUnsafe(events, out);
+      });
+    // The manager's pump drains the adapter queue in order. A barrier queued behind the
+    // buffered updates resolves only after they have been delivered to subscribers.
+    const takePendingText = Effect.fn("takePendingText")(function* (options?: {
+      readonly waitForDelivery?: boolean;
+    }) {
+      const now = yield* DateTime.now;
+      const out = drainPendingText(now);
+      if (options?.waitForDelivery !== true) return out;
+      const barrier = yield* Deferred.make<void>();
+      yield* Effect.sync(() => {
+        if (out.length > 0) Queue.offerAllUnsafe(events, out);
+        Queue.offerUnsafe(events, { flushBarrier: barrier });
+      });
+      yield* Deferred.await(barrier);
+      return out;
+    });
+    const emit = (event: ProviderAdapter.ProviderAdapterEvent): Effect.Effect<void> =>
+      Effect.suspend(() => (pendingText.size > 0 ? flushPendingText() : Effect.void)).pipe(
+        Effect.andThen(Queue.offer(events, event)),
+        Effect.asVoid,
+      );
+    const scheduleTextFlush = Effect.suspend(() => {
+      if (textFlushScheduled) return Effect.void;
+      textFlushScheduled = true;
+      return Effect.sleep(TEXT_COALESCE_WINDOW).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            textFlushScheduled = false;
+            return flushPendingText();
+          }),
+        ),
+        Effect.forkIn(sessionScope),
+        Effect.asVoid,
+      );
+    });
+    // Closing stops the timer, and events sent while closing are still saved.
+    yield* Effect.addFinalizer(flushPendingText);
     // Only an accepted steer can be read by the step that backgrounding releases.
     const backgroundForSteers = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
       const movable = [...turn.tools.values()].filter((tool) => tool.canBackground);
@@ -1624,7 +1684,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       updatedAt,
     });
 
-    const emitNode = (
+    const nodeEvent = (
       state: ThreadState,
       turn: ActiveTurn,
       nativeId: string,
@@ -1632,28 +1692,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       status: OrchestrationV2ExecutionNode["status"],
       startedAt: DateTime.Utc,
       completedAt: DateTime.Utc | null,
-    ) =>
-      emit({
-        type: "node.updated",
-        driver,
-        node: {
-          id: idAllocator.derive.nodeFromProviderItem({ driver, nativeItemId: nativeId }),
-          threadId: turn.input.threadId,
-          runId: turn.input.runId,
-          parentNodeId: turn.input.rootNodeId,
-          rootNodeId: turn.input.rootNodeId,
-          kind,
-          status,
-          countsForRun: false,
-          providerThreadId: state.providerThread.id,
-          providerTurnId: turn.providerTurn.id,
-          nativeItemRef: ref(nativeId),
-          runtimeRequestId: null,
-          checkpointScopeId: null,
-          startedAt,
-          completedAt,
-        },
-      });
+    ): ProviderAdapter.ProviderAdapterEvent => ({
+      type: "node.updated",
+      driver,
+      node: {
+        id: idAllocator.derive.nodeFromProviderItem({ driver, nativeItemId: nativeId }),
+        threadId: turn.input.threadId,
+        runId: turn.input.runId,
+        parentNodeId: turn.input.rootNodeId,
+        rootNodeId: turn.input.rootNodeId,
+        kind,
+        status,
+        countsForRun: false,
+        providerThreadId: state.providerThread.id,
+        providerTurnId: turn.providerTurn.id,
+        nativeItemRef: ref(nativeId),
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt,
+        completedAt,
+      },
+    });
+
+    const emitNode = (...args: Parameters<typeof nodeEvent>) => emit(nodeEvent(...args));
 
     const emitText = Effect.fnUntraced(function* (
       state: ThreadState,
@@ -1675,13 +1736,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         kind,
         startedAt: updatedAt,
         text: "",
+        published: false,
       };
-      // A reasoning node carries no text, so later deltas of an open block leave it unchanged.
-      const nodeUnchanged =
-        kind === "reasoning" &&
-        !completed &&
-        entry.text.length > 0 &&
-        entry.publishedFor === state.subagent;
       entry.text = update(entry.text);
       if (completed) turn.texts.delete(nativeId);
       else turn.texts.set(nativeId, entry);
@@ -1691,54 +1747,93 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // Some models send a "\n\n" text block before tool calls; publishing it leaves an empty message.
       if (kind === "text" && !turn.ordinals.has(nativeId) && entry.text.trim().length === 0) return;
       if (completed && kind === "text") turn.closingText = entry;
+      if (!completed && entry.published && entry.publishedFor === state.subagent) {
+        pendingText.set(entry, { state, turn });
+        return yield* scheduleTextFlush;
+      }
+      pendingText.delete(entry);
+      yield* flushPendingText();
+      publishText(state, turn, entry, completed, updatedAt, phase);
+    });
+
+    const textEvents = (
+      state: ThreadState,
+      turn: ActiveTurn,
+      entry: OpenBlock,
+      completed: boolean,
+      updatedAt: DateTime.Utc,
+      phase?: "final_answer",
+    ) => {
+      const { block, kind } = entry;
+      const nativeId = `${block.assistantMessageID}:${kind}:${block.ordinal}`;
+      // A running snapshot must never land after the block's completion.
+      if (!completed && turn.texts.get(nativeId) !== entry) return [];
       const status = completed ? "completed" : "running";
       const completedAt = completed ? updatedAt : null;
-      if (!nodeUnchanged) {
-        entry.publishedFor = state.subagent;
-        const nodeKind = kind === "text" ? "assistant_message" : "reasoning";
-        yield* emitNode(state, turn, nativeId, nodeKind, status, entry.startedAt, completedAt);
-      }
+      const nodeKind = kind === "text" ? "assistant_message" : "reasoning";
       const base = itemBase(state, turn, nativeId, status, entry.startedAt, completedAt, updatedAt);
+      const out: Array<ProviderAdapter.ProviderAdapterEvent> = [];
+      const publishedFor = state.subagent;
+      // The node carries no text, so later snapshots of an open block leave it unchanged.
+      if (completed || !entry.published || entry.publishedFor !== publishedFor)
+        out.push(nodeEvent(state, turn, nativeId, nodeKind, status, entry.startedAt, completedAt));
       if (kind === "reasoning") {
-        yield* emit({
+        out.push({
           type: "turn_item.updated",
           driver,
           turnItem: { ...base, type: "reasoning", text: entry.text, streaming: !completed },
         });
-        return;
-      }
-      const messageId = idAllocator.derive.messageFromProviderItem({
-        driver,
-        nativeItemId: nativeId,
-      });
-      const message: OrchestrationV2ConversationMessage = {
-        createdBy: "agent",
-        creationSource: "provider",
-        id: messageId,
-        threadId: turn.input.threadId,
-        runId: turn.input.runId,
-        nodeId: base.nodeId,
-        role: "assistant",
-        text: entry.text,
-        attachments: [],
-        streaming: !completed,
-        createdAt: entry.startedAt,
-        updatedAt,
-      };
-      yield* emit({ type: "message.updated", driver, message });
-      yield* emit({
-        type: "turn_item.updated",
-        driver,
-        turnItem: {
-          ...base,
-          type: "assistant_message",
-          messageId,
+      } else {
+        const messageId = idAllocator.derive.messageFromProviderItem({
+          driver,
+          nativeItemId: nativeId,
+        });
+        const message: OrchestrationV2ConversationMessage = {
+          createdBy: "agent",
+          creationSource: "provider",
+          id: messageId,
+          threadId: turn.input.threadId,
+          runId: turn.input.runId,
+          nodeId: base.nodeId,
+          role: "assistant",
           text: entry.text,
+          attachments: [],
           streaming: !completed,
-          ...(phase === undefined ? {} : { phase }),
-        },
-      });
-    });
+          createdAt: entry.startedAt,
+          updatedAt,
+        };
+        out.push(
+          { type: "message.updated", driver, message },
+          {
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              ...base,
+              type: "assistant_message",
+              messageId,
+              text: entry.text,
+              streaming: !completed,
+              ...(phase === undefined ? {} : { phase }),
+            },
+          },
+        );
+      }
+      entry.published = true;
+      entry.publishedFor = publishedFor;
+      return out;
+    };
+
+    const publishText = (
+      state: ThreadState,
+      turn: ActiveTurn,
+      entry: OpenBlock,
+      completed: boolean,
+      updatedAt: DateTime.Utc,
+      phase?: "final_answer",
+    ) => {
+      const out = textEvents(state, turn, entry, completed, updatedAt, phase);
+      if (out.length > 0) Queue.offerAllUnsafe(events, out);
+    };
 
     // Background reports delivered into a running turn never reach a wake, so show them here.
     const emitDeliveredReport = Effect.fnUntraced(function* (
@@ -7379,7 +7474,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       get providerSession() {
         return session;
       },
-      events: Stream.fromQueue(events),
+      events: Stream.fromQueue(events).pipe(
+        Stream.filterMapEffect((item) =>
+          "flushBarrier" in item
+            ? Deferred.succeed(item.flushBarrier, undefined).pipe(Effect.as(Result.failVoid))
+            : Effect.succeed(Result.succeed(item)),
+        ),
+      ),
+      flushPendingEvents: takePendingText,
       // Idle release must wait for background children and held wakes after parent settlement.
       hasPendingBackgroundWork: Effect.sync(() =>
         [...threads.values()].some(
