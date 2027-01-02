@@ -25,12 +25,7 @@ const DRIVE_OR_URL = /:[\\/]/;
 
 /** Also reports whether enabling drive paths could change the result for this input. */
 export function linkProseFilePaths(markdown: string, windowsDrivePaths?: boolean) {
-  // Emphasis marks around a path (`**/tmp/a.md**`) are not path boundaries in the source; the
-  // text nodes below no longer hold them.
-  if (
-    !mayHaveProseFilePath(markdown, windowsDrivePaths) &&
-    absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths).length === 0
-  )
+  if (!mayHaveProseFilePath(markdown, windowsDrivePaths))
     return {
       markdown,
       mayHaveSkippedDrivePaths: windowsDrivePaths === false && DRIVE_OR_URL.test(markdown),
