@@ -81,6 +81,8 @@ export interface ComposerDraft {
   readonly newChat?: typeof NewChat.Type;
   readonly newChatFromCache?: true;
   readonly newChatPicks?: typeof NewChatPicks.Type;
+  /** An existing thread's model pick that waits for its next message. */
+  readonly modelSelection?: ModelSelection | undefined;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
 }
@@ -110,6 +112,7 @@ const SavedDraft = Schema.Struct({
   files: Schema.optionalKey(DraftFiles),
   newChat: Schema.optionalKey(NewChat),
   newChatPicks: Schema.optionalKey(NewChatPicks),
+  modelSelection: Schema.optionalKey(ModelSelection),
 });
 const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
   Schema.fromJsonString(
@@ -146,6 +149,7 @@ const unsentMessages = new Set<{
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
+let readFailed = false;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let retryNeeded = false;
@@ -181,7 +185,7 @@ function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
 
 function load() {
   loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
-    .catch(() => undefined)
+    .catch(() => void (readFailed = true))
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
@@ -203,11 +207,13 @@ function load() {
                 }
               : (existing?.files ?? draft.files);
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
+          const modelSelection = existing?.modelSelection ?? draft.modelSelection;
           saved[key] = {
             ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
             ...(files ? { files } : {}),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
             ...(newChatPicks ? { newChatPicks } : {}),
+            ...(modelSelection ? { modelSelection } : {}),
           };
         }
       }
@@ -247,6 +253,8 @@ function save() {
   writes = writes
     .then(load)
     .then(() => {
+      // The file can still hold drafts, so it stays as it is for the next launch.
+      if (readFailed) throw new Error("Saved drafts could not be read");
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
       for (const { key, text, records } of [...unsentMessages].reverse()) {
@@ -254,7 +262,7 @@ function save() {
       }
       const drafts = Object.fromEntries(
         Object.entries(current).flatMap(([key, draft]) =>
-          isEmptyComposerDraft(draft) && draftFiles(draft).length === 0
+          isEmptyComposerDraft(draft) && draftFiles(draft).length === 0 && !draft.modelSelection
             ? []
             : [
                 [
@@ -264,6 +272,7 @@ function save() {
                     ...(draft.files ? { files: draft.files } : {}),
                     ...(draft.newChat ? { newChat: draft.newChat } : {}),
                     ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+                    ...(draft.modelSelection ? { modelSelection: draft.modelSelection } : {}),
                     // One draft over the limit would stop the save of all of them.
                     ...(draft.records.length > 0
                       ? {
@@ -371,9 +380,14 @@ export function setComposerDraftFiles(
   );
 }
 
+export function setComposerDraftModel(key: string, modelSelection?: ModelSelection): void {
+  // After the read, so a pick alone never replaces the saved text and files.
+  void load().then(() => update(key, (draft) => ({ ...draft, modelSelection })));
+}
+
 export function forgetNewChatTarget(key: string): void {
-  const { newChat, newChatPicks } = readComposerDraft(key);
-  if (newChat === undefined && newChatPicks === undefined) return;
+  const { newChat, newChatPicks, modelSelection } = readComposerDraft(key);
+  if (!newChat && !newChatPicks && !modelSelection) return;
   update(key, ({ text, records }) => ({ text, records }));
 }
 
@@ -433,7 +447,8 @@ export function keepUnsentMessage(
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
 export function moveComposerDraft(from: string, to: string): void {
   const draft = readComposerDraft(from);
-  update(to, () => draft);
+  // Each keeps its own model pick, which another machine may not have.
+  update(to, ({ modelSelection }) => ({ ...draft, modelSelection }));
   clearComposerDraft(from);
 }
 

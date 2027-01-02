@@ -186,7 +186,13 @@ const appLoad = import("./platform/intlPolyfills.ts")
         }
         // Before the first render, so Chats lays out its shelves and filters once.
         await (await import("./state/preferences.ts")).loadPreferences();
+        const drafts = (await import("./state/composerDrafts.ts")).waitForComposerDraftsLoaded();
         const { App } = await import("./App.tsx");
+        // Text typed before the drafts are read would replace them. A read that hangs still opens.
+        await new Promise<void>((resolve) => {
+          const limit = setTimeout(resolve, 3000);
+          void drafts.finally(() => clearTimeout(limit)).then(resolve, resolve);
+        });
         markStartupPhase("App module evaluated");
         return { App, stopPrewarming };
       } catch (error) {

@@ -71,6 +71,7 @@ import {
   environmentProjects,
   environmentThreadShells,
   projectHasThreadsAtom,
+  restoreComposerModelPick,
 } from "./threads.ts";
 
 /**
@@ -196,11 +197,13 @@ export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number]
 
 let threadFilesRestored = false;
 
-// An existing thread's unsent files, once: a later pass would bring back files a send has taken.
+// An existing thread's unsent files and pick, once: a later pass would bring back what a send took.
 function restoreThreadDraftFiles() {
   if (threadFilesRestored) return;
   threadFilesRestored = true;
-  for (const [key, { files, newChat }] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
+  const drafts = Object.entries(appAtomRegistry.get(composerDraftsAtom));
+  for (const [key, { files, newChat, modelSelection }] of drafts) {
+    if (modelSelection && !newChat) restoreComposerModelPick(key, modelSelection);
     if (files && !newChat && readDraftAttachments(key).length === 0) {
       restoreDraftAttachments(key, files.environmentId, files.attachments);
     }

@@ -51,6 +51,7 @@ import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts"
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
+import { setComposerDraftModel } from "./composerDrafts.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -338,7 +339,19 @@ function updateComposerSettings(
   patch: (current: ComposerSettings) => ComposerSettings,
 ) {
   const atom = composerSettingsAtom(ref);
-  appAtomRegistry.set(atom, patch(appAtomRegistry.get(atom)));
+  const current = appAtomRegistry.get(atom);
+  const next = patch(current);
+  appAtomRegistry.set(atom, next);
+  if (next.modelSelection === current.modelSelection) return;
+  setComposerDraftModel(scopedThreadKey(ref), next.modelSelection);
+}
+
+/** Gives the composer back the pick saved before a relaunch, until the thread runs on it. */
+export function restoreComposerModelPick(key: string, pick: ModelSelection) {
+  const ref = parseScopedThreadKey(key);
+  if (!ref) return;
+  updateComposerSettings(ref, (current) => ({ modelSelection: pick, ...current }));
+  reconcileAnswerModel(ref, pick, 0);
 }
 
 /** Stores a composer pick without applying it to the live thread. */
@@ -378,7 +391,8 @@ export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
 }
 
 // A successful answer may have steered a running turn instead of consuming the pick.
-// Wait for its commit in the live shell, even if the user has left the thread.
+// Wait for its commit in the live shell, even if the user has left the thread. A restored pick has
+// no answer: with sequence 0 it waits until a listed thread runs on it.
 export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, sequence: number) {
   const outcome = Atom.make((get) => {
     if (get(composerSettingsAtom(ref)).modelSelection !== pick) return "superseded";
@@ -392,7 +406,8 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
     )
       return "pending";
     const saved = snapshot.threads.find((thread) => thread.id === ref.threadId)?.modelSelection;
-    return saved && draftModelPickMatchesThread(pick, saved) ? "saved" : "unused";
+    if (saved && draftModelPickMatchesThread(pick, saved)) return "saved";
+    return saved && sequence === 0 ? "pending" : "unused";
   });
   const reconcile = () => {
     const state = appAtomRegistry.get(outcome);
