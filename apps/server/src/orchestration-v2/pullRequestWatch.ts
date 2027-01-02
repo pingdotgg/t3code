@@ -684,8 +684,12 @@ const approvalLines = (
   ...(batch.total > batch.lines.length ? [`  - and ${batch.total - batch.lines.length} more`] : []),
 ];
 
-const failedCheckLine = (check: PullRequestCheck) =>
-  `  - ${check.name}${check.status === "failure" ? "" : ` (${check.status})`}${check.url ? ` ${check.url}` : ""}`;
+function failedCheckLine(check: PullRequestCheck): string {
+  const requirement =
+    check.required === undefined ? "" : check.required ? " (required)" : " (not required)";
+  const status = check.status === "failure" ? "" : ` (${check.status})`;
+  return `  - ${check.name}${requirement}${status}${check.url ? ` ${check.url}` : ""}`;
+}
 
 const isCancelled = (check: PullRequestCheck) => check.status === "cancelled";
 
