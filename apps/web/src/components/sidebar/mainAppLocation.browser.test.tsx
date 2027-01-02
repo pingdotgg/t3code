@@ -153,10 +153,12 @@ describe("main app return location", () => {
     const router = screen.router!;
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
 
-    await settled(router, router.navigate({ href: otherThreadPath }));
+    const deferredVisit = { threadKey: "environment-one:thread-two", id: "auto-advance" };
+    await settled(router, router.navigate({ href: otherThreadPath, state: { deferredVisit } }));
     await settled(router, router.navigate({ href: "/settings/general" }));
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+    expect(router.state.location.state.deferredVisit).toEqual(deferredVisit);
 
     router.history.forward();
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
