@@ -1,7 +1,14 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
-import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  USAGE_CONTRACT_VERSION,
+  UsageDay,
+  type UsageCategoryCost,
+  type UsageSummary,
+  type UsageSummaryInput,
+} from "@t3tools/contracts/usage";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -22,6 +29,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 
+import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -47,6 +55,7 @@ import {
 } from "./environmentServers.ts";
 import * as EnvironmentServers from "./environmentServers.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
+import { queryPersistenceKey } from "./runtime.ts";
 import type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
 const CONFIG = {
@@ -140,6 +149,112 @@ it.effect("hides tagged threads from the first read, before an environment's con
     yield* readConfig(["secret", "work"], "cache");
     expect(yield* Queue.take(reopened.seen)).toEqual(["secret", "work"]);
     reopened.registry.dispose();
+  }),
+);
+
+it.effect("shows usage saved by an older client offline, then reads all of it again online", () =>
+  Effect.gen(function* () {
+    const input = {
+      sinceDay: UsageDay.make("2026-08-01"),
+      untilDay: UsageDay.make("2026-08-01"),
+      timeZone: "UTC",
+    };
+    const categoryCostUsd = { input: 0, cacheRead: 0.3, cacheWrite: 0, output: 0 };
+    const summary = (cost: UsageCategoryCost): UsageSummary => ({
+      ...input,
+      contractVersion: USAGE_CONTRACT_VERSION,
+      readAt: "2026-08-01T10:00:00.000Z",
+      buckets: [
+        {
+          day: input.sinceDay,
+          provider: "opencode",
+          model: "deepseek-v4.1-flash",
+          totals: {
+            uncachedInputTokens: 0,
+            cachedInputTokens: 1_000_000,
+            cacheCreationTokens: 0,
+            outputTokens: 0,
+            reasoningTokens: 0,
+          },
+          costUsd: 0.3,
+          cacheSavingsUsd: 0,
+          categoryCostUsd: cost,
+          costSource: "modelPriced",
+          records: 1,
+          unpricedRecords: 0,
+          sessions: 1,
+        },
+      ],
+      sources: [],
+      pricing: { status: "fresh", source: "litellm", fetchedAt: null, knownModels: 1 },
+      scanDurationMs: 10,
+      revision: "rev-1",
+    });
+    const fresh = summary({ ...categoryCostUsd, cacheReadUsesInputRate: true });
+    const saved = new Map([
+      [
+        queryPersistenceKey("environment-data:server:usage-summary", input),
+        JSON.stringify(summary(categoryCostUsd)),
+      ],
+    ]);
+    const saves = yield* Queue.unbounded<string>();
+    const state = yield* SubscriptionRef.make<SupervisorConnectionState>({
+      ...AVAILABLE_CONNECTION_STATE,
+      phase: "offline",
+    });
+    const supervisor = {
+      target: { environmentId: ENVIRONMENT_ID },
+      state,
+      session: yield* SubscriptionRef.make(
+        Option.some({
+          initialConfig: Effect.succeed(CONFIG),
+          client: {
+            [WS_METHODS.serverGetUsageSummary]: (request: UsageSummaryInput) =>
+              Effect.succeed(
+                request.ifRevision === fresh.revision
+                  ? { ...fresh, buckets: [], notModified: true }
+                  : fresh,
+              ),
+          },
+        }),
+      ),
+    } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+    const runtime = Atom.runtime(
+      Layer.mergeAll(
+        Layer.succeed(EnvironmentServers.EnvironmentServers, {
+          projection: () => Stream.empty,
+          workspaceSnapshots: () => Stream.empty,
+        } as unknown as EnvironmentServers.EnvironmentServers["Service"]),
+        Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+          entries: yield* SubscriptionRef.make(new Map([[ENVIRONMENT_ID, {}]])),
+          run: (_environmentId: EnvironmentId, effect: Effect.Effect<unknown>) =>
+            Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          followStream: (_environmentId: EnvironmentId, stream: Stream.Stream<unknown>) =>
+            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          stateChanges: () => SubscriptionRef.changes(state),
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+        cacheOf({}),
+        Layer.succeed(EnvironmentQueryStore, {
+          load: (_environmentId, key) => Effect.sync(() => Option.fromNullishOr(saved.get(key))),
+          save: (_environmentId, _key, payload) => Queue.offer(saves, payload),
+        }),
+      ),
+    );
+    const usage = createServerEnvironmentAtoms(runtime, {
+      initialConfigValueAtom: () => Atom.make(null),
+    }).usageSummary({ environmentId: ENVIRONMENT_ID, input });
+    const registry = AtomRegistry.make();
+    registry.mount(usage);
+
+    const offline = yield* AtomRegistry.getResult(registry, usage);
+    expect(offline.buckets[0]?.costUsd).toBe(0.3);
+
+    yield* SubscriptionRef.update(state, (current) => ({
+      ...current,
+      phase: "connected" as const,
+    }));
+    expect(JSON.parse(yield* Queue.take(saves))).toEqual(fresh);
+    registry.dispose();
   }),
 );
 

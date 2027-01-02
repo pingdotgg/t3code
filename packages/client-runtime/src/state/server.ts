@@ -1016,22 +1016,33 @@ const USAGE_IDLE_TTL_MS = 30 * 60_000;
 const USAGE_MAX_STALE_MS = 60_000;
 
 const baseUsageSummaryPersistence = persistQuery(UsageSummary);
+// Older clients saved the revision but dropped cacheReadUsesInputRate from the buckets. Their
+// answers still serve offline, without the revision, so the next online read fetches all buckets.
+const USAGE_SUMMARY_LABEL = "environment-data:server:usage-summary-v2";
+const LEGACY_USAGE_SUMMARY_LABEL = "environment-data:server:usage-summary";
 const isHourlyUsagePersistenceKey = (key: string) => key.includes('"resolution":"hour"');
+const loadUsageSummary = (environmentId: EnvironmentId, key: string) =>
+  baseUsageSummaryPersistence
+    .load(environmentId, key)
+    .pipe(
+      Effect.map(
+        Option.filter(
+          (summary) =>
+            summary.contractVersion === USAGE_CONTRACT_VERSION && summary.notModified !== true,
+        ),
+      ),
+    );
 const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
-  load: (environmentId, key) =>
-    isHourlyUsagePersistenceKey(key)
-      ? Effect.succeedNone
-      : baseUsageSummaryPersistence
-          .load(environmentId, key)
-          .pipe(
-            Effect.map(
-              Option.filter(
-                (summary) =>
-                  summary.contractVersion === USAGE_CONTRACT_VERSION &&
-                  summary.notModified !== true,
-              ),
-            ),
-          ),
+  load: Effect.fn("usageSummaryPersistence.load")(function* (environmentId, key) {
+    if (isHourlyUsagePersistenceKey(key)) return Option.none();
+    const saved = yield* loadUsageSummary(environmentId, key);
+    if (Option.isSome(saved)) return saved;
+    const legacyKey = key.replace(USAGE_SUMMARY_LABEL, LEGACY_USAGE_SUMMARY_LABEL);
+    return Option.map(
+      yield* loadUsageSummary(environmentId, legacyKey),
+      ({ revision: _revision, ...summary }) => summary,
+    );
+  }),
   save: (environmentId, key, value) =>
     isHourlyUsagePersistenceKey(key) ||
     value.notModified === true ||
@@ -1889,8 +1900,7 @@ export function createServerEnvironmentAtoms<R, E>(
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
     usageSummary: createEnvironmentQueryAtomFamily(runtime, {
-      // Older clients saved the revision but dropped cacheReadUsesInputRate from the buckets.
-      label: "environment-data:server:usage-summary-v2",
+      label: USAGE_SUMMARY_LABEL,
       persistence: usageSummaryPersistence,
       staleTimeMs: USAGE_STALE_TIME_MS,
       idleTtlMs: USAGE_IDLE_TTL_MS,
