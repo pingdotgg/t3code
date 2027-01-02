@@ -12,7 +12,7 @@ import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
 import { useRef } from "react";
 
-import { withThreadDismissal } from "./thread-dismissal";
+import { afterThreadDismissal, withThreadDismissal } from "./thread-dismissal";
 import * as Dialog from "../../components/ui/Dialog";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
@@ -344,7 +344,7 @@ export function useThreadListActions(): {
   const regenerateTitle = useAtomCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
-  const snoozeInFlightThreadKeys = useRef(new Set<string>());
+  const latestPendingSnoozes = useRef(new Map<string, { readonly action: "snooze" | "wake" }>());
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
   const bulkDeleteInFlight = useRef(false);
 
@@ -511,10 +511,11 @@ export function useThreadListActions(): {
       return false;
     }
     const key = scopedThreadKey(thread.environmentId, thread.id);
-    if (snoozeInFlightThreadKeys.current.has(key)) {
+    // Drop only a repeat of the latest pending press; Snooze → Wake → Snooze must all send.
+    if (latestPendingSnoozes.current.get(key)?.action === "snooze") {
       return false;
     }
-    snoozeInFlightThreadKeys.current.add(key);
+    const pending = { action: "snooze" } as const;
     return (async () => {
       if (!environmentSupportsTriage(thread.environmentId)) {
         Dialog.alert(
@@ -541,6 +542,7 @@ export function useThreadListActions(): {
         return false;
       }
 
+      latestPendingSnoozes.current.set(key, pending);
       selectionHaptic();
       const sequence = ThreadUndo.nextSequence();
       const plan = ThreadUndo.planThreadUndo("snooze", thread);
@@ -574,7 +576,9 @@ export function useThreadListActions(): {
       offerUndo(thread, "Snoozed", claim, plan, sequence);
       return true;
     })().finally(() => {
-      snoozeInFlightThreadKeys.current.delete(key);
+      if (latestPendingSnoozes.current.get(key) === pending) {
+        latestPendingSnoozes.current.delete(key);
+      }
     });
   };
   const unsnoozeThread = async (thread: EnvironmentThreadShell) => {
@@ -582,10 +586,10 @@ export function useThreadListActions(): {
       return false;
     }
     const key = scopedThreadKey(thread.environmentId, thread.id);
-    if (snoozeInFlightThreadKeys.current.has(key)) {
+    if (latestPendingSnoozes.current.get(key)?.action === "wake") {
       return false;
     }
-    snoozeInFlightThreadKeys.current.add(key);
+    const pending = { action: "wake" } as const;
     return (async () => {
       if (!environmentSupportsTriage(thread.environmentId)) {
         Dialog.alert(
@@ -599,6 +603,7 @@ export function useThreadListActions(): {
         return false;
       }
 
+      latestPendingSnoozes.current.set(key, pending);
       selectionHaptic();
       ThreadUndo.invalidate("snooze", key);
       const result = await withThreadDismissal(
@@ -622,7 +627,9 @@ export function useThreadListActions(): {
       }
       return true;
     })().finally(() => {
-      snoozeInFlightThreadKeys.current.delete(key);
+      if (latestPendingSnoozes.current.get(key) === pending) {
+        latestPendingSnoozes.current.delete(key);
+      }
     });
   };
   const unsettleThread = async (
@@ -1144,9 +1151,10 @@ export function useThreadListActions(): {
     const nowIso = new Date().toISOString();
     const failures: string[] = [];
     const eligible: EnvironmentThreadShell[] = [];
+    const pending = { action: "snooze" } as const;
     for (const thread of threads) {
       const key = scopedThreadKey(thread.environmentId, thread.id);
-      if (snoozeInFlightThreadKeys.current.has(key)) continue;
+      if (latestPendingSnoozes.current.get(key)?.action === "snooze") continue;
       if (!hasThreadOperationPermission(thread, true)) {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;
@@ -1173,7 +1181,7 @@ export function useThreadListActions(): {
         );
         continue;
       }
-      snoozeInFlightThreadKeys.current.add(key);
+      latestPendingSnoozes.current.set(key, pending);
       eligible.push(thread);
     }
     if (eligible.length > 0) selectionHaptic();
@@ -1191,10 +1199,12 @@ export function useThreadListActions(): {
         ThreadUndo.invalidate("settle", key);
         const claim = ThreadUndo.begin("snooze", key);
         return (async () => {
-          const result = await snoozeMutation({
-            environmentId: thread.environmentId,
-            input: { threadId: thread.id, snoozedUntil },
-          });
+          const result = await afterThreadDismissal(key, () =>
+            snoozeMutation({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, snoozedUntil },
+            }),
+          );
           if (result._tag === "Failure") {
             claim.finish();
             failures.push(
@@ -1204,7 +1214,9 @@ export function useThreadListActions(): {
           }
           succeeded.push({ thread, claim, plan });
         })().finally(() => {
-          snoozeInFlightThreadKeys.current.delete(key);
+          if (latestPendingSnoozes.current.get(key) === pending) {
+            latestPendingSnoozes.current.delete(key);
+          }
         });
       }),
     );
@@ -1234,9 +1246,10 @@ export function useThreadListActions(): {
     if (threads.length === 0) return 0;
     const failures: string[] = [];
     const eligible: EnvironmentThreadShell[] = [];
+    const pending = { action: "wake" } as const;
     for (const thread of threads) {
       const key = scopedThreadKey(thread.environmentId, thread.id);
-      if (snoozeInFlightThreadKeys.current.has(key)) continue;
+      if (latestPendingSnoozes.current.get(key)?.action === "wake") continue;
       if (!hasThreadOperationPermission(thread, true)) {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;
@@ -1251,7 +1264,7 @@ export function useThreadListActions(): {
         );
         continue;
       }
-      snoozeInFlightThreadKeys.current.add(key);
+      latestPendingSnoozes.current.set(key, pending);
       eligible.push(thread);
     }
     if (eligible.length > 0) selectionHaptic();
@@ -1261,10 +1274,12 @@ export function useThreadListActions(): {
         const key = scopedThreadKey(thread.environmentId, thread.id);
         ThreadUndo.invalidate("snooze", key);
         return (async () => {
-          const result = await unsnoozeMutation({
-            environmentId: thread.environmentId,
-            input: { threadId: thread.id, reason: "user" },
-          });
+          const result = await afterThreadDismissal(key, () =>
+            unsnoozeMutation({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, reason: "user" },
+            }),
+          );
           if (result._tag === "Failure") {
             failures.push(
               causeErrorText(result.cause, m(msg("The thread could not be woken.")), m),
@@ -1273,7 +1288,9 @@ export function useThreadListActions(): {
           }
           succeededCount += 1;
         })().finally(() => {
-          snoozeInFlightThreadKeys.current.delete(key);
+          if (latestPendingSnoozes.current.get(key) === pending) {
+            latestPendingSnoozes.current.delete(key);
+          }
         });
       }),
     );
