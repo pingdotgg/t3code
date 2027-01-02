@@ -359,7 +359,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
           </h3>
           {sharedModel === null ? null : <ModelName model={sharedModel} />}
         </div>
-        {threadCount >= SEARCH_FROM ? (
+        {threadCount >= SEARCH_FROM || query !== null ? (
           <SharedTooltipTrigger
             render={
               <Button

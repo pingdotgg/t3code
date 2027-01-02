@@ -244,6 +244,8 @@ export interface FakeThread {
   readonly providerSubagentOf?: ThreadId;
   /** Makes this a captain, whose subagents are the threads it runs. */
   readonly captain?: true;
+  /** Makes this a thread with a turn under way, until `finishThread`. */
+  readonly working?: true;
   /** Makes this an older settled thread the shell leaves out; only its family read returns it. */
   readonly olderSettled?: true;
   /** Makes this a thread whose snooze has ended, which the sidebar marks Woke until it is visited. */
@@ -331,7 +333,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     latestRunId: latest?.id ?? null,
     activeRunId: null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
-    status: latest ? "completed" : "idle",
+    status: thread.working ? "running" : latest ? "completed" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
     latestUserMessageAt: AT,
@@ -700,7 +702,22 @@ export function installFakeEnvironment(
   };
 }
 
-/** Answers the oldest unanswered command with the server's rejection. */
+/** Ends a working thread's turn, as the server reports it on the shell stream. */
+export function finishThread(id: ThreadId): void {
+  if (shellSubscriber === null) throw new Error("No shell subscription");
+  const { working: _, ...thread } = threads.find((candidate) => candidate.id === id)!;
+  threads = threads.map((candidate) => (candidate.id === id ? thread : candidate));
+  sequence += 1;
+  Effect.runSync(
+    Queue.offer(shellSubscriber, {
+      kind: "thread.updated",
+      sequence,
+      location: "active",
+      thread: shellOf(thread),
+    }),
+  );
+}
+
 /** Delivers a live event to the open thread's subscription, as the server streams one. */
 export function pushThreadEvent(event: OrchestrationV2DomainEvent): void {
   const subscriber = threadSubscribers.get(event.threadId);
