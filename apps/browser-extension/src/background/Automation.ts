@@ -1432,8 +1432,7 @@ const make = Effect.gen(function* () {
       case "close": {
         const tab = yield* findTab(environment, request);
         if (tab === undefined) return { result: {} };
-        // A stopped tab shows a blank page, so nothing of the user's is lost with it.
-        if (tab.stopped === undefined) yield* unlessWithUser(tab.tabId);
+        yield* unlessWithUser(tab.tabId);
         yield* closeTab(tab.tabId);
         return { result: {} };
       }
