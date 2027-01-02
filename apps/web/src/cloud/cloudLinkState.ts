@@ -8,8 +8,11 @@ import * as Cause from "effect/Cause";
 import { useGT, useMessages } from "gt-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useEffect, useEffectEvent } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { isWindowInView, subscribeWindowInView } from "../lib/documentActivity";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -61,6 +64,43 @@ export function useCloudLinkState(environmentId: EnvironmentId | null) {
     refresh,
     target,
   };
+}
+
+/** Polls while the owning window is in view, and refreshes once when it comes back into view. */
+export function useCloudLinkStatePoll(
+  refresh: () => void,
+  intervalMs: number,
+  options: {
+    readonly enabled?: boolean;
+    /** Keeps polling out of view, for a change the user is waiting on. */
+    readonly whileHidden?: boolean;
+  } = {},
+): void {
+  const { enabled = true, whileHidden = false } = options;
+  const runRefresh = useEffectEvent(refresh);
+  const view = useOwnerWindow();
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polling interval tied to window visibility; the server has no push for link state
+  useEffect(() => {
+    if (!enabled) return;
+    const shouldPoll = () => whileHidden || isWindowInView(view);
+    const start = () => setInterval(() => runRefresh(), intervalMs);
+    let timer = shouldPoll() ? start() : undefined;
+    const sync = () => {
+      if (!shouldPoll()) {
+        clearInterval(timer);
+        timer = undefined;
+      } else if (timer === undefined) {
+        runRefresh();
+        timer = start();
+      }
+    };
+    const unsubscribe = subscribeWindowInView(sync, view);
+    return () => {
+      unsubscribe();
+      clearInterval(timer);
+    };
+  }, [enabled, whileHidden, intervalMs, view]);
 }
 
 export function usePrimaryCloudLinkState() {

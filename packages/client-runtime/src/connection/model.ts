@@ -92,6 +92,7 @@ export const ConnectionFailureCause = Schema.Literals([
   "missing_credential",
   "dpop_proof_rejected",
   "not_linked",
+  "different_install",
   "relay_error",
   "server_error",
   "tunnel_pending",
@@ -229,6 +230,13 @@ export function connectionProjectionPhase(
       return "disconnected";
   }
 }
+
+/**
+ * Whether the host has answered this connection or attempt. A machine that is switched off keeps
+ * its first attempt in `preparing` for seconds.
+ */
+export const hostAnswered = ({ phase, stage }: SupervisorConnectionState): boolean =>
+  phase === "connected" || (phase === "connecting" && stage !== "preparing");
 
 export const AVAILABLE_CONNECTION_STATE: SupervisorConnectionState = Object.freeze({
   desired: false,

@@ -20,6 +20,19 @@ export type { ShellCacheOrigin };
 
 export interface CachedShellSnapshot extends DeferredShellSnapshot {
   readonly origin?: ShellCacheOrigin;
+  /**
+   * Set when these are only the rows a list draws. Reads the stored shell they were taken from,
+   * which has the rest: pull request links, open counts and archived threads. None when it is gone.
+   * Until this has run, saving these rows would lose what they leave out.
+   */
+  readonly loadFull?: Effect.Effect<Option.Option<OrchestrationV2ShellSnapshot>>;
+}
+
+/** A config named by its digest, for a host to confirm before anything reads it. */
+export interface KnownServerConfig {
+  readonly digest: string;
+  /** Can give a config with another digest, or none, if this app cannot read all of what it stored. */
+  readonly load: Effect.Effect<Option.Option<ServerConfig>, ConnectionPersistenceError>;
 }
 
 export class ConnectionPersistenceError extends Schema.TaggedError<ConnectionPersistenceError>()(
@@ -153,6 +166,15 @@ export class EnvironmentCacheStore extends Context.Service<
     readonly loadServerConfig: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<Option.Option<ServerConfig>, ConnectionPersistenceError>;
+    /** The newest config of the environment, when its digest is known without reading it. */
+    readonly knownServerConfig?: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<KnownServerConfig | undefined>;
+    /**
+     * For one session: takes each config its host sends, so that a reconnect can name it before it
+     * is saved. Takes none once the environment is cleared.
+     */
+    readonly keepServerConfigs?: (environmentId: EnvironmentId) => (config: ServerConfig) => void;
     readonly saveServerConfig: (
       environmentId: EnvironmentId,
       config: ServerConfig,
