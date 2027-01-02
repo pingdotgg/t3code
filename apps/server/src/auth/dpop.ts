@@ -53,7 +53,10 @@ const mapDpopReplayStoreError = (
         cause: error,
       });
 
-/** Checks a proof without recording it; `consume` records its jti so it cannot be replayed. */
+/**
+ * Checks a proof without recording it; `consume` records its jti so it cannot be replayed.
+ * `requireUnused` only looks, for a caller that must not spend anything on a replay.
+ */
 export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(function* (input: {
   readonly request: HttpServerRequest.HttpServerRequest;
   /** Overrides the `DPoP` header for requests that cannot carry one, such as a WebSocket upgrade. */
@@ -88,22 +91,28 @@ export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(fun
   }
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const digest = yield* Digest.Digest;
+  const replayMarker = digest
+    .digest(Digest.sha256, new TextEncoder().encode(`${result.thumbprint}:${result.jti}`))
+    .pipe(
+      Effect.map((hash) => `${DPOP_REPLAY_MARKER_PREFIX}${Base64Url.encode(hash)}`),
+      Effect.mapError((cause) => new ServerAuthDpopReplayKeyCalculationError({ cause })),
+    );
+  const requireUnused = Effect.gen(function* () {
+    const used = yield* secretStore
+      .get(yield* replayMarker)
+      .pipe(Effect.mapError((cause) => new ServerAuthDpopReplayStateRecordError({ cause })));
+    if (Option.isSome(used)) {
+      return yield* new ServerAuthInvalidCredentialError({
+        diagnostic: "DPoP proof replayed.",
+        dpopFailureReason: "replay",
+      });
+    }
+  });
   const consume: Effect.Effect<void, ServerAuthInvalidCredentialError | ServerAuthInternalError> =
     Effect.gen(function* () {
-      const replayKey = yield* digest
-        .digest(Digest.sha256, new TextEncoder().encode(`${result.thumbprint}:${result.jti}`))
-        .pipe(
-          Effect.map(Base64Url.encode),
-          Effect.mapError(
-            (cause) =>
-              new ServerAuthDpopReplayKeyCalculationError({
-                cause,
-              }),
-          ),
-        );
       yield* secretStore
         .create(
-          `${DPOP_REPLAY_MARKER_PREFIX}${replayKey}`,
+          yield* replayMarker,
           new TextEncoder().encode(
             [
               `thumbprint=${result.thumbprint}`,
@@ -127,7 +136,7 @@ export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(fun
           ),
         );
     });
-  return { thumbprint: result.thumbprint, consume };
+  return { thumbprint: result.thumbprint, requireUnused, consume };
 });
 
 export const verifyRequestDpopProof = Effect.fn("dpop.verifyRequestDpopProof")(function* (

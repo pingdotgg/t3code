@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -19,6 +20,7 @@ import { hostRequestNotice, hostRequestPollMs } from "./hostRequestNotice.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import {
   createManagedRelaySession,
+  createSignInReader,
   deregisterManagedRelayEnvironment,
   managedRelayCredentialWakeups,
   ManagedRelaySessionError,
@@ -86,6 +88,8 @@ function createClient(overrides?: Partial<ManagedRelay.ManagedRelayClient["Servi
         checkedAt: "2026-06-01T00:00:00.000Z",
       }),
     connectEnvironment: () => Effect.die("unused"),
+    connectWithSavedAccess: () => Effect.die("unused"),
+    enrollDevice: () => Effect.die("unused"),
     registerDevice: () => Effect.die("unused"),
     unregisterDevice: () => Effect.die("unused"),
     registerLiveActivity: () => Effect.die("unused"),
@@ -393,4 +397,23 @@ describe("createManagedRelayQueryManager", () => {
       expect(secondRead).toHaveBeenCalledTimes(1);
     }),
   );
+
+  it("names a sign-in only from a token that carries one, and hands on no other kind", async () => {
+    const jwt = (claims: object) =>
+      [JSON.stringify({ alg: "RS256" }), JSON.stringify(claims), "signature"]
+        .map((part) => Base64Url.encode(part))
+        .join(".");
+    const plain = jwt({ sub: "user-1", sid: "sess_1" });
+    let token: string | null = jwt({ sub: "user-1", aud: "relay" });
+    const reader = createSignInReader(async () => token);
+    expect(await reader.prepare()).toBeNull();
+    expect(reader.readSignIn()).toBeNull();
+    token = plain;
+    await reader.prepare();
+    const signIn = reader.readSignIn();
+    expect(signIn?.id).toBe("sess_1");
+    expect(await signIn?.readToken()).toBe(plain);
+    token = jwt({ sub: "user-1", aud: "relay" });
+    expect(await signIn?.readToken()).toBeNull();
+  });
 });

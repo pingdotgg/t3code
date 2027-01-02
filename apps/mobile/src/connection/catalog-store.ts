@@ -63,6 +63,7 @@ const encodeCatalog = Effect.fn("mobile.connectionStorage.encodeCatalog")(functi
   );
 });
 
+/** Only this process writes the catalog, so its copy under the lock is what is stored. */
 interface CatalogStore {
   readonly read: Effect.Effect<ConnectionCatalogDocumentType, ConnectionTransientError>;
   /** Ends once the change is saved. */
@@ -147,9 +148,12 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
   const update: CatalogStore["update"] = Effect.fn("mobile.connectionStorage.updateCatalog")(
     function* (transform) {
       yield* lock.withPermits(1)(
-        loadUnlocked().pipe(
-          Effect.flatMap((catalog) => saveLock.withPermits(1)(save(transform(catalog)))),
-        ),
+        Effect.gen(function* () {
+          const current = yield* loadUnlocked();
+          const next = transform(current);
+          if (next === current) return;
+          yield* saveLock.withPermits(1)(save(next));
+        }),
       );
     },
   );

@@ -12,6 +12,7 @@ import {
   lastConnectedRoutesFromCatalog,
   Persistence,
   markDpopTunnelFailedInCatalog,
+  putRemoteDpopTokenIfUnchanged,
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
   removeCatalogValue,
@@ -67,7 +68,10 @@ const catalogError = (action: keyof typeof CATALOG_ERROR_MESSAGES) => (cause: un
     detail: mNow(CATALOG_ERROR_MESSAGES[action](String(cause))),
   });
 
-/** The whole catalog is one Keychain item, cached in memory and written under a lock. */
+/**
+ * The whole catalog is one Keychain item, cached in memory and written under a lock. Only this
+ * process writes it, so the cached copy is what is stored.
+ */
 const makeCatalog = Effect.gen(function* () {
   const cached = yield* Ref.make(Option.none<NitroCatalog>());
   const lock = yield* Semaphore.make(1);
@@ -97,7 +101,9 @@ const makeCatalog = Effect.gen(function* () {
     Semaphore.withPermit(
       lock,
       Effect.gen(function* () {
-        const next = transform(yield* load);
+        const current = yield* load;
+        const next = transform(current);
+        if (next === current) return;
         const raw = yield* encodeCatalog(next).pipe(Effect.mapError(catalogError("encode")));
         yield* Effect.try({
           try: () => t3Platform().setSecureItem(CONNECTION_CATALOG_KEY, raw),
@@ -293,6 +299,7 @@ export const layer = Layer.effectContext(
           ),
         ),
       put: (token) => catalog.update((document) => putRemoteDpopTokenInCatalog(document, token)),
+      putIfUnchanged: putRemoteDpopTokenIfUnchanged(catalog.update),
       markTunnelFailed: (environmentId, tunnelUrl) =>
         catalog.update((document) =>
           markDpopTunnelFailedInCatalog(document, environmentId, tunnelUrl),

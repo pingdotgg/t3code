@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import {
   createManagedRelayQueryManager,
+  createSignInReader,
   deregisterManagedRelayEnvironment,
   ManagedRelay,
   managedRelaySessionAtom,
@@ -137,16 +138,22 @@ const readRelayClerkToken = async () => {
   }
 };
 
+/** Without a template, Clerk returns its plain session token, which only says who is signed in. */
+const readPlainClerkToken = async () => (await nativeClerk().getToken("")) ?? null;
+
 function activate(): void {
   const user = nativeClerk().getUser();
   if (user === undefined) {
     deactivate();
     return;
   }
+  const { prepare, readSignIn } = createSignInReader(readPlainClerkToken);
+  void prepare().catch(() => undefined);
   // The same account keeps the session restored at launch, so its connects stay authorized.
   setManagedRelaySession(appAtomRegistry, {
     accountId: user.id,
     readClerkToken: rememberRelayAccount(user.id, readRelayClerkToken),
+    readSignIn,
   });
   const managedSession = appAtomRegistry.get(managedRelaySessionAtom);
   setPushRegistrationSession(

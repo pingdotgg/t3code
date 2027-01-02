@@ -6,6 +6,7 @@ import {
   decodeOrDiscardOrchestrationCache,
   lastConnectedRoutesFromCatalog,
   markDpopTunnelFailedInCatalog,
+  putRemoteDpopTokenIfUnchanged,
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
   removeCatalogValue,
@@ -582,8 +583,18 @@ export interface CatalogBackend {
     raw: string,
     sshTunnelClaim?: string,
   ) => Effect.Effect<void, ConnectionTransientError>;
+  /**
+   * Writes only while `expected` is what is stored, in one step that no other tab can come between,
+   * and returns whether it did. Desktop has none, as its bridge only reads and writes.
+   */
+  readonly replace?: (
+    expected: string | null,
+    raw: string,
+  ) => Effect.Effect<boolean, ConnectionTransientError>;
   readonly quarantine?: (raw: string) => Effect.Effect<void, ConnectionTransientError>;
 }
+
+const catalogText = (value: unknown) => (typeof value === "string" ? value : null);
 
 function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
   const bridge = window.desktopBridge;
@@ -613,9 +624,19 @@ function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
 
   return {
     read: readDatabaseValue(database, CATALOG_STORE_NAME, CATALOG_KEY).pipe(
-      Effect.map((value) => (typeof value === "string" ? value : null)),
+      Effect.map(catalogText),
     ),
     write: (raw) => writeDatabaseValue(database, CATALOG_STORE_NAME, CATALOG_KEY, raw),
+    replace: (expected, raw) =>
+      withDatabase(database, (opened) =>
+        replaceDatabaseValueOnConnection(
+          opened,
+          CATALOG_STORE_NAME,
+          CATALOG_KEY,
+          raw,
+          (stored) => catalogText(stored) === expected,
+        ),
+      ),
     quarantine: (raw) =>
       writeDatabaseValue(database, CATALOG_STORE_NAME, `${CATALOG_KEY}:corrupt:${Date.now()}`, raw),
   };
@@ -636,6 +657,12 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
 ) {
   const state = yield* Ref.make<Option.Option<ConnectionCatalogDocumentType>>(Option.none());
   const lock = yield* Semaphore.make(1);
+  /** The text `state` was read from, which a write here must still find. */
+  let storedText: string | null = null;
+  const replace = (raw: string, sshTunnelClaim?: string) =>
+    backend.replace === undefined
+      ? backend.write(raw, sshTunnelClaim).pipe(Effect.as(true))
+      : backend.replace(storedText, raw);
 
   // Other tabs and windows write this document too. `stored` skips the cached copy, so a write
   // here starts from their changes and does not undo them, such as a removal record.
@@ -645,6 +672,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
       return cached.value;
     }
     const raw = yield* backend.read;
+    storedText = raw;
     let catalog = EMPTY_CONNECTION_CATALOG_DOCUMENT;
     if (raw !== null && raw.trim() !== "") {
       catalog = yield* decodeCatalog(raw).pipe(
@@ -663,7 +691,8 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
               );
             }
             const encoded = yield* encodeCatalog(EMPTY_CONNECTION_CATALOG_DOCUMENT);
-            yield* backend.write(encoded).pipe(
+            yield* replace(encoded).pipe(
+              Effect.tap(() => Effect.sync(() => (storedText = encoded))),
               Effect.catch((cause) =>
                 Effect.logWarning("Could not persist the recovered web connection catalog.", {
                   error: cause.message,
@@ -685,10 +714,17 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
     function* (transform, sshTunnelClaim) {
       yield* lock.withPermits(1)(
         Effect.gen(function* () {
-          const next = transform(yield* loadUnlocked(true));
-          yield* backend.write(yield* encodeCatalog(next), sshTunnelClaim);
+          const stored = yield* loadUnlocked(true);
+          const next = transform(stored);
+          // Writing it back could only undo what another tab saves meanwhile.
+          if (next === stored && sshTunnelClaim === undefined) return true;
+          const raw = yield* encodeCatalog(next);
+          if (!(yield* replace(raw, sshTunnelClaim))) return false;
+          storedText = raw;
           yield* Ref.set(state, Option.some(next));
-        }),
+          return true;
+          // Another tab wrote since the read, so this change starts over from what it wrote.
+        }).pipe(Effect.repeat({ until: (settled) => settled })),
       );
     },
   );
@@ -976,6 +1012,7 @@ export const layer = Layer.effectContext(
           ),
         ),
       put: (token) => catalog.update((document) => putRemoteDpopTokenInCatalog(document, token)),
+      putIfUnchanged: putRemoteDpopTokenIfUnchanged(catalog.update),
       markTunnelFailed: (environmentId, tunnelUrl) =>
         catalog.update((document) =>
           markDpopTunnelFailedInCatalog(document, environmentId, tunnelUrl),

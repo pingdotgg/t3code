@@ -1,5 +1,6 @@
 import { sql as drizzleSql } from "drizzle-orm";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -8,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as Headers from "effect/http/Headers";
@@ -19,6 +21,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiError from "effect/http-api/HttpApiError";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
@@ -30,8 +33,10 @@ import {
   RelayClientAuth,
   RelayClientPrincipal,
   RelayAccessTokenType,
+  RelayDeviceClientAuth,
   RelayDpopClientAuth,
   RelayEnvironmentConnectScope,
+  RelayMobileClientId,
   RelayEnvironmentStatusScope,
   RelayMobileRegistrationScope,
   RelayAuthInvalidError,
@@ -48,6 +53,8 @@ import {
   RelayEnvironmentLinkLimitExceededError,
   RelayEnvironmentPrincipal,
   type RelayEnvironmentConnectRequest,
+  type RelayEnvironmentConnectBatchResult,
+  type RelayEnvironmentConnectResponse,
   type RelayManagedEndpointOrigin,
   RelayManagedEndpointRecoveryProofPayload,
   type RelayDpopAccessTokenScope,
@@ -178,6 +185,8 @@ export const layerDocsRedirectRoute = HttpRouter.add(
 
 // Finish before the mobile client's 10 s timeout so request cancellation cannot discard unexported spans.
 const RELAY_REQUEST_DEADLINE_MS = 9_000;
+/** What a batch of connects leaves of that, to spend its proof and answer. */
+const CONNECT_BATCH_RESERVE_MS = 1_000;
 /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
 
@@ -431,6 +440,44 @@ export const layerDpopClientAuth = Layer.effect(
             token,
             proofKeyThumbprint: verified.cnf.jkt,
             dpopScopes: verified.scope,
+          }),
+        );
+      }),
+    };
+  }),
+);
+
+export const layerDeviceClientAuth = Layer.effect(
+  RelayDeviceClientAuth,
+  Effect.gen(function* () {
+    const relayTokens = yield* RelayTokens.RelayTokens;
+    return {
+      relayDevice: Effect.fn("relay.auth.device_client")(function* (httpEffect, { credential }) {
+        yield* appendRelayDpopChallengeHeader;
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        if (!isDpopAuthorizationHeader(request.headers.authorization)) {
+          return yield* relayAuthInvalidError("invalid_bearer");
+        }
+        const token = readHttpAuthorizationCredential(credential);
+        const access = yield* relayTokens.verifyDpopAccessToken({ token });
+        const device = access ? null : yield* relayTokens.verifyDeviceCredential({ token });
+        const verified = access ?? device;
+        if (!verified) {
+          return yield* relayAuthInvalidError("invalid_bearer");
+        }
+        yield* Effect.annotateCurrentSpan({
+          "relay.auth.mode": device ? "device_credential" : "dpop",
+          "relay.auth.subject": verified.sub,
+        });
+        return yield* httpEffect.pipe(
+          withSpanAttributes({ "user.id": verified.sub }),
+          Effect.provideService(RelayClientPrincipal, {
+            userId: verified.sub,
+            token,
+            proofKeyThumbprint: verified.cnf.jkt,
+            // A device credential connects, and nothing else.
+            dpopScopes: access ? access.scope : [RelayEnvironmentConnectScope],
+            ...(device ? { signInId: device.sid } : {}),
           }),
         );
       }),
@@ -1334,7 +1381,42 @@ export const layerTokenApi = HttpApiBuilder.group(
         const now = yield* DateTime.now;
         const expiresAt = DateTime.addDuration(now, RelayTokens.RELAY_DPOP_ACCESS_TOKEN_TTL);
         const jti = yield* random.uuidV4();
+        // Hosts see plain session tokens during an outage, so one only adds to the relay token above.
+        // A browser keeps its key and tokens where page script runs, so it gets none. Script can
+        // claim any client_id, but cannot take the Origin off its request. The apps send none.
+        const { headers } = yield* HttpServerRequest.HttpServerRequest;
+        const signIn =
+          args.payload.sign_in_token !== undefined &&
+          args.payload.client_id === RelayMobileClientId &&
+          headers.origin === undefined
+            ? yield* identityProvider
+                .verifySignInToken(args.payload.sign_in_token)
+                .pipe(Effect.option)
+            : Option.none<IdentityProvider.IdentitySignIn>();
+        const deviceCredential =
+          Option.isSome(signIn) &&
+          signIn.value.userId === verified.sub &&
+          requestedScopes.includes(RelayEnvironmentConnectScope)
+            ? {
+                credential: yield* relayTokens
+                  .issueDeviceCredential({
+                    userId: verified.sub,
+                    signInId: signIn.value.signInId,
+                    proofKeyThumbprint,
+                    jti: yield* random.uuidV4(),
+                    issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
+                    expiresAtEpochSeconds: Math.floor(
+                      DateTime.addDuration(now, RelayTokens.RELAY_DEVICE_CREDENTIAL_TTL)
+                        .epochMilliseconds / 1_000,
+                    ),
+                  })
+                  .pipe(Effect.catch(() => relayInternalErrorResponse("internal_error"))),
+                sign_in_id: signIn.value.signInId,
+                expires_in: Duration.toSeconds(RelayTokens.RELAY_DEVICE_CREDENTIAL_TTL),
+              }
+            : undefined;
         return {
+          ...(deviceCredential === undefined ? {} : { device_credential: deviceCredential }),
           access_token: yield* relayTokens
             .issueDpopAccessToken({
               userId: verified.sub,
@@ -1350,6 +1432,135 @@ export const layerTokenApi = HttpApiBuilder.group(
           token_type: "DPoP" as const,
           expires_in: Duration.toSeconds(RelayTokens.RELAY_DPOP_ACCESS_TOKEN_TTL),
           scope: encodeOAuthScope(requestedScopes),
+        };
+      }, mapRelayCommonApiErrors("invalid_dpop")),
+    );
+  }),
+);
+
+const connectErrorCases = {
+  EnvironmentConnectNotAuthorized: (
+    error: EnvironmentConnector.EnvironmentConnectNotAuthorized,
+    traceId: string,
+  ) =>
+    new RelayEnvironmentConnectNotAuthorizedError({
+      code: "environment_connect_not_authorized",
+      reason: error.reason,
+      traceId,
+    }),
+  EnvironmentMintRequestFailed: (
+    error: EnvironmentConnector.EnvironmentMintRequestFailed,
+    traceId: string,
+  ) =>
+    new RelayEnvironmentEndpointUnavailableError({
+      code: "environment_endpoint_unavailable",
+      reason: "endpoint_request_failed",
+      ...(error.endpointFailure ? { endpointFailure: error.endpointFailure } : {}),
+      ...(error.endpointStatus ? { endpointStatus: error.endpointStatus } : {}),
+      traceId,
+    }),
+  EnvironmentMintRequestTimedOut: (
+    _error: EnvironmentConnector.EnvironmentMintRequestTimedOut,
+    traceId: string,
+  ) =>
+    new RelayEnvironmentEndpointTimedOutError({
+      code: "environment_endpoint_timed_out",
+      traceId,
+    }),
+  EnvironmentMintResponseInvalid: (
+    _error: EnvironmentConnector.EnvironmentMintResponseInvalid,
+    traceId: string,
+  ) =>
+    new RelayEnvironmentEndpointUnavailableError({
+      code: "environment_endpoint_unavailable",
+      reason: "endpoint_response_invalid",
+      traceId,
+    }),
+} as const;
+
+// Untraced: the request's span covers it.
+const batchResult = Effect.fnUntraced(function* (
+  entry: {
+    readonly environmentId: string;
+    readonly result: Option.Option<
+      Result.Result<RelayEnvironmentConnectResponse, EnvironmentConnector.ConnectFailure>
+    >;
+  },
+  traceId: string,
+): Effect.fn.Return<RelayEnvironmentConnectBatchResult, DpopProofs.DpopProofRejected> {
+  const environmentId = EnvironmentId.make(entry.environmentId);
+  if (Option.isNone(entry.result)) return { environmentId, status: "unanswered" };
+  const result = entry.result.value;
+  if (Result.isSuccess(result)) {
+    return { environmentId, status: "connected", connection: result.success };
+  }
+  const { failure } = result;
+  const failed = (
+    error: Extract<RelayEnvironmentConnectBatchResult, { readonly status: "failed" }>["error"],
+  ) => ({ environmentId, status: "failed" as const, error });
+  switch (failure._tag) {
+    case "DpopProofRejected":
+      return yield* failure;
+    case "EnvironmentConnectNotAuthorized":
+      return failed(connectErrorCases[failure._tag](failure, traceId));
+    case "EnvironmentMintRequestFailed":
+      return failed(connectErrorCases[failure._tag](failure, traceId));
+    case "EnvironmentMintRequestTimedOut":
+      return failed(connectErrorCases[failure._tag](failure, traceId));
+    case "EnvironmentMintResponseInvalid":
+      return failed(connectErrorCases[failure._tag](failure, traceId));
+    case "EnvironmentLinkLookupPersistenceError":
+      return failed(
+        new RelayInternalError({ code: "internal_error", reason: "persistence_failed", traceId }),
+      );
+  }
+});
+
+export const layerDeviceClientApi = HttpApiBuilder.group(
+  RelayApi,
+  "deviceClient",
+  Effect.fnUntraced(function* (handlers) {
+    const connector = yield* EnvironmentConnector.EnvironmentConnector;
+    const proofLimiter = yield* EnvironmentConnector.ConnectProofRateLimiter;
+    const dpopProofs = yield* DpopProofs.DpopProofReplay;
+    const identityProvider = yield* IdentityProvider.IdentityProvider;
+    return handlers.handle(
+      "connectEnvironments",
+      Effect.fn("relay.api.deviceClient.connectEnvironments")(function* ({ payload }) {
+        const startedAt = yield* Clock.currentTimeMillis;
+        yield* appendRelayCredentialResponseHeaders;
+        const { userId, token, signInId } = yield* RelayClientPrincipal;
+        const proofKeyThumbprint = yield* requireDpopPrincipalScope("environment:connect");
+        if (payload.clientProofKeyThumbprint !== proofKeyThumbprint) {
+          return yield* new HttpApiError.Unauthorized({});
+        }
+        const clientProof = yield* verifyDpopRequest({
+          expectedThumbprint: proofKeyThumbprint,
+          expectedAccessToken: token,
+        }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
+        if (!(yield* proofLimiter.allow(`${clientProof.thumbprint}:${clientProof.jti}`))) {
+          return yield* new DpopProofs.DpopProofRejected({ code: "replayed" });
+        }
+        // Before any machine is asked, so a signed-out device cannot even file an approval request.
+        if (signInId !== undefined) {
+          const live = yield* identityProvider
+            .isSignInLive({ userId, signInId })
+            .pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")));
+          if (!live) return yield* relayAuthInvalidError("invalid_bearer");
+        }
+        const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
+        const connected = yield* connector.connectMany({
+          timeLimit: Duration.millis(
+            Math.max(0, RELAY_REQUEST_DEADLINE_MS - CONNECT_BATCH_RESERVE_MS - spentMs),
+          ),
+          userId,
+          environmentIds: payload.environmentIds,
+          clientProof,
+          ...(payload.deviceId === undefined ? {} : { deviceId: payload.deviceId }),
+        });
+        const traceId = yield* currentTraceId;
+        return {
+          results: yield* Effect.forEach(connected, (entry) => batchResult(entry, traceId)),
         };
       }, mapRelayCommonApiErrors("invalid_dpop")),
     );
@@ -1392,33 +1603,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
             });
           },
           mapRelayCommonApiErrors("invalid_dpop"),
-          mapErrorTags({
-            EnvironmentConnectNotAuthorized: (error, traceId) =>
-              new RelayEnvironmentConnectNotAuthorizedError({
-                code: "environment_connect_not_authorized",
-                reason: error.reason,
-                traceId,
-              }),
-            EnvironmentMintRequestFailed: (error, traceId) =>
-              new RelayEnvironmentEndpointUnavailableError({
-                code: "environment_endpoint_unavailable",
-                reason: "endpoint_request_failed",
-                ...(error.endpointFailure ? { endpointFailure: error.endpointFailure } : {}),
-                ...(error.endpointStatus ? { endpointStatus: error.endpointStatus } : {}),
-                traceId,
-              }),
-            EnvironmentMintRequestTimedOut: (_error, traceId) =>
-              new RelayEnvironmentEndpointTimedOutError({
-                code: "environment_endpoint_timed_out",
-                traceId,
-              }),
-            EnvironmentMintResponseInvalid: (_error, traceId) =>
-              new RelayEnvironmentEndpointUnavailableError({
-                code: "environment_endpoint_unavailable",
-                reason: "endpoint_response_invalid",
-                traceId,
-              }),
-          }),
+          mapErrorTags(connectErrorCases),
         ),
       )
       .handle(

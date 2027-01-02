@@ -730,6 +730,8 @@ export class RelayClientPrincipal extends Context.Service<
     readonly token: string;
     readonly proofKeyThumbprint?: string;
     readonly dpopScopes?: ReadonlyArray<RelayDpopAccessTokenScope>;
+    /** Set when a device credential authenticated: that Clerk session must still be live. */
+    readonly signInId?: string;
   }
 >()("@t3tools/contracts/relay/RelayClientPrincipal") {}
 
@@ -784,6 +786,15 @@ export class RelayDpopClientAuth extends HttpApiMiddleware.Service<
 >()("RelayDpopClientAuth", {
   error: RelayAuthInvalidError,
   security: { relayDpop: RelayDpopAuthorization },
+}) {}
+
+/** Like `RelayDpopClientAuth`, and also accepts a device credential in place of an access token. */
+export class RelayDeviceClientAuth extends HttpApiMiddleware.Service<
+  RelayDeviceClientAuth,
+  { provides: RelayClientPrincipal }
+>()("RelayDeviceClientAuth", {
+  error: RelayAuthInvalidError,
+  security: { relayDevice: RelayDpopAuthorization },
 }) {}
 
 export const RelayClientEnvironmentRecord = Schema.Struct({
@@ -851,6 +862,12 @@ export const RelayDpopAccessTokenRequest = Schema.Struct({
     description: "Space-separated relay scopes requested by the client.",
   }),
   client_id: RelayPublicClientId,
+  sign_in_token: Schema.optionalKey(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Plain Clerk session token of the same user. Names the sign-in that a returned device credential depends on. It authorizes nothing by itself.",
+    }),
+  ),
 })
   .annotate({ description: "OAuth token exchange request for a DPoP-bound relay access token." })
   .pipe(HttpApiSchema.asFormUrlEncoded());
@@ -862,6 +879,14 @@ export const RelayDpopAccessTokenResponse = Schema.Struct({
   token_type: Schema.Literal("DPoP"),
   expires_in: Schema.Int.check(Schema.isGreaterThan(0)),
   scope: TrimmedNonEmptyString,
+  /** Connects environments without a Clerk token while its sign-in and proof key last. */
+  device_credential: Schema.optionalKey(
+    Schema.Struct({
+      credential: TrimmedNonEmptyString,
+      sign_in_id: TrimmedNonEmptyString,
+      expires_in: Schema.Int.check(Schema.isGreaterThan(0)),
+    }),
+  ),
 });
 export type RelayDpopAccessTokenResponse = typeof RelayDpopAccessTokenResponse.Type;
 
@@ -909,13 +934,62 @@ export const RelayEnvironmentUnlinkQuery = Schema.Struct({
   ),
 });
 
+/**
+ * The host's `ExecutionEnvironmentDescriptor` as it minted the credential. Opaque, so a host newer
+ * than the relay or the client can still be connected to. Older hosts send none.
+ */
+const RelayOpaqueDescriptor = Schema.Record(Schema.String, Schema.Unknown);
+
 export const RelayEnvironmentConnectResponse = Schema.Struct({
   environmentId: EnvironmentId,
   endpoint: RelayManagedEndpoint,
   credential: TrimmedNonEmptyString,
   expiresAt: TrimmedNonEmptyString,
+  descriptor: Schema.optionalKey(RelayOpaqueDescriptor),
 });
 export type RelayEnvironmentConnectResponse = typeof RelayEnvironmentConnectResponse.Type;
+
+/**
+ * A Worker waits on at most six hosts at once, and queues the rest behind the slowest of them. A
+ * client with more environments sends several batches side by side.
+ */
+export const RELAY_CONNECT_BATCH_LIMIT = 6;
+
+export const RelayEnvironmentConnectBatchRequest = Schema.Struct({
+  environmentIds: Schema.Array(EnvironmentId).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(RELAY_CONNECT_BATCH_LIMIT),
+    Schema.isUnique(),
+  ),
+  deviceId: Schema.optionalKey(TrimmedNonEmptyString),
+  clientProofKeyThumbprint: TrimmedNonEmptyString,
+}).annotate({ description: "Requests short-lived credentials for several environments at once." });
+export type RelayEnvironmentConnectBatchRequest = typeof RelayEnvironmentConnectBatchRequest.Type;
+
+export const RelayEnvironmentConnectBatchResult = Schema.Union([
+  Schema.Struct({
+    environmentId: EnvironmentId,
+    status: Schema.Literal("connected"),
+    connection: RelayEnvironmentConnectResponse,
+  }),
+  Schema.Struct({
+    environmentId: EnvironmentId,
+    status: Schema.Literal("failed"),
+    error: Schema.Union([
+      RelayEnvironmentConnectNotAuthorizedError,
+      RelayEnvironmentEndpointUnavailableError,
+      RelayEnvironmentEndpointTimedOutError,
+      RelayInternalError,
+    ]),
+  }),
+  /** Slower than the others, which did not wait for it. Ask for it again alone. */
+  Schema.Struct({ environmentId: EnvironmentId, status: Schema.Literal("unanswered") }),
+]);
+export type RelayEnvironmentConnectBatchResult = typeof RelayEnvironmentConnectBatchResult.Type;
+
+export const RelayEnvironmentConnectBatchResponse = Schema.Struct({
+  results: Schema.Array(RelayEnvironmentConnectBatchResult),
+});
 
 export const RelayEnvironmentStatusValue = Schema.Literals(["online", "offline"]);
 export type RelayEnvironmentStatusValue = typeof RelayEnvironmentStatusValue.Type;
@@ -1011,6 +1085,7 @@ export const RelayEnvironmentMintResponseProofPayload = Schema.Struct({
   clientProofKeyThumbprint: TrimmedNonEmptyString,
   requestNonce: TrimmedNonEmptyString,
   credential: TrimmedNonEmptyString,
+  descriptor: Schema.optionalKey(RelayOpaqueDescriptor),
 });
 export type RelayEnvironmentMintResponseProofPayload =
   typeof RelayEnvironmentMintResponseProofPayload.Type;
@@ -1018,6 +1093,7 @@ export type RelayEnvironmentMintResponseProofPayload =
 export const RelayEnvironmentMintResponse = Schema.Struct({
   credential: TrimmedNonEmptyString,
   expiresAt: TrimmedNonEmptyString,
+  descriptor: Schema.optionalKey(RelayOpaqueDescriptor),
   proof: TrimmedNonEmptyString,
 });
 export type RelayEnvironmentMintResponse = typeof RelayEnvironmentMintResponse.Type;
@@ -1362,6 +1438,22 @@ const RelayDpopClientGroup = HttpApiGroup.make("dpopClient")
   .annotate(OpenApi.Description, "DPoP-authenticated client access to linked environments.")
   .middleware(RelayDpopClientAuth);
 
+export const RelayConnectEnvironmentsEndpoint = HttpApiEndpoint.post(
+  "connectEnvironments",
+  "/v1/environments/connect",
+  {
+    headers: RelayDpopRequestHeaders,
+    payload: RelayEnvironmentConnectBatchRequest,
+    success: RelayEnvironmentConnectBatchResponse,
+    error: RelayAuthAndInternalErrors,
+  },
+).annotate(OpenApi.Summary, "Connect to several environments");
+
+const RelayDeviceClientGroup = HttpApiGroup.make("deviceClient")
+  .add(RelayConnectEnvironmentsEndpoint)
+  .annotate(OpenApi.Description, "Batched client access to linked environments.")
+  .middleware(RelayDeviceClientAuth);
+
 export const RelayEnvironmentLinkPreferencesRequest = Schema.Struct({
   holdWebhooksWhileOffline: Schema.Boolean,
 });
@@ -1532,6 +1624,7 @@ export const RelayApi = HttpApi.make("RelayApi")
     RelayClientGroup,
     RelayTokenGroup,
     RelayDpopClientGroup,
+    RelayDeviceClientGroup,
     RelayServerGroup,
     RelayHostEnrollmentGroup,
     RelayHooksGroup,

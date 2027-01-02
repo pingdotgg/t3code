@@ -2272,6 +2272,8 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       initialCloudAccount: { accountId: "account-1" },
       hosts: [approvalBox],
     })(
+      // Discovery's first check is over, since one that finds a machine online restarts its retries.
+      Story.advance("10 seconds"),
       Story.Relay.linkHost(approvalBox),
       Connection.setOAuthTokenBehavior(approvalBox, {
         kind: "approval-pending",

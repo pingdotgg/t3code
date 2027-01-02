@@ -58,7 +58,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    accepted a host's environment credential keeps accepting it for up to 30
    seconds after the credential or link is revoked.
 6. **Credential exposure.** Tokens or secrets reaching logs, traces, telemetry,
-   the relay, socket URLs (outside short-lived tickets), the access read model,
+   the relay, socket URLs (outside short-lived tickets and one-use T3 Connect credentials), the access read model,
    or error messages. A token sent to an address that has not answered as the
    expected environment, or a token paired over HTTPS sent over plain HTTP.
 7. **Impersonation and egress.** Another process or the relay impersonating an

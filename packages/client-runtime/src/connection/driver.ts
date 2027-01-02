@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import type {
   ConnectionAttemptError,
@@ -851,6 +852,41 @@ export const make = Effect.gen(function* () {
     return opened;
   });
 
+  // Untraced, as the other ways to open a socket: `connect` has the span.
+  const openWithCredential = Effect.fnUntraced(function* (
+    reportProgress: ReportProgress,
+    socket: RemoteEnvironmentAuthorization.CredentialOrTicket<PreparedConnection>,
+  ) {
+    const credentialScope = yield* Scope.fork(yield* Scope.Scope);
+    const opened = yield* Effect.gen(function* () {
+      const prepared = yield* socket.withCredential;
+      yield* reportProgress({ stage: "opening", prepared });
+      const session = yield* sessions.connect(prepared);
+      // Only a socket that ends before it opens was turned down.
+      yield* session.socketOpened.pipe(Effect.tapError(() => socket.refused));
+      const token = yield* session.client[WS_METHODS.authTakeConnectAccessToken]({});
+      if (token === null) return Option.none();
+      yield* socket.deliver(token);
+      // A new object, because that is what tells readers that the authorization changed.
+      return Option.some({ prepared: { ...prepared }, session });
+    }).pipe(
+      Scope.provide(credentialScope),
+      // An upgrade does not say why it was refused. The ticket path does.
+      Effect.catch(() => Effect.succeedNone),
+      // No limit of its own: a host that is slow to answer has spent the credential by then. The
+      // attempt's limit interrupts this, and the connect after it must not wait for this socket.
+      Effect.onInterrupt(() => socket.decline),
+    );
+    if (Option.isNone(opened)) {
+      yield* Scope.close(credentialScope, Exit.void);
+      return yield* open(reportProgress, yield* socket.withTicket);
+    }
+    const { prepared, session } = opened.value;
+    yield* reportProgress({ stage: "synchronizing", prepared, session });
+    yield* session.ready;
+    return { prepared, session } satisfies RouteConnection;
+  });
+
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
@@ -888,14 +924,16 @@ export const make = Effect.gen(function* () {
           yield* checkAgain(headerRoute);
         }
         const { prepared, session } =
-          "withHeaders" in socket &&
-          headerRoute !== undefined &&
-          !(yield* needsTicket(headerRoute.address)) &&
-          !Deferred.isDoneUnsafe(network) &&
-          // There the socket with the ticket does not wait, so this one would be wasted.
-          appState?.current() !== "background"
-            ? yield* openWithHeadersOrTicket(reportProgress, headerRoute, socket)
-            : yield* open(reportProgress, yield* ConnectionResolver.withTicket(socket));
+          "withCredential" in socket
+            ? yield* openWithCredential(reportProgress, socket)
+            : "withHeaders" in socket &&
+                headerRoute !== undefined &&
+                !(yield* needsTicket(headerRoute.address)) &&
+                !Deferred.isDoneUnsafe(network) &&
+                // There the socket with the ticket does not wait, so this one would be wasted.
+                appState?.current() !== "background"
+              ? yield* openWithHeadersOrTicket(reportProgress, headerRoute, socket)
+              : yield* open(reportProgress, yield* ConnectionResolver.withTicket(socket));
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {
           yield* remote

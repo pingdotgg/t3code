@@ -23,6 +23,7 @@ import type {
 } from "../src/connection/catalog.ts";
 import * as ConnectionCredentialStore from "../src/connection/credentialStore.ts";
 import {
+  ConnectionTransientError,
   type ConnectionAttemptError,
   type ConnectionTarget,
   type NetworkStatus,
@@ -124,6 +125,10 @@ export interface InMemoryStorage {
         environmentId: EnvironmentId,
       ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>)
     | undefined;
+  /** Fails saves of T3 Connect tokens, as a locked Keychain does. */
+  failsTokenSaves: boolean;
+  /** What this client reads, where another tab has changed `dpopTokens` since. */
+  cachedDpopTokens: ReadonlyMap<EnvironmentId, TokenStore.RemoteDpopAccessToken> | null;
   beforeCredentialPut?:
     | ((
         connectionId: string,
@@ -212,6 +217,8 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
     ownedDataCleared,
     counters,
     prRoutingPermissions: [],
+    failsTokenSaves: false,
+    cachedDpopTokens: null,
     makeLayer: () => {
       const targetStore = Layer.succeed(
         Persistence.ConnectionTargetStore,
@@ -406,15 +413,29 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
         }),
       );
 
+      const saveToken = Effect.fnUntraced(function* (token: TokenStore.RemoteDpopAccessToken) {
+        if (storage.failsTokenSaves) {
+          return yield* new ConnectionTransientError({
+            reason: "remote-unavailable",
+            detail: "The Keychain is locked.",
+          });
+        }
+        dpopTokens.set(token.environmentId, token);
+      });
       const tokenStore = Layer.succeed(
         TokenStore.RemoteDpopAccessTokenStore,
         TokenStore.make({
           get: (environmentId) =>
-            Effect.sync(() => Option.fromNullishOr(dpopTokens.get(environmentId))),
-          put: (token) =>
-            Effect.sync(() => {
-              dpopTokens.set(token.environmentId, token);
-            }),
+            Effect.sync(() =>
+              Option.fromNullishOr((storage.cachedDpopTokens ?? dpopTokens).get(environmentId)),
+            ),
+          put: saveToken,
+          putIfUnchanged: Effect.fnUntraced(function* (token, expected) {
+            const unchanged = dpopTokens.get(token.environmentId)?.accessToken === expected;
+            if (unchanged) yield* saveToken(token);
+            storage.cachedDpopTokens = null;
+            return unchanged;
+          }),
           markTunnelFailed: (environmentId, tunnelUrl) =>
             Effect.sync(() => {
               const document = {
@@ -596,6 +617,8 @@ export interface FakePlatform {
   /** Clerk stops proving the sign-in. This device has not noticed, and still shows the account. */
   readonly signOutElsewhere: () => void;
   readonly signOutCloud: () => void;
+  /** Whether Clerk has loaded. Until then a launch knows the account, and no token arrives. */
+  readonly setClerkLoaded: (loaded: boolean) => void;
   readonly setCloudPending: () => void;
   readonly setDeviceId: (deviceId: string | null) => void;
   readonly setPrimaryBearerToken: (token: string | null) => void;
@@ -687,6 +710,8 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
         }
       : { kind: "signed-out" };
   let signedOutElsewhere = false;
+  let clerkLoaded = true;
+  const clerkWaiters = new Set<() => void>();
   let deviceId: string | null = "device-1";
   let primaryBearerToken: string | null = null;
 
@@ -753,7 +778,7 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
             cloudState.kind === "signed-in" ? Option.some(cloudState.identity) : Option.none(),
           ),
           signIn: Effect.sync(() =>
-            cloudState.kind === "signed-in"
+            cloudState.kind === "signed-in" && clerkLoaded
               ? Option.some({
                   id: "sign-in-1",
                   proveLive: Effect.sync(() =>
@@ -764,7 +789,12 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
           ),
           clerkToken: Effect.suspend(() =>
             cloudState.kind === "signed-in"
-              ? Effect.succeed(cloudState.clerkToken)
+              ? (clerkLoaded
+                  ? Effect.void
+                  : Effect.callback<void>((resume) => {
+                      clerkWaiters.add(() => resume(Effect.void));
+                    })
+                ).pipe(Effect.as(cloudState.clerkToken))
               : Effect.die(new Error(`CloudSession clerkToken requested while ${cloudState.kind}`)),
           ),
         }),
@@ -822,6 +852,12 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
     },
     signOutElsewhere: () => {
       signedOutElsewhere = true;
+    },
+    setClerkLoaded: (loaded) => {
+      clerkLoaded = loaded;
+      if (!loaded) return;
+      for (const wake of clerkWaiters) wake();
+      clerkWaiters.clear();
     },
     signOutCloud: () => {
       cloudState = { kind: "signed-out" };

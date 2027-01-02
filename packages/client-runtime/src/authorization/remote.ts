@@ -2,6 +2,7 @@ import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
+  CONNECT_CREDENTIAL_QUERY_PARAM,
   type AuthClientPresentationMetadata,
   type AuthEnvironmentScope,
   type AuthWebSocketTicketResult,
@@ -373,6 +374,37 @@ export const resolveDirectDpopWebSocketConnection = Effect.fn(
     socketUrl: input.url,
     socketHeaders: { authorization: `DPoP ${input.accessToken}`, dpop: upgradeProof },
   };
+});
+
+/**
+ * A socket that the host opens with the credential T3 Connect just handed this client, in place of
+ * a token and a ticket. The credential works once, within minutes, and only with this key's proof.
+ */
+export const resolveConnectCredentialSocketUrl = Effect.fn(
+  "clientRuntime.authorization.resolveConnectCredentialSocketUrl",
+)(function* <E>(input: {
+  readonly wsBaseUrl: string;
+  readonly credential: string;
+  readonly accountSession?: string;
+  readonly createProof: (input: {
+    readonly method: "GET";
+    readonly url: string;
+    readonly accessToken: string;
+  }) => Effect.Effect<string, E>;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+}) {
+  const proof = yield* input.createProof({
+    method: "GET",
+    url: upgradeRequestUrl(rpcSocketUrl(input.wsBaseUrl, {})),
+    accessToken: input.credential,
+  });
+  return rpcSocketUrl(input.wsBaseUrl, {
+    [CONNECT_CREDENTIAL_QUERY_PARAM]: input.credential,
+    dpop: proof,
+    account_session: input.accountSession,
+    ...clientMetadataTokenExchangeFields(input.clientMetadata),
+    ...(yield* clientAnalyticsParams(input.clientMetadata, "relay")),
+  });
 });
 
 export const resolveRemoteWebSocketConnectionUrl = Effect.fn(

@@ -1864,6 +1864,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         proofKeyThumbprint: proof.clientProofKeyThumbprint,
         requireApproval: settings.requireConnectDeviceApproval,
       });
+      // Spares the client a request for it before it can open a socket.
+      const descriptor = yield* environment.getDescriptor;
       const responsePayload = {
         iss: `t3-env:${environmentId}`,
         aud: normalizeRelayIssuer(relayIssuer),
@@ -1875,6 +1877,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         clientProofKeyThumbprint: proof.clientProofKeyThumbprint,
         requestNonce: proof.nonce,
         credential: issued.credential,
+        descriptor,
       } satisfies RelayEnvironmentMintResponseProofPayload;
       const responseProof = yield* signingKey
         .sign({
@@ -1892,6 +1895,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       return {
         credential: issued.credential,
         expiresAt: DateTime.formatIso(issued.expiresAt),
+        descriptor,
         proof: responseProof,
       } satisfies RelayEnvironmentMintResponse;
     },

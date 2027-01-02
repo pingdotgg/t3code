@@ -554,7 +554,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       Auth.setRelay(lanBox, { gate: "hold" }),
       Auth.rememberCounts(lanBox),
       Auth.startAttempt(lanBox, { as: "lan", kind: "dpop", directEndpoint: lanEndpoint }),
-      Story.settle(),
+      Story.settle(24),
       Auth.expectCounts(lanBox, { relayConnectsDelta: 1, descriptorFetchesDelta: 1 }),
       Auth.setIdentity(lanBox, "someone-else", { origin: lanEndpoint.httpBaseUrl }),
       Auth.setRelay(lanBox, { gate: "release" }),

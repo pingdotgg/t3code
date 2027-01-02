@@ -22,10 +22,9 @@ export interface RelayAccountStorage {
 
 export interface RelaySessionRestore {
   /**
-   * Activates the relay session of the account that was signed in when the app last ran, before
-   * Clerk loads. A saved environment token for that account connects at once; a connect that
-   * needs a new token waits until Clerk names the same account and hands over its token reader.
-   * Returns whether it activated one.
+   * Activates the session of the account from the last run, before Clerk loads, and returns whether
+   * it did. A saved environment token, or a device credential whose sign-in the relay finds live,
+   * connects at once. Anything else waits until Clerk names that account and hands over its reader.
    */
   readonly restore: (entries: Iterable<ConnectionCatalogEntry>) => boolean;
   /**
