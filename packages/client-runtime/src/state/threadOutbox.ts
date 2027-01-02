@@ -80,6 +80,18 @@ export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
   return isTransportConnectionErrorMessage(errorMessage(error));
 }
 
+/** The first queued message of each thread. One that waits holds its thread's later ones, in order. */
+export function nextQueuedMessages<
+  Message extends { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+>(queued: ReadonlyArray<Message>): ReadonlyArray<Message> {
+  const next = new Map<string, Message>();
+  for (const message of queued) {
+    const key = `${message.environmentId}:${message.threadId}`;
+    if (!next.has(key)) next.set(key, message);
+  }
+  return [...next.values()];
+}
+
 /** A queued thread creation, as much of it as the list needs to show it before the server has it. */
 export interface PendingThreadCreationInput {
   readonly environmentId: EnvironmentId;
