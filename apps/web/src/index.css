@@ -2158,6 +2158,13 @@ code {
   background: var(--app-scrollbar-thumb-hover);
 }
 
+/* macOS rounds the corners of a window that is not fullscreen and clips a scrollbar ending in one. */
+[data-macos-windowed]
+  [data-reaches-window-corner]
+  .messages-timeline-scroll::-webkit-scrollbar-track:vertical {
+  margin-bottom: 24px;
+}
+
 /* Chat markdown rendering */
 
 .chat-markdown > :first-child {

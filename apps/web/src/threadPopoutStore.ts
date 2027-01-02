@@ -256,10 +256,12 @@ function mirrorDocumentStyles(child: Document): () => void {
 function trackWindowButtons(child: Document, name: string): () => void {
   if (!isMacPlatform(navigator.platform)) return () => {};
   child.body.toggleAttribute("data-popout-window-buttons", true);
+  child.body.toggleAttribute("data-macos-windowed", true);
   const onChange = window.desktopBridge?.onWindowFullscreenStateChange;
   if (typeof onChange !== "function") return () => {};
   return onChange((fullscreen) => {
     child.body.toggleAttribute("data-popout-window-buttons", !fullscreen);
+    child.body.toggleAttribute("data-macos-windowed", !fullscreen);
     child.body.toggleAttribute("data-window-fullscreen", fullscreen);
   }, name);
 }

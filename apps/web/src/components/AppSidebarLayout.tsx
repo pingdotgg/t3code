@@ -481,10 +481,14 @@ export function AppSidebarLayout({
     subscribeToWindowFullscreen,
     readWindowFullscreen,
   );
+  const isMacosWindowed = isMacosDesktop && !isWindowFullscreen;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sheets portal into the body, outside this layout; the root's attributes are copied to pop-outs, which have their own window state
+  useEffect(() => {
+    document.body.toggleAttribute("data-macos-windowed", isMacosWindowed);
+    return () => document.body.removeAttribute("data-macos-windowed");
+  }, [isMacosWindowed]);
   const windowControlsInsetStyle = (
-    isMacosDesktop && !isWindowFullscreen
-      ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
-      : {}
+    isMacosWindowed ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET } : {}
   ) as CSSProperties;
   const sidebarProviderStyle = {
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
