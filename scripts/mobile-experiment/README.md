@@ -34,9 +34,11 @@ Choose one with `--scenario`. Times start when the process starts, or when the a
 
 Without `--hosts`, `thread` needs `--thread <environment>/<thread>`. Each `resume` run is the median of three returns. Use `--metric` to decide on another time, such as `allConnected`.
 
+A and B share the app's saved data. When the other version ran last, the tool does one extra launch that it does not measure. This way, a version never starts a measured run with data the other version saved in a different format. Users pay that cost only once, after an update. The extra launch makes `cold`, `expired` and `thread` experiments about 50% longer. `resume` skips it, because each run's own launch does the same job.
+
 ## Phone setup
 
-**With `--hosts`**, the tool installs a separate app, `com.t3tools.t3code.experiment`, next to T3 Code Dev. It removes that app at the end. This works on every platform, including a phone where someone is signed in. If a run crashes, the next run with `--hosts` removes the leftover app.
+**With `--hosts`**, the tool installs a separate app, `com.t3tools.t3code.experiment`, next to T3 Code Dev. It removes that app at the end. This works on every platform, including a phone where someone is signed in. If a run crashes, the next run with `--hosts` removes the leftover app and any test machines iOS kept saved.
 
 **Without `--hosts`**, the tool uses the machines that T3 Code Dev on the phone is signed in to. It replaces T3 Code Dev during the run.
 
@@ -70,6 +72,7 @@ If a run with `--hosts` is killed, its test machines stop on their own. They lea
 - Results on slow phones vary widely. On a 2 GB Android phone, two identical versions differed by up to about ±0.5 s after 8 pairs. To detect a 0.3 s gain, allow more pairs with `--max-pairs`. If differences of that size do not matter to you, raise `--worthwhile`.
 - Turn off automatic system updates on test phones. An update during an experiment can change the phone's speed.
 - Use simulators and emulators only to check that an experiment works. Their times are not evidence of speed.
+- To run `thread` with `--hosts` on an iOS simulator, use one without T3 Code Dev. Both apps use the same link scheme, so the link can open the wrong app and stop the run as invalid.
 
 ## Read the result
 
@@ -90,12 +93,12 @@ Recordings and `report.md` go to `.t3/mobile-experiment/`. Run `vp run mobile:ex
 
 ## Invalid runs
 
-An invalid pair is discarded and repeated. Causes:
+An invalid pair is discarded and repeated. A problem in the extra launch also counts. Causes:
 
 - The phone ran a different app or bundle than expected.
 - The recording is missing or incomplete.
 - The app restarted, iOS prewarmed it, or it was off screen or covered.
-- The number of saved machines changed.
+- The number of saved machines changed, or no machine answered.
 - The phone was throttling or in Low Power Mode.
 - The phone restarted during the experiment, for example for a system update. The experiment continues.
 - The link did not open the thread, no tokens were expired, or there was no connection to drop.
