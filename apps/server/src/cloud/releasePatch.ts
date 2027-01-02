@@ -76,20 +76,28 @@ async function applyReleasePatch(patchBytes: Uint8Array, installedDir: string, o
 
   const rebuild = async ({ from, to, size, compressed }: (typeof frames)[number]) => {
     const dictionary = Buffer.allocUnsafe(to - from);
-    const parts = files.filter((file) => file.end > from && file.start < to).values();
-    await Promise.all(
+    const parts = files.filter((file) => file.end > from && file.start < to);
+    const reads = await Promise.allSettled(
       Array.from({ length: READS_AT_ONCE }, async () => {
-        for (const file of parts) {
-          const start = Math.max(from, file.start);
-          const end = Math.min(to, file.end);
-          await readInto(
-            file.path,
-            dictionary.subarray(start - from, end - from),
-            start - file.start,
-          );
+        try {
+          for (let file = parts.pop(); file !== undefined; file = parts.pop()) {
+            const start = Math.max(from, file.start);
+            const end = Math.min(to, file.end);
+            await readInto(
+              file.path,
+              dictionary.subarray(start - from, end - from),
+              start - file.start,
+            );
+          }
+        } catch (error) {
+          // Stops the other readers too.
+          parts.length = 0;
+          throw error;
         }
       }),
     );
+    const failed = reads.find((read) => read.status === "rejected");
+    if (failed !== undefined) throw failed.reason;
     // A chunk as large as the frame saves Node from joining many small ones. 64 is its minimum.
     return decompress(compressed, {
       dictionary,
@@ -119,6 +127,8 @@ async function applyReleasePatch(patchBytes: Uint8Array, installedDir: string, o
       await output.writeFile(bytes);
     }
   } finally {
+    // Nothing may still be reading or decoding once the full download starts.
+    await Promise.allSettled(ahead);
     await output.close();
   }
   if (hash.digest("hex") !== manifest.sha256) {

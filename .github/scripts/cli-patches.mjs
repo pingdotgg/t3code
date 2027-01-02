@@ -201,6 +201,8 @@ async function verify(patch, before, scratch) {
 async function main([previousTag, version, archivesDir, outputDir]) {
   const deadline = Date.now() + BUDGET_MS;
   const base = previousTag.slice(1);
+  // Before any download, since no patch can be built without it.
+  NodeChildProcess.execFileSync("zstd", ["--version"]);
   NodeFS.mkdirSync(outputDir, { recursive: true });
   const scratch = NodeFS.mkdtempSync(`${outputDir}-scratch-`);
   const compressors = startCompressors(scratch);
