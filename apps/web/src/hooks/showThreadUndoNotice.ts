@@ -213,6 +213,7 @@ function refreshNotice() {
   const stale = liveUndos.filter(({ claim }) => !claim.isCurrent());
   liveUndos = liveUndos.filter((entry) => !stale.includes(entry));
   for (const entry of stale) entry.commit?.();
+  liveUndos.sort((a, b) => a.claim.sequence - b.claim.sequence);
   const latest = liveUndos.at(-1);
   if (!latest) {
     clearTimeout(expiry);
