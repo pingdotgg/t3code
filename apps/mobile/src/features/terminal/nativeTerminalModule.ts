@@ -12,8 +12,10 @@ interface ExpoGlobalWithViewConfig {
   };
 }
 
-interface TerminalInputEvent {
+export interface TerminalInputEvent {
   readonly data: string;
+  /** The emulator's own answer to a terminal query, not something typed. */
+  readonly reply?: boolean;
 }
 
 interface TerminalPasteEvent {

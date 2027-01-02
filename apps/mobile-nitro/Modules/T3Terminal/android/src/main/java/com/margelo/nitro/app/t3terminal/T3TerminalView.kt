@@ -80,6 +80,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
   }
 
   var onInput: ((String) -> Unit)? = null
+  var onReply: ((String) -> Unit)? = null
   var onPaste: ((String) -> Unit)? = null
   var onResize: ((cols: Int, rows: Int) -> Unit)? = null
     set(value) {
@@ -687,7 +688,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
 
   private fun emitResponse(response: ByteArray) {
     if (!readOnly && response.isNotEmpty()) {
-      onInput?.invoke(String(response, Charsets.UTF_8))
+      onReply?.invoke(String(response, Charsets.UTF_8))
     }
   }
 

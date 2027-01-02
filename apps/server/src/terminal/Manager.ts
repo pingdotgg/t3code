@@ -398,6 +398,8 @@ interface TerminalViewer {
   streams: number;
   grid: TerminalGrid | null;
   answersQueries: boolean;
+  /** A phone, which can be suspended while attached: it answers only while no other kind can. */
+  yieldsReplies: boolean;
   /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
   behindStreams: number;
   /** Where its output stream left off; a reply from it answers the queries up to there. */
@@ -2879,7 +2881,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const terminalViewers = new Map<string, Map<string, TerminalViewer>>();
   let anonymousViewerCount = 0;
 
-  const retainViewer = (sessionKey: string, viewerId: string, grid: TerminalGrid | null) => {
+  const retainViewer = (
+    sessionKey: string,
+    viewerId: string,
+    grid: TerminalGrid | null,
+    yieldsReplies: boolean,
+  ) => {
     let viewers = terminalViewers.get(sessionKey);
     if (!viewers) {
       viewers = new Map();
@@ -2891,7 +2898,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // After a viewer's first size, resizes own it; attach retries resend the original size.
       viewer.grid ??= grid;
     } else {
-      viewers.set(viewerId, { streams: 1, grid, answersQueries: false, behindStreams: 0 });
+      viewers.set(viewerId, {
+        streams: 1,
+        grid,
+        answersQueries: false,
+        yieldsReplies,
+        behindStreams: 0,
+      });
     }
   };
 
@@ -2908,13 +2921,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   };
 
   // The first attached viewer to answer a query keeps answering until it detaches or falls behind.
+  // A viewer that yields replies answers only while every viewer that keeps up yields too.
   const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
     if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return false;
-    if (viewer?.answersQueries) return true;
+    const yields = viewer?.yieldsReplies === true;
+    if (viewer?.answersQueries && !yields) return true;
     for (const other of viewers?.values() ?? []) {
-      if (other.answersQueries && other.behindStreams === 0) return false;
+      if (other === viewer || other.behindStreams > 0) continue;
+      if (other.yieldsReplies ? yields && other.answersQueries : yields || other.answersQueries) {
+        return false;
+      }
     }
     for (const other of viewers?.values() ?? []) other.answersQueries = false;
     if (viewer) viewer.answersQueries = true;
@@ -4688,12 +4706,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   /** Retains `viewer` and returns its release, which runs at most once. */
   const retainViewerOnce = (
-    input: TerminalObserveInput,
+    input: TerminalObserveInput & Pick<TerminalAttachInput, "yieldsReplies">,
     viewer: string,
     grid: TerminalGrid | null,
   ) => {
     const sessionKey = toSessionKey(input.threadId, input.terminalId);
-    retainViewer(sessionKey, viewer, grid);
+    retainViewer(sessionKey, viewer, grid, input.yieldsReplies === true);
     let retained = true;
     return () => {
       if (!retained) return;
@@ -4968,9 +4986,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
-    // Every viewer's emulator answers the queries it was handed, and native mobile replies are
-    // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
+    const reply = input.reply === true || input.yieldingReply === true;
+    if (reply && !acceptsQueryReply(sessionKey, viewerId)) return;
+    // Every viewer's emulator answers the queries it was handed, and older mobile apps send replies
+    // as unmarked writes, so any write retires them; a viewer that missed them must not answer again.
     const delivered =
       viewerId === undefined
         ? undefined
@@ -5003,7 +5022,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     if (
       phase &&
-      (viewerId === undefined || input.binary || input.reply || (bracketed && input.plainWrite))
+      (viewerId === undefined || input.binary || reply || (bracketed && input.plainWrite))
     ) {
       return yield* writeError("Invalid split terminal write");
     }
@@ -5041,7 +5060,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           cancelled?: boolean;
         }
       | undefined;
-    if (!input.reply && canonicalLineBytes !== undefined) {
+    if (!reply && canonicalLineBytes !== undefined) {
       // Input after a held line that has no Enter yet continues that line, so it keeps its place.
       let held = heldLines.get(process);
       // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.

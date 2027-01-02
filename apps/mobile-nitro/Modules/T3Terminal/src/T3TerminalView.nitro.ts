@@ -43,7 +43,8 @@ export declare class T3TerminalView extends View {
   resetInput(): void;
   dismissKeyboard(): void;
 
-  setOnInput(listener?: (data: string) => void): void;
+  /** `reply` marks the emulator's own answer to a terminal query, not something typed. */
+  setOnInput(listener?: (data: string, reply: boolean) => void): void;
   /** Clipboard text from a system paste (edit menu, ⌘V). */
   setOnPaste(listener?: (text: string) => void): void;
   /** The grid that fits the view, for the PTY's size. */

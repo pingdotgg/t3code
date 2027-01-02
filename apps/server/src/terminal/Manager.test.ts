@@ -897,6 +897,51 @@ it.layer(
     }),
   );
 
+  // A phone can be suspended while attached, so a desktop beside it must never wait on its answer.
+  it.effect("lets a phone answer terminal queries only while no other kind of viewer can", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const attach = (viewerId: string, yieldsReplies: boolean) =>
+        manager.attachStream(
+          { ...openInput(), yieldsReplies },
+          () => Effect.void,
+          undefined,
+          viewerId,
+        );
+      const stopPhone = yield* attach("phone", true);
+      const stopOtherPhone = yield* attach("other-phone", true);
+      yield* Effect.addFinalizer(() => Effect.sync(() => (stopPhone(), stopOtherPhone())));
+      const process = ptyAdapter.processes[0]!;
+      const modeReply = "\x1b[?12;2$y";
+      const reply = (viewerId: string, kind: "reply" | "yieldingReply" = "yieldingReply") =>
+        manager.write(
+          { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: modeReply, [kind]: true },
+          viewerId,
+        );
+
+      yield* reply("phone");
+      yield* reply("other-phone");
+      expect(process.writes).toEqual([modeReply]);
+
+      // The desktop has answered nothing yet, and the phone that answered so far still yields.
+      const stopDesktop = yield* attach("desktop", false);
+      yield* reply("phone");
+      expect(process.writes).toEqual([modeReply]);
+      yield* reply("desktop", "reply");
+      yield* reply("phone");
+      expect(process.writes).toEqual([modeReply, modeReply]);
+
+      stopDesktop();
+      yield* reply("other-phone");
+      yield* reply("phone");
+      yield* manager.write(
+        { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: "iHELLO" },
+        "phone",
+      );
+      expect(process.writes).toEqual([modeReply, modeReply, modeReply, "iHELLO"]);
+    }),
+  );
+
   // Unanswered, PowerShell reads the commands typed later as the answer.
   it.effect("answers PowerShell's cursor query only while no viewer is attached", () =>
     Effect.gen(function* () {

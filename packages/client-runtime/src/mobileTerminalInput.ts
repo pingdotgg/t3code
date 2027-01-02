@@ -78,7 +78,11 @@ export function hostPlatformFromOs(os: ExecutionEnvironmentPlatformOs | null): H
   return null;
 }
 
-type WriteChunk = (data: string, phase?: TerminalWriteInput["plainWrite"]) => Promise<boolean>;
+type WriteChunk = (
+  data: string,
+  phase?: TerminalWriteInput["plainWrite"],
+  reply?: boolean,
+) => Promise<boolean>;
 
 interface TerminalPasteInput {
   readonly readText: () => Promise<string>;
@@ -88,7 +92,8 @@ interface TerminalPasteInput {
 
 interface TerminalPasteSession {
   readonly reset: (active: boolean) => void;
-  readonly write: (data: string, send: WriteChunk) => Promise<void>;
+  /** `reply` marks the emulator's own answer to a terminal query, which the server may drop. */
+  readonly write: (data: string, send: WriteChunk, reply?: boolean) => Promise<void>;
   readonly paste: (input: TerminalPasteInput) => Promise<void>;
 }
 
@@ -103,10 +108,11 @@ export function createTerminalPasteSession(): TerminalPasteSession {
     send: WriteChunk,
     isCurrent: () => boolean,
     queueSingle: boolean,
+    reply = false,
   ) => {
     const chunks = chunkTerminalWrite(data);
     // Ctrl+C or Ctrl+D skips the queue and cancels the input still queued or sending before it.
-    const interrupt = !queueSingle && chunks.length === 1 && /[\x03\x04]/.test(data);
+    const interrupt = !reply && !queueSingle && chunks.length === 1 && /[\x03\x04]/.test(data);
     if (interrupt) {
       interrupts += 1;
       // Also drop a paste whose clipboard read is still pending.
@@ -118,9 +124,10 @@ export function createTerminalPasteSession(): TerminalPasteSession {
       try {
         for (const [index, chunk] of chunks.entries()) {
           if (!isCurrent() || generation !== interrupts) return;
-          const phase = terminalWritePhase(index, chunks.length);
+          // The server takes no split reply, so each piece of one goes out marked, as on web.
+          const phase = reply ? undefined : terminalWritePhase(index, chunks.length);
           started ||= phase === "start";
-          if (!(await send(chunk, phase))) return;
+          if (!(await send(chunk, phase, reply))) return;
         }
         started = false;
       } finally {
@@ -142,10 +149,10 @@ export function createTerminalPasteSession(): TerminalPasteSession {
       liveTarget = active ? {} : null;
     },
 
-    async write(data, send) {
+    async write(data, send, reply) {
       // Input can arrive before the first attach snapshot sets liveness; the caller gates on running.
       const target = liveTarget;
-      await writeChunks(data, send, () => liveTarget === target, false);
+      await writeChunks(data, send, () => liveTarget === target, false, reply);
     },
 
     async paste({ readText, write, onReadError }) {

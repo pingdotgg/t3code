@@ -331,6 +331,7 @@ function ThreadTerminal(props: {
             worktreePath: launchLocation.worktreePath,
             cols: initialAttachGridSize.cols,
             rows: initialAttachGridSize.rows,
+            yieldsReplies: true,
             ...(pendingLaunch?.env ? { env: pendingLaunch.env } : {}),
             ...(pendingLaunch ? { stopOnSettle: pendingLaunch.stopOnSettle ?? false } : {}),
             ...(pendingLaunch ? { restartIfNotRunning: true } : {}),
@@ -435,11 +436,18 @@ function ThreadTerminal(props: {
   const writeInput = async (
     data: string,
     plainWrite?: TerminalWriteInput["plainWrite"],
+    reply?: boolean,
   ): Promise<boolean> => {
     if (!isRunning || !readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return false;
     const result = await runAtomCommand(appAtomRegistry, terminalEnvironment.write, {
       environmentId,
-      input: { threadId, terminalId, data, ...(plainWrite ? { plainWrite } : {}) },
+      input: {
+        threadId,
+        terminalId,
+        data,
+        ...(plainWrite ? { plainWrite } : {}),
+        ...(reply ? { yieldingReply: true } : {}),
+      },
     });
     return result._tag === "Success";
   };
@@ -457,9 +465,10 @@ function ThreadTerminal(props: {
     });
   const readClipboard = async () => (await t3Platform().pastedText()) ?? "";
 
-  const writeModifiedInput = (data: string) => {
-    if (pendingModifier === null) {
-      void pasteSession.write(data, writeInput);
+  const writeModifiedInput = (data: string, reply = false) => {
+    // The emulator's own answer is not the key a pending Ctrl or Alt waits for.
+    if (reply || pendingModifier === null) {
+      void pasteSession.write(data, writeInput, reply);
       return;
     }
     setPendingModifier(null);
@@ -727,8 +736,8 @@ function ThreadTerminal(props: {
         focusRequest={isRunning && canOperate ? keyboardFocusRequest : 0}
         captureRequest={captureRequest}
         accessory={accessory}
-        onInput={(data) => {
-          if (isRunning && canOperate && data.length > 0) writeModifiedInput(data);
+        onInput={(data, reply) => {
+          if (isRunning && canOperate && data.length > 0) writeModifiedInput(data, reply);
         }}
         onPaste={(text) => {
           if (!isRunning || !canOperate) return;

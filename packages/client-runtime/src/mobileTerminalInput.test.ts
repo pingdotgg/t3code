@@ -109,6 +109,39 @@ describe("terminal paste session", () => {
     expect(writes).toEqual([a, "1", b, "2", "k"]);
   });
 
+  // The server refuses a split reply, and a reply is not the user's Ctrl+C.
+  it("marks each piece of a reply and leaves queued input alone", async () => {
+    const session = createTerminalPasteSession();
+    session.reset(true);
+    const firstChunk = deferred<boolean>();
+    const started = deferred<void>();
+    const writes: Array<[string, TerminalWriteInput["plainWrite"], boolean | undefined]> = [];
+    const send = async (
+      data: string,
+      phase?: TerminalWriteInput["plainWrite"],
+      reply?: boolean,
+    ) => {
+      writes.push([data, phase, reply]);
+      if (writes.length > 1) return true;
+      started.resolve();
+      return firstChunk.promise;
+    };
+    const large = "a".repeat(TERMINAL_WRITE_MAX_LENGTH + 1);
+    const pasted = session.write(large, send);
+    await started.promise;
+    const answer = `${"r".repeat(TERMINAL_WRITE_MAX_LENGTH)}\x03`;
+    const replied = session.write(answer, send, true);
+    firstChunk.resolve(true);
+    await Promise.all([pasted, replied]);
+
+    expect(writes).toEqual([
+      [large.slice(0, -1), "start", false],
+      ["a", "end", false],
+      [answer.slice(0, -1), undefined, true],
+      ["\x03", undefined, true],
+    ]);
+  });
+
   it.each(["\x03"])(
     "sends %j past a held split write and drops the input queued before it",
     async (control) => {
