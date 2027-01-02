@@ -179,9 +179,11 @@ export const StreamServerBrowser = Mount.makeStream(
           Effect.gen(function* () {
             if (typeof window === "undefined") return;
             const report = (event: ServerBrowserEvent) => Queue.offerUnsafe(events, event);
-            const canvas = document.createElement("canvas");
+            // A thread pop-out's surface pauses and takes input by its own window, as apps/web.
+            const doc = node.ownerDocument;
+            const canvas = doc.createElement("canvas");
             canvas.className = "block size-full touch-none object-contain";
-            const input = document.createElement("textarea");
+            const input = doc.createElement("textarea");
             input.className = "sr-only top-0 left-0 text-base";
             input.setAttribute("aria-label", initial.inputLabel);
             input.autocapitalize = "off";
@@ -223,11 +225,11 @@ export const StreamServerBrowser = Mount.makeStream(
             // A hidden tab streams no frames but keeps its viewer attached, as apps/web pauses it.
             yield* Effect.acquireRelease(
               Effect.sync(() => {
-                const sync = () => client?.setPaused(document.hidden);
-                document.addEventListener("visibilitychange", sync);
+                const sync = () => client?.setPaused(doc.hidden);
+                doc.addEventListener("visibilitychange", sync);
                 return sync;
               }),
-              (sync) => Effect.sync(() => document.removeEventListener("visibilitychange", sync)),
+              (sync) => Effect.sync(() => doc.removeEventListener("visibilitychange", sync)),
             );
 
             // One connection: its painter and client are released when its scope closes, so a
@@ -254,7 +256,7 @@ export const StreamServerBrowser = Mount.makeStream(
                       tabId: initial.tabId,
                       maxWidth: cap.width,
                       maxHeight: cap.height,
-                      paused: document.hidden,
+                      paused: doc.hidden,
                     },
                     {
                       onFrame: (jpeg) => {
@@ -324,7 +326,7 @@ export const StreamServerBrowser = Mount.makeStream(
               );
               client = next;
               // A tab opened while hidden can have become visible before the client connected.
-              next.setPaused(document.hidden);
+              next.setPaused(doc.hidden);
               const paintedBeforeRefusal = yield* Deferred.await(refused);
               if (!paintedBeforeRefusal) return yield* new StreamRefused();
             });
