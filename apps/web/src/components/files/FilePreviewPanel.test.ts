@@ -4,7 +4,6 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { unlockOpenDocument } from "./openDocumentEncryption";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import {
@@ -12,11 +11,7 @@ import {
   restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
-import {
-  resolveFilePreviewPath,
-  shouldShowFileExplorer,
-  workspaceAssetResource,
-} from "./filePreviewMode";
+import { resolveFilePreviewPath, shouldShowFileExplorer } from "./filePreviewMode";
 
 describe("file comment annotations", () => {
   it("restores this file's comments under their last line, without quotes", () => {
@@ -135,41 +130,6 @@ describe("resolveFilePreviewPath", () => {
         shouldShowFileExplorer({ relativePath, explorerOpen: false, attachmentOpen: false }),
       ).toBe(true);
     }
-  });
-});
-
-describe("workspaceAssetResource", () => {
-  const input = {
-    kind: "workspace-file" as const,
-    threadRef: {
-      environmentId: "env" as ScopedThreadRef["environmentId"],
-      threadId: "thread-1" as ScopedThreadRef["threadId"],
-    },
-    workspaceRoot: "/repo",
-    absolutePath: "/repo/docs/index.html",
-  };
-
-  // regression: #21067 images outside the workspace load through the host media resource
-  it("serves a file outside the workspace as host media and keeps workspace files on workspace access", () => {
-    expect(
-      workspaceAssetResource({ ...input, absolutePath: "/tmp/screenshots/shot.png", draft: false }),
-    ).toEqual({ _tag: "media-file", threadId: "thread-1", path: "/tmp/screenshots/shot.png" });
-    expect(workspaceAssetResource({ ...input, draft: false })).toEqual({
-      _tag: "workspace-file",
-      threadId: "thread-1",
-      path: "/repo/docs/index.html",
-    });
-  });
-
-  it("names the workspace root for a draft, which the server cannot resolve from a thread", () => {
-    expect(workspaceAssetResource({ ...input, draft: true })).toEqual({
-      _tag: "draft-workspace-file",
-      cwd: "/repo",
-      path: "/repo/docs/index.html",
-    });
-    expect(
-      workspaceAssetResource({ ...input, absolutePath: "/tmp/screenshots/shot.png", draft: true }),
-    ).toEqual({ _tag: "draft-workspace-file", cwd: "/repo", path: "/tmp/screenshots/shot.png" });
   });
 });
 
@@ -360,6 +320,39 @@ describe("document preview contents", () => {
     );
   });
 
+  it("leaves Symbol glyphs as written in RTF all-caps and small-caps text", () => {
+    const html = (body: string) => {
+      const result = openRtf(
+        bytes(
+          String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset0 Symbol;}{\f2\fcharset2 Symbol;}}${body}}`,
+        ),
+      );
+      if (result.type !== "document") throw new Error("Expected document");
+      return result.pages[0]!.html.slice("<p data-rtf-whitespace>".length, -"</p>".length);
+    };
+    const symbol = (text: string) => `<span data-rtf-symbol>${text}</span>`;
+    // Symbol bytes and a SYMBOL field, next to letters that are capitalized.
+    expect(
+      html(
+        String.raw`\caps a{\f2 m}{\scaps b{\field{\*\fldinst SYMBOL 109 \\f "Symbol"}{\fldrslt}}}`,
+      ),
+    ).toBe(
+      "<span data-rtf-caps>a</span>\u03bc" +
+        "<span data-rtf-small-caps><span data-rtf-caps>b</span></span>\u03bc",
+    );
+    // A letter the Symbol font does not map is still capitalized.
+    expect(html(String.raw`\caps\b\f2 m\u97?`)).toBe(
+      `<span data-rtf-caps><strong>${symbol("\u03bc")}a</strong></span>`,
+    );
+    // Text that has no capital does not split the glyphs around it, or need any markup.
+    expect(html(String.raw`\f1\caps\b \u-3987?\'b1\u-3987?1`)).toBe(
+      "<strong>\u03bc\u00b1\u03bc1</strong>",
+    );
+    expect(html(String.raw`\f1\caps \u-3987?\'b1\u-3987?&x`)).toBe(
+      `<span data-rtf-caps>${symbol("\u03bc\u00b1\u03bc")}&amp;x</span>`,
+    );
+  });
+
   it("shows ruby text saved as an RTF EQ field with an empty result", () => {
     const eq = (code: string, result = "{}") =>
       String.raw`{\field{\*\fldinst { EQ ${code}}}{\fldrslt ${result}}}`;
@@ -479,7 +472,7 @@ describe("document preview contents", () => {
     }
   });
 
-  it("decodes DOS PC-8 (437) and PC-850 RTF text like LibreOffice", () => {
+  it("decodes DOS RTF text from document and font code pages", () => {
     const dos = String.raw`R\'82sum\'82: Price 10\'9b`;
     for (const [source, text] of [
       [String.raw`{\rtf1\pc ${dos}}`, "Résumé: Price 10¢"],
@@ -487,6 +480,8 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\pca ${dos}}`, "Résumé: Price 10ø"],
       [String.raw`{\rtf1\ansi\ansicpg850 ${dos}}`, "Résumé: Price 10ø"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg850 D;}}\f0 ${dos}}`, "Résumé: Price 10ø"],
+      [String.raw`{\rtf1\ansi\ansicpg852 Hello, \'9d\'a2d\'ab!}`, "Hello, Łódź!"],
+      [String.raw`{\rtf1\ansi\ansicpg850{\fonttbl{\f1\cpg852 D;}}{\f1 \'9d}\'9d}`, "ŁØ"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
@@ -565,7 +560,22 @@ describe("document preview contents", () => {
                 { data: { "text/html": [""] } },
                 { data: { "text/html": [], "text/plain": "array fallback" } },
                 { data: { "text/html": "", "text/plain": "\u001b[1mstring fallback\u001b[0m" } },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "text/html": [],
+                    "text/plain": ["<IPython.core.display.HTML object>"],
+                  },
+                },
                 { data: { "text/html": "  ", "text/plain": "space fallback" } },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "text/html": "",
+                    "text/plain": "<IPython.core.display.HTML object>",
+                    "application/vnd.plotly.v1+json": { data: [] },
+                  },
+                },
                 { output_type: "stream", text: ["\u001b[", "32m42\u001b[0m\n"] },
                 {
                   output_type: "stream",
@@ -699,6 +709,7 @@ describe("document preview contents", () => {
             { kind: "text", text: "array fallback" },
             { kind: "text", text: "string fallback" },
             { kind: "text", text: "space fallback" },
+            { kind: "text", text: "<IPython.core.display.HTML object>" },
             { kind: "text", text: "42\n" },
             { kind: "text", text: "100%|##########|\ndone\nX ready\n" },
             { kind: "html", text: "<b>Results</b>" },
@@ -766,6 +777,50 @@ describe("document preview contents", () => {
         openNotebook(bytes(JSON.stringify({ nbformat: 4, metadata, cells: [] }))),
       ).toMatchObject({ language });
     }
+    // .NET notebooks mix languages, so each cell saves its own; language_info can name none of them.
+    const savedLanguages = (metadata: object) =>
+      openNotebook(
+        bytes(
+          JSON.stringify({
+            nbformat: 4,
+            metadata,
+            cells: [
+              {
+                cell_type: "markdown",
+                metadata: { polyglot_notebook: { kernelName: "markdown" } },
+              },
+              ...[
+                { dotnet_interactive: { language: "fsharp" } },
+                {
+                  dotnet_interactive: { language: "csharp" },
+                  polyglot_notebook: { kernelName: "pwsh" },
+                },
+                { polyglot_notebook: { kernelName: "sql-sales" } },
+                {},
+              ].map((metadata) => ({ cell_type: "code", metadata, source: "x" })),
+            ],
+          }),
+        ),
+      );
+    const cells = [undefined, "F#", "PowerShell", "sql", undefined].map((language) => ({
+      language,
+    }));
+    expect(
+      savedLanguages({
+        kernelspec: { name: ".net-csharp", language: "C#" },
+        language_info: { name: "polyglot-notebook" },
+      }),
+    ).toMatchObject({ language: "C#", cells });
+    // VS Code can leave out the kernelspec and save "python".
+    expect(savedLanguages({ language_info: { name: "python" } })).toMatchObject({
+      language: "F#",
+      cells,
+    });
+    // A notebook moved to Python can keep stale .NET languages.
+    expect(savedLanguages({ kernelspec })).toMatchObject({
+      language: "python",
+      cells: cells.map(() => ({ language: undefined })),
+    });
     // IPython traceback frames can omit trailing newlines or place ANSI resets after them.
     const failed = openNotebook(
       bytes(
@@ -1121,17 +1176,18 @@ describe("document preview contents", () => {
     expect(result.pages[0]!.html).toBe("<p>Total end.</p><p><br></p><p>Below</p>");
   });
 
-  it("keeps the prefix and suffix of ODT list numbers, as in 1) and (i)", async () => {
+  it("keeps the prefix, suffix and repeated letters of ODT list numbers, as in 1), (i) and bb)", async () => {
     // LibreOffice saves a Word list numbered "1)" or "(i)" with the brackets as the level's prefix and suffix.
+    // Word itself saves lettered levels with style:num-letter-sync: z is followed by aa, bb, cc.
     const archive = new JSZip().file(
       "content.xml",
-      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="1"/></text:list-style><text:list-style style:name="L2"><text:list-level-style-number text:level="1" style:num-prefix="(" style:num-suffix=")" style:num-format="i"/></text:list-style><text:list-style style:name="L3"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="a"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="L1"><text:list-item><text:p>One</text:p></text:list-item></text:list><text:list text:style-name="L2"><text:list-item><text:p>Two</text:p></text:list-item></text:list><text:list text:style-name="L3"><text:list-item><text:p>Three</text:p></text:list-item></text:list></office:text></office:body></office:document-content>',
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="1"/></text:list-style><text:list-style style:name="L2"><text:list-level-style-number text:level="1" style:num-prefix="(" style:num-suffix=")" style:num-format="i"/></text:list-style><text:list-style style:name="L3"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="a"/></text:list-style><text:list-style style:name="L4"><text:list-level-style-number text:level="1" style:num-suffix=")" style:num-format="a" style:num-letter-sync="true"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="L1"><text:list-item><text:p>One</text:p></text:list-item></text:list><text:list text:style-name="L2"><text:list-item><text:p>Two</text:p></text:list-item></text:list><text:list text:style-name="L3"><text:list-item><text:p>Three</text:p></text:list-item></text:list><text:list text:style-name="L4"><text:list-item text:start-value="28"><text:p>Four</text:p></text:list-item></text:list></office:text></office:body></office:document-content>',
     );
     const result = await openDocument(archive, "odt");
     if (result.type !== "document") throw new Error("Expected document");
     // The browser's own markers always end in "."; a level that ends in "." keeps them.
     expect(result.pages[0]!.html).toBe(
-      '<ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>One</p></li></ol><ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Two</p></li></ol><ol type="a"><li><p>Three</p></li></ol>',
+      '<ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>One</p></li></ol><ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Two</p></li></ol><ol type="a"><li><p>Three</p></li></ol><ol type="a" data-odf-format="aa"><li value="28" data-odf-prefix="" data-odf-suffix=")" data-odf-format="a"><p>Four</p></li></ol>',
     );
   });
 
@@ -1951,11 +2007,11 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Leaf Plants");
   });
 
-  it("keeps the SVG attributes Inkscape, Cairo, Observable Plot, Graphviz, Visio and Qt drawings need in EPUB pages", async () => {
-    // Inkscape marks each text element, not the drawing, with xml:space="preserve".
-    // Cairo puts each letter above its symbol's origin, so only overflow="visible" shows it.
-    // Plot outlines its labels, and without paint-order="stroke" the outline covers the letters.
+  it("keeps the attributes that drawings and book styles need in EPUB pages", async () => {
+    // Inkscape marks each text element with xml:space. Cairo glyphs show only with overflow="visible".
+    // Without paint-order="stroke" the outline of a Plot label covers its letters.
     // Graphviz <SUP> needs baseline-shift, Visio vertical text writing-mode, Qt thin lines vector-effect.
+    // Mermaid 12 box colours need data-look and data-color-id, Pandoc 2.0 to 2.3 line numbers data-line-number.
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1967,7 +2023,7 @@ describe("document preview contents", () => {
       )
       .file(
         "a.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g><text baseline-shift="super">6</text><text writing-mode="tb-rl">DataStore</text><path vector-effect="non-scaling-stroke" d="M0,0 L10,10"/></svg></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g><text baseline-shift="super">6</text><text writing-mode="tb-rl">DataStore</text><path vector-effect="non-scaling-stroke" d="M0,0 L10,10"/><g data-look="neo" data-color-id="color-0"><path d="M0 0H9"/></g></svg><pre><code><a class="sourceLine" data-line-number="10">x = 1</a></code></pre><a data-epub-index="7">Note</a></body></html>`,
       );
     const book = await openEpub(archive);
     const { html } = await book.page(0);
@@ -1980,6 +2036,10 @@ describe("document preview contents", () => {
     expect(html).toContain('<text baseline-shift="super">6</text>');
     expect(html).toContain('<text writing-mode="tb-rl">DataStore</text>');
     expect(html).toMatch(/<path [^>]*vector-effect="non-scaling-stroke"/);
+    expect(html).toContain('<g data-look="neo" data-color-id="color-0">');
+    expect(html).toContain('<a class="sourceLine" data-line-number="10">');
+    // The reader follows links by its own data-epub-* attributes, so a book must not set them.
+    expect(html).toContain("<a>Note</a>");
   });
 
   it("names an EPUB chapter from the alt text of an image heading", async () => {

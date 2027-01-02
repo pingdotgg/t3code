@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { translatableMessage } from "../errors/translatable.ts";
+import { translatableMessage, withI18nMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import {
@@ -10,6 +10,7 @@ import {
   type NodeId,
   type PlanId,
   type ProjectId,
+  type RunAttemptId,
   type RunId,
   type RuntimeRequestId,
   type ThreadId,
@@ -19,9 +20,11 @@ import {
 import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ThreadEnvMode } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
+  OrchestrationV2DispatchCommandError,
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
@@ -47,6 +50,7 @@ import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -185,6 +189,15 @@ export interface SetThreadGroupInput extends ThreadCommandInput {
   readonly expectedGroup?: ThreadGroup | null;
 }
 
+export interface SetThreadCaptainInput extends ThreadCommandInput {
+  readonly captain: boolean;
+}
+
+export interface AssignThreadCaptainInput extends ThreadCommandInput {
+  /** The captain to move it to, or the one to take it back from. */
+  readonly move: { readonly to: ThreadId } | { readonly from: ThreadId };
+}
+
 interface StartThreadBootstrap {
   readonly createThread?: {
     readonly projectId: ProjectId;
@@ -197,6 +210,8 @@ interface StartThreadBootstrap {
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
+    /** Starts the new thread as a captain. */
+    readonly captain?: boolean;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -305,6 +320,7 @@ export interface ResumeThreadQueueInput extends ThreadCommandInput {
 }
 
 export interface PromoteQueuedRunInput extends ThreadCommandInput {
+  readonly restartForSkillAttemptId?: RunAttemptId;
   readonly queuedRunId: RunId;
   readonly targetRunId: RunId;
 }
@@ -729,10 +745,52 @@ export const unarchiveThread = Effect.fn("EnvironmentCommands.unarchiveThread")(
   return yield* simpleThreadCommand("thread.unarchive", input);
 });
 
+const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
+const isOrchestrationV2DispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+
+const SETTLE_BLOCKER_MESSAGES: ReadonlyArray<readonly [string, string]> = [
+  [
+    "is waiting on an approval or question. Answer it before settling.",
+    msg("This thread is waiting on an approval or question. Answer it before settling."),
+  ],
+  [
+    "is still running. Stop it before settling.",
+    msg("This thread is still running. Stop it before settling."),
+  ],
+  [
+    "has a queued message. Send it or remove it from the queue before settling.",
+    msg("This thread has a queued message. Send it or remove it from the queue before settling."),
+  ],
+  [
+    "is still running background agents or commands, and settling would end them.",
+    msg(
+      "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, open the thread to stop them, or snooze it instead.",
+    ),
+  ],
+];
+
+/** Localizes refused `thread.settle` errors, including older servers that prefix the thread id. */
+function localizeSettleThreadError<E>(error: E): E {
+  if (
+    !isOrchestrationV2DispatchCommandError(error) &&
+    !isOrchestrationDispatchCommandError(error)
+  ) {
+    return error;
+  }
+  for (const [needle, localized] of SETTLE_BLOCKER_MESSAGES) {
+    if (error.message.includes(needle)) {
+      return withI18nMessage(error, localized);
+    }
+  }
+  return error;
+}
+
 export const settleThread = Effect.fn("EnvironmentCommands.settleThread")(function* (
   input: SettleThreadInput,
 ) {
-  return yield* simpleThreadCommand("thread.settle", input);
+  return yield* simpleThreadCommand("thread.settle", input).pipe(
+    Effect.mapError(localizeSettleThreadError),
+  );
 });
 
 export const pinThread = Effect.fn("EnvironmentCommands.pinThread")(function* (
@@ -934,6 +992,30 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
   });
 });
 
+export const setThreadCaptain = Effect.fn("EnvironmentCommands.setThreadCaptain")(function* (
+  input: SetThreadCaptainInput,
+) {
+  return yield* dispatch({
+    type: "thread.captain.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    captain: input.captain,
+  });
+});
+
+export const assignThreadCaptain = Effect.fn("EnvironmentCommands.assignThreadCaptain")(function* (
+  input: AssignThreadCaptainInput,
+) {
+  return yield* dispatch({
+    type: "thread.captain.assign",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    ...("to" in input.move
+      ? { captainThreadId: input.move.to }
+      : { captainThreadId: null, expectedCaptainThreadId: input.move.from }),
+  });
+});
+
 // Servers without native resume dispatch command.text verbatim; newer ones clear
 // it when manualContinuationOfRunId is set.
 const MANUAL_CONTINUATION_FALLBACK_TEXT = "Continue where you left off.";
@@ -1007,6 +1089,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
+      ...(bootstrap?.captain === true ? { captain: true } : {}),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,
@@ -1363,6 +1446,9 @@ export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun"
       threadId: input.threadId,
       queuedRunId: input.queuedRunId,
       targetRunId: input.targetRunId,
+      ...(input.restartForSkillAttemptId === undefined
+        ? {}
+        : { restartForSkillAttemptId: input.restartForSkillAttemptId }),
     }),
   );
 });

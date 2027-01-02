@@ -38,13 +38,16 @@ export function findDiffExcerpt(
   if (quoted.length === 0) return null;
   const contents = quoted.map((line) => line.slice(1));
   const partialIndex = truncated && !cutBetweenRows ? quoted.length - 1 : -1;
-  const matchesAt = (index: number) =>
-    quoted.every((text, offset) => {
+  const matchesAt = (index: number) => {
+    for (let offset = 0; offset < quoted.length; offset += 1) {
       const line = lines[index + offset];
-      if (line === undefined || diffChangeMarker(line.change) !== text[0]) return false;
+      if (line === undefined || diffChangeMarker(line.change) !== quoted[offset]![0]) return false;
       const content = contents[offset]!;
-      return offset === partialIndex ? line.content.startsWith(content) : line.content === content;
-    });
+      if (offset === partialIndex) return line.content.startsWith(content);
+      if (line.content !== content) return false;
+    }
+    return true;
+  };
   const span = truncated ? Math.max(quoted.length, expectedLineCount ?? 0) : quoted.length;
   const fitsSpan = (index: number) => index + span <= lines.length;
   let match = nearIndex >= 0 && fitsSpan(nearIndex) && matchesAt(nearIndex) ? nearIndex : -1;
@@ -52,6 +55,8 @@ export function findDiffExcerpt(
     if (match >= 0 && fitsSpan(match) && !fitsSpan(index)) break;
     if (!matchesAt(index)) continue;
     if (match < 0 || Math.abs(index - nearIndex) < Math.abs(match - nearIndex)) match = index;
+    // Later copies are farther away and have less room for the span.
+    if (index >= nearIndex) break;
   }
   return match < 0
     ? null

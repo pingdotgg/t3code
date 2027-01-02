@@ -13,6 +13,8 @@ import type { WrappedMachines } from "./wrappedMachines.ts";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
+/** Every IANA time zone offset is a multiple of this, so a quarter hour is in one local hour. */
+export const QUARTER_HOUR_MS = 900_000;
 
 const DRIVER_FAMILY: Readonly<Record<string, WrappedFamily>> = {
   claudeAgent: "claude",
@@ -248,6 +250,8 @@ interface Sent {
   readonly threadId: string;
   readonly sentAt: number;
   readonly fromPhone: boolean;
+  /** Its device is unknown, so it is left out of shares of prompts. */
+  readonly serverReply: boolean;
   /** False for answers to agents and for slash commands, which buttons also send. */
   readonly typed: boolean;
   readonly family: WrappedFamily;
@@ -270,6 +274,13 @@ interface SpendItem {
   readonly threadId: string;
   readonly model: WrappedModel | undefined;
   readonly usd: number;
+}
+
+interface DaySpend {
+  readonly dayMs: number;
+  readonly usd: number;
+  /** Start and USD of its quarter hours. Older servers only send the whole UTC day. */
+  readonly quarterHours: ReadonlyArray<readonly [at: number, usd: number]> | undefined;
 }
 
 interface Period {
@@ -654,11 +665,21 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const tasks: Task[] = [];
   // Keep the larger USD per (thread, model, provider) when a thread moved between machines.
   const spendByKey = new Map<string, SpendItem>();
-  const spendByThreadDay = new Map<string, { readonly dayMs: number; readonly usd: number }>();
+  const spendByThreadDay = new Map<string, DaySpend>();
   let spendSince = Infinity;
   const dedupe = histories.length > 1;
   // Only another machine's copy is a duplicate: one machine can have two events at one moment.
   const seen = dedupe ? new Set<string>() : null;
+  // The first copy kept can be from an older server, which does not mark replies.
+  const serverReplies = new Set<string>();
+  const promptKey = (threadId: string, at: number) => `${threadId} ${at}`;
+  if (dedupe) {
+    for (const { threads, prompts: sent } of histories) {
+      for (const { t, at, serverReply } of sent) {
+        if (serverReply === 1) serverReplies.add(promptKey(threads[t] ?? "", at));
+      }
+    }
+  }
   for (const history of histories) {
     const own = dedupe ? new Set<string>() : null;
     const isNew = (...parts: ReadonlyArray<string | number>) => {
@@ -674,7 +695,7 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       family,
     }));
     const model = (index: number | undefined) => (index === undefined ? undefined : models[index]);
-    for (const { t, at, f, m, phone, untyped } of history.prompts) {
+    for (const { t, at, f, m, phone, serverReply, untyped } of history.prompts) {
       if (!isNew("prompt", thread(t), at)) continue;
       prompts.push({
         threadId: thread(t),
@@ -682,6 +703,10 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
         family: f,
         model: model(m),
         fromPhone: phone === 1,
+        serverReply:
+          history.marksServerReplies === 1
+            ? serverReply === 1
+            : phone !== 1 && serverReplies.has(promptKey(thread(t), at)),
         typed: untyped !== 1,
       });
     }
@@ -711,11 +736,21 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
           spendByKey.set(key, { threadId, model: named, usd: item.usd });
         }
       }
+      const quartersByDay = new Map<string, Array<readonly [at: number, usd: number]>>();
+      for (const [t, at, usd] of history.spend.byQuarterHour ?? []) {
+        const key = `${thread(t)}\n${Math.floor(at / DAY_MS) * DAY_MS}`;
+        const quarters = quartersByDay.get(key);
+        if (quarters) quarters.push([at, usd]);
+        else quartersByDay.set(key, [[at, usd]]);
+      }
       for (const [t, dayMs, usd] of history.spend.byDay ?? []) {
         const key = `${thread(t)}\n${dayMs}`;
         const existing = spendByThreadDay.get(key);
-        if (!existing || usd > existing.usd) {
-          spendByThreadDay.set(key, { dayMs, usd });
+        const quarterHours = quartersByDay.get(key);
+        // Of two equal copies, only one with quarter hours can be put in the viewer's day.
+        const isFiner = quarterHours !== undefined && existing?.quarterHours === undefined;
+        if (!existing || usd > existing.usd || (usd === existing.usd && isFiner)) {
+          spendByThreadDay.set(key, { dayMs, usd, quarterHours });
         }
       }
     }
@@ -739,7 +774,7 @@ const COMPARED_FROM_MS = Date.parse(COMPARED_FROM);
 
 function spendReport(
   items: ReadonlyArray<SpendItem>,
-  byDay: ReadonlyArray<{ readonly dayMs: number; readonly usd: number }>,
+  byDay: ReadonlyArray<DaySpend>,
   sinceAt: number | null,
   prompts: ReadonlyArray<Prompt>,
   dayOf: (at: number) => string,
@@ -791,10 +826,15 @@ function spendReport(
       : undefined;
 
   const dailySpend = new Map<string, number>();
-  for (const { dayMs, usd } of byDay) {
-    // UTC day start maps directly to its YYYY-MM-DD date.
-    const day = DateTime.formatIsoDateUtc(DateTime.makeUnsafe(dayMs));
+  const addSpend = (day: string, usd: number) =>
     dailySpend.set(day, (dailySpend.get(day) ?? 0) + usd);
+  for (const { dayMs, usd, quarterHours } of byDay) {
+    if (quarterHours) {
+      for (const [at, part] of quarterHours) addSpend(dayOf(at), part);
+    } else {
+      // UTC day start maps directly to its YYYY-MM-DD date.
+      addSpend(DateTime.formatIsoDateUtc(DateTime.makeUnsafe(dayMs)), usd);
+    }
   }
   const [peakDayEntry] = Array.from(dailySpend, ([day, usd]) => ({ day, usd })).sort(
     (a, b) => b.usd - a.usd,
@@ -849,9 +889,7 @@ export function buildWrappedReport(
     hour: "numeric",
     hourCycle: "h23",
   });
-  // Every IANA timezone offset is a multiple of 15 minutes, so timestamps in the same 15-minute
-  // bucket share one local (day, hour). Memoizing avoids tens of thousands of Intl calls.
-  const QUARTER_HOUR_MS = 900_000;
+  // Memoizing by quarter hour avoids tens of thousands of Intl calls.
   const bucketCache = new Map<number, { readonly day: string; readonly hour: number }>();
   const localOf = (at: number) => {
     const bucket = Math.floor(at / QUARTER_HOUR_MS);
@@ -946,13 +984,16 @@ export function buildWrappedReport(
   }
   // Shares of a handful of prompts say nothing.
   if (compared.length >= 50) {
-    const share = (matches: (prompt: (typeof compared)[number]) => boolean) =>
-      compared.filter(matches).length / compared.length;
     const agentMinutes = history.turns.reduce(
       (total, turn) => total + Math.min(turn.endedAt - turn.startedAt, DAY_MS) / 60_000,
       0,
     );
     rank("agentMinutesPerPrompt", "agentMinutesPerPrompt", agentMinutes / compared.length);
+  }
+  const attributed = compared.filter((prompt) => !prompt.serverReply);
+  if (attributed.length >= 50) {
+    const share = (matches: (prompt: Prompt) => boolean) =>
+      attributed.filter(matches).length / attributed.length;
     rank(
       "nightPrompts",
       "night",

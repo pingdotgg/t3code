@@ -55,22 +55,35 @@ export function gitHubLfsMediaUrl(rawUrl: string): string | null {
     : null;
 }
 
-export function gitHubMediaUrl(url: URL): SourceControlMediaUrl | null {
+export function gitHubEnterpriseMediaHost(url: URL, knownHost?: string): string | undefined {
+  const host = knownHost?.trim().toLowerCase();
+  if (!host || GITHUB_CREDENTIALED_MEDIA_HOSTS.has(host) || host.endsWith(".ghe.com")) return;
+  return url.host === host || url.host === `raw.${host}` ? host : undefined;
+}
+
+export function gitHubMediaUrl(url: URL, knownHost?: string): SourceControlMediaUrl | null {
   if (url.protocol !== "https:") return null;
   const host = url.hostname.toLowerCase();
-  if (host === RAW_HOST) return rawFile(`https://${host}${url.pathname}${url.search}`);
+  const enterprise = gitHubEnterpriseMediaHost(url, knownHost);
+  const rawHost = enterprise ? `raw.${enterprise}` : RAW_HOST;
+  if (enterprise ? url.host === rawHost : host === RAW_HOST) {
+    return rawFile(`https://${rawHost}${url.pathname}${url.search}`);
+  }
   if (host === LFS_HOST) return media(`https://${host}${url.pathname}${url.search}`);
-  if (!WEB_HOSTS.has(host)) return null;
+  if (!enterprise && !WEB_HOSTS.has(host)) return null;
   if (
     ATTACHMENT_PATH_PATTERN.test(url.pathname) ||
     LEGACY_ATTACHMENT_PATH_PATTERN.test(url.pathname)
   ) {
-    return media(`https://github.com${url.pathname}`, { kind: "unknown", immutable: true });
+    return media(`https://${enterprise ?? "github.com"}${url.pathname}`, {
+      kind: "unknown",
+      immutable: true,
+    });
   }
   if (gitHubReleaseAsset(url) !== null) return media(`https://github.com${url.pathname}`);
   const repositoryFile = REPOSITORY_FILE_PATTERN.exec(url.pathname);
   return repositoryFile
-    ? rawFile(`https://${RAW_HOST}/${repositoryFile[1]}/${repositoryFile[2]}/${repositoryFile[3]}`)
+    ? rawFile(`https://${rawHost}/${repositoryFile[1]}/${repositoryFile[2]}/${repositoryFile[3]}`)
     : null;
 }
 

@@ -46,6 +46,8 @@ export type ScheduledTaskEditorSession = {
   readonly draft: ScheduledTaskDraft;
   /** Per field, what the server last sent while the draft still matched it. */
   readonly base: ScheduledTaskDraft;
+  /** Fields of `draft` that stay the user's even where they equal `base` again. */
+  readonly kept?: ReadonlySet<PropertyKey> | undefined;
 };
 
 export const scheduledTaskEditorAtom = Atom.make<ScheduledTaskEditorSession | null>(null).pipe(
@@ -113,7 +115,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
       .map((option) => [option.id, option.value]),
     draft.schedule.mode,
     draft.schedule.timeOfDay,
-    draft.schedule.runAt,
+    draft.schedule.mode === "once" ? draft.schedule.runAt : null,
     [...draft.schedule.weekdays].sort((a, b) => a - b),
     draft.schedule.intervalMinutes,
     draft.schedule.maxDeliveryAgeMinutes,
