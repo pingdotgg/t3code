@@ -28,6 +28,7 @@ const requiredFiles = [
   "dist-electron/main.cjs",
   "dist-electron/electron/WindowsForegroundFocusWorker.cjs",
   "dist-electron/preload.cjs",
+  "dist-electron/preview/ViewportPngWorker.cjs",
   "dist-electron/snapShot/GlobalShiftShortcutWorker.cjs",
   "dist-electron/snapShot/RegionSnapShotWorker.cjs",
   "dist-electron/snapShot/SnapShotAccessibilityWorker.cjs",
@@ -38,6 +39,10 @@ const watchedDirectories = [
   {
     directory: "dist-electron/electron",
     files: new Set(["WindowsForegroundFocusWorker.cjs"]),
+  },
+  {
+    directory: "dist-electron/preview",
+    files: new Set(["ViewportPngWorker.cjs"]),
   },
   {
     directory: "dist-electron/snapShot",

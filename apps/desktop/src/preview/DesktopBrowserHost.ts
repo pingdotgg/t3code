@@ -55,6 +55,8 @@ const ANNOTATING_MESSAGE =
 const FOCUS_IDLE = "5 seconds";
 /** How long a screenshot waits for the client to draw its guest at full detail. */
 const CAPTURE_DRAW_WAIT = "1 second";
+/** A stalled native capture still leaves time for CDP within the server's 3 s deadline. */
+const NATIVE_CAPTURE_WAIT = "750 millis";
 /** Most waits settle within a frame or two of this, so a quick one is never prodded. */
 const PAINT_NUDGE_FIRST_MS = 250;
 /** A hidden guest draws no frame of a new document by itself, so the agent's first wait there is prodded soon. */
@@ -82,6 +84,8 @@ export interface DesktopBrowserTabDebugger {
   readonly annotating?: () => boolean;
   /** Paints a base64 PNG's transparent pixels white. */
   readonly flattenScreenshot?: (pngBase64: string) => string;
+  /** Encodes an ordinary viewport capture off the main thread, including the white base. */
+  readonly encodeViewportPng?: (image: Electron.NativeImage) => Promise<string>;
 }
 
 const keyOf = ({ threadId, tabId }: DesktopBrowserTabKey) => `${threadId}\u0000${tabId}`;
@@ -157,6 +161,7 @@ interface AttachedTab {
   readonly debuggee: DesktopBrowserTabDebugger;
   relay: CdpRelayConnection | null;
   navigation: number;
+  viewportOverride: object | null;
   screenshotTurn: { readonly clipped: boolean } | null;
   /** Each keeps the guest painting while whoever queued it still waits, and focused while `held`. */
   readonly waitingScreenshots: Array<{
@@ -303,7 +308,9 @@ export const make = Effect.gen(function* () {
     readonly key: DesktopBrowserTabKey;
     readonly size: { readonly width: number; readonly height: number } | null;
   }>();
-  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  const context = yield* Effect.context<never>();
+  const runFork = Effect.runForkWith(context);
+  const runPromise = Effect.runPromiseWith(context);
   const tabs = new Map<string, AttachedTab>();
   /** Threads whose agent turn runs, by the server's account. */
   const agentTurns = new Set<string>();
@@ -461,6 +468,20 @@ export const make = Effect.gen(function* () {
 
   /** By guest rather than attachment, since reopening DevTools reattaches the same guest. */
   const nativeCaptures = new WeakMap<Electron.WebContents, number>();
+  const captureFrame = async (webContents: Electron.WebContents) => {
+    const inFlight = nativeCaptures.get(webContents) ?? 0;
+    if (inFlight >= PAINT_NUDGE_IN_FLIGHT) return undefined;
+    nativeCaptures.set(webContents, inFlight + 1);
+    try {
+      return await webContents.capturePage();
+    } catch {
+      return undefined;
+    } finally {
+      // Timing out a caller does not cancel the underlying Electron capture.
+      nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);
+    }
+  };
+
   const startNudging = (tab: AttachedTab) => {
     const undrawn = tab.undrawn && tab.agentUsed && !isShown(tab.key);
     tab.nudging ??= runFork(
@@ -499,14 +520,7 @@ export const make = Effect.gen(function* () {
             tab.frameStalled = true;
             syncPainting(tab);
           }
-          const inFlight = nativeCaptures.get(webContents) ?? 0;
-          if (inFlight < PAINT_NUDGE_IN_FLIGHT) {
-            nativeCaptures.set(webContents, inFlight + 1);
-            const settled = () => {
-              nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);
-            };
-            webContents.capturePage().then(settled, settled);
-          }
+          void captureFrame(webContents);
           return nudgePaint(
             tab,
             Math.min(Math.max(delayMs * 2, PAINT_NUDGE_FIRST_MS), PAINT_NUDGE_LONGEST_MS),
@@ -666,7 +680,14 @@ export const make = Effect.gen(function* () {
 
   const relayFor = (tab: AttachedTab) => {
     if (tab.relay) return tab.relay;
-    const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
+    const { webContents, debugger: debuggee, cookiesCleared, encodeViewportPng } = tab.debuggee;
+    const captureViewport = () =>
+      runPromise(
+        Effect.promise(() => captureFrame(webContents)).pipe(
+          Effect.timeout(NATIVE_CAPTURE_WAIT),
+          Effect.orElseSucceed(() => undefined),
+        ),
+      );
     const routeHidden = routeMouseToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
     const routeKeys = routeKeysToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
     // Read when the pointer queue reaches the event: a guest the window shows routes its own input.
@@ -720,6 +741,13 @@ export const make = Effect.gen(function* () {
       // Input can wait its turn or be refused, and a person's press until then is still theirs.
       checkInput();
       if (sessionId === undefined) {
+        // A CDP device override can letterbox the guest. capturePage copies that
+        // surface, while Page.captureScreenshot returns the emulated viewport.
+        if (
+          method === "Emulation.setDeviceMetricsOverride" ||
+          method === "Page.setDeviceMetricsOverride"
+        )
+          tab.viewportOverride = {};
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
           const accept = params["accept"] === true;
@@ -737,6 +765,8 @@ export const make = Effect.gen(function* () {
         }
         if (LEAVE_METHODS.has(method)) tab.leave = { method, params, state: "sent" };
       }
+      // A clear can reply after another set. Only release the override it saw.
+      const viewportOverride = tab.viewportOverride;
       const result = await (method === "Page.getFrameTree" && received !== undefined
         ? debuggee.sendCommand(method, params, sessionId).then((result) => {
             received();
@@ -754,6 +784,13 @@ export const make = Effect.gen(function* () {
           ).finally(() => {
             if (pressSent) tab.relayedPresses -= 1;
           }));
+      if (
+        sessionId === undefined &&
+        tab.viewportOverride === viewportOverride &&
+        (method === "Emulation.clearDeviceMetricsOverride" ||
+          method === "Page.clearDeviceMetricsOverride")
+      )
+        tab.viewportOverride = null;
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
     };
@@ -792,6 +829,7 @@ export const make = Effect.gen(function* () {
             }
           }
           // Waits for focus emulation; insertText and other non-CDP input would not queue behind it.
+          let frame: Electron.NativeImage | undefined;
           const forward = (current?: () => boolean) => {
             const change = tab.focusChange;
             const stale = () => tab.relay !== relay || (current !== undefined && !current());
@@ -799,10 +837,33 @@ export const make = Effect.gen(function* () {
               stale()
                 ? Promise.reject(new Error("The page this screenshot was for has moved on."))
                 : send(method, params, sessionId, received, owner);
+            const capture = () => {
+              // Only plain viewport PNGs have capturePage semantics. Keep clips, other
+              // targets, and all optional CDP behavior on Chromium's implementation.
+              if (
+                !encodeViewportPng ||
+                tab.viewportOverride !== null ||
+                sessionId !== undefined ||
+                params["format"] !== "png" ||
+                Object.keys(params).length !== 1 ||
+                stale()
+              )
+                return sendUnlessStale();
+              // capturePage can copy the frame from before the page's last change. Chromium
+              // answers its own capture only after a new frame, and a JPEG is cheap to encode.
+              return send(method, { format: "jpeg", quality: 0 }, sessionId, received, owner)
+                .then(() => (stale() ? undefined : captureViewport()))
+                .then((image) => {
+                  if (!image || image.isEmpty() || tab.viewportOverride !== null || stale())
+                    return sendUnlessStale();
+                  frame = image;
+                  return undefined;
+                });
+            };
             const run = () =>
               current === undefined || stale()
                 ? sendUnlessStale()
-                : paintUntilAnswered(tab, sendUnlessStale);
+                : paintUntilAnswered(tab, capture);
             return change === null ? run() : change.then(run);
           };
           return method === "Page.captureScreenshot"
@@ -811,11 +872,17 @@ export const make = Effect.gen(function* () {
                 relay,
                 sessionId === undefined && params["clip"] !== undefined,
                 () => owner === undefined || !detachedOwners.has(owner),
-                (current, held) =>
-                  held
+                async (current, held) => {
+                  const result = await (held
                     ? holdFocus(tab, owner, sessionId, () => forward(current))
-                    : forward(current),
-              ).then((result) => flattenScreenshot(result, params))
+                    : forward(current));
+                  // Release the focus and paint holds before encoding. The per-tab
+                  // screenshot queue still preserves the order of captures.
+                  return frame && encodeViewportPng
+                    ? { data: await encodeViewportPng(frame) }
+                    : flattenScreenshot(result, params);
+                },
+              )
             : method === "Page.startScreencast"
               ? holdFocus(tab, owner, sessionId, forward).then(
                   (result) => {
@@ -960,6 +1027,7 @@ export const make = Effect.gen(function* () {
       debuggee,
       relay: null,
       navigation: 0,
+      viewportOverride: null,
       screenshotTurn: null,
       waitingScreenshots: [],
       downloadDirectory: null,
@@ -1057,9 +1125,15 @@ export const make = Effect.gen(function* () {
         if (tab.screenshotTurn?.clipped) {
           // Chromium emulates the old viewport for a clipped capture. If navigation drops
           // its reply, the new document keeps that size even when the webview resizes.
-          void debuggee.debugger
-            .sendCommand("Emulation.clearDeviceMetricsOverride")
-            .catch(() => {});
+          // The next screenshot starts now, and capturePage would not queue behind this clear.
+          const clearing = {};
+          tab.viewportOverride = clearing;
+          void debuggee.debugger.sendCommand("Emulation.clearDeviceMetricsOverride").then(
+            () => {
+              if (tab.viewportOverride === clearing) tab.viewportOverride = null;
+            },
+            () => {},
+          );
         }
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
       },
