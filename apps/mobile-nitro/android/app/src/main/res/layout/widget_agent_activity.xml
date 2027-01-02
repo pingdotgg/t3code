@@ -19,7 +19,7 @@
             android:layout_width="20dp"
             android:layout_height="14dp"
             android:src="@drawable/agent_activity_mark"
-            android:contentDescription="@string/app_name" />
+            android:contentDescription="T3 Code" />
 
         <TextView
             android:id="@+id/activity_widget_summary"
