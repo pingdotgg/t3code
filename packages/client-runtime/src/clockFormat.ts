@@ -44,9 +44,13 @@ function dropFormattersOfAnotherZone(): void {
   dateTimeFormatters.clear();
 }
 
-function formatWithClock(iso: string, year: "numeric" | undefined): string {
+function formatWithClock(
+  iso: string,
+  year: "numeric" | undefined,
+  format: TimestampFormat,
+): string {
   dropFormattersOfAnotherZone();
-  const key = `${clockFormat}:${year ?? ""}`;
+  const key = `${format}:${year ?? ""}`;
   let formatter = dateTimeFormatters.get(key);
   if (formatter === undefined) {
     formatter = new Intl.DateTimeFormat(undefined, {
@@ -55,7 +59,7 @@ function formatWithClock(iso: string, year: "numeric" | undefined): string {
       day: "numeric",
       hour: "numeric",
       minute: "2-digit",
-      ...clockOptions(),
+      ...clockOptions(format),
     });
     dateTimeFormatters.set(key, formatter);
   }
@@ -63,8 +67,15 @@ function formatWithClock(iso: string, year: "numeric" | undefined): string {
   return Number.isNaN(at.getTime()) ? "" : formatter.format(at);
 }
 
-/** "Dec 24, 2026, 3:00 PM" */
-export const formatDateAndTime = (iso: string): string => formatWithClock(iso, "numeric");
+/**
+ * "Dec 24, 2026, 3:00 PM". A component that stays mounted while the setting changes passes the
+ * format it subscribes to, or the React Compiler keeps the old label.
+ */
+export const formatDateAndTime = (iso: string, format: TimestampFormat = clockFormat): string =>
+  formatWithClock(iso, "numeric", format);
 
 /** "Dec 24, 3:00 PM" */
-export const formatShortDateAndTime = (iso: string): string => formatWithClock(iso, undefined);
+export const formatShortDateAndTime = (
+  iso: string,
+  format: TimestampFormat = clockFormat,
+): string => formatWithClock(iso, undefined, format);

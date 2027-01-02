@@ -44,6 +44,7 @@ function UsageLimitRecoveryCardContent(props: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentId: EnvironmentId;
 }) {
+  const timeFormat = useAtomValue(preferencesAtom, (prefs) => prefs.timestampFormat);
   // The date formatters read the setting outside React.
   useAtomValue(preferencesAtom, (preferences) => preferences.timestampFormat);
   const theme = useTheme();
@@ -92,7 +93,7 @@ function UsageLimitRecoveryCardContent(props: {
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
   const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const resetDate = shownAt ? formatShortDateAndTime(shownAt) : null;
+  const resetDate = shownAt ? formatShortDateAndTime(shownAt, timeFormat) : null;
   const resetText = retryPending
     ? m(msg("Waiting to retry."))
     : resetDate === null

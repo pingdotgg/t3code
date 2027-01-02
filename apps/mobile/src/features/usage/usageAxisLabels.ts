@@ -1,4 +1,5 @@
 import { clockOptions, getClockFormat } from "@t3tools/client-runtime/clock-format";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { formatDayShort, formatHourShort } from "@t3tools/shared/usageFormat";
 
 import { DEFAULT_LOCALE } from "../../i18n/locales";
@@ -18,9 +19,14 @@ export function usageAxisDayLabel(day: string, locale: string): string {
 }
 
 /** Hour in the UI language, with the zone name on a repeated fall-back hour like the shared one. */
-export function usageAxisHourLabel(hourStart: string, locale: string, timeZone?: string): string {
+export function usageAxisHourLabel(
+  hourStart: string,
+  locale: string,
+  timeZone?: string,
+  format: TimestampFormat = getClockFormat(),
+): string {
   if (locale === DEFAULT_LOCALE) {
-    return formatHourShort(hourStart, timeZone, getClockFormat() !== "24-hour");
+    return formatHourShort(hourStart, timeZone, format !== "24-hour");
   }
   const instant = new Date(hourStart);
   if (Number.isNaN(instant.getTime())) return hourStart;
@@ -40,7 +46,7 @@ export function usageAxisHourLabel(hourStart: string, locale: string, timeZone?:
   return new Intl.DateTimeFormat(locale, {
     ...zone,
     hour: "numeric",
-    ...clockOptions(),
+    ...clockOptions(format),
     ...(isRepeatedHour ? { timeZoneName: "short" as const } : {}),
   }).format(instant);
 }

@@ -171,6 +171,7 @@ export function ResetCredits(props: {
 }
 
 export function UsageAccountScreen() {
+  const timeFormat = useAtomValue(preferencesAtom, (prefs) => prefs.timestampFormat);
   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
@@ -241,7 +242,7 @@ export function UsageAccountScreen() {
               <Text fontSize={14} color={theme.secondary}>
                 {m(
                   msg`Resets ${{
-                    time: formatDateAndTime(window.resetsAt),
+                    time: formatDateAndTime(window.resetsAt, timeFormat),
                   }}`,
                 )}
               </Text>

@@ -17,9 +17,12 @@ function systemUses24HourClock() {
 const clockFormatOf = (preferences: Atom.Type<typeof mobilePreferencesAtom>): TimestampFormat =>
   (AsyncResult.isSuccess(preferences) ? preferences.value.timestampFormat : undefined) ?? "locale";
 
+/** General's Time format, for labels that must follow it while they are on screen. */
+export const useTimestampFormat = () => useAtomValue(mobilePreferencesAtom, clockFormatOf);
+
 export function useMessageTimeFormatter() {
   const locale = useFormattingLocale();
-  const clockFormat = useAtomValue(mobilePreferencesAtom, clockFormatOf);
+  const clockFormat = useTimestampFormat();
   const [is24Hour, setIs24Hour] = useState(systemUses24HourClock);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh the native clock preference when Android returns to the foreground.
   useEffect(() => {

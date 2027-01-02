@@ -1,3 +1,4 @@
+import { useTimestampFormat } from "../threads/useMessageTimeFormatter";
 import { formatDateAndTime } from "@t3tools/client-runtime/clock-format";
 import {
   saveMobilePreferences,
@@ -785,6 +786,7 @@ type AccountScreenProps = StaticScreenProps<{
 }>;
 
 export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
+  const timeFormat = useTimestampFormat();
   const insets = useSafeAreaInsets();
   const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
@@ -862,7 +864,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               {window.resetsAt ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   <T>
-                    Resets <Var>{formatDateAndTime(window.resetsAt)}</Var>
+                    Resets <Var>{formatDateAndTime(window.resetsAt, timeFormat)}</Var>
                   </T>
                 </Text>
               ) : null}

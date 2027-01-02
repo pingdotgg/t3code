@@ -1675,8 +1675,7 @@ function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
 }
 
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
-  // The date formatters read the setting outside React.
-  useAtomValue(preferencesAtom, (preferences) => preferences.timestampFormat);
+  const timeFormat = useAtomValue(preferencesAtom, (prefs) => prefs.timestampFormat);
   const theme = useTheme();
   const m = useMessages();
   const { copyWorkRow } = useActions();
@@ -1685,7 +1684,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const warning = item.failure.class === "usage_limit";
   const resetAt = item.failure.resetAt;
   const resetTime = resetAt
-    ? `${formatShortDateAndTime(resetAt)} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
+    ? `${formatShortDateAndTime(resetAt, timeFormat)} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
     : null;
   const label = warning
     ? resetTime
@@ -1708,7 +1707,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
           {label}
         </Text>
         <Text fontSize={12} color={theme.muted}>
-          {formatShortDateAndTime(props.row.createdAt)}
+          {formatShortDateAndTime(props.row.createdAt, timeFormat)}
         </Text>
       </View>
       {warning ? null : (

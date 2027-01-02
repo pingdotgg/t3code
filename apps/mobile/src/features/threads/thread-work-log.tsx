@@ -1,3 +1,4 @@
+import { useTimestampFormat } from "./useMessageTimeFormatter";
 import { formatDateAndTime, formatShortDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
@@ -1237,6 +1238,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         })
       : NOT_SIGNED_IN,
   );
+  const timeFormat = useTimestampFormat();
   const noticeSettings = useAtomValue(
     signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
       ? serverEnvironment.settingsValueAtom(props.environmentId)
@@ -1267,7 +1269,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     const resetAt = failureItem.failure.resetAt;
     // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
     const resetTime = resetAt
-      ? `${formatShortDateAndTime(resetAt)} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
+      ? `${formatShortDateAndTime(resetAt, timeFormat)} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
       : null;
     const label = warning
       ? resetTime
@@ -1308,10 +1310,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </Text>
             ) : null}
             <Text
-              accessibilityLabel={formatDateAndTime(row.createdAt)}
+              accessibilityLabel={formatDateAndTime(row.createdAt, timeFormat)}
               className="shrink-0 text-xs text-foreground-muted"
             >
-              {formatShortDateAndTime(row.createdAt)}
+              {formatShortDateAndTime(row.createdAt, timeFormat)}
             </Text>
           </View>
           {!warning ? (
