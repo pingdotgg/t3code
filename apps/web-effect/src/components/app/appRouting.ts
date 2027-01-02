@@ -1,4 +1,5 @@
 import { visibilityParentKey } from "@t3tools/client-runtime/state/thread-tag-filter";
+import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -95,45 +96,62 @@ export type UnlistedThread = typeof UnlistedThread.Type;
  */
 export const unlistedThreadStates = (ref: ScopedThreadRef): Stream.Stream<UnlistedThread> =>
   Stream.unwrap(
-    Effect.map(Effect.serviceOption(EnvironmentThreads.EnvironmentThreads), (threads) =>
-      Option.match(threads, {
-        onNone: () => Stream.empty,
-        onSome: (service) =>
-          service.changes(ref).pipe(
-            Stream.map((state): UnlistedThread => {
-              const thread = Option.getOrNull(Option.map(state.data, (data) => data.thread));
-              const error = Option.getOrNull(state.error)?.message ?? null;
-              const status =
-                state.status === "deleted"
-                  ? "missing"
-                  : thread === null
-                    ? error === null
-                      ? "loading"
-                      : "failed"
-                    : thread.deletedAt !== null || thread.archivedAt !== null
-                      ? "missing"
-                      : "ready";
-              return {
-                environmentId: ref.environmentId,
-                threadId: ref.threadId,
-                status,
-                projectId: thread?.projectId ?? null,
-                title: thread?.title ?? null,
-                error: status === "failed" ? error : null,
-                visibilityParent:
-                  thread === null ? null : visibilityParentKey(ref.environmentId, thread),
-              };
-            }),
-            Stream.changesWith(
-              (a, b) =>
-                a.status === b.status &&
-                a.projectId === b.projectId &&
-                a.title === b.title &&
-                a.error === b.error &&
-                a.visibilityParent === b.visibilityParent,
+    Effect.map(
+      Effect.all([
+        Effect.serviceOption(EnvironmentThreads.EnvironmentThreads),
+        Effect.serviceOption(EnvironmentShells.EnvironmentShells),
+      ]),
+      ([threads, shells]) =>
+        Option.match(threads, {
+          onNone: () => Stream.empty,
+          onSome: (service) =>
+            Stream.zipLatest(
+              service.changes(ref),
+              Option.match(shells, {
+                onNone: () => Stream.make(undefined),
+                onSome: (shells) =>
+                  shells.changes(ref.environmentId).pipe(
+                    Stream.map((shell) => shell.removedAt.get(ref.threadId)),
+                    Stream.changes,
+                  ),
+              }),
+            ).pipe(
+              Stream.map(([state, removedAt]): UnlistedThread => {
+                const thread = Option.getOrNull(Option.map(state.data, (data) => data.thread));
+                const error = Option.getOrNull(state.error)?.message ?? null;
+                // The list can hear of a removal before this load does, as after a replaced connection.
+                const removed = removedAt !== undefined && state.sequence <= removedAt;
+                const status =
+                  state.status === "deleted" || removed
+                    ? "missing"
+                    : thread === null
+                      ? error === null
+                        ? "loading"
+                        : "failed"
+                      : thread.deletedAt !== null || thread.archivedAt !== null
+                        ? "missing"
+                        : "ready";
+                return {
+                  environmentId: ref.environmentId,
+                  threadId: ref.threadId,
+                  status,
+                  projectId: thread?.projectId ?? null,
+                  title: thread?.title ?? null,
+                  error: status === "failed" ? error : null,
+                  visibilityParent:
+                    thread === null ? null : visibilityParentKey(ref.environmentId, thread),
+                };
+              }),
+              Stream.changesWith(
+                (a, b) =>
+                  a.status === b.status &&
+                  a.projectId === b.projectId &&
+                  a.title === b.title &&
+                  a.error === b.error &&
+                  a.visibilityParent === b.visibilityParent,
+              ),
             ),
-          ),
-      }),
+        }),
     ),
   );
 
