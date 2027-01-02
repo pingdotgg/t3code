@@ -395,6 +395,7 @@ import { usePanelAnimationSettings } from "../../panelAnimations";
 import { readHostEnvironmentId } from "../../state/primaryEnvironment";
 import {
   readEnvironmentScope,
+  readEnvironmentScopeDenied,
   readPreparedConnection,
   useEnvironmentScope,
   usePreparedConnection,
@@ -4230,7 +4231,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) {
       return true;
     }
-    if (!canStorePastedSecrets) return false;
+    // Before the session is known, as while the server starts, the key waits to be secured.
+    if (
+      !canStorePastedSecrets &&
+      (!supportsPastedSecretFiles ||
+        readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope))
+    ) {
+      return false;
+    }
     setPendingKeys(
       (current) => appendPendingKeys(current, paste.secrets),
       requiresSelections ? composerDraftTargetKey : attachmentTargetKey,
