@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import {
+  curatedProviderFailureMessage,
   knownProviderFailureMessage,
   makeProviderFailure,
   makeProviderFailureTurnItem,
@@ -157,6 +158,10 @@ it("explains ACP sign-in and MCP startup failures without exposing agent details
     "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
   );
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
+  assert.equal(
+    curatedProviderFailureMessage(sessionOpenFailure(-32603)),
+    "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
+  );
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603, "fetch failed")));
   const details = "MCP private-name initialize failed: HTTP 401: private details";
   for (const method of ["session/new", "session/load", "session/resume", "session/fork"]) {
