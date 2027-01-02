@@ -210,10 +210,14 @@ function normalizeKeyToken(token: string): string {
 
 /** Whether T3 Code can write this shortcut to a Niri or Hyprland config. */
 export function isCaptureConfigShortcut(shortcut: KeybindingShortcut): boolean {
+  const isFunctionKey = /^f(?:[1-9]|1[0-9]|2[0-4])$/.test(shortcut.key);
   return (
     !shortcut.modKey &&
-    /^(?:[a-z0-9]|f(?:[1-9]|1[0-9]|2[0-4]))$/.test(shortcut.key) &&
-    (shortcut.ctrlKey || shortcut.altKey || shortcut.metaKey)
+    (isFunctionKey || /^[a-z0-9]$/.test(shortcut.key)) &&
+    (shortcut.ctrlKey ||
+      shortcut.altKey ||
+      shortcut.metaKey ||
+      (shortcut.shiftKey && isFunctionKey))
   );
 }
 

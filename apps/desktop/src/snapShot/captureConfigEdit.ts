@@ -7,7 +7,9 @@ export type CaptureConfigFormat = "niri" | "hyprland" | "hyprland-lua";
 export function captureConfigKeys(input = "Ctrl+Shift+2") {
   const keys = parseKeybindingShortcut(input.replace(/super/gi, "meta"));
   if (!keys || !isCaptureConfigShortcut(keys))
-    throw new Error("Choose a letter, number, or function key with Ctrl, Alt, or Super.");
+    throw new Error(
+      "Choose a letter, number, or function key with Ctrl, Alt, or Super, or a function key with Shift.",
+    );
   const modifiers = [
     keys.ctrlKey && "Ctrl",
     keys.altKey && "Alt",
@@ -208,6 +210,8 @@ export function editCaptureConfig(
     return { after: removeNodes(source, existing), shortcut };
   }
   const keys = captureConfigKeys(requestedKeys ?? existing[0]?.keys).label;
+  if (keys === "Shift+F10")
+    throw new Error("Shift+F10 opens context menus. Choose another shortcut.");
   if (existing.length === 1 && sameKeys(existing[0]!.keys, keys))
     return { after: source, shortcut: keys };
   let after = removeNodes(source, existing);

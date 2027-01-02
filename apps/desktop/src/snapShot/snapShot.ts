@@ -77,8 +77,11 @@ export function snapShotShortcutSystemConflict(shortcut: SnapShotKeyChord): stri
   ].filter(Boolean).length;
   if (modifierCount !== 1) return null;
   const key = shortcut.key.toLowerCase();
-  if (shortcut.shiftKey && !/^f(?:[1-9]|1\d|2[0-4])$/.test(key)) {
-    return "Shift combinations are used for typing and text selection. Add another modifier.";
+  if (shortcut.shiftKey) {
+    if (key === "f10") return "Shift+F10 opens context menus.";
+    return /^f(?:[1-9]|1\d|2[0-4])$/.test(key)
+      ? null
+      : "Shift combinations are used for typing and text selection. Add another modifier.";
   }
   if (shortcut.modKey) {
     const action = COMMON_MOD_ACTIONS[key];
