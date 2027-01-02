@@ -155,6 +155,8 @@ export const ChatImageAttachment = Schema.Struct({
   mimeType: TrimmedNonEmptyString.check(Schema.isMaxLength(100), Schema.isPattern(/^image\//i)),
   sizeBytes: NonNegativeInt.check(Schema.isLessThanOrEqualTo(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES)),
   source: Schema.optional(SnapShotSource),
+  /** Read by the server when the image is sent, so clients reserve its space before it loads. */
+  imageDimensions: Schema.optional(Schema.Struct({ width: PositiveInt, height: PositiveInt })),
 });
 export type ChatImageAttachment = typeof ChatImageAttachment.Type;
 

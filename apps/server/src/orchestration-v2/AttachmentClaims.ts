@@ -15,6 +15,7 @@ import {
   planAttachmentClaim,
   resolveAttachmentPath,
 } from "../attachmentStore.ts";
+import { readImageDimensionsFromHeader } from "../assets/MediaFile.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 
@@ -159,7 +160,14 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
             const extracted = yield* documents.ensure(claim.finalPath);
             if (extracted) claimedPaths.push(extracted);
           }
-          return normalized;
+          if (attachment.type !== "image") return normalized;
+          // The reader refuses a path through a symlink, such as a linked data folder.
+          const imageDimensions = yield* fileSystem.realPath(claim.finalPath).pipe(
+            Effect.flatMap(readImageDimensionsFromHeader),
+            Effect.orElseSucceed(() => null),
+          );
+          // Set either way, so a size the client sent is never stored.
+          return { ...normalized, imageDimensions: imageDimensions ?? undefined };
         }),
       { concurrency: 1 },
     ).pipe(Effect.onError(() => releaseClaimedAttachments(claimedPaths)));
