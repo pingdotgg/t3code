@@ -65,8 +65,7 @@ export function buildMenuItems(
   const hasOpenPr = gitStatus.pr?.state === "open";
   const isBehind = gitStatus.behindCount > 0;
   const canCommit = !isBusy && hasChanges;
-  const canPush =
-    !isBusy && hasBranch && !hasChanges && !isBehind && gitStatus.aheadCount > 0 && hasOriginRemote;
+  const canPush = !isBusy && hasBranch && !isBehind && gitStatus.aheadCount > 0 && hasOriginRemote;
   const canCreatePr =
     !isBusy &&
     hasBranch &&
@@ -345,9 +344,6 @@ export function getGitActionDisabledReason(
   if (item.id === "push") {
     if (!hasBranch) {
       return resolve(msg("Detached HEAD: checkout a branch before pushing."));
-    }
-    if (hasChanges) {
-      return resolve(msg("Commit or stash local changes before pushing."));
     }
     if (isBehind) {
       return resolve(msg("Branch is behind upstream. Pull/rebase before pushing."));
