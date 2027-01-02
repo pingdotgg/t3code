@@ -21,6 +21,9 @@ const statKey = (ref: PullRequestRef) =>
     ref.number,
   ]);
 
+const exactStatKey = (ref: PullRequestRef) =>
+  JSON.stringify(["pull-request-stat", ref.projectId, ref.host ?? "", ref.repository, ref.number]);
+
 export function persistPullRequestStats(): QueryPersistence<PullRequestListStatsResult> {
   const row = persistQuery(PullRequestDiffStat);
   return {
@@ -29,7 +32,15 @@ export function persistPullRequestStats(): QueryPersistence<PullRequestListStats
         const [, input] = yield* Schema.decodeEffect(requestKey)(key);
         const rows = yield* Effect.forEach(
           input.refs,
-          (ref) => row.load(environmentId, statKey(ref)),
+          (ref) => {
+            const key = statKey(ref);
+            const saved = row.load(environmentId, key);
+            // Rows saved before keys ignored capitals sit under the request's own spelling.
+            const exact = exactStatKey(ref);
+            return exact === key
+              ? saved
+              : Effect.filterOrElse(saved, Option.isSome, () => row.load(environmentId, exact));
+          },
           { concurrency: "unbounded" },
         );
         const stats = rows.flatMap((value) => (Option.isSome(value) ? [value.value] : []));

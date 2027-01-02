@@ -46,6 +46,14 @@ describe("query persistence", () => {
       JSON.stringify(["listStats", { refs: [{ projectId, host, repository, number: 7 }] }]);
     const stat = { projectId, host: "github.com", repository: "Org/Repo", number: 7, deletions: 3 };
     return Effect.gen(function* () {
+      // A row saved before keys ignored capitals stays readable under its own spelling.
+      records.set(
+        `${env}:${JSON.stringify(["pull-request-stat", projectId, "github.com", "Org/Repo", 7])}`,
+        JSON.stringify({ ...stat, additions: 5 }),
+      );
+      expect(yield* stats.load(env, key("github.com", "Org/Repo"))).toEqual(
+        Option.some({ stats: [{ ...stat, additions: 5 }] }),
+      );
       // The server answers in its project's spelling, whatever the request used.
       yield* stats.save(env, key("GitHub.com", "org/repo"), {
         stats: [{ ...stat, additions: 12 }],
@@ -59,7 +67,7 @@ describe("query persistence", () => {
       expect(yield* stats.load(env, key("GitHub.com", "org/repo"))).toEqual(
         Option.some({ stats: [{ ...stat, additions: 20 }] }),
       );
-      expect(records.size).toBe(1);
+      expect(records.size).toBe(2);
     }).pipe(Effect.provideService(EnvironmentQueryStore, store(records)));
   });
 });
