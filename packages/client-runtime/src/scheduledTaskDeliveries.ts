@@ -69,6 +69,14 @@ export interface WebhookDeliveryBlock {
   readonly text: string;
 }
 
+/** What the prompt's block is called. A run that failed to start never sent it. */
+export function webhookPromptTitle(
+  delivery: Pick<ScheduledTaskWebhookDelivery, "outcome" | "pendingWindow">,
+): string {
+  if (delivery.pendingWindow) return msg("Scheduled run");
+  return delivery.outcome === "dispatch_failed" ? msg("Prompt") : msg("Prompt sent to the agent");
+}
+
 /** Everything the server kept about one request, in reading order. */
 export function webhookDeliveryBlocks(
   delivery: ScheduledTaskWebhookDelivery,
@@ -83,7 +91,7 @@ export function webhookDeliveryBlocks(
     ...(delivery.error ? [block("error", msg("Reason"), delivery.error)] : []),
     block(
       "prompt",
-      delivery.pendingWindow ? msg("Scheduled run") : msg("Prompt sent to the agent"),
+      webhookPromptTitle(delivery),
       delivery.renderedPrompt ??
         resolve(
           delivery.pendingWindow

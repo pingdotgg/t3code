@@ -104,6 +104,7 @@ import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import {
   type SettingsTarget,
   settingsTargetsAtom,
+  selectOnlySettingsEnvironment,
   SettingsFilterBar,
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
@@ -1607,7 +1608,10 @@ function WebhookScheduleDetails(props: {
               label={m(msg("Change in Sharing & access"))}
               tone="text"
               compact
-              onPress={() => navigation.push("Access")}
+              onPress={() => {
+                selectOnlySettingsEnvironment(environmentId);
+                navigation.push("Access");
+              }}
             />
           ) : null}
           <Button

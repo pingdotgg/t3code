@@ -1690,7 +1690,9 @@ function WebhookScheduleDetails({
               label={gt`Change in Sharing & access`}
               tone="text"
               size="compact"
-              onPress={() => pushSettingsPage(navigation, "SettingsAccess")}
+              onPress={() =>
+                pushSettingsPage(navigation, "SettingsAccess", { scope: environmentId })
+              }
             />
           ) : null}
           <Button

@@ -1,4 +1,7 @@
-import { webhookDeliveryLabel } from "@t3tools/client-runtime/scheduled-task-deliveries";
+import {
+  webhookDeliveryLabel,
+  webhookPromptTitle,
+} from "@t3tools/client-runtime/scheduled-task-deliveries";
 import { SCHEDULED_TASK_RUN_STATUS_LABELS } from "@t3tools/client-runtime/scheduled-task-runs";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -1263,9 +1266,7 @@ function WebhookDeliveriesDialog({
                   {selected.error}
                 </p>
               ) : null}
-              <DeliveryBlock
-                title={selected.pendingWindow ? gt`Scheduled run` : gt`Prompt sent to the agent`}
-              >
+              <DeliveryBlock title={messages(webhookPromptTitle(selected))}>
                 {selected.renderedPrompt ??
                   (selected.pendingWindow
                     ? gt`Run scheduled when the window closes; no run started yet.`
