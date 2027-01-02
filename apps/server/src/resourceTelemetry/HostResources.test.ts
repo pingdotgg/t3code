@@ -991,6 +991,27 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  // An agent reading a CD through raw SCSI commands stalls its cgroup while every disk is idle.
+  it.effect("reports the agents' I/O pressure only while a disk is busy", () =>
+    Effect.gen(function* () {
+      expect((yield* readPressure).io).toBe("none");
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* readPressure).io).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/sys/fs/cgroup/agents/io.pressure": ["full avg10=80.00 avg60=75.00\n"],
+          "/proc/diskstats": [
+            " 259 0 nvme0n1 900 0 7200 300 800 0 6400 500 0 1000 800\n",
+            " 259 0 nvme0n1 900 0 7200 300 800 0 6400 500 0 1000 800\n",
+            " 259 0 nvme0n1 9900 0 79200 3300 8800 0 70400 5500 0 6000 8800\n",
+          ],
+        }),
+      ),
+    ),
+  );
+
   // Docker without systemd: no agents slice, and /proc/pressure is the whole host's.
   it.effect("grades a container's own memory and I/O pressure, not the host's", () =>
     Effect.gen(function* () {
