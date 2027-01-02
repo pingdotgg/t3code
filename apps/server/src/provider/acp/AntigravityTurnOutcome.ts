@@ -400,6 +400,7 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly restartsRuntime?: true;
     }
   | undefined {
   const { stopReason } = result;
@@ -420,14 +421,17 @@ function turnFailure(
     step?.onlyUserInput === true &&
     !step.reachedModel
   ) {
-    return reusable(
-      makeProviderFailure({
-        class: "provider_error",
-        message:
-          "Antigravity ended the turn without contacting the model. T3 Code will restart the agent; send your message again to continue.",
-        retryable: true,
-      }),
-    );
+    return {
+      ...reusable(
+        makeProviderFailure({
+          class: "provider_error",
+          message:
+            "Antigravity ended the turn without contacting the model. T3 Code will restart the agent; send your message again to continue.",
+          retryable: true,
+        }),
+      ),
+      restartsRuntime: true,
+    };
   }
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
   if (errorText === undefined && stopReason !== "refusal") return undefined;

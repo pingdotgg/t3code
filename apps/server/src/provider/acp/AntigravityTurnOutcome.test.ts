@@ -616,13 +616,16 @@ describe("watchAntigravityPromptOutcome", () => {
       // context canceled and resolves session/prompt with only USER_INPUT and no output.
       assert.deepEqual(
         yield* turn([[USER_INPUT, input]], { stopReason: "end_turn" }, { receivedOutput: false }),
-        reusable({
-          class: "provider_error",
-          message:
-            "Antigravity ended the turn without contacting the model. T3 Code will restart the agent; send your message again to continue.",
-          code: null,
-          retryable: true,
-        }),
+        {
+          ...reusable({
+            class: "provider_error",
+            message:
+              "Antigravity ended the turn without contacting the model. T3 Code will restart the agent; send your message again to continue.",
+            code: null,
+            retryable: true,
+          }),
+          restartsRuntime: true,
+        },
       );
       // Local replies, reported usage, inactivity-retired prompts, and steers after a
       // model reply must not trip the silent-drop check.

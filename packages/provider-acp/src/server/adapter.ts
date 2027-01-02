@@ -479,6 +479,8 @@ interface AcpPromptOutcomeFailure {
   readonly threadDisposition: "reusable" | "broken";
   /** The native session can carry on: the turn resends this prompt once before failing. */
   readonly resumeWith?: string;
+  /** The process cannot answer again, so it restarts even though that ends its live work. */
+  readonly restartsRuntime?: true;
 }
 
 type AcpPromptOutcomeCheck = (
@@ -12905,14 +12907,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     return;
                   }
                   // The agent still takes prompts after these errors, and a restart ends its commands.
+                  const restartsRuntime =
+                    maxRuntimeAgeBeforeTurnMillis !== undefined &&
+                    hiddenFailure?.restartsRuntime === true;
                   const keepsRunningCommands =
-                    hiddenFailure?.threadDisposition === "reusable" && (yield* hasRunningCommands);
+                    hiddenFailure?.threadDisposition === "reusable" &&
+                    !restartsRuntime &&
+                    (yield* hasRunningCommands);
                   // A blank reply left the session intact, and a restart ends its dev servers. Other
                   // live work, such as a scheduled wake, also ends with the process.
                   if (
                     hiddenFailure !== undefined &&
                     hiddenFailure.blankReply !== true &&
-                    !(hiddenFailure.threadDisposition === "reusable" && (yield* hasLiveWork))
+                    (restartsRuntime ||
+                      !(hiddenFailure.threadDisposition === "reusable" && (yield* hasLiveWork)))
                   ) {
                     yield* requireRuntimeRestart;
                   }
