@@ -212,6 +212,7 @@ import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptSt
 import { idleCompactionWindow, isStaleReturnCompaction } from "./IdleCompaction.ts";
 import {
   ContextHandoffServiceV2,
+  isHandoffSourceRun,
   readForkHistoryItems,
   readInheritedHandoffItems,
   readSideChatDigest,
@@ -476,6 +477,9 @@ export class OrchestratorThreadMovedError extends Schema.TaggedError<Orchestrato
       : `This thread is moving to ${this.label}.`;
   }
 }
+
+const isMovingOrMoved = ({ handoff }: Pick<OrchestrationV2AppThread, "handoff">) =>
+  handoff?.state === "departing" || handoff?.state === "departed";
 
 export class OrchestratorThreadAboveModeLimitError extends Schema.TaggedError<OrchestratorThreadAboveModeLimitError>()(
   "OrchestratorThreadAboveModeLimitError",
@@ -2191,16 +2195,6 @@ function rootProviderThreadsForProvider(
         (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0) ||
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
     );
-}
-
-function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
-  return (
-    run.status === "completed" ||
-    run.status === "failed" ||
-    run.status === "interrupted" ||
-    // A queued request cancelled before it started never reached any provider.
-    (run.status === "cancelled" && run.startedAt !== null)
-  );
 }
 
 /** Each source model once, ordered by last use, so the model that ran last sits next to the target. */
@@ -5206,6 +5200,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: updatedTask,
     });
 
+    const handoff = projection.thread.handoff;
+    if (
+      command.type === "delegated_task.completion-delivery.dispose" &&
+      handoff?.state === "departed" &&
+      parentRun?.delegatedCompletion?.delivery?.taskIds.includes(task.id)
+    ) {
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.parentThreadId,
+        runId: parentRun.id,
+        providerInstanceId: parentRun.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: idAllocator.derive.runSignalTurnItem({
+            runId: parentRun.id,
+            signal: `result-not-sent:${task.id}`,
+          }),
+          threadId: command.parentThreadId,
+          runId: parentRun.id,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: yield* nextTurnItemOrdinal(projection),
+          type: "system_notice",
+          status: "completed",
+          title: `Result may not have reached ${handoff.label}`,
+          message: `The result of "${task.title ?? "a delegated task"}" may not have reached ${handoff.label}. It is kept in this copy.`,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+
     return parentRun === undefined
       ? undefined
       : yield* removeFromDelivery({
@@ -8078,18 +8108,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
       }
-      // Disposal emits whole runs and tasks. Reuse what this command already wrote so it cannot
-      // put a run back in the queue or undo the interrupt.
-      const runs = yield* holdRunAwaitingCapture(archive.runs);
-      yield* disposeAllDelegatedCompletionCohorts({
-        command,
-        events,
-        projection: {
-          runs: runs.map((run) => cancelledRuns.get(run.id) ?? interruptedRuns.get(run.id) ?? run),
-          subagents: archive.subagents.map((task) => interruptedTasks.get(task.id) ?? task),
-        },
-        now,
-      });
+      // A moving or moved thread still owes its results to the copy that continues.
+      if (!isMovingOrMoved(thread)) {
+        // Disposal emits whole runs and tasks. Reuse what this command already wrote so it cannot
+        // put a run back in the queue or undo the interrupt.
+        const runs = yield* holdRunAwaitingCapture(archive.runs);
+        yield* disposeAllDelegatedCompletionCohorts({
+          command,
+          events,
+          projection: {
+            runs: runs.map(
+              (run) => cancelledRuns.get(run.id) ?? interruptedRuns.get(run.id) ?? run,
+            ),
+            subagents: archive.subagents.map((task) => interruptedTasks.get(task.id) ?? task),
+          },
+          now,
+        });
+      }
     }
     if (command.type === "thread.archive" || command.type === "thread.settle") {
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
@@ -20112,7 +20147,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const cohort = input.parentRun?.delegatedCompletion;
     if (
       input.parentRun === undefined ||
-      input.parentProjection.thread.archivedAt !== null ||
+      (input.parentProjection.thread.archivedAt !== null &&
+        !isMovingOrMoved(input.parentProjection.thread)) ||
       input.parentProjection.thread.deletedAt !== null ||
       (cohort !== undefined && cohort.disposition !== "open")
     ) {
@@ -22771,6 +22807,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.type === "notification.delivery.accept" ||
+      // A move that failed while its thread was archived left results to deliver here.
+      command.type === "thread.unarchive" ||
       // A restart or cancellation can reserve a new wake for a sibling.
       ((command.type === "message.dispatch" ||
         command.type === "queued-run.cancel" ||
