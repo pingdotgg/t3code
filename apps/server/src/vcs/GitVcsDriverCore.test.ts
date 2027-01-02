@@ -1677,6 +1677,109 @@ describe("pullCurrentBranch", () => {
     };
   });
 
+  it.effect(
+    "automatic pulls can check out a partial clone offline without locking its index during fetch",
+    () =>
+      Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const { remote, updater, initialBranch } = yield* cloneBehindRemote;
+        const cwd = yield* makeTmpDir();
+        yield* git(remote, ["--git-dir", ".", "config", "uploadpack.allowFilter", "true"]);
+        yield* git(cwd, [
+          "clone",
+          "--filter=blob:none",
+          "--no-checkout",
+          NodeURL.pathToFileURL(remote).href,
+          ".",
+        ]);
+        yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+        yield* writeTextFile(updater, "README.md", "updated");
+        yield* git(updater, ["commit", "-am", "Update readme"]);
+        yield* git(updater, ["tag", "-a", "v2.0.0", "-m", "v2.0.0"]);
+        yield* git(updater, ["push", "--follow-tags", "origin", initialBranch]);
+        const remoteHead = yield* git(updater, ["rev-parse", "HEAD"]);
+        // Unchanged contents with a new mtime are clean, but stale in the index.
+        yield* fs.utimes(NodePath.join(cwd, "README.md"), 1, 1);
+        assert.include(
+          yield* git(cwd, ["rev-list", "--objects", "--missing=print", "HEAD..@{upstream}"]),
+          "?",
+        );
+        const lock = NodePath.join(cwd, ".git", "index.lock");
+        yield* fs.writeFileString(lock, "busy");
+        const target = yield* driver.prepareFastForward(cwd, initialBranch);
+        assert.isNotNull(target);
+        yield* fs.remove(lock);
+        yield* fs.remove(remote, { recursive: true });
+        yield* driver.fastForward(cwd, target);
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+        assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "remote\n");
+        assert.equal(yield* fs.readFileString(NodePath.join(cwd, "README.md")), "updated");
+        assert.equal(yield* git(cwd, ["tag"]), "v2.0.0");
+      }).pipe(withGitFileProtocol, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "recursive automatic pulls update a clean submodule offline and clone an added one",
+    () =>
+      Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir();
+        const dep = yield* makeTmpDir();
+        const addedDep = yield* makeTmpDir();
+        const offlineDep = yield* makeTmpDir();
+        yield* initRepoWithCommit(dep);
+        yield* initRepoWithCommit(addedDep);
+        yield* initRepoWithCommit(offlineDep);
+        const { initialBranch } = yield* initRepoWithCommit(remote);
+        yield* git(remote, ["submodule", "add", NodeURL.pathToFileURL(dep).href, "lib"]);
+        yield* git(remote, ["submodule", "add", NodeURL.pathToFileURL(offlineDep).href, "offline"]);
+        yield* git(remote, ["commit", "-m", "Add submodules"]);
+        yield* git(cwd, ["clone", remote, "."]);
+        yield* git(cwd, ["submodule", "update", "--init"]);
+        yield* git(cwd, ["config", "submodule.recurse", "true"]);
+        yield* git(cwd, ["config", "submodule.active", "."]);
+        yield* git(cwd, ["config", "fetch.recurseSubmodules", "on-demand"]);
+        yield* writeTextFile(dep, "README.md", "updated");
+        yield* git(dep, ["commit", "-am", "Update lib"]);
+        yield* git(NodePath.join(remote, "lib"), ["pull", "--ff-only"]);
+        yield* git(remote, ["submodule", "add", NodeURL.pathToFileURL(addedDep).href, "added"]);
+        yield* git(remote, ["config", "-f", ".gitmodules", "submodule.added.shallow", "true"]);
+        yield* git(remote, ["commit", "-am", "Bump lib"]);
+        // The new shallow submodule pins an older commit than the tip the clone will get.
+        yield* writeTextFile(addedDep, "README.md", "newer");
+        yield* git(addedDep, ["commit", "-am", "Advance past the gitlink"]);
+        // An unreachable remote of a submodule the pull does not change must not matter.
+        yield* fs.remove(offlineDep, { recursive: true });
+        yield* git(cwd, ["fetch", "origin"]);
+        const target = yield* driver.prepareFastForward(cwd, initialBranch);
+        assert.isNotNull(target);
+        assert.equal(yield* fs.readFileString(NodePath.join(cwd, "lib", "README.md")), "# test\n");
+        assert.isFalse(yield* fs.exists(NodePath.join(cwd, "added")));
+        yield* fs.remove(addedDep, { recursive: true });
+        yield* fs.remove(dep, { recursive: true });
+        // Reconnecting a prepared repository force-checks out its files. Protect a file
+        // written by a turn during the download, even if status missed it.
+        const added = NodePath.join(cwd, "added");
+        yield* fs.makeDirectory(added);
+        yield* writeTextFile(added, "README.md", "mine");
+        const before = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* Effect.flip(driver.fastForward(cwd, target));
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), before);
+        assert.equal(yield* fs.readFileString(NodePath.join(added, "README.md")), "mine");
+        yield* fs.remove(added, { recursive: true });
+        yield* driver.fastForward(cwd, target);
+        assert.equal(yield* fs.readFileString(NodePath.join(cwd, "lib", "README.md")), "updated");
+        assert.equal(
+          yield* fs.readFileString(NodePath.join(cwd, "added", "README.md")),
+          "# test\n",
+        );
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+      }).pipe(withGitFileProtocol, Effect.provide(layerTest)),
+  );
+
   it.effect("resolves a status waiter when Pull claims its queued fetch", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -275,6 +275,8 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
 
+  const skippedAutoPulls = new Set<string>();
+
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
   const checkoutRoot = (rootPath: string) =>
     fileSystem.realPath(rootPath).pipe(Effect.orElseSucceed(() => rootPath));
@@ -580,29 +582,64 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       );
     }),
     autoPullDefaultBranch: Effect.fn("GitWorkflowService.autoPullDefaultBranch")(
-      function (cwd, expectedBranch) {
-        return withPullCheckoutLease(
+      function* (cwd, expectedBranch) {
+        const { repository } = yield* ensureGitCommand(
           "GitWorkflowService.autoPullDefaultBranch",
           cwd,
+        );
+        const readCandidate = Effect.gen(function* () {
+          const local = yield* git.statusDetailsLocal(cwd, {
+            includeNumstat: false,
+            fullStatCheck: true,
+          });
+          if (
+            !local.isRepo ||
+            local.branch !== expectedBranch ||
+            !local.upstreamRef ||
+            local.aheadCount > 0 ||
+            local.behindCount <= 0
+          )
+            return "checkout-changed" as const;
+          if (!local.isDefaultBranch) return "not-on-default-branch" as const;
+          if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
+          return local;
+        });
+        // The scan under the lease decides. Scan before it only to spare a checkout that stays dirty
+        // or on another branch a fetch on every poll.
+        if (skippedAutoPulls.has(cwd)) {
+          const before = yield* readCandidate;
+          if (typeof before === "string") return before;
+        }
+
+        // Status may have used stale refs. Fetch without holding up turn starts or writing FETCH_HEAD.
+        const target = yield* git.prepareFastForward(cwd, expectedBranch);
+        if (!target) return "checkout-changed" as const;
+
+        return yield* withCheckoutLease(
+          repository.rootPath,
           Effect.gen(function* () {
-            const local = yield* git.statusDetailsLocal(cwd, {
-              includeNumstat: false,
-              fullStatCheck: true,
-            });
+            const current = yield* readCandidate;
+            if (typeof current === "string") {
+              skippedAutoPulls.add(cwd);
+              return current;
+            }
+            skippedAutoPulls.delete(cwd);
             if (
-              !local.isRepo ||
-              local.branch !== expectedBranch ||
-              !local.hasUpstream ||
-              local.aheadCount > 0 ||
-              local.behindCount <= 0
+              (yield* git.resolveCommit({ cwd, revision: "@{upstream}" })).commitSha !==
+              target.commitSha
             )
               return "checkout-changed" as const;
-            if (!local.isDefaultBranch) return "not-on-default-branch" as const;
-            if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
-            return yield* git.pullCurrentBranch(cwd);
+            yield* git.fastForward(cwd, target);
+            return {
+              status: "pulled" as const,
+              refName: expectedBranch,
+              upstreamRef: current.upstreamRef,
+            };
           }),
         );
       },
+      // Keep staged submodule repositories until the guarded checkout finishes or is skipped.
+      Effect.scoped,
     ),
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
       return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(

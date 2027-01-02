@@ -40,6 +40,7 @@ import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import * as ServerConfig from "../config.ts";
+import { withTurnStartLeases } from "../workspace/workspaceLease.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
@@ -888,7 +889,7 @@ describe("VcsStatusBroadcaster", () => {
     },
   );
 
-  it.effect("waits for an automatic pull before pulling manually in the same checkout", () => {
+  it.effect("allows turns during fetch and serializes checkouts during auto-pull", () => {
     const driverLayer = GitVcsDriver.layer.pipe(
       Layer.provide(VcsProcess.layer),
       Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-overlapping-pull-" })),
@@ -927,23 +928,33 @@ describe("VcsStatusBroadcaster", () => {
       const releaseAuto = yield* Deferred.make<void>();
       const indexLock = path.join(cwd, ".git", "index.lock");
       let manualEntered = false;
+      let editDuringFetch = true;
+      const edit = path.join(cwd, "local.txt");
       const driverLayerGated = Layer.succeed(GitVcsDriver.GitVcsDriver, {
         ...driver,
-        pullCurrentBranch: (pullCwd) =>
+        prepareFastForward: (root, branch) =>
+          // A parent project's turn needs every tracked checkout, even during a slow fetch.
+          withTurnStartLeases(
+            [fixture, cwd],
+            editDuringFetch ? fs.writeFileString(edit, "mine").pipe(Effect.orDie) : Effect.void,
+          ).pipe(Effect.andThen(driver.prepareFastForward(root, branch))),
+        fastForward: (pullCwd, target) =>
           Effect.gen(function* () {
-            if (pullCwd === cwd) {
-              // Model Git holding the index lock during a fast-forward checkout.
-              yield* Effect.acquireUseRelease(
-                fs.writeFileString(indexLock, ""),
-                () =>
-                  Deferred.succeed(autoStarted, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseAuto)),
-                  ),
-                () => fs.remove(indexLock).pipe(Effect.orDie),
-              ).pipe(Effect.orDie);
-            }
+            // Model Git holding the index lock during a fast-forward checkout.
+            yield* Effect.acquireUseRelease(
+              fs.writeFileString(indexLock, ""),
+              () =>
+                Deferred.succeed(autoStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseAuto)),
+                ),
+              () => fs.remove(indexLock).pipe(Effect.orDie),
+            ).pipe(Effect.orDie);
+            yield* driver.fastForward(pullCwd, target);
+          }),
+        pullCurrentBranch: (pullCwd) =>
+          Effect.suspend(() => {
             if (pullCwd === nested) manualEntered = true;
-            return yield* driver.pullCurrentBranch(pullCwd);
+            return driver.pullCurrentBranch(pullCwd);
           }),
       });
       const vcsDriver = yield* GitVcsDriver.makeVcsDriver.pipe(Effect.provide(VcsProcess.layer));
@@ -1009,6 +1020,11 @@ describe("VcsStatusBroadcaster", () => {
       yield* Effect.gen(function* () {
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
         const workflow = yield* GitWorkflowService.GitWorkflowService;
+        assert.equal(yield* workflow.autoPullDefaultBranch(cwd, "main"), "working-tree-changes");
+        assert.equal(yield* fs.readFileString(edit), "mine");
+        assert.isFalse(yield* fs.exists(path.join(cwd, "remote.txt")));
+        editDuringFetch = false;
+        yield* fs.remove(edit);
         const auto = yield* broadcaster.refreshStatus(cwd).pipe(Effect.forkChild);
         yield* Deferred.await(autoStarted);
         const manual = yield* workflow

@@ -65,7 +65,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
-import { gitBool } from "./checkpointCaptureIndex.ts";
+import { gitBool, lastConfigValue } from "./checkpointCaptureIndex.ts";
 import { indexLockIdentity, releaseIndexLock } from "./gitIndexLock.ts";
 import { indexRefreshCopyPath, removeIndexRefreshCopy } from "./gitIndexRefreshCopy.ts";
 import { IN_PROCESS_INDEX_MAX_BYTES, inspectIndex } from "./gitIndexStat.ts";
@@ -154,6 +154,11 @@ const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 // Without these, curl waits on a dead HTTP(S) socket until the fetch timeout.
 const FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND = "1000";
 const FETCH_REMOTE_LOW_SPEED_SECONDS = "30";
+// Ends only a dead HTTP(S) transfer. A slow one, or a remote still preparing its pack, continues.
+const AUTO_PULL_STALL_ENV = {
+  GIT_HTTP_LOW_SPEED_LIMIT: "1",
+  GIT_HTTP_LOW_SPEED_TIME: "300",
+};
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const DRIVE_INDEX_REFRESH_WAIT = Duration.seconds(3);
 // On macOS, APFS serializes metadata writes in the kernel; checkout.workers=0 spawns one worker
@@ -11494,15 +11499,88 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
-  // Ask HEAD, because sparse patterns can leave .gitmodules out of the working tree.
-  const hasGitmodules = (repositoryPath: string) =>
+  // Sparse patterns can leave .gitmodules out of the working tree.
+  const hasGitmodules = (repositoryPath: string, commit = "HEAD") =>
     runGitStdout("GitVcsDriver.findSubmodules", repositoryPath, [
       "ls-tree",
       "-z",
-      "HEAD",
+      commit,
       "--",
       ":/.gitmodules",
     ]).pipe(Effect.map((entry) => entry.length > 0));
+
+  const listSubmoduleLinks = Effect.fn("GitVcsDriver.listSubmoduleLinks")(function* (
+    repositoryPath: string,
+    commit: string,
+  ) {
+    if (!(yield* hasGitmodules(repositoryPath, commit))) return [];
+    const listInput = {
+      operation: "GitVcsDriver.createWorktree.listSubmodules",
+      cwd: repositoryPath,
+      args: [
+        "config",
+        "-z",
+        "--blob",
+        `${commit}:.gitmodules`,
+        "--get-regexp",
+        "^submodule\\..*\\.path$",
+      ],
+    };
+    const listed = yield* executeGit(listInput.operation, listInput.cwd, listInput.args, {
+      allowNonZeroExit: true,
+    });
+    // Exit 1 means no submodule declares a path.
+    if (listed.exitCode !== 0 && listed.exitCode !== 1) {
+      const reason = classifyGitFailure(listed.stderr);
+      return yield* new GitCommandError({
+        ...gitCommandContext(listInput),
+        ...(reason === null ? {} : { reason }),
+        detail: gitFailureDetail(reason),
+        exitCode: listed.exitCode,
+        stdoutLength: listed.stdout.length,
+        stderrLength: listed.stderr.length,
+      });
+    }
+    // Records are "submodule.<name>.path\n<path>".
+    const declaredPaths = splitNullSeparatedPaths(
+      listed.exitCode === 0 ? listed.stdout : "",
+      false,
+    ).flatMap((record) => {
+      const newline = record.indexOf("\n");
+      if (newline === -1) return [];
+      // .gitmodules paths use "/"; keep only those that resolve strictly inside the repository.
+      const declared = record.slice(newline + 1);
+      const segments: string[] = [];
+      for (const segment of declared.split("/")) {
+        if (segment === "" || segment === ".") continue;
+        if (segment !== "..") segments.push(segment);
+        else if (segments.pop() === undefined) return [];
+      }
+      return declared.startsWith("/") || segments.length === 0 ? [] : [segments.join("/")];
+    });
+    // .gitmodules is only a declaration; a path that is not a gitlink in the tree (the repository
+    // itself, a folder, a symlink) would recurse into what is already being checked.
+    return declaredPaths.length === 0
+      ? []
+      : splitNullSeparatedPaths(
+          yield* runGitStdout("GitVcsDriver.createWorktree.listGitlinks", repositoryPath, [
+            "--literal-pathspecs",
+            "ls-tree",
+            "-z",
+            commit,
+            "--",
+            ...declaredPaths,
+          ]),
+          false,
+        ).flatMap((entry) => {
+          // Entries are "<mode> <type> <object>\t<path>".
+          const tab = entry.indexOf("\t");
+          const entryPath = entry.slice(tab + 1);
+          return tab !== -1 && entry.startsWith("160000 ") && declaredPaths.includes(entryPath)
+            ? [{ name: entryPath, revision: entry.slice("160000 commit ".length, tab) }]
+            : [];
+        });
+  });
 
   const updateWorktreeSubmodules = Effect.fn("updateWorktreeSubmodules")(function* (
     worktreePath: string,
@@ -11590,78 +11668,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ) => Effect.Effect<void, GitCommandError> = Effect.fn(
         "GitVcsDriver.createWorktree.checkOutUncheckedSubmodules",
       )(function* (repositoryPath) {
-        if (!(yield* hasGitmodules(repositoryPath))) return;
-        const listInput = {
-          operation: "GitVcsDriver.createWorktree.listSubmodules",
-          cwd: repositoryPath,
-          // HEAD, not the working tree: sparse patterns can leave .gitmodules out.
-          args: [
-            "config",
-            "-z",
-            "--blob",
-            "HEAD:.gitmodules",
-            "--get-regexp",
-            "^submodule\\..*\\.path$",
-          ],
-        };
-        const listed = yield* executeGit(listInput.operation, listInput.cwd, listInput.args, {
-          allowNonZeroExit: true,
-        });
-        // Exit 1 means no submodule declares a path.
-        if (listed.exitCode !== 0 && listed.exitCode !== 1) {
-          const reason = classifyGitFailure(listed.stderr);
-          return yield* new GitCommandError({
-            ...gitCommandContext(listInput),
-            ...(reason === null ? {} : { reason }),
-            detail: gitFailureDetail(reason),
-            exitCode: listed.exitCode,
-            stdoutLength: listed.stdout.length,
-            stderrLength: listed.stderr.length,
-          });
-        }
-        // Records are "submodule.<name>.path\n<path>".
-        const declaredPaths = splitNullSeparatedPaths(
-          listed.exitCode === 0 ? listed.stdout : "",
-          false,
-        ).flatMap((record) => {
-          const newline = record.indexOf("\n");
-          if (newline === -1) return [];
-          // .gitmodules paths use "/"; keep only those that resolve strictly inside the repository.
-          const declared = record.slice(newline + 1);
-          const segments: string[] = [];
-          for (const segment of declared.split("/")) {
-            if (segment === "" || segment === ".") continue;
-            if (segment !== "..") segments.push(segment);
-            else if (segments.pop() === undefined) return [];
-          }
-          return declared.startsWith("/") || segments.length === 0 ? [] : [segments.join("/")];
-        });
-        // .gitmodules is only a declaration; a path that is not a gitlink in HEAD (the repository
-        // itself, a folder, a symlink) would recurse into what is already being checked.
-        const submodulePaths =
-          declaredPaths.length === 0
-            ? []
-            : splitNullSeparatedPaths(
-                yield* runGitStdout("GitVcsDriver.createWorktree.listGitlinks", repositoryPath, [
-                  "--literal-pathspecs",
-                  "ls-tree",
-                  "-z",
-                  "HEAD",
-                  "--",
-                  ...declaredPaths,
-                ]),
-                false,
-              ).flatMap((entry) => {
-                // Entries are "<mode> <type> <object>\t<path>".
-                const tab = entry.indexOf("\t");
-                const entryPath = entry.slice(tab + 1);
-                return tab !== -1 &&
-                  entry.startsWith("160000 ") &&
-                  declaredPaths.includes(entryPath)
-                  ? [entryPath]
-                  : [];
-              });
-        const states = yield* Effect.forEach(submodulePaths, (submodulePath) => {
+        const links = yield* listSubmoduleLinks(repositoryPath, "HEAD");
+        const states = yield* Effect.forEach(links, ({ name: submodulePath }) => {
           const submoduleDir = path.join(repositoryPath, submodulePath);
           return fileSystem.exists(path.join(submoduleDir, ".git")).pipe(
             Effect.orElseSucceed(() => false),
@@ -12415,9 +12423,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { commitSha };
   });
 
-  const fetchRefCommit: GitVcsDriver.GitVcsDriver["Service"]["fetchRefCommit"] = Effect.fn(
-    "GitVcsDriver.fetchRefCommit",
-  )(function* (input) {
+  const fetchRefCommit = Effect.fn("GitVcsDriver.fetchRefCommit")(function* (
+    input: GitVcsDriver.GitFetchRefInput,
+    pull?: { readonly exclusions: string[] },
+  ) {
     const remoteName = input.remoteName ?? (yield* resolvePrimaryRemoteName(input.cwd));
     // A private ref, not a branch (it may be checked out elsewhere) and not FETCH_HEAD (any
     // other fetch in this worktree can replace it before it is read).
@@ -12435,18 +12444,299 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [
           "fetch",
           "--quiet",
-          "--no-tags",
+          // A pull follows tags unless the remote's tagOpt says otherwise.
+          ...(pull ? [] : ["--no-tags"]),
           "--no-write-fetch-head",
           "--",
           remoteName,
           `+${input.ref}:${fetchedRef}`,
+          ...(pull?.exclusions ?? []),
         ],
         {
+          ...(pull
+            ? {
+                env: { ...(yield* upstreamRefreshEnvironment), ...AUTO_PULL_STALL_ENV },
+                timeoutMs: null,
+              }
+            : {}),
           fallbackErrorDetail: "git fetch ref failed",
         },
       );
       return yield* resolveCommit({ cwd: input.cwd, revision: fetchedRef });
     }).pipe(Effect.ensuring(dropFetchedRef));
+  });
+
+  const prefetchCheckoutBlobs = Effect.fn("GitVcsDriver.prefetchCheckoutBlobs")(
+    function* (cwd: string, commit: string) {
+      const gitDir = yield* runGitStdout("GitVcsDriver.prefetchCheckoutBlobs.gitDir", cwd, [
+        "rev-parse",
+        "--absolute-git-dir",
+      ]);
+      // A two-tree dry run fetches the blobs Git would check out, respecting sparse patterns. A new
+      // index and an empty folder keep local edits and stale timestamps from failing it, and leave
+      // the checkout's own index unlocked during the download.
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-auto-pull-" });
+      const workTree = path.join(directory, "worktree");
+      yield* fileSystem.makeDirectory(workTree);
+      const options = {
+        env: {
+          ...(yield* upstreamRefreshEnvironment),
+          ...AUTO_PULL_STALL_ENV,
+          GIT_DIR: gitDir.replace(/\r?\n$/, ""),
+          GIT_WORK_TREE: workTree,
+          GIT_INDEX_FILE: path.join(directory, "index"),
+        },
+        timeoutMs: null,
+      };
+      yield* executeGit(
+        "GitVcsDriver.prefetchCheckoutBlobs.index",
+        workTree,
+        ["read-tree", "HEAD"],
+        options,
+      );
+      yield* executeGit(
+        "GitVcsDriver.prefetchCheckoutBlobs.readTree",
+        workTree,
+        ["read-tree", "--dry-run", "--no-recurse-submodules", "-m", "-u", "HEAD", commit],
+        options,
+      );
+    },
+    Effect.scoped,
+    (effect, cwd) =>
+      effect.pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            Effect.fail(
+              new GitCommandError({
+                operation: "GitVcsDriver.prefetchCheckoutBlobs",
+                command: "create temporary folder",
+                cwd,
+                detail: "Failed to prepare a temporary folder for the automatic pull.",
+                cause,
+              }),
+            ),
+        }),
+      ),
+  );
+
+  // Git chooses the active modules and resolves their URLs (including relative ones). Give it
+  // the incoming index but a private worktree and modules directory. Even --no-fetch can clone.
+  const prepareNewSubmodules = Effect.fn("GitVcsDriver.prepareNewSubmodules")(function* (
+    root: string,
+    gitDir: string,
+    commonDir: string,
+    commit: string,
+    paths: string[],
+  ) {
+    const directory = yield* fileSystem.makeTempDirectoryScoped({
+      directory: gitDir,
+      prefix: "t3-pull-",
+    });
+    const workTree = path.join(directory, "worktree");
+    yield* fileSystem.makeDirectory(workTree);
+    // Use the same branch for relative URLs and the same worktree-local activation settings.
+    yield* fileSystem.copyFile(path.join(gitDir, "HEAD"), path.join(directory, "HEAD"));
+    const config = path.join(gitDir, "config.worktree");
+    if (yield* fileSystem.exists(config)) {
+      yield* fileSystem.copyFile(config, path.join(directory, "config.worktree"));
+    }
+    yield* fileSystem.writeFileString(path.join(directory, "commondir"), commonDir + "\n");
+    const options = {
+      env: {
+        ...(yield* upstreamRefreshEnvironment),
+        ...AUTO_PULL_STALL_ENV,
+        GIT_DIR: directory,
+        GIT_WORK_TREE: workTree,
+      },
+      timeoutMs: null,
+    };
+    yield* runGit(
+      "GitVcsDriver.prepareNewSubmodules.index",
+      workTree,
+      ["read-tree", commit],
+      options,
+    );
+    yield* runGit(
+      "GitVcsDriver.prepareNewSubmodules.clone",
+      workTree,
+      ["--literal-pathspecs", "submodule", "update", "--recursive", "--checkout", "--", ...paths],
+      options,
+    );
+    const prepared: GitVcsDriver.PreparedSubmodule[] = [];
+    const modules = path.join(directory, "modules");
+    for (const name of paths) {
+      const child = path.join(workTree, name);
+      if (!(yield* fileSystem.exists(path.join(child, ".git")))) continue; // inactive
+      // A submodule's repository name can differ from its path. Ask Git where it cloned it.
+      const source = (yield* runGitStdout("GitVcsDriver.prepareNewSubmodules.gitDir", child, [
+        "rev-parse",
+        "--absolute-git-dir",
+      ])).replace(/\n$/, "");
+      if (!isPathWithinRoot(modules, source) || source === modules) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.prepareNewSubmodules",
+          cwd: root,
+          command: "git submodule update",
+          detail: "Unexpected submodule repository location.",
+        });
+      }
+      const destination = path.join(gitDir, "modules", path.relative(modules, source));
+      prepared.push({ source, destination, checkout: path.join(root, name) });
+    }
+    return prepared;
+  });
+
+  const prepareSubmodules = Effect.fn("GitVcsDriver.prepareSubmodules")(function* (
+    cwd: string,
+    commit: string,
+  ): Effect.fn.Return<
+    GitVcsDriver.PreparedSubmodule[],
+    GitCommandError | PlatformError.PlatformError,
+    Scope.Scope
+  > {
+    const prepared: GitVcsDriver.PreparedSubmodule[] = [];
+    const missing: string[] = [];
+    const layout = yield* resolveCheckoutRepositoryPaths(cwd);
+    if (!layout?.worktreeRoot || !layout.gitDir) {
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.prepareSubmodules",
+        cwd,
+        command: "git rev-parse",
+        detail: "Could not locate the checkout for submodule preparation.",
+      });
+    }
+    const root = layout.worktreeRoot;
+    for (const { name, revision } of yield* listSubmoduleLinks(root, commit)) {
+      const child = path.join(root, name);
+      if (!(yield* fileSystem.exists(path.join(child, ".git")))) {
+        missing.push(name);
+        continue;
+      }
+      const status = yield* runGitStdout("GitVcsDriver.prepareSubmodules.status", root, [
+        "--literal-pathspecs",
+        "submodule",
+        "status",
+        "--cached",
+        "--",
+        name,
+      ]);
+      // Git marks a populated but inactive module with "-". Leave it and unchanged pins alone.
+      if (!status || status.startsWith("-") || status.startsWith(revision, 1)) continue;
+      // Respect the superproject's fetch policy. Fetch a missing pin only for a changed,
+      // populated, active module, so an unrelated offline repository cannot block the pull.
+      const local = yield* executeGit(
+        "GitVcsDriver.prepareSubmodules.hasCommit",
+        child,
+        ["cat-file", "-e", revision],
+        { allowNonZeroExit: true, env: { GIT_NO_LAZY_FETCH: "1" } },
+      );
+      if (local.exitCode !== 0) {
+        const remote = yield* resolvePrimaryRemoteName(child);
+        yield* runGit(
+          "GitVcsDriver.prepareSubmodules.fetch",
+          child,
+          ["fetch", "--no-write-fetch-head", "--no-recurse-submodules", "--", remote, revision],
+          {
+            timeoutMs: null,
+            env: {
+              ...(yield* upstreamRefreshEnvironment),
+              ...AUTO_PULL_STALL_ENV,
+              GIT_PROTOCOL_FROM_USER: "0",
+            },
+          },
+        );
+      }
+      yield* prefetchCheckoutBlobs(child, revision);
+      prepared.push(...(yield* prepareSubmodules(child, revision)));
+    }
+    if (missing.length > 0) {
+      prepared.push(
+        ...(yield* prepareNewSubmodules(root, layout.gitDir, layout.gitCommonDir, commit, missing)),
+      );
+    }
+    return prepared;
+  });
+
+  const installSubmodules = Effect.fn("GitVcsDriver.installSubmodules")(function* (
+    cwd: string,
+    prepared: readonly GitVcsDriver.PreparedSubmodule[],
+  ) {
+    for (const { source, destination, checkout } of prepared) {
+      // Git reuses repositories in modules/ and reconnects their worktrees on update. It
+      // force-checks out such a clone, so protect even ignored files created during the fetch.
+      if (
+        (yield* fileSystem.exists(checkout)) &&
+        (yield* fileSystem.readDirectory(checkout)).length > 0
+      ) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.installSubmodules",
+          cwd,
+          command: "git submodule update",
+          detail: "The new submodule directory is no longer empty.",
+        });
+      }
+      if (yield* fileSystem.exists(destination)) {
+        // Removing a module can leave its repository behind. Keep its refs and local commits.
+        yield* adoptPrivateObjects(path.join(source, "objects"), path.join(destination, "objects"));
+      } else {
+        yield* fileSystem.makeDirectory(path.dirname(destination), { recursive: true });
+        yield* fileSystem.rename(source, destination);
+      }
+    }
+  });
+
+  const submodulePreparationError = (cwd: string, cause: PlatformError.PlatformError) =>
+    Effect.fail(
+      new GitCommandError({
+        operation: "GitVcsDriver.prepareSubmodules",
+        cwd,
+        command: "git submodule update",
+        detail: "Could not prepare the submodule repositories for the automatic pull.",
+        cause,
+      }),
+    );
+
+  const prepareFastForward: GitVcsDriver.GitVcsDriver["Service"]["prepareFastForward"] = Effect.fn(
+    "GitVcsDriver.prepareFastForward",
+  )(function* (cwd, branch) {
+    const config = yield* runGitStdoutWithOptions(
+      "GitVcsDriver.prepareFastForward.config",
+      cwd,
+      [
+        "config",
+        "--null",
+        "--get-regexp",
+        "^(branch\\..+\\.(remote|merge)|remote\\..+\\.(fetch|promisor|partialclonefilter)|extensions\\.partialclone|submodule\\.recurse)$",
+      ],
+      { env: { GIT_CONFIG: undefined } },
+    );
+    const remoteName = lastConfigValue(config, `branch.${branch}.remote`);
+    const ref = lastConfigValue(config, `branch.${branch}.merge`);
+    if (!remoteName || !ref) return null;
+    // Explicit refspecs otherwise bypass exclusions in remote.<name>.fetch.
+    const prefix = `remote.${remoteName}.fetch\n`;
+    const records = config.split("\0");
+    const exclusions = records
+      .filter((r) => r.startsWith(prefix + "^"))
+      .map((r) => r.slice(prefix.length));
+    const recurse = lastConfigValue(config, "submodule.recurse");
+    const recurseSubmodules = recurse !== undefined && gitBool(recurse);
+    const { commitSha } = yield* fetchRefCommit({ cwd, remoteName, ref }, { exclusions });
+    if (
+      records.some((r) =>
+        /^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))(\n|$)/.test(r),
+      )
+    ) {
+      yield* prefetchCheckoutBlobs(cwd, commitSha);
+    }
+    const submodules = recurseSubmodules
+      ? yield* prepareSubmodules(cwd, commitSha).pipe(
+          Effect.catchTags({
+            PlatformError: (cause) => submodulePreparationError(cwd, cause),
+          }),
+        )
+      : [];
+    return { commitSha, recurseSubmodules, submodules };
   });
 
   const refreshCheckedOutBranch: GitVcsDriver.GitVcsDriver["Service"]["refreshCheckedOutBranch"] =
@@ -13889,6 +14179,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     pullCurrentBranch: Effect.fnUntraced(function* (cwd) {
       return yield* withListRefsInvalidation(cwd, withPullLock(cwd, pullCurrentBranch(cwd)));
+    }),
+    prepareFastForward,
+    fastForward: Effect.fn("GitVcsDriver.fastForward")(function* (cwd, target) {
+      yield* installSubmodules(cwd, target.submodules).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) => submodulePreparationError(cwd, cause),
+        }),
+      );
+      // A slow checkout (e.g. LFS smudge) must finish once it starts writing files.
+      yield* withListRefsInvalidation(
+        cwd,
+        executeGit(
+          "GitVcsDriver.fastForward.merge",
+          cwd,
+          ["merge", "--ff-only", "--no-stat", "--", target.commitSha],
+          {
+            timeoutMs: null,
+            appendTruncationMarker: true,
+            env: { GIT_NO_LAZY_FETCH: "1" },
+          },
+        ),
+      );
+      if (target.recurseSubmodules) {
+        yield* executeGit(
+          "GitVcsDriver.fastForward.submodules",
+          cwd,
+          ["submodule", "update", "--recursive", "--checkout", "--no-fetch"],
+          {
+            timeoutMs: null,
+            appendTruncationMarker: true,
+            env: { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+          },
+        );
+      }
     }),
     readRangeContext,
     getReviewBranchCommits,

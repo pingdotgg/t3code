@@ -309,6 +309,18 @@ export interface GitResolveCommitResult {
   commitSha: string;
 }
 
+export interface PreparedSubmodule {
+  readonly source: string;
+  readonly destination: string;
+  readonly checkout: string;
+}
+
+export interface GitFastForwardTarget {
+  readonly submodules: readonly PreparedSubmodule[];
+  readonly commitSha: string;
+  readonly recurseSubmodules: boolean;
+}
+
 export interface GitRefreshCheckedOutBranchInput {
   cwd: string;
   targetCommit: string;
@@ -574,6 +586,14 @@ export class GitVcsDriver extends Context.Service<
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+    readonly prepareFastForward: (
+      cwd: string,
+      branch: string,
+    ) => Effect.Effect<GitFastForwardTarget | null, GitCommandError, Scope.Scope>;
+    readonly fastForward: (
+      cwd: string,
+      target: GitFastForwardTarget,
+    ) => Effect.Effect<void, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,
