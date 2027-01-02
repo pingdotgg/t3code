@@ -364,23 +364,30 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
     },
   );
 
-  it.effect("alerts once for a result that is a Live Activity's first content", () => {
+  it.effect("alerts once per result beside a Live Activity", () => {
     const alice = Story.User.ref("user_first_result");
     const box = Story.Host.ref("env-first-result");
     const phone = Story.Device.ios("ios-first-result", {
       label: "iPhone",
       pushToken: "push-first-result",
     });
+    const cardOnlyPhone = Story.Device.ios("ios-card-only", {
+      label: "Card-only iPhone",
+      pushToken: null,
+    });
     const expectAlerts = (label: string, expected: ReadonlyArray<string>) =>
       Story.expect(label, ({ ctx }) => {
         expect(ctx.http.apnsRequests.length).toBeGreaterThan(0);
         expect(
-          ctx.http.apnsRequests.flatMap((request) => {
-            const { alert } = decodeJson(request.bodyText).aps as {
-              readonly alert?: { readonly title: string };
-            };
-            return alert === undefined ? [] : [alert.title];
-          }),
+          ctx.http.apnsRequests
+            .flatMap((request) => {
+              const { alert } = decodeJson(request.bodyText).aps as {
+                readonly alert?: { readonly title: string };
+              };
+              const token = request.url.split("/").at(-1);
+              return alert === undefined ? [] : [`${token}: ${alert.title}`];
+            })
+            .toSorted(),
         ).toEqual(expected);
       });
     const finishedAt = DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME));
@@ -390,6 +397,10 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       Story.User.registerDevice(alice, phone),
       Story.ok(),
       Story.User.registerLiveActivity(alice, phone, "la-first-result"),
+      Story.ok(),
+      Story.User.registerDevice(alice, cardOnlyPhone),
+      Story.ok(),
+      Story.User.registerLiveActivity(alice, cardOnlyPhone, "la-card-only"),
       Story.ok(),
       Story.drainApns(),
       Story.External.clearRecorded("apns"),
@@ -402,7 +413,51 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       }),
       Story.ok(),
       Story.drainApns(),
-      expectAlerts("the first delivery alerts", ["Side question"]),
+      expectAlerts("the first delivery alerts", [
+        "la-card-only: Side question",
+        "push-first-result: Side question",
+      ]),
+      Story.expect("the silenced card still updates immediately", ({ ctx }) => {
+        const card = ctx.http.apnsRequests.find((req) => req.url.endsWith("/la-first-result"));
+        expect(card?.headers["apns-priority"]).toBe("10");
+      }),
+
+      // The last publish outdates the earlier card updates, so its card is the first to show the
+      // question. The question is published twice, as when its project is renamed right away.
+      Story.External.clearRecorded("apns"),
+      Story.advance("5 seconds"),
+      Story.Host.publishActivity(box, "asking", {
+        phase: "waiting_for_input",
+        threadTitle: "Which color?",
+      }),
+      Story.ok(),
+      Story.Host.publishActivity(box, "asking", {
+        phase: "waiting_for_input",
+        threadTitle: "Which color?",
+        projectTitle: "Renamed at once",
+      }),
+      Story.ok(),
+      Story.Host.publishActivity(box, "side-chat", {
+        phase: "running",
+        threadTitle: "Side question",
+      }),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("a burst rings once", [
+        "la-card-only: Which color?",
+        "push-first-result: Which color?",
+      ]),
+
+      // Renaming the project publishes the waiting thread again with the time it started waiting.
+      Story.External.clearRecorded("apns"),
+      Story.Host.publishActivity(box, "asking", {
+        phase: "waiting_for_input",
+        threadTitle: "Which color?",
+        projectTitle: "Renamed",
+      }),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("a rename does not ring again", []),
 
       // Registering again clears the baseline; repainting the finished card stays silent.
       Story.External.clearRecorded("apns"),
@@ -410,6 +465,61 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       Story.ok(),
       Story.drainApns(),
       expectAlerts("the registration replay is silent", []),
+
+      // This result was queued before the phone had a notification token, so only the card can ring.
+      Story.External.clearRecorded("apns"),
+      Story.advance("5 seconds"),
+      Story.Host.publishActivity(box, "side-chat", {
+        phase: "completed",
+        threadTitle: "Side question",
+      }),
+      Story.ok(),
+      Story.User.registerDevice(alice, { ...cardOnlyPhone, pushToken: "push-late" }),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("a token registered while queued does not silence the card", [
+        "la-card-only: Side question",
+        "push-first-result: Side question",
+      ]),
+
+      Story.External.clearRecorded("apns"),
+      Story.External.setApnsResponder((req) =>
+        req.url.endsWith("/push-first-result")
+          ? new Response('{"reason":"Unregistered"}', { status: 410 })
+          : new Response("{}", { status: 200, headers: { "apns-id": "ok-id" } }),
+      ),
+      Story.advance("5 seconds"),
+      Story.Host.publishActivity(box, "asking", {
+        phase: "completed",
+        threadTitle: "Which color?",
+      }),
+      Story.ok(),
+      Story.drainApns(),
+      Story.External.setApnsResponder(undefined),
+      expectAlerts("the card rings when APNs rejects the notification token", [
+        "la-first-result: Which color?",
+        "push-first-result: Which color?",
+        "push-late: Which color?",
+      ]),
+
+      // Five running threads fill the card, so the sixth thread's result waits for a free row.
+      ...["one", "two", "three", "four", "five", "sixth"].flatMap((thread) => [
+        Story.Host.publishActivity(box, thread, { phase: "running", threadTitle: thread }),
+        Story.ok(),
+      ]),
+      Story.drainApns(),
+      Story.advance("5 seconds"),
+      Story.Host.publishActivity(box, "sixth", { phase: "completed", threadTitle: "sixth" }),
+      Story.ok(),
+      Story.drainApns(),
+      Story.External.clearRecorded("apns"),
+      Story.Host.publishActivity(box, "one", { removed: true }),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("a result that another thread's publish reveals still notifies", [
+        "la-first-result: sixth",
+        "push-late: sixth",
+      ]),
     );
   });
 

@@ -103,6 +103,8 @@ type MakeLiveActivityRequestInput =
       readonly event: "update";
       readonly state: RelayAgentActivityAggregateState;
       readonly alert?: ApnsLiveActivityAlert | null;
+      /** Deliver at once without an alert, because a notification rings instead. */
+      readonly urgent?: boolean;
     });
 
 // Alert dictionaries wake the iOS screen and trigger haptics instead of silently refreshing.
@@ -193,7 +195,7 @@ function buildLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLive
   return {
     token: input.token,
     event: input.event,
-    priority: input.event === "update" && !input.alert ? "5" : "10",
+    priority: input.alert || input.urgent ? "10" : "5",
     payload: {
       aps: {
         timestamp,
