@@ -62,7 +62,7 @@ const provider: ServerProvider = {
 
 // Cancellation races with turn completion and checkpoint capture; "recorded" restarts before the Stop outbox runs.
 const cancelBackgroundOnlyTask = (
-  background: "subagent" | "command",
+  background: "subagent" | "command" | "pullRequest",
   {
     cancelAt = "settled",
     remote = false,
@@ -108,6 +108,7 @@ const cancelBackgroundOnlyTask = (
               adapterRegistry: layerAdapters,
               providerRegistry: ProviderRegistryMock.layer([provider]),
               recoverOnStartup: restarted,
+              settings: { captainsEnabled: true },
               environmentDescriptor: descriptorOf(
                 EnvironmentId.make("environment:task-cancel"),
                 "Task Cancel",
@@ -152,6 +153,7 @@ const cancelBackgroundOnlyTask = (
           interactionMode: "default",
           branch: null,
           worktreePath: cwd,
+          ...(background === "pullRequest" && { captain: true }),
           createdBy: "user",
           creationSource: "web",
         });
@@ -282,11 +284,13 @@ const cancelBackgroundOnlyTask = (
           },
         ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
         const started = yield* watch((event) =>
-          background === "subagent"
-            ? event.type === "subagent.updated" && event.payload.id === subagentId
-            : event.type === "provider-thread.updated" &&
-              event.threadId === task.childThreadId &&
-              (event.payload.pendingBackgroundTasks?.length ?? 0) > 0,
+          background === "pullRequest"
+            ? true
+            : background === "subagent"
+              ? event.type === "subagent.updated" && event.payload.id === subagentId
+              : event.type === "provider-thread.updated" &&
+                event.threadId === task.childThreadId &&
+                (event.payload.pendingBackgroundTasks?.length ?? 0) > 0,
         );
         // An async question the child asked during its turn, and one no run of this task owns.
         const question = (id: string, nodeId: NodeId) =>
@@ -308,11 +312,52 @@ const cancelBackgroundOnlyTask = (
         for (const event of [
           question("request:owned", child.turn.rootNodeId),
           question("request:unrelated", NodeId.make("node:unrelated")),
-          ...(background === "subagent" ? nativeSubagentEvents : shellEvents),
+          ...(background === "subagent"
+            ? nativeSubagentEvents
+            : background === "command"
+              ? shellEvents
+              : []),
         ]) {
           yield* Queue.offer(child.events, event);
         }
         yield* Fiber.join(started);
+        if (background === "pullRequest") {
+          // A queued update that waits for the read after a push keeps the task open.
+          const threadId = task.childThreadId!;
+          const key = { host: "github.com", repository: "me/app", number: 7 };
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make("watch"),
+            threadId,
+            ...key,
+            watching: true,
+            link: { url: "https://github.com/me/app/pull/7", source: "agent" },
+          });
+          const watched = (yield* orchestrator.getThreadProjection(threadId)).thread
+            .pullRequests![0]!.watch!;
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make("update"),
+            threadId,
+            ...key,
+            startedAt: watched.startedAt,
+            watch: { ...watched, headSha: "abc1234", checksPending: false },
+            wake: {
+              messageId: MessageId.make("message:update"),
+              text: "Checks await approval",
+              notification: {
+                source: { kind: "monitor" },
+                outcome: "updated",
+                summary: "#7: checks await approval",
+              },
+            },
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request-watch.checks-reopen",
+            commandId: CommandId.make("push"),
+            threadId,
+          });
+        }
         if (remote) {
           yield* orchestrator.dispatch({
             type: "delegated_task.remote.request",
@@ -377,11 +422,31 @@ const cancelBackgroundOnlyTask = (
         const before = yield* service.taskStatus(scope, task.id);
         assert.equal(before.status, "running");
         // The child's run completes when its turn ends, before its checkpoint capture runs.
-        assert.equal(before.workState, "waiting_for_children");
+        assert.equal(
+          before.workState,
+          background === "pullRequest" ? "working" : "waiting_for_children",
+        );
 
         const parentTask = Effect.map(orchestrator.getThreadProjection(parentThreadId), (parent) =>
           parent.subagents.find((entry) => entry.id === task.id),
         );
+        if (background === "pullRequest") {
+          const cancelled = yield* service.cancelTask(scope, {
+            taskId: task.id,
+            clientRequestId: "cancel-task",
+          });
+          assert.equal(cancelled.status, "cancel_requested");
+          yield* worker.drain();
+          const settledTask = yield* parentTask;
+          assert.equal(settledTask?.status, "interrupted");
+          assert.equal(settledTask?.completionDelivery?.state, "disposed");
+          const { runs } = yield* orchestrator.getThreadProjection(task.childThreadId!);
+          assert.deepEqual(
+            runs.map((run) => run.status),
+            ["completed", "cancelled"],
+          );
+          return undefined;
+        }
         if (cancelAt === "recorded") {
           const commandId = CommandId.make("stop-recorded");
           yield* orchestrator.cancelDelegatedTask({
@@ -523,4 +588,8 @@ it.effect("task_cancel stops a remote descendant without reacquiring its parent 
 
 it.effect("a native background subagent delegates after its parent's run completes", () =>
   cancelBackgroundOnlyTask("subagent", { cancelAt: "delegate" }),
+);
+
+it.effect("task_cancel ends a task that a queued pull request update keeps open", () =>
+  cancelBackgroundOnlyTask("pullRequest"),
 );

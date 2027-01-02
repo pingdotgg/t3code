@@ -144,6 +144,7 @@ import {
   subagentResultForRun,
   subagentStopNotice,
   delegatedTaskProgress,
+  isPullRequestUpdate,
   delegatedTaskReportRuns,
   monitorUpdateRunIds,
 } from "@t3tools/provider-core/server/subagentProjection";
@@ -4139,16 +4140,20 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               );
-      // An answer to the open original task's question starts a run without a task id.
+      // An answer to the open original task's question, or a pull request update it waits for,
+      // starts a run without a task id.
       const isTaskRun = (
-        child: Pick<OrchestrationV2ThreadProjection, "thread">,
+        child: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
         run: OrchestrationV2Run,
       ) =>
         run.delegatedTaskId === input.taskId ||
         run.id === current.childRunId ||
         (!isTerminalTaskStatus(current.status) &&
           run.delegatedTaskId === undefined &&
-          run.userMessageId.startsWith("async-answer:") &&
+          (run.userMessageId.startsWith("async-answer:") ||
+            child.messages.some(
+              (message) => message.id === run.userMessageId && isPullRequestUpdate(message),
+            )) &&
           child.thread.forkedFrom?.type === "node" &&
           child.thread.forkedFrom.nodeId === input.taskId);
       const stopChild = Effect.gen(function* () {
@@ -4202,7 +4207,7 @@ const make = Effect.gen(function* () {
         for (const run of stopped.runs) {
           if (
             run.status !== "queued" ||
-            (!isTaskRun(stopped, run) && !parentMessageIds.has(run.userMessageId))
+            (!isTaskRun({ ...stopped, messages }, run) && !parentMessageIds.has(run.userMessageId))
           )
             continue;
           // Stop preserves the queue for Resume. Cancelling a task must also
@@ -4282,11 +4287,19 @@ const make = Effect.gen(function* () {
       const child = yield* loadThreadRecords(childThreadId, ["runs"], {
         runStatuses: [...ThreadManagementService.ACTIVE_RUN_STATUSES, "queued"],
       });
+      const queued = child.runs.filter((run) => run.status === "queued");
+      const { messages } =
+        queued.length === 0
+          ? { messages: [] }
+          : yield* loadThreadRecords(childThreadId, ["messages"], {
+              messageIds: queued.map((run) => run.userMessageId),
+              messageRoles: ["user"],
+            });
       if (
         !current.hasPendingQuestion &&
         current.workState !== "waiting_for_children" &&
         ThreadManagementService.latestActiveRun(child) === undefined &&
-        !child.runs.some((run) => run.status === "queued" && isTaskRun(child, run))
+        !queued.some((run) => isTaskRun({ ...child, messages }, run))
       ) {
         if (yield* cancelOrphan) return { taskId: input.taskId, status: "cancelled" };
         return yield* failure(

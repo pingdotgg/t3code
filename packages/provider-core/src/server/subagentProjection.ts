@@ -268,6 +268,10 @@ function withStopNotice(
 
 type MonitorNotice = Pick<OrchestrationV2ConversationMessage, "runId" | "notification">;
 
+/** A pull request watch's update, whose turn is a task's work like any other. */
+export const isPullRequestUpdate = ({ notification }: Pick<MonitorNotice, "notification">) =>
+  notification?.source.kind === "monitor" && notification.source.pullRequest !== undefined;
+
 /**
  * Monitor-update runs that are never a task's work: queued ones, which can wait on a usage limit
  * without a hold, and completed ones, which only acknowledged the update. One executing, or one
@@ -282,7 +286,8 @@ export function monitorUpdateRunIds(
       .filter(
         (message) =>
           message.notification?.source.kind === "monitor" &&
-          message.notification.outcome === "updated",
+          message.notification.outcome === "updated" &&
+          !isPullRequestUpdate(message),
       )
       .map((message) => message.runId),
   );
@@ -475,8 +480,25 @@ export function delegatedTaskProgress(
     (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
   );
   const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
+  const resultRun = workRuns
+    .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
+    .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];
+  // A failure is reported at once: a queued update can wait on a read of its pull request.
+  const lateUpdates = new Set(
+    resultRun === undefined || resultRun.status === "completed"
+      ? []
+      : projection.messages.flatMap((message) =>
+          isPullRequestUpdate(message) && message.notification?.outcome === "updated"
+            ? [message.runId]
+            : [],
+        ),
+  );
   const active = workRuns.some(
-    (run) => !terminal(run.status) && !held(run) && options?.limitedRunIds?.has(run.id) !== true,
+    (run) =>
+      !terminal(run.status) &&
+      !held(run) &&
+      options?.limitedRunIds?.has(run.id) !== true &&
+      !(run.status === "queued" && lateUpdates.has(run.id)),
   );
   // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
   const userRunIds = new Set(
@@ -492,9 +514,6 @@ export function delegatedTaskProgress(
     projection.providerThreads.some((thread) =>
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
     );
-  const resultRun = workRuns
-    .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
-    .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];
   return {
     state:
       active || awaitsUserRun || resultRun === undefined
