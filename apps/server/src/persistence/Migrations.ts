@@ -552,6 +552,7 @@ const migrationEntries = [
   [192, "RunInstanceExecutionOrder", () => import("./Migrations/192_RunInstanceExecutionOrder.ts")],
   [193, "FewerTurnItemIndexes", () => import("./Migrations/193_FewerTurnItemIndexes.ts")],
   [194, "ProgressWrites", () => import("./Migrations/194_ProgressWrites.ts")],
+  [195, "CaptainSearchIndex", () => import("./Migrations/195_CaptainSearchIndex.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

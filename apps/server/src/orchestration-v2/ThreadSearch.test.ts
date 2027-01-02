@@ -274,7 +274,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
-  it.effect("reads unscoped eligible threads through the active shell index", () =>
+  it.effect("uses the active shell and captain indexes for unscoped search", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const plan = yield* sql<{
@@ -285,6 +285,16 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
         ),
         plan.map((row) => row.detail).join("\n"),
+      );
+
+      const captainPlan = yield* sql<{
+        readonly detail: string;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.captainMessagesQuery(sql, { projectIds: null, excludedThreadIds: "[]" })}`;
+      assert.isTrue(
+        captainPlan.some((row) =>
+          row.detail.includes("orchestration_v2_projection_threads_captain_search_idx"),
+        ),
+        captainPlan.map((row) => row.detail).join("\n"),
       );
 
       // Older settled title search must reject rows on indexed settled and lineage columns

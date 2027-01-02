@@ -700,7 +700,7 @@ export const messageHitsQuery = (
 const CAPTAIN_MESSAGE_LIMIT = 1000;
 
 /** What captains told the user. The item index passes over every other item without its payload. */
-const captainMessagesQuery = (
+export const captainMessagesQuery = (
   sql: SqlClient.SqlClient,
   { projectIds, excludedThreadIds }: typeof CaptainMessagesRequest.Encoded,
 ) => sql`
@@ -718,10 +718,10 @@ const captainMessagesQuery = (
   LEFT JOIN orchestration_v2_projection_runs AS runs
     ON runs.run_id = item.run_id
   WHERE ${searchableThreadCondition(sql, "threads")}
-    AND (
+    AND CASE WHEN json_valid(threads.payload_json) THEN
       json_type(threads.payload_json, '$.captain') = 'object'
       OR json_type(threads.payload_json, '$.captainEndedAt') = 'text'
-    )
+    END
     AND projects.deleted_at IS NULL
     ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
     AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
