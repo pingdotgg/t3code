@@ -553,6 +553,7 @@ function Active({
         case "ready":
           void drain();
           return;
+        case "cancelled":
         case "failed": {
           if (event.id) forgetDestination(event.id);
           dismissFailedSnapShot(
@@ -560,6 +561,7 @@ function Active({
             soundedCaptureIdsRef.current,
             pendingAnimationStartsRef.current,
           );
+          if (event.type === "cancelled") return;
           void bridge.getSnapShotState().then((state) => {
             if (!getClientSettings().snapShotEnabled) return;
             toastManager.add(

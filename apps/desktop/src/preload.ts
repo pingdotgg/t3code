@@ -16,19 +16,20 @@ import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 
 declare const __T3CODE_BUILD_CONNECT_CONFIG__: NonNullable<DesktopBridge["connectConfig"]> | null;
 
-const SNAP_SHOT_EVENT_TYPES = new Set([
-  "requested",
-  "started",
-  "ready",
-  "failed",
-  "shortcut-changed",
-]);
+const SNAP_SHOT_EVENT_TYPES = {
+  requested: true,
+  started: true,
+  ready: true,
+  failed: true,
+  cancelled: true,
+  "shortcut-changed": true,
+} satisfies Record<DesktopSnapShotEvent["type"], true>;
 function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
   if (typeof value !== "object" || value === null) return false;
   const { type, id } = value as { type?: unknown; id?: unknown };
   return (
     typeof type === "string" &&
-    SNAP_SHOT_EVENT_TYPES.has(type) &&
+    Object.hasOwn(SNAP_SHOT_EVENT_TYPES, type) &&
     (id === undefined || typeof id === "string")
   );
 }
