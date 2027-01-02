@@ -1,9 +1,14 @@
 import type { ServerTelemetryStatus } from "@t3tools/contracts/server";
-import { type TelemetryTier } from "@t3tools/contracts/settings";
+import {
+  isTelemetryTierBelow,
+  CLIENT_LABS_SETTING_KEYS,
+  isTelemetryTier,
+  type TelemetryTier,
+} from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 
-import { applyDeviceTelemetry, readStoredLockTier, storeLockTier } from "./deviceTelemetry";
+import { setClientLabsReader, setClientTelemetryTier } from "~/cloud/publicConfig";
 import {
   getClientSettings,
   getClientSettingsHydratedSnapshot,
@@ -37,6 +42,11 @@ function subscribeLocalTelemetryChoice(listener: () => void): () => void {
   return () => stops.forEach((stop) => stop());
 }
 
+setClientLabsReader(() => {
+  const settings = getClientSettings();
+  return CLIENT_LABS_SETTING_KEYS.filter((key) => settings[key]);
+});
+
 type PrimaryTelemetryLock = TelemetryHost & { readonly status: ServerTelemetryStatus };
 
 const hostsAtom = telemetryHostsAtom({
@@ -67,6 +77,24 @@ export const primaryTelemetryLockAtom = Atom.make(
   (get): PrimaryTelemetryLock | null => get(primaryLockStateAtom) ?? null,
 ).pipe(Atom.withLabel("web-primary-telemetry-lock"));
 
+// The lock level from the last session, for the time before the own computer reports again: a
+// saved remote computer can connect first. Storage can be blocked, which only drops this.
+const LOCK_TIER_KEY = "t3code:telemetry-primary-lock";
+const readStoredLockTier = (): TelemetryTier | undefined => {
+  try {
+    const stored = window.localStorage.getItem(LOCK_TIER_KEY);
+    return stored !== null && isTelemetryTier(stored) ? stored : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const storeLockTier = (tier: TelemetryTier | undefined): void => {
+  try {
+    if (tier === undefined) window.localStorage.removeItem(LOCK_TIER_KEY);
+    else window.localStorage.setItem(LOCK_TIER_KEY, tier);
+  } catch {}
+};
+
 // The level the user chose for this device. A lock on its own computer caps what it sends: a
 // person who set DO_NOT_TRACK there does not expect this device to give its IDs to other
 // computers. The cap only lowers, and it is never saved as a choice.
@@ -75,7 +103,11 @@ const applyDeviceTier = () => {
   const state = appAtomRegistry.get(primaryLockStateAtom);
   if (state !== undefined) storeLockTier(state?.status.effectiveTier);
   const lock = state === undefined ? readStoredLockTier() : state?.status.effectiveTier;
-  applyDeviceTelemetry(chosenTier, lock, getClientSettings);
+  setClientTelemetryTier(
+    chosenTier !== null && lock !== undefined && isTelemetryTierBelow(lock, chosenTier)
+      ? lock
+      : chosenTier,
+  );
 };
 
 export const telemetryFleet = createTelemetryFleet({
@@ -96,11 +128,13 @@ export const telemetryFleet = createTelemetryFleet({
   },
 });
 
+// Hosted startup and the app can overlap. Keep one set of listeners until both release it.
+const telemetryAtom = Atom.make((get) => {
+  get.addFinalizer(telemetryFleet.start());
+  get.subscribe(primaryLockStateAtom, applyDeviceTier, { immediate: true });
+});
+
 /** Keeps this device and its computers in step, and this device under a lock on its own computer. */
 export function startTelemetry(): () => void {
-  const stops = [
-    telemetryFleet.start(),
-    appAtomRegistry.subscribe(primaryLockStateAtom, applyDeviceTier, { immediate: true }),
-  ];
-  return () => stops.forEach((stop) => stop());
+  return appAtomRegistry.mount(telemetryAtom);
 }

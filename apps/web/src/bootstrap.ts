@@ -17,7 +17,8 @@ for (const name of ["dispose", "asyncDispose"] as const) {
 }
 
 // Shared dev chunks need the React refresh preamble first. Catch failures before React mounts.
-export const boot = trackRequiredChunkLoad(() => import("./main"))
+const main = trackRequiredChunkLoad(() => import("./main"));
+export const boot = main
   .then(({ startup }) => startup)
   .catch((error: unknown) => {
     if (!chunkLoadState.reloadScheduled) showBootError(error);
@@ -33,7 +34,6 @@ if (
 ) {
   preloadChunk(async () => {
     const { startHostedConnection } = await import("./connection/startHostedConnection");
-    const release = startHostedConnection();
-    if (release) void boot.then(release);
+    startHostedConnection(main);
   });
 }
