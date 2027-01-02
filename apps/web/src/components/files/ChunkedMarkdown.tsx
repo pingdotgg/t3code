@@ -286,6 +286,12 @@ export function ChunkedMarkdown(props: {
     props.relativePath,
   );
   const saved = savedPositions.get(positionKey);
+  const [placement, setPlacement] = useState({ key: positionKey, ready: false });
+  if (placement.key !== positionKey) {
+    setPlacement({ key: positionKey, ready: false });
+  }
+  const initialIndex = Math.min(saved?.index ?? 0, Math.max(pieces.length - 1, 0));
+  const restoring = placement.key !== positionKey || !placement.ready;
   // The list applies its initial index once, so wait for the saved piece to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= pieces.length;
   const spinner = (
@@ -369,7 +375,7 @@ export function ChunkedMarkdown(props: {
         data={pieces}
         {...(saved && {
           initialScrollIndex: {
-            index: Math.min(saved.index, Math.max(pieces.length - 1, 0)),
+            index: initialIndex,
             viewOffset: saved.viewOffset,
           },
         })}
@@ -383,7 +389,12 @@ export function ChunkedMarkdown(props: {
         }}
         // Rows re-render only when this changes; a new workspace revision re-mints their images.
         extraData={props.workspaceMutationId}
-        {...(selectedRows && { alwaysRender: { indices: selectedRows } })}
+        // A negative offset can put the estimated viewport past its anchor row. Measure that
+        // row during initial placement so its actual height cannot shift the restored position.
+        alwaysRender={{
+          indices: [...(selectedRows ?? []), ...(restoring && saved ? [initialIndex] : [])],
+        }}
+        onReady={() => setPlacement({ key: positionKey, ready: true })}
         keyExtractor={(_piece, index) => String(index)}
         estimatedItemSize={
           ((countLineBreaks(text) + 1) / Math.max(pieces.length, 1)) * ESTIMATED_LINE_PX
