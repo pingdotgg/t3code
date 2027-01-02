@@ -138,7 +138,7 @@ export const definition = defineSourceControl({
   githubEmoji: true,
   referenceFormat: REFERENCE_FORMAT,
   reviewSummaryRequired: () => false,
-  // Activity can lack the viewer’s approval note, so the header cannot infer whether to offer approval.
+  // Notes alone can omit the viewer’s approval, so the header requires confirmed currentApprovers.
   omitsReviewVerdicts: true,
   checkoutCommandArgument,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),

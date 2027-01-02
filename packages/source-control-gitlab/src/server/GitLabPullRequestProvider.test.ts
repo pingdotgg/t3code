@@ -738,6 +738,8 @@ describe("optional activity reads", () => {
     Effect.gen(function* () {
       let commits = [commit];
       let truncated = false;
+      let approvers = new Map([["julius", { login: "Julius", name: null, avatarUrl: null }]]);
+      let failReactions = false;
       const approvals = ["Julius", "Sasha", "Julius"].map((login, index) => ({
         ...comment,
         id: String(index),
@@ -753,11 +755,23 @@ describe("optional activity reads", () => {
             ...reads,
             listNotes: () => Effect.succeed({ comments: approvals, truncated }),
             listCommits: () => Effect.succeed(commits),
+            listReactions: () =>
+              failReactions
+                ? Effect.fail(new GitLabCli.GitLabCliCommandError(context))
+                : Effect.succeed({
+                    reactions: [],
+                    reactionsByNoteId: new Map(),
+                    editedAtByNoteId: new Map(),
+                    botLogins: new Set<string>(),
+                    approvers,
+                    approvalHeadSha: currentRefs.headSha,
+                  }),
           }),
         ),
       );
-      const { comments } = yield* provider.getChangeRequestActivity(reference);
-      expect(comments).toMatchObject([
+      const full = yield* provider.getChangeRequestActivity(reference);
+      expect(full.currentApprovers?.map((actor) => actor.login)).toEqual(["Julius"]);
+      expect(full.comments).toMatchObject([
         { id: "0", reviewState: "APPROVED", approvalConfirmed: false },
         { id: "1", reviewState: "APPROVED", approvalConfirmed: false },
         { id: "2", reviewState: "APPROVED", approvalConfirmed: true },
@@ -766,6 +780,14 @@ describe("optional activity reads", () => {
       const partial = yield* provider.getChangeRequestActivity(reference);
       expect(partial.currentApprovers?.map((actor) => actor.login)).toEqual(["Julius"]);
       expect(partial.comments.some((entry) => entry.approvalConfirmed)).toBe(false);
+      approvers = new Map();
+      expect((yield* provider.getChangeRequestActivity(reference)).currentApprovers).toEqual([]);
+      failReactions = true;
+      expect(
+        (yield* provider.getChangeRequestActivity(reference)).currentApprovers,
+      ).toBeUndefined();
+      failReactions = false;
+      approvers = new Map([["julius", { login: "Julius", name: null, avatarUrl: null }]]);
       commits = [commit, { ...commit, oid: "head3" }];
       const moved = yield* provider.getChangeRequestActivity(reference);
       expect(moved.currentApprovers).toBeUndefined();

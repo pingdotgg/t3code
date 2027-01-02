@@ -62,7 +62,10 @@ export function pullRequestReviewerEntries(
     });
   }
   for (const author of activity.currentApprovers ?? []) {
-    entries.set(author.login.toLowerCase(), {
+    const key = author.login.toLowerCase();
+    const existing = entries.get(key);
+    if (existing?.reviewState === "APPROVED" && !existing.outdated) continue;
+    entries.set(key, {
       id: `approver:${author.login}`,
       author,
       reviewState: "APPROVED",

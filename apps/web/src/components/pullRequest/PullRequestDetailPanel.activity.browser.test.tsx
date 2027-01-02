@@ -11,7 +11,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { act, render } from "../../../test/render";
 
 const harness = vi.hoisted(() => ({
@@ -22,7 +22,7 @@ const harness = vi.hoisted(() => ({
   >(),
   activityAtoms: new Map<
     number,
-    Atom.Writable<AsyncResult.AsyncResult<PullRequestActivity, unknown>>
+    Atom.Atom<AsyncResult.AsyncResult<PullRequestActivity, unknown>>
   >(),
   command: vi.fn(),
 }));
@@ -307,4 +307,161 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
   await screen.rerender(renderPanel(2, false));
   await expect.element(screen.getByRole("heading", { name: "Pull request #2" })).toBeVisible();
   await expect.element(screen.getByText("Original comment body")).not.toBeInTheDocument();
+});
+
+it("shows the header Approve action on GitLab once currentApprovers is confirmed, and hides it when unconfirmed", async () => {
+  harness.activityCalls = [];
+  harness.detailAtoms.clear();
+  harness.activityAtoms.clear();
+  harness.command.mockReset();
+  harness.command.mockResolvedValue({ _tag: "Success", value: undefined });
+
+  const gitLabDetail: PullRequestDetail = {
+    ...makeDetail(11),
+    provider: SourceControlProviderKind.make("gitlab"),
+    repository: "acme/web",
+    title: "GitLab merge request #11",
+    url: "https://gitlab.com/acme/web/-/merge_requests/11",
+    headSha: "head-sha-1",
+    author: { login: "author", name: null, avatarUrl: null },
+    viewer: "reviewer",
+    capabilities: {
+      ...makeDetail(11).capabilities,
+      review: {
+        inlineComment: true,
+        reply: true,
+        resolve: true,
+        verdicts: ["comment", "approve", "request-changes"],
+      },
+    },
+    viewerPermissions: {
+      ...makeDetail(11).viewerPermissions,
+      verdicts: ["comment", "approve", "request-changes"],
+    },
+  };
+  const detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+    AsyncResult.success(gitLabDetail),
+  );
+  const head1Commit = {
+    oid: "head-sha-1",
+    messageHeadline: "Initial commit",
+    committedDate: "2026-12-29T00:00:00Z",
+  };
+  const head2Commit = {
+    oid: "head-sha-2",
+    messageHeadline: "Follow-up commit",
+    committedDate: "2026-12-29T01:00:00Z",
+  };
+  let currentActivity: AsyncResult.AsyncResult<PullRequestActivity, unknown> = AsyncResult.success({
+    comments: [],
+    commentCount: 0,
+    commentsTruncated: false,
+    reviewThreads: [],
+    commits: [head1Commit],
+    reactions: [],
+  });
+  const activityAtom = Atom.readable(() => currentActivity);
+  harness.detailAtoms.set(11, detailAtom);
+  harness.activityAtoms.set(11, activityAtom);
+
+  const renderGitLabPanel = () => (
+    <AppAtomRegistryProvider>
+      <BackgroundThreadContext value={false}>
+        <PullRequestDetailPanel
+          environmentId={environmentId}
+          reference={{
+            projectId,
+            host: "gitlab.com",
+            repository: "acme/web",
+            number: 11,
+          }}
+          context="page"
+          shortcutsEnabled={false}
+          getShortcutContext={() => ({
+            terminalFocus: false,
+            terminalOpen: false,
+            previewFocus: false,
+            previewOpen: false,
+            isWeb: true,
+            isDesktop: false,
+          })}
+        />
+      </BackgroundThreadContext>
+    </AppAtomRegistryProvider>
+  );
+
+  await using screen = await render(renderGitLabPanel());
+  await expect
+    .element(screen.getByRole("heading", { name: "GitLab merge request #11" }))
+    .toBeVisible();
+  // Without confirmed currentApprovers (e.g. GraphQL approval read failed), header approval stays hidden.
+  await expect.element(screen.getByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("img", { name: "You approved" })).not.toBeInTheDocument();
+
+  // Confirmed existing approval for the shown head shows "You approved" even without system notes.
+  await act(() => {
+    currentActivity = AsyncResult.success({
+      comments: [],
+      commentCount: 0,
+      commentsTruncated: true,
+      currentApprovers: [{ login: "reviewer", name: null, avatarUrl: null }],
+      reviewThreads: [],
+      commits: [head1Commit],
+      reactions: [],
+    });
+    appAtomRegistry.refresh(activityAtom);
+  });
+  await expect.element(screen.getByRole("img", { name: "You approved" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+
+  // Advancing shownHeadSha before fresh activity arrives hides the stale approval confirmation.
+  await act(() => {
+    appAtomRegistry.set(
+      detailAtom,
+      AsyncResult.success({
+        ...gitLabDetail,
+        headSha: "head-sha-2",
+        updatedAt: "2026-12-29T01:00:00Z",
+      }),
+    );
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Load new commits" }));
+  await expect.element(screen.getByRole("img", { name: "You approved" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+
+  // Confirmed empty approver list for the new head offers Approve and submits against head-sha-2.
+  await act(() => {
+    currentActivity = AsyncResult.success({
+      comments: [],
+      commentCount: 0,
+      commentsTruncated: true,
+      currentApprovers: [],
+      reviewThreads: [],
+      commits: [head1Commit, head2Commit],
+      reactions: [],
+    });
+    appAtomRegistry.refresh(activityAtom);
+  });
+  const approveButton = screen.getByRole("button", { name: "Approve" });
+  await expect.element(approveButton).toBeVisible();
+  await userEvent.click(approveButton);
+  const confirmButton = screen.getByRole("button", { name: "Confirm approve?" });
+  await expect.element(confirmButton).toBeVisible();
+  await userEvent.click(confirmButton);
+  await vi.waitFor(() => {
+    expect(harness.command).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId,
+        input: expect.objectContaining({
+          repository: "acme/web",
+          number: 11,
+          expectedHeadSha: "head-sha-2",
+          verdict: "approve",
+          body: "",
+          comments: [],
+        }),
+      }),
+    );
+  });
+  await expect.element(screen.getByRole("img", { name: "You approved" })).toBeVisible();
 });

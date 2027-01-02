@@ -592,9 +592,7 @@ export const make = Effect.gen(function* () {
             });
             return {
               reactions: awards.reactions,
-              ...(sameHead && notes.truncated && awards.approvers.size > 0
-                ? { currentApprovers: [...awards.approvers.values()] }
-                : {}),
+              ...(sameHead ? { currentApprovers: [...awards.approvers.values()] } : {}),
               comments: notes.comments.map((comment) => ({
                 ...comment,
                 ...(comment.reviewState === "APPROVED"
