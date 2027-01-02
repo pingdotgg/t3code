@@ -334,7 +334,7 @@ describe("Regressions: Fork Recovery", () => {
     () => {
       const parent = Thread.ref("fork-fallback-parent");
       const child = Thread.ref("fork-fallback-child");
-      const reason = `native session expired. Authorization: Bearer example-token ${"x".repeat(5_000)}`;
+      const reason = "native session expired. Cookie: session=example-value";
       const logs: string[] = [];
       return story(
         Story.runningTurn(parent, "gather requirements"),
@@ -355,20 +355,23 @@ describe("Regressions: Fork Recovery", () => {
         Story.turnStarts(child, /REQUIREMENT_ALPHA[\s\S]*implement alpha/),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
+        Story.projection(child, (p) => {
+          const notice = p.turnItems.find((item) => item.type === "system_notice");
+          assert.include(notice?.message ?? "", "natively (native session expired.");
+        }),
       ).pipe(
         Effect.provide(
           Logger.layer([
             Logger.make(({ message }) => {
-              logs.push(NodeUtil.inspect(message, { depth: null, maxStringLength: null }));
+              logs.push(NodeUtil.inspect(message, { depth: null }));
             }),
           ]),
         ),
         Effect.tap(() =>
           Effect.sync(() => {
             const warning = logs.find((log) => log.includes("in a fresh native session")) ?? "";
-            assert.include(warning, "native session expired");
-            assert.notInclude(warning, "example-token");
-            assert.notInclude(warning, "x".repeat(4_096));
+            assert.include(warning, "ProviderAdapterForkThreadError");
+            assert.notInclude(warning, "session expired");
           }),
         ),
       );
