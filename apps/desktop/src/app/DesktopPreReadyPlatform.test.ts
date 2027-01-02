@@ -1,7 +1,9 @@
+import * as NodePath from "@effect/platform-node/NodePath";
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import { beforeEach, vi } from "vite-plus/test";
 
 const {
@@ -266,6 +268,29 @@ describe("DesktopPreReadyPlatform", () => {
           renameSyncMock.mock.calls[0]?.[1],
           "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop",
         );
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+  });
+
+  it.effect("resolves a relative T3CODE_HOME when writing the AppImage URL handler", () => {
+    vi.stubEnv("VITE_DEV_SERVER_URL", "");
+    getSwitchValueMock.mockReturnValue("");
+    let handler: string | undefined;
+    writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
+      if (path === "/xdg/com.t3tools.T3Code/open-url") handler = String(contents);
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          layerPrimaryLinuxStartup({
+            XDG_DATA_HOME: "/xdg",
+            APPIMAGE: "/Applications/current.AppImage",
+            T3CODE_HOME: "./work-profile",
+          }),
+        );
+        const path = yield* Path.Path.pipe(Effect.provide(NodePath.layerPosix));
+        assert.include(handler ?? "", `T3CODE_HOME='${path.resolve("./work-profile")}'`);
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
