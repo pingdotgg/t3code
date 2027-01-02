@@ -156,7 +156,7 @@ function removeNodes(source: string, ranges: { start: number; end: number; kept?
   let result = source;
   for (const range of [...ranges].sort((a, b) => b.start - a.start)) {
     const lineStart = source.lastIndexOf("\n", range.start - 1) + 1;
-    const nextLine = source.indexOf("\n", range.end);
+    const nextLine = source.indexOf("\n", Math.max(range.start, range.end - 1));
     const lineEnd = nextLine < 0 ? source.length : nextLine;
     const wholeLine =
       !range.kept &&

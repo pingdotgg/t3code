@@ -85,6 +85,27 @@ describe("Hyprland capture config edits", () => {
     expect(editCaptureConfig(source, "hyprland", app, "install").after).toBe(source);
     expect(editCaptureConfig(source, "hyprland", app, "remove").after).toBe("");
   });
+  it.each([
+    ["hyprland", "# window rules\n"],
+    ["hyprland-lua", "-- window rules\n"],
+  ] as const)(
+    "preserves a following blank line when removing or replacing %s bindings",
+    (format, tail) => {
+      const oldBinding = captureConfigBinding(format, app, "Ctrl+Shift+2");
+      const newBinding = captureConfigBinding(format, app, "Ctrl+Alt+Y");
+      const source = `${oldBinding}\n\n${tail}`;
+      expect(editCaptureConfig(source, format, app, "remove").after).toBe(`\n${tail}`);
+      expect(editCaptureConfig(source, format, app, "install", "Ctrl+Alt+Y").after).toBe(
+        `\n${tail}\n${newBinding}\n`,
+      );
+      const spaced = `${oldBinding}\n   \n${tail}`;
+      expect(editCaptureConfig(spaced, format, app, "remove").after).toBe(`   \n${tail}`);
+      const crlf = `${oldBinding}\r\n\r\n${tail.replace("\n", "\r\n")}`;
+      expect(editCaptureConfig(crlf, format, app, "remove").after).toBe(
+        `\r\n${tail.replace("\n", "\r\n")}`,
+      );
+    },
+  );
   it.each(["return {}"])("does not guess how to edit complex Lua", (source) => {
     expect(() => editCaptureConfig(source, "hyprland-lua", app, "install")).toThrow("manual edit");
   });
