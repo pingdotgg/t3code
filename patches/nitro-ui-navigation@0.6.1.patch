@@ -819,6 +819,20 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      parentController.addChild(tabBarController)
      tabBarController.view.frame = view.bounds
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+diff --git a/Sources/NitroUINavigation/NavigationControllerDelegate.swift b/Sources/NitroUINavigation/NavigationControllerDelegate.swift
+index 82709f769c271c43722ffd8314903b335d21bef2..a5afc90441863635be14c389315ad10059fa0248 100644
+--- a/Sources/NitroUINavigation/NavigationControllerDelegate.swift
++++ b/Sources/NitroUINavigation/NavigationControllerDelegate.swift
+@@ -48,6 +48,9 @@ final class NavigationControllerDelegate: NSObject, UINavigationControllerDelega
+                             willShow viewController: UIViewController,
+                             animated: Bool) {
+     onWillShow?(viewController, animated)
++    // T3UIKit's ComposeTab joins this transition.
++    NotificationCenter.default.post(
++      name: Notification.Name("T3NavigationWillShow"), object: navigationController)
+   }
+ 
+   func navigationController(_ navigationController: UINavigationController,
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..0fb4651c1a3ce7a2d2239d5f7622f56464525391

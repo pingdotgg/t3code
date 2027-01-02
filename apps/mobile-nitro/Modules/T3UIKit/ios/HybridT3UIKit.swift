@@ -924,6 +924,7 @@ private final class WorkspaceTabBar: UITabBar {
 final class ComposeTab: UIView, UITabBarDelegate {
   static let splitLayoutChanged = Notification.Name("T3SplitDisplayModeChanged")
   static let chromePostureChanged = Notification.Name("T3ChromePostureChanged")
+  static let navigationWillShow = Notification.Name("T3NavigationWillShow")
 
   private static var current: ComposeTab?
   private static var postureListener: (any Callback<(String), Void>)?
@@ -1070,6 +1071,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
     }
     NotificationCenter.default.addObserver(
       self, selector: #selector(handleSplitLayoutChanged), name: Self.splitLayoutChanged, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(handleNavigationWillShow), name: Self.navigationWillShow, object: nil)
     if #available(iOS 17.0, *) {
       registerForTraitChanges([UITraitHorizontalSizeClass.self]) {
         (bar: ComposeTab, _: UITraitCollection) in bar.applyPlacement()
@@ -1096,6 +1099,40 @@ final class ComposeTab: UIView, UITabBarDelegate {
 
   @objc private func handleSplitLayoutChanged() {
     applyPlacement()
+  }
+
+  /// JS hears of a back button or swipe only once UIKit finished it, so the bar joins the
+  /// transition here. Its mask follows the pushed screen's edge, as if that screen slid over the
+  /// bar. UIKit moves it with the finger and reverses it if the swipe is cancelled.
+  @objc private func handleNavigationWillShow(_ notification: Notification) {
+    guard let navigation = notification.object as? UINavigationController,
+      let coordinator = navigation.transitionCoordinator,
+      let controller, superview === controller.view, !usesRail,
+      let selected = controller.selectedViewController,
+      navigation === Self.listNavigationController(in: selected)
+    else { return }
+    let hides = navigation.viewControllers.count > 1
+    guard hides != Self.pushed else { return }
+    // Taller than the bar, so its shadow shows.
+    let shown = convert(controller.view.bounds, from: controller.view)
+    var covered = shown
+    covered.origin.x += effectiveUserInterfaceLayoutDirection == .rightToLeft ? shown.width : 0
+    covered.size.width = 0
+    let reveal = UIView(frame: hides ? shown : covered)
+    reveal.backgroundColor = .black
+    mask = reveal
+    alpha = 1
+    joinsTransition = true
+    isUserInteractionEnabled = false
+    coordinator.animateAlongsideTransition(in: controller.view) { _ in
+      reveal.frame = hides ? covered : shown
+    } completion: { [weak self] context in
+      guard let self else { return }
+      mask = nil
+      joinsTransition = false
+      if !context.isCancelled { Self.pushed = hides }
+      applyPlacement()
+    }
   }
 
   /// T3 Code's primary accent (#1b4ed8 light / #346bf1 dark), matching apps/mobile's tab bar tint.
@@ -1175,6 +1212,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
   }
 
   private var appliedRail: Bool?
+  /// A running push or pop owns the bar's visibility.
+  private var joinsTransition = false
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
@@ -1239,6 +1278,17 @@ final class ComposeTab: UIView, UITabBarDelegate {
         }
       }
     }
+  }
+
+  /// The stack that shows a tab's root list: a split's compact or sidebar column, or the tab's own.
+  private static func listNavigationController(in controller: UIViewController)
+    -> UINavigationController?
+  {
+    guard let split = firstSplitViewController(in: controller) else {
+      return firstNavigationController(in: controller)
+    }
+    return split.viewController(for: split.isCollapsed ? .compact : .primary)
+      as? UINavigationController
   }
 
   private static func firstSplitViewController(in controller: UIViewController) -> UISplitViewController? {
@@ -1386,9 +1436,11 @@ final class ComposeTab: UIView, UITabBarDelegate {
     }
 
     syncTabRootInsets()
-    isUserInteractionEnabled = !hidden
-    let apply = { self.alpha = hidden ? 0 : 1 }
-    if animated { UIView.animate(withDuration: 0.2, animations: apply) } else { apply() }
+    if !joinsTransition {
+      isUserInteractionEnabled = !hidden
+      let apply = { self.alpha = hidden ? 0 : 1 }
+      if animated { UIView.animate(withDuration: 0.2, animations: apply) } else { apply() }
+    }
 
     let action: WorkspaceComposeAction.Action = (
       title, systemImage, { [onPress] in onPress.callAndForget(()) }
