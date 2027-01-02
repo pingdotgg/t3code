@@ -12,6 +12,7 @@ import {
   decodePullRequestStacksJson,
   LenientPullRequestList,
   reviewThreadConversation,
+  toConversationPage,
   toPullRequestActivityPage,
   toPullRequestCore,
   toPullRequestRows,
@@ -916,6 +917,69 @@ describe("review thread decoding", () => {
     expect(
       reviewThreadConversation(reviewThreads.threads.map((entry) => entry.thread))[0]?.editedAt,
     ).toBe("2026-07-02T00:00:00Z");
+  });
+
+  it("dates conversation line comments by publish time unless missing or earlier than creation", () => {
+    const decodeConversation = Schema.decodeUnknownSync(PullRequestConversation.result);
+    const connection = (nodes: ReadonlyArray<unknown>) => ({
+      totalCount: nodes.length,
+      pageInfo: LAST_PAGE,
+      nodes,
+    });
+    const entry = (id: string, fields: Readonly<Record<string, unknown>> = {}) => ({
+      id,
+      author: { __typename: "User", login: "reviewer" },
+      body: id,
+      createdAt: "2026-07-01T00:00:10Z",
+      publishedAt: "2026-07-01T00:02:00Z",
+      lastEditedAt: null,
+      url: `https://github.com/acme/web/pull/7#${id}`,
+      isMinimized: false,
+      ...fields,
+    });
+    const page = toConversationPage(
+      decodeConversation({
+        repository: {
+          pullRequest: {
+            comments: connection([]),
+            reviews: connection([
+              entry("review", {
+                body: "",
+                state: "COMMENTED",
+                submittedAt: "2026-07-01T00:02:00Z",
+              }),
+            ]),
+            reviewThreads: connection([
+              {
+                id: "PRRT_1",
+                path: "src/app.ts",
+                line: 1,
+                diffSide: "RIGHT",
+                isResolved: false,
+                isOutdated: false,
+                comments: connection([
+                  entry("batched"),
+                  entry("skewed", { publishedAt: "2026-07-01T00:00:09Z" }),
+                  entry("unpublished", { publishedAt: null }),
+                  entry("edited", { lastEditedAt: "2026-07-01T00:05:00Z" }),
+                ]),
+              },
+            ]),
+            reviewDismissals: connection([]),
+          },
+        },
+      }),
+    );
+
+    expect(page?.remarks).toEqual([]);
+    expect(
+      reviewThreadConversation((page?.threads ?? []).map((item) => item.thread)),
+    ).toMatchObject([
+      { id: "batched", createdAt: "2026-07-01T00:02:00Z", editedAt: null },
+      { id: "skewed", createdAt: "2026-07-01T00:00:10Z", editedAt: null },
+      { id: "unpublished", createdAt: "2026-07-01T00:00:10Z", editedAt: null },
+      { id: "edited", createdAt: "2026-07-01T00:02:00Z", editedAt: "2026-07-01T00:05:00Z" },
+    ]);
   });
 });
 

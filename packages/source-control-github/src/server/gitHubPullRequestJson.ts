@@ -1781,11 +1781,16 @@ function toThreadComment(
   viewer: string | null,
 ): PullRequestThreadComment {
   const reviewUrl = "pullRequestReview" in comment ? trimmed(comment.pullRequestReview?.url) : null;
+  // GitHub keeps the draft time in createdAt, and publishedAt can land a second before it.
+  const publishedAt = "publishedAt" in comment ? trimmed(comment.publishedAt) : null;
   return {
     id: comment.id,
     author: toActor(comment.author),
     body: comment.body,
-    createdAt: comment.createdAt,
+    createdAt:
+      publishedAt !== null && Date.parse(publishedAt) > Date.parse(comment.createdAt)
+        ? publishedAt
+        : comment.createdAt,
     editedAt: comment.lastEditedAt,
     url: trimmed(comment.url),
     ...(reviewUrl === null ? {} : { reviewUrl }),
@@ -1804,11 +1809,11 @@ function toReviewThreadEntries(
   threads: ReviewThreadPage | ConversationThreads,
   viewer: string | null,
 ) {
-  const threadNodes = nodesOf(threads);
+  const threadNodes = nodesOf<NonNullable<NonNullable<typeof threads.nodes>[number]>>(threads);
   const entries = threadNodes.flatMap((thread): ReadonlyArray<GitHubReviewThreadEntry> => {
     const path = thread.path || null;
     const id = trimmed(thread.id);
-    const loaded = nodesOf(thread.comments);
+    const loaded = nodesOf<ThreadComment | ConversationComment>(thread.comments);
     // Hidden comments are left out, as in `toComments`; a thread with none left is dropped.
     const comments = loaded.filter((comment) => !comment.isMinimized);
     if (path === null || id === null || comments.length === 0) return [];
@@ -1833,7 +1838,9 @@ function toReviewThreadEntries(
     entries,
     nextCursor: nextCursorOf(threads.pageInfo),
     authors: threadNodes.flatMap((thread) =>
-      nodesOf(thread.comments).map((comment) => comment.author),
+      nodesOf<ThreadComment | ConversationComment>(thread.comments).map(
+        (comment) => comment.author,
+      ),
     ),
   };
 }
@@ -1955,7 +1962,7 @@ export function toReviewThreadCommentsPage(
   const viewer = "viewer" in result ? trimmed(result.viewer.login) : null;
   const thread = result.node?.__typename === "PullRequestReviewThread" ? result.node : null;
   const pullRequestId = result.repository?.pullRequest?.id;
-  const loaded = nodesOf(thread?.comments);
+  const loaded = nodesOf<ThreadComment | ConversationComment>(thread?.comments);
   const comments = loaded.filter((comment) => !comment.isMinimized);
   return {
     belongsToPullRequest: pullRequestId !== undefined && pullRequestId === thread?.pullRequest.id,

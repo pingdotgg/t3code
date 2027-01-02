@@ -393,6 +393,7 @@ function threadComments(
       author,
       body: id,
       createdAt: "2026-07-01T00:00:00Z",
+      publishedAt: null,
       lastEditedAt: null,
       url: `https://github.com/acme/web/pull/7#discussion_${id}`,
       isMinimized: false,
