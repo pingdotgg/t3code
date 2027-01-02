@@ -1,3 +1,5 @@
+import * as NodeSqlite from "node:sqlite";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
@@ -52,6 +54,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly outputs?: ReadonlyArray<string>;
     readonly prompt?: (context: PromptContext) => Effect.Effect<AcpSchema.PromptResponse, AcpError>;
     readonly sessionId?: string;
+    readonly backendRefusal?: { readonly logged: string; readonly streamed: string };
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
     readonly rejectThinkingUpdate?: boolean;
@@ -90,6 +93,15 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     createTerminal: () => Effect.die("No terminal handler."),
   };
 
+  const withSessionLog = (use: (db: NodeSqlite.DatabaseSync) => void) => {
+    const db = new NodeSqlite.DatabaseSync(`${sessionBase}.db`);
+    try {
+      use(db);
+    } finally {
+      db.close();
+    }
+  };
+
   const withProcess: AntigravityTextGenerationOptions["withProcess"] = (_stop, task) => task;
 
   const makeRuntime: AntigravityTextGenerationOptions["makeRuntime"] = (cwd) =>
@@ -116,7 +128,15 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
               }
             }
             yield* fs.makeDirectory(brainDirectory, { recursive: true });
-            yield* fs.writeFileString(`${sessionBase}.db`, "helper session");
+            if (options.backendRefusal) {
+              withSessionLog((db) =>
+                db.exec(
+                  "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+                ),
+              );
+            } else {
+              yield* fs.writeFileString(`${sessionBase}.db`, "helper session");
+            }
             yield* fs.writeFileString(`${sessionBase}.db-wal`, "helper journal");
             const metadata = yield* encodeMetadata({ cwd });
             yield* fs.writeFileString(`${sessionBase}.meta`, metadata);
@@ -197,6 +217,19 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
                 ...incoming,
                 cwd,
               });
+            }
+            if (options.backendRefusal) {
+              const { logged, streamed } = options.backendRefusal;
+              withSessionLog((db) =>
+                db
+                  .prepare("INSERT INTO steps (step_type, status, step_payload) VALUES (17, 3, ?)")
+                  .run(Buffer.from(logged)),
+              );
+              yield* emit({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: streamed },
+              });
+              return { stopReason: "end_turn" };
             }
             const output = outputs.shift() ?? '{"title":"Repair login"}';
             yield* emit({
@@ -309,6 +342,24 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
 });
 
 it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
+  it.effect("reports the backend refusal from the session log instead of invalid output", () =>
+    Effect.gen(function* () {
+      const message =
+        "This service has been disabled in this account for violation of Terms of Service.";
+      const fixture = yield* makeFixture({
+        backendRefusal: {
+          logged: `Agent execution terminated due to error.\u0012PERMISSION_DENIED (code 403): ${message}\u001aHTTP 403 Forbidden`,
+          streamed: `⚠ ${message}`,
+        },
+      });
+      const error = yield* Effect.flip(
+        fixture.textGeneration.generateThreadTitle(fixture.titleInput),
+      );
+      expect(error.detail).toMatch(/403|PERMISSION_DENIED|disabled in this account/);
+      yield* fixture.assertCleaned;
+    }),
+  );
+
   it.effect("generates all helper types and cleans up", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture({
