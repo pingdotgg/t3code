@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { autoUpdater } from "electron-updater";
 import type * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
 import * as NodeModule from "node:module";
 import { vi } from "vite-plus/test";
 
@@ -179,6 +180,73 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           `relaunched AppImage inherited the updating process's fd 7 (open fds: ${descriptors.join(" ")})`,
         );
       }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+    );
+  },
+);
+
+describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+  "ElectronUpdater Windows install",
+  () => {
+    // Antivirus can hold a fresh installer; spawning it then throws EBUSY.
+    const installWith = (attempts: ReadonlyArray<"locked" | "starts">) =>
+      Effect.gen(function* () {
+        const quit = vi.fn();
+        const spawned: Array<string> = [];
+        const realSpawn = childProcess.spawn;
+        const onError = vi.fn();
+        autoUpdater.logger = null;
+        Object.assign(autoUpdater, {
+          app: { quit },
+          quitAndInstallCalled: false,
+          downloadedUpdateHelper: {
+            file: "C:/updates/T3-Code-1.0.1.exe",
+            downloadedFileInfo: { isAdminRightsRequired: false },
+          },
+        });
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            childProcess.spawn = (command) => {
+              const outcome = attempts[Math.min(spawned.length, attempts.length - 1)];
+              spawned.push(command);
+              if (outcome === "locked") {
+                throw Object.assign(new Error("spawn EBUSY"), { code: "EBUSY" });
+              }
+              return Object.assign(new NodeEvents.EventEmitter(), {
+                pid: 42,
+                unref: () => undefined,
+              }) as unknown as NodeChildProcess.ChildProcess;
+            };
+          }),
+          () =>
+            Effect.sync(() => {
+              childProcess.spawn = realSpawn;
+            }),
+        );
+        const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+        yield* electronUpdater.on("error", onError);
+        const exit = yield* Effect.exit(
+          electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true }),
+        );
+        return { exit: exit._tag, quits: quit.mock.calls.length, spawns: spawned.length, onError };
+      }).pipe(Effect.scoped, Effect.provide(ElectronUpdater.layer));
+
+    it.live("stays open when the installer cannot start", () =>
+      Effect.gen(function* () {
+        const result = yield* installWith(["locked"]);
+        assert.equal(result.quits, 0);
+        assert.equal(result.exit, "Failure");
+        assert.equal(result.onError.mock.calls.length, 1);
+      }),
+    );
+
+    it.live("quits once the installer starts after a short lock", () =>
+      Effect.gen(function* () {
+        const result = yield* installWith(["locked", "locked", "starts"]);
+        assert.equal(result.spawns, 3);
+        assert.equal(result.quits, 1);
+        assert.equal(result.exit, "Success");
+        assert.equal(result.onError.mock.calls.length, 0);
+      }),
     );
   },
 );

@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
@@ -15,6 +16,7 @@ import {
   CancellationToken,
   DebUpdater,
   MacUpdater,
+  NsisUpdater,
 } from "electron-updater";
 
 import { CLOSE_INHERITED_FDS_THEN_EXEC } from "./appImageRelaunch.ts";
@@ -134,6 +136,69 @@ const installDebInBackground = async (
     (updater as unknown as DebUpdater).quitAndInstall(isSilent, isForceRunAfter);
   } finally {
     delete (updater as Partial<DebUpdaterInternals>).doInstall;
+  }
+};
+
+interface NsisUpdaterInternals {
+  quitAndInstallCalled: boolean;
+  readonly app: { quit: () => void };
+  install: (isSilent: boolean, isForceRunAfter: boolean) => boolean;
+  spawnLog: SpawnLog;
+}
+
+// Antivirus can hold a fresh installer for a moment. Waits about two seconds in all.
+const LOCKED_INSTALLER_RETRY = { schedule: Schedule.spaced("100 millis"), times: 20 };
+
+/**
+ * electron-updater quits without waiting to hear whether the installer started, so a failed start
+ * closed the app with nothing left to reopen it.
+ */
+const installNsisThenQuit = async (
+  updater: NsisUpdaterInternals,
+  isSilent: boolean,
+  isForceRunAfter: boolean,
+) => {
+  if (updater.quitAndInstallCalled) return;
+  const spawnLog = (NsisUpdater.prototype as unknown as { spawnLog: SpawnLog }).spawnLog;
+  let launch: Promise<boolean> | undefined;
+  updater.spawnLog = (...args) => {
+    launch = Effect.tryPromise({
+      try: () => spawnLog.apply(updater, args),
+      catch: (cause) => ({ cause }),
+    }).pipe(
+      Effect.retry({
+        ...LOCKED_INSTALLER_RETRY,
+        while: ({ cause }) => (cause as NodeJS.ErrnoException).code === "EBUSY",
+      }),
+      // electron-updater picks its fallback from the original error's code.
+      Effect.catch(({ cause }) => Effect.die(cause)),
+      Effect.runPromise,
+    );
+    return launch;
+  };
+  try {
+    // A refusal before the launch is already reported through the updater's error event.
+    if (!updater.install(isSilent, isForceRunAfter)) {
+      updater.quitAndInstallCalled = false;
+      return;
+    }
+    for (;;) {
+      const current = launch;
+      try {
+        await current;
+        break;
+      } catch (error) {
+        // electron-updater may have answered this failure with an elevated launch.
+        if (launch === current) throw error;
+      }
+    }
+    Electron.autoUpdater.emit("before-quit-for-update");
+    updater.app.quit();
+  } catch (error) {
+    updater.quitAndInstallCalled = false;
+    throw error;
+  } finally {
+    delete (updater as Partial<NsisUpdaterInternals>).spawnLog;
   }
 };
 
@@ -366,6 +431,19 @@ export const make = ElectronUpdater.of({
         const updater = autoUpdater as unknown as DebUpdaterInternals;
         return Effect.tryPromise({
           try: () => installDebInBackground(updater, isSilent, isForceRunAfter),
+          catch: (cause) =>
+            new ElectronUpdaterQuitAndInstallError({
+              channel,
+              isSilent,
+              isForceRunAfter,
+              cause,
+            }),
+        });
+      }
+      if (autoUpdater instanceof NsisUpdater) {
+        const updater = autoUpdater as unknown as NsisUpdaterInternals;
+        return Effect.tryPromise({
+          try: () => installNsisThenQuit(updater, isSilent, isForceRunAfter),
           catch: (cause) =>
             new ElectronUpdaterQuitAndInstallError({
               channel,
