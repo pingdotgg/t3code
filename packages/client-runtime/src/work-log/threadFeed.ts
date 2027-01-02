@@ -1403,7 +1403,7 @@ function maxIsoTimestamp(left: string | null, right: string | null): string | nu
   return Date.parse(right) > Date.parse(left) ? right : left;
 }
 
-// Work cut short by Stop or a restart ends when it stopped, not when it started.
+// Work cut short by Stop or a restart, or a failed provider retry, ends when it finished, not when it started.
 function feedEntryEnd(entry: ThreadFeedEntry): string {
   if (entry.type === "message") return entry.message.updatedAt;
   if (entry.type !== "activity-group") return entry.createdAt;
@@ -1411,7 +1411,9 @@ function feedEntryEnd(entry: ThreadFeedEntry): string {
     const activityEnd =
       item.type !== "subagent" &&
       item.completedAt &&
-      (item.status === "interrupted" || item.status === "cancelled")
+      (item.status === "interrupted" ||
+        item.status === "cancelled" ||
+        (item.type === "error" && item.status === "failed" && item.retry !== undefined))
         ? DateTime.formatIso(item.completedAt)
         : createdAt;
     return maxIsoTimestamp(end, activityEnd) ?? end;

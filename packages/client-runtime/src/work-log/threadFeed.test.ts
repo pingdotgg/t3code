@@ -4261,3 +4261,103 @@ it("holds back a run-less reply's footer only while run-less work is active", ()
   );
   expect(feedReplyIsInProgress(imported, { ...idle, runlessWorkActive: true })).toBe(true);
 });
+
+it("keeps a failed turn's retry time in Worked for after a newer turn runs without moving the error row", () => {
+  const startedAt = "2026-06-20T12:00:00.000Z";
+  const retryStartedAt = "2026-06-20T12:00:05.000Z";
+  const failedAt = "2026-06-20T12:02:05.000Z";
+  const nextStartedAt = "2026-06-20T12:05:00.000Z";
+  const nextRunId = RunId.make("run-2");
+  const next = (item: OrchestrationV2TurnItem) => ({ ...item, runId: nextRunId });
+  const failedCommand: OrchestrationV2TurnItem = {
+    ...base("command-before-retry", startedAt, 1),
+    type: "command_execution",
+    status: "completed",
+    completedAt: DateTime.makeUnsafe(retryStartedAt),
+    input: "pwd",
+    output: "/repo",
+    exitCode: 0,
+  };
+  const failedRetry: OrchestrationV2TurnItem = {
+    ...base("retry-failure", retryStartedAt, 2),
+    type: "error",
+    status: "failed",
+    completedAt: DateTime.makeUnsafe(failedAt),
+    updatedAt: DateTime.makeUnsafe(failedAt),
+    failure: {
+      class: "provider_error",
+      message: "Service unavailable",
+      code: null,
+      retryable: false,
+    },
+    retry: {
+      attempt: 3,
+      maxAttempts: null,
+      retryDelayMs: null,
+    },
+  };
+  const sourceFeed = buildThreadFeed([
+    projected(userMessage(startedAt), 0),
+    projected(failedCommand, 1),
+    projected(failedRetry, 2),
+    projected(
+      next({
+        ...userMessage(nextStartedAt),
+        id: TurnItemId.make("item-user-2"),
+        messageId: MessageId.make("message-user-2"),
+        ordinal: 3,
+      }),
+      3,
+    ),
+    projected(
+      next({
+        ...assistantMessage("2026-06-20T12:05:02.000Z"),
+        id: TurnItemId.make("item-assistant-2"),
+        messageId: MessageId.make("message-assistant-2"),
+        ordinal: 4,
+      }),
+      4,
+    ),
+  ]);
+  const latestOnlyFeed = buildThreadFeed([
+    projected(userMessage(startedAt), 0),
+    projected(failedCommand, 1),
+    projected(failedRetry, 2),
+  ]);
+
+  const scenarios = [
+    {
+      feed: latestOnlyFeed,
+      latestRun: { runId, status: "failed" as const, startedAt, completedAt: failedAt },
+    },
+    {
+      feed: sourceFeed,
+      latestRun: {
+        runId: nextRunId,
+        status: "running" as const,
+        startedAt: nextStartedAt,
+        completedAt: null,
+      },
+    },
+    {
+      feed: sourceFeed,
+      latestRun: {
+        runId: nextRunId,
+        status: "completed" as const,
+        startedAt: nextStartedAt,
+        completedAt: "2026-06-20T12:05:02.000Z",
+      },
+    },
+  ];
+  for (const { feed, latestRun } of scenarios) {
+    const presented = deriveThreadFeedPresentation(feed, latestRun, new Set());
+    expect(presented.find((entry) => entry.type === "run-fold")).toMatchObject({
+      runId,
+      label: "Worked for 2m 5s",
+    });
+    const errorActivity = presented
+      .flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))
+      .find((activity) => activity.projectedItem.item.id === "retry-failure");
+    expect(errorActivity?.createdAt).toBe(retryStartedAt);
+  }
+});
