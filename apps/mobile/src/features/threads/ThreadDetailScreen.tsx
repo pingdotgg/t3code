@@ -105,6 +105,7 @@ import {
   isBackgroundWorkStopPending,
   threadLimitRecoveryOwnsSnooze,
   compactBackgroundWorkLabels,
+  makeBackgroundWorkTurnItemsSelector,
   splitPendingBackgroundWork,
   presentProviderGoal,
   providerGoalControls,
@@ -233,6 +234,7 @@ import { acknowledgedThreadMessagesAtom } from "../../state/acknowledged-thread-
 import { pendingThreadCreationMessage } from "../../state/pending-thread-creation";
 import {
   useQuietThreadStructure,
+  useThreadStructureValue,
   useQuietVisibleTurnItemsValue,
   useTimelineVisibleTurnItems,
 } from "../../state/use-thread-detail";
@@ -1004,7 +1006,11 @@ function ThreadDetailBody(
     setGoalCommandPending(false);
   };
   const tasks = props.selectedThread.pendingBackgroundTasks;
-  const { userAction, background } = splitPendingBackgroundWork(tasks, messages);
+  const backgroundItems = useThreadStructureValue(
+    props.onCloseBackground ? props.selectedThreadDetailRef : null,
+    makeBackgroundWorkTurnItemsSelector(tasks),
+  );
+  const { userAction, background } = splitPendingBackgroundWork(tasks, messages, backgroundItems);
   const extensionStatus = props.extensionStatuses?.length
     ? {
         label: `Pi · ${props.extensionStatuses.map((status) => status.text).join(" · ")}`,

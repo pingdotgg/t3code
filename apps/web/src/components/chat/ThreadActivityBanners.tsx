@@ -276,7 +276,7 @@ function backgroundWorkNowItem(
   resolve: MessageResolver,
 ): ThreadNowItem | null {
   const { onOpenThread } = input;
-  const presentation = presentPendingBackgroundWork(input.tasks, resolve);
+  const presentation = presentPendingBackgroundWork(input.tasks, resolve, input.turnItems);
   if (presentation === null) return null;
   const rows = presentation.items.map((task) => {
     const itemKey =
@@ -295,7 +295,7 @@ function backgroundWorkNowItem(
           <span className="font-mono in-data-[slot=popover-popup]:whitespace-pre-wrap">
             {task.label}
           </span>
-        ) : task.label.includes("\n") ? (
+        ) : task.kind !== "subagent" && task.label.includes("\n") ? (
           <span className="in-data-[slot=popover-popup]:whitespace-pre-wrap">{task.label}</span>
         ) : (
           task.label

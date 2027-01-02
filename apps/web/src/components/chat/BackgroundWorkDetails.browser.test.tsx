@@ -93,6 +93,7 @@ it("offers to open a subagent running in a linked environment", async () => {
       }
     />,
   );
+  await expect.element(screen.getByText("Running · Implement Anzen")).toBeVisible();
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   const details = page.getByRole("region", { name: "Background work" });
   await expect.element(details.getByRole("heading", { name: "Subagents" })).toBeVisible();
