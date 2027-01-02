@@ -869,7 +869,10 @@ function ThreadRouteContent(
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
-  const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
+  const mergeBack = useAtomCommand(threadEnvironment.mergeBack, {
+    label: "merge thread back",
+    reportFailure: false,
+  });
   const mergeBackTargetThreadId = resolveMergeBackTargetThreadId(selectedThreadDetail);
   const mergeBackRun =
     selectedThreadDetail === null ? null : resolveLatestMergeBackRun(selectedThreadDetail);
@@ -894,7 +897,15 @@ function ThreadRouteContent(
       },
     });
     mergeBackBusyRef.current = false;
-    if (result._tag !== "Success") return;
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        Dialog.alert(
+          gt`Couldn't merge back`,
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+        );
+      }
+      return;
+    }
     selectDetail({
       name: "Thread",
       params: { environmentId: selectedThread.environmentId, threadId: mergeBackTargetThreadId },
