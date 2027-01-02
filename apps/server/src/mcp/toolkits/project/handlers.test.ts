@@ -78,6 +78,7 @@ const clientLaunchHarness = (input: {
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
+  readonly setupScriptSkipNote?: ThreadLaunch.ThreadLaunchService["Service"]["setupScriptSkipNote"];
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
@@ -177,6 +178,13 @@ const clientLaunchHarness = (input: {
     }),
   );
   const layerSupport = layerSeed.pipe(Layer.provideMerge(layerBase));
+  // The workspace the accepted launch binds to its thread, as preparation records it.
+  const launchedWorktreePath = (launch: ThreadLaunch.ThreadLaunchInput) =>
+    launch.workspaceStrategy.type === "existing_worktree"
+      ? launch.workspaceStrategy.worktreePath
+      : launch.workspaceStrategy.type === "worktree"
+        ? `/worktrees/${launch.threadId ?? "thread"}`
+        : null;
 
   const layerWrappedThreads = Layer.effect(
     ThreadManagement.ThreadManagementService,
@@ -194,6 +202,7 @@ const clientLaunchHarness = (input: {
                   ...liveThreadShell(launch.threadId!),
                   projectId: launch.projectId,
                   modelSelection: launch.modelSelection ?? modelSelection,
+                  worktreePath: launchedWorktreePath(launch),
                   deletedAt: null,
                 },
           );
@@ -208,6 +217,7 @@ const clientLaunchHarness = (input: {
       ThreadLaunch.ThreadLaunchService.of({
         ...real,
         checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
+        setupScriptSkipNote: input.setupScriptSkipNote ?? real.setupScriptSkipNote,
         launch: (launch) => {
           input.launched.push(launch);
           if (input.refusedByCeiling) {
@@ -228,17 +238,20 @@ const clientLaunchHarness = (input: {
             );
           }
           const launchedThreadId = launch.threadId ?? ThreadId.make("thread:launched");
+          const accepted =
+            input.launched.find((candidate) => candidate.threadId === launchedThreadId) ?? launch;
           return Effect.succeed({
             threadId: launchedThreadId,
             projection: {
               ...idleThreadProjection({
                 ...liveThreadShell(launchedThreadId, {
-                  runtimeMode: launch.runtimeMode,
-                  interactionMode: launch.interactionMode,
+                  runtimeMode: accepted.runtimeMode,
+                  interactionMode: accepted.interactionMode,
                 }),
-                projectId: launch.projectId,
-                title: launch.title,
-                modelSelection: launch.modelSelection ?? modelSelection,
+                projectId: accepted.projectId,
+                title: accepted.title,
+                modelSelection: accepted.modelSelection ?? modelSelection,
+                worktreePath: launchedWorktreePath(accepted),
               }),
               messages:
                 launch.initialMessage === undefined
@@ -924,6 +937,66 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
       expect(idle).not.toHaveProperty("next");
     }),
   ),
+);
+
+it.effect("a worktree launch tells the agent why the setup script was skipped", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched: [],
+        setupScriptSkipNote: () => Effect.succeed("Setup did not run."),
+      });
+      const launch = (type: "worktree" | "root") =>
+        call("t3_thread_launch", {
+          title: "Fix",
+          projectId,
+          workspaceStrategy: type === "root" ? { type } : { type, baseRef: "main" },
+        }).pipe(Effect.map((collected) => collected.at(-1)?.result));
+      expect(yield* launch("worktree")).toHaveProperty("note", "Setup did not run.");
+      expect(yield* launch("root")).not.toHaveProperty("note");
+    }),
+  ),
+);
+
+it.effect(
+  "an idle worktree launch retried with the same clientRequestId keeps its setup skip note",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-idle-note-" }),
+      );
+      const repo = path.join(root, "repo");
+      yield* fileSystem.makeDirectory(repo);
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, built, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        defaultThreadEnvMode: "worktree",
+        launched,
+        workspaceRoot: repo,
+        setupScriptSkipNote: ({ threadId }) => Effect.succeed(`Setup did not run for ${threadId}.`),
+      });
+      const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
+      for (const args of [
+        ["init", "-b", "main"],
+        ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
+      ]) {
+        yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
+      }
+      const launch = () =>
+        call("t3_thread_launch", {
+          title: "Idle",
+          projectId,
+          clientRequestId: "idle-worktree",
+        }).pipe(Effect.map((collected) => collected.at(-1)?.result as Record<string, unknown>));
+      const first = yield* launch();
+      expect(first).toHaveProperty("note");
+      // The retry inherits the worktree from the accepted thread, not from the omitted strategy.
+      expect(yield* launch()).toEqual(first);
+      expect(launched[0]?.workspaceStrategy).toMatchObject({ type: "worktree", baseRef: "main" });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("a launch binds only an existing checkout that is one of the project's worktrees", () =>

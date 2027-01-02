@@ -798,6 +798,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     Effect.map(ThreadLaunch.ThreadLaunchService, (real) =>
       ThreadLaunch.ThreadLaunchService.of({
         ...real,
+        setupScriptSkipNote: () => Effect.succeed("Setup did not run there."),
         launch: (input) =>
           Ref.get(thread.runless).pipe(
             Effect.flatMap((runless) =>
@@ -3211,6 +3212,7 @@ it.effect("delegations stay in the peer project root unless worktree isolation i
         clientRequestId: "shared",
       });
       expect(shared.isError, JSON.stringify(shared.content)).toBe(false);
+      expect(shared.structuredContent).not.toHaveProperty("note");
       expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toEqual({ type: "root" });
 
       const omitted = yield* a.call("delegate_task", {
@@ -3228,6 +3230,8 @@ it.effect("delegations stay in the peer project root unless worktree isolation i
         clientRequestId: "worktree",
       });
       expect(worktree.isError, JSON.stringify(worktree.content)).toBe(false);
+      // The peer's reason for skipping its setup script reaches the agent that delegated.
+      expect(worktree.structuredContent).toMatchObject({ note: "Setup did not run there." });
       expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toMatchObject({
         type: "worktree",
         startFromOrigin: true,

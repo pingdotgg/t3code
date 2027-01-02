@@ -155,7 +155,10 @@ export class RemoteDelegation extends Context.Service<
           readonly environmentId: EnvironmentId;
         };
       },
-    ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
+    ) => Effect.Effect<
+      { readonly taskId: NodeId; readonly note?: string | undefined },
+      OrchestratorMcpFailure
+    >;
     /**
      * Makes a send or answer that started a run on one of this thread's tasks a new task, unless
      * that task is still open and waits for the answer. Tells this thread if any other send is refused.
@@ -557,7 +560,7 @@ const make = Effect.gen(function* () {
         });
       }
       yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
-      return { taskId };
+      return { taskId, note: launched.note };
     },
     // Overlapping calls with one key would all pass the replay check before any task is recorded.
     (effect, scope, input) =>
