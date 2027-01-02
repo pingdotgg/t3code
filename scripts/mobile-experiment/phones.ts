@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { androidSdk, type App } from "./build.ts";
-import { exec } from "./system.ts";
+import { CACHE, exec } from "./system.ts";
 
 /** The recorder's folder in the app's own storage. */
 const FOLDER = "mobile-experiment";
@@ -101,12 +101,19 @@ async function androidPhone(adb: string, id: string): Promise<Phone> {
     },
     hasApp: async (appId) =>
       (await shell(`pm list packages ${appId}`)).split("\n").includes(`package:${appId}`),
-    backUp: async (appId, directory) => {
+    backUp: async (appId) => {
       const paths = (await shell(`pm path ${appId}`)).split("\n");
       if (paths.length !== 1) return null;
-      const file = NodePath.join(directory, "before.apk");
-      await run("pull", paths[0]!.replace("package:", "").trim(), file);
-      return file;
+      const directory = NodePath.join(CACHE, "before", id.replace(/[^\w.-]/gu, "_"));
+      const [now, file] = ["now.apk", "before.apk"].map((name) => NodePath.join(directory, name));
+      NodeFS.mkdirSync(directory, { recursive: true });
+      await run("pull", paths[0]!.replace("package:", "").trim(), now!);
+      // A run that crashed left its test build on the phone, and the earlier app here.
+      const crashed =
+        NodeFS.existsSync(file!) && NodeFS.readFileSync(now!).includes("assets/t3-experiment.json");
+      if (crashed) NodeFS.rmSync(now!);
+      else NodeFS.renameSync(now!, file!);
+      return file!;
     },
     install: async ({ file, appId }) => {
       // An incremental install, adb's default for a signed APK, reads the app through a slower file system.
@@ -126,7 +133,8 @@ async function androidPhone(adb: string, id: string): Promise<Phone> {
     },
     read: (appId, path) =>
       run("exec-out", `cat ${files(appId)}/${path} 2>/dev/null`).catch(() => null),
-    remove: async (appId) => void (await shell(`rm -rf ${files(appId)}`)),
+    // A running app would write its recording again.
+    remove: async (appId) => void (await shell(`am force-stop ${appId}; rm -rf ${files(appId)}`)),
     launch: async (appId, url) => {
       await shell(
         `am force-stop ${appId}; ${url === undefined ? `am start -n ${activity(appId)}` : `am start -a android.intent.action.VIEW -d '${url}' ${appId}`}`,

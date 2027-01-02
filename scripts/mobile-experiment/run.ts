@@ -319,8 +319,10 @@ export async function runExperiment(options: RunOptions) {
           );
         else {
           const file = before;
-          await undo("reinstall the earlier app", () => phone.install({ file, appId }));
-          NodeFS.rmSync(file, { recursive: true, force: true });
+          await undo(`reinstall the earlier app, kept as ${file}`, async () => {
+            await phone.install({ file, appId });
+            NodeFS.rmSync(file, { recursive: true });
+          });
         }
       }
       await undo("restore the screen settings", phone.restore);
