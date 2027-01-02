@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -20,7 +21,6 @@ import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
-import { requestErrorReason } from "./requestErrorReason.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
@@ -48,10 +48,17 @@ const formatFailureDetail = (detail: string, cause?: unknown): string => {
   return error ? appendDetail(detail, error.errorMessage) : detail;
 };
 
-// The reason stays in the cause and is only read to present the failed state.
+// JSON-RPC leaves `data` open. The ACP SDKs put the reason behind a generic message there, as a
+// string or as `details`. It stays in the cause and is only read to present the failed state.
 const describeFailure = (error: ProviderSetupError): string => {
-  const reason = requestErrorReason(requestError(error.cause)?.data);
-  return error.detail.includes(reason) ? error.detail : appendDetail(error.detail, reason);
+  const data = requestError(error.cause)?.data;
+  const details =
+    typeof data === "string"
+      ? data
+      : Predicate.hasProperty(data, "details") && typeof data.details === "string"
+        ? data.details
+        : "";
+  return error.detail.includes(details.trim()) ? error.detail : appendDetail(error.detail, details);
 };
 
 const MAX_LOGIN_OUTPUT_LINES = 5;

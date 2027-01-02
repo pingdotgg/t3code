@@ -5,6 +5,7 @@ export const ACP_QUOTA_EXCEEDED = -32003;
 
 // JSON-RPC leaves `data` open. Agents put the reason behind a generic message there, as a string,
 // as `details` (the ACP SDKs) or as `message`.
+// Only for classifying a failure: the text can hold credentials, so never show it.
 export function requestErrorReason(data: unknown): string {
   if (typeof data === "string") return data.trim();
   for (const key of ["details", "message"] as const) {
