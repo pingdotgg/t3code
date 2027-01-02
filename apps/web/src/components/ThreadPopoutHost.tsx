@@ -17,6 +17,7 @@ import { usePanelAnimationSettings } from "../panelAnimations";
 import type { AppRouter } from "../router";
 import {
   type CommandHandlers,
+  readChatShortcutContext,
   registerCommands,
   runMainWindowCommand,
 } from "../shortcuts/dispatcher";
@@ -36,6 +37,7 @@ import {
   type ThreadPopout,
 } from "../threadPopoutStore";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
+import { canUnsettleLast } from "./Sidebar.logic";
 import { registerOpenFavoriteEditorCommand } from "./chat/OpenInPickerShortcut";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { QuitHoldOverlay } from "./QuitHoldOverlay";
@@ -123,6 +125,14 @@ function startPopoutWindow(view: Window): () => void {
         view,
         when: () => isBrowserSurfaceFocused(view.document),
         context: () => ({ previewOpen: true, rightPanelOpen: true }),
+      },
+    ),
+    registerCommands(
+      { "thread.unsettleLast": (event) => runMainWindowCommand("thread.unsettleLast", event) },
+      {
+        view,
+        when: canUnsettleLast,
+        context: () => readChatShortcutContext(view.document),
       },
     ),
     // Capture phase, so the key also leaves widgets that swallow keys, such as the terminal.

@@ -60,7 +60,11 @@ function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
 }
 
 const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
-  a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
+  a.length === b.length &&
+  a.every(
+    (entry, index) =>
+      entry.commandId === b[index]!.commandId && entry.attempted === b[index]!.attempted,
+  );
 
 /** `stored` with the entries `current` already holds: storage decodes new objects on every read. */
 function reuseEntries(current: PendingThreadTriages, stored: PendingThreadTriages) {
@@ -437,3 +441,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
 /** Thread ids with a change queued on the device. */
 export const queuedThreadIds = (entries: PendingThreadTriages): ReadonlySet<ThreadId> =>
   new Set(entries.map((entry) => entry.threadId));
+
+/** Threads whose queued settle `cancelQueued` can drop without asking the server. */
+export const cancellableSettleThreadIds = (entries: PendingThreadTriages): ReadonlySet<ThreadId> =>
+  queuedThreadIds(
+    entries.filter((entry) => entry.action.type === "settle" && entry.attempted === false),
+  );

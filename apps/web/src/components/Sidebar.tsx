@@ -250,6 +250,7 @@ import {
   sidebarListItemId,
   sidebarThreadKeyAtY,
   useSnoozeWakeClock,
+  canUnsettleLast,
   threadShortcutContext,
   useThreadJumpHintsVisible,
   type SidebarListItem,
@@ -277,7 +278,13 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+import {
+  blockConfirmationShortcut,
+  isInsideKeybindingCapture,
+  readChatShortcutContext,
+  registerCommands,
+} from "../shortcuts/dispatcher";
+import { eventDocument } from "../lib/ownerWindow";
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
@@ -294,7 +301,7 @@ import {
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
-import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
+import { isAppModalPage, isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -2113,6 +2120,44 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
+  const unsettleLast = useStableCallback((event: KeyboardEvent) => {
+    // Also with nothing to restore: macOS makes a sticky note from selected text on Cmd+Shift+Y.
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    const matches = isSearchingThreads ? new Set(searchResultKeys) : null;
+    // A second press can arrive before the list drops the thread the first one restored.
+    const thread = settledThreads.find((candidate) => {
+      const candidateRef = scopeThreadRef(candidate.environmentId, candidate.id);
+      return (
+        !isLatestPendingTriage(candidateRef, "unsettle") &&
+        (matches === null || matches.has(threadShellKey(candidate))) &&
+        serverConfigs.has(candidate.environmentId) &&
+        // Offline, only a queued settle that was never sent can be taken back.
+        (connectedEnvironmentIds.includes(candidate.environmentId) ||
+          appAtomRegistry
+            .get(threadEnvironment.cancellableSettlesAtom(candidate.environmentId))
+            .has(candidate.id)) &&
+        threadTriagePermitted(candidate.environmentId)
+      );
+    });
+    if (!thread) return;
+    attemptUnsettle(scopeThreadRef(thread.environmentId, thread.id));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the shell shortcut with the sidebar's live settled order
+  useEffect(
+    () =>
+      registerCommands(
+        { "thread.unsettleLast": unsettleLast },
+        {
+          context: () => readChatShortcutContext(document),
+          when: (event) =>
+            eventDocument(event) !== document ||
+            (!isAppModalPage(router.state.location.pathname) && canUnsettleLast(event)),
+        },
+      ),
+    [router, unsettleLast],
+  );
   const attemptUnsnooze = (threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await unsnoozeThread(threadRef);
