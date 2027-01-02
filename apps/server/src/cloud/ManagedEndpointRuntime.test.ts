@@ -553,6 +553,93 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
+  const startOlderRelayClient = Effect.fnUntraced(function* (options: { failSpawn?: number }) {
+    const older = {
+      status: "available",
+      executablePath: "/managed/2025.9.0/cloudflared",
+      source: "managed",
+      version: "2025.9.0",
+    } as const;
+    const pinned = {
+      ...older,
+      executablePath: "/managed/pinned/cloudflared",
+      version: RelayClient.CLOUDFLARED_VERSION,
+    };
+    const fixture = yield* makeTransportSpawner(options);
+    const releaseInstall = yield* Deferred.make<void>();
+    let installed = false;
+    let route = "192.168.1.20";
+    const install = Deferred.await(releaseInstall).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          installed = true;
+          return pinned;
+        }),
+      ),
+    );
+    const runtime = yield* buildCloudManagedEndpointRuntime(
+      fixture.spawner,
+      Layer.succeed(
+        RelayClient.RelayClient,
+        RelayClient.RelayClient.of({
+          resolve: Effect.sync(() => (installed ? pinned : older)),
+          install,
+          installWithProgress: () => install,
+          pruneManagedVersions: Effect.void,
+        }),
+      ),
+      readyHttpClient,
+      emptySecretStoreLayer,
+      {},
+      Effect.sync(() => route),
+    );
+    yield* runtime.applyConfig(tunnelConfig);
+    expect(yield* Queue.take(fixture.started)).toBe(0);
+    yield* fixture.observe(runtime, 0, metricsLine);
+    yield* Deferred.succeed(releaseInstall, undefined);
+    return {
+      fixture,
+      runtime,
+      moveRoute: Effect.suspend(() => {
+        route = "10.8.0.2";
+        return TestClock.adjust(Duration.seconds(30));
+      }),
+    };
+  });
+
+  it.effect(
+    "keeps the older relay client after a failed upgrade until a route restart connects",
+    () =>
+      Effect.gen(function* () {
+        const { fixture, runtime, moveRoute } = yield* startOlderRelayClient({ failSpawn: 1 });
+        yield* TestClock.adjust(Duration.zero);
+        expect(fixture.spawned).toHaveLength(2);
+
+        yield* moveRoute;
+        expect(fixture.spawned).toHaveLength(3);
+        expect(fixture.killed).toEqual([]);
+        yield* fixture.observe(runtime, 2, metricsLine);
+        yield* TestClock.adjust(Duration.zero);
+        expect(fixture.killed).toContain(800);
+      }),
+  );
+
+  it.effect("lets an upgrading relay client register before a route change restarts it", () =>
+    Effect.gen(function* () {
+      const { fixture, runtime, moveRoute } = yield* startOlderRelayClient({});
+      expect(yield* Queue.take(fixture.started)).toBe(1);
+      yield* fixture.emit(1, metricsLine);
+      yield* TestClock.adjust(Duration.zero);
+
+      yield* moveRoute;
+      expect(fixture.killed).toEqual([]);
+      yield* fixture.observe(runtime, 1);
+      yield* moveRoute;
+      expect(fixture.killed).toContain(801);
+      expect(yield* Queue.take(fixture.started)).toBe(2);
+    }),
+  );
+
   it.effect(
     "retains automatic HTTP/2 fallback across restarts until expiry and respects overrides",
     () =>

@@ -11,6 +11,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -289,10 +290,19 @@ const readTunnelEdgeRouteSource = Effect.promise<string | null>(async () => {
   }
 }).pipe(Effect.catchCause(() => Effect.succeed(null)));
 
-/** The local IPv4 address of the route to Cloudflare's tunnel edge, or `null` when offline. */
+/**
+ * The local IPv4 address of the route to Cloudflare's tunnel edge, or `null` when offline
+ * and on Windows.
+ */
 export const TunnelEdgeRouteSource = Context.Reference<Effect.Effect<string | null>>(
   "t3/cloud/ManagedEndpointRuntime/TunnelEdgeRouteSource",
-  { defaultValue: () => readTunnelEdgeRouteSource },
+  {
+    // Not tried on Windows yet: the UDP bind may make its firewall ask the user.
+    defaultValue: () =>
+      Effect.flatMap(HostProcess.isWindows, (windows) =>
+        windows ? Effect.succeed(null) : readTunnelEdgeRouteSource,
+      ),
+  },
 );
 
 const stopConnector = (connector: ActiveConnector | null) =>
@@ -362,7 +372,10 @@ export const make = Effect.gen(function* () {
   const prunedRef = yield* Ref.make(false);
   const retryLoopRunningRef = yield* Ref.make(false);
   const notReadyChecksBeforeRestartRef = yield* Ref.make(CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART);
-  const readRouteSource = yield* TunnelEdgeRouteSource;
+  const readRouteSource = (yield* TunnelEdgeRouteSource).pipe(
+    Effect.timeoutOption(Duration.seconds(1)),
+    Effect.map(Option.getOrNull),
+  );
   let lastRouteRestartAt = Number.NEGATIVE_INFINITY;
   let routeRestartCooldown = 0;
   // Except on Linux, the relay client shares the server's process group, so it exits on these signals before the finalizer runs.
@@ -808,6 +821,8 @@ export const make = Effect.gen(function* () {
       // An upgrade keeps the previous connector running until its replacement registers,
       // and restores it if that fails. Its own watcher then still sees the change.
       if (shutdownSignalReceived || (yield* Ref.get(activeRef)) !== connector) return;
+      // Stopping a replacement as it registers would also stop its fallback.
+      if ((yield* Ref.get(connector.superseded)) !== null) return;
       const current = yield* readRouteSource;
       if (current === null || current === routeSource) return;
       const elapsed = yield* sinceLastRouteRestart;
@@ -825,6 +840,14 @@ export const make = Effect.gen(function* () {
           tunnelName: connector.config.tunnelName,
         },
       );
+      // After a failed upgrade the replacement may be the broken version again.
+      if (
+        needsPinnedRelayClient(connector.executable) &&
+        (yield* Deferred.isDone(connector.registered))
+      ) {
+        yield* handoffConnector(connector.config, Ref.getAndSet(activeRef, null));
+        return;
+      }
       yield* connector.child
         .kill({ forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER })
         .pipe(Effect.ignore);
@@ -834,8 +857,23 @@ export const make = Effect.gen(function* () {
 
   // Only an explicit 503 counts: a failed request says nothing about the
   // Readiness polling runs for the connector lifetime; keep this loop untraced.
-  const watchConnectorReadiness = Effect.fnUntraced(function* (connector: ActiveConnector) {
-    let routeSource = yield* readRouteSource;
+  const watchConnectorReadiness = Effect.fnUntraced(function* (
+    connector: ActiveConnector,
+    initialRouteSource: string | null,
+  ) {
+    let routeSource = initialRouteSource;
+    if (routeSource === null) {
+      // Started offline: the route it first connects on is the one its connections use.
+      yield* Deferred.await(connector.registered).pipe(
+        Effect.andThen(readRouteSource),
+        Effect.tap((source) =>
+          Effect.sync(() => {
+            routeSource ??= source;
+          }),
+        ),
+        Effect.forkIn(connector.scope),
+      );
+    }
     const readyUrl = `http://${yield* Deferred.await(connector.metricsAddress)}/ready`;
     let notReadyChecks = 0;
     let lastReady: boolean | null = null;
@@ -857,7 +895,10 @@ export const make = Effect.gen(function* () {
         currentRouteSource !== routeSource &&
         (yield* sinceLastRouteRestart) >= routeRestartCooldown
       ) {
-        yield* restartAfterRouteChange(connector, routeSource);
+        // A failed handoff can close this connector's scope.
+        yield* Fiber.join(
+          yield* Effect.forkIn(restartAfterRouteChange(connector, routeSource), runtimeScope),
+        );
       }
       if (Option.isNone(status)) continue;
       if (status.value === 200 || status.value === 503) {
@@ -1183,6 +1224,8 @@ export const make = Effect.gen(function* () {
     }
 
     const http2 = yield* Ref.get(http2Ref);
+    // Read before the spawn, so a change while the process is recorded still counts.
+    const initialRouteSource = yield* readRouteSource;
     const connectorScope = yield* Scope.make("sequential");
     // Added before the spawn so it runs after the spawner's finalizer has stopped the client.
     let forgetRelayClient: Effect.Effect<void> = Effect.void;
@@ -1299,7 +1342,10 @@ export const make = Effect.gen(function* () {
                   restore(watchConnectorRegistration(connector)),
                   connectorScope,
                 );
-                yield* Effect.forkIn(restore(watchConnectorReadiness(connector)), connectorScope);
+                yield* Effect.forkIn(
+                  restore(watchConnectorReadiness(connector, initialRouteSource)),
+                  connectorScope,
+                );
               }),
         ),
       ),
