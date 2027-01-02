@@ -37,7 +37,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ManagedRelayDpopSigner from "../relay/managedRelay.ts";
-import { yieldToHostTimer } from "../platform/hostYield.ts";
+import { yieldToHost } from "../platform/hostYield.ts";
 import {
   currentSession,
   EnvironmentRpcUnavailableError,
@@ -84,8 +84,8 @@ class ThreadLinkRequest extends Request.Class<
 // links again once instead of once per link.
 const threadLinkResolver = RequestResolver.makeWith<ThreadLinkRequest>({
   batchKey: ({ request }) => request.session,
-  // A reconnect starts the lookups over several microtasks. A timer waits for all of them.
-  delay: yieldToHostTimer,
+  // A reconnect starts the lookups over several microtasks. A host turn waits for all of them.
+  delay: yieldToHost,
   collectWhile: () => true,
   runAll: Effect.fnUntraced(function* (entries) {
     const { session, supervisor } = entries[0].request;

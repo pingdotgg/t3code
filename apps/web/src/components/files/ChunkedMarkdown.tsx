@@ -7,7 +7,11 @@ import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import type { Nodes, Root } from "hast";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
-import { markdownFileChips, type MarkdownLinkBase } from "~/components/chat/markdownFileChips";
+import {
+  markdownFileChips,
+  markdownImageFileLinkMeta,
+  type MarkdownLinkBase,
+} from "~/components/chat/markdownFileChips";
 import { renderedMarkdownFragmentId } from "~/components/chat/markdownFragments";
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
@@ -49,17 +53,28 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
     if (text) blocks.push(text);
     text = "";
   };
-  const visit = (node: Nodes, inPre: boolean, inLink = false) => {
-    if (node.type === "text") {
-      if (inPre) text += node.value;
-      else {
-        const value = node.value.replace(/[ \t\n\r\f]+/g, " ");
-        text += text.endsWith(" ") && value.startsWith(" ") ? value.slice(1) : value;
-      }
-      return;
+  const append = (raw: string, inPre: boolean) => {
+    if (inPre) text += raw;
+    else {
+      const value = raw.replace(/[ \t\n\r\f]+/g, " ");
+      text += text.endsWith(" ") && value.startsWith(" ") ? value.slice(1) : value;
     }
+  };
+  const visit = (node: Nodes, inPre: boolean, inLink = false, parentTag = "") => {
+    if (node.type === "text") return append(node.value, inPre);
     if (node.type !== "element" && node.type !== "root") return;
     const tag = node.type === "element" ? node.tagName : "";
+    if (node.type === "element" && node.properties.dataMarkdownMath !== undefined) {
+      const standalone = node.properties.dataMarkdownMath === "display" && parentTag !== "p";
+      if (standalone) flush();
+      const value = String(node.properties.dataThreadFindMath ?? "");
+      for (const [index, part] of value.split("\u001e").entries()) {
+        if (index > 0) flush();
+        if (part) append(part, inPre);
+      }
+      if (standalone) flush();
+      return;
+    }
     if (tag === "svg") return;
     // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
     const className = node.type === "element" ? node.properties.className : undefined;
@@ -69,11 +84,6 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
     }
     const meta = node.type === "element" ? chips.get(node) : undefined;
     if (meta && node.type === "element") {
-      if (tag === "img" && inLink) {
-        // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
-        text += String(node.properties.alt ?? "") || meta.basename;
-        return;
-      }
       if (tag === "code" || tag === "img") {
         text += chipLabel(meta);
         return;
@@ -83,13 +93,22 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
       if (isMarkdownFileLinkLabel(hastPlainTextDeep(node), normalizeMarkdownLinkHrefKey(href))) {
         text += chipLabel(meta);
       } else {
-        for (const child of node.children) visit(child, inPre, true);
+        for (const child of node.children) visit(child, inPre, true, tag);
       }
       return;
     }
+    if (tag === "img" && inLink && node.type === "element") {
+      const imageMeta = markdownImageFileLinkMeta(node, base);
+      if (imageMeta) {
+        // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
+        text += String(node.properties.alt ?? "") || imageMeta.basename;
+        return;
+      }
+    }
     const block = THREAD_FIND_BLOCK_TAGS.has(tag);
     if (block) flush();
-    for (const child of node.children) visit(child, inPre || tag === "pre", inLink || tag === "a");
+    for (const child of node.children)
+      visit(child, inPre || tag === "pre", inLink || tag === "a", tag);
     if (block) flush();
   };
   visit(tree, false);
@@ -178,7 +197,7 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
 
 // LegendList unmounts rows that leave its draw distance, which moves the start of a selection
 // dragged past them. Keep the selected rows, and every row between them, mounted.
-function useSelectedRowIndices(container: HTMLElement | null) {
+function useSelectedRowSpan(container: HTMLElement | null) {
   const [span, setSpan] = useState<readonly [number, number] | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which rows a native selection covers
   useEffect(() => {
@@ -214,7 +233,7 @@ function useSelectedRowIndices(container: HTMLElement | null) {
       setSpan(null);
     };
   }, [container]);
-  return span ? Array.from({ length: span[1] - span[0] + 1 }, (_, i) => span[0] + i) : undefined;
+  return span;
 }
 
 /** Renders a Markdown file's pieces in a virtualized list; task offsets are file offsets. */
@@ -235,7 +254,7 @@ export function ChunkedMarkdown(props: {
   const { text, pieces } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
-  const selectedRows = useSelectedRowIndices(container);
+  const selectedSpan = useSelectedRowSpan(container);
   const listRef = useRef<LegendListRef | null>(null);
   const configAtom = serverEnvironment.configValueAtom(props.threadRef.environmentId);
   const homeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
@@ -267,6 +286,18 @@ export function ChunkedMarkdown(props: {
     props.relativePath,
   );
   const saved = savedPositions.get(positionKey);
+  const [restored, setRestored] = useState({ key: positionKey, index: saved?.index });
+  if (restored.key !== positionKey) {
+    setRestored({ key: positionKey, index: saved?.index });
+  }
+  const clampRow = (index: number) => Math.min(index, Math.max(pieces.length - 1, 0));
+  const pinnedRows = selectedSpan
+    ? Array.from({ length: selectedSpan[1] - selectedSpan[0] + 1 }, (_, i) => selectedSpan[0] + i)
+    : [];
+  // The saved offset can lie past the saved row's estimated height, which would leave the row
+  // unmounted until a later measurement moves the restored position. Keep it pinned while the file
+  // is open: the list reports ready before it has measured the rows above.
+  if (restored.index !== undefined) pinnedRows.push(clampRow(restored.index));
   // The list applies its initial index once, so wait for the saved piece to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= pieces.length;
   const spinner = (
@@ -280,10 +311,11 @@ export function ChunkedMarkdown(props: {
     const piece = pieces[row];
     if (!piece) return "";
     if (piece.plainText !== undefined) return piece.plainText;
-    const cached = findTextByTree.get(piece.tree);
+    const tree = piece.findTree;
+    const cached = findTextByTree.get(tree);
     if (cached?.key === linkBaseKey) return cached.text;
-    const shown = renderedMarkdownText(piece.tree, linkBase);
-    findTextByTree.set(piece.tree, { key: linkBaseKey, text: shown });
+    const shown = renderedMarkdownText(tree, linkBase);
+    findTextByTree.set(tree, { key: linkBaseKey, text: shown });
     return shown;
   };
 
@@ -349,7 +381,7 @@ export function ChunkedMarkdown(props: {
         data={pieces}
         {...(saved && {
           initialScrollIndex: {
-            index: Math.min(saved.index, Math.max(pieces.length - 1, 0)),
+            index: clampRow(saved.index),
             viewOffset: saved.viewOffset,
           },
         })}
@@ -363,7 +395,7 @@ export function ChunkedMarkdown(props: {
         }}
         // Rows re-render only when this changes; a new workspace revision re-mints their images.
         extraData={props.workspaceMutationId}
-        {...(selectedRows && { alwaysRender: { indices: selectedRows } })}
+        alwaysRender={{ indices: pinnedRows }}
         keyExtractor={(_piece, index) => String(index)}
         estimatedItemSize={
           ((countLineBreaks(text) + 1) / Math.max(pieces.length, 1)) * ESTIMATED_LINE_PX

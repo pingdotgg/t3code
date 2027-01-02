@@ -3,8 +3,8 @@ import type {
   DesktopCaptureConfigPreview,
   DesktopSnapShotState,
 } from "@t3tools/contracts/ipc";
-import { isModifierPairShortcut } from "@t3tools/contracts/settings";
-import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+import { isModifierPairShortcut, type SnapShotKeyChord } from "@t3tools/contracts/settings";
+import { isCaptureConfigShortcut, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { FileDiff } from "@pierre/diffs/react";
 import { T, useGT, Var } from "gt-react";
 import { parseDiffFromFile } from "@pierre/diffs";
@@ -22,6 +22,12 @@ import { shortcutToKeybindingInput } from "./KeybindingsSettings.logic";
 import { useSnapShotShortcutRecorder } from "./useSnapShotShortcutRecorder";
 
 const DEFAULT_SHORTCUT = parseKeybindingShortcut("Ctrl+Shift+2")!;
+
+const withExplicitCtrl = (shortcut: SnapShotKeyChord): SnapShotKeyChord => ({
+  ...shortcut,
+  ctrlKey: shortcut.ctrlKey || shortcut.modKey,
+  modKey: false,
+});
 
 export function CaptureShortcutConfig({
   state,
@@ -58,17 +64,15 @@ export function CaptureShortcutConfig({
       : DEFAULT_SHORTCUT,
     disabled: busy,
     allowModifierPairs: false,
+    validate: (shortcut) =>
+      isCaptureConfigShortcut(withExplicitCtrl(shortcut))
+        ? null
+        : gt`Choose a letter, number, or function key with Ctrl, Alt, or Super.`,
     onStart: () => setError(null),
     onError: (message) => setError({ message }),
     onRecord: (shortcut) => {
       if (isModifierPairShortcut(shortcut)) return;
-      setKeys(
-        shortcutToKeybindingInput({
-          ...shortcut,
-          ctrlKey: shortcut.ctrlKey || shortcut.modKey,
-          modKey: false,
-        }),
-      );
+      setKeys(shortcutToKeybindingInput(withExplicitCtrl(shortcut)));
       setPreview(null);
       setError(null);
     },

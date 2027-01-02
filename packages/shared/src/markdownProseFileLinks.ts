@@ -2,7 +2,7 @@ import type { Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { absoluteFilePathMatches } from "./markdownLinks.ts";
+import { absoluteFilePathMatches, mayHaveProseFilePath } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 import { isWindowsDrivePath } from "./path.ts";
@@ -17,13 +17,24 @@ const escaped = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
  * their text. `windowsDrivePaths: false` leaves `C:\x` as text.
  */
 export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?: boolean): string {
+  return linkProseFilePaths(markdown, windowsDrivePaths).markdown;
+}
+
+// Both C:\ and file:///C%3A/ have a colon followed by a separator in the raw source.
+const DRIVE_OR_URL = /:[\\/]/;
+
+/** Also reports whether enabling drive paths could change the result for this input. */
+export function linkProseFilePaths(markdown: string, windowsDrivePaths?: boolean) {
   // Emphasis marks around a path (`**/tmp/a.md**`) are not path boundaries in the source; the
   // text nodes below no longer hold them.
   if (
-    absoluteFilePathMatches(markdown, windowsDrivePaths, true).length === 0 &&
+    !mayHaveProseFilePath(markdown, windowsDrivePaths) &&
     absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths).length === 0
   )
-    return markdown;
+    return {
+      markdown,
+      mayHaveSkippedDrivePaths: windowsDrivePaths === false && DRIVE_OR_URL.test(markdown),
+    };
   // remark-parse leaves one leading BOM out of its offsets.
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
@@ -31,12 +42,14 @@ export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?:
   const math = markdownMathRanges(source);
   const parts: string[] = [];
   let cursor = 0;
+  let mayHaveSkippedDrivePaths = false;
   const visit = (node: Root | RootContent) => {
     if (node.type === "text") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
       if (start === undefined || end === undefined) return;
       const raw = source.slice(start, end);
+      if (windowsDrivePaths === false) mayHaveSkippedDrivePaths ||= DRIVE_OR_URL.test(raw);
       for (const { index, path, href } of absoluteFilePathMatches(raw, windowsDrivePaths)) {
         // Source offsets stay valid for paths whose own text needs no Markdown decoding. A drive
         // path's `\` is a separator, never an escape.
@@ -56,5 +69,8 @@ export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?:
     }
   };
   visit(parser.parse(source));
-  return cursor === 0 ? markdown : bom + parts.join("") + source.slice(cursor);
+  return {
+    markdown: cursor === 0 ? markdown : bom + parts.join("") + source.slice(cursor),
+    mayHaveSkippedDrivePaths,
+  };
 }

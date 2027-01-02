@@ -544,6 +544,7 @@ export function applyOrchestrationV2ProjectionEvent(
       return {
         ...base,
         thread:
+          event.cleanup !== true &&
           event.payload.appThreadId === base.thread.id &&
           !isQueuedProviderThreadPlaceholder(event.payload)
             ? { ...base.thread, activeProviderThreadId: event.payload.id }

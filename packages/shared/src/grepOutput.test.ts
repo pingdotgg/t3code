@@ -35,6 +35,11 @@ describe("parseGrepOutput", () => {
     expect(parseGrepOutput("a:0:b.txt:3:needle\n", ".")).toEqual([
       { fileName: "a:0:b.txt", line: 3, preview: "needle" },
     ]);
+    expect(parseGrepOutput("a.ts:1:needle\n a.ts:2:needle\n  b:0:c.md:3:needle", ".")).toEqual([
+      { fileName: "a.ts", line: 1, preview: "needle" },
+      { fileName: " a.ts", line: 2, preview: "needle" },
+      { fileName: "  b:0:c.md", line: 3, preview: "needle" },
+    ]);
     expect(parseGrepOutput("src/a.ts:4:const a = 1;\nC:\\w\\b.ts:9:b: 2", ".")).toEqual([
       { fileName: "src/a.ts", line: 4, preview: "const a = 1;" },
       { fileName: "C:\\w\\b.ts", line: 9, preview: "b: 2" },
@@ -124,7 +129,7 @@ describe("parseGrepOutput", () => {
 
   it("reads Gemini's File and L-numbered form", () => {
     const output = [
-      'Found 2 matches for pattern "needle" in path "src":',
+      'Found 2 matches for pattern "needle" in path "src:12:archive" (filter: "*.ts"):',
       "---",
       "File: one.ts",
       "L2: const needle = 1;",
@@ -133,15 +138,17 @@ describe("parseGrepOutput", () => {
       "L7: needle();",
       "---",
     ].join("\n");
-    expect(parseGrepOutput(output, "src")).toEqual([
+    expect(parseGrepOutput(output, "src:12:archive")).toEqual([
       { fileName: "one.ts", line: 2, preview: "const needle = 1;" },
       { fileName: "two.ts", line: 7, preview: "needle();" },
     ]);
   });
 
   it("keeps files named like a summary and skips punctuated summaries", () => {
-    expect(parseGrepOutput("Found 2 files.txt:3:needle", ".")).toEqual([
+    const output = "Found 2 files.txt:3:needle\nFound 2 matches (copy).txt:4:needle";
+    expect(parseGrepOutput(output, ".")).toEqual([
       { fileName: "Found 2 files.txt", line: 3, preview: "needle" },
+      { fileName: "Found 2 matches (copy).txt", line: 4, preview: "needle" },
     ]);
     expect(parseGrepOutput("Found 2 files.txt\n3:needle", ".")).toEqual([
       { fileName: "Found 2 files.txt", line: 3, preview: "needle" },
@@ -154,8 +161,16 @@ describe("parseGrepOutput", () => {
   it.each([
     ["a file list", "/repo/a.ts\n/repo/b.ts"],
     ["no matches", "No files found"],
+    ["a miss that quotes a time", 'No matches found for pattern "10:30:00" in path "src".'],
   ])("leaves %s raw", (_name, output) => {
     expect(parseGrepOutput(output, "/repo")).toBeUndefined();
+  });
+
+  // Long enough that rescanning the line from every `:N:` would not finish.
+  it("leaves a long line with a stray carriage return raw", () => {
+    const malformed = `${":1".repeat(200_000)}\rx`;
+    expect(parseGrepOutput(`a${malformed}\nb.ts:1:needle`, ".")).toBeUndefined();
+    expect(parseGrepOutput(` a${malformed}\nb.ts:1:needle`, ".")).toBeUndefined();
   });
 
   it("keeps file and line once the matched text exceeds its budget", () => {

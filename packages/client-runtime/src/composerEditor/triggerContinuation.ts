@@ -1,9 +1,11 @@
 import {
   detectComposerTrigger,
   isLineReferenceQuery,
+  SEPARATED_MENTION_PATTERN,
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
 import { foldSearchText } from "@t3tools/shared/path";
+import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 import { composerModelMentionMatcher } from "../composerModelMentions.ts";
 
 export interface ComposerTriggerSnapshot {
@@ -20,6 +22,10 @@ const PATH_CONTINUATION_BOUNDARY = /^\s|[\n\r\t\uFFFC@]/u;
 function clampCursor(text: string, cursor: number): number {
   if (!Number.isFinite(cursor)) return text.length;
   return Math.max(0, Math.min(text.length, Math.floor(cursor)));
+}
+
+export function isInlineComposerCommand(command: string): boolean {
+  return command === "model" || command === "secret" || command === "wrapped";
 }
 
 export function sameComposerTrigger(
@@ -96,6 +102,7 @@ export function continueComposerTrigger(input: {
   if (
     PATH_CONTINUATION_BOUNDARY.test(query) ||
     isLineReferenceQuery(query) ||
+    SEPARATED_MENTION_PATTERN.test(query) ||
     (input.text[active.rangeStart - 1] === "(" && query.split(")").length > query.split("(").length)
   ) {
     return null;
@@ -119,12 +126,6 @@ function finishedWords(query: string): string {
 
 export function composerSearchQuery(trigger: ComposerTrigger): string {
   return trigger.searchQuery ?? trigger.query;
-}
-
-// Thread and machine search match either apostrophe. Their `foldSearchQuery` also trims, and the
-// space after a finished word has to count here.
-function foldName(text: string): string {
-  return foldSearchText(text).replace(/[\u2018\u2019]/g, "'");
 }
 
 /**
@@ -151,11 +152,15 @@ export function settleComposerSearch<
   const { trigger, results } = input;
   if (trigger?.kind !== "path") return { trigger, items: results };
   const named = (text: string) => {
-    const typed = foldName(text);
+    // `foldSearchQuery` would trim the space after a finished word, which has to count here.
+    const typed = foldSearchText(text);
+    // File search ignores a leading "./", so its results match without it. A space right after it is prose.
+    const unprefixed = typed.replace(PATH_QUERY_PREFIX_PATTERN, "");
+    const pathQuery = /^\s/u.test(unprefixed) ? typed : unprefixed;
     const matchesModel = composerModelMentionMatcher(text);
     return (item: T) =>
-      foldName(item.label).includes(typed) ||
-      (item.path !== undefined && foldName(item.path).includes(typed)) ||
+      foldSearchText(item.label).includes(typed) ||
+      (item.path !== undefined && foldSearchText(item.path).includes(pathQuery)) ||
       (item.modelSearchText !== undefined && matchesModel(item.modelSearchText));
   };
   if (!/\s/u.test(trigger.query)) {

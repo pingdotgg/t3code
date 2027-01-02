@@ -12,8 +12,8 @@ export interface DeferredStorage<TValue> {
   getItem: (name: string) => string | null | Promise<string | null>;
   setItem: (name: string, value: TValue) => void;
   removeItem: (name: string) => void;
-  /** Returns false when `serialize` deferred the pending write. */
-  flush: () => boolean;
+  /** The write stays pending when `serialize` deferred it or storage refused it. */
+  flush: () => "saved" | "deferred" | "refused";
 }
 
 export function createMemoryStorage(): StateStorage {
@@ -81,6 +81,7 @@ export function resolveStorage(storage: Partial<StateStorage> | null | undefined
 }
 
 export function createDeferredStorage<TValue>(
+  /** `setItem` returns false when it could not save, which keeps the write for the next flush. */
   baseStorage: Partial<StateStorage> | null | undefined,
   serialize: (value: TValue) => string | null,
   debounceMs: number = 300,
@@ -88,12 +89,12 @@ export function createDeferredStorage<TValue>(
   const resolvedStorage = resolveStorage(baseStorage);
   let pending: { name: string; value: TValue } | undefined;
   const writePending = () => {
-    if (!pending) return true;
+    if (!pending) return "saved";
     const text = serialize(pending.value);
-    if (text === null) return false;
-    resolvedStorage.setItem(pending.name, text);
+    if (text === null) return "deferred";
+    if (resolvedStorage.setItem(pending.name, text) === false) return "refused";
     pending = undefined;
-    return true;
+    return "saved";
   };
   const debouncedSetItem = new Debouncer(writePending, { wait: debounceMs });
 
@@ -147,9 +148,10 @@ export function createTabMergedStorage(options?: {
 }): PersistStorage<SavedFields> & {
   /**
    * Saves what this tab holds for a record key, or for a field with one value, with the next write:
-   * also when it did not change here, and also when this tab holds nothing for it.
+   * also when it did not change here, and also when this tab holds nothing for it. Naming a record
+   * field leaves the key's entries in the other fields to the merge.
    */
-  claim: (key: string) => void;
+  claim: (key: string, recordField?: string) => void;
 } {
   const memory = createMemoryStorage();
   const storage = () => (typeof window === "undefined" ? memory : window.localStorage);
@@ -160,7 +162,8 @@ export function createTabMergedStorage(options?: {
   let lastWrite: { text: string; value: StorageValue<SavedFields> } | null = null;
   /** Stored text without entries from other tabs. While it is still stored there is nothing to merge. */
   let ownText: string | null = null;
-  const claimed = new Set<string>();
+  /** Claimed keys by the record field they were claimed for; `undefined` holds those for every field. */
+  const claimed = new Map<string | undefined, Set<string>>();
 
   const readStored = (text: unknown) => {
     if (text === lastWrite?.text) return lastWrite?.value;
@@ -195,7 +198,7 @@ export function createTabMergedStorage(options?: {
         if (stored && merges) {
           for (const [field, local] of Object.entries(value.state)) {
             if (typeof local === "string") {
-              if (!claimed.has(field)) state[field] = stored.state[field] ?? local;
+              if (!claimed.get(undefined)?.has(field)) state[field] = stored.state[field] ?? local;
               continue;
             }
             const entries = mergeTabRecord(
@@ -203,9 +206,11 @@ export function createTabMergedStorage(options?: {
               local,
               recordOf(baseline?.state[field]),
             );
-            for (const key of claimed) {
-              if (key in local) entries[key] = local[key];
-              else delete entries[key];
+            for (const keys of [claimed.get(undefined), claimed.get(field)]) {
+              for (const key of keys ?? []) {
+                if (key in local) entries[key] = local[key];
+                else delete entries[key];
+              }
             }
             state[field] = entries;
           }
@@ -244,6 +249,10 @@ export function createTabMergedStorage(options?: {
         storage().removeItem(name);
       } catch {}
     },
-    claim: (key) => void claimed.add(key),
+    claim: (key, recordField) => {
+      const keys = claimed.get(recordField);
+      if (keys) keys.add(key);
+      else claimed.set(recordField, new Set([key]));
+    },
   };
 }

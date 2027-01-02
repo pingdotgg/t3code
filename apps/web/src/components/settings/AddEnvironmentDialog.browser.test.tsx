@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     AsyncResult.success(undefined),
   ),
   refresh: () => {},
+  sshHosts: [] as DesktopDiscoveredSshHost[],
 }));
 
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
@@ -30,7 +31,7 @@ vi.mock(import("~/connection/onboarding"), async (original) => ({
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({
-    data: [],
+    data: mocks.sshHosts,
     isPending: false,
     error: null,
     refresh: mocks.refresh,
@@ -46,6 +47,7 @@ vi.mock(import("~/state/server"), async (original) => ({
 }));
 
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 
@@ -70,6 +72,7 @@ function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | 
 function setup() {
   mocks.connectSshEnvironment.mockClear();
   mocks.connectPairing.mockClear();
+  mocks.sshHosts = [];
   return stubGlobal("desktopBridge", {});
 }
 
@@ -124,6 +127,29 @@ describe("AddEnvironmentDialog", () => {
     expect(mocks.connectSshEnvironment.mock.calls[0]![0]).toMatchObject({
       expectedEnvironmentId: vm,
     });
+  });
+
+  it.each([
+    { source: "ssh-config", port: null },
+    { source: "known-hosts", port: 2222 },
+  ] as const)("saves port $port for a host picked from $source", async ({ source, port }) => {
+    using _bridge = setup();
+    using _resolve = stubGlobal("desktopBridge", {
+      resolveSshHost: async () => ({
+        alias: "devbox",
+        hostname: "devbox.example",
+        username: "dev",
+        port: 2201,
+      }),
+    });
+    mocks.sshHosts = [{ alias: "devbox", hostname: "devbox", username: null, port, source }];
+    await using _screen = await render(<Owner />);
+    await openDialogOnSsh();
+    await userEvent.click(page.getByPlaceholder("Search hosts or type devbox"));
+    await userEvent.click(page.getByRole("option", { name: /devbox/ }));
+
+    await vi.waitFor(() => expect(mocks.connectSshEnvironment).toHaveBeenCalledOnce());
+    expect(mocks.connectSshEnvironment.mock.calls[0]![0]).toMatchObject({ target: { port } });
   });
 
   it("reopens on Remote link after adding an SSH environment", async () => {

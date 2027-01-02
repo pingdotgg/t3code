@@ -48,7 +48,7 @@ import {
   transportHasStoredSecrets,
 } from "./mcpServerForm.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
-import { type createServerEnvironmentAtoms, writeAgentMcpServerOff } from "./state/server.ts";
+import { type createServerEnvironmentAtoms, agentMcpServerOffPatch } from "./state/server.ts";
 import {
   configOf,
   type EnvironmentMcpFailures,
@@ -925,26 +925,16 @@ export function toolCellNote({
 type EnvironmentCommands = (environmentId: EnvironmentId) => McpServerCommands;
 
 async function writeAgentNames(
-  { environmentId, settings, agentMcpServerUpdates }: ToolsEnvironment,
+  { agentMcpServerUpdates }: ToolsEnvironment,
   names: ReadonlyArray<string>,
   off: boolean,
   { save }: McpServerCommands,
 ): Promise<AtomCommandResult<unknown, unknown> | RefusedWrite> {
   let result: AtomCommandResult<unknown, unknown> | RefusedWrite = GONE;
-  // An older server takes the whole list, and its settings lag a write, so each builds on the last.
-  let current = settings?.disabledAgentMcpServers ?? [];
   for (const name of names) {
     result = agentMcpServerUpdates
       ? await save({ setAgentMcpServerOff: { name, off } })
-      : await writeAgentMcpServerOff(
-          environmentId,
-          current,
-          { server: name, off },
-          (disabledAgentMcpServers) => {
-            current = disabledAgentMcpServers;
-            return save({ disabledAgentMcpServers });
-          },
-        );
+      : await save((latest) => agentMcpServerOffPatch(latest, { server: name, off }));
     if (result._tag === "Failure") return result;
   }
   return result;

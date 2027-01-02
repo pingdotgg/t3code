@@ -26,6 +26,7 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
 import {
+  memo,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -425,6 +426,7 @@ function ConversationGroup({
   disclosure,
   revealAnchor,
   events,
+  editing,
   editable,
   cwd,
   onOpen,
@@ -432,6 +434,8 @@ function ConversationGroup({
 }: {
   disclosure: Disclosure;
   revealAnchor?: string | null;
+  /** An open editor holds unsaved text, so its cards stay mounted while the group is folded. */
+  editing: boolean;
   events: ReadonlyArray<PullRequestTimelineEvent>;
   editable: ReadonlyMap<string, PullRequestComment>;
   cwd: string;
@@ -499,8 +503,8 @@ function ConversationGroup({
               )}
             />
           </CollapsibleTrigger>
-          <CollapsiblePanel>
-            {open ? (
+          <CollapsiblePanel keepMounted={editing}>
+            {open || editing ? (
               <div className="mt-1 space-y-1">
                 {events.map((event) => (
                   <ConversationCard
@@ -526,6 +530,7 @@ function ReviewThreadEvent({
   disclosure,
   revealAnchor,
   event,
+  editing,
   thread,
   editable,
   cwd,
@@ -535,6 +540,8 @@ function ReviewThreadEvent({
 }: {
   disclosure: Disclosure;
   revealAnchor?: string | null;
+  /** An open editor holds unsaved text, so its cards stay mounted while the thread is folded. */
+  editing: boolean;
   event: PullRequestTimelineEvent;
   thread: PullRequestTimelineThread;
   detail: PullRequestDetailView;
@@ -625,8 +632,8 @@ function ReviewThreadEvent({
           className={cn("ml-auto size-3.5 shrink-0 transition-transform", expanded && "rotate-180")}
         />
       </button>
-      {expanded ? (
-        <>
+      {expanded || editing ? (
+        <div hidden={!expanded}>
           <ConversationCard
             event={event}
             editable={editable.get(event.id) ?? null}
@@ -660,7 +667,7 @@ function ReviewThreadEvent({
               ))}
             </div>
           ) : null}
-        </>
+        </div>
       ) : null}
       {thread.hasMoreReplies ? (
         <div className="px-2">
@@ -917,7 +924,8 @@ const timelineScrollTopByScopeKey = new Map<string, number>();
 // Opened and closed conversations, by row key: their height decides where a scroll position lands.
 const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
 
-export function PullRequestTimelineTab({
+// Memoized: the panel re-renders whenever its header folds, also while this tab is hidden.
+export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
   revealUrl,
   onRevealSettled,
   scrollerRef,
@@ -1071,6 +1079,7 @@ export function PullRequestTimelineTab({
         <ConversationGroup
           disclosure={disclosureFor(row)}
           events={row.events}
+          editing={row.events.some((event) => editingIds.has(event.id))}
           revealAnchor={anchor}
           editable={editable}
           cwd={detail.workspaceRoot}
@@ -1085,6 +1094,7 @@ export function PullRequestTimelineTab({
         <ReviewThreadEvent
           disclosure={disclosureFor(row)}
           event={event}
+          editing={[event, ...event.thread.replies].some((item) => editingIds.has(item.id))}
           thread={event.thread}
           detail={detail}
           revealAnchor={anchor}
@@ -1139,7 +1149,7 @@ export function PullRequestTimelineTab({
         scrollerRef(list?.getScrollableNode() ?? null);
       }}
       data={rows}
-      extraData={{ editable, reactions, newestCommitTime }}
+      extraData={{ editable, editingIds, reactions, newestCommitTime }}
       keyExtractor={rowKey}
       renderItem={renderRow}
       estimatedItemSize={140}
@@ -1165,4 +1175,4 @@ export function PullRequestTimelineTab({
       ListFooterComponent={<div className="h-5" />}
     />
   );
-}
+});

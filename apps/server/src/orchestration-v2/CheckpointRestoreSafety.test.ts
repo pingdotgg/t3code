@@ -25,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -497,6 +498,7 @@ it.effect.each([
           .execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles })
           .pipe(Effect.flip);
         assert.equal(error.reason, "shared-workspace");
+        assert.equal(CheckpointRollbackService.rollbackFailureClientMessage(error), error.message);
         assert.equal(providerRollbackCalls, 0);
         assert.equal(yield* fs.readFileString(otherFile), "other thread's uncommitted work");
       } else {
@@ -850,6 +852,7 @@ it.effect.each([
   { name: "native child with provider background task", isolated: false },
   { name: "native child with parent background task", isolated: false },
   { name: "native child with another provider parent task", isolated: true },
+  { name: "native child with unreadable idle parent provider thread", isolated: true },
   { name: "missing task record", isolated: false },
   { name: "completed child with pending task", isolated: false },
   { name: "grandchild through fork", isolated: false },
@@ -1023,6 +1026,22 @@ it.effect.each([
           }),
         ),
       );
+    }
+
+    if (name === "native child with unreadable idle parent provider thread") {
+      const sql = yield* SqlClient.SqlClient;
+      const idleId = ProviderThreadId.make("parent-provider-thread");
+      yield* projections.apply(
+        providerThreadUpdatedEvent(
+          "seed:parent:provider-thread",
+          makeProviderThread(parentId, idleId, NOW, {
+            providerInstanceId: ProviderInstanceId.make("claude"),
+          }),
+        ),
+      );
+      // Decoding this row fails, so the check passes only if it never loads idle rows.
+      yield* sql`UPDATE orchestration_v2_projection_provider_threads
+        SET payload_json = '{}' WHERE provider_thread_id = ${idleId}`;
     }
 
     const result = yield* checkIsolated({ id: parentId, worktreePath }, { cwd: worktreePath });

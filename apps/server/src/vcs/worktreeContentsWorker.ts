@@ -29,11 +29,20 @@ function refuseMountPoints(fs: typeof NodeFS, targetPath: string) {
 
 // Setting the mode a path already has fails for an immutable or append-only one and for another
 // user's, such as a sticky folder. Folder access does not show that these cannot be deleted.
-function refuseProtected(fs: typeof NodeFS, path: string, dev: number) {
-  const stat = fs.lstatSync(path);
+function refuseProtected(fs: typeof NodeFS, path: string, dev: number, stat = fs.lstatSync(path)) {
   if (stat.dev !== dev) throw new Error(`'${path}' is on another filesystem`);
   fs.chmodSync(path, stat.mode);
 }
+
+// Every Btrfs subvolume, such as a snapshot, has its own device number without being a mount.
+// `refuseMountPoints` tells the two apart, but only on Linux.
+const isSubvolumeOrMount = (fs: typeof NodeFS, folder: NodeFS.Stats, parentDev: number) =>
+  folder.dev !== parentDev && fs.existsSync("/proc/self/mountinfo");
+
+const holdsFiles = (fs: typeof NodeFS, folder: string): boolean =>
+  fs
+    .readdirSync(folder, { withFileTypes: true })
+    .some((entry) => !entry.isDirectory() || holdsFiles(fs, NodePath.join(folder, entry.name)));
 
 /**
  * Electron 44's rmSync on Windows stops at a read-only file, such as a Git object, and at a hard
@@ -65,12 +74,28 @@ function deleteTree(target: string) {
   if (fs.existsSync(target)) throw new Error(`'${target}' is still there after deleting it`);
 }
 
+/** Reftable keeps HEAD in tables instead of its file. Git locks either as `<file>.lock`. */
+export const HEAD_FILES = ["HEAD", "reftable/tables.list"] as const;
+
+/** Differs once a worktree's HEAD has moved. */
+export function readHeadState(adminDir: string) {
+  const fs = unpatchedFs();
+  return HEAD_FILES.map((name) => NodePath.join(adminDir, name))
+    .map((file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : ""))
+    .join(" ");
+}
+
 /**
  * Removes a worktree's folder, or puts it back. Everything first moves into a folder beside it,
  * which `mark` names so `undoStoppedRemoval` can finish for a killed worker. If a move fails, it
  * all moves back, except over anything new: that stays, and the older copy is left aside.
  */
-export function removeWorktreeContents(worktreePath: string, mark: string, serverPid: number) {
+export function removeWorktreeContents(
+  worktreePath: string,
+  mark: string,
+  serverPid: number,
+  headState?: string,
+) {
   const fs = unpatchedFs();
   // A crashed server does not take this process with it, and its successor may already be undoing
   // the move. Leave the rest to that.
@@ -81,12 +106,38 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       process.exit(1);
     }
   };
+  // A commit made on a detached HEAD since it was saved would go with the worktree. Git's own lock
+  // keeps one from landing after the check, and goes with the worktree's metadata.
+  let headLock: string | undefined;
+  const lockHead = () => {
+    if (headState === undefined) return;
+    const adminDir = NodePath.dirname(mark);
+    const [head, tables] = HEAD_FILES;
+    const reftable = fs.existsSync(NodePath.join(adminDir, tables));
+    const file = NodePath.join(adminDir, reftable ? tables : head);
+    const lock = `${file}.lock`;
+    try {
+      try {
+        // As a link, `undoStoppedRemoval` can tell it from a lock Git holds.
+        fs.linkSync(file, lock);
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code === "EEXIST") throw cause;
+        // Not every filesystem has hard links.
+        fs.closeSync(fs.openSync(lock, "wx"));
+      }
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "EEXIST") throw cause;
+      throw new Error(`'${worktreePath}' is in use by a Git command`, { cause });
+    }
+    headLock = lock;
+    if (readHeadState(adminDir) !== headState)
+      throw new Error(`'${worktreePath}' is on another commit or branch now`);
+  };
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const movedLinks: string[] = [];
   let movingBack = false;
   let leftAside = 0;
-  const moveTree = (from: string, to: string) => {
-    const { mode } = fs.statSync(from);
+  const moveTree = (from: string, to: string, { mode, dev } = fs.lstatSync(from)) => {
     // Moving back, a directory that was never removed is already there and keeps its mode.
     const created = fs.mkdirSync(to, { recursive: true }) !== undefined;
     const leftAsideBefore = leftAside;
@@ -98,37 +149,54 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       const source = NodePath.join(from, entry.name);
       const target = NodePath.join(to, entry.name);
       const existing = movingBack ? fs.lstatSync(target, { throwIfNoEntry: false }) : undefined;
+      const folder = entry.isDirectory() ? fs.lstatSync(source) : undefined;
+      // Files cannot be renamed out of a subvolume, but the subvolume itself can be renamed. One
+      // without files needs neither, and an empty read-only snapshot would fail `moveWhole`.
+      const whole =
+        folder !== undefined && isSubvolumeOrMount(fs, folder, dev) && holdsFiles(fs, source);
       // Only a real directory is entered: a link in its place can lead outside the worktree.
-      if (existing && !(entry.isDirectory() && existing.isDirectory())) leftAside++;
-      else if (entry.isDirectory()) moveTree(source, target);
+      if (existing && (whole || !(folder && existing.isDirectory()))) leftAside++;
+      else if (whole && !movingBack) moveWhole(source, target);
+      else if (folder && !whole) moveTree(source, target, folder);
       else {
         fs.renameSync(source, target);
         if (entry.isSymbolicLink()) movedLinks.push(target);
       }
     }
     if (created) fs.chmodSync(to, mode);
+    // `.git` is gone, so no new Git command can start here. The folder itself is still there, so
+    // what moves back finds it with the mode it had.
+    if (from === worktreePath) lockHead();
     if (leftAside === leftAsideBefore) fs.rmdirSync(from);
   };
-  // A full disk has no room for new folders, but renaming what is left as one piece needs none.
-  // Deleting it must not stop partway, so whatever would have refused to move refuses here.
-  const moveWhole = (to: string) => {
-    refuseMountPoints(fs, worktreePath);
-    const { dev } = fs.lstatSync(worktreePath);
-    const inspect = (directory: string) => {
-      refuseProtected(fs, directory, dev);
+  // Deleting what moved as one piece must not stop partway, so whatever would have refused to
+  // move refuses here.
+  const moveWhole = (from: string, to: string) => {
+    refuseMountPoints(fs, from);
+    const links: string[] = [];
+    const inspect = (directory: string, parentDev?: number) => {
+      const folder = fs.lstatSync(directory);
+      const dev =
+        parentDev === undefined || isSubvolumeOrMount(fs, folder, parentDev)
+          ? folder.dev
+          : parentDev;
+      refuseProtected(fs, directory, dev, folder);
       const entries = fs.readdirSync(directory, { withFileTypes: true });
       if (entries.length > 0) fs.accessSync(directory, fs.constants.W_OK | fs.constants.X_OK);
       for (const entry of entries) {
         const source = NodePath.join(directory, entry.name);
-        if (entry.isDirectory()) inspect(source);
+        if (entry.isDirectory()) inspect(source, dev);
         else if (entry.isSymbolicLink())
-          movedLinks.push(NodePath.join(to, NodePath.relative(worktreePath, source)));
+          links.push(NodePath.join(to, NodePath.relative(from, source)));
         else refuseProtected(fs, source, dev);
       }
     };
-    inspect(worktreePath);
+    inspect(from);
     stopWithServer();
-    fs.renameSync(worktreePath, to);
+    // Last, as inspecting a large worktree takes time.
+    if (from === worktreePath) lockHead();
+    fs.renameSync(from, to);
+    for (const link of links) movedLinks.push(link);
   };
   // Beside the worktree, so the moves stay on its filesystem.
   const prefix = `${worktreePath}.removing-`;
@@ -141,11 +209,13 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       moveTree(worktreePath, asides[0]!);
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== "ENOSPC") throw cause;
+      // A full disk has no room for new folders, but renaming what is left as one piece needs none.
       const rest = `${prefix}${process.getBuiltinModule("node:crypto").randomUUID()}`;
-      moveWhole(rest);
+      moveWhole(worktreePath, rest);
       asides.push(rest);
     }
   } catch (cause) {
+    if (headLock !== undefined) fs.rmSync(headLock, { force: true });
     const aside = asides[0];
     if (aside === undefined) throw cause;
     movingBack = true;
