@@ -27,8 +27,6 @@ import {
 import { readEnvironmentScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { serverEnvironment } from "../../state/server";
 import { useRef, useState } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -68,7 +66,7 @@ import {
 import type { SettingsTarget } from "./settings-environment-filter";
 import { TextSettingRow, TextSettingSheet } from "./TextSetting";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
-import { useSettingsWriter } from "./useSettingsWriter";
+import { useEnvironmentSettingSave, useSettingsWriter } from "./useSettingsWriter";
 import {
   managedSettingReason,
   planMobileScopedSettingsClear,
@@ -325,6 +323,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       ({ environment }) =>
         environment.serverConfig.environment.capabilities.worktreesDirectory === true,
     );
+  const offersFastCheckout =
+    props.page === "worktrees" &&
+    !projectSelected &&
+    targets.length > 0 &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.fastWorktreeCheckout === true,
+    );
   const texts = useWorktreeTexts({
     targetsKey,
     saved: {
@@ -373,7 +379,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       ));
 
   const switchState = (
-    key: "promptSuggestionsEnabled" | "enableAgentBrowserAccess" | "newWorktreesStartFromOrigin",
+    key:
+      | "promptSuggestionsEnabled"
+      | "enableAgentBrowserAccess"
+      | "newWorktreesStartFromOrigin"
+      | "fastWorktreeCheckout",
   ) => ({
     ...settingSwitch(displayTargets, (settings) => settings[key], managed(key), m),
     disabled: disabledFor(key),
@@ -779,6 +789,19 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onChange={(on) => void write({ newWorktreesStartFromOrigin: on })}
                   />
                 </SettingsSection>
+                {offersFastCheckout ? (
+                  <SettingsSection
+                    footer={gt`Speed up new worktrees by caching on macOS or preparing them while you type.`}
+                  >
+                    <ScopedSwitchRow
+                      icon="bolt.circle"
+                      label={gt`Fast worktree checkout`}
+                      state={switchState("fastWorktreeCheckout")}
+                      saving={false}
+                      onChange={(on) => void write({ fastWorktreeCheckout: on })}
+                    />
+                  </SettingsSection>
+                ) : null}
                 <SettingsSection
                   separated
                   footer={
@@ -987,10 +1010,7 @@ function AgentFeedbackSection({
   const supported = targets.filter(
     (environment) => environment.serverConfig.environment.capabilities.agentFeedback === true,
   );
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "agentFeedback update",
-    reportFailure: true,
-  });
+  const saveSetting = useEnvironmentSettingSave("agentFeedback update");
   if (supported.length === 0) return null;
   return (
     <View className="gap-3">
@@ -1019,10 +1039,7 @@ function AgentFeedbackSection({
                 separated={index > 0}
                 disabled={managed || !writable.has(environment.environmentId)}
                 onPress={() =>
-                  void updateSettings({
-                    environmentId: environment.environmentId,
-                    input: { patch: { agentFeedback: { mode: choice.mode } } },
-                  })
+                  void saveSetting(environment, { agentFeedback: { mode: choice.mode } })
                 }
               />
             ))}

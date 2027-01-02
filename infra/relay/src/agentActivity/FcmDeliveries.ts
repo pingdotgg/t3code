@@ -68,7 +68,7 @@ export function androidAlertForState(
   return {
     alert_id: JSON.stringify([state.environmentId, state.threadId, state.phase, state.updatedAt]),
     alert_group: rowKey(state),
-    alert_members: `${Date.parse(state.updatedAt)}\t${rowKey(state)}`,
+    alert_members: `${Date.parse(state.resultAt ?? state.updatedAt)}\t${rowKey(state)}`,
     alert_title: notification.title,
     alert_body: notification.body,
     alert_path: notification.deepLink,
@@ -95,7 +95,7 @@ export function androidAlertForAggregate(input: {
     return {
       alert_id: JSON.stringify([first.environmentId, first.threadId, first.phase, first.updatedAt]),
       alert_group: rowKey(first),
-      alert_members: `${Date.parse(first.updatedAt)}\t${rowKey(first)}`,
+      alert_members: `${Date.parse(first.resultAt ?? first.updatedAt)}\t${rowKey(first)}`,
       alert_title: notification.title,
       alert_body: notification.body,
       alert_path: notification.deepLink,
@@ -109,7 +109,7 @@ export function androidAlertForAggregate(input: {
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     ),
     alert_members: activities
-      .map((row) => `${Date.parse(row.updatedAt)}\t${rowKey(row)}`)
+      .map((row) => `${Date.parse(row.resultAt ?? row.updatedAt)}\t${rowKey(row)}`)
       .join("\n"),
     alert_title: alert.title,
     alert_body: alert.body,
@@ -271,7 +271,7 @@ const make = Effect.gen(function* () {
           acknowledgeAggregate = false;
           dismissal = {
             dismiss_group: rowKey(job.state),
-            dismiss_through: String(Date.parse(job.state.updatedAt)),
+            dismiss_through: String(Date.parse(job.state.resultAt ?? job.state.updatedAt)),
           };
         } else if (
           link?.liveActivitiesEnabled &&

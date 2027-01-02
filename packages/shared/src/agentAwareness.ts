@@ -84,17 +84,6 @@ export function subagentUserWait(
   ) {
     return { id: request.id, waitsForInput: request.kind === "user_input" };
   }
-  const id = backgroundTaskWaitId(thread);
-  return id === null ? null : { id, waitsForInput: true };
-}
-
-export function backgroundWaitId(taskId: string, at: string): string {
-  return at === "" ? `background:${taskId}` : `background:${taskId}@${at}`;
-}
-
-export function backgroundTaskWaitId(
-  thread: Pick<OrchestrationV2ThreadShell, "pendingBackgroundTasks">,
-): string | null {
   // The newest mark wins, ties by task id, so roster order never changes the wait. The mark time
   // is in the id so a re-mark alerts again; undated marks keep their older id.
   let task: { readonly taskId: string; readonly at: string } | null = null;
@@ -106,8 +95,43 @@ export function backgroundTaskWaitId(
     }
   }
   if (task === null) return null;
-  return backgroundWaitId(task.taskId, task.at);
+  return {
+    id: task.at === "" ? `background:${task.taskId}` : `background:${task.taskId}@${task.at}`,
+    waitsForInput: true,
+  };
 }
+
+/** What a subagent asks its coordinator. A question it doesn't wait for outlives the run. */
+export function subagentQuestion(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "activityRunStatus" | "creationSource" | "lineage" | "pendingRuntimeRequest"
+  >,
+): OrchestrationV2ThreadShell["pendingRuntimeRequest"] {
+  const request = thread.pendingRuntimeRequest;
+  return thread.lineage.relationshipToParent === "subagent" &&
+    !isProviderNativeSubagentThread(thread) &&
+    request?.kind === "user_input" &&
+    (thread.activityRunStatus != null || request.blocking === false)
+    ? request
+    : null;
+}
+
+/**
+ * Whether a captain can still answer what its thread asked at `askedAt`. It is told to leave open
+ * what only the user can decide, so the end of a turn after the question makes it the user's.
+ */
+export const captainMayAnswer = (
+  captain: Pick<
+    OrchestrationV2ThreadShell,
+    "activityRunStatus" | "latestRunCompletedAt" | "status"
+  >,
+  askedAt: DateTime.Utc,
+): boolean =>
+  captain.activityRunStatus != null ||
+  captain.status === "queued" ||
+  captain.latestRunCompletedAt == null ||
+  DateTime.isLessThan(captain.latestRunCompletedAt, askedAt);
 
 export interface AgentAwarenessState {
   readonly environmentId: EnvironmentId;
@@ -174,7 +198,12 @@ export function projectThreadAwarenessV2(
     return null;
   }
   // Like a local subagent's, a linked environment's task outcome reaches the user through its parent.
-  if (thread.delegatedFrom != null && (phase === "completed" || phase === "failed")) {
+  // A captain there that took this thread over hears only of the turns it starts.
+  if (
+    thread.delegatedFrom != null &&
+    thread.delegatedFrom.claimId === undefined &&
+    (phase === "completed" || phase === "failed")
+  ) {
     return null;
   }
   // Resolve the phase first so live or waiting work stays visible after settlement.

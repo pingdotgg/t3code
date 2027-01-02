@@ -114,9 +114,16 @@ function parseField(
         const allowsEmpty = !(typeof property.minLength === "number" && property.minLength > 0);
         return { field: { kind: "text", allowsEmpty }, options: [] };
       }
+      const names = Array.isArray(property.enumNames) ? property.enumNames : undefined;
       const options = Array.isArray(property.oneOf)
         ? choiceOptions(property.oneOf, titledOption)
-        : enumOptions(property.enum);
+        : Array.isArray(property.enum) && names !== undefined
+          ? choiceOptions(
+              // Older MCP servers list the titles beside the values.
+              property.enum.map((value, index) => ({ const: value, title: names[index] })),
+              titledOption,
+            )
+          : enumOptions(property.enum);
       return options === undefined
         ? undefined
         : {
@@ -341,6 +348,9 @@ export function parseElicitationForm(
       ...(kind === "multiChoice" ? { multiSelect: true } : {}),
       ...(field?.kind === "multiChoice" && field.minItems > 1
         ? { minSelections: field.minItems }
+        : {}),
+      ...(field?.kind === "multiChoice" && field.maxItems < field.values.size
+        ? { maxSelections: field.maxItems }
         : {}),
       // An empty selection answers "none" unless the schema demands a choice.
       ...(field?.kind === "multiChoice" && field.minItems > 0 && required.has(id)

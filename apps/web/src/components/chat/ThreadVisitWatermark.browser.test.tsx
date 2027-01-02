@@ -67,7 +67,6 @@ it("does not mark a run that finishes in a background window as seen", async () 
     .mockImplementation(() => visibility);
   using _timers = fakeTimers();
   vi.setSystemTime(NOW);
-  window.dispatchEvent(new Event("focus"));
 
   await using _screen = await render(
     <AppAtomRegistryProvider>
@@ -100,12 +99,6 @@ it("does not mark a run that finishes in a background window as seen", async () 
   window.dispatchEvent(new Event("focus"));
 
   expect(visitedThreadIds()).toEqual(["c", "c"]);
-  vi.advanceTimersByTime(121_000);
-  setShell(threadC, "2026-01-04T00:00:00.000Z");
-  expect(visitedThreadIds()).toEqual(["c", "c"]);
-  window.dispatchEvent(new Event("pointermove"));
-  expect(visitedThreadIds()).toEqual(["c", "c", "c"]);
-
   const child = { environmentId: ENVIRONMENT, threadId: ThreadId.make("child") };
   mocks.childThreadInputsAtom.mockReturnValue(
     Atom.make([{ environmentId: ENVIRONMENT, id: child.threadId }]),
@@ -124,7 +117,7 @@ it("does not mark a run that finishes in a background window as seen", async () 
   expect(mocks.visitRun.mock.calls.at(-1)?.[1].input.visitedAt).toBe("2026-01-04T00:00:02.000Z");
   stream("2026-01-04T00:00:03.000Z");
   stream("2026-01-04T00:00:04.000Z");
-  expect(mocks.visitRun).toHaveBeenCalledTimes(4);
+  expect(mocks.visitRun).toHaveBeenCalledTimes(3);
   vi.advanceTimersByTime(60_000);
   expect(mocks.visitRun.mock.calls.at(-1)?.[1].input.visitedAt).toBe("2026-01-04T00:00:04.000Z");
 });

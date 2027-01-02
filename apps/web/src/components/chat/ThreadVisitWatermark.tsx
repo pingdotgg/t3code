@@ -9,12 +9,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadHtmlPreviewTheme } from "../../hooks/useHtmlRenderTheme";
-import {
-  getDocumentActivity,
-  recentlyInteracted,
-  subscribeDocumentActivity,
-  subscribeRecentInteraction,
-} from "../../lib/documentActivity";
+import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { useUiStateStore } from "../../uiStateStore";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
@@ -28,7 +23,7 @@ function threadVisitTrackerFor(view: Window) {
   if (existing) return existing;
   const isViewed = () => {
     const activity = getDocumentActivity(view);
-    return activity.visible && activity.focused && recentlyInteracted(view);
+    return activity.visible && activity.focused;
   };
   const tracker = createThreadVisitTracker({
     threadOpens,
@@ -38,9 +33,7 @@ function threadVisitTrackerFor(view: Window) {
     markLocalVisit: (ref, visitedAt) =>
       useUiStateStore.getState().markThreadVisited(scopedThreadKey(ref), visitedAt),
     viewingAtom: Atom.make((get) => {
-      const update = () => get.setSelf(isViewed());
-      get.addFinalizer(subscribeDocumentActivity(update, view));
-      get.addFinalizer(subscribeRecentInteraction(view, update));
+      get.addFinalizer(subscribeDocumentActivity(() => get.setSelf(isViewed()), view));
       return isViewed();
     }).pipe(Atom.withLabel("document-viewed")),
   });

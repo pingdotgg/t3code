@@ -84,7 +84,7 @@ describe("shared agent activity policy", () => {
   it("checks current permission, event preferences, and freshness together", () => {
     const input = { ...state, phase: "completed" as const, preferences, nowMs: 0 };
     expect(shouldAlertForActivity(input)).toBe(true);
-    expect(shouldAlertForActivity({ ...input, alertDisposition: "silent" })).toBe(false);
+    expect(shouldAlertForActivity({ ...input, alertDisposition: "read" })).toBe(false);
     expect(
       shouldAlertForActivity({
         ...input,
@@ -101,6 +101,24 @@ describe("shared agent activity policy", () => {
   });
 
   const hourMs = 60 * 60 * 1_000;
+
+  it("scopes Live Activity counts, priority and recent completions before limiting rows", () => {
+    const other = { ...state, environmentId: EnvironmentId.make("other") };
+    const finished = { ...other, phase: "completed" as const };
+    const activeStates = [
+      ...Array.from({ length: 6 }, (_, i) => ({
+        ...other,
+        threadId: ThreadId.make(String(i)),
+        phase: "waiting_for_input" as const,
+      })),
+      finished,
+      state,
+    ];
+    const scope = { environmentId: state.environmentId, nowMs: 0, terminalState: finished };
+    expect(makeAggregateState({ ...scope, activeStates })).toEqual(aggregate([state]));
+    expect(makeAggregateState({ ...scope, activeStates: [finished] })).toBeNull();
+    expect(aggregate(activeStates).activeCount).toBe(7);
+  });
 
   it("drops expired rows from the aggregate", () => {
     const fresh: RelayAgentActivityState = {

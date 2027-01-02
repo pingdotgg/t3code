@@ -18,14 +18,9 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import { focusedThreadPopout, useThreadPopoutStore } from "../threadPopoutStore";
-import {
-  isPageInView,
-  RECENT_INTERACTION_WINDOW_MS,
-  recentlyInteracted,
-  subscribeDocumentActivity,
-  subscribeRecentInteraction,
-} from "./documentActivity";
+import { browserDeviceType } from "../connection/clientMetadata";
+import { useThreadPopoutStore } from "../threadPopoutStore";
+import { isPageInView, subscribePageInView } from "./documentActivity";
 import { randomUUID } from "./utils";
 
 const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
@@ -37,10 +32,11 @@ const REPORT_TIMEOUT_MS = 15_000;
 // Bounded retry delay keeping worst-case renewal + retry dispatch under the 120s lease.
 const RETRY_DELAY_MS = 2_000;
 // Matches server MAX_LEASE_TTL_MS (120s), leaving 45s headroom over REPORT_INTERVAL_MS.
-const LEASE_TTL_MS = RECENT_INTERACTION_WINDOW_MS;
+const LEASE_TTL_MS = 120_000;
 // Unchanged re-sends within 15s skip. Worst-case renewal + retry dispatch (15s skip + 75s cadence
 // + 2s lookup + 15s RPC timeout + 2s retry delay + 2s retry lookup = 111s < 120s) fits the lease.
 const UNCHANGED_SKIP_WINDOW_NANOS = 15_000_000_000n;
+const RECENT_INTERACTION_WINDOW_MS = LEASE_TTL_MS;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
 
 interface ReportStateKey {
@@ -117,15 +113,22 @@ function getClientId(): string {
 }
 
 function resolveClientKind(): ClientActivityReportInput["clientKind"] {
-  return window.desktopBridge ? "desktop-renderer" : "web";
+  if (window.desktopBridge) return "desktop-renderer";
+  const device = browserDeviceType(navigator);
+  // The web app on a phone or tablet is not someone at a computer.
+  return device === "mobile" || device === "tablet" ? "mobile" : "web";
 }
 
-function activityWindow() {
-  return focusedThreadPopout()?.window ?? window;
+function wasRecentlyInteracted(lastInteractionAtMs: number, observedAtMs: number): boolean {
+  return (
+    lastInteractionAtMs <= observedAtMs &&
+    observedAtMs - lastInteractionAtMs <= RECENT_INTERACTION_WINDOW_MS
+  );
 }
 
 function createActivityReport(
   environmentId: EnvironmentId,
+  lastInteractionAtMs: number,
   observedAtMs: number,
 ): ClientActivityReportInput {
   const scopes = [...BASELINE_SCOPES];
@@ -142,16 +145,14 @@ function createActivityReport(
       scopes.push(entry.scope);
     }
   }
-  const view = activityWindow();
-  const visible = isPageInView(view);
   return {
     environmentId,
     clientId: getClientId(),
     clientKind: resolveClientKind(),
-    visible,
-    focused: view.document.hasFocus(),
-    recentlyInteracted: recentlyInteracted(view),
-    appState: visible ? "active" : "background",
+    visible: isPageInView(window),
+    focused: document.hasFocus(),
+    recentlyInteracted: wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),
+    appState: isPageInView(window) ? "active" : "background",
     scopes,
     ttlMs: LEASE_TTL_MS,
     observedAt: DateTime.makeUnsafe(observedAtMs),
@@ -240,6 +241,7 @@ export const layer = Layer.effectDiscard(
     }
 
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const clock = yield* Clock.Clock;
     const layerScope = yield* Effect.scope;
     const reportRequests = yield* Queue.sliding<void>(1);
     const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
@@ -253,6 +255,8 @@ export const layer = Layer.effectDiscard(
     const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
     let nextAttemptSeq = 0;
     let disposed = false;
+    let stopWatchingView = () => {};
+    let stopWatchingPopouts = () => {};
 
     const cancelPendingLookup = (environmentId: EnvironmentId) => {
       const pending = lookupInFlightByEnvironment.get(environmentId);
@@ -320,11 +324,27 @@ export const layer = Layer.effectDiscard(
       requestReport();
     };
     const handleVisibilityChange = () => {
-      if (!isPageInView(activityWindow())) {
+      if (!isPageInView(window)) {
         cancelAllPendingRetries();
       }
       requestReport();
     };
+    let lastInteractionAtMs = clock.currentTimeMillisUnsafe();
+    const recordInteraction = () => {
+      const observedAtMs = clock.currentTimeMillisUnsafe();
+      const wasRecent = wasRecentlyInteracted(lastInteractionAtMs, observedAtMs);
+      lastInteractionAtMs = observedAtMs;
+      if (!wasRecent) {
+        requestReport();
+      }
+    };
+    const listenForInput = (view: Window) => {
+      view.addEventListener("pointermove", recordInteraction);
+      view.addEventListener("keydown", recordInteraction);
+      view.addEventListener("wheel", recordInteraction, { passive: true });
+      view.addEventListener("touchstart", recordInteraction, { passive: true });
+    };
+
     const syncStateWatchers = Effect.fn("BackgroundActivityReporter.syncStateWatchers")(function* (
       entries: ReadonlyMap<EnvironmentId, { readonly enabled: boolean }>,
     ) {
@@ -390,7 +410,7 @@ export const layer = Layer.effectDiscard(
               retryRecord.cancelled ||
               pendingRetryByEnvironment.get(environmentId) !== retryRecord ||
               latestAttemptByEnvironment.get(environmentId)?.attemptSeq !== attemptSeq ||
-              !isPageInView(activityWindow())
+              !isPageInView(window)
             ) {
               return;
             }
@@ -476,7 +496,7 @@ export const layer = Layer.effectDiscard(
           const attemptReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
           const observedAtMs = yield* Clock.currentTimeMillis;
           const observedAtNanos = yield* Clock.monotonicTimeNanos;
-          const payload = createActivityReport(environmentId, observedAtMs);
+          const payload = createActivityReport(environmentId, lastInteractionAtMs, observedAtMs);
           if (attemptIsRetry && !payload.visible) {
             return;
           }
@@ -551,12 +571,7 @@ export const layer = Layer.effectDiscard(
                 }
                 if (Exit.isFailure(exit)) {
                   lastSentByEnvironment.delete(environmentId);
-                  if (
-                    !attemptIsRetry &&
-                    payload.visible &&
-                    !disposed &&
-                    isPageInView(activityWindow())
-                  ) {
+                  if (!attemptIsRetry && payload.visible && !disposed && isPageInView(window)) {
                     yield* scheduleRetry(environmentId, currentEntry, attemptSeq);
                   }
                   return;
@@ -597,33 +612,19 @@ export const layer = Layer.effectDiscard(
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         retainedScopeListeners.add(requestReport);
+        stopWatchingView = subscribePageInView(handleVisibilityChange, window);
+        window.addEventListener("focus", requestReport);
+        window.addEventListener("blur", requestReport);
         window.addEventListener("online", handleOnline);
-        const observe = (view: Window) => {
-          const stopActivity = subscribeDocumentActivity(handleVisibilityChange, view);
-          const stopInteraction = subscribeRecentInteraction(view, requestReport);
-          return () => {
-            stopActivity();
-            stopInteraction();
-          };
-        };
-        const stopMain = observe(window);
-        let popout = focusedThreadPopout()?.window;
-        let stopPopout = popout && observe(popout);
-        const unsubscribe = useThreadPopoutStore.subscribe(() => {
-          const next = focusedThreadPopout()?.window;
-          if (popout === next) return;
-          stopPopout?.();
-          popout = next;
-          stopPopout = next && observe(next);
-          handleVisibilityChange();
+        listenForInput(window);
+        // A thread pop-out is its own window, and its listeners end with it.
+        stopWatchingPopouts = useThreadPopoutStore.subscribe(({ popouts }, previous) => {
+          for (const popout of popouts) {
+            if (!previous.popouts.includes(popout)) listenForInput(popout.window);
+          }
         });
-        return () => {
-          unsubscribe();
-          stopPopout?.();
-          stopMain();
-        };
       }),
-      (stopInteraction) =>
+      () =>
         Effect.sync(() => {
           disposed = true;
           cancelAllPendingRetries();
@@ -631,8 +632,15 @@ export const layer = Layer.effectDiscard(
             cancelPendingLookup(environmentId);
           }
           retainedScopeListeners.delete(requestReport);
+          stopWatchingView();
+          stopWatchingPopouts();
+          window.removeEventListener("focus", requestReport);
+          window.removeEventListener("blur", requestReport);
           window.removeEventListener("online", handleOnline);
-          stopInteraction();
+          window.removeEventListener("pointermove", recordInteraction);
+          window.removeEventListener("keydown", recordInteraction);
+          window.removeEventListener("wheel", recordInteraction);
+          window.removeEventListener("touchstart", recordInteraction);
         }),
     );
 

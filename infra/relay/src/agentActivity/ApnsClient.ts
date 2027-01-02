@@ -262,7 +262,7 @@ function makePushNotificationRequest(input: {
         environmentId,
         threadId,
         deepLink: input.notification.deepLink,
-        updatedAt: input.notification.updatedAt,
+        updatedAt: input.notification.resultAt ?? input.notification.updatedAt,
       },
     },
   };
