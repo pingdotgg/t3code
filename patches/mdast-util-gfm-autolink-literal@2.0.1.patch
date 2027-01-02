@@ -1,0 +1,58 @@
+diff --git a/lib/index.js b/lib/index.js
+index c5ca771..f4fe13c 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -132,12 +132,52 @@ function transformGfmAutolinkLiterals(tree) {
+     tree,
+     [
+       [/(https?:\/\/|www(?=\.))([-.\w]+)([^ \t\r\n]*)/gi, findUrl],
+-      [/(?<=^|\s|\p{P}|\p{S})([-.\w+]+)@([-\w]+(?:\.[-\w]+)+)/gu, findEmail]
++      [emailFinder(), findEmail]
+     ],
+     {ignore: ['link', 'linkReference']}
+   )
+ }
+ 
++/**
++ * Finds what `/(?<=^|\s|\p{P}|\p{S})([-.\w+]+)@([-\w]+(?:\.[-\w]+)+)/gu` finds and
++ * `findEmail` accepts. That pattern starts again at every dot or dash and reads to the end of the
++ * run each time, so this walks back from each `@` instead.
++ *
++ * @returns {RegExp}
++ */
++function emailFinder() {
++  const label = /[-\w]+(?:\.[-\w]+)+/y
++  const finder = {
++    flags: 'gu',
++    global: true,
++    lastIndex: 0,
++    /** @param {string} input */
++    exec(input) {
++      const from = finder.lastIndex
++      let at = input.indexOf('@', from)
++
++      for (; at !== -1; at = input.indexOf('@', at + 1)) {
++        label.lastIndex = at + 1
++        const domain = label.exec(input)?.[0]
++
++        if (!domain || /[-\d_]/.test(domain.charAt(domain.length - 1))) continue
++
++        let index = at
++        while (index > from && /[-.\w+]/.test(input.charAt(index - 1))) index--
++        while (index < at && !previous({input, index}, true)) index++
++        if (index === at) continue
++
++        finder.lastIndex = label.lastIndex
++        const match = [input.slice(index, label.lastIndex), input.slice(index, at), domain]
++        return Object.assign(match, {index, input})
++      }
++
++      return null
++    }
++  }
++  return /** @type {RegExp} */ (/** @type {unknown} */ (finder))
++}
++
+ /**
+  * @type {ReplaceFunction}
+  * @param {string} _
