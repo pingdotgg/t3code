@@ -8,7 +8,6 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -480,7 +479,14 @@ const make = Effect.gen(function* () {
       if (Option.isNone(candidate)) {
         continue;
       }
-      const stats = yield* optionOnMissing(fileSystem.stat(candidate.value.absolutePath)).pipe(
+      const stats = yield* optionOnMissing(
+        WorkspacePaths.projectFileProbe(
+          candidateScope === "filesystem" && path.isAbsolute(relativePath)
+            ? relativePath
+            : projectCwd,
+          fileSystem.stat(candidate.value.absolutePath),
+        ),
+      ).pipe(
         Effect.mapError(
           (cause) =>
             new ProjectFaviconResolutionError({
@@ -519,7 +525,9 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-    const stats = yield* optionOnMissing(fileSystem.stat(sourcePath.absolutePath)).pipe(
+    const stats = yield* optionOnMissing(
+      WorkspacePaths.projectFileProbe(projectCwd, fileSystem.stat(sourcePath.absolutePath)),
+    ).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({
@@ -536,6 +544,7 @@ const make = Effect.gen(function* () {
     }
     const source = yield* optionOnMissing(
       WorkspacePaths.projectFileProbe(
+        projectCwd,
         fileSystem.open(sourcePath.absolutePath, { flag: "r" }).pipe(
           Effect.flatMap((file) => file.readAlloc(ICON_SOURCE_SCAN_BYTES)),
           Effect.scoped,
@@ -563,28 +572,14 @@ const make = Effect.gen(function* () {
     return yield* findExistingFile(projectCwd, candidates, "workspace");
   });
 
-  // Probe concurrently but join in list order so lower-ranked probes cannot delay a hit.
-  // A failure surfaces only if no earlier probe found a file. Probes are short file checks, so the
-  // rest finish on their own after a hit rather than being interrupted into failed trace spans.
-  const firstInOrder = Effect.fn("ProjectFaviconResolver.firstInOrder")(function* <A>(
-    items: ReadonlyArray<A>,
-    probe: (item: A) => Effect.Effect<string | null, ProjectFaviconResolutionError>,
-  ) {
-    const fibers = yield* Effect.forEach(items, (item) => Effect.forkDetach(probe(item)));
-    for (const fiber of fibers) {
-      const found = yield* Fiber.join(fiber);
-      if (found) {
-        return found;
-      }
-    }
-    return null;
-  });
-
   const resolvePathUncached = Effect.fn("ProjectFaviconResolver.resolvePathUncached")(function* (
     cwd: string,
     faviconPath?: string,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
-    const projectCwd = yield* workspacePaths.normalizeWorkspaceRoot(cwd).pipe(
+    const projectCwd = yield* WorkspacePaths.projectFileProbe(
+      cwd,
+      workspacePaths.normalizeWorkspaceRoot(cwd),
+    ).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({
@@ -623,21 +618,54 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const wellKnown = yield* firstInOrder(FAVICON_CANDIDATES, (candidate) =>
-      findExistingFile(projectCwd, [candidate], "workspace"),
+    // A project's probes run one at a time, so list each folder once instead of checking every name
+    // in it. Names compare without case because some disks ignore it. An unreadable folder rules
+    // nothing out.
+    // Untraced: the enclosing span covers these, and each check that reaches the disk has its own.
+    const listings = new Map<string, ReadonlySet<string> | null>();
+    const mayExist: (relativePath: string) => Effect.Effect<boolean> = Effect.fnUntraced(
+      function* (relativePath) {
+        const folder = path.dirname(relativePath);
+        if (folder !== "." && !(yield* mayExist(folder))) return false;
+        let names = listings.get(folder);
+        if (names === undefined) {
+          names = yield* WorkspacePaths.projectFileProbe(
+            projectCwd,
+            fileSystem.readDirectory(path.join(projectCwd, folder)),
+          ).pipe(
+            Effect.map((entries) => new Set(entries.map((entry) => entry.toLowerCase()))),
+            Effect.orElseSucceed(() => null),
+          );
+          listings.set(folder, names);
+        }
+        return names === null || names.has(path.basename(relativePath).toLowerCase());
+      },
     );
+    const firstExisting = Effect.fnUntraced(function* (candidates: ReadonlyArray<string>) {
+      for (const candidate of candidates) {
+        const existing = (yield* mayExist(candidate))
+          ? yield* findExistingFile(projectCwd, [candidate], "workspace")
+          : null;
+        if (existing) return existing;
+      }
+      return null;
+    });
+
+    const wellKnown = yield* firstExisting(FAVICON_CANDIDATES);
     if (wellKnown) {
       return wellKnown;
     }
 
-    const sourceDeclared = yield* firstInOrder(ICON_SOURCE_FILES, (sourceFile) =>
-      findIconFromSource(projectCwd, sourceFile),
-    );
-    if (sourceDeclared) {
-      return sourceDeclared;
+    for (const sourceFile of ICON_SOURCE_FILES) {
+      const sourceDeclared = (yield* mayExist(sourceFile))
+        ? yield* findIconFromSource(projectCwd, sourceFile)
+        : null;
+      if (sourceDeclared) {
+        return sourceDeclared;
+      }
     }
 
-    return yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
+    return yield* firstExisting(FALLBACK_FAVICON_CANDIDATES);
   });
 
   const faviconCache = yield* Cache.makeWith<string, string | null, ProjectFaviconResolutionError>(
@@ -667,7 +695,12 @@ const make = Effect.gen(function* () {
       return null;
     }
 
-    const stats = yield* optionOnMissing(fileSystem.stat(cached)).pipe(
+    const stats = yield* optionOnMissing(
+      WorkspacePaths.projectFileProbe(
+        cached === faviconPath ? cached : cwd,
+        fileSystem.stat(cached),
+      ),
+    ).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectFaviconResolutionError({

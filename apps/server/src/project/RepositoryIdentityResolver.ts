@@ -26,6 +26,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
+import { projectFileProbe } from "../workspace/WorkspacePaths.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
@@ -338,8 +339,8 @@ const runGitProbe = (
   );
 
 // Git replaces a config file on every write, sometimes within one filesystem clock tick.
-const statStamp = (fileSystem: FileSystem.FileSystem, target: string) =>
-  fileSystem.stat(target).pipe(
+const statStamp = (fileSystem: FileSystem.FileSystem, owner: string, target: string) =>
+  projectFileProbe(owner, fileSystem.stat(target)).pipe(
     Effect.map(({ type, mtime, size, ino }) =>
       Option.match(mtime, {
         onNone: () => undefined,
@@ -357,10 +358,13 @@ const hasNoGitDirectory = Effect.fn("RepositoryIdentityResolver.hasNoGitDirector
   function* (cwd: string) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    let folder = yield* fileSystem.realPath(cwd);
+    let folder = yield* projectFileProbe(cwd, fileSystem.realPath(cwd));
     while (true) {
       for (const entry of [".git", "HEAD"]) {
-        const isMissing = yield* fileSystem.readLink(path.join(folder, entry)).pipe(
+        const isMissing = yield* projectFileProbe(
+          cwd,
+          fileSystem.readLink(path.join(folder, entry)),
+        ).pipe(
           Effect.as(false),
           Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
         );
@@ -382,10 +386,14 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
     const env = gitEnv(yield* HostProcess.Platform);
 
     // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
-    const isFolder = yield* fileSystem.stat(cwd).pipe(
+    const isFolder = yield* projectFileProbe(cwd, fileSystem.stat(cwd)).pipe(
       Effect.map((info) => info.type === "Directory"),
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
-      Effect.orElseSucceed(() => true),
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          cause.reason._tag === "TimedOut"
+            ? Effect.fail(new RepositoryIdentityUnavailableError({ cwd, cause }))
+            : Effect.succeed(cause.reason._tag !== "NotFound"),
+      }),
     );
     if (!isFolder) return null;
 
@@ -415,17 +423,19 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
       // An explicit --git-dir fails unless the folder has this entry; a symlink counts even
       // when its target is missing, as git reads a symlinked HEAD's target text.
       const target = path.join(cwd, entry);
-      const hasEntry = yield* fileSystem.exists(target).pipe(
-        Effect.flatMap((exists) =>
-          exists
-            ? Effect.succeed(true)
-            : fileSystem.readLink(target).pipe(
-                Effect.as(true),
-                Effect.orElseSucceed(() => false),
-              ),
+      const hasEntry = yield* projectFileProbe(
+        cwd,
+        fileSystem.exists(target).pipe(
+          Effect.flatMap((exists) =>
+            exists
+              ? Effect.succeed(true)
+              : fileSystem.readLink(target).pipe(
+                  Effect.as(true),
+                  Effect.orElseSucceed(() => false),
+                ),
+          ),
         ),
-        Effect.orElseSucceed(() => true),
-      );
+      ).pipe(Effect.orElseSucceed(() => true));
       if (!hasEntry) continue;
       const bareResult = yield* runGitProbe(processRunner, cwd, {
         command: "git",
@@ -622,14 +632,14 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     isBare,
   }: RepositoryIdentityCacheKey) {
     const gitDir = isBare ? rootPath : path.join(rootPath, ".git");
-    const config = yield* statStamp(fileSystem, path.join(gitDir, "config"));
+    const config = yield* statStamp(fileSystem, rootPath, path.join(gitDir, "config"));
     if (!config?.startsWith("File:")) return undefined;
     const shared = yield* sharedConfigFiles;
     if (shared === undefined) return undefined;
-    const stamps = yield* Effect.forEach(
-      [path.join(gitDir, "config.worktree"), ...shared],
-      (file) => statStamp(fileSystem, file),
-    );
+    const stamps = [
+      yield* statStamp(fileSystem, rootPath, path.join(gitDir, "config.worktree")),
+      ...(yield* Effect.forEach(shared, (file) => statStamp(fileSystem, file, file))),
+    ];
     return stamps.includes(undefined) ? undefined : [config, ...stamps].join("|");
   });
 

@@ -1,8 +1,10 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -11,6 +13,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProjectEnrichment from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 const identity = (workspaceRoot: string, version = 1): RepositoryIdentity => ({
   canonicalKey: `example.test/v${version}${workspaceRoot}`,
@@ -242,4 +246,41 @@ it.effect(
         );
       }).pipe(Effect.provide(layer(layerMetadata)));
     }),
+);
+
+// A file call in a stalled folder holds one of libuv's 4 threads until the OS answers, so four at
+// once freeze the server. Each project gets an icon and an identity lookup.
+it.effect("leaves a file thread free while many project folders are stalled", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const answered = yield* Deferred.make<void>();
+    yield* Effect.addFinalizer(() => Deferred.succeed(answered, undefined));
+    const stalledCalls: Array<string> = [];
+    const layerFileSystem = Layer.succeed(FileSystem.FileSystem, {
+      ...fileSystem,
+      stat: (target) =>
+        Effect.sync(() => stalledCalls.push(target)).pipe(
+          Effect.andThen(Deferred.await(answered)),
+          Effect.andThen(fileSystem.stat(target)),
+        ),
+    });
+    const layerMetadata = Layer.merge(
+      RepositoryIdentityResolver.layer,
+      ProjectFaviconResolver.layer.pipe(
+        Layer.provide(T3ProjectFileLoader.layer),
+        Layer.provide(WorkspacePaths.layer),
+      ),
+    ).pipe(Layer.provide(layerFileSystem), Layer.provide(NodeServices.layer));
+
+    yield* Effect.gen(function* () {
+      const service = yield* ProjectEnrichment.ProjectEnrichmentService;
+      yield* service.request("/stalled/a");
+      yield* TestClock.adjust("20 seconds");
+      assert.deepEqual(stalledCalls, ["/stalled/a"]);
+
+      for (const name of ["b", "c", "d", "e"]) yield* service.request(`/stalled/${name}`);
+      yield* TestClock.adjust("20 seconds");
+      assert.deepEqual(stalledCalls, ["/stalled/a", "/stalled/b", "/stalled/c"]);
+    }).pipe(Effect.provide(layer(layerMetadata)));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

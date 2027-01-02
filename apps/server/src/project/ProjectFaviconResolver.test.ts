@@ -396,5 +396,60 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
         expect(resolved).toBeNull();
       }),
     );
+
+    // A file call in a stalled folder holds one of libuv's 4 threads until the OS answers, so
+    // four at once freeze every other file read in the server.
+    it.effect("leaves a file thread free while many projects look up icons", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const projects = yield* Effect.all([makeTempDir, makeTempDir, makeTempDir, makeTempDir]);
+        for (const cwd of projects) {
+          yield* writeTextFile(cwd, "web/index.html", '<link rel="icon" href="/brand.svg">');
+          yield* writeTextFile(cwd, "web/public/brand.svg", "<svg>brand</svg>");
+        }
+        let inFlight = 0;
+        let peak = 0;
+        const counted = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+          Effect.acquireUseRelease(
+            Effect.sync(() => {
+              inFlight += 1;
+              peak = Math.max(peak, inFlight);
+            }),
+            () => call,
+            () => Effect.sync(() => (inFlight -= 1)),
+          );
+        const countedFileSystem = Layer.succeed(FileSystem.FileSystem, {
+          ...fs,
+          stat: (target) => counted(fs.stat(target)),
+          readDirectory: (target, options) => counted(fs.readDirectory(target, options)),
+          readFileString: (target, encoding) => counted(fs.readFileString(target, encoding)),
+          open: (target, options) => counted(fs.open(target, options)),
+        });
+
+        yield* Effect.gen(function* () {
+          const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+          const resolveAll = Effect.forEach(projects, (cwd) => resolver.resolvePath(cwd), {
+            concurrency: "unbounded",
+          });
+          const icons = projects.map((cwd) => path.join(cwd, "web", "public", "brand.svg"));
+          expect(yield* resolveAll).toEqual(icons);
+          expect(peak).toBeLessThan(4);
+          // The second round is cached and only checks that the icon still exists.
+          peak = 0;
+          expect(yield* resolveAll).toEqual(icons);
+          expect(peak).toBeLessThan(4);
+        }).pipe(
+          Effect.provide(
+            ProjectFaviconResolver.layer.pipe(
+              Layer.provide(T3ProjectFileLoader.layer),
+              Layer.provide(WorkspacePaths.layer),
+              Layer.provide(countedFileSystem),
+            ),
+            { local: true },
+          ),
+        );
+      }),
+    );
   });
 });
