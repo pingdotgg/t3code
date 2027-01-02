@@ -29,6 +29,12 @@ import {
   fileBreadcrumbs,
   isListableHostFolder,
 } from "./filePath";
+import {
+  type ExternalUploadDropOptions,
+  type ExtractedDroppedWorkspaceFiles,
+  makeFixedTargetUploadDropHandlers,
+  parentDirectoryOfFilePath,
+} from "./fileTreeUploadDrop";
 import { useProjectEntriesQuery } from "./projectFilesQueryState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
@@ -44,6 +50,13 @@ interface FileBreadcrumbsProps {
   /** Deepest visible path, including descendants retained after navigating up. */
   readonly trail: string;
   readonly workspaceMutationId: string | null;
+  readonly isCurrentFolder?: boolean;
+  readonly canUpload?: boolean;
+  readonly onDropUpload?: (
+    targetDirectory: string,
+    extracted: ExtractedDroppedWorkspaceFiles,
+    options?: ExternalUploadDropOptions,
+  ) => void;
 }
 
 function pathLabel(path: string, projectName: string): string {
@@ -308,6 +321,76 @@ function FolderBreadcrumb(props: {
   );
 }
 
+function BreadcrumbSegmentItem(props: {
+  readonly breadcrumbProps: FileBreadcrumbsProps;
+  readonly crumb: FileBreadcrumb;
+  readonly index: number;
+  readonly currentIndex: number;
+  readonly isLast: boolean;
+  readonly hostPath: boolean;
+}) {
+  const [dropActive, setDropActive] = useState(false);
+  const { breadcrumbProps, crumb, index, currentIndex, isLast, hostPath } = props;
+  const current = index === currentIndex;
+  const isLeafFolder = breadcrumbProps.isCurrentFolder === true && current;
+  const targetDirectory =
+    crumb.kind === "project"
+      ? ""
+      : crumb.kind === "file" && !isLeafFolder
+        ? parentDirectoryOfFilePath(projectEntryPath(crumb.path))
+        : projectEntryPath(crumb.path);
+  const canDropHere =
+    breadcrumbProps.canUpload === true && !hostPath && breadcrumbProps.onDropUpload !== undefined;
+  const dropHandlers = canDropHere
+    ? makeFixedTargetUploadDropHandlers({
+        canUpload: true,
+        targetDirectory,
+        active: dropActive,
+        setActive: setDropActive,
+        onDropExtracted: breadcrumbProps.onDropUpload!,
+      })
+    : undefined;
+
+  return (
+    <li
+      className={cn(
+        "flex min-w-0 shrink-0 items-center rounded-sm transition-colors",
+        dropActive && "bg-primary/15 ring-1 ring-inset ring-primary/60",
+      )}
+      data-file-crumb
+      data-current-file-crumb={current}
+      data-breadcrumb-upload-target={canDropHere ? targetDirectory : undefined}
+      data-breadcrumb-drop-active={dropActive ? "true" : undefined}
+      {...(dropHandlers ?? {})}
+    >
+      {current ? (
+        <span aria-current="page">
+          <BreadcrumbLabel
+            current
+            dir={crumb.path ? "ltr" : "auto"}
+            label={crumb.label}
+            pathLabel={crumb.path || breadcrumbProps.projectName}
+          />
+        </span>
+      ) : hostPath && !isListableHostFolder(crumb.path) ? (
+        <BreadcrumbLabel dir="ltr" label={crumb.label} pathLabel={crumb.path} />
+      ) : (
+        <FolderBreadcrumb
+          crumb={crumb}
+          descendant={index > currentIndex}
+          onNavigate={breadcrumbProps.onNavigateFolder}
+          projectName={breadcrumbProps.projectName}
+        />
+      )}
+      {isLast ? null : hostPath ? (
+        <ChevronRightIcon aria-hidden className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
+      ) : (
+        <FolderContentsMenu {...breadcrumbProps} crumb={crumb} />
+      )}
+    </li>
+  );
+}
+
 /** Host paths outside the workspace omit contents menus; the browser already lists their destination. */
 export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
   const hostPath = isHostPath(props.relativePath);
@@ -319,45 +402,17 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
   return (
     <nav aria-label={gt("File path")} className="flex h-full">
       <ol className="flex items-center">
-        {breadcrumbs.map((crumb, index) => {
-          const current = index === currentIndex;
-          return (
-            <li
-              key={crumb.path || "project"}
-              className="flex min-w-0 shrink-0 items-center"
-              data-file-crumb
-              data-current-file-crumb={current}
-            >
-              {current ? (
-                <span aria-current="page">
-                  <BreadcrumbLabel
-                    current
-                    dir={crumb.path ? "ltr" : "auto"}
-                    label={crumb.label}
-                    pathLabel={crumb.path || props.projectName}
-                  />
-                </span>
-              ) : hostPath && !isListableHostFolder(crumb.path) ? (
-                <BreadcrumbLabel dir="ltr" label={crumb.label} pathLabel={crumb.path} />
-              ) : (
-                <FolderBreadcrumb
-                  crumb={crumb}
-                  descendant={index > currentIndex}
-                  onNavigate={props.onNavigateFolder}
-                  projectName={props.projectName}
-                />
-              )}
-              {index === breadcrumbs.length - 1 ? null : hostPath ? (
-                <ChevronRightIcon
-                  aria-hidden
-                  className="mx-1 size-3.5 shrink-0 text-muted-foreground/60"
-                />
-              ) : (
-                <FolderContentsMenu {...props} crumb={crumb} />
-              )}
-            </li>
-          );
-        })}
+        {breadcrumbs.map((crumb, index) => (
+          <BreadcrumbSegmentItem
+            key={crumb.path || "project"}
+            breadcrumbProps={props}
+            crumb={crumb}
+            index={index}
+            currentIndex={currentIndex}
+            isLast={index === breadcrumbs.length - 1}
+            hostPath={hostPath}
+          />
+        ))}
       </ol>
     </nav>
   );

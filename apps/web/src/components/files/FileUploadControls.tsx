@@ -5,7 +5,7 @@ import {
   type WorkspaceUploadConflictResolution,
 } from "@t3tools/client-runtime/state/workspace-uploads";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { FileUpIcon, FolderUpIcon, UploadIcon, XIcon } from "lucide-react";
+import { FileUpIcon, FolderInputIcon, FolderUpIcon, UploadIcon, XIcon } from "lucide-react";
 import { type Ref, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -26,6 +26,7 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 export function WorkspaceUploadToolbarMenu(props: {
   readonly onUploadFiles: () => void;
   readonly onUploadFolder: () => void;
+  readonly onUploadToFolder?: (() => void) | undefined;
 }) {
   const gt = useGT();
   return (
@@ -60,8 +61,39 @@ export function WorkspaceUploadToolbarMenu(props: {
             <T>Upload folder…</T>
           </MenuItemLabel>
         </MenuItem>
+        {props.onUploadToFolder ? (
+          <MenuItem onClick={props.onUploadToFolder}>
+            <FolderInputIcon />
+            <MenuItemLabel>
+              <T>Upload to folder…</T>
+            </MenuItemLabel>
+          </MenuItem>
+        ) : null}
       </MenuPopup>
     </Menu>
+  );
+}
+
+export function WorkspaceUploadDropBanner(props: {
+  readonly targetDirectory: string;
+  readonly confirmOnDrop?: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <div
+      role="status"
+      className="shrink-0 border-b border-primary/30 bg-primary/10 px-2.5 py-1 text-xs font-medium text-foreground"
+    >
+      {props.confirmOnDrop
+        ? props.targetDirectory
+          ? gt("Drop to choose upload folder (default: {folder})", {
+              folder: props.targetDirectory,
+            })
+          : gt("Drop to choose upload folder")
+        : props.targetDirectory
+          ? gt("Drop to upload into {folder}", { folder: props.targetDirectory })
+          : gt("Drop to upload into workspace root")}
+    </div>
   );
 }
 

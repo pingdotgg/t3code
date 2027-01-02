@@ -12,6 +12,10 @@ export const PIERRE_TREE_UNSAFE_CSS = `
   [data-truncate-content='visible'] { overflow: hidden; text-overflow: ellipsis; }
   [data-truncate-marker] { display: none; }
   button[data-type='item'], button[data-type='item']::before { border-radius: var(--radius-md); }
+  button[data-type='item'][data-upload-drop-target='true'] {
+    background: color-mix(in srgb, var(--primary) 16%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 55%, transparent);
+  }
   svg[data-icon-name='t3-tree-icon-loading'] { opacity: 0.6; }
   @media (forced-colors: active) {
     :host {
@@ -21,6 +25,10 @@ export const PIERRE_TREE_UNSAFE_CSS = `
     }
     button[data-item-selected='true'] { forced-color-adjust: none; }
     button[data-item-selected='true'] * { color: HighlightText; }
+    button[data-type='item'][data-upload-drop-target='true'] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
   }
   @media (prefers-reduced-motion: no-preference) {
     svg[data-icon-name='t3-tree-icon-loading'] { animation: t3-tree-spin 1s linear infinite; }

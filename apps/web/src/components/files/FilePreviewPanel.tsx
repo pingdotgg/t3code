@@ -114,6 +114,8 @@ import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
+import { WorkspaceUploadDropBanner } from "./FileUploadControls";
+import { useFilePreviewSurfaceUpload, WorkspaceUploadOverlays } from "./FileSurfaceUpload";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
@@ -1787,6 +1789,24 @@ function FilePreviewPanelContent({
     })();
   };
 
+  const refreshPreviewFile = () => {
+    if (!isDocument && !isPdf && !isMedia) file.refresh();
+    setFileRefreshRevision((value) => value + 1);
+  };
+  const {
+    upload: surfaceUpload,
+    previewDropActive,
+    previewDropTargetDirectory,
+    previewDropHandlers,
+  } = useFilePreviewSurfaceUpload({
+    environmentId,
+    cwd,
+    isHostFile,
+    relativePath,
+    previewPath,
+    onRefreshSelectedFile: refreshPreviewFile,
+  });
+
   if (attachment === undefined && !canReadFiles) {
     if (fileAccess.isPending) {
       return (
@@ -1827,6 +1847,9 @@ function FilePreviewPanelContent({
                 relativePath={breadcrumbPath}
                 trail={breadcrumbTrail}
                 workspaceMutationId={workspaceMutationId}
+                isCurrentFolder={isFolder}
+                canUpload={surfaceUpload.canWriteFiles}
+                onDropUpload={surfaceUpload.handleDropExtracted}
               />
             </div>
           </ScrollArea>
@@ -1999,6 +2022,12 @@ function FilePreviewPanelContent({
           )}
         </div>
       ) : null}
+      <WorkspaceUploadOverlays
+        environmentId={environmentId}
+        cwd={cwd}
+        projectName={projectName}
+        upload={surfaceUpload}
+      />
       <div
         className={cn(
           "flex min-h-0 flex-1 overflow-hidden",
@@ -2015,8 +2044,15 @@ function FilePreviewPanelContent({
                   "pointer-events-none invisible absolute inset-0 flex"
                 : "hidden",
             keptDocuments.length > 0 && previewPath && "relative",
+            previewDropActive && "ring-2 ring-inset ring-primary/60",
           )}
+          data-file-preview-drop-zone={surfaceUpload.canWriteFiles ? "" : undefined}
+          data-upload-drop-target={previewDropActive ? previewDropTargetDirectory : undefined}
+          {...previewDropHandlers}
         >
+          {previewDropActive ? (
+            <WorkspaceUploadDropBanner targetDirectory={previewDropTargetDirectory} confirmOnDrop />
+          ) : null}
           {keptDocuments.map((path) => {
             const shown = path === previewPath;
             return (
@@ -2277,14 +2313,10 @@ function FilePreviewPanelContent({
                 onSelectedFilesChange={setSelectedFiles}
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}
-                {...(previewPath
-                  ? {
-                      onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf && !isMedia) file.refresh();
-                        setFileRefreshRevision((value) => value + 1);
-                      },
-                    }
-                  : {})}
+                sharedUpload={
+                  hostFolderPath === null && attachment === undefined ? surfaceUpload : undefined
+                }
+                {...(previewPath ? { onRefreshSelectedFile: refreshPreviewFile } : {})}
               />
             </div>
           </FileExplorerPane>

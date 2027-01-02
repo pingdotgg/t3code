@@ -55,6 +55,7 @@ export function FileBrowserSubheader({
   canUpload,
   onUploadFiles,
   onUploadFolder,
+  onUploadToFolder,
   showToggleAll,
   collapsesAll,
   onToggleAllDirectories,
@@ -69,6 +70,7 @@ export function FileBrowserSubheader({
   readonly canUpload: boolean;
   readonly onUploadFiles: () => void;
   readonly onUploadFolder: () => void;
+  readonly onUploadToFolder?: (() => void) | undefined;
   readonly showToggleAll: boolean;
   readonly collapsesAll: boolean;
   readonly onToggleAllDirectories: () => void;
@@ -123,7 +125,11 @@ export function FileBrowserSubheader({
         />
       </InputGroup>
       {canUpload ? (
-        <WorkspaceUploadToolbarMenu onUploadFiles={onUploadFiles} onUploadFolder={onUploadFolder} />
+        <WorkspaceUploadToolbarMenu
+          onUploadFiles={onUploadFiles}
+          onUploadFolder={onUploadFolder}
+          onUploadToFolder={onUploadToFolder}
+        />
       ) : null}
       {showToggleAll ? (
         <SharedTooltipTrigger

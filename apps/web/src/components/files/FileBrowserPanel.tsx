@@ -18,14 +18,10 @@ import {
   pierreTreeStyle,
   titleClippedPierreTreeRow,
 } from "~/pierre-tree-theme";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 import { FileBrowserSubheader, buildTreeEntries, treePath } from "./FileBrowserSubheader";
-import {
-  WorkspaceUploadConflictDialog,
-  WorkspaceUploadInput,
-  WorkspaceUploadProgressBanner,
-} from "./FileUploadControls";
+import { WorkspaceUploadDropBanner, WorkspaceUploadInput } from "./FileUploadControls";
+import { WorkspaceUploadOverlays } from "./FileSurfaceUpload";
 import { joinHostPath } from "./filePath";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
@@ -37,12 +33,11 @@ import {
   writeExpandedDirectories,
 } from "./fileTreeExpansion";
 import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
-import { candidatesFromFileList, makeExternalUploadDropHandlers } from "./fileTreeUploadDrop";
 import { loadFileAncestors } from "./loadFileAncestors";
-import { getProjectFileQueryAtom, getUnsavedProjectFile } from "./projectFilesQueryState";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileBrowserEntryContextMenu } from "./useFileBrowserEntryContextMenu";
-import { useWorkspaceFileUpload } from "./useWorkspaceFileUpload";
+import { useFileBrowserUpload } from "./useFileBrowserUpload";
+import type { WorkspaceFileUploadHandle } from "./useWorkspaceFileUpload";
 import { useProjectPathSearch } from "~/state/queries";
 import { useEnvironmentScope } from "~/state/session";
 import { isHTMLElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
@@ -64,6 +59,7 @@ interface FileBrowserPanelProps {
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
   answersPanelFind?: boolean;
+  sharedUpload?: WorkspaceFileUploadHandle | undefined;
 }
 
 // A symlink to its own parent lists itself as an only child without end.
@@ -82,6 +78,7 @@ export default function FileBrowserPanel({
   workspaceMutationId,
   hostFolder = false,
   answersPanelFind = false,
+  sharedUpload,
 }: FileBrowserPanelProps) {
   const selectedPath =
     requestedPath && !hostFolder ? projectEntryPath(requestedPath) : requestedPath;
@@ -122,19 +119,11 @@ export default function FileBrowserPanel({
   const followedRevealRef = useRef<string | null>(null);
 
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope) && !hostFolder;
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
-  const pendingUploadDirectoryRef = useRef("");
-  const [dropTargetDirectory, setDropTargetDirectory] = useState<string | null>(null);
-
-  const openFilePicker = useStableCallback((targetDirectory: string) => {
-    pendingUploadDirectoryRef.current = targetDirectory;
-    fileInputRef.current?.click();
-  });
-
-  const openFolderPicker = useStableCallback((targetDirectory: string) => {
-    pendingUploadDirectoryRef.current = targetDirectory;
-    folderInputRef.current?.click();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const uploadActionsRef = useRef({
+    openFilePicker: (_targetDirectory: string) => {},
+    openFolderPicker: (_targetDirectory: string) => {},
+    openDestinationPicker: (_targetDirectory: string) => {},
   });
 
   const { captureContextMenuPointer, showEntryContextMenu } = useFileBrowserEntryContextMenu({
@@ -144,8 +133,10 @@ export default function FileBrowserPanel({
     canWriteFiles,
     entryKinds,
     onOpenFilePreview,
-    onUploadFiles: openFilePicker,
-    onUploadFolder: openFolderPicker,
+    onUploadFiles: (targetDirectory) => uploadActionsRef.current.openFilePicker(targetDirectory),
+    onUploadFolder: (targetDirectory) => uploadActionsRef.current.openFolderPicker(targetDirectory),
+    onUploadToFolder: (targetDirectory) =>
+      uploadActionsRef.current.openDestinationPicker(targetDirectory),
     selectedFilesRef,
   });
 
@@ -363,63 +354,41 @@ export default function FileBrowserPanel({
     // Renders the rows again, so each one on screen revalidates the folders it comes from.
     model.setComposition(model.getComposition());
   };
-  const handleUploadSettled = useStableCallback(
-    (summary: {
-      readonly targetDirectories: ReadonlyArray<string>;
-      readonly overwrittenPaths: ReadonlyArray<string>;
-    }) => {
-      refreshDirectories();
-      if (query.trim()) pathSearch.refresh();
-      let expandedAny = false;
-      for (const directory of summary.targetDirectories) {
-        if (!directory) continue;
-        const segments = directory.split("/").filter(Boolean);
-        let ancestor = "";
-        for (const segment of segments) {
-          ancestor = ancestor ? `${ancestor}/${segment}` : segment;
-          const folderTreePath = `${ancestor}/`;
-          uploadedExpandedPathsRef.current.add(folderTreePath);
-          expandedPathsRef.current.add(folderTreePath);
-          expandedAny = true;
-          void load(ancestor, true);
-          const item = model.getItem(folderTreePath);
-          if (item && "expand" in item && !item.isExpanded()) item.expand();
-        }
-      }
-      if (expandedAny) {
-        writeExpandedDirectories(expansionRoot, [
-          ...expandedPathsRef.current,
-          ...uploadedExpandedPathsRef.current,
-        ]);
-      }
-      if (!hostFolder) {
-        for (const overwrittenPath of summary.overwrittenPaths) {
-          if (getUnsavedProjectFile(environmentId, cwd, overwrittenPath) !== null) {
-            continue;
-          }
-          appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, overwrittenPath));
-          if (selectedPath === overwrittenPath) onRefreshSelectedFile?.();
-        }
-      }
-    },
-  );
-  const upload = useWorkspaceFileUpload({
+  const {
+    upload,
+    ownsOverlays,
+    fileInputRef,
+    folderInputRef,
+    dropTargetDirectory,
+    openFilePicker,
+    openFolderPicker,
+    openDestinationPicker,
+    handleFilesPicked,
+    externalDropHandlers,
+  } = useFileBrowserUpload({
     environmentId,
     cwd,
     hostFolder,
-    onBatchSettled: handleUploadSettled,
-  });
-  const handleFilesPicked = useStableCallback((files: ReadonlyArray<File>) => {
-    upload.enqueueCandidates(candidatesFromFileList(files), pendingUploadDirectoryRef.current);
-  });
-  const externalDropHandlers = makeExternalUploadDropHandlers({
-    canUpload: upload.canWriteFiles,
-    isInternalDragInProgress: () => dragMention.isDragInProgress(),
+    selectedPath,
+    query,
     entryKinds,
-    dropTargetDirectory,
-    setDropTargetDirectory,
-    beginDrop: upload.beginDrop,
+    model,
+    panelRef,
+    ownerWindow,
+    expandedPathsRef,
+    uploadedExpandedPathsRef,
+    expansionRoot,
+    load,
+    refreshDirectories,
+    refreshSearch: pathSearch.refresh,
+    onRefreshSelectedFile,
+    dragMention,
+    sharedUpload,
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forwards upload actions to the tree context-menu hook initialized before the Pierre model
+  useEffect(() => {
+    uploadActionsRef.current = { openFilePicker, openFolderPicker, openDestinationPicker };
+  }, [openDestinationPicker, openFilePicker, openFolderPicker]);
   const handleRefresh = () => {
     refreshDirectories();
     if (query.trim()) pathSearch.refresh();
@@ -538,6 +507,7 @@ export default function FileBrowserPanel({
 
   return (
     <div
+      ref={panelRef}
       className={cn(
         "relative flex min-h-0 flex-1 flex-col bg-background",
         dropTargetDirectory !== null && "ring-2 ring-inset ring-primary/60",
@@ -577,6 +547,7 @@ export default function FileBrowserPanel({
         canUpload={upload.canWriteFiles}
         onUploadFiles={() => openFilePicker("")}
         onUploadFolder={() => openFolderPicker("")}
+        onUploadToFolder={() => openDestinationPicker("")}
         showToggleAll={directoryPaths.length > 0 && !hostFolder}
         collapsesAll={collapsesAll}
         onToggleAllDirectories={toggleAllDirectories}
@@ -588,27 +559,16 @@ export default function FileBrowserPanel({
         </>
       ) : null}
       {dropTargetDirectory !== null ? (
-        <div
-          role="status"
-          className="border-b border-primary/30 bg-primary/10 px-2.5 py-1 text-xs font-medium text-foreground"
-        >
-          {dropTargetDirectory
-            ? gt("Drop to upload into {folder}", { folder: dropTargetDirectory })
-            : gt("Drop to upload into workspace root")}
-        </div>
+        <WorkspaceUploadDropBanner targetDirectory={dropTargetDirectory} />
       ) : null}
-      {upload.batch ? (
-        <WorkspaceUploadProgressBanner
-          batch={upload.batch}
-          onCancel={upload.cancel}
-          onRetry={upload.retryFailed}
-          onDismiss={upload.dismiss}
+      {ownsOverlays ? (
+        <WorkspaceUploadOverlays
+          environmentId={environmentId}
+          cwd={cwd}
+          projectName={projectName}
+          upload={upload}
         />
       ) : null}
-      <WorkspaceUploadConflictDialog
-        conflict={upload.batch?.pendingConflict ?? null}
-        onResolve={upload.resolveConflict}
-      />
       {error || pathSearch.error ? (
         <button
           type="button"

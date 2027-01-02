@@ -6328,5 +6328,9 @@
   "856812e7e1fc445e": "채팅의 도구 호출",
   "8d545d54c0a9e950": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. Zen은 최종 답변만 표시합니다. 승인, 질문, 오류는 항상 표시됩니다.",
   "571f1bfc8bdd3f1b": "Only saved SSH routes can be edited.",
-  "5cb758765cb87b15": "This environment already has an SSH route for that host."
+  "5cb758765cb87b15": "This environment already has an SSH route for that host.",
+  "1afa65d0d0d5dffd": "Target directory contains an invalid character.",
+  "7525005ea15284f8": "Target directory must be a workspace-relative path.",
+  "2bc3c394dcced18f": "Target directory cannot escape the workspace.",
+  "3d13c0977e16a97f": "Target directory cannot include a .git folder."
 }

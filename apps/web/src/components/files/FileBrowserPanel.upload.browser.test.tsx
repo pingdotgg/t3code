@@ -9,13 +9,16 @@ import {
   type ProjectEntry,
 } from "@t3tools/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { StrictMode } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { toastManager } from "~/components/ui/toast";
+import { PortalContainerProvider } from "~/components/ui/portal-container";
 import { dismissContextMenu } from "~/contextMenuFallback";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { render, stubGlobal } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import FileBrowserPanel from "./FileBrowserPanel";
 import {
   clearProjectFileQueryData,
@@ -42,14 +45,23 @@ const state = vi.hoisted(() => ({
   ),
 }));
 
-const entries: readonly ProjectEntry[] = [
+const defaultEntries: readonly ProjectEntry[] = [
   { path: "src", kind: "directory" },
   { path: "README.md", kind: "file" },
 ];
 const loadingDirectories: ReadonlySet<string> = new Set();
-const directory = {
-  entries,
-  load: vi.fn(() => Promise.resolve()),
+const directory: {
+  entries: readonly ProjectEntry[];
+  load: ReturnType<typeof vi.fn<(directoryPath: string, refresh?: boolean) => Promise<void>>>;
+  refresh: ReturnType<typeof vi.fn<() => void>>;
+  revalidate: ReturnType<typeof vi.fn<(directoryPath: string) => void>>;
+  ready: boolean;
+  error: null;
+  isPending: boolean;
+  loadingDirectories: ReadonlySet<string>;
+} = {
+  entries: defaultEntries,
+  load: vi.fn(async () => {}),
   refresh: vi.fn(),
   revalidate: vi.fn(),
   ready: true,
@@ -107,8 +119,8 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
   };
 });
 
-function findTreeRow(path: string): HTMLElement | null {
-  for (const host of document.querySelectorAll("*")) {
+function findTreeRow(path: string, root: ParentNode = document): HTMLElement | null {
+  for (const host of root.querySelectorAll("*")) {
     const row = host.shadowRoot?.querySelector<HTMLElement>(`[data-item-path="${path}"]`);
     if (row) return row;
   }
@@ -158,7 +170,7 @@ function resetUploadTestState(): Disposable {
   ): Promise<ProjectCreateUploadUrlResult> => ({
     status: "ready",
     relativePath: input.relativePath,
-    relativeUrl: `/api/projects/upload/${encodeURIComponent(input.relativePath)}.sig`,
+    relativeUrl: `/api/projects/upload/token_${input.relativePath.replaceAll("/", "_")}.sig`,
     expiresAt: FIXED_EXPIRES_AT,
     replacedExisting: input.conflictMode === "overwrite",
   });
@@ -166,12 +178,14 @@ function resetUploadTestState(): Disposable {
   state.createUploadUrl.mockImplementation(defaultCreateUploadUrl);
   state.createUploadUrl.mockClear();
   state.notifyUploadedFiles.mockClear();
+  directory.entries = defaultEntries;
   directory.load.mockClear();
   directory.refresh.mockClear();
   return {
     [Symbol.dispose]: () => {
       state.canWrite = true;
       state.createUploadUrl.mockImplementation(defaultCreateUploadUrl);
+      directory.entries = defaultEntries;
       dismissContextMenu();
     },
   };
@@ -355,6 +369,251 @@ describe("FileBrowserPanel workspace uploads", () => {
       expect(toastSpy).toHaveBeenCalledWith(
         expect.objectContaining({ title: "Skipped Git metadata" }),
       ),
+    );
+  });
+
+  it("highlights the target folder row, auto-expands collapsed folders on dwell, and uploads file-row drops to their parent directory", async () => {
+    using _reset = resetUploadTestState();
+    const uploaded: Array<{ url: string; file: File }> = [];
+    using _xhr = mockXhrUploads(uploaded);
+    directory.entries = [
+      { path: "src", kind: "directory" },
+      { path: "src/keep.ts", kind: "file" },
+      { path: "src/app", kind: "directory" },
+      { path: "src/app/index.ts", kind: "file" },
+      { path: "README.md", kind: "file" },
+    ];
+
+    await using _screen = await render(
+      <StrictMode>
+        <div style={{ display: "flex", flexDirection: "column", height: 360, width: 320 }}>
+          <FileBrowserPanel
+            environmentId={ENV_ID}
+            cwd="/repo-nested-drop"
+            projectName="repo"
+            selectedPath={null}
+            selectedPathRevealId={0}
+            onOpenFile={() => {}}
+            workspaceMutationId={null}
+          />
+        </div>
+      </StrictMode>,
+    );
+    await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
+    const srcRow = findTreeRow("src/")!;
+    expect(srcRow.getAttribute("aria-expanded")).toBe("false");
+
+    const dragTransfer = new DataTransfer();
+    dragTransfer.items.add(new File(["hello"], "logo.png", { type: "image/png" }));
+
+    srcRow.dispatchEvent(
+      new DragEvent("dragover", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        dataTransfer: dragTransfer,
+      }),
+    );
+
+    await vi.waitFor(() =>
+      expect(findTreeRow("src/")?.getAttribute("data-upload-drop-target")).toBe("true"),
+    );
+    await vi.waitFor(
+      () => expect(findTreeRow("src/")?.getAttribute("aria-expanded")).toBe("true"),
+      {
+        timeout: 2000,
+      },
+    );
+
+    await vi.waitFor(() => expect(findTreeRow("src/app/")).not.toBeNull());
+    findTreeRow("src/app/")!.dispatchEvent(
+      new DragEvent("dragover", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        dataTransfer: dragTransfer,
+      }),
+    );
+    await vi.waitFor(
+      () => expect(findTreeRow("src/app/")?.getAttribute("aria-expanded")).toBe("true"),
+      { timeout: 2000 },
+    );
+    await vi.waitFor(() => expect(findTreeRow("src/app/index.ts")).not.toBeNull());
+
+    const fileRow = findTreeRow("src/app/index.ts")!;
+    fileRow.dispatchEvent(
+      new DragEvent("dragover", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        dataTransfer: dragTransfer,
+      }),
+    );
+    await expect.element(page.getByText("Drop to upload into src/app")).toBeVisible();
+    await vi.waitFor(() =>
+      expect(findTreeRow("src/app/")?.getAttribute("data-upload-drop-target")).toBe("true"),
+    );
+
+    fileRow.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        dataTransfer: dragTransfer,
+      }),
+    );
+
+    await vi.waitFor(() => expect(uploaded).toHaveLength(1));
+    expect(state.createUploadUrl).toHaveBeenCalledWith(
+      expect.objectContaining({ relativePath: "src/app/logo.png" }),
+    );
+    await vi.waitFor(() =>
+      expect(findTreeRow("src/app/")?.getAttribute("data-upload-drop-target")).toBeNull(),
+    );
+  });
+
+  it("opens the destination picker from toolbar, validates target paths, supports browsing and creating subfolders", async () => {
+    using _reset = resetUploadTestState();
+    const uploaded: Array<{ url: string; file: File }> = [];
+    using _xhr = mockXhrUploads(uploaded);
+    directory.entries = [
+      { path: "src", kind: "directory" },
+      { path: "src/keep.ts", kind: "file" },
+      { path: "src/assets", kind: "directory" },
+      { path: "README.md", kind: "file" },
+    ];
+
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={ENV_ID}
+        cwd="/repo-picker"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
+
+    await userEvent.click(page.getByRole("button", { name: "Upload to workspace" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Upload to folder…", exact: true }));
+    await expect.element(page.getByText("Upload to workspace folder")).toBeVisible();
+
+    const dialog = document.querySelector('[data-slot="dialog-popup"]')!;
+    const dialogFilesInput = dialog.querySelector<HTMLInputElement>(
+      'input[data-upload-input="files"]',
+    )!;
+    await userEvent.upload(
+      dialogFilesInput,
+      new File(["data"], "banner.svg", { type: "image/svg+xml" }),
+    );
+
+    const targetInput = page.getByLabelText("Target directory");
+    const uploadButton = page.getByRole("button", { name: "Upload", exact: true });
+
+    await userEvent.fill(targetInput, "../outside");
+    await expect
+      .element(page.getByText("Target directory cannot escape the workspace."))
+      .toBeVisible();
+    await expect.element(uploadButton).toBeDisabled();
+
+    await userEvent.fill(targetInput, "/etc/hosts");
+    await expect
+      .element(page.getByText("Target directory must be a workspace-relative path."))
+      .toBeVisible();
+    await expect.element(uploadButton).toBeDisabled();
+
+    await userEvent.fill(targetInput, "src/.git/hooks");
+    await expect
+      .element(page.getByText("Target directory cannot include a .git folder."))
+      .toBeVisible();
+    await expect.element(uploadButton).toBeDisabled();
+
+    await userEvent.click(page.getByRole("button", { name: "Expand src" }));
+    await userEvent.click(page.getByRole("button", { name: "assets", exact: true }));
+    await expect.element(targetInput).toHaveValue("src/assets");
+
+    await userEvent.click(page.getByRole("button", { name: "New subfolder" }));
+    await userEvent.fill(page.getByLabelText("New subfolder name"), "2027");
+    await userEvent.click(page.getByRole("button", { name: "Use", exact: true }));
+    await expect.element(targetInput).toHaveValue("src/assets/2027");
+
+    await userEvent.click(uploadButton);
+    await vi.waitFor(() => expect(uploaded).toHaveLength(1));
+    expect(state.createUploadUrl).toHaveBeenCalledWith(
+      expect.objectContaining({ relativePath: "src/assets/2027/banner.svg" }),
+    );
+  });
+
+  it("handles external drag-and-drop uploads inside a popped-out child window", async () => {
+    using _reset = resetUploadTestState();
+    const uploaded: Array<{ url: string; file: File }> = [];
+    using _xhr = mockXhrUploads(uploaded);
+    directory.entries = [
+      { path: "src", kind: "directory" },
+      { path: "src/index.ts", kind: "file" },
+    ];
+
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "width: 400px; height: 400px";
+    document.body.append(frame);
+    using _frame = { [Symbol.dispose]: () => frame.remove() };
+    const popoutDoc = frame.contentDocument!;
+    const popoutWin = frame.contentWindow as Window & typeof globalThis;
+    const mount = popoutDoc.createElement("div");
+    mount.style.cssText = "display: flex; flex-direction: column; height: 400px";
+    popoutDoc.body.append(mount);
+
+    await using _screen = await render(
+      createPortal(
+        <PortalContainerProvider value={mount}>
+          <FileBrowserPanel
+            environmentId={ENV_ID}
+            cwd="/repo-popout-drop"
+            projectName="repo"
+            selectedPath={null}
+            selectedPathRevealId={0}
+            onOpenFile={() => {}}
+            workspaceMutationId={null}
+          />
+        </PortalContainerProvider>,
+        mount,
+      ),
+    );
+    await vi.waitFor(() => expect(findTreeRow("src/", popoutDoc)).not.toBeNull());
+    const srcRow = findTreeRow("src/", popoutDoc)!;
+
+    const dragTransfer = new popoutWin.DataTransfer();
+    dragTransfer.items.add(new popoutWin.File(["popout"], "popout.txt", { type: "text/plain" }));
+
+    await act(() => {
+      srcRow.dispatchEvent(
+        new popoutWin.DragEvent("dragover", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          dataTransfer: dragTransfer,
+        }),
+      );
+    });
+    await vi.waitFor(() =>
+      expect(findTreeRow("src/", popoutDoc)?.getAttribute("data-upload-drop-target")).toBe("true"),
+    );
+
+    await act(() => {
+      srcRow.dispatchEvent(
+        new popoutWin.DragEvent("drop", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          dataTransfer: dragTransfer,
+        }),
+      );
+    });
+    await vi.waitFor(() => expect(uploaded).toHaveLength(1));
+    expect(state.createUploadUrl).toHaveBeenCalledWith(
+      expect.objectContaining({ relativePath: "src/popout.txt" }),
     );
   });
 });

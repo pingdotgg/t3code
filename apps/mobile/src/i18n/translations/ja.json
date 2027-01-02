@@ -6326,5 +6326,9 @@
   "856812e7e1fc445e": "チャット内のツール呼び出し",
   "8d545d54c0a9e950": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。Zen では最終的な回答だけを表示します。承認、質問、エラーは常に表示されます。",
   "571f1bfc8bdd3f1b": "Only saved SSH routes can be edited.",
-  "5cb758765cb87b15": "This environment already has an SSH route for that host."
+  "5cb758765cb87b15": "This environment already has an SSH route for that host.",
+  "1afa65d0d0d5dffd": "Target directory contains an invalid character.",
+  "7525005ea15284f8": "Target directory must be a workspace-relative path.",
+  "2bc3c394dcced18f": "Target directory cannot escape the workspace.",
+  "3d13c0977e16a97f": "Target directory cannot include a .git folder."
 }

@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
 
 import {
   extractDroppedWorkspaceFiles,
   isExternalWorkspaceUploadDrag,
+  makeFixedTargetUploadDropHandlers,
+  parentDirectoryOfFilePath,
   resolveDropTargetDirectory,
 } from "./fileTreeUploadDrop";
 
@@ -19,17 +21,21 @@ describe("fileTreeUploadDrop", () => {
     expect(isExternalWorkspaceUploadDrag(null, false)).toBe(false);
   });
 
-  it("targets a directory row when dropped on a folder and falls back to workspace root", () => {
+  it("targets a directory row, resolves file rows to their parent folder, and falls back to workspace root", () => {
     const entryKinds = new Map([
       ["src/components", "directory" as const],
-      ["src/index.ts", "file" as const],
+      ["src/app/index.ts", "file" as const],
+      ["README.md", "file" as const],
     ]);
 
     const folderRow = {
       getAttribute: (name: string) => (name === "data-item-path" ? "src/components/" : null),
     };
-    const fileRow = {
-      getAttribute: (name: string) => (name === "data-item-path" ? "src/index.ts" : null),
+    const nestedFileRow = {
+      getAttribute: (name: string) => (name === "data-item-path" ? "src/app/index.ts" : null),
+    };
+    const rootFileRow = {
+      getAttribute: (name: string) => (name === "data-item-path" ? "README.md" : null),
     };
 
     expect(
@@ -41,7 +47,14 @@ describe("fileTreeUploadDrop", () => {
 
     expect(
       resolveDropTargetDirectory({
-        composedPath: [fileRow],
+        composedPath: [nestedFileRow],
+        entryKinds,
+      }),
+    ).toBe("src/app");
+
+    expect(
+      resolveDropTargetDirectory({
+        composedPath: [rootFileRow],
         entryKinds,
       }),
     ).toBe("");
@@ -52,6 +65,51 @@ describe("fileTreeUploadDrop", () => {
         entryKinds,
       }),
     ).toBe("");
+
+    expect(parentDirectoryOfFilePath("src/app/index.ts")).toBe("src/app");
+    expect(parentDirectoryOfFilePath("src\\app\\index.ts")).toBe("src/app");
+    expect(parentDirectoryOfFilePath("README.md")).toBe("");
+    expect(parentDirectoryOfFilePath(null)).toBe("");
+  });
+
+  it("handles fixed-target external drops and forwards confirmDestination and Alt modifier", async () => {
+    let active = false;
+    const onDropExtracted = vi.fn();
+    const handlers = makeFixedTargetUploadDropHandlers({
+      canUpload: true,
+      targetDirectory: "src/app",
+      get active() {
+        return active;
+      },
+      setActive: (next) => {
+        active = next;
+      },
+      confirmDestination: false,
+      onDropExtracted,
+    });
+
+    const preventDefault = vi.fn();
+    const stopPropagation = vi.fn();
+    const file = new File(["hi"], "note.txt", { type: "text/plain" });
+    handlers.onDragOver({
+      dataTransfer: { types: ["Files"], files: [file], dropEffect: "" },
+      preventDefault,
+      stopPropagation,
+    });
+    expect(active).toBe(true);
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(stopPropagation).toHaveBeenCalledOnce();
+
+    handlers.onDrop({
+      dataTransfer: { types: ["Files"], files: [file] },
+      altKey: true,
+      preventDefault,
+      stopPropagation,
+    });
+    expect(active).toBe(false);
+    await vi.waitFor(() => expect(onDropExtracted).toHaveBeenCalledOnce());
+    expect(onDropExtracted.mock.calls[0]?.[0]).toBe("src/app");
+    expect(onDropExtracted.mock.calls[0]?.[2]).toEqual({ confirmDestination: true });
   });
 
   it("recursively extracts nested directory entries across reader batches and skips .git directories", async () => {

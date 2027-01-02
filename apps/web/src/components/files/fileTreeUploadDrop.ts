@@ -74,6 +74,14 @@ function findShadowRowPathAtPoint(
   return null;
 }
 
+export function parentDirectoryOfFilePath(relativePath: string | null | undefined): string {
+  if (!relativePath) return "";
+  const cleanPath = relativePath.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+  if (cleanPath.length === 0 || cleanPath === ".") return "";
+  const lastSlash = cleanPath.lastIndexOf("/");
+  return lastSlash === -1 ? "" : cleanPath.slice(0, lastSlash);
+}
+
 export function resolveDropTargetDirectory(input: {
   readonly composedPath: ReadonlyArray<unknown>;
   readonly entryKinds: ReadonlyMap<string, ProjectEntry["kind"]>;
@@ -95,7 +103,34 @@ export function resolveDropTargetDirectory(input: {
   if (rawItemPath.endsWith("/") || input.entryKinds.get(cleanPath) === "directory") {
     return cleanPath;
   }
-  return "";
+  return parentDirectoryOfFilePath(cleanPath);
+}
+
+const TREE_DROP_TARGET_ATTRIBUTE = "data-upload-drop-target";
+
+export function syncTreeDropTargetHighlight(
+  rootElement: Element | null | undefined,
+  targetDirectory: string | null,
+): void {
+  if (!rootElement) return;
+  const expectedItemPath = targetDirectory ? `${targetDirectory}/` : null;
+  const candidates = [rootElement, ...Array.from(rootElement.querySelectorAll("*"))];
+  for (const element of candidates) {
+    const shadow = element.shadowRoot;
+    if (!shadow) continue;
+    for (const active of shadow.querySelectorAll(`[${TREE_DROP_TARGET_ATTRIBUTE}]`)) {
+      if (expectedItemPath === null || active.getAttribute("data-item-path") !== expectedItemPath) {
+        active.removeAttribute(TREE_DROP_TARGET_ATTRIBUTE);
+      }
+    }
+    if (expectedItemPath === null) continue;
+    for (const row of shadow.querySelectorAll("[data-item-path]")) {
+      if (row.getAttribute("data-item-path") === expectedItemPath) {
+        row.setAttribute(TREE_DROP_TARGET_ATTRIBUTE, "true");
+        break;
+      }
+    }
+  }
 }
 
 function readFileFromEntry(entry: FileSystemFileEntryLike): Promise<File> {
@@ -185,6 +220,10 @@ export interface ExtractedDroppedWorkspaceFiles {
   readonly unreadablePaths: ReadonlyArray<string>;
 }
 
+export interface ExternalUploadDropOptions {
+  readonly confirmDestination?: boolean;
+}
+
 export function makeExternalUploadDropHandlers(host: {
   readonly canUpload: boolean;
   readonly isInternalDragInProgress: () => boolean;
@@ -193,6 +232,7 @@ export function makeExternalUploadDropHandlers(host: {
   readonly setDropTargetDirectory: (directory: string | null) => void;
   readonly beginDrop: (
     targetDirectory: string,
+    options?: ExternalUploadDropOptions,
   ) => (extracted: ExtractedDroppedWorkspaceFiles) => void;
 }) {
   const resolveTarget = (event: {
@@ -217,6 +257,7 @@ export function makeExternalUploadDropHandlers(host: {
       readonly clientX: number;
       readonly clientY: number;
       preventDefault(): void;
+      stopPropagation?(): void;
     }) {
       if (
         !host.canUpload ||
@@ -225,6 +266,7 @@ export function makeExternalUploadDropHandlers(host: {
         return;
       }
       event.preventDefault();
+      event.stopPropagation?.();
       host.setDropTargetDirectory(resolveTarget(event));
     },
     onDragOver(event: {
@@ -234,6 +276,7 @@ export function makeExternalUploadDropHandlers(host: {
       readonly clientX: number;
       readonly clientY: number;
       preventDefault(): void;
+      stopPropagation?(): void;
     }) {
       if (
         !host.canUpload ||
@@ -242,6 +285,7 @@ export function makeExternalUploadDropHandlers(host: {
         return;
       }
       event.preventDefault();
+      event.stopPropagation?.();
       event.dataTransfer.dropEffect = "copy";
       const nextDirectory = resolveTarget(event);
       if (host.dropTargetDirectory !== nextDirectory) {
@@ -267,7 +311,9 @@ export function makeExternalUploadDropHandlers(host: {
       readonly nativeEvent: { composedPath(): ReadonlyArray<unknown> };
       readonly clientX: number;
       readonly clientY: number;
+      readonly altKey?: boolean;
       preventDefault(): void;
+      stopPropagation?(): void;
     }) {
       if (
         !host.canUpload ||
@@ -276,8 +322,11 @@ export function makeExternalUploadDropHandlers(host: {
         return;
       }
       event.preventDefault();
+      event.stopPropagation?.();
       const targetDirectory = resolveTarget(event);
-      const commitDrop = host.beginDrop(targetDirectory);
+      const commitDrop = host.beginDrop(targetDirectory, {
+        confirmDestination: event.altKey === true,
+      });
       host.setDropTargetDirectory(null);
       void extractDroppedWorkspaceFiles(event.dataTransfer)
         .then(commitDrop)
@@ -287,6 +336,84 @@ export function makeExternalUploadDropHandlers(host: {
             skippedGitCount: 0,
             unreadablePaths: [targetDirectory || "."],
           });
+        });
+    },
+  };
+}
+
+export function makeFixedTargetUploadDropHandlers(host: {
+  readonly canUpload: boolean;
+  readonly targetDirectory: string;
+  readonly active: boolean;
+  readonly setActive: (active: boolean) => void;
+  readonly confirmDestination?: boolean;
+  readonly onDropExtracted: (
+    targetDirectory: string,
+    extracted: ExtractedDroppedWorkspaceFiles,
+    options?: ExternalUploadDropOptions,
+  ) => void;
+}) {
+  return {
+    onDragEnter(event: {
+      readonly dataTransfer: ExternalUploadDragTransfer | null;
+      preventDefault(): void;
+      stopPropagation?(): void;
+    }) {
+      if (!host.canUpload || !isExternalWorkspaceUploadDrag(event.dataTransfer, false)) return;
+      event.preventDefault();
+      event.stopPropagation?.();
+      if (!host.active) host.setActive(true);
+    },
+    onDragOver(event: {
+      readonly dataTransfer: ExternalUploadDragTransfer;
+      preventDefault(): void;
+      stopPropagation?(): void;
+    }) {
+      if (!host.canUpload || !isExternalWorkspaceUploadDrag(event.dataTransfer, false)) return;
+      event.preventDefault();
+      event.stopPropagation?.();
+      event.dataTransfer.dropEffect = "copy";
+      if (!host.active) host.setActive(true);
+    },
+    onDragLeave(event: {
+      readonly relatedTarget: EventTarget | null;
+      readonly currentTarget: { contains(target: Node | null): boolean };
+    }) {
+      if (!host.active) return;
+      if (
+        isNodeOfAnyWindow(event.relatedTarget) &&
+        event.currentTarget.contains(event.relatedTarget)
+      ) {
+        return;
+      }
+      host.setActive(false);
+    },
+    onDrop(event: {
+      readonly dataTransfer: ExternalUploadDragTransfer;
+      readonly altKey?: boolean;
+      preventDefault(): void;
+      stopPropagation?(): void;
+    }) {
+      if (!host.canUpload || !isExternalWorkspaceUploadDrag(event.dataTransfer, false)) return;
+      event.preventDefault();
+      event.stopPropagation?.();
+      host.setActive(false);
+      const targetDirectory = host.targetDirectory;
+      const confirmDestination = host.confirmDestination === true || event.altKey === true;
+      void extractDroppedWorkspaceFiles(event.dataTransfer)
+        .then((extracted) =>
+          host.onDropExtracted(targetDirectory, extracted, { confirmDestination }),
+        )
+        .catch(() => {
+          host.onDropExtracted(
+            targetDirectory,
+            {
+              candidates: [],
+              skippedGitCount: 0,
+              unreadablePaths: [targetDirectory || "."],
+            },
+            { confirmDestination },
+          );
         });
     },
   };

@@ -22,6 +22,12 @@ import { projectEnvironment } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import { readEnvironmentScope, readPreparedConnection, useEnvironmentScope } from "~/state/session";
 
+import type {
+  ExternalUploadDropOptions,
+  ExtractedDroppedWorkspaceFiles,
+} from "./fileTreeUploadDrop";
+import type { PendingWorkspaceUploadDestination } from "./WorkspaceUploadDestinationDialog";
+
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
 
 function streamFileOverXhr(input: {
@@ -126,30 +132,41 @@ export function useWorkspaceFileUpload(input: {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly hostFolder: boolean;
-  readonly onBatchSettled: (summary: WorkspaceUploadSettledSummary) => void;
+  readonly onBatchSettled?: (summary: WorkspaceUploadSettledSummary) => void;
 }) {
   const hasWriteScope = useEnvironmentScope(input.environmentId, AuthFilesystemWriteScope);
   const canWriteFiles = hasWriteScope && !input.hostFolder;
-  const onSettledStable = useStableCallback(input.onBatchSettled);
+  const settledListenersRef = useRef(new Set<(summary: WorkspaceUploadSettledSummary) => void>());
+  const onSettledStable = useStableCallback((summary: WorkspaceUploadSettledSummary) => {
+    input.onBatchSettled?.(summary);
+    for (const listener of settledListenersRef.current) listener(summary);
+  });
   const workspaceKey = `${input.environmentId}\u0000${input.cwd}`;
   const [controllerEntry, setControllerEntry] = useState(() => ({
     key: workspaceKey,
     controller: buildUploadController(input.environmentId, input.cwd, onSettledStable),
   }));
+  const [pendingDestination, setPendingDestination] =
+    useState<PendingWorkspaceUploadDestination | null>(null);
+  const nextDestinationIdRef = useRef(1);
 
   let activeController = controllerEntry.controller;
   if (controllerEntry.key !== workspaceKey) {
     controllerEntry.controller.dispose();
     activeController = buildUploadController(input.environmentId, input.cwd, onSettledStable);
     setControllerEntry({ key: workspaceKey, controller: activeController });
+    setPendingDestination(null);
   }
 
   const controllerRef = useRef(activeController);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the active upload controller and aborts in-flight HTTP streams when unmounting
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts in-flight HTTP uploads on unmount while preserving StrictMode remounts
   useEffect(() => {
+    mountedRef.current = true;
     controllerRef.current = activeController;
     return () => {
-      activeController.dispose();
+      mountedRef.current = false;
+      activeController.cancel();
     };
   }, [activeController]);
 
@@ -167,7 +184,7 @@ export function useWorkspaceFileUpload(input: {
     extraSkippedGitCount: number = 0,
     unreadablePaths: ReadonlyArray<string> = [],
   ) => {
-    if (!canWriteFiles || targetController.isDisposed()) return;
+    if (!canWriteFiles || !mountedRef.current || targetController.isDisposed()) return;
     const connection = readPreparedConnection(targetEnvironmentId);
     const maxUploadBytes = workspaceUploadMaxBytes(
       connection,
@@ -224,24 +241,95 @@ export function useWorkspaceFileUpload(input: {
     },
   );
 
-  const beginDrop = useStableCallback((targetDirectory: string) => {
-    const capturedController = controllerRef.current;
-    const capturedEnvironmentId = input.environmentId;
-    return (extracted: {
-      readonly candidates: ReadonlyArray<WorkspaceUploadCandidate<File>>;
-      readonly skippedGitCount: number;
-      readonly unreadablePaths: ReadonlyArray<string>;
-    }) => {
+  const openDestinationPicker = useStableCallback(
+    (initialDirectory: string, extracted: ExtractedDroppedWorkspaceFiles | null = null) => {
+      if (!canWriteFiles) return;
+      setPendingDestination({
+        id: nextDestinationIdRef.current++,
+        initialDirectory,
+        extracted,
+      });
+    },
+  );
+
+  const handleDropExtracted = useStableCallback(
+    (
+      targetDirectory: string,
+      extracted: ExtractedDroppedWorkspaceFiles,
+      options?: ExternalUploadDropOptions,
+    ) => {
+      if (!canWriteFiles) return;
+      if (options?.confirmDestination && extracted.candidates.length > 0) {
+        setPendingDestination({
+          id: nextDestinationIdRef.current++,
+          initialDirectory: targetDirectory,
+          extracted,
+        });
+        return;
+      }
       enqueueToController(
-        capturedController,
-        capturedEnvironmentId,
+        controllerRef.current,
+        input.environmentId,
         extracted.candidates,
         targetDirectory,
         extracted.skippedGitCount,
         extracted.unreadablePaths,
       );
-    };
+    },
+  );
+
+  const beginDrop = useStableCallback(
+    (targetDirectory: string, options?: ExternalUploadDropOptions) => {
+      const capturedController = controllerRef.current;
+      const capturedEnvironmentId = input.environmentId;
+      return (extracted: ExtractedDroppedWorkspaceFiles) => {
+        if (!canWriteFiles || !mountedRef.current || capturedController.isDisposed()) return;
+        if (options?.confirmDestination && extracted.candidates.length > 0) {
+          setPendingDestination({
+            id: nextDestinationIdRef.current++,
+            initialDirectory: targetDirectory,
+            extracted,
+          });
+          return;
+        }
+        enqueueToController(
+          capturedController,
+          capturedEnvironmentId,
+          extracted.candidates,
+          targetDirectory,
+          extracted.skippedGitCount,
+          extracted.unreadablePaths,
+        );
+      };
+    },
+  );
+
+  const confirmDestination = useStableCallback(
+    (targetDirectory: string, extracted: ExtractedDroppedWorkspaceFiles) => {
+      setPendingDestination(null);
+      enqueueToController(
+        controllerRef.current,
+        input.environmentId,
+        extracted.candidates,
+        targetDirectory,
+        extracted.skippedGitCount,
+        extracted.unreadablePaths,
+      );
+    },
+  );
+
+  const cancelDestination = useStableCallback(() => {
+    setPendingDestination(null);
   });
+
+  const subscribeSettled = useStableCallback(
+    (listener: (summary: WorkspaceUploadSettledSummary) => void) => {
+      settledListenersRef.current.add(listener);
+      return () => {
+        settledListenersRef.current.delete(listener);
+      };
+    },
+  );
 
   const resolveConflict = useStableCallback((resolution: WorkspaceUploadConflictResolution) => {
     controllerRef.current.resolveConflict(resolution);
@@ -262,11 +350,19 @@ export function useWorkspaceFileUpload(input: {
   return {
     canWriteFiles,
     batch,
+    pendingDestination,
     enqueueCandidates,
+    handleDropExtracted,
     beginDrop,
+    openDestinationPicker,
+    confirmDestination,
+    cancelDestination,
+    subscribeSettled,
     resolveConflict,
     cancel,
     retryFailed,
     dismiss,
   };
 }
+
+export type WorkspaceFileUploadHandle = ReturnType<typeof useWorkspaceFileUpload>;

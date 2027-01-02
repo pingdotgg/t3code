@@ -16,15 +16,70 @@ function isGitUploadRelativePath(relativePath: string): boolean {
     .some((segment) => segment.length > 0 && isGitUploadPathSegment(segment));
 }
 
-function normalizeUploadTargetDirectory(targetDirectory: string): string {
-  return targetDirectory
-    .replaceAll("\\", "/")
-    .split("/")
-    .filter((segment) => segment.length > 0 && segment !== "." && segment !== "..")
-    .join("/");
+export type UploadTargetDirectoryValidation =
+  | { readonly ok: true; readonly normalized: string }
+  | {
+      readonly ok: false;
+      readonly code: "invalid" | "absolute" | "traversal" | "git";
+      readonly reason: string;
+    };
+
+export function validateUploadTargetDirectory(
+  raw: string,
+  resolve: MFunctionType = mFallback,
+): UploadTargetDirectoryValidation {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed === "." || trimmed === "./" || trimmed === ".\\") {
+    return { ok: true, normalized: "" };
+  }
+  if (/[\0\r\n]/.test(trimmed)) {
+    return {
+      ok: false,
+      code: "invalid",
+      reason: resolve(msg("Target directory contains an invalid character.")),
+    };
+  }
+  if (
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("\\") ||
+    /^[a-zA-Z]:/.test(trimmed) ||
+    trimmed === "~" ||
+    trimmed.startsWith("~/") ||
+    trimmed.startsWith("~\\")
+  ) {
+    return {
+      ok: false,
+      code: "absolute",
+      reason: resolve(msg("Target directory must be a workspace-relative path.")),
+    };
+  }
+  const rawSegments = trimmed.replaceAll("\\", "/").split("/");
+  const segments: Array<string> = [];
+  for (const segment of rawSegments) {
+    if (segment.length === 0 || segment === ".") continue;
+    if (segment === "..") {
+      return {
+        ok: false,
+        code: "traversal",
+        reason: resolve(msg("Target directory cannot escape the workspace.")),
+      };
+    }
+    if (isGitUploadPathSegment(segment)) {
+      return {
+        ok: false,
+        code: "git",
+        reason: resolve(msg("Target directory cannot include a .git folder.")),
+      };
+    }
+    segments.push(segment);
+  }
+  return { ok: true, normalized: segments.join("/") };
 }
 
-function normalizeUploadRelativePath(targetDirectory: string, relativePath: string): string | null {
+function normalizeUploadRelativePath(
+  normalizedTargetDirectory: string,
+  relativePath: string,
+): string | null {
   const segments = relativePath
     .replaceAll("\\", "/")
     .split("/")
@@ -32,9 +87,8 @@ function normalizeUploadRelativePath(targetDirectory: string, relativePath: stri
   if (segments.length === 0 || segments.some((segment) => segment === "..")) {
     return null;
   }
-  const normalizedTarget = normalizeUploadTargetDirectory(targetDirectory);
-  return normalizedTarget.length > 0
-    ? `${normalizedTarget}/${segments.join("/")}`
+  return normalizedTargetDirectory.length > 0
+    ? `${normalizedTargetDirectory}/${segments.join("/")}`
     : segments.join("/");
 }
 
@@ -122,14 +176,27 @@ export function prepareWorkspaceUploadCandidates<Source>(input: {
   readonly resolve?: MFunctionType;
 }): PreparedWorkspaceUploads<Source> {
   const resolve = input.resolve ?? mFallback;
-  const normalizedTarget = normalizeUploadTargetDirectory(input.targetDirectory);
-  if (normalizedTarget.length > 0 && isGitUploadRelativePath(normalizedTarget)) {
+  const targetValidation = validateUploadTargetDirectory(input.targetDirectory, resolve);
+  if (!targetValidation.ok) {
+    if (targetValidation.code === "git") {
+      return {
+        accepted: [],
+        skippedGitCount: (input.extraSkippedGitCount ?? 0) + input.candidates.length,
+        rejectedErrors: [],
+      };
+    }
     return {
       accepted: [],
-      skippedGitCount: (input.extraSkippedGitCount ?? 0) + input.candidates.length,
-      rejectedErrors: [],
+      skippedGitCount: input.extraSkippedGitCount ?? 0,
+      rejectedErrors: [
+        {
+          relativePath: input.targetDirectory,
+          reason: targetValidation.reason,
+        },
+      ],
     };
   }
+  const normalizedTarget = targetValidation.normalized;
   let skippedGitCount = input.extraSkippedGitCount ?? 0;
   const accepted: Array<PreparedWorkspaceUploads<Source>["accepted"][number]> = [];
   const rejectedErrors: Array<{ readonly relativePath: string; readonly reason: string }> = [];

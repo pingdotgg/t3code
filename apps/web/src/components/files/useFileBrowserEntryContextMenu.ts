@@ -48,11 +48,13 @@ async function handleEntryContextMenuSelection(input: {
   readonly onOpenFilePreview?: ((relativePath: string) => void) | undefined;
   readonly onUploadFiles: (targetDirectory: string) => void;
   readonly onUploadFolder: (targetDirectory: string) => void;
+  readonly onUploadToFolder?: ((targetDirectory: string) => void) | undefined;
 }): Promise<void> {
   const { clicked, cwd, relativePath, panelPath, mention } = input;
   if (clicked === "open-preview") return input.onOpenFilePreview?.(panelPath);
   if (clicked === "upload-files") return input.onUploadFiles(relativePath);
   if (clicked === "upload-folder") return input.onUploadFolder(relativePath);
+  if (clicked === "upload-to-folder") return input.onUploadToFolder?.(relativePath);
   if (clicked === "download") return void input.downloadFile?.(cwd, input.downloadPaths);
   if (clicked === "copy-file") return input.copyFile?.(cwd, panelPath);
   if (clicked === "copy-path" || clicked === "copy-mention") {
@@ -99,6 +101,7 @@ export function useFileBrowserEntryContextMenu(input: {
   readonly onOpenFilePreview?: ((relativePath: string) => void) | undefined;
   readonly onUploadFiles: (targetDirectory: string) => void;
   readonly onUploadFolder: (targetDirectory: string) => void;
+  readonly onUploadToFolder?: ((targetDirectory: string) => void) | undefined;
   readonly selectedFilesRef: RefObject<readonly string[]>;
 }) {
   const gt = useGT();
@@ -163,6 +166,9 @@ export function useFileBrowserEntryContextMenu(input: {
               ? [
                   { id: "upload-files", label: gt("Upload files…") },
                   { id: "upload-folder", label: gt("Upload folder…") },
+                  ...(input.onUploadToFolder
+                    ? [{ id: "upload-to-folder", label: gt("Upload to folder…") }]
+                    : []),
                 ]
               : []),
             ...fileMenuItems,
@@ -208,6 +214,7 @@ export function useFileBrowserEntryContextMenu(input: {
           onOpenFilePreview: input.onOpenFilePreview,
           onUploadFiles: input.onUploadFiles,
           onUploadFolder: input.onUploadFolder,
+          onUploadToFolder: input.onUploadToFolder,
         });
       }).then((result) => {
         if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);

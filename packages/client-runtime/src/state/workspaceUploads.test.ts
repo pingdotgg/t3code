@@ -12,6 +12,7 @@ import {
   createEnvironmentPermitPool,
   createWorkspaceUploadController,
   prepareWorkspaceUploadCandidates,
+  validateUploadTargetDirectory,
   workspaceUploadMaxBytes,
 } from "./workspaceUploads.ts";
 
@@ -82,6 +83,49 @@ describe("workspaceUploads", () => {
     ]);
     expect(prepared.rejectedErrors).toHaveLength(1);
     expect(prepared.rejectedErrors[0]?.reason).toContain("50 MB");
+  });
+
+  it("validates workspace-relative target directories and rejects traversal, absolute paths, and .git segments", () => {
+    expect(validateUploadTargetDirectory("")).toEqual({ ok: true, normalized: "" });
+    expect(validateUploadTargetDirectory(" . ")).toEqual({ ok: true, normalized: "" });
+    expect(validateUploadTargetDirectory("./public\\uploads/2027/")).toEqual({
+      ok: true,
+      normalized: "public/uploads/2027",
+    });
+
+    expect(validateUploadTargetDirectory("../escape")).toMatchObject({
+      ok: false,
+      code: "traversal",
+    });
+    expect(validateUploadTargetDirectory("src/../../escape")).toMatchObject({
+      ok: false,
+      code: "traversal",
+    });
+    expect(validateUploadTargetDirectory("/etc/passwd")).toMatchObject({
+      ok: false,
+      code: "absolute",
+    });
+    expect(validateUploadTargetDirectory("C:\\Windows\\Temp")).toMatchObject({
+      ok: false,
+      code: "absolute",
+    });
+    expect(validateUploadTargetDirectory("~/Desktop")).toMatchObject({
+      ok: false,
+      code: "absolute",
+    });
+    expect(validateUploadTargetDirectory("repo/.git/hooks")).toMatchObject({
+      ok: false,
+      code: "git",
+    });
+
+    const rejected = prepareWorkspaceUploadCandidates({
+      targetDirectory: "../outside",
+      maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      candidates: [{ relativePath: "a.txt", sizeBytes: 5, source: "a" }],
+    });
+    expect(rejected.accepted).toEqual([]);
+    expect(rejected.rejectedErrors).toHaveLength(1);
+    expect(rejected.rejectedErrors[0]?.reason).toContain("escape");
   });
 
   it("bounds concurrency to 3 per environment and tracks byte progress", async () => {
