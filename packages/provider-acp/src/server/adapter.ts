@@ -386,6 +386,13 @@ class AcpModelSelectionError extends Schema.TaggedError<AcpModelSelectionError>(
 }
 
 const isAcpModelSelectionError = Schema.is(AcpModelSelectionError);
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+
+// GitLab Duo's ACP connection stays open when its session worker exits.
+const isLostAcpSession = (cause: unknown): boolean =>
+  isAcpRequestError(cause) &&
+  ((cause.code === -32602 && cause.errorMessage.startsWith("Unknown or stale ACP session:")) ||
+    (cause.code === -32603 && cause.errorMessage.startsWith("The ACP session process exited.")));
 const isProviderCompactionUnsupportedError = Schema.is(
   ProviderAdapter.ProviderCompactionUnsupportedError,
 );
@@ -10852,7 +10859,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // it. Other failures, such as sign-in or a lost connection, keep their
           // own error.
           const rejectedModel = (error: EffectAcpErrors.AcpError) =>
-            error._tag === "AcpRequestError" && error.code === -32602
+            error._tag === "AcpRequestError" && error.code === -32602 && !isLostAcpSession(error)
               ? new AcpModelSelectionError({ model: modelSelection.model, cause: error })
               : error;
           // Returns false when the agent refuses the value.
@@ -13054,6 +13061,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (
                     !interrupted &&
                     (context.outcomeResumed ||
+                      isLostAcpSession(failure) ||
                       flavor.restartRuntimeAfterPromptError?.(failure) === true)
                   ) {
                     yield* requireRuntimeRestart;
@@ -13684,6 +13692,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           },
           (effect, turnInput) =>
             effect.pipe(
+              Effect.tapError((cause) =>
+                isLostAcpSession(cause) ? requireRuntimeRestart : Effect.void,
+              ),
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterTurnStartError({
