@@ -2438,7 +2438,17 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-pr": {
-      const count = selected.length;
+      const count = countEntities(
+        selected.map(({ input, output }) => {
+          // Compact results omit the PR identity. An omitted input number targets the branch PR.
+          const number = output?.number ?? input?.number;
+          if (number === undefined && (!input || input.truncated)) return undefined;
+          if (number !== undefined && !Number.isSafeInteger(number)) return undefined;
+          const scope = id(output?.host)?.toLowerCase() ?? id(input?.environmentId) ?? "";
+          const repository = id(output?.repository) ?? id(input?.repository) ?? "";
+          return `${scope}\n${repository.toLowerCase()}\n${number ?? "branch"}`;
+        }),
+      );
       label = done
         ? resolve(
             msg`${plural(

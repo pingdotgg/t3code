@@ -4,7 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import { type ServerSettingsPatch, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -14,8 +14,9 @@ import type { ComponentProps } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
+import { settingSwitchTargets } from "@t3tools/client-runtime/setting-switch";
+import { planAutoSettleSettingsSync } from "@t3tools/client-runtime/state/scoped-server-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { useEnvironments } from "../../state/environments";
@@ -25,10 +26,10 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
-import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
-import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
-import { useEnvironmentSettingSave } from "./useSettingsWriter";
+import { SettingSwitch } from "./components/SettingSwitch";
+import type { SettingsTarget } from "./settings-environment-filter";
+import type { ScopedSettings } from "./useScopedSettingsTargets";
+import { useEnvironmentSettingSave, useWithPendingSettings } from "./useSettingsWriter";
 
 export function SettingsLabsRouteScreen() {
   const m = useMessages();
@@ -110,80 +111,36 @@ export function SettingsLabsRouteScreen() {
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
-/**
- * Usage-limit and auto-settle rows. The Threads page owns their writes, so they share its queue
- * with the page's other project overrides, and their project override reset.
- */
-export function AutoSettleSettingsRows(props: {
-  readonly write: (patch: ServerSettingsPatch) => void;
-  readonly pending: boolean;
-}) {
-  const m = useMessages();
+/** Usage-limit and auto-settle rows of the Threads page, which also resets their overrides. */
+export function AutoSettleSettingsRows({ page }: { readonly page: ScopedSettings }) {
   const gt = useGT();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
-  const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
-  const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
-  const projectSelected = selectedProjectKey !== null;
-
-  const projectMembers = projectSelected
-    ? (selectedProject?.members.map((member) => member.project) ?? [])
-    : null;
-  const displayTargets = resolveMobileSettingsTargets(
-    selectedTargets.filter(supportsSharedSettingsSync),
-    projectMembers,
-  );
-  const pageTargets = resolveMobileSettingsTargets(selectedTargets, projectMembers);
-  // The page saves to all its targets, so any read-only one blocks the save.
-  const canWriteSettings =
-    displayTargets.length > 0 &&
-    pageTargets.every((target) => writableEnvironments.has(target.environment.environmentId));
-  const reference = displayTargets[0] ?? null;
-  const referenceSettings = reference?.settings ?? null;
-
-  if (reference === null || referenceSettings === null) {
-    return null;
-  }
-
-  const writeToAll = (
-    patch: Partial<AutoSettleSettings> & {
-      autoResumeLimitedThreads?: boolean;
-      snoozeLimitedThreads?: boolean;
-      sidebarAutoSettleKeepPullRequests?: boolean;
-    },
-  ) => props.write(patch);
+  const m = useMessages();
+  const { access, availability, projectSelected, targets, write } = page;
+  const autoSettleKeys = ["sidebarAutoSettleOnMerge", "sidebarAutoSettleAfterDays"] as const;
+  const autoSettle = availability(autoSettleKeys);
+  const [reference] = autoSettle.targets;
+  if (reference === undefined) return null;
 
   const { patch: autoSettlePatch, mismatches } = planAutoSettleSettingsSync(
-    {
-      environmentId: reference.environment.environmentId,
-      projectId: reference.projectId,
-      settings: referenceSettings,
-    },
-    displayTargets.map((target) => ({
-      environmentId: target.environment.environmentId,
-      projectId: target.projectId,
-      label: target.environment.label,
-      settings: target.settings,
-    })),
+    reference,
+    autoSettle.targets,
   );
-
-  const disabled = !canWriteSettings || props.pending;
-  const managed = (...keys: string[]) => managedSettingReason(displayTargets, keys, m);
-  const disabledFor = (...keys: string[]) => disabled || managed(...keys) !== undefined;
-  const inactiveDays = displayTargets.flatMap(
+  const inactive = availability(["sidebarAutoSettleAfterDays"]);
+  const inactiveDays = inactive.targets.flatMap(
     ({ settings }) => settings.sidebarAutoSettleAfterDays ?? [],
   );
   /** The first count in use, so turning it on for the rest keeps what is already set. */
   const afterDays = inactiveDays[0] ?? AUTO_SETTLE_DEFAULT_DAYS;
-  const settlesInactive = inactiveDays.length === displayTargets.length;
+  const settlesInactive = inactiveDays.length === inactive.targets.length;
   // An older environment would settle these threads anyway.
   const offersKeepPullRequests =
     inactiveDays.length > 0 &&
-    pageTargets.every(
+    targets.every(
       ({ environment }) =>
         environment.serverConfig.environment.capabilities.threadAutoSettlementScope === true,
     );
   const switchRow = (
-    key:
+    setting:
       | "autoResumeLimitedThreads"
       | "snoozeLimitedThreads"
       | "sidebarAutoSettleOnMerge"
@@ -192,16 +149,12 @@ export function AutoSettleSettingsRows(props: {
     label: string,
     description: string,
   ) => (
-    <ScopedSwitchRow
+    <SettingSwitch
+      page={page}
+      setting={setting}
       icon={icon}
       label={label}
       description={description}
-      state={{
-        ...settingSwitch(displayTargets, (settings) => settings[key], managed(key), m),
-        disabled: disabledFor(key),
-      }}
-      saving={false}
-      onChange={(value) => writeToAll({ [key]: value })}
     />
   );
 
@@ -238,28 +191,36 @@ export function AutoSettleSettingsRows(props: {
           icon="clock"
           label={gt`Inactive threads`}
           description={gt`After days without activity`}
-          state={{
-            ...settingSwitch(
-              displayTargets,
+          state={scopedSwitch(
+            settingSwitchTargets(
+              targets,
+              ["sidebarAutoSettleAfterDays"],
               (settings) => settings.sidebarAutoSettleAfterDays !== null,
-              managed("sidebarAutoSettleAfterDays"),
+              access,
               m,
             ),
-            disabled: disabledFor("sidebarAutoSettleAfterDays"),
-          }}
+            m,
+          )}
           saving={false}
-          onChange={(on) => writeToAll({ sidebarAutoSettleAfterDays: on ? afterDays : null })}
+          onChange={(on) => void write({ sidebarAutoSettleAfterDays: on ? afterDays : null })}
         />
         {settlesInactive ? (
           <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
             <View className="size-6" />
-            <Text textRole="body" className="flex-1 text-foreground">
-              {gt`Inactive days`}
-            </Text>
+            <View className="min-w-0 flex-1 gap-1">
+              <Text textRole="body" className="text-foreground">
+                {gt`Inactive days`}
+              </Text>
+              {inactive.note === undefined ? null : (
+                <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
+                  {inactive.note}
+                </Text>
+              )}
+            </View>
             <AutoSettleDaysField
               value={afterDays}
-              disabled={disabledFor("sidebarAutoSettleAfterDays")}
-              onValueChange={(value) => writeToAll({ sidebarAutoSettleAfterDays: value })}
+              disabled={inactive.disabled}
+              onValueChange={(value) => void write({ sidebarAutoSettleAfterDays: value })}
             />
           </View>
         ) : null}
@@ -272,7 +233,7 @@ export function AutoSettleSettingsRows(props: {
             )
           : null}
       </SettingsSection>
-      {!props.pending && mismatches.length > 0 ? (
+      {mismatches.length > 0 ? (
         <SettingsSection title={gt`Across environments`}>
           <View className="gap-3 p-4">
             <Text className="text-base text-foreground">
@@ -284,8 +245,8 @@ export function AutoSettleSettingsRows(props: {
             <Button
               label={gt`Apply auto-settle defaults`}
               tone="secondary"
-              disabled={disabledFor("sidebarAutoSettleOnMerge", "sidebarAutoSettleAfterDays")}
-              onPress={() => writeToAll(autoSettlePatch)}
+              disabled={autoSettle.disabled}
+              onPress={() => void write(autoSettlePatch)}
             />
           </View>
         </SettingsSection>
@@ -381,7 +342,7 @@ function MachineBetaSection({
   readonly description: string;
 }) {
   const gt = useGT();
-  const { environments } = useEnvironments();
+  const environments = useWithPendingSettings(useEnvironments().environments);
   const supported = environments.filter(
     (environment): environment is SettingsTarget =>
       environment.connection.phase === "connected" &&
@@ -390,7 +351,7 @@ function MachineBetaSection({
         environment.serverConfig.environment.capabilities[capability] === true),
   );
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
-  const saveSetting = useEnvironmentSettingSave(`${setting} beta update`);
+  const saveSetting = useEnvironmentSettingSave();
   if (supported.length === 0) return null;
   return (
     <View className="gap-3">
