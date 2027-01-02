@@ -8,6 +8,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as PlatformError from "effect/PlatformError";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -543,6 +544,19 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     effectiveHomePath,
   });
 });
+
+/** Edits of the shared config.toml. Watches its folder, because editors often replace the file. */
+export const codexSharedConfigChanges = (layout: CodexHomeLayout) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      return fileSystem.watch(layout.sharedHomePath).pipe(
+        Stream.filter((event) => path.basename(event.path) === "config.toml"),
+        Stream.as(undefined),
+      );
+    }),
+  ).pipe(Stream.ignoreCause({ log: true }));
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {
   return {

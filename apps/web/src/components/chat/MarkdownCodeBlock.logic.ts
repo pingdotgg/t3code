@@ -1,5 +1,10 @@
 import { Children, isValidElement, type ReactNode } from "react";
+import { decodeHTMLStrict } from "entities";
 import type { Element } from "hast";
+import {
+  INLINE_CODE_POSITION_PATTERN,
+  inlineCodeFilePathCandidate,
+} from "@t3tools/shared/markdownLinks";
 
 import type { DiffThemeName } from "../../lib/diffRendering";
 
@@ -11,9 +16,15 @@ export function extractFenceLanguage(className: string | undefined): string {
   return match?.[1] ?? "text";
 }
 
+/** The languages whose highlighter colors index.css overrides with the inherited one. */
+export function isPlainTextFence(language: string): boolean {
+  return /^(?:text|txt|plain|plaintext)$/i.test(language);
+}
+
 export function highlighterLanguageOf(language: string): string {
+  const normalized = language.toLowerCase();
   // Shiki doesn't bundle a gitignore grammar; ini is a close match.
-  return language === "gitignore" ? "ini" : language;
+  return normalized === "gitignore" ? "ini" : normalized;
 }
 
 const FENCE_TITLE_ATTR_REGEX =
@@ -55,22 +66,68 @@ export function extractFenceTitle(meta: string | undefined): string | null {
   return (
     tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(fencePathToken(candidate))) ??
     tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(fencePathToken(candidate))) ??
+    // Last, so a plain name wins. Without a folder, `example.com:8080` may be a host and port.
+    tokens.find((token) => {
+      const name = fencePathToken(token.replace(INLINE_CODE_POSITION_PATTERN, ""));
+      const isFile = FENCE_FILENAME_TOKEN_REGEX.test(name) || FENCE_DOTFILE_TOKEN_REGEX.test(name);
+      return isFile && (name.includes("/") || inlineCodeFilePathCandidate(token) !== null);
+    }) ??
     null
   );
 }
 
-// Markdown reads `\.` and `\_` as escapes, so `C:\repo\.env` arrives as `C:\repo.env`. A backslash
-// that survived marks a Windows path; a lone escape such as `a\_b.ts` and a doubled `C:\\a` stay decoded.
+const FENCE_LANGUAGE_PREFIX_REGEX = /^(?:`{3,}|~{3,})[ \t]*\S+/;
+const FENCE_ESCAPE_REGEX = /\\([!-/:-@[-`{-~])|&(?:#(?:[xX][\da-fA-F]+|\d+)|[a-zA-Z][a-zA-Z\d]*);/g;
+const FENCE_WORD_PREFIX_REGEX = /^(?:[^\s="'\\]+=)?(["']?)/;
+const WINDOWS_ROOT_REGEX = /^(?:[A-Za-z]:|\.{1,2})\\/;
+const SURVIVING_BACKSLASH_REGEX = /\\(?![!-/:-@[-`{-~])/;
+const FILE_EXTENSION_END_REGEX = /\.[A-Za-z0-9]+$/;
+
+function decodeFenceText(raw: string, keepBackslashes: boolean): string {
+  return raw.replace(FENCE_ESCAPE_REGEX, (match, escaped: string | undefined) =>
+    escaped === undefined ? decodeHTMLStrict(match) : keepBackslashes ? match : escaped,
+  );
+}
+
+// Markdown reads `\.` and `\_` as escapes, so `C:\repo\.env` arrives as `C:\repo.env`. A drive or dot
+// root, or a backslash Markdown leaves alone, marks a Windows path. One that opens a quote runs to the
+// closing quote; any other runs on over spaces until a file extension. A lone escape such as `a\_b.ts`
+// and a doubled `C:\\a` stay decoded.
 function restoreWindowsPaths(meta: string, info: string): string {
-  const written = new Map(
-    info
-      .split(/\s+/)
-      .filter((token) => token.includes("\\") && !token.includes("\\\\"))
-      .map((token) => [token.replace(/\\([!-/:-@[-`{-~])/g, "$1"), token]),
-  );
-  return meta.replace(/\S+/g, (token) =>
-    token.includes("\\") ? (written.get(token) ?? token) : token,
-  );
+  const language = FENCE_LANGUAGE_PREFIX_REGEX.exec(info)?.[0];
+  if (!language) return meta;
+  let quote = "";
+  let quotedPath = false;
+  let inPath = false;
+  let restored = "";
+  let end = 0;
+  for (const [word] of info.slice(language.length).matchAll(/\S+/g)) {
+    const text = decodeHTMLStrict(word);
+    const [prefix = "", mark = ""] = FENCE_WORD_PREFIX_REGEX.exec(text) ?? [];
+    const value = text.slice(prefix.length);
+    const opens = quote === "" && prefix !== "";
+    if (opens) inPath = false;
+    const single = value.includes("\\") && !value.includes("\\\\");
+    const rooted = single && WINDOWS_ROOT_REGEX.test(value);
+    const survives = single && SURVIVING_BACKSLASH_REGEX.test(value);
+    const continues = single && inPath && !value.includes("/");
+    inPath ||= rooted || (survives && WINDOWS_PATH_START_REGEX.test(value));
+    if (opens) {
+      quote = mark;
+      quotedPath = mark !== "" && inPath;
+    }
+    const closes = quote === "" ? opens : (opens ? value : text).includes(quote);
+    if (closes) quote = "";
+    if (closes || (!quotedPath && FILE_EXTENSION_END_REGEX.test(value))) inPath = false;
+    if (closes) quotedPath = false;
+    if (!rooted && !survives && !continues) continue;
+    const parsed = decodeFenceText(word, false);
+    const start = meta.indexOf(parsed, end);
+    if (start === -1) continue;
+    restored += meta.slice(end, start) + decodeFenceText(word, true);
+    end = start + parsed.length;
+  }
+  return restored + meta.slice(end);
 }
 
 export function extractPreCodeMeta(node: unknown, text: string): string | undefined {
@@ -91,9 +148,11 @@ export function extractPreCodeMeta(node: unknown, text: string): string | undefi
   const meta = codeNode?.properties?.dataCodeMeta ?? codeNode?.data?.meta;
   if (typeof meta !== "string" || meta.trim().length === 0) return undefined;
   const start = pre?.position?.start.offset;
-  if (start === undefined || !meta.includes("\\")) return meta.trim();
-  const lineEnd = text.indexOf("\n", start);
-  return restoreWindowsPaths(meta.trim(), text.slice(start, lineEnd === -1 ? undefined : lineEnd));
+  if (start === undefined) return meta.trim();
+  const lineEnd = /[\r\n]|$/g;
+  lineEnd.lastIndex = start;
+  const info = text.slice(start, lineEnd.exec(text)?.index);
+  return info.includes("\\") ? restoreWindowsPaths(meta.trim(), info) : meta.trim();
 }
 
 function lineBreakCount(text: string) {

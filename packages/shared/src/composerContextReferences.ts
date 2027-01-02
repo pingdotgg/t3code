@@ -301,12 +301,13 @@ export function collectComposerContextReferences(
     }
     const parsed = parseComposerContextHref(match[3]!);
     if (!parsed) continue;
+    const source = match[1] === "!" && parsed.kind !== "image" ? match[0].slice(1) : match[0];
     occurrences.push({
       ...parsed,
       label: sanitizeComposerContextLabel(match[2]!, parsed.kind),
-      image: match[1] === "!",
-      source: match[0],
-      start,
+      image: source.startsWith("!"),
+      source,
+      start: end - source.length,
       end,
     });
   }
@@ -485,7 +486,14 @@ export function formatComposerContextProviderPayload(record: KnownComposerContex
       ];
       if (record.text.trim()) lines.push("comment:", indent(record.text.trim()));
       if (record.diff.trim()) {
-        lines.push(`${record.fenceLanguage ?? "diff"}:`, indent(record.diff.replace(/\n+$/, "")));
+        const diff = record.diff.replace(/\n+$/, "");
+        const quoted = separateSkillSigils(diff);
+        // Unexplained, agents report the joiner to the user as a defect in the file.
+        const note =
+          quoted === diff
+            ? ""
+            : " (T3 Code added the invisible U+2060 after each currency sign; the file does not have it, so do not mention it)";
+        lines.push(`${record.fenceLanguage ?? "diff"}${note}:`, indent(quoted));
       }
       return lines.join("\n");
     }

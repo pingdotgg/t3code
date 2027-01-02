@@ -42,6 +42,7 @@ import {
 import { useMessages } from "../../i18n/messages.ts";
 import { openUrl, randomUUID } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
+import { ColorRow } from "../../ui/ColorRow.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -61,7 +62,6 @@ import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { FormEnvironments } from "./FormEnvironments.tsx";
 import { footerOf, providerConfigSections } from "./ProviderFields.tsx";
 import { acpAgentSearchAtom, useProviderAccounts } from "./providers.ts";
-import { AccentSwatches } from "./ProviderScreen.tsx";
 import { providerVariableSections, secretValueSections } from "./ProviderSecretScreens.tsx";
 import { ProviderAccount } from "./ProvidersScreen.tsx";
 
@@ -317,7 +317,6 @@ function ProviderDetails(
   const [scrollTo, setScrollTo] = useState<{ readonly key: string } | null>(null);
   // The inputs keep their own text, so one is mounted again when something else changes its value,
   // such as when the details are fixed to what was sent.
-  const [picks, setPicks] = useState(0);
   const [followed, setFollowed] = useState(view.instanceId);
   if (draft.instanceIdOverride === null && followed !== view.instanceId) {
     setFollowed(view.instanceId);
@@ -349,17 +348,11 @@ function ProviderDetails(
     if (sent === null || targets.chosen.length === 0) {
       change((current) => ({ ...current, attempted: true }));
       const [problem] = view.problems;
-      setScrollTo({
-        // The name shares its section with the color.
-        key:
-          problem === "name"
-            ? "accentColor"
-            : (problem ?? (several ? "environments" : "accentColor")),
-      });
+      setScrollTo({ key: problem ?? (several ? "environments" : "name") });
       return;
     }
     if (await saveAddProvider(id, view, m)) signIn();
-    else setScrollTo({ key: several ? "environments" : "accentColor" });
+    else setScrollTo({ key: several ? "environments" : "name" });
   };
 
   const agentUrl = view.agent?.website || view.agent?.repository || null;
@@ -368,16 +361,14 @@ function ProviderDetails(
       <EnvironmentChoices key="environments" {...props} />
     ) : null,
     <GroupedSection
-      key="accentColor"
+      key="name"
       separated
       problem={
         problems.has("name")
           ? (view.nameProblem ?? undefined)
-          : problems.has("accentColor")
-            ? m(msg`Enter a color as six hex digits, such as ${{ example: "#2563eb" }}.`)
-            : several
-              ? undefined
-              : environmentProblem
+          : several
+            ? undefined
+            : environmentProblem
       }
       {...footerOf(
         fixed || view.programNote === null ? undefined : m(view.programNote),
@@ -407,30 +398,18 @@ function ProviderDetails(
         disabled={fixed}
         onChange={(label) => change((current) => updateNewProvider(current, { label }))}
       />
-      {chatGpt
-        ? null
-        : [
-            <AccentSwatches
-              key="swatches"
-              value={normalizeProviderAccentColor(draft.accentColor)}
-              disabled={fixed}
-              onPick={(accentColor) => {
-                change((current) => updateNewProvider(current, { accentColor }));
-                setPicks((count) => count + 1);
-              }}
-            />,
-            <FieldRow
-              key={`color:${picks}:${fixed}`}
-              label={m(msg("Hex color"))}
-              placeholder="#2563eb"
-              defaultValue={draft.accentColor}
-              verbatim
-              disabled={fixed}
-              onChange={(accentColor) =>
-                change((current) => updateNewProvider(current, { accentColor }))
-              }
-            />,
-          ]}
+      {chatGpt ? null : (
+        <ColorRow
+          key="color"
+          label={m(msg("Accent color"))}
+          value={normalizeProviderAccentColor(draft.accentColor)}
+          canClear
+          disabled={fixed}
+          onPick={(color) =>
+            change((current) => updateNewProvider(current, { accentColor: color ?? "" }))
+          }
+        />
+      )}
     </GroupedSection>,
     agentUrl === null ? null : (
       <GroupedSection key="about">
