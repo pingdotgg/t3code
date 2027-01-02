@@ -212,6 +212,8 @@ export interface EnvironmentThreadShell {
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
   /** A task it delegated to a linked environment is at work while it has no state of its own. */
   readonly remoteWorking?: boolean | undefined;
+  /** A side chat of it is at work while it has no state of its own. Only list placement reads it. */
+  readonly hasWorkingSideChat?: boolean | undefined;
   /** The thread that delegated this one moved away, so lists and search show it on its own. */
   readonly parentMoved?: boolean | undefined;
   readonly id: ThreadId;

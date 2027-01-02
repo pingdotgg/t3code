@@ -198,7 +198,12 @@ export function projectThreadAwarenessV2(
     return null;
   }
   // Like a local subagent's, a linked environment's task outcome reaches the user through its parent.
-  if (thread.delegatedFrom != null && (phase === "completed" || phase === "failed")) {
+  // A captain there that took this thread over hears only of the turns it starts.
+  if (
+    thread.delegatedFrom != null &&
+    thread.delegatedFrom.claimId === undefined &&
+    (phase === "completed" || phase === "failed")
+  ) {
     return null;
   }
   // Resolve the phase first so live or waiting work stays visible after settlement.
