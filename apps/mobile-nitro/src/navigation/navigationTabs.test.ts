@@ -7,7 +7,6 @@ import {
   overflowNavigationTabs,
   resolveHiddenNavigationTabs,
   resolveNavigationTabOrder,
-  supportsDetailScreens,
   toggleNavigationTabVisibility,
   visibleNavigationTabs,
 } from "./navigationTabs.ts";
@@ -49,14 +48,5 @@ describe("navigationTabs", () => {
     ]);
     expect(overflowNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual([]);
     expect(toggleNavigationTabVisibility(hidden, "usage")).toEqual([]);
-  });
-
-  it("reports which tabs mount shared detail screens", () => {
-    expect(supportsDetailScreens("Chats")).toBe(true);
-    expect(supportsDetailScreens("PullRequests")).toBe(true);
-    expect(supportsDetailScreens("IssuesTab")).toBe(true);
-    expect(supportsDetailScreens("SettingsTab")).toBe(true);
-    expect(supportsDetailScreens("UsageTab")).toBe(false);
-    expect(supportsDetailScreens(undefined)).toBe(false);
   });
 });

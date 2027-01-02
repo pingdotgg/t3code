@@ -1,7 +1,5 @@
 import { msg, type Msg } from "gt-i18n";
 
-import type { TabRoutes } from "../routes.ts";
-
 export const NAVIGATION_TAB_ORDER = ["threads", "pullRequests", "usage", "issues"] as const;
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number];
 
@@ -80,8 +78,4 @@ export function overflowNavigationTabs(
   capacity = DEFAULT_NAVIGATION_TAB_CAPACITY,
 ): readonly NavigationTab[] {
   return enabledNavigationTabs(saved, hidden).slice(capacity);
-}
-
-export function supportsDetailScreens(tab: keyof TabRoutes | undefined): tab is keyof TabRoutes {
-  return tab !== undefined && tab !== "UsageTab";
 }
