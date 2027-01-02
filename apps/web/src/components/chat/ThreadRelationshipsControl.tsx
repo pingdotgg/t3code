@@ -698,22 +698,22 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const currentProject = projects.find((project) => project.id === currentThread?.projectId);
   const latestMergeBackRun = projection === null ? null : resolveLatestMergeBackRun(projection);
   const mergeTargetThreadId = resolveMergeBackTargetThreadId(projection);
+  // The bar on the composer names the captain that runs this thread and leads back to it.
+  const isItsCaptain = ({ threadId, edge }: ThreadRelationshipWalkRow) =>
+    parentShell?.captain != null &&
+    threadId !== mergeTargetThreadId &&
+    edge.kind === "subagent" &&
+    isParentThreadRelationship(edge, props.threadId);
+  const immediateRelationships = immediateThreadRelationships(graph, props.threadId);
   const relationshipRows = orderWebThreadLineageRows({
     graph,
-    rows: immediateThreadRelationships(graph, props.threadId),
+    rows: immediateRelationships,
     currentThreadId: props.threadId,
     mergeTargetThreadId,
   })
     // The graph rebuilds missing parents from lineage, so filter the rows it returns.
     .filter((row) => !isHiddenRelation(row.threadId) && !isHiddenUnloadedRelation(row))
-    // The bar on the composer names the captain that runs this thread and leads back to it.
-    .filter(
-      (row) =>
-        !parentShell?.captain ||
-        row.threadId === mergeTargetThreadId ||
-        row.edge.kind !== "subagent" ||
-        !isParentThreadRelationship(row.edge, props.threadId),
-    )
+    .filter((row) => !isItsCaptain(row))
     .map((row) => {
       const agent =
         row.edge.kind === "subagent" && !isParentThreadRelationship(row.edge, props.threadId)
@@ -867,8 +867,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       remotePrevious.length > 0 ||
       threadHasSubagents ||
       delegatedFrom !== undefined ||
-      // Disconnect lives in this heading, so a thread with only side chats still shows it.
-      (canDetach && sideChats.length > 0));
+      // Disconnect lives in this heading, so a thread with only side chats or a captain still shows it.
+      (canDetach && (sideChats.length > 0 || immediateRelationships.some(isItsCaptain))));
   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
   const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
 
