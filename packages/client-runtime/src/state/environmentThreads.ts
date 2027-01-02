@@ -36,6 +36,7 @@ import * as Queue from "effect/Queue";
 import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -50,6 +51,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import { makeFirstFiberScheduler } from "../platform/hostYield.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -2055,6 +2057,25 @@ export class EnvironmentThreads extends Context.Service<
   }
 >()("@t3tools/client-runtime/state/environmentThreads") {}
 
+// Covers a slow phone's launch. After this the thread's fibers take their turn like any other.
+const FIRST_THREAD_LIMIT_MS = 10_000;
+let firstThread: { readonly key: string; readonly until: number } | undefined;
+
+/**
+ * For the thread a launch opens, on a client whose fibers wait behind renders (`scheduleFiberTask`):
+ * the next sync of that thread runs its steps at once until the thread is current or fails.
+ */
+export const syncThreadFirst = (ref: ScopedThreadRef): void => {
+  firstThread = { key: threadKey(ref), until: performance.now() + FIRST_THREAD_LIMIT_MS };
+};
+
+const takeFirstScheduler = (key: string) => {
+  if (firstThread?.key !== key) return undefined;
+  const left = firstThread.until - performance.now();
+  firstThread = undefined;
+  return left > 0 ? makeFirstFiberScheduler(left) : undefined;
+};
+
 const make = Effect.gen(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const historyController = yield* Effect.serviceOption(
@@ -2139,7 +2160,8 @@ const make = Effect.gen(function* () {
       );
       const started = yield* Deferred.make<void>();
       yield* Effect.addFinalizer(() => Deferred.succeed(started, undefined));
-      yield* followStreamInEnvironment(
+      const first = takeFirstScheduler(key);
+      const follow = followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
           makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
@@ -2154,13 +2176,30 @@ const make = Effect.gen(function* () {
           ),
         },
       ).pipe(
-        Stream.runForEach((next) =>
-          SubscriptionRef.set(state, next).pipe(
+        Stream.runForEach((next) => {
+          if (
+            first !== undefined &&
+            ((next.status === "live" && next.unconfirmed !== true) ||
+              next.status === "deleted" ||
+              Option.isSome(next.error))
+          ) {
+            first.end();
+          }
+          return SubscriptionRef.set(state, next).pipe(
             Effect.andThen(Deferred.succeed(started, undefined)),
-          ),
-        ),
-        Effect.forkScoped,
+          );
+        }),
       );
+      if (first === undefined) yield* Effect.forkScoped(follow);
+      else {
+        yield* Effect.addFinalizer(() => Effect.sync(first.end));
+        // A fork starts on its parent's scheduler, so this one yields on its own first.
+        yield* Effect.yieldNow.pipe(
+          Effect.andThen(follow),
+          Effect.provideService(Scheduler.Scheduler, first.scheduler),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      }
       return { state, started };
     }),
     // A thread's subscription and its large projection go when its last reader leaves.
