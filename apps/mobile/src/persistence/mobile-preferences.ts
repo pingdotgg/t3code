@@ -7,8 +7,10 @@ import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import {
   type DiffColorScheme,
   type SidebarProjectGroupingMode,
+  TimestampFormat,
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
+import { HomeProjectSortOrder } from "@t3tools/client-runtime/state/home-project-scopes";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -153,6 +155,15 @@ export interface Preferences {
   readonly liveActivitiesEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded?: boolean;
+  /** Unset means on: notification banners also show while the app is open. */
+  readonly inAppNotificationsEnabled?: boolean;
+  readonly timestampFormat?: TimestampFormat;
+  readonly projectSortOrder?: HomeProjectSortOrder;
+  readonly confirmThreadUnpin?: boolean;
+  readonly confirmThreadArchive?: boolean;
+  /** Unset means on, like the terminal's. */
+  readonly confirmThreadDelete?: boolean;
+  readonly confirmTerminalClose?: boolean;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -288,6 +299,8 @@ export class MobilePreferencesStore extends Context.Service<
 
 const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
+const isTimestampFormat = Schema.is(TimestampFormat);
+const isHomeProjectSortOrder = Schema.is(HomeProjectSortOrder);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
@@ -303,6 +316,13 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
+    inAppNotificationsEnabled?: boolean;
+    timestampFormat?: TimestampFormat;
+    projectSortOrder?: HomeProjectSortOrder;
+    confirmThreadUnpin?: boolean;
+    confirmThreadArchive?: boolean;
+    confirmThreadDelete?: boolean;
+    confirmTerminalClose?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -413,6 +433,21 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
     preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
+  }
+  for (const key of [
+    "inAppNotificationsEnabled",
+    "confirmThreadUnpin",
+    "confirmThreadArchive",
+    "confirmThreadDelete",
+    "confirmTerminalClose",
+  ] as const) {
+    if (typeof parsed[key] === "boolean") preferences[key] = parsed[key];
+  }
+  if (isTimestampFormat(parsed.timestampFormat)) {
+    preferences.timestampFormat = parsed.timestampFormat;
+  }
+  if (isHomeProjectSortOrder(parsed.projectSortOrder)) {
+    preferences.projectSortOrder = parsed.projectSortOrder;
   }
   if (parsed.customThemes !== undefined) {
     preferences.customThemes = readSavedMobileThemes(parsed.customThemes);

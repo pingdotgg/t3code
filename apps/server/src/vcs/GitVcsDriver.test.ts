@@ -1732,7 +1732,7 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref", "stray
       yield* fs.writeFileString(path.join(cwd, "local.txt"), "local\n");
       yield* git(["add", "."]);
       yield* git(["commit", "-m", "local"]);
-      yield* driver.checkpoints.captureCheckpoint({
+      const range = yield* driver.checkpoints.captureCheckpoint({
         cwd,
         checkpointRef: toCheckpointRef,
         previousCheckpointRef: fromCheckpointRef,
@@ -1782,13 +1782,25 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref", "stray
           },
         }),
       );
+      const authored = new Set(imports ? ["shared.txt", "local.txt"] : ["local.txt"]);
       assert.deepEqual(
         yield* queryDriver.checkpoints.listAuthoredPaths({
           cwd,
           fromCheckpointRef,
           toCheckpointRef,
         }),
-        new Set(imports ? ["shared.txt", "local.txt"] : ["local.txt"]),
+        authored,
+      );
+      // What the capture saw in HEAD's reflog must not claim an imported commit.
+      assert.isNotNull(range);
+      assert.deepEqual(
+        yield* driver.checkpoints.listAuthoredPaths({
+          cwd,
+          fromCheckpointRef,
+          toCheckpointRef,
+          range,
+        }),
+        authored,
       );
       // Git before 2.45 echoes the flag. It and other platforms keep searching every ref.
       const refFormat = (yield* git(["rev-parse", "--show-ref-format"])).stdout.trim();

@@ -1,3 +1,4 @@
+import { setClockFormat } from "@t3tools/client-runtime/clock-format";
 import { T3Voice } from "app-t3voice";
 import * as Atom from "effect/reactivity/Atom";
 import { Appearance } from "nitro-ui-renderer";
@@ -53,6 +54,7 @@ function applyPreferences(raw: string | undefined): void {
   const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
+  setClockFormat(preferences.timestampFormat);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
   void applyLanguage(preferences.language, systemLocales());
   appAtomRegistry.set(preferencesLoadedAtom, true);
@@ -65,6 +67,7 @@ export function readPreferences(): Preferences {
 /** Applies `patch` now and writes the file after any earlier save. */
 export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   const next = { ...readPreferences(), ...patch };
+  if (patch.timestampFormat !== undefined) setClockFormat(patch.timestampFormat);
   appAtomRegistry.set(preferencesAtom, next);
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
   if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());

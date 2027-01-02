@@ -778,7 +778,9 @@ function parseCheckpointReflogEntry(line: string) {
   };
 }
 
-function isLocalReflogCreation(entry: ReturnType<typeof parseCheckpointReflogEntry>) {
+function isLocalReflogCreation(
+  entry: Pick<ReturnType<typeof parseCheckpointReflogEntry>, "fetched" | "subject">,
+) {
   return !entry.fetched && !REF_MOVE_REFLOG_SUBJECT.test(entry.subject);
 }
 
@@ -1706,16 +1708,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ],
       allowNonZeroExit: true,
     }).pipe(
-      Effect.map((result) =>
-        result.exitCode !== 0
-          ? []
-          : result.stdout.split("\n").flatMap((line) => {
-              const [, to, at, reason] = /^([0-9a-f]+) HEAD@\{(\d+)\} (.*)$/.exec(line) ?? [];
-              return to === undefined || at === undefined || reason === undefined
-                ? []
-                : [{ to, at, reason }];
-            }),
-      ),
+      Effect.map((result) => {
+        if (result.exitCode !== 0) return [];
+        const lines = result.stdout.split("\n");
+        return lines.flatMap((line, index) => {
+          const [, to, at, reason] = /^([0-9a-f]+) HEAD@\{(\d+)\} (.*)$/.exec(line) ?? [];
+          if (to === undefined || at === undefined || reason === undefined) return [];
+          // A subject cut short could pass a fast-forward off as a local commit.
+          const cutShort = result.stdoutTruncated && index === lines.length - 1;
+          return [{ to, at, reason: cutShort ? "" : reason }];
+        });
+      }),
       Effect.orElseSucceed(() => []),
     );
 
@@ -3482,6 +3485,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           startHead: turnStart?.landedOn ?? previous.head,
           endHead: parentHead,
           unchanged: treeOid === (turnStart?.tree ?? previous.tree),
+          localCreatedCommits: headMoves
+            .filter(
+              (move) =>
+                Number(move.at) >= Number(previous.capturedAt) &&
+                isLocalReflogCreation({ fetched: false, subject: move.reason }),
+            )
+            .map((move) => move.to),
         } satisfies VcsDriver.VcsCheckpointRange;
       }).pipe(
         Effect.ensuring(
@@ -5251,7 +5261,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
       // Local creation evidence already overrides fetched history in the full scan.
       const unprovenCommits = new Set(recentCommits);
-      if (recentCommits.length > 0 && recentCommits.length <= HEAD_MOVES_SCAN_LIMIT) {
+      for (const commit of input.range?.localCreatedCommits ?? []) unprovenCommits.delete(commit);
+      if (unprovenCommits.size > 0 && recentCommits.length <= HEAD_MOVES_SCAN_LIMIT) {
         yield* listLines(
           [
             "log",

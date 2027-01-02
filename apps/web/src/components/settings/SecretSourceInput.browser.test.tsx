@@ -53,7 +53,8 @@ describe("SecretSourceInput", () => {
     await expect
       .element(screen.getByRole("alert"))
       .toHaveTextContent("Use a 1Password reference like op://vault/item/field.");
-    await commitReference(screen, "op://Private/OpenAI/replacement");
+    // "Copy Secret Reference" in 1Password puts the quotes on the clipboard.
+    await commitReference(screen, '"op://Private/OpenAI/replacement"');
     expect(onValidityChange).toHaveBeenLastCalledWith(true);
     expect(onSecretChange).toHaveBeenCalledExactlyOnceWith({
       provider: personal,

@@ -1,3 +1,5 @@
+import { TIMESTAMP_FORMAT_LABELS } from "@t3tools/client-runtime/clock-format";
+import { HOME_PROJECT_SORT_ORDER_LABELS } from "@t3tools/client-runtime/state/home-project-scopes";
 import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -93,6 +95,7 @@ import {
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
+import { insertLocalizedDigits } from "~/lib/localizedDigits";
 import { isMacPlatform } from "../../lib/utils";
 import {
   useEnvironmentProvidersIgnoringCheckedAt,
@@ -159,17 +162,10 @@ const RESPONSE_STREAMING_MODE_DESCRIPTIONS: Record<ResponseStreamingMode, string
 };
 
 const SIDEBAR_PROJECT_SORT_ORDER_LABELS: Record<SidebarProjectSortOrder, string> = {
-  updated_at: msg("Last user message"),
-  created_at: msg("Created at"),
+  ...HOME_PROJECT_SORT_ORDER_LABELS,
   manual: msg("Manual"),
 };
 const isSidebarProjectSortOrder = Schema.is(SidebarProjectSortOrder);
-
-const TIMESTAMP_FORMAT_LABELS = {
-  locale: msg("System default"),
-  "12-hour": msg("12-hour"),
-  "24-hour": msg("24-hour"),
-};
 
 const DIFF_LAYOUT_LABELS: Record<DiffLayout, string | Msg> = {
   stacked: msg({ context: "diff layout" })`Stacked`,
@@ -869,6 +865,7 @@ function AutoSettleDaysInput({
       max={MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
       className="w-full sm:w-24"
       value={field.draft}
+      onBeforeInput={insertLocalizedDigits}
       onChange={(event) => setField(editAutoSettleDaysField(field, event.target.value))}
       onBlur={commit}
       onKeyDown={(event) => {

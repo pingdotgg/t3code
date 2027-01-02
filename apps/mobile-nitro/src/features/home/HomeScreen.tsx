@@ -774,10 +774,10 @@ function ChatsContent() {
           scopes: projectScopes,
           threads,
           pendingTasks: [],
-          projectSortOrder: "updated_at",
+          projectSortOrder: preferences.projectSortOrder,
         }),
       ),
-    [projectScopes, threads],
+    [projectScopes, threads, preferences.projectSortOrder],
   );
   const projectScope = resolveHomeProjectFilterScope(projectScopes, projects, {
     selectedProjectKey: savedFilters.projectKey,
@@ -943,6 +943,7 @@ function ChatsContent() {
       projectScopes,
       threads,
       filterScope: projectScope,
+      projectSortOrder: preferences.projectSortOrder,
     });
     return {
       folderScopeByKey: new Map(scopes.map((scope) => [scope.key, scope] as const)),
@@ -957,6 +958,7 @@ function ChatsContent() {
     projectScopes,
     threads,
     projectScope,
+    preferences.projectSortOrder,
     preferences.threadListCollapsedProjectFolders,
     showAllFolderKeys,
   ]);

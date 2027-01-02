@@ -1,3 +1,4 @@
+import { useMobileProjectSortOrder } from "../../state/project-grouping";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   buildBoringProjectFolderScopes,
@@ -451,6 +452,7 @@ export function useThreadListProjectFolders(input: {
   readonly selectedThreadKey: string | null;
 }) {
   const { enabled, projectScopes, threads, filterScope, collapsedKeys, selectedThreadKey } = input;
+  const projectSortOrder = useMobileProjectSortOrder();
   const [showAllKeys, setShowAllKeys] = useState<ReadonlySet<string>>(() => new Set());
   const scopeByKey = useMemo(() => {
     if (!enabled) return EMPTY_PROJECT_SCOPES;
@@ -459,13 +461,18 @@ export function useThreadListProjectFolders(input: {
   }, [enabled, projectScopes, filterScope]);
   const projectFolders = useMemo((): ThreadListProjectFolders | null => {
     if (!enabled) return null;
-    const scopes = buildBoringProjectFolderScopes({ projectScopes, threads, filterScope });
+    const scopes = buildBoringProjectFolderScopes({
+      projectScopes,
+      threads,
+      filterScope,
+      projectSortOrder,
+    });
     return {
       groups: toProjectFolderGroups(scopes, filterScope !== null),
       collapsedKeys,
       showAllKeys,
     };
-  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
+  }, [enabled, projectScopes, threads, filterScope, projectSortOrder, collapsedKeys, showAllKeys]);
   const selectedThread =
     selectedThreadKey === null
       ? undefined

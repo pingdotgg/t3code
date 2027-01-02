@@ -1,12 +1,13 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import {
+  DEFAULT_SERVER_SETTINGS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
-import { type M, msg } from "gt-i18n";
+import { type M, msg, type Msg } from "gt-i18n";
 
 import { managedRuntimeModeDenial } from "./contractLabels.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
@@ -150,18 +151,53 @@ function targetLabel(
 }
 
 /** One setting on every target of a page, for the shared switch row. */
-export const settingSwitchTargets = (
-  targets: ReadonlyArray<SettingTarget>,
+export const settingSwitchTargets = <Target extends SettingTarget>(
+  targets: ReadonlyArray<Target>,
   change: SettingChange,
   isOn: (settings: ServerSettings) => boolean,
   access: SettingAccess,
   resolve: M,
+  /** Why a target can't turn it on although the setting can change, such as by its policy. */
+  denied?: (target: Target) => string | undefined,
 ): ReadonlyArray<SwitchTarget<{ readonly label: string }>> =>
   targets.map((target) => {
     const blocked = blockedReason(target, change, access, resolve);
     return {
       environment: { label: targetLabel(target, targets, access.checkouts) },
       on: isOn(target.settings),
-      blocked: { on: blocked, off: blocked },
+      blocked: { on: blocked ?? denied?.(target) ?? null, off: blocked },
     };
   });
+
+/** "On devbox", or "On 5 environments". */
+function environmentsScope(environments: ReadonlyArray<SettingTarget["environment"]>) {
+  const labels = new Map(environments.map(({ environmentId, label }) => [environmentId, label]));
+  return labels.size === 1
+    ? msg`On ${{ environment: [...labels.values()][0]! }}`
+    : msg`On ${{ count: labels.size }} environments`;
+}
+
+/** The day counts of auto-settling inactive threads, on the targets a change goes to. */
+export function autoSettleDays(targets: ReadonlyArray<SettingTarget>): {
+  /** The first count in use, so turning it on for the rest keeps what is already set. */
+  readonly days: number;
+  /** Every count in use, lowest first, and where it is set. */
+  readonly inUse: ReadonlyArray<{ readonly count: number; readonly setOn: string | Msg }>;
+  readonly onEverywhere: boolean;
+} {
+  const counts = targets.flatMap(({ settings }) => settings.sidebarAutoSettleAfterDays ?? []);
+  return {
+    days: counts[0] ?? DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7,
+    inUse: [...new Set(counts)]
+      .sort((left, right) => left - right)
+      .map((count) => ({
+        count,
+        setOn: environmentsScope(
+          targets.flatMap(({ environment, settings }) =>
+            settings.sidebarAutoSettleAfterDays === count ? environment : [],
+          ),
+        ),
+      })),
+    onEverywhere: counts.length === targets.length,
+  };
+}

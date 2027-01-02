@@ -43,6 +43,8 @@ export interface VcsCheckpointRange {
   readonly endHead: string;
   /** `to` holds the same files as `from`, so the turn changed nothing. */
   readonly unchanged: boolean;
+  /** Commits `HEAD`'s reflog shows were created here since `fromCapturedAt`; it may miss some. */
+  readonly localCreatedCommits: ReadonlyArray<string>;
 }
 
 export interface VcsCaptureHeadCheckpointInput {

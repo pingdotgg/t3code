@@ -1,3 +1,4 @@
+import { useMobileProjectSortOrder } from "../../state/project-grouping";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -234,6 +235,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const availableEnvironmentIds = new Set(
     environments.map((environment) => environment.environmentId),
   );
+  const projectSortOrder = useMobileProjectSortOrder();
   const { options, setSelectedEnvironmentId, setSelectedProjectKey } =
     useHomeListOptions(availableEnvironmentIds);
   const searchEnvironmentIds =
@@ -265,7 +267,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       scopes: projectScopes,
       threads,
       pendingTasks: [],
-      projectSortOrder: "updated_at",
+      projectSortOrder,
     }),
   ).map((scope) => ({
     key: scope.key,

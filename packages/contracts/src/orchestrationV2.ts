@@ -2150,8 +2150,8 @@ export const OrchestrationV2FileOperation = Schema.Literals(["create", "edit", "
 
 export const OrchestrationV2FileChangeDetail = Schema.Struct({
   operation: TrimmedNonEmptyString,
-  path: TrimmedNonEmptyString,
-  oldPath: Schema.optional(TrimmedNonEmptyString),
+  path: NonBlankString,
+  oldPath: Schema.optional(NonBlankString),
   fileType: Schema.optional(TrimmedNonEmptyString),
   mimeType: Schema.optional(TrimmedNonEmptyString),
 });
@@ -2483,7 +2483,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       type: Schema.Literal("file_change"),
-      fileName: TrimmedNonEmptyString,
+      fileName: NonBlankString,
       additions: Schema.optional(NonNegativeInt),
       deletions: Schema.optional(NonNegativeInt),
       diffStr: Schema.optional(Schema.String),
