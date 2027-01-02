@@ -82,7 +82,7 @@ function literalUnderscoreRuns(text: string): Set<number> {
 }
 
 // A backtick in an HTML tag's quoted attribute is text, as in CommonMark, and opens no code span.
-const HTML_OPEN_TAG =
+export const HTML_OPEN_TAG =
   /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/y;
 
 // Pieces keep source offsets, so callers can map parsed text back onto the
