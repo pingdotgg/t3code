@@ -290,7 +290,7 @@ describe("provider models", () => {
       ]);
     });
 
-    it("skips no-op mirrors and carries legacy favorites for unmigrated target environments", () => {
+    it("carries legacy favorites for unmigrated targets and leaves those with unread ones alone", () => {
       const legacy = [{ provider: claude, model: "claude-opus-5-6" }];
       const patches = mirrorModelFavoritePatches(
         primary,
@@ -298,12 +298,10 @@ describe("provider models", () => {
         [
           {
             environmentId: mini,
-            settings: {
-              ...DEFAULT_SERVER_SETTINGS,
-              favorites: [{ provider: codex, model: "gpt-6.3-astra" }],
-            },
+            settings: { ...DEFAULT_SERVER_SETTINGS, favorites: null },
             providers: [providerFixture(codex)],
             canWriteSettings: true,
+            legacyFavorites: null,
           },
           {
             environmentId: differentProviderEnv,
@@ -322,6 +320,44 @@ describe("provider models", () => {
             setModelFavorites: [{ provider: codex, model: "gpt-6.3-astra", favorite: true }],
           },
         },
+      ]);
+    });
+
+    it("sends an unstar before the target's settings show the star it takes back", () => {
+      const target = {
+        environmentId: mini,
+        settings: { ...DEFAULT_SERVER_SETTINGS, favorites: [] },
+        providers: [providerFixture(codex)],
+        canWriteSettings: true,
+      };
+      const unstar = [{ provider: codex, model: "gpt-6.3-astra", favorite: false }];
+      expect(mirrorModelFavoritePatches(primary, unstar, [target])).toEqual([
+        { environmentId: mini, patch: { setModelFavorites: unstar } },
+      ]);
+    });
+
+    it("unstars the target's own slug when the source names the model by an alias", () => {
+      const provider = {
+        ...providerFixture(codex),
+        models: [{ ...model("gpt-6.3-astra"), aliases: ["astra"] }],
+      };
+      const patches = mirrorModelFavoritePatches(
+        primary,
+        [{ provider: codex, model: "astra", favorite: false }],
+        [
+          {
+            environmentId: mini,
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              favorites: [{ provider: codex, model: "gpt-6.3-astra" }],
+            },
+            providers: [provider],
+            canWriteSettings: true,
+          },
+        ],
+      );
+      expect(patches[0]?.patch.setModelFavorites).toEqual([
+        { provider: codex, model: "gpt-6.3-astra", favorite: false },
       ]);
     });
 

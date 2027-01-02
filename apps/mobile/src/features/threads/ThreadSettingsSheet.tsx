@@ -501,7 +501,7 @@ function ThreadSettingsSessionProvider(
           registry,
           environmentId,
           patch.setModelFavorites,
-          legacyFavorites,
+          AsyncResult.isSuccess(preferences) ? legacyFavorites : null,
         ),
     });
   };

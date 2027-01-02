@@ -13,7 +13,8 @@ export function mirrorMobileModelFavorites(
   registry: AtomRegistry.AtomRegistry,
   sourceEnvironmentId: EnvironmentId,
   changes: ServerSettingsPatch["setModelFavorites"],
-  legacyFavorites?: ModelPreferences["favorites"],
+  /** Null while the device's preferences are not read yet. */
+  legacyFavorites?: ModelPreferences["favorites"] | null,
 ): void {
   if (!changes || changes.length === 0) return;
   const catalog = registry.get(environmentCatalog.catalogValueAtom);

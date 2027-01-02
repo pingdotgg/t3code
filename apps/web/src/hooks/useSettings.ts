@@ -460,15 +460,20 @@ export async function prepareModelPreferencesPatch(
   return { ...modelPreferencesMigrationPatch(settings, getClientSettings()), ...patch };
 }
 
-function mirrorWebModelFavorites(
+async function mirrorWebModelFavorites(
   registry: AtomRegistry.AtomRegistry,
   sourceEnvironmentId: EnvironmentId,
   changes: ServerSettingsPatch["setModelFavorites"],
   m: MessageResolver,
-): void {
+): Promise<void> {
   if (!changes || changes.length === 0) return;
   const catalog = registry.get(environmentCatalog.catalogValueAtom);
   if (catalog.entries.size <= 1) return;
+  // An environment with no list yet also takes the favorites this client kept.
+  const hydrated = await ensureClientSettingsHydrated().then(
+    () => true,
+    () => false,
+  );
   mirrorModelFavorites({
     sourceEnvironmentId,
     changes,
@@ -481,8 +486,7 @@ function mirrorWebModelFavorites(
     readConfig: (environmentId) => registry.get(serverEnvironment.configValueAtom(environmentId)),
     canWriteSettings: (environmentId) =>
       registry.get(serverEnvironment.updateSettings.permissionAtom(environmentId)),
-    legacyFavorites:
-      clientSettingsHydrationStatus === "ready" ? getClientSettings().favorites : undefined,
+    legacyFavorites: hydrated ? getClientSettings().favorites : null,
     send: (environmentId, patch) => {
       void saveEnvironmentSettings(environmentId, patch, m);
     },
@@ -495,7 +499,7 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
   const settings = useAtomValue(
     environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
   );
-  return async (patch: ServerSettingsPatch) => {
+  return async (patch: ServerSettingsPatch, options?: { readonly mirrorFavorites?: boolean }) => {
     if (!environmentId || !settings) return;
     let prepared: ServerSettingsPatch;
     try {
@@ -509,8 +513,12 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
       return;
     }
     const result = await saveEnvironmentSettings(environmentId, prepared, m);
-    if (AsyncResult.isSuccess(result) && patch.setModelFavorites?.length) {
-      mirrorWebModelFavorites(registry, environmentId, patch.setModelFavorites, m);
+    if (
+      AsyncResult.isSuccess(result) &&
+      options?.mirrorFavorites !== false &&
+      patch.setModelFavorites?.length
+    ) {
+      void mirrorWebModelFavorites(registry, environmentId, patch.setModelFavorites, m);
     }
     if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -586,7 +594,7 @@ export function useEnvironmentModelFavorites(
         setModelFavorites: change,
       },
       send: (patch) => saveEnvironmentSettings(environmentId, patch, m),
-      onSaved: () => mirrorWebModelFavorites(registry, environmentId, change, m),
+      onSaved: () => void mirrorWebModelFavorites(registry, environmentId, change, m),
     });
     if (failed && !isAtomCommandInterrupted(failed)) {
       const error = squashAtomCommandFailure(failed);

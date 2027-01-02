@@ -449,6 +449,31 @@ describe("EnvironmentProviderSettings instance removal", () => {
     );
     await vi.waitFor(() => expect(state.openInstance).toHaveBeenCalledWith(null));
   });
+  it("keeps a deleted custom model's favorite on other environments", async () => {
+    await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      favorites: [{ provider: customId, model: "mine" }],
+      providerInstances: {
+        [customId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: { customModels: ["mine"] },
+        },
+      },
+    };
+    state.confirm.mockResolvedValue(true);
+    await using _screen = await render(panel({ openInstanceId: customId }));
+    await userEvent.click(page.getByRole("button", { name: "More actions for mine" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Remove" }));
+
+    await vi.waitFor(() =>
+      expect(state.updateModelPreferences).toHaveBeenCalledWith(
+        { setModelFavorites: [{ provider: customId, model: "mine", favorite: false }] },
+        { mirrorFavorites: false },
+      ),
+    );
+  });
   it("keeps an edit made while the previous one is still saving", async () => {
     await setup();
     const driver = ProviderDriverKind.make("codex");

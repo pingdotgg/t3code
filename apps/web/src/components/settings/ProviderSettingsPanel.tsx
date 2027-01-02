@@ -628,14 +628,16 @@ export function EnvironmentProviderSettings({
     setIsAddInstanceDialogOpen(true);
   };
   const readSettings = useStableCallback(() => settings);
-  const updateModelPreferences = useStableCallback(async (patch: ServerSettingsPatch) => {
-    setModelWrites((current) => [...current, { patch, saved: null }]);
-    const result = await saveModelPreferences(patch);
-    const saved = result?._tag === "Success";
-    const latest = readSettings();
-    setModelWrites((current) => settleModelWrite(current, patch, saved ? latest : null));
-    return saved;
-  });
+  const updateModelPreferences = useStableCallback(
+    async (patch: ServerSettingsPatch, options?: { readonly mirrorFavorites?: boolean }) => {
+      setModelWrites((current) => [...current, { patch, saved: null }]);
+      const result = await saveModelPreferences(patch, options);
+      const saved = result?._tag === "Success";
+      const latest = readSettings();
+      setModelWrites((current) => settleModelWrite(current, patch, saved ? latest : null));
+      return saved;
+    },
+  );
   const actions: ProviderInstanceRowActions = {
     acceptUrlAuthentication,
     runProviderUpdate,
@@ -955,7 +957,10 @@ interface ProviderInstanceRowActions {
     instanceId: ProviderInstanceId,
     next: boolean | undefined,
   ) => void;
-  readonly updateModelPreferences: (patch: ServerSettingsPatch) => Promise<boolean>;
+  readonly updateModelPreferences: (
+    patch: ServerSettingsPatch,
+    options?: { readonly mirrorFavorites?: boolean },
+  ) => Promise<boolean>;
 }
 
 const NO_MODELS: ReadonlyArray<string> = [];
@@ -1214,13 +1219,15 @@ function ProviderInstanceEntry({
         });
       }}
       onFavoriteModelsChange={(next) => {
-        void actions.updateModelPreferences({
-          setModelFavorites: modelListChanges(favoriteModels, next).map(({ model, selected }) => ({
-            provider: instanceId,
-            model,
-            favorite: selected,
-          })),
-        });
+        // Only deleting a custom model comes here, and other environments may still have it.
+        void actions.updateModelPreferences(
+          {
+            setModelFavorites: modelListChanges(favoriteModels, next).map(
+              ({ model, selected }) => ({ provider: instanceId, model, favorite: selected }),
+            ),
+          },
+          { mirrorFavorites: false },
+        );
       }}
       onModelOrderChange={(nextOrder) => {
         void actions.updateModelPreferences({

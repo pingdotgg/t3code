@@ -88,7 +88,7 @@ export function useProviderModels(
             appAtomRegistry,
             environmentId,
             patch.setModelFavorites,
-            AsyncResult.isSuccess(preferences) ? preferences.value.modelFavorites : undefined,
+            AsyncResult.isSuccess(preferences) ? preferences.value.modelFavorites : null,
           );
         }
         return;

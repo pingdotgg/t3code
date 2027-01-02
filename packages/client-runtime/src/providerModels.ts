@@ -559,12 +559,15 @@ export interface ModelFavoriteMirrorTarget {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly managedPolicy?: ManagedPolicySummary | undefined;
   readonly canWriteSettings: boolean;
-  readonly legacyFavorites?: ModelPreferences["favorites"] | undefined;
+  /** Favorites an older version of the app kept on the device. Null while they're not read yet. */
+  readonly legacyFavorites?: ModelPreferences["favorites"] | null | undefined;
 }
 
 /**
  * Builds per-environment patches to mirror a favorite change onto every other writable
- * environment that has the provider instance and does not already hold the same state.
+ * environment that has the provider instance. An environment that seems to hold the change
+ * already is still sent it: its settings can lag behind a mirror on its way, and a skipped
+ * unstar would leave that earlier star in place.
  */
 export function mirrorModelFavoritePatches(
   sourceEnvironmentId: EnvironmentId,
@@ -588,48 +591,34 @@ export function mirrorModelFavoritePatches(
     ) {
       continue;
     }
+    // A first write claims the list, so older favorites that aren't read yet would be lost.
+    if (target.settings.favorites === null && target.legacyFavorites === null) continue;
     const instanceIds = new Set(target.providers.map((provider) => provider.instanceId));
     const relevant = changes.filter((change) => instanceIds.has(change.provider));
     if (relevant.length === 0) continue;
 
-    const legacy =
-      target.legacyFavorites === undefined ? {} : { favorites: target.legacyFavorites };
-    const currentFavorites = resolveModelPreferences(target.settings, legacy).favorites;
+    const legacyFavorites = target.legacyFavorites ?? undefined;
+    const currentFavorites = resolveModelPreferences(
+      target.settings,
+      legacyFavorites === undefined ? {} : { favorites: legacyFavorites },
+    ).favorites;
     const expanded = relevant.flatMap((change) =>
       modelFavoriteChanges(
         target.providers,
         currentFavorites,
-        { provider: change.provider, model: change.model },
+        { provider: change.provider, model: resolveModelFavoriteSlug(target.providers, change) },
         change.favorite,
       ),
     );
-    if (expanded.length === 0) continue;
 
     const deduped = [
       ...new Map(expanded.map((entry) => [`${entry.provider}\0${entry.model}`, entry])).values(),
     ];
-    const baseSettings =
-      target.settings.favorites === null
-        ? { ...target.settings, favorites: currentFavorites }
-        : target.settings;
-    const updatedFavorites = applyServerSettingsPatch(baseSettings, {
-      setModelFavorites: deduped,
-    }).favorites;
-    const sameFavorites =
-      updatedFavorites !== null &&
-      updatedFavorites.length === currentFavorites.length &&
-      updatedFavorites.every(
-        (entry, index) =>
-          entry.provider === currentFavorites[index]?.provider &&
-          entry.model === currentFavorites[index]?.model,
-      );
-    if (sameFavorites) continue;
-
     patches.push({
       environmentId: target.environmentId,
       patch: {
-        ...(target.settings.favorites === null && target.legacyFavorites !== undefined
-          ? { migrateModelPreferences: { favorites: target.legacyFavorites } }
+        ...(target.settings.favorites === null && legacyFavorites !== undefined
+          ? { migrateModelPreferences: { favorites: legacyFavorites } }
           : {}),
         setModelFavorites: deduped,
       },
@@ -648,7 +637,7 @@ export function mirrorModelFavorites(input: {
     environmentId: EnvironmentId,
   ) => Pick<ModelFavoriteMirrorTarget, "settings" | "providers" | "managedPolicy"> | null;
   readonly canWriteSettings: (environmentId: EnvironmentId) => boolean;
-  readonly legacyFavorites?: ModelPreferences["favorites"] | undefined;
+  readonly legacyFavorites?: ModelPreferences["favorites"] | null | undefined;
   readonly send: (environmentId: EnvironmentId, patch: ServerSettingsPatch) => void;
 }): void {
   if (!input.changes || input.changes.length === 0) return;
