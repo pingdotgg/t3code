@@ -157,6 +157,7 @@ import IconUserX from "@tabler/icons-react-native/IconUserX";
 import IconUserQuestion from "@tabler/icons-react-native/IconUserQuestion";
 import IconUserPlus from "@tabler/icons-react-native/IconUserPlus";
 import IconUsers from "@tabler/icons-react-native/IconUsers";
+import IconVideo from "@tabler/icons-react-native/IconVideo";
 import IconWifi from "@tabler/icons-react-native/IconWifi";
 import IconWifiOff from "@tabler/icons-react-native/IconWifiOff";
 import IconWorld from "@tabler/icons-react-native/IconWorld";
@@ -202,6 +203,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   brain: IconBrain,
   "cable.connector": IconPlug,
   camera: IconCamera,
+  "camera.rotate": IconRefresh,
   car: IconCar,
   "chart.bar.xaxis": IconChartBar,
   checkmark: IconCheck,
@@ -233,6 +235,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   doc: IconFileText,
   "doc.on.doc": IconCopy,
   "doc.text": IconFileText,
+  "doc.viewfinder": IconFileText,
+  "doc.richtext": IconFileText,
   "file.diff": IconFileDiff,
   ellipsis: IconDots,
   moon: IconMoon,
@@ -282,12 +286,14 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "person.badge.clock": IconUserQuestion,
   "person.badge.plus": IconUserPlus,
   photo: IconPhoto,
+  "photo.on.rectangle.angled": IconPhoto,
   pin: IconPin,
   "pin.slash": IconPinnedOff,
   power: IconPower,
   play: IconPlayerPlay,
   "play.fill": IconPlayerPlayFilled,
   pause: IconPlayerPause,
+  "pause.circle": IconPlayerPause,
   "pause.fill": IconPlayerPauseFilled,
   plus: IconPlus,
   minus: IconMinus,
@@ -337,6 +343,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "tray.and.arrow.down": IconDownload,
   "tray.and.arrow.up": IconUpload,
   trash: IconTrash,
+  video: IconVideo,
   wifi: IconWifi,
   "wifi.slash": IconWifiOff,
   "wrench.and.screwdriver": IconTool,

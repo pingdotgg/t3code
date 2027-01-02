@@ -1,0 +1,6 @@
+<manifest>
+  <!--
+    Photos come through Android's system photo picker (zero broad READ_MEDIA_IMAGES permission).
+    CAMERA is declared by expo-camera in app.config.ts.
+  -->
+</manifest>

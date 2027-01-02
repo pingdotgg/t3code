@@ -170,10 +170,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           dialog.dismiss()
         }
       }
-      root.addView(
-        AndroidNavigationChrome.sheetHeader(activity, title, confirm) { dialog.cancel() },
-        AndroidNavigationChrome.sheetHeaderLayout(activity),
-      )
+      if (title.isNotEmpty() || confirm != null) {
+        root.addView(
+          AndroidNavigationChrome.sheetHeader(activity, title, confirm) { dialog.cancel() },
+          AndroidNavigationChrome.sheetHeaderLayout(activity),
+        )
+      }
 
       if (searchPlaceholder.isNotEmpty()) {
         // Material 3's search bar: a filled pill with a leading search icon and no underline.
@@ -1584,6 +1586,91 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun setOnChromePostureChanged(listener: Callback<(posture: String) -> Unit>?) {
     // iOS-only Duo/iPad chrome posture; Android uses width-driven layout directly.
+  }
+
+  override fun attachmentPhotoAccess(): String = "unavailable"
+
+  override fun requestPhotoLibraryAccess(): Promise<String> = Promise.resolved("unavailable")
+
+  override fun presentLimitedLibraryPicker() {}
+
+  override fun recentPhotos(
+    limit: Double,
+    includeVideos: Boolean,
+  ): Promise<Array<RecentPhotoAsset>> =
+    Promise.resolved(emptyArray())
+
+  override fun setOnPhotoLibraryChange(listener: Callback<() -> Unit>?) {}
+
+  override fun exportPhotoAssets(
+    ids: Array<String>,
+    options: AttachmentPickerOptions,
+  ): Promise<AttachmentPickResult> =
+    Promise.resolved(AttachmentPickResult(emptyArray(), emptyArray()))
+
+  override fun startAttachmentCamera(
+    position: String,
+    onState: Callback<(state: AttachmentCameraState) -> Unit>,
+  ) {
+    T3NitroAttachmentCamera.start(AndroidHost.context, position) { state ->
+      onState.callAndForget(state)
+    }
+  }
+
+  override fun stopAttachmentCamera() {
+    T3NitroAttachmentCamera.stop()
+  }
+
+  override fun captureAttachmentPhoto(
+    options: AttachmentPickerOptions,
+  ): Promise<AttachmentPickResult> =
+    Promise.async {
+      val file = T3NitroAttachmentCamera.captureFile(AndroidHost.context)
+      try {
+        withContext(Dispatchers.IO) {
+          AttachmentImporter.importUris(
+            AndroidHost.context,
+            listOf(Uri.fromFile(file)),
+            options,
+            treatImagesOnlyAsImage = true,
+          )
+        }
+      } finally {
+        file.delete()
+        file.parentFile?.delete()
+      }
+    }
+
+  override fun isDocumentScannerSupported(): Boolean =
+    T3NitroDocumentScanner.isSupported(AndroidHost.context)
+
+  override fun scanDocument(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+    Promise.async {
+      val activity =
+        runCatching { AndroidHost.activity }.getOrNull()
+          ?: return@async AttachmentPickResult(emptyArray(), emptyArray())
+      val file =
+        T3NitroDocumentScanner.scanToFile(activity, AndroidHost.context)
+          ?: return@async AttachmentPickResult(emptyArray(), emptyArray())
+      try {
+        withContext(Dispatchers.IO) {
+          AttachmentImporter.importUris(
+            AndroidHost.context,
+            listOf(Uri.fromFile(file)),
+            options,
+            treatImagesOnlyAsImage = false,
+          )
+        }
+      } finally {
+        file.delete()
+        file.parentFile?.delete()
+      }
+    }
+
+  override fun expandActiveSheet() {
+    mainHandler.post {
+      activeSheet?.behavior?.state = BottomSheetBehavior.STATE_EXPANDED
+    }
   }
 
   private class PendingCapture(val onDone: (Result<Boolean>) -> Unit) {

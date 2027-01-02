@@ -16,6 +16,12 @@ extension HybridT3UIKit {
 
   func takePhoto(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
     return .async {
+      let shouldResume = await T3NitroAttachmentCamera.shared.suspendForExternalCamera()
+      defer {
+        if shouldResume {
+          T3NitroAttachmentCamera.shared.resumeAfterExternalCamera(delayMilliseconds: 150)
+        }
+      }
       guard let capture = try await AttachmentPicker.presentCamera(options) else {
         return AttachmentPickResult(attachments: [], failedNames: [])
       }
@@ -64,13 +70,21 @@ extension HybridT3UIKit {
 }
 
 /// A pick still in the picker's hands: copies it to `destination` while its file is readable.
-private struct PendingPick: Sendable {
+struct PendingPick: Sendable {
   let name: String
   var isDocument = false
   let copy: @Sendable (_ destination: URL) async throws -> Void
 }
 
-private enum AttachmentPicker {
+/// Signals that a pick exceeds the caller's byte cap so JS can render the route-aware limit notice.
+struct OversizedPickError: Error {
+  let name: String
+  let mimeType: String
+  let sizeBytes: Int64
+  let kind: String
+}
+
+enum AttachmentPicker {
   /// Keeps the presented picker's delegate alive until it reports.
   @MainActor static var delegate: AnyObject?
 
@@ -186,6 +200,13 @@ private enum AttachmentPicker {
           try describe(
             destination, name: pick.name, id: id, directory: directory, options: options,
             fromDocuments: fromDocuments || pick.isDocument))
+      } catch let oversized as OversizedPickError {
+        try? FileManager.default.removeItem(at: destination)
+        attachments.append(
+          PickedAttachment(
+            path: "", name: oversized.name, mimeType: oversized.mimeType,
+            sizeBytes: Double(oversized.sizeBytes), kind: oversized.kind, width: 0, height: 0,
+            thumbnailPath: ""))
       } catch {
         try? FileManager.default.removeItem(at: destination)
         failedNames.append(pick.name)
@@ -204,6 +225,10 @@ private enum AttachmentPicker {
     guard size > 0 else { throw RuntimeError("\(name) is empty.") }
     let thumbnail = directory.appendingPathComponent("\(id)-thumbnail.jpg")
     if type?.conforms(to: .movie) == true {
+      if options.maxVideoBytes > 0, Double(size) > options.maxVideoBytes {
+        throw OversizedPickError(
+          name: name, mimeType: mimeType, sizeBytes: Int64(size), kind: "video")
+      }
       let dimensions = videoSize(file)
       let thumbnailPath = writeVideoThumbnail(file, to: thumbnail) ? relativePath(thumbnail) : ""
       return PickedAttachment(

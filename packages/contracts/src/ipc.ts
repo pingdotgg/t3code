@@ -1145,6 +1145,41 @@ export type DesktopThreadNotificationEvent =
       >;
     };
 
+export const DesktopRecentMediaSourceSchema = Schema.Literals([
+  "clipboard",
+  "screenshot",
+  "desktop",
+  "downloads",
+  "pictures",
+  "movies",
+]);
+export type DesktopRecentMediaSource = typeof DesktopRecentMediaSourceSchema.Type;
+
+export const DesktopRecentMediaItemSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: Schema.Int,
+  modifiedAt: Schema.Number,
+  source: DesktopRecentMediaSourceSchema,
+  mediaKind: Schema.optionalKey(Schema.Literals(["image", "video"])),
+  thumbnailDataUrl: Schema.String,
+});
+export type DesktopRecentMediaItem = typeof DesktopRecentMediaItemSchema.Type;
+
+export const DesktopRecentMediaListInputSchema = Schema.Struct({
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 36 }))),
+  includeVideos: Schema.optionalKey(Schema.Boolean),
+});
+export type DesktopRecentMediaListInput = typeof DesktopRecentMediaListInputSchema.Type;
+
+export const DesktopRecentMediaFileSchema = Schema.Struct({
+  name: Schema.String,
+  mimeType: Schema.String,
+  bytes: Schema.Uint8Array,
+});
+export type DesktopRecentMediaFile = typeof DesktopRecentMediaFileSchema.Type;
+
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
@@ -1257,6 +1292,12 @@ export interface DesktopBridge {
   setWslDistro: (distro: string | null) => Promise<DesktopWslState>;
   setWslOnly: (enabled: boolean) => Promise<DesktopWslState>;
   pickFolder: (options?: PickFolderOptions) => Promise<string | null>;
+  /** Lists recent local screenshots, images, videos, and clipboard image thumbnails for the composer Attach popover. */
+  listRecentMedia?: (
+    options?: DesktopRecentMediaListInput,
+  ) => Promise<readonly DesktopRecentMediaItem[]>;
+  /** Reads a recent media item previously returned by `listRecentMedia` by its opaque token. */
+  readRecentMediaFile?: (id: string) => Promise<DesktopRecentMediaFile | null>;
   /** Maps a Windows path to the one a local backend (`primary` or `wsl:…`) sees; null when it cannot. */
   toLocalBackendPath: (backendId: string, windowsPath: string) => Promise<string | null>;
   pickProjectFavicon: (initialPath?: string) => Promise<string | null>;

@@ -1071,6 +1071,66 @@ export async function previewDraftAttachments(
   );
 }
 
+export function buildAttachmentPickerOptions(environmentId: EnvironmentId, selectionLimit: number) {
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  return pickerOptions(
+    Math.max(1, selectionLimit),
+    clampFileAttachmentUploadBytes(maxUploadBytes ?? 0),
+  );
+}
+
+/** Appends attachments picked/exported/scanned by the unified AttachmentSheet into the draft. */
+export function appendAttachmentPickResult(input: {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
+  readonly readExistingCount: () => number;
+  readonly title?: string | undefined;
+}): void {
+  const { key, environmentId, result } = input;
+  const title = input.title ?? mNow(msg("Could not attach photo or video"));
+  const fileLimit = readFileLimit(environmentId);
+  const includeVideos = fileLimit !== null && fileLimit > 0;
+  const current = readDraftAttachments(key);
+  const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length - input.readExistingCount();
+  const problems = result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`));
+  const accepted: DraftAttachment[] = [];
+  const rejected: PickedAttachment[] = [];
+  for (const picked of result.attachments) {
+    const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
+    const problem =
+      accepted.length >= available
+        ? mNow(ATTACHMENT_LIMIT_MESSAGE)
+        : kind === "video" && !includeVideos
+          ? mNow(msg("Video attachments are unavailable here."))
+          : kind === "image"
+            ? picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+              ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
+              : picked.path.trim().length === 0
+                ? mNow(msg`Could not read '${{ name: picked.name }}'.`)
+                : null
+            : fileLimit === null
+              ? mNow(msg("This server does not support file attachments."))
+              : picked.sizeBytes > fileLimit
+                ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
+                : picked.path.trim().length === 0
+                  ? mNow(msg`Could not read '${{ name: picked.name }}'.`)
+                  : null;
+    if (problem === null) {
+      accepted.push({ ...picked, kind, id: randomUUID() });
+    } else {
+      rejected.push(picked);
+      if (!problems.includes(problem)) problems.push(problem);
+    }
+  }
+  discardAttachmentFiles(rejected);
+  if (accepted.length > 0) {
+    setDraft(key, environmentId, [...current, ...accepted]);
+  }
+  if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
+}
+
 /**
  * apps/mobile's Photo Library and Choose Files: picks into the draft up to the per-message cap,
  * alerting what could not be attached.

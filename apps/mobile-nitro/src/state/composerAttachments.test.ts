@@ -29,6 +29,8 @@ import {
   addPastedImages,
   addPastedTextAttachment,
   addSharedAttachmentFiles,
+  appendAttachmentPickResult,
+  buildAttachmentPickerOptions,
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
@@ -54,6 +56,8 @@ const {
   uploadCacheFile,
   importAttachmentFiles,
   pickDocuments,
+  removeCacheFiles,
+  showAlert,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -62,6 +66,8 @@ const {
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
   pickDocuments: vi.fn(),
+  removeCacheFiles: vi.fn(async () => {}),
+  showAlert: vi.fn(async () => {}),
 }));
 
 vi.mock("app-t3uikit", () => ({
@@ -82,11 +88,14 @@ vi.mock("../platform/native.ts", () => ({
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
-    removeCacheFiles: async () => {},
+    removeCacheFiles,
   }),
 }));
-vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
-vi.mock("../i18n/messages.ts", () => ({ m: String }));
+vi.mock("../ui/uikit.ts", () => ({ showAlert }));
+vi.mock("../i18n/messages.ts", async () => {
+  const { mSource } = await import("gt-i18n");
+  return { m: mSource };
+});
 vi.mock("../connection/runtime.ts", () => ({ connectionAtomRuntime: {} }));
 vi.mock("./assets.ts", () => ({ assetEnvironment: {} }));
 vi.mock("./registry.ts", () => ({
@@ -606,4 +615,97 @@ it("saves without the queued file and mention whose chips were deleted", async (
   expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
+});
+
+it("admits sheet videos within the upload limit and rejects oversized stubs without deleting empty paths", () => {
+  const { environmentId } = environment("sheet-video", "connected", {
+    environment: {
+      capabilities: {
+        fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
+      },
+    },
+  });
+  expect(buildAttachmentPickerOptions(environmentId, 4).maxVideoBytes).toBe(
+    PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  );
+
+  showAlert.mockClear();
+  removeCacheFiles.mockClear();
+  appendAttachmentPickResult({
+    key: "sheet-video-ok",
+    environmentId,
+    result: {
+      attachments: [
+        {
+          path: "composer-attachments/clip.mp4",
+          name: "ScreenRecording_1.mp4",
+          mimeType: "video/mp4",
+          sizeBytes: 12 * 1024 * 1024,
+          kind: "video",
+          width: 1920,
+          height: 1080,
+          thumbnailPath: "composer-attachments/clip-thumbnail.jpg",
+        },
+      ],
+      failedNames: [],
+    },
+    readExistingCount: () => 0,
+  });
+  expect(readDraftAttachments("sheet-video-ok")).toHaveLength(1);
+  expect(showAlert).not.toHaveBeenCalled();
+
+  showAlert.mockClear();
+  removeCacheFiles.mockClear();
+  appendAttachmentPickResult({
+    key: "sheet-video-oversized",
+    environmentId,
+    result: {
+      attachments: [
+        {
+          path: "",
+          name: "ScreenRecording_2.mp4",
+          mimeType: "video/mp4",
+          sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1024,
+          kind: "video",
+          width: 0,
+          height: 0,
+          thumbnailPath: "",
+        },
+      ],
+      failedNames: [],
+    },
+    readExistingCount: () => 0,
+  });
+  expect(readDraftAttachments("sheet-video-oversized")).toHaveLength(0);
+  expect(removeCacheFiles).not.toHaveBeenCalled();
+  expect(showAlert).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("50 MB"));
+
+  showAlert.mockClear();
+  removeCacheFiles.mockClear();
+  appendAttachmentPickResult({
+    key: "sheet-empty-path",
+    environmentId,
+    result: {
+      attachments: [
+        {
+          path: "",
+          name: "broken.png",
+          mimeType: "image/png",
+          sizeBytes: 1024,
+          kind: "image",
+          width: 0,
+          height: 0,
+          thumbnailPath: "",
+        },
+      ],
+      failedNames: [],
+    },
+    readExistingCount: () => 0,
+  });
+  expect(readDraftAttachments("sheet-empty-path")).toHaveLength(0);
+  expect(removeCacheFiles).not.toHaveBeenCalled();
+  expect(showAlert).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.stringContaining("Could not read 'broken.png'."),
+  );
 });

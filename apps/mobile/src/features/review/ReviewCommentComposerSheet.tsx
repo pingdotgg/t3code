@@ -9,7 +9,7 @@ import { TextInputWrapper } from "expo-paste-input";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, View, useWindowDimensions } from "react-native";
+import { Platform, ScrollView, View, useWindowDimensions } from "react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 
@@ -222,7 +222,11 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         toolbar={
           target ? (
             <>
-              <ComposerAttachmentButton disabled={pickingImages} onPickMedia={handlePickImages}>
+              <ComposerAttachmentButton
+                disabled={pickingImages}
+                preferMenu={Platform.OS === "ios"}
+                onPickMedia={handlePickImages}
+              >
                 <ControlPill
                   disabled={pickingImages}
                   accessibilityLabel={gt`Add image`}

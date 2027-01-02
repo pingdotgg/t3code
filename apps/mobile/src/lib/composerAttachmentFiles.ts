@@ -115,3 +115,40 @@ export function isPickerCacheFile(uri: string, cacheDirectoryUri: string): boole
   const prefix = `${cachePath}/`;
   return path.startsWith(prefix) && PICKER_CACHE_FILE.test(path.slice(prefix.length));
 }
+
+/**
+ * Only temporary captures and exports staged inside this app's cache or iOS container `tmp/`
+ * directory are safe for `removeTemporaryCapture` to delete.
+ */
+export function isTemporaryCaptureFile(
+  uri: string,
+  cacheDirectoryUri: string | undefined,
+  documentDirectoryUri?: string | undefined,
+): boolean {
+  const path = fileUriPath(uri);
+  if (!path) {
+    return false;
+  }
+  const cachePath = cacheDirectoryUri ? fileUriPath(cacheDirectoryUri)?.replace(/\/+$/, "") : null;
+  if (cachePath) {
+    if (path.startsWith(`${cachePath}/`)) {
+      return true;
+    }
+    if (cachePath.endsWith("/Library/Caches")) {
+      const tmpRoot = `${cachePath.slice(0, -"/Library/Caches".length)}/tmp`;
+      if (path.startsWith(`${tmpRoot}/`)) {
+        return true;
+      }
+    }
+  }
+  const documentPath = documentDirectoryUri
+    ? fileUriPath(documentDirectoryUri)?.replace(/\/+$/, "")
+    : null;
+  if (documentPath?.endsWith("/Documents")) {
+    const tmpRoot = `${documentPath.slice(0, -"/Documents".length)}/tmp`;
+    if (path.startsWith(`${tmpRoot}/`)) {
+      return true;
+    }
+  }
+  return false;
+}

@@ -76,6 +76,26 @@ export interface AttachmentPickResult {
   readonly failedNames: string[];
 }
 
+/** One recent photo or video entry from PhotoKit for the native attachment grid. */
+export interface RecentPhotoAsset {
+  readonly id: string;
+  /** Milliseconds since 1970; 0 when unknown. */
+  readonly createdAt: number;
+  readonly isScreenshot: boolean;
+  /** `"photo"` or `"video"`. */
+  readonly mediaType: string;
+  /** Video duration in seconds; 0 for photos. */
+  readonly duration: number;
+}
+
+/** Live camera session state emitted by the unified attachment sheet. */
+export interface AttachmentCameraState {
+  readonly status: string;
+  readonly position: string;
+  readonly canFlip: boolean;
+  readonly reason: string;
+}
+
 /** One page of {@linkcode T3UIKit.presentImageViewer}. */
 export interface ImageViewerItem {
   /** Empty while JS still mints it; {@linkcode T3UIKit.updateImageViewer} delivers it later. */
@@ -398,4 +418,40 @@ export declare class T3UIKit extends HybridObject {
 
   /** Subscribes to iOS chrome posture changes (folding/unfolding or rotating an iPhone Duo). */
   setOnChromePostureChanged(listener: ((posture: string) => void) | undefined): void;
+
+  /** Current PhotoKit read permission: `all`, `limited`, `denied`, `restricted`, `undetermined`, or `unavailable`. */
+  attachmentPhotoAccess(): string;
+
+  /** Requests PhotoKit readWrite permission on iOS; resolves the updated status string. */
+  requestPhotoLibraryAccess(): Promise<string>;
+
+  /** Presents iOS's limited-library selection sheet. */
+  presentLimitedLibraryPicker(): void;
+
+  /** Fetches the newest `limit` photos (and videos when `includeVideos` is true) from PhotoKit. */
+  recentPhotos(limit: number, includeVideos: boolean): Promise<RecentPhotoAsset[]>;
+
+  /** Subscribes to PhotoKit library changes while the attachment grid is open. */
+  setOnPhotoLibraryChange(listener: (() => void) | undefined): void;
+
+  /** Exports chosen PhotoKit asset ids into the app cache, fitted with `options`. */
+  exportPhotoAssets(ids: string[], options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+
+  /** Starts the shared video-only live camera for the attachment sheet. */
+  startAttachmentCamera(position: string, onState: (state: AttachmentCameraState) => void): void;
+
+  /** Stops the shared live camera for the attachment sheet. */
+  stopAttachmentCamera(): void;
+
+  /** Captures a still photo from the running attachment camera and copies it into the cache. */
+  captureAttachmentPhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+
+  /** Whether native document scanning (VisionKit on iOS, ML Kit on Android) is supported. */
+  isDocumentScannerSupported(): boolean;
+
+  /** Scans one or more pages into a PDF copied into the app cache. */
+  scanDocument(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+
+  /** Animates the active presented sheet to its full height detent. */
+  expandActiveSheet(): void;
 }

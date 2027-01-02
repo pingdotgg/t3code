@@ -1,6 +1,9 @@
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
+import {
+  clampFileAttachmentUploadBytes,
+  type AttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Dialog from "../../components/ui/Dialog";
 import { TextInputWrapper } from "expo-paste-input";
@@ -172,6 +175,11 @@ export function QuestionAttachments(props: {
         <ComposerAttachmentButton
           disabled={props.disabled}
           supportsFiles={capabilities.fileAttachments !== undefined}
+          maxVideoBytes={
+            capabilities.fileAttachments !== undefined
+              ? clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)
+              : undefined
+          }
           onPickMedia={pick}
           onPickFiles={() => pick("files")}
         />

@@ -183,6 +183,7 @@
     "./state/assets": "./src/state/assets.ts",
     "./state/attachments": "./src/state/attachments.ts",
     "./state/attachment-uploads": "./src/state/attachmentUploads.ts",
+    "./attachment-picker": "./src/attachmentPicker.ts",
     "./text-paste": "./src/textPaste.ts",
     "./webhook-address": "./src/webhookAddress.ts",
     "./queued-run-edit": "./src/queuedRunEdit.ts",

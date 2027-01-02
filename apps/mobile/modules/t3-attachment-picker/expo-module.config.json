@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["T3AttachmentPickerModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.t3attachmentpicker.T3AttachmentPickerModule"]
+  }
+}

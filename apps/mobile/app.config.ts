@@ -283,8 +283,11 @@ const config: ExpoConfig = {
         "Allow T3 Code to connect to T3 Code servers on your local network or tailnet.",
       // Built with the iOS 27 SDK, only view controllers can hide or style the status bar.
       UIViewControllerBasedStatusBarAppearance: true,
+      NSPhotoLibraryUsageDescription:
+        "Allow T3 Code to show your recent photos and videos so you can attach them quickly.",
       NSPhotoLibraryAddUsageDescription:
         "Allow T3 Code to save images and videos to your photo library.",
+      PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true,
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
       ITSAppUsesNonExemptEncryption: false,
@@ -428,7 +431,8 @@ const config: ExpoConfig = {
     [
       "expo-image-picker",
       {
-        photosPermission: false,
+        photosPermission:
+          "Allow T3 Code to show your recent photos and videos so you can attach them quickly.",
         // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.
         microphonePermission,
       },

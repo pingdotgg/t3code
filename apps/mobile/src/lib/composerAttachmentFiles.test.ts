@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   composerAttachmentFileReferenceKey,
+  isTemporaryCaptureFile,
   resolveOwnedComposerAttachmentFileUri,
 } from "./composerAttachmentFiles";
 
@@ -35,5 +36,53 @@ describe("owned attachment paths", () => {
         `file:///var/mobile/Containers/Data/Application/${CURRENT_CONTAINER}/Documents/`,
       ),
     ).toBeNull();
+  });
+
+  it("only allows temporary capture cleanup inside the app cache or iOS container tmp directory", () => {
+    const cacheUri = `file:///var/mobile/Containers/Data/Application/${CURRENT_CONTAINER}/Library/Caches/`;
+    const documentUri = `file:///var/mobile/Containers/Data/Application/${CURRENT_CONTAINER}/Documents/`;
+
+    expect(
+      isTemporaryCaptureFile(
+        `file:///private/var/mobile/Containers/Data/Application/${CURRENT_CONTAINER}/tmp/t3-attachment-picker/abc/clip.mp4`,
+        cacheUri,
+        documentUri,
+      ),
+    ).toBe(true);
+    expect(
+      isTemporaryCaptureFile(
+        `file:///var/mobile/Containers/Data/Application/${CURRENT_CONTAINER}/Library/Caches/Camera/clip.mov`,
+        cacheUri,
+        documentUri,
+      ),
+    ).toBe(true);
+    expect(
+      isTemporaryCaptureFile(
+        "file:///data/user/0/xyz.t3/cache/Camera/clip.mp4",
+        "file:///data/user/0/xyz.t3/cache/",
+        "file:///data/user/0/xyz.t3/files/",
+      ),
+    ).toBe(true);
+
+    expect(
+      isTemporaryCaptureFile(
+        `file:///var/mobile/Containers/Data/Application/${CURRENT_CONTAINER}/Documents/t3-composer-attachments/clip.mp4`,
+        cacheUri,
+        documentUri,
+      ),
+    ).toBe(false);
+    expect(
+      isTemporaryCaptureFile(
+        `file:///var/mobile/Containers/Data/Application/${CURRENT_CONTAINER}/tmp/../Documents/secret.mp4`,
+        cacheUri,
+        documentUri,
+      ),
+    ).toBe(false);
+    expect(
+      isTemporaryCaptureFile("file:///var/mobile/Media/DCIM/clip.mov", cacheUri, documentUri),
+    ).toBe(false);
+    expect(isTemporaryCaptureFile("content://media/external/video/42", cacheUri, documentUri)).toBe(
+      false,
+    );
   });
 });

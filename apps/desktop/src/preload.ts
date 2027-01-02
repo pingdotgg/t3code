@@ -283,6 +283,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   setWslDistro: (distro) => ipcRenderer.invoke(IpcChannels.SET_WSL_DISTRO_CHANNEL, distro),
   setWslOnly: (enabled) => ipcRenderer.invoke(IpcChannels.SET_WSL_ONLY_CHANNEL, enabled),
   pickFolder: (options) => ipcRenderer.invoke(IpcChannels.PICK_FOLDER_CHANNEL, options),
+  listRecentMedia: (options) => ipcRenderer.invoke(IpcChannels.LIST_RECENT_MEDIA_CHANNEL, options),
+  readRecentMediaFile: (id) => ipcRenderer.invoke(IpcChannels.READ_RECENT_MEDIA_FILE_CHANNEL, id),
   toLocalBackendPath: (backendId, path) =>
     ipcRenderer.invoke(IpcChannels.TO_LOCAL_BACKEND_PATH_CHANNEL, { backendId, path }),
   pickProjectFavicon: (initialPath) =>

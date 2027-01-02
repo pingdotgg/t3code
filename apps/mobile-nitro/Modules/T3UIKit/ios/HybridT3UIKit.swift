@@ -46,6 +46,10 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     DispatchQueue.main.async { MainActor.assumeIsolated { Self.sheets.last?.dismiss() } }
   }
 
+  func expandActiveSheet() throws {
+    DispatchQueue.main.async { MainActor.assumeIsolated { Self.sheets.last?.expandToLarge() } }
+  }
+
   func installComposeTab(
     title: String, systemImage: String, selectedSystemImages: [String],
     onPress: any Callback<(), Void>
@@ -862,6 +866,11 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
         scrollView.bottomEdgeEffect.isHidden = true
       }
     }
+  }
+
+  func expandToLarge() {
+    guard let sheet = navigation.sheetPresentationController else { return }
+    sheet.animateChanges { sheet.selectedDetentIdentifier = .large }
   }
 
   func dismiss() {

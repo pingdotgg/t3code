@@ -1,0 +1,30 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+group = 'com.t3tools.attachmentpicker'
+version = '0.0.0'
+
+android {
+  namespace 'expo.modules.t3attachmentpicker'
+  compileSdk rootProject.ext.compileSdkVersion
+
+  defaultConfig {
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
+  }
+}
+
+configurations.all {
+  resolutionStrategy.force 'com.google.guava:listenablefuture:1.0'
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  implementation 'com.google.guava:listenablefuture:1.0'
+  def camerax = '1.6.0'
+  implementation "androidx.camera:camera-core:$camerax"
+  implementation "androidx.camera:camera-camera2:$camerax"
+  implementation "androidx.camera:camera-lifecycle:$camerax"
+  implementation "androidx.camera:camera-view:$camerax"
+  implementation 'com.google.android.gms:play-services-mlkit-document-scanner:16.0.0'
+}

@@ -1148,6 +1148,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 supportsFiles={
                   props.serverConfig?.environment.capabilities.fileAttachments !== undefined
                 }
+                maxVideoBytes={
+                  props.serverConfig?.environment.capabilities.fileAttachments !== undefined
+                    ? clampFileAttachmentUploadBytes(
+                        props.serverConfig.environment.capabilities.fileAttachments.maxUploadBytes,
+                      )
+                    : undefined
+                }
                 onPickMedia={props.onPickDraftMedia}
                 onPickFiles={props.onPickDraftFiles}
                 {...(canAddSecret

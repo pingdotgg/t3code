@@ -112,6 +112,7 @@ import {
   pickComposerImages,
   pickComposerMedia,
   removePersistedComposerAttachmentFile,
+  removeTemporaryCapture,
 } from "./composerImages";
 import { isForegroundHandoffActive } from "./foreground-handoff";
 
@@ -319,8 +320,12 @@ describe("composer file attachments", () => {
     };
 
     it("passes the upload limit to the camera and keeps the clip before removing the capture", async () => {
-      mocks.pickMedia.mockResolvedValue({ canceled: false, assets: [video] });
-      mocks.size.mockReturnValue(video.fileSize);
+      const capturedClip: ImagePickerAsset = {
+        ...video,
+        uri: "file:///caches/capture/clip.mov",
+      };
+      mocks.pickMedia.mockResolvedValue({ canceled: false, assets: [capturedClip] });
+      mocks.size.mockReturnValue(capturedClip.fileSize);
 
       const result = await pickComposerMedia({
         existingCount: 0,
@@ -330,10 +335,46 @@ describe("composer file attachments", () => {
 
       expect(mocks.pickMedia).toHaveBeenCalledWith(25 * 1024 * 1024);
       expect(result.attachments).toMatchObject([
-        { type: "file", fileUri: `${STORED}-clip.mov`, sizeBytes: video.fileSize },
+        { type: "file", fileUri: `${STORED}-clip.mov`, sizeBytes: capturedClip.fileSize },
       ]);
       expect(mocks.copy).toHaveBeenCalledBefore(mocks.delete);
-      expect(mocks.delete).toHaveBeenCalledWith(video.uri);
+      expect(mocks.delete).toHaveBeenCalledWith(capturedClip.uri);
+
+      mocks.delete.mockClear();
+      await removeTemporaryCapture("file:///picker/external.mov");
+      expect(mocks.delete).not.toHaveBeenCalled();
+    });
+
+    it("falls back to videoMimeType when expo-image-picker omits video type and sends generic MIME", async () => {
+      const genericVideo = {
+        uri: "file:///picker/recording.mov",
+        type: undefined,
+        fileName: "recording.mov",
+        mimeType: "application/octet-stream",
+        fileSize: 12 * 1024 * 1024,
+        base64: null,
+        width: 1920,
+        height: 1080,
+      } as unknown as ImagePickerAsset;
+      mocks.pickMedia.mockResolvedValue({ canceled: false, assets: [genericVideo] });
+      mocks.size.mockReturnValue(genericVideo.fileSize);
+
+      const result = await pickComposerMedia({
+        existingCount: 0,
+        maxVideoBytes: 50 * 1024 * 1024,
+      });
+
+      expect(result.error).toBeNull();
+      expect(result.attachments).toEqual([
+        {
+          id: "attachment-id",
+          type: "file",
+          name: "recording.mov",
+          mimeType: "video/quicktime",
+          sizeBytes: genericVideo.fileSize,
+          fileUri: `${STORED}-recording.mov`,
+        },
+      ]);
     });
 
     it("retains mixed photos and videos, keeping video bytes in durable file storage", async () => {

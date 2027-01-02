@@ -2,10 +2,10 @@
 
 ## Attach files
 
-Drag, paste or pick up to 100 files. Mobile also accepts shares from other apps. Uploads start immediately on the thread's machine. Wait for them to finish before sending or reloading.
+Drag, paste or open the attach sheet to pick up to 100 files. On desktop, the sheet shows recent screenshots, images, videos and clipboard images alongside file, folder, secret and camera actions. On mobile, it opens straight to a live camera preview, recent photos and videos (tap or drag across tiles on iOS to multi-select), document scanning, files and the full photo library; mobile also accepts shares from other apps. Uploads start immediately on the thread's machine. Wait for them to finish before sending or reloading.
 
 - Images allow 10 MiB each and 80 MiB total. Other files allow 50 MiB each, up to 2 GiB on web and desktop for local or direct LAN/Tailscale connections. Provider limits still apply. Most agents get a video path. [Antigravity](./providers-antigravity.md#skills-and-attachments) can send video to Gemini.
-- On local desktop, **Folder…** gives the agent a path without uploading.
+- On local desktop, **Folder** gives the agent a path without uploading.
 - When answering an agent's **question**, choose **Attach files**, paste an image or tap the mobile attachment button. Only custom answers support files. The 100-file limit covers the entire set of answers. The agent gets saved paths.
 - Messages allow 120,000 characters. Pastes of 32 KiB or more become files. `Cmd/Ctrl+Shift+V` pastes inline and **skips [secret detection](./secrets.md)**.
 

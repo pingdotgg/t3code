@@ -11,6 +11,7 @@ dependencies {
   implementation("androidx.camera:camera-video:1.6.0")
   implementation("androidx.camera:camera-view:1.6.0")
   implementation("com.google.mlkit:barcode-scanning:17.3.0")
+  implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
   implementation("com.caverock:androidsvg-aar:1.4")
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
