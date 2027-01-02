@@ -305,6 +305,19 @@ export const threadCanChangeProject = (
   thread.lineage.relationshipToParent !== "subagent" &&
   threadCanStartHandoff(thread.handoff);
 
+/**
+ * Which threads with a missing folder the host lets continue in No project. Side chats got this
+ * without a capability of their own. `scratchHandoffGzip` came just before, so a host without it,
+ * such as 0.1.18, refuses them, and every host that accepts them has it.
+ */
+export const scratchRecoverySupport = (
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+): "none" | "except-side-chats" | "all" => {
+  const capabilities = config?.environment.capabilities;
+  if (capabilities?.threadWorkspaceMoves !== true) return "none";
+  return capabilities.scratchHandoffGzip === true ? "all" : "except-side-chats";
+};
+
 /** Whether the host's thread shells say when a move is blocked, so `threadCanMoveNow` can be trusted. */
 export const hostReportsMoveBlockers = (
   config: Pick<ServerConfig, "environment"> | null | undefined,
@@ -325,8 +338,8 @@ export const threadCanMoveNow = (
   !thread.pendingBackgroundTasks.some((task) => task.kind === "subagent");
 
 /**
- * The machine a move starts on before the user picks: `preferred` while it can take the thread,
- * else the only one that can. Several with no preference leave the choice blank.
+ * The machine a move goes to: the user's pick while it can take the thread, never another in its
+ * place. Before they pick, the only one that can; several leave the choice blank.
  */
 export const defaultHandoffTarget = <
   Option extends {
@@ -336,15 +349,13 @@ export const defaultHandoffTarget = <
   },
 >(
   options: ReadonlyArray<Option>,
-  preferred: EnvironmentId | null | undefined,
+  picked: EnvironmentId | null,
 ): Option | undefined => {
   const movable = options.filter(
     (option) => option.reason === null || option.projectSelectionRequired,
   );
-  return (
-    movable.find((option) => option.environmentId === preferred) ??
-    (movable.length === 1 ? movable[0] : undefined)
-  );
+  if (picked !== null) return movable.find((option) => option.environmentId === picked);
+  return movable.length === 1 ? movable[0] : undefined;
 };
 
 /** The copy left behind takes no messages once the move is under way. */

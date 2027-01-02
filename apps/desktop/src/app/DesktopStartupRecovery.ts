@@ -236,10 +236,7 @@ export const listen: Effect.Effect<
       const main = yield* electronWindow.main;
       if (
         backendHasStarted &&
-        !Option.exists(
-          yield* Ref.get(failureRef),
-          (failure) => failure.kind === "incompatible-database",
-        ) &&
+        !Option.exists(yield* Ref.get(failureRef), (failure) => failure.kind !== "generic") &&
         Option.isSome(main) &&
         !main.value.isDestroyed() &&
         main.value.isVisible()

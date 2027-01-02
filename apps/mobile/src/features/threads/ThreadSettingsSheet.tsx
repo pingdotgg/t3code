@@ -13,13 +13,17 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  modelFavoriteChanges,
   modelPreferencesMigrationPatch,
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
+import {
+  createModelFavoriteWrites,
+  favoriteModelPatch,
+  shownModelFavorites,
+} from "@t3tools/client-runtime/provider-models";
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -37,8 +41,8 @@ import {
   use,
   useEffect,
   useEffectEvent,
-  useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -128,6 +132,7 @@ import {
 } from "./thread-settings-sheet-state";
 import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import type { MessageResolver } from "../../i18n/messages";
+import { saveEnvironmentSettings } from "../settings/useSettingsWriter";
 
 /** Keep measured size changes stable; let catalog mutations return underflowing filtered lists to the top. */
 const THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION = {
@@ -138,6 +143,7 @@ const THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION = LinearTransition.duration(180)
 const THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION = LinearTransition.duration(180);
 const THREAD_SETTINGS_OPTION_ENTER_TRANSITION = FadeIn.duration(140);
 const THREAD_SETTINGS_OPTION_EXIT_TRANSITION = FadeOut.duration(100);
+const favoriteWrites = createModelFavoriteWrites();
 const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
   readonly provider: ProviderInstanceId;
   readonly model: string;
@@ -386,9 +392,7 @@ function ThreadSettingsSessionProvider(
     props.environmentId ? environmentCatalog.stateAtom(props.environmentId) : null,
   ).data;
   const connectionGeneration = connection?.phase === "connected" ? connection.generation : null;
-  const pendingFavorites = useRef(
-    new Map<string, { favorite: boolean; settings: ServerSettings; pending: boolean }>(),
-  );
+  const shownFavoriteWrites = useSyncExternalStore(favoriteWrites.subscribe, favoriteWrites.read);
   const isApplied = (option: ModelOption) =>
     option.selection.instanceId === props.selectedModel?.instanceId &&
     option.selection.model === props.selectedModel.model;
@@ -417,10 +421,12 @@ function ThreadSettingsSessionProvider(
     : EMPTY_MODEL_FAVORITES;
   const favoritesLoaded =
     settings !== undefined && (settings.favorites !== null || AsyncResult.isSuccess(preferences));
-  const modelFavorites = resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, {
-    favorites: legacyFavorites,
-  }).favorites;
-  const saveSettings = useAtomCommand(serverEnvironment.updateSettings, "model favorites update");
+  const modelFavorites = shownModelFavorites(
+    shownFavoriteWrites,
+    props.environmentId,
+    settings ?? DEFAULT_SERVER_SETTINGS,
+    { favorites: legacyFavorites },
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the one-time legacy model favorites migration to server settings once per connection
   useEffect(() => {
     if (
@@ -434,15 +440,8 @@ function ThreadSettingsSessionProvider(
     const patch = modelPreferencesMigrationPatch(settings, { favorites: legacyFavorites });
     if (!patch) return;
     attemptedMigrationGenerations.set(props.environmentId, connectionGeneration);
-    void saveSettings({ environmentId: props.environmentId, input: { patch } });
-  }, [
-    connectionGeneration,
-    legacyFavorites,
-    preferences,
-    props.environmentId,
-    saveSettings,
-    settings,
-  ]);
+    void saveEnvironmentSettings(props.environmentId, patch);
+  }, [connectionGeneration, legacyFavorites, preferences, props.environmentId, settings]);
   // A favorite saved under an alias sits on its catalog row, in the catalog the rows come from.
   const catalogProviders = serverConfigForCwd(config, props.cwd)?.providers ?? [];
   const favoriteKeys = new Set(
@@ -469,51 +468,34 @@ function ThreadSettingsSessionProvider(
     if (!currentSettings) return;
     const providers = serverConfigForCwd(currentConfig, props.cwd)?.providers ?? [];
     const row = { provider: option.selection.instanceId, model: option.slug };
-    const favorites = resolveModelPreferences(currentSettings, {
-      favorites: legacyFavorites,
-    }).favorites;
-    const key = JSON.stringify([environmentId, option.selection.instanceId, option.slug]);
-    const previous = pendingFavorites.current.get(key);
-    const previousFavorite =
-      previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
-        ? previous.favorite
-        : favorites.some(
-            (favorite) =>
-              favorite.provider === row.provider &&
-              resolveModelFavoriteSlug(providers, favorite) === row.model,
-          );
-    const pending = { favorite: !previousFavorite, settings: currentSettings, pending: true };
-    pendingFavorites.current.set(key, pending);
+    const legacy = { favorites: legacyFavorites };
+    const favorite = !shownModelFavorites(
+      favoriteWrites.read(),
+      environmentId,
+      currentSettings,
+      legacy,
+    ).some(
+      (shown) =>
+        shown.provider === row.provider && resolveModelFavoriteSlug(providers, shown) === row.model,
+    );
+    const patch = favoriteModelPatch(
+      currentSettings,
+      providers,
+      resolveModelPreferences(currentSettings, legacy).favorites,
+      row.provider,
+      row.model,
+      favorite,
+    );
     setRailChoice(rail);
     void Haptics.selectionAsync();
-    const result = await saveSettings({
-      environmentId: environmentId,
-      input: {
-        patch: {
-          setModelFavorites: modelFavoriteChanges(providers, favorites, row, pending.favorite),
-          ...(currentSettings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
-        },
-      },
+    await favoriteWrites.save({
+      environmentId,
+      registry,
+      patch,
+      settings: serverEnvironment.settingsValueAtom(environmentId),
+      sessions: environmentCatalog.sessionGenerationAtom(environmentId),
+      send: (patch) => saveEnvironmentSettings(environmentId, patch),
     });
-    if (
-      AsyncResult.isSuccess(result) &&
-      registry.get(environmentServerConfigsAtom).get(environmentId)?.settings.favorites ===
-        currentSettings.favorites
-    ) {
-      pending.pending = false;
-    }
-    if (pending.pending && pendingFavorites.current.get(key) === pending) {
-      if (
-        previous &&
-        !previous.pending &&
-        registry.get(environmentServerConfigsAtom).get(environmentId)?.settings.favorites ===
-          previous.settings.favorites
-      ) {
-        pendingFavorites.current.set(key, previous);
-      } else {
-        pendingFavorites.current.delete(key);
-      }
-    }
   };
   const [searchQuery, setSearchQuery] = useState("");
   const [providerExpansionOverrides, setProviderExpansionOverrides] = useState<ReadonlySet<string>>(
@@ -1080,7 +1062,8 @@ function ModelRail() {
               onPress={() => session.selectRail(key)}
             >
               {model ? (
-                <View style={{ opacity: selected ? 1 : 0.72 }}>
+                // Fading an account's tag would make its letters too faint to read.
+                <View style={{ opacity: selected || model.providerBadge?.showBadge ? 1 : 0.72 }}>
                   {model.providerBadge?.showBadge ? (
                     <ProviderInstanceIcon
                       provider={model.providerDriver}

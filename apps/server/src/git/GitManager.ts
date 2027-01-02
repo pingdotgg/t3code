@@ -378,6 +378,7 @@ interface RememberedPrLookupValue {
 interface SharedPrLookupGitReads {
   open: boolean;
   queriedProvider: boolean;
+  branchRemoteKey?: string;
   readonly cwd: string;
   readonly epoch: number;
   remotes: ReadonlyArray<string> | undefined;
@@ -2086,26 +2087,54 @@ export const make = Effect.gen(function* () {
           ),
         );
     });
-  const readLookupConfigValue = (cwd: string, key: string) =>
-    Effect.flatMap(prLookupGitReads, (shared) => {
-      if (isActivePrLookupGitReads(shared, cwd)) {
-        const cached = shared.configValues.get(key);
-        if (cached !== undefined) return Effect.succeed(cached.value);
-      }
-      return Clock.currentTimeMillis.pipe(
-        Effect.flatMap((readAtMs) =>
-          gitCore.readConfigValue(cwd, key).pipe(
-            Effect.tap((value) =>
-              Effect.sync(() => {
-                if (isActivePrLookupGitReads(shared, cwd)) {
-                  shared.configValues.set(key, { readAtMs, value });
-                }
-              }),
-            ),
-          ),
-        ),
-      );
-    });
+  const readBranchRemoteAndOrigin = Effect.fn("GitManager.readBranchRemoteAndOrigin")(function* (
+    shared: SharedPrLookupGitReads,
+    key: string,
+    readAtMs: number,
+  ) {
+    // Only origin is always read. Tracking probes must read any other URL when they select it.
+    const pattern = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const result = yield* gitCore
+      .execute({
+        operation: "GitManager.readBranchRemote",
+        cwd: shared.cwd,
+        args: ["config", "-z", "--get-regexp", `^(${pattern}|remote\\.origin\\.url)$`],
+        allowNonZeroExit: true,
+      })
+      .pipe(Effect.orElseSucceed(() => null));
+    // Exit 1 means no key matched; anything else falls back to the individual reads.
+    if (result === null || result.exitCode > 1 || result.stdoutTruncated) return;
+    const entries = result.stdout.split("\0").map((entry) => entry.split(/\n([^]*)/, 2));
+    const remote = trimAsciiWhitespace(entries.findLast(([name]) => name === key)?.[1] ?? "");
+    // A branch can have changed remotes since for-each-ref. Read both sides of a fork together.
+    if (remote && remote !== "." && remote !== "origin") return remote;
+    const urls = entries
+      .filter(([name]) => name === "remote.origin.url")
+      .map(([, value]) => value ?? "");
+    const url = yield* fetchUrlFrom(shared.cwd, urls);
+    if (isActivePrLookupGitReads(shared, shared.cwd)) {
+      shared.remoteUrls.set("origin", { readAtMs, value: url });
+    }
+    return remote || null;
+  });
+  // Untraced: cache hits would add empty spans, and the Git reads have their own.
+  const readLookupConfigValue = Effect.fnUntraced(function* (cwd: string, key: string) {
+    const shared = yield* prLookupGitReads;
+    const active = isActivePrLookupGitReads(shared, cwd);
+    const cached = active ? shared.configValues.get(key) : undefined;
+    if (cached !== undefined) return cached.value;
+
+    const readAtMs = yield* Clock.currentTimeMillis;
+    const paired =
+      active && shared.branchRemoteKey === key && !shared.remoteUrls.has("origin")
+        ? yield* readBranchRemoteAndOrigin(shared, key, readAtMs)
+        : undefined;
+    const value = paired === undefined ? yield* gitCore.readConfigValue(cwd, key) : paired;
+    if (isActivePrLookupGitReads(shared, cwd)) {
+      shared.configValues.set(key, { readAtMs, value });
+    }
+    return value;
+  });
   const readLookupRemoteUrl = (cwd: string, remoteName: string) =>
     Effect.flatMap(prLookupGitReads, (shared) => {
       if (isActivePrLookupGitReads(shared, cwd)) {
@@ -4233,6 +4262,13 @@ export const make = Effect.gen(function* () {
       if (Exit.isSuccess(cached) ? Option.isSome(cached.value) : options.retryFailure === true)
         yield* Cache.invalidate(prLookupCache, cacheKey);
     }
+    const shared = yield* prLookupGitReads;
+    if (
+      (remoteName === null || remoteName === "origin") &&
+      isActivePrLookupGitReads(shared, cacheCwd)
+    ) {
+      shared.branchRemoteKey = `branch.${branch}.remote`;
+    }
     let cached = yield* getPrLookup(cacheKey);
     // Lookup may use a fork instead of the saved upstream; verify the remote actually queried.
     const identityRemoteName = (headContext: BranchHeadContext) =>
@@ -5114,9 +5150,22 @@ export const make = Effect.gen(function* () {
               args: ["checkout", "-b", resolvedBranch, "--"],
               timeoutMs: null,
             })
-            .pipe(Effect.asVoid)
-        : Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(Effect.asVoid);
+            .pipe(Effect.andThen(gitCore.readCurrentBranch(cwd)))
+        : Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(
+            Effect.map((result) => result.refName),
+          );
     yield* checkout.pipe(
+      Effect.flatMap((switchedBranch) =>
+        switchedBranch === resolvedBranch
+          ? Effect.void
+          : Effect.fail(
+              new GitManagerError({
+                operation: "runFeatureBranchStep",
+                cwd,
+                detail: `${resolvedBranch} is no longer checked out at ${cwd}. Nothing was committed.`,
+              }),
+            ),
+      ),
       Effect.tap(() => recordCheckout(resolvedBranch)),
       // A failing post-checkout hook can leave HEAD on the new branch.
       Effect.tapError(() =>
@@ -5280,7 +5329,7 @@ export const make = Effect.gen(function* () {
                   input.filePaths,
                   options?.progressReporter,
                   progress.actionId,
-                  stepBranch,
+                  branchStep.name ?? stepBranch,
                 ),
               ),
             )

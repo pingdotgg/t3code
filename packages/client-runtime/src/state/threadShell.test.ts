@@ -225,8 +225,21 @@ describe("v2 thread shell lists", () => {
       expectListed([]);
       expect(ids(threads.threadShellsAtom)).toEqual(["thread-left-behind"]);
 
+      // Resyncing, as on every return to the app, keeps the copy hidden.
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        status: "synchronizing",
+        removedAt: removal,
+      });
+      expectListed([]);
+
       // Offline, the destination cannot say, so the copy is reachable again.
       registry.set(shellStateAtom(remoteEnvironmentId), { status: "cached", removedAt: removal });
+      expectListed(["thread-left-behind"]);
+      // Resyncing from offline does not hide the copy before a live confirmation.
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        status: "synchronizing",
+        removedAt: new Map(),
+      });
       expectListed(["thread-left-behind"]);
 
       // A new generation forgets removals: missing from a cut snapshot proves nothing until the
@@ -234,6 +247,19 @@ describe("v2 thread shell lists", () => {
       registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: new Map() });
       expectListed(["thread-left-behind"]);
       family([]);
+      expectListed([]);
+
+      // Resyncing or waiting on a new generation's family read keeps the copy hidden.
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        status: "synchronizing",
+        removedAt: new Map(),
+      });
+      expectListed([]);
+      registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: new Map() });
+      registry.set(
+        threadFamilyAtom(remoteEnvironmentId, continuationId),
+        AsyncResult.initial(true),
+      );
       expectListed([]);
 
       // Still active below the cut, the conversation keeps its row.

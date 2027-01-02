@@ -1,4 +1,5 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
   isListedThreadLineage,
   type OrchestrationV2SearchThreadsInput,
@@ -253,7 +254,7 @@ export const ThreadSearchScope = Schema.Struct({
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
 
 export function groupProjectIdsByEnvironment(
-  refs: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly projectId: ProjectId }>,
+  refs: ReadonlyArray<ScopedProjectRef>,
 ): Readonly<Record<string, ReadonlyArray<ProjectId>>> {
   const grouped = new Map<string, ProjectId[]>();
   for (const ref of refs) {
@@ -271,6 +272,25 @@ export function groupProjectIdsByEnvironment(
     result[environmentId] = ids;
   }
   return result;
+}
+
+export function makeThreadListSearchScope(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  environmentLabelById: ReadonlyMap<EnvironmentId, string> | undefined,
+  projectRefs: ReadonlyArray<ScopedProjectRef> | null,
+): ThreadSearchScope {
+  const projects =
+    projectRefs === null
+      ? {}
+      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) };
+  if (environmentLabelById === undefined) return projects;
+
+  const labels: Array<[EnvironmentId, string]> = [];
+  for (const environmentId of environmentIds) {
+    const label = environmentLabelById.get(environmentId);
+    if (label !== undefined) labels.push([environmentId, label]);
+  }
+  return { ...projects, environmentLabels: Object.fromEntries(labels) };
 }
 
 const ThreadSearchKey = Schema.fromJsonString(
