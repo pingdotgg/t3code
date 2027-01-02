@@ -1,3 +1,4 @@
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import type { DiffRow } from "@t3tools/client-runtime/review-guide-tour";
 import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import { msg, plural, part } from "gt-i18n";
@@ -9,7 +10,7 @@ import { Icon } from "../../../ui/Icon.tsx";
 import { Pressable } from "../../../ui/Pressable.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { ForgeMarkdown } from "../../forge/ForgeMarkdown.tsx";
-import { createNativeReviewDiffTheme } from "../../review/nativeReviewDiffAdapter.ts";
+import { useNativeReviewDiffTheme } from "../../review/useDiffColors.ts";
 import type { guideNoticeState } from "./useReviewGuide.ts";
 
 export type GuideNotice = ReturnType<typeof guideNoticeState>;
@@ -81,6 +82,7 @@ export function GuideNoticeCard(props: {
                 time: new Date(props.startedAt).toLocaleTimeString([], {
                   hour: "2-digit",
                   minute: "2-digit",
+                  ...clockOptions(),
                 }),
               }}`,
             )}
@@ -226,7 +228,7 @@ export function CodeExcerpt(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const diffTheme = createNativeReviewDiffTheme(theme, theme.appearance === "dark");
+  const diffTheme = useNativeReviewDiffTheme();
   const shown = props.rows.slice(0, MAX_EXCERPT_ROWS);
   return (
     <View

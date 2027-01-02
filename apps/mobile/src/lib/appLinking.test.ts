@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { NavigationState } from "@react-navigation/native";
 import {
+  APP_LINK_PREFIXES,
   consumeInitialAppURL,
   FILE_PATH_LINK_PARAM,
   findLinkedRoute,
   findStackRoute,
+  preserveAbsoluteFileLinkPath,
   restoreDraftLinkState,
   shouldHandleAppLink,
   takeCachedAndroidNotificationPath,
@@ -24,10 +26,6 @@ describe("shouldHandleAppLink", () => {
       expect(shouldHandleAppLink(url, true)).toBe(true);
     },
   );
-
-  it.each(["t3code://expo-sharing/anything"])("ignores lifecycle URL %s", (url) => {
-    expect(shouldHandleAppLink(url, true)).toBe(false);
-  });
 });
 
 describe("consumeInitialAppURL", () => {
@@ -57,7 +55,43 @@ describe("consumeInitialAppURL", () => {
     expect(consumeNativeLaunchIntent).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves non-Android, dev-client, and expo-sharing launch URLs untouched", async () => {
+  it("does not reopen a handled iOS launch URL after a JS reload", async () => {
+    let launchUrl: string | null = "t3code://threads/env-1/launch-thread";
+    const read = () =>
+      consumeInitialAppURL({
+        getInitialURL: async () => launchUrl,
+        consumeNativeLaunchIntent: async () => {
+          launchUrl = null;
+          return true;
+        },
+        cloudConfigured: true,
+        isAndroid: false,
+      });
+
+    await expect(read()).resolves.toBe("t3code://threads/env-1/launch-thread");
+    await expect(read()).resolves.toBeNull();
+  });
+
+  it("drops an iOS launch URL that an earlier JS instance consumed", async () => {
+    const url = "t3code://threads/env-1/launch-thread";
+    let consumedUrl: string | null = null;
+    const read = () =>
+      consumeInitialAppURL({
+        getInitialURL: async () => url,
+        consumeNativeLaunchIntent: (launchUrl) => {
+          if (consumedUrl === launchUrl) return false;
+          consumedUrl = launchUrl;
+          return true;
+        },
+        cloudConfigured: true,
+        isAndroid: false,
+      });
+
+    await expect(read()).resolves.toBe(url);
+    await expect(read()).resolves.toBeNull();
+  });
+
+  it("leaves dev-client and expo-sharing launch URLs untouched", async () => {
     const clearInitialURL = vi.fn();
     const consumeNativeLaunchIntent = vi.fn(async () => true);
 
@@ -81,16 +115,6 @@ describe("consumeInitialAppURL", () => {
         isAndroid: true,
       }),
     ).resolves.toBe("t3code://expo-sharing/anything");
-
-    await expect(
-      consumeInitialAppURL({
-        getInitialURL: async () => "t3code://threads/env-1/thread-1",
-        clearInitialURL,
-        consumeNativeLaunchIntent,
-        cloudConfigured: true,
-        isAndroid: false,
-      }),
-    ).resolves.toBe("t3code://threads/env-1/thread-1");
 
     expect(clearInitialURL).not.toHaveBeenCalled();
     expect(consumeNativeLaunchIntent).not.toHaveBeenCalled();
@@ -159,14 +183,19 @@ describe("takeCachedAndroidNotificationPath", () => {
 });
 
 describe("file deep links", () => {
-  const { getStateFromPath } = NodeModule.createRequire(
+  const nativeRequire = NodeModule.createRequire(
     NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
-  )("@react-navigation/core") as {
+  );
+  const { getStateFromPath } = nativeRequire("@react-navigation/core") as {
     readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+  };
+  const { extractPathFromURL } = nativeRequire("./lib/module/extractPathFromURL.js") as {
+    readonly extractPathFromURL: (prefixes: string[], url: string) => string | undefined;
   };
   const screens = {
     ThreadFiles: "threads/:environmentId/:threadId/files",
     ThreadFile: `threads/:environmentId/:threadId/files/${FILE_PATH_LINK_PARAM}`,
+    NewTaskFile: `new/draft/files/${FILE_PATH_LINK_PARAM}`,
     NotFound: "*",
   };
 
@@ -179,6 +208,22 @@ describe("file deep links", () => {
           threadId: "thread-1",
           path: decodeURIComponent(path),
         },
+      }),
+    ]);
+  });
+
+  it.each([
+    ["t3code://threads/env-1/thread-1/files//home/me/a.ts", "ThreadFile"],
+    ["https://app.t3.codes/threads/env-1/thread-1/files//home/me/a.ts", "ThreadFile"],
+    ["exp://127.0.0.1:8081/--/threads/env-1/thread-1/files//home/me/a.ts", "ThreadFile"],
+    ["t3code://new/draft/files//home/me/a.ts", "NewTaskFile"],
+  ])("keeps the leading slash of an absolute path in %s", (url, name) => {
+    const prefixes = ["exp://127.0.0.1:8081/--/", ...APP_LINK_PREFIXES];
+    const path = extractPathFromURL(prefixes, preserveAbsoluteFileLinkPath(url));
+    expect(getStateFromPath(path!, { screens })?.routes).toEqual([
+      expect.objectContaining({
+        name,
+        params: expect.objectContaining({ path: "/home/me/a.ts" }),
       }),
     ]);
   });

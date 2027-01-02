@@ -1,6 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EasDeviceHostConfig, SimlockDeviceHostConfig } from "@t3tools/contracts/device";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import {
@@ -26,7 +25,15 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { type M, mSource, msg, type Msg } from "gt-i18n";
 
-import { type EnvironmentFormChoice, environmentFormTargets } from "./environmentForm.ts";
+import {
+  environmentFormChoice,
+  type EnvironmentFormChoice,
+  environmentFormTargets,
+  type FormEnvironment,
+  settleFormSave,
+  startFormSave,
+  toggleFormEnvironment,
+} from "./environmentForm.ts";
 import {
   type EnvironmentWriteOutcome,
   type MatrixRow,
@@ -38,9 +45,10 @@ import {
   deriveProviderSettingsFields,
   type SettingsFormDefinition,
 } from "./providerSettingsForm.ts";
-import type { ProvidersEnvironment } from "./providersMatrix.ts";
+import { type ProvidersEnvironment, providerSettingLock } from "./providersMatrix.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
+import { applyPendingScopedWrites } from "./state/scopedSettingsWriter.ts";
 
 const decodeSecretProviderId = Schema.decodeOption(SecretProviderId);
 const decodeOnePasswordConfig = Schema.decodeUnknownOption(OnePasswordSecretProviderConfig);
@@ -340,39 +348,63 @@ export function secretProviderRows(
 }
 
 /** Why this session can't change an environment's secret providers, or null. */
-export function secretProviderLock({
-  config,
-  canManage,
-}: ProvidersEnvironment): string | Msg | null {
-  if (config?.secretProviderSettings !== true) return msg("Update T3 Code there first.");
-  if (isManagedSettingPath(config.managedPolicy, "secretProviders")) {
-    return msg`Managed by ${{ organization: config.managedPolicy?.organization }}.`;
-  }
-  return canManage ? null : msg("This connection can't change it there.");
-}
-
-export type SecretProviderFormChoice = EnvironmentFormChoice<
-  ProvidersEnvironment,
-  SecretProviderDraft
->;
+export const secretProviderLock = (environment: ProvidersEnvironment): string | Msg | null =>
+  environment.config?.secretProviderSettings === true
+    ? providerSettingLock(environment, "secretProviders")
+    : msg("Update T3 Code there first.");
 
 export const sameSecretProviderDraft = (left: SecretProviderDraft, right: SecretProviderDraft) =>
   left.name.trim() === right.name.trim() && left.account.trim() === right.account.trim();
 
-/** The environments a form lists, what its next save sends, and what stops it. */
-export function secretProviderForm(
-  id: SecretProviderId | null,
-  environments: ReadonlyArray<ProvidersEnvironment>,
-  draft: SecretProviderDraft,
-  choice: SecretProviderFormChoice,
+type FormChoice = EnvironmentFormChoice<ProvidersEnvironment, SecretProviderDraft>;
+
+export interface SecretProviderForm {
+  /** As it was when the form opened, since a save changes the settings under it. Null adds one. */
+  readonly row: SecretProviderRow | null;
+  readonly opened: { readonly draft: SecretProviderDraft; readonly picked: FormChoice["picked"] };
+  readonly draft: SecretProviderDraft;
+  readonly choice: FormChoice;
   /** The id an earlier try of this draft used, so a retry never picks another one. */
-  sentId: SecretProviderId | null,
+  readonly sentId: SecretProviderId | null;
+  readonly attempted: boolean;
+}
+
+export function secretProviderForm(
+  environments: ReadonlyArray<ProvidersEnvironment>,
+  row: SecretProviderRow | null,
+): SecretProviderForm {
+  const draft = row === null ? { name: "", account: "" } : draftFromSecretProvider(row.config);
+  const choice: FormChoice = environmentFormChoice(
+    row === null
+      ? environments.flatMap((environment) =>
+          secretProviderLock(environment) === null ? [environment.environmentId] : [],
+        )
+      : [...row.added],
+  );
+  const opened = { draft, picked: choice.picked };
+  return { row, opened, draft, choice, sentId: null, attempted: false };
+}
+
+export const hasSecretProviderInput = ({ opened, draft, choice }: SecretProviderForm): boolean =>
+  !sameSecretProviderDraft(draft, opened.draft) ||
+  choice.picked.size !== opened.picked.size ||
+  [...choice.picked].some((id) => !opened.picked.has(id));
+
+export const toggleSecretProviderEnvironment = (
+  form: SecretProviderForm,
+  environmentId: EnvironmentId,
+): SecretProviderForm => ({ ...form, choice: toggleFormEnvironment(form.choice, environmentId) });
+
+/** The environments a form lists, what its next save sends, and what stops it. */
+export function secretProviderView(
+  { row, draft, choice, sentId }: SecretProviderForm,
+  environments: ReadonlyArray<ProvidersEnvironment>,
   resolve: M = mSource,
 ) {
   const { attempt } = choice;
   const retried = attempt !== null && sameSecretProviderDraft(draft, attempt.draft);
   const sent = retried ? attempt.outcome.failed : [];
-  const fixedId = id ?? (retried ? sentId : null);
+  const fixedId = row?.id ?? (retried ? sentId : null);
   const configOf = (environment: ProvidersEnvironment) =>
     fixedId === null ? undefined : configuredProviders(environment)[fixedId];
   const hasDraft = (config: SecretProviderConfig | undefined) =>
@@ -391,10 +423,10 @@ export function secretProviderForm(
       secretProviderLock(environment) ??
       (isUnsupported(configOf(environment)) ? msg("This app can't edit it there.") : null),
     lists: ({ environmentId }, { usable, doubted }) =>
-      usable || doubted || choice.picked.has(environmentId),
+      row === null || usable || doubted || choice.picked.has(environmentId),
   });
   const taken =
-    id === null &&
+    row === null &&
     targets.chosen.some((environment) => {
       const config = configOf(environment);
       return config !== undefined && !hasDraft(config);
@@ -409,13 +441,25 @@ export function secretProviderForm(
   return { targets, result };
 }
 
+/** What a form's row says under an environment: why it is left out, or its own account. */
+export const secretProviderEnvironmentNote = (
+  { row }: SecretProviderForm,
+  { environment, blocked }: FormEnvironment<ProvidersEnvironment>,
+): string | Msg | null => {
+  if (blocked !== null || row === null || !row.accountsDiffer) return blocked;
+  const entry = row.entries.find(
+    ({ environment: { environmentId } }) => environmentId === environment.environmentId,
+  );
+  return (entry && draftFromSecretProvider(entry.config).account) || null;
+};
+
 type SaveSettings = (
   environmentId: EnvironmentId,
   patch: ServerSettingsPatch,
 ) => Promise<AtomCommandResult<unknown, unknown>>;
 
 /** Adds, replaces or, with null, removes a secret provider on each environment. */
-export const writeSecretProvider = (
+const writeSecretProvider = (
   environments: ReadonlyArray<ProvidersEnvironment>,
   id: SecretProviderId,
   config: SecretProviderConfig | null,
@@ -424,6 +468,87 @@ export const writeSecretProvider = (
   writeToEnvironments(environments, ({ environmentId }) =>
     save(environmentId, { secretProviders: { [id]: config } }),
   );
+
+/** Saves the form wherever it is chosen and not saved yet, recording how that goes in the form. */
+export async function saveSecretProvider(input: {
+  readonly form: SecretProviderForm;
+  readonly environments: ReadonlyArray<ProvidersEnvironment>;
+  readonly update: (change: (form: SecretProviderForm) => SecretProviderForm) => void;
+  readonly save: SaveSettings;
+}): Promise<{
+  /** Every chosen environment has it, so the form can close. */
+  readonly done: boolean;
+  /** Null when nothing was sent. */
+  readonly outcome: EnvironmentWriteOutcome<ProvidersEnvironment> | null;
+}> {
+  const { form, update } = input;
+  const { targets, result } = secretProviderView(form, input.environments);
+  if (targets.complete) return { done: true, outcome: null };
+  update((now) => ({ ...now, attempted: true }));
+  if (targets.chosen.length === 0 || Result.isFailure(result)) {
+    return { done: false, outcome: null };
+  }
+  const { id, config } = result.success;
+  update((now) => ({ ...now, sentId: id, choice: startFormSave(now.choice, targets.chosen) }));
+  const outcome = await writeSecretProvider(targets.chosen, id, config, input.save);
+  update((now) => ({
+    ...now,
+    choice: settleFormSave(
+      now.choice,
+      form.draft,
+      targets.reached,
+      outcome,
+      sameSecretProviderDraft,
+    ),
+  }));
+  return { done: outcome.failed.length === 0 && targets.waiting.length === 0, outcome };
+}
+
+export const removeSecretProvider = (
+  row: SecretProviderRow,
+  from: ReadonlyArray<ProvidersEnvironment>,
+  save: SaveSettings,
+) => writeSecretProvider(from, row.id, null, save);
+
+/** The environments with every unfinished save of theirs already in them, for the list. */
+export function withPendingSecretProviders(
+  environments: ReadonlyArray<ProvidersEnvironment>,
+  writes: Parameters<typeof applyPendingScopedWrites>[1],
+): ReadonlyArray<ProvidersEnvironment> {
+  if (writes.length === 0) return environments;
+  return applyPendingScopedWrites(
+    environments.map((environment) => ({
+      ...environment,
+      connection: { phase: environment.online ? ("connected" as const) : ("offline" as const) },
+      serverConfig: environment.config,
+    })),
+    writes,
+  ).map(({ connection: _connection, serverConfig, ...environment }) => ({
+    ...environment,
+    config: serverConfig,
+  }));
+}
+
+/** Where it can be removed, and which environments keep it. */
+export function secretProviderRemoval(
+  row: SecretProviderRow,
+  environments: ReadonlyArray<ProvidersEnvironment>,
+): { readonly from: ReadonlyArray<ProvidersEnvironment>; readonly note: string | Msg | null } {
+  const having = environments.filter(
+    (environment) => configuredProviders(environment)[row.id] !== undefined,
+  );
+  const from = having.filter((environment) => secretProviderLock(environment) === null);
+  const kept = having.filter((environment) => !from.includes(environment));
+  return {
+    from,
+    note:
+      kept.length === 0
+        ? null
+        : kept.length === 1
+          ? msg`Can't change ${{ environment: kept[0]!.label }}`
+          : msg`Can't change ${{ count: kept.length }} environments`,
+  };
+}
 
 /** What removing it unsets, in one line. */
 export function secretProviderRemovalText(

@@ -1,82 +1,71 @@
-import {
-  environmentFormChoice,
-  environmentFormFixedNote,
-  environmentFormProblem,
-  resumeForm,
-  settleFormSave,
-  startFormSave,
-  toggleFormEnvironment,
-} from "@t3tools/client-runtime/environment-form";
+import { useAtomValue } from "@effect/atom-react";
+import { environmentFormProblem } from "@t3tools/client-runtime/environment-form";
 import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
 import {
-  draftFromSecretProvider,
-  sameSecretProviderDraft,
+  hasSecretProviderInput,
+  removeSecretProvider,
+  saveSecretProvider,
   type SecretProviderDraft,
+  secretProviderEnvironmentNote,
   secretProviderEnvironments,
+  type SecretProviderForm,
   secretProviderForm,
-  type SecretProviderFormChoice,
   secretProviderLock,
   secretProviderNote,
+  secretProviderRemoval,
   secretProviderRemovalText,
   secretProviderRows,
-  writeSecretProvider,
+  secretProviderView,
+  toggleSecretProviderEnvironment,
+  withPendingSecretProviders,
 } from "@t3tools/client-runtime/secret-providers";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SecretProviderId } from "@t3tools/contracts/secretReference";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { pendingScopedWritesAtom } from "@t3tools/client-runtime/state/scoped-settings-writer";
 import * as Result from "effect/Result";
 import { msg } from "gt-i18n";
-import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import onePassword from "../../assets/one-password.svg";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAlert, dismissKeyboard } from "../../ui/uikit.ts";
-import { ActionRow, ChoiceRow, FieldRow, Note, SettingsPage } from "./controls.tsx";
+import { confirmAlert, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
+import { ActionRow, FieldRow, Note, SettingsPage } from "./controls.tsx";
 import { EnvironmentMatrix } from "./EnvironmentMatrix.tsx";
-import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { FormEnvironments } from "./FormEnvironments.tsx";
 import { useProvidersEnvironments } from "./providers.ts";
-import { useGuardedDraft } from "./useGuardedDraft.ts";
+import { saveEnvironmentSettings } from "./settingsWrites.ts";
+import { sheetForm, useCloseWithForm } from "./sheetForm.ts";
 
-const save = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
-  runAtomCommand(
-    appAtomRegistry,
-    serverEnvironment.updateSettings,
-    { environmentId, input: { patch } },
-    { reportFailure: false },
-  );
+const providerForm = sheetForm<SecretProviderForm>("nitro:secret-provider-form");
 
 /** Settings → Secrets: every 1Password account that settings can read from, once. */
 export function SecretsScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const environmentMenu = useSettingsEnvironmentMenu();
   const { scopeConfigPending } = useSettingsScopeFilter();
   const { environments, projectSelected } = useProvidersEnvironments();
-  const online = secretProviderEnvironments(environments).filter(
+  const known = secretProviderEnvironments(environments);
+  const online = withPendingSecretProviders(known, useAtomValue(pendingScopedWritesAtom)).filter(
     (environment) => environment.online,
   );
   const rows = secretProviderRows(online);
+  const open = (row: (typeof rows)[number] | null) => {
+    providerForm.start(secretProviderForm(known, row));
+    navigation.navigate("SecretProvider");
+  };
   const canAdd =
     !projectSelected && online.some((environment) => secretProviderLock(environment) === null);
   return (
     <View layout={{ flex: 1 }}>
-      <NavigationBar
-        itemStyle="standard"
-        title={{ text: m(msg("Secrets")) }}
-        {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
-      />
+      <SettingsFilterBar title={m(msg("Secrets"))} />
       <SettingsPage lazy>
         {online.length === 0 ? (
           <Note>
@@ -98,7 +87,7 @@ export function SecretsScreen() {
               const text = secretProviderNote(row);
               return text === null ? null : { tone: "warning", text };
             }}
-            onOpen={(row) => navigation.push("SecretProvider", { id: row.id })}
+            onOpen={open}
             footer={
               projectSelected
                 ? m(msg("Environment-wide setting. Select All projects to change it."))
@@ -119,7 +108,7 @@ export function SecretsScreen() {
               <ActionRow
                 icon="plus"
                 title={m(msg({ context: "verb, adds a provider" })`Add provider`)}
-                onPress={() => navigation.push("SecretProvider", { id: null })}
+                onPress={() => open(null)}
               />
             ) : null}
           </EnvironmentMatrix>
@@ -129,106 +118,79 @@ export function SecretsScreen() {
   );
 }
 
-const samePicks = (left: SecretProviderFormChoice, right: SecretProviderFormChoice) =>
-  left.picked.size === right.picked.size &&
-  [...left.picked].every((entry) => right.picked.has(entry));
-
-/** Adds a 1Password account, or edits or removes the one with this id. */
+/** Adds a 1Password account, or edits or removes the one the form was opened with. */
 export function SecretProviderScreen() {
-  const { id } = useRoute().params as SettingsRoutes["SecretProvider"];
+  const current = useAtomValue(providerForm.atom);
+  useCloseWithForm(current !== null);
+  return current === null ? (
+    <SettingsPage>{null}</SettingsPage>
+  ) : (
+    <ProviderForm key={current.id} {...current} />
+  );
+}
+
+function ProviderForm({ id, form }: { readonly id: number; readonly form: SecretProviderForm }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { environments: selected, projectSelected } = useProvidersEnvironments();
   const environments = secretProviderEnvironments(selected);
-  // As it was opened: a save or a removal changes the settings under the form.
-  const [row] = useState(
-    () => secretProviderRows(environments).find((entry) => entry.id === id) ?? null,
-  );
-  const [opened] = useState<SecretProviderDraft>(() =>
-    row === null ? { name: "", account: "" } : draftFromSecretProvider(row.config),
-  );
-  const editable = !projectSelected && row?.unsupported == null;
-  const [openedChoice] = useState<SecretProviderFormChoice>(() =>
-    environmentFormChoice(
-      row === null
-        ? environments.flatMap((environment) =>
-            secretProviderLock(environment) === null ? [environment.environmentId] : [],
-          )
-        : [...row.added],
-    ),
-  );
-  // Held together, so Keep editing brings back the environments and what was saved so far.
-  const {
-    draft: form,
-    setDraft: setForm,
-    leave,
-  } = useGuardedDraft<{
-    readonly draft: SecretProviderDraft;
-    readonly choice: SecretProviderFormChoice;
-    readonly sentId: SecretProviderId | null;
-  }>({
-    key: `secret-provider:${id ?? ""}`,
-    initial: { draft: opened, choice: openedChoice, sentId: null },
-    changed: (next) =>
-      editable &&
-      (!sameSecretProviderDraft(next.draft, opened) || !samePicks(next.choice, openedChoice)),
-    reopen: () => navigation.push("SecretProvider", { id }),
-  });
-  const [resumed, setResumed] = useState(false);
-  if (!resumed) {
-    setResumed(true);
-    setForm((now) => ({ ...now, choice: resumeForm(now.choice, now.draft, environments) }));
-  }
-  const { draft, choice, sentId } = form;
-  const setDraft = (change: (current: SecretProviderDraft) => SecretProviderDraft) =>
-    setForm((now) => ({ ...now, draft: change(now.draft) }));
-  const setChoice = (next: SecretProviderFormChoice) =>
-    setForm((now) => ({ ...now, choice: next }));
-  const [attempted, setAttempted] = useState(false);
+  const { row, draft } = form;
+  const { targets, result } = secretProviderView(form, environments, m);
   const [removing, setRemoving] = useState(false);
-  const [removeProblem, setRemoveProblem] = useState<string | undefined>();
-  const { targets, result } = secretProviderForm(id, environments, draft, choice, sentId, m);
-  const { listed, chosen, waiting, fixed } = targets;
-  const saving = choice.saving.size > 0;
-  const several = listed.length > 1;
+  const editable = !projectSelected && row?.unsupported == null;
+  const saving = form.choice.saving.size > 0;
   const busy = saving || removing;
-  const issues = attempted && Result.isFailure(result) ? result.failure : {};
-  const environmentProblem = environmentFormProblem(targets, attempted && !saving, m);
-  const fixedNote = environmentFormFixedNote(targets);
+  const several = targets.listed.length > 1;
+  const locked = !editable || (targets.fixed && !saving);
+  const issues = form.attempted && Result.isFailure(result) ? result.failure : {};
+  const problem =
+    [issues.name, issues.account].filter(Boolean).join("\n") ||
+    (several ? undefined : environmentFormProblem(targets, form.attempted && !saving, m));
+  const change = (patch: Partial<SecretProviderDraft>) =>
+    providerForm.update(id, (now) => ({ ...now, draft: { ...now.draft, ...patch } }));
+  const present = () => navigation.navigate("SecretProvider");
 
-  const submit = async () => {
-    setAttempted(true);
+  const closed = useRef(false);
+  const leave = useEffectEvent((event: { readonly closed: boolean; preventDefault(): void }) => {
+    if (providerForm.read(id) === null) return;
+    const asks = editable && hasSecretProviderInput(form) && !targets.complete;
+    // Discarding can't stop a save that has started. One that fails brings the form back.
+    if ((busy || asks) && !event.closed) event.preventDefault();
+    if (busy) closed.current = event.closed;
+    else void providerForm.leave(id, asks, event.closed ? present : () => {});
+  });
+  useEffect(
+    () =>
+      navigation.addListener("beforeRemove", (event) =>
+        // A swipe or the system's Back is reported only once the sheet is gone.
+        leave({
+          closed: event.data.action.type === "POP",
+          preventDefault: () => event.preventDefault(),
+        }),
+      ),
+    [navigation],
+  );
+  // The sheet closes once its form is gone, also one that was opened again.
+  const finish = () => providerForm.drop(id);
+
+  const save = async () => {
     dismissKeyboard();
     if (busy) return;
-    if (targets.complete) {
-      leave();
-      return;
-    }
-    if (chosen.length === 0 || Result.isFailure(result)) return;
-    setForm((now) => ({
-      ...now,
-      sentId: result.success.id,
-      choice: startFormSave(choice, chosen),
-    }));
-    const outcome = await writeSecretProvider(
-      chosen,
-      result.success.id,
-      result.success.config,
-      save,
-    );
-    setChoice(settleFormSave(choice, draft, targets.reached, outcome, sameSecretProviderDraft));
-    if (outcome.failed.length === 0 && waiting.length === 0) leave();
+    const { done, outcome } = await saveSecretProvider({
+      form,
+      environments,
+      update: (apply) => providerForm.update(id, apply),
+      save: saveEnvironmentSettings,
+    });
+    if (done) finish();
+    else if (providerForm.read(id) === null) {
+      // Another form took its place meanwhile, so nothing else says what was missed.
+      const failure = outcome && environmentWriteFailure(outcome, m);
+      if (failure) void showAlert(failure.title, failure.message);
+    } else if (closed.current) present();
   };
 
-  const removable =
-    row === null
-      ? []
-      : environments.filter(
-          (environment) =>
-            environment.online &&
-            secretProviderLock(environment) === null &&
-            environment.config?.settings.secretProviders[row.id] !== undefined,
-        );
+  const removal = row === null ? null : secretProviderRemoval(row, environments);
   const remove = async (from: ReadonlyArray<ProvidersEnvironment>) => {
     if (row === null || busy) return;
     const confirmed = await confirmAlert({
@@ -242,14 +204,21 @@ export function SecretProviderScreen() {
     });
     if (!confirmed) return;
     setRemoving(true);
-    setRemoveProblem(undefined);
-    const failure = environmentWriteFailure(await writeSecretProvider(from, row.id, null, save), m);
+    const failure = environmentWriteFailure(
+      await removeSecretProvider(row, from, saveEnvironmentSettings),
+      m,
+    );
     setRemoving(false);
-    if (failure === null) leave();
-    else setRemoveProblem(failure.message);
+    if (failure === null) {
+      finish();
+      return;
+    }
+    await showAlert(failure.title, failure.message);
+    if (closed.current && providerForm.read(id) !== null) present();
   };
   return (
-    <View layout={{ flex: 1 }}>
+    // No edit gets in while it saves that the closing form would lose, and nothing dims.
+    <View layout={{ flex: 1 }} isUserInteractionEnabled={!busy}>
       <NavigationBar
         itemStyle="standard"
         title={{ text: row === null ? m(msg("Add 1Password")) : row.name }}
@@ -260,9 +229,9 @@ export function SecretProviderScreen() {
                   row === null
                     ? m(msg({ context: "verb, adds a provider" })`Add provider`)
                     : m(msg("Save")),
-                disabled: removing || (chosen.length === 0 && waiting.length > 0),
+                disabled: !busy && targets.chosen.length === 0 && targets.waiting.length > 0,
                 busyLabel: saving ? m(msg("Saving…")) : undefined,
-                onPress: () => void submit(),
+                onPress: () => void save(),
               },
             }
           : {})}
@@ -272,70 +241,51 @@ export function SecretProviderScreen() {
           <GroupedSection
             key="details"
             separated
-            problem={
-              [issues.name, issues.account].filter(Boolean).join("\n") ||
-              (several ? undefined : environmentProblem)
-            }
-            footer={m(
-              msg`The account's shorthand, sign-in address or ID, as ${{ command: "op account list" }} shows it.`,
-            )}
+            // In the explanation's place, so the rows below stay where they are.
+            problem={problem}
+            {...(problem
+              ? {}
+              : {
+                  footer: row?.accountsDiffer
+                    ? m(msg("Their accounts differ. Saving uses this one on all you choose."))
+                    : m(
+                        msg`The account's shorthand, sign-in address or ID, as ${{ command: "op account list" }} shows it.`,
+                      ),
+                })}
           >
             <FieldRow
               label={m(msg("Name"))}
               defaultValue={draft.name}
               placeholder={m(msg("Personal"))}
               verbatim
-              disabled={!editable || busy || fixed}
-              onChange={(name) => setDraft((current) => ({ ...current, name }))}
+              disabled={locked}
+              onChange={(name) => change({ name })}
             />
             <FieldRow
               label={m(msg("Account"))}
               defaultValue={draft.account}
               placeholder="my.1password.com"
               verbatim
-              disabled={!editable || busy || fixed}
-              onChange={(account) => setDraft((current) => ({ ...current, account }))}
+              disabled={locked}
+              onChange={(account) => change({ account })}
             />
           </GroupedSection>
         )}
         {several && editable ? (
-          <GroupedSection
+          <FormEnvironments
             key="environments"
-            title={m(msg("Environments"))}
-            separated
-            problem={environmentProblem}
-            {...(fixedNote !== null
-              ? { footer: m(fixedNote) }
-              : row?.accountsDiffer
-                ? {
-                    footer: m(
-                      msg("Their accounts differ. Saving uses this one on all you choose."),
-                    ),
-                  }
-                : {})}
-          >
-            {listed.map(({ environment: { environmentId, label }, picked, saved, blocked }) => (
-              <ChoiceRow
-                key={environmentId}
-                title={label}
-                {...(saved
-                  ? {
-                      description: m(msg({ context: "an environment a form was saved on" })`Saved`),
-                    }
-                  : blocked === null
-                    ? {}
-                    : { description: m(blocked), dimmed: true })}
-                selected={saved || picked}
-                disabled={busy || saved}
-                onPress={() => setChoice(toggleFormEnvironment(choice, environmentId))}
-              />
-            ))}
-          </GroupedSection>
+            targets={targets}
+            attempted={form.attempted && !saving}
+            saving={false}
+            note={(entry) => secretProviderEnvironmentNote(form, entry)}
+            onToggle={(environmentId) =>
+              providerForm.update(id, (now) => toggleSecretProviderEnvironment(now, environmentId))
+            }
+          />
         ) : null}
-        {projectSelected || removable.length === 0 ? null : (
+        {projectSelected || removal === null || removal.from.length === 0 ? null : (
           <GroupedSection
             key="remove"
-            problem={removeProblem}
             {...(row?.unsupported == null
               ? {}
               : { footer: m(msg`Unsupported provider (${{ kind: row.unsupported }})`) })}
@@ -345,17 +295,18 @@ export function SecretProviderScreen() {
                 icon="trash"
                 destructive
                 title={m(msg("Remove provider"))}
+                line={removal.note === null ? undefined : m(removal.note)}
                 busy={removing}
                 busyTitle={m(msg("Removing…"))}
-                disabled={saving}
-                onPress={() => void remove(removable)}
+                spinner
+                onPress={() => void remove(removal.from)}
               />
-              {removable.length === 1 || busy ? null : (
+              {removal.from.length === 1 ? null : (
                 <MenuOverlay
                   accessibilityTitle={m(msg("Remove provider"))}
                   items={[
                     { id: "all", title: m(msg("All environments")), group: "", on: false },
-                    ...removable.map(({ environmentId, label }) => ({
+                    ...removal.from.map(({ environmentId, label }) => ({
                       id: environmentId as string,
                       title: label,
                       group: "",
@@ -365,8 +316,8 @@ export function SecretProviderScreen() {
                   onSelect={(picked) =>
                     void remove(
                       picked === "all"
-                        ? removable
-                        : removable.filter(({ environmentId }) => environmentId === picked),
+                        ? removal.from
+                        : removal.from.filter(({ environmentId }) => environmentId === picked),
                     )
                   }
                 />

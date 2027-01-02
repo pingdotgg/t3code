@@ -1,5 +1,17 @@
 import * as DateTime from "effect/DateTime";
 
+export function toDateTimeLocalValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+// The device's time zone can change between showing the local input and saving it.
+export function scheduledRunAtDraft(iso?: string) {
+  if (!iso) return { runAt: "", savedRunAt: null };
+  const runAt = toDateTimeLocalValue(DateTime.toDateUtc(DateTime.makeUnsafe(iso)));
+  return { runAt, savedRunAt: { iso, local: runAt } };
+}
+
 export function nextLocalHour(now: number): Date {
   const next = DateTime.toDate(DateTime.makeUnsafe(now));
   const offset = next.getTimezoneOffset();
@@ -33,9 +45,16 @@ export function scheduleTimeZoneLabel(
       format = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName });
       zoneNameFormats.set(key, format);
     }
-    return format
-      .formatToParts(runAt ? DateTime.toEpochMillis(DateTime.makeUnsafe(runAt)) : undefined)
-      .find((part) => part.type === "timeZoneName")?.value;
+    const parts = format.formatToParts(
+      runAt ? DateTime.toEpochMillis(DateTime.makeUnsafe(runAt)) : undefined,
+    );
+    // Hermes on iOS splits "GMT+1" into a "GMT" name and literals. The zone comes last in en-US.
+    const start = parts.findIndex((part) => part.type === "timeZoneName");
+    if (start === -1) return undefined;
+    return parts
+      .slice(start)
+      .map((part) => part.value)
+      .join("");
   } catch {
     return undefined;
   }

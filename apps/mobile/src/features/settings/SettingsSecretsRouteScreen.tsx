@@ -1,54 +1,49 @@
-import {
-  environmentFormChoice,
-  environmentFormFixedNote,
-  environmentFormProblem,
-  settleFormSave,
-  startFormSave,
-  toggleFormEnvironment,
-} from "@t3tools/client-runtime/environment-form";
+import { useAtomValue } from "@effect/atom-react";
+import { environmentFormProblem } from "@t3tools/client-runtime/environment-form";
 import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
 import {
-  draftFromSecretProvider,
-  sameSecretProviderDraft,
+  hasSecretProviderInput,
+  removeSecretProvider,
+  saveSecretProvider,
+  type SecretProviderDraft,
+  secretProviderEnvironmentNote,
   secretProviderEnvironments,
   secretProviderForm,
-  type SecretProviderFormChoice,
   secretProviderLock,
   secretProviderNote,
+  secretProviderRemoval,
   secretProviderRemovalText,
   type SecretProviderRow,
   secretProviderRows,
-  writeSecretProvider,
+  secretProviderView,
+  toggleSecretProviderEnvironment,
+  withPendingSecretProviders,
 } from "@t3tools/client-runtime/secret-providers";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SecretProviderId } from "@t3tools/contracts/secretReference";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { pendingScopedWritesAtom } from "@t3tools/client-runtime/state/scoped-settings-writer";
 import * as Result from "effect/Result";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
 import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
-import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { SourceControlIcon } from "../projects/SourceControlIcon";
 import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { FormEnvironments } from "./FormEnvironments";
 import { useProvidersEnvironments } from "./providers";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { saveEnvironmentSettings } from "./useSettingsWriter";
 
 const ONE_PASSWORD_ICON = {
   viewBox: "0 0 24 24",
@@ -67,7 +62,10 @@ export function SettingsSecretsRouteScreen() {
   const { scopeConfigPending } = useSettingsEnvironmentFilter();
   const { environments: selected, projectSelected } = useProvidersEnvironments();
   const environments = secretProviderEnvironments(selected);
-  const online = environments.filter((environment) => environment.online);
+  const online = withPendingSecretProviders(
+    environments,
+    useAtomValue(pendingScopedWritesAtom),
+  ).filter((environment) => environment.online);
   const rows = secretProviderRows(online);
   const canAdd =
     !projectSelected && online.some((environment) => secretProviderLock(environment) === null);
@@ -135,9 +133,6 @@ export function SettingsSecretsRouteScreen() {
   );
 }
 
-const samePicks = (left: SecretProviderFormChoice, right: SecretProviderFormChoice) =>
-  left.picked.size === right.picked.size && [...left.picked].every((id) => right.picked.has(id));
-
 /** Adds a 1Password account, or edits or removes the one the row opened. */
 function SecretProviderSheet(props: {
   readonly row: SecretProviderRow | null;
@@ -148,79 +143,36 @@ function SecretProviderSheet(props: {
   const gt = useGT();
   const m = useMessages();
   const { environments } = props;
-  const [row] = useState(props.row);
-  const [opened] = useState(() =>
-    row === null ? { name: "", account: "" } : draftFromSecretProvider(row.config),
-  );
-  const [draft, setDraft] = useState(opened);
-  const [choice, setChoice] = useState<SecretProviderFormChoice>(() =>
-    environmentFormChoice(
-      row === null
-        ? environments.flatMap((environment) =>
-            secretProviderLock(environment) === null ? [environment.environmentId] : [],
-          )
-        : [...row.added],
-    ),
-  );
-  const [openedChoice] = useState(choice);
-  const [sentId, setSentId] = useState<SecretProviderId | null>(null);
-  const [attempted, setAttempted] = useState(false);
+  const [form, setForm] = useState(() => secretProviderForm(environments, props.row));
   const [open, setOpen] = useState(true);
   const [removing, setRemoving] = useState(false);
-  const [removeProblem, setRemoveProblem] = useState<string | undefined>();
-  const { targets, result } = secretProviderForm(
-    row?.id ?? null,
-    environments,
-    draft,
-    choice,
-    sentId,
-    m,
-  );
-  const { listed, chosen, waiting, fixed } = targets;
-  const saving = choice.saving.size > 0;
-  const several = listed.length > 1;
-  const busy = saving || removing;
+  const { row, draft } = form;
+  const { targets, result } = secretProviderView(form, environments, m);
   const editable = !props.readOnly && row?.unsupported == null;
-  const issues = attempted && Result.isFailure(result) ? result.failure : {};
-  const environmentProblem = environmentFormProblem(targets, attempted && !saving, m);
-  const fixedNote = environmentFormFixedNote(targets);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const write = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
-    updateSettings({ environmentId, input: { patch } });
+  const saving = form.choice.saving.size > 0;
+  const busy = saving || removing;
+  const several = targets.listed.length > 1;
+  const locked = !editable || (targets.fixed && !saving);
+  const issues = form.attempted && Result.isFailure(result) ? result.failure : {};
+  const problem =
+    [issues.name, issues.account].filter(Boolean).join("\n") ||
+    (several ? undefined : environmentFormProblem(targets, form.attempted && !saving, m));
+  const change = (patch: Partial<SecretProviderDraft>) =>
+    setForm((now) => ({ ...now, draft: { ...now.draft, ...patch } }));
 
   const save = async () => {
-    setAttempted(true);
     Keyboard.dismiss();
     if (busy) return;
-    if (targets.complete) {
-      setOpen(false);
-      return;
-    }
-    if (chosen.length === 0 || Result.isFailure(result)) return;
-    setSentId(result.success.id);
-    setChoice(startFormSave(choice, chosen));
-    const outcome = await writeSecretProvider(
-      chosen,
-      result.success.id,
-      result.success.config,
-      write,
-    );
-    if (outcome.failed.length === 0 && waiting.length === 0) {
-      setOpen(false);
-      return;
-    }
-    setChoice(settleFormSave(choice, draft, targets.reached, outcome, sameSecretProviderDraft));
+    const { done } = await saveSecretProvider({
+      form,
+      environments,
+      update: setForm,
+      save: saveEnvironmentSettings,
+    });
+    if (done) setOpen(false);
   };
 
-  const removable =
-    row === null
-      ? []
-      : environments.filter(
-          (environment) =>
-            environment.online &&
-            secretProviderLock(environment) === null &&
-            environment.config?.settings.secretProviders[row.id] !== undefined,
-        );
+  const removal = row === null ? null : secretProviderRemoval(row, environments);
   const remove = (from: ReadonlyArray<ProvidersEnvironment>) => {
     if (row === null || busy) return;
     Dialog.confirm({
@@ -233,12 +185,11 @@ function SecretProviderSheet(props: {
       destructive: true,
       onConfirm: () => {
         setRemoving(true);
-        setRemoveProblem(undefined);
-        void writeSecretProvider(from, row.id, null, write).then((outcome) => {
+        void removeSecretProvider(row, from, saveEnvironmentSettings).then((outcome) => {
           setRemoving(false);
           const failure = environmentWriteFailure(outcome, m);
           if (failure === null) setOpen(false);
-          else setRemoveProblem(failure.message);
+          else Dialog.alert(failure.title, failure.message);
         });
       },
     });
@@ -248,13 +199,12 @@ function SecretProviderSheet(props: {
       icon="trash"
       tone="danger"
       label={gt`Remove provider`}
+      {...(removal === null || removal.note === null ? {} : { description: m(removal.note) })}
+      oneLine
       loading={removing}
-      disabled={busy}
       onPress={onPress}
     />
   );
-  const changed =
-    editable && (!sameSecretProviderDraft(draft, opened) || !samePicks(choice, openedChoice));
   return (
     <Sheet
       title={row === null ? gt`Add 1Password` : row.name}
@@ -262,7 +212,7 @@ function SecretProviderSheet(props: {
       open={open}
       dismissDisabled={busy}
       onCloseRequest={
-        changed
+        editable && hasSecretProviderInput(form) && !targets.complete
           ? () =>
               Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
                 { text: gt`Keep editing`, style: "cancel" },
@@ -280,90 +230,69 @@ function SecretProviderSheet(props: {
               label:
                 row === null ? gt({ context: "verb, adds a provider" })`Add provider` : gt`Save`,
               loading: saving,
-              disabled: removing || (chosen.length === 0 && waiting.length > 0),
+              disabled: !busy && targets.chosen.length === 0 && targets.waiting.length > 0,
               onPress: () => void save(),
             },
           }
         : {})}
       onClose={props.onClose}
     >
-      <SheetFormScrollView>
+      <SheetFormScrollView saving={busy}>
         {row?.unsupported != null ? null : (
           <ListSection
             separated
-            problem={
-              [issues.name, issues.account].filter(Boolean).join("\n") ||
-              (several ? undefined : environmentProblem)
+            // In the explanation's place, so the rows below stay where they are.
+            problem={problem}
+            footer={
+              problem
+                ? undefined
+                : row?.accountsDiffer
+                  ? gt`Their accounts differ. Saving uses this one on all you choose.`
+                  : gt`The account's shorthand, sign-in address or ID, as ${{ command: "op account list" }} shows it.`
             }
-            footer={gt`The account's shorthand, sign-in address or ID, as ${{ command: "op account list" }} shows it.`}
           >
             <ListInputRow
               label={gt`Name`}
               value={draft.name}
               placeholder={gt`Personal`}
               keyboard="verbatim"
-              disabled={!editable || busy || fixed}
-              onChangeText={(name) => setDraft({ ...draft, name })}
+              disabled={locked}
+              onChangeText={(name) => change({ name })}
             />
             <ListInputRow
               label={gt`Account`}
               value={draft.account}
               placeholder="my.1password.com"
               keyboard="verbatim"
-              disabled={!editable || busy || fixed}
-              onChangeText={(account) => setDraft({ ...draft, account })}
+              disabled={locked}
+              onChangeText={(account) => change({ account })}
             />
           </ListSection>
         )}
         {several && editable ? (
-          <ListSection
-            title={gt`Environments`}
-            separated
-            problem={environmentProblem}
-            {...(fixedNote !== null
-              ? { footer: m(fixedNote) }
-              : row?.accountsDiffer
-                ? { footer: gt`Their accounts differ. Saving uses this one on all you choose.` }
-                : {})}
-          >
-            {listed.map(({ environment, picked, saved, blocked }) => (
-              <ListChoiceRow
-                key={environment.environmentId}
-                multiple
-                label={environment.label}
-                leading={
-                  <EnvironmentMachineSymbol
-                    kind={environment.machine}
-                    size={22}
-                    tintColorClassName="accent-icon-muted"
-                  />
-                }
-                {...(saved
-                  ? { description: gt({ context: "an environment a form was saved on" })`Saved` }
-                  : blocked === null
-                    ? {}
-                    : { description: m(blocked), dimmed: true })}
-                selected={saved || picked}
-                disabled={busy || saved}
-                onPress={() => setChoice(toggleFormEnvironment(choice, environment.environmentId))}
-              />
-            ))}
-          </ListSection>
+          <FormEnvironments
+            targets={targets}
+            attempted={form.attempted && !saving}
+            saving={false}
+            note={(entry) => secretProviderEnvironmentNote(form, entry)}
+            onToggle={(environmentId) =>
+              setForm((now) => toggleSecretProviderEnvironment(now, environmentId))
+            }
+          />
         ) : null}
-        {props.readOnly || removable.length === 0 ? null : (
+        {props.readOnly || removal === null || removal.from.length === 0 ? null : (
           <ListSection
-            problem={removeProblem}
             {...(row?.unsupported == null
               ? {}
               : { footer: gt`Unsupported provider (${{ kind: row.unsupported }})` })}
           >
-            {removable.length === 1 || busy ? (
-              removeRow(() => remove(removable))
+            {removal.from.length === 1 ? (
+              removeRow(() => remove(removal.from))
             ) : (
               <Menu
                 actions={[
                   { id: "all", title: gt`All environments`, attributes: { destructive: true } },
-                  ...removable.map(({ environmentId, label }) => ({
+                  ...removal.from.map(({ environmentId, label }) => ({
                     id: environmentId,
                     title: label,
                     attributes: { destructive: true },
@@ -372,8 +301,8 @@ function SecretProviderSheet(props: {
                 onPressAction={({ nativeEvent }) =>
                   remove(
                     nativeEvent.event === "all"
-                      ? removable
-                      : removable.filter(
+                      ? removal.from
+                      : removal.from.filter(
                           ({ environmentId }) => environmentId === nativeEvent.event,
                         ),
                   )

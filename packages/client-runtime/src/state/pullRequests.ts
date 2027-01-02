@@ -1684,8 +1684,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       detail({ ...target, input: { ...target.input, allowStale: undefined } }),
       detail({ ...target, input: { ...target.input, allowStale: false } }),
     ].filter((atom) => registry.getNodes().has(atom));
-  const detailReadVersions = Atom.family((source: ReturnType<typeof detail>) =>
-    Atom.family((answer: ReturnType<typeof detailAnswers>) =>
+  // Atom.family holds its result weakly. A nested family could disappear while the reader
+  // is still mounted, losing its last settled version during a refresh.
+  const detailReadVersions = Atom.family(
+    ([source, answer]: readonly [ReturnType<typeof detail>, ReturnType<typeof detailAnswers>]) =>
       Atom.make((get) => {
         const result = get(source);
         const latest = get(answer);
@@ -1693,10 +1695,9 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           ? latest.version
           : Option.getOrElse(get.self<number>(), () => 0);
       }).pipe(Atom.setIdleTTL(5 * 60_000)),
-    ),
   );
   const detailReadVersion = normalizePullRequestQuery((target) =>
-    detailReadVersions(detail(target))(detailAnswers(target)),
+    detailReadVersions([detail(target), detailAnswers(target)]),
   );
   const previewPersistence = persistQuery(PullRequestPreview);
   const previewQuery = (label: string) =>
@@ -2053,7 +2054,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       tag: WS_METHODS.pullRequestsDiffFileContents,
       // A read is safe to resend, and the viewer keeps a failed load, so a line link would stop.
       execute: (input) =>
-        resendAfterSocketLoss(routedRequest(WS_METHODS.pullRequestsDiffFileContents, input)),
+        resendAfterSocketLoss(
+          routedRequest(WS_METHODS.pullRequestsDiffFileContents, input),
+          "read",
+        ),
       scheduler: commandScheduler,
       concurrency: {
         mode: "singleFlight",

@@ -29,7 +29,7 @@ import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useScheduledTaskDestinationLabel, useScheduledTaskEditor } from "./scheduled-task-editor";
 
-function MissingTaskDraft() {
+export function MissingTaskDraft() {
   const gt = useGT();
   return (
     <SettingsScreen title={gt`Scheduled task`}>
@@ -122,11 +122,12 @@ export function ScheduledTaskBranchPickerRouteScreen() {
         entry.environmentId === editor?.environmentId && entry.id === editor.draft.projectId,
     ) ?? null;
   const [query, setQuery] = useState("");
-  const debouncedQuery = useDebouncedValue(query, 150);
+  const sanitizedQuery = sanitizeNewRefName(query);
+  const debouncedQuery = useDebouncedValue(sanitizedQuery, 150);
   const branches = usePaginatedBranches({
     environmentId: editor?.environmentId ?? null,
     cwd: project?.workspaceRoot ?? null,
-    query: sanitizeNewRefName(debouncedQuery),
+    query: debouncedQuery,
   });
   const visibleBranches = scheduledTaskBaseBranches(branches.refs, query);
 
@@ -138,15 +139,13 @@ export function ScheduledTaskBranchPickerRouteScreen() {
       project={project}
       branches={visibleBranches}
       selectedBranchName={
-        trimAsciiWhitespace(editor.draft.baseRef) || debouncedQuery.trim() || branches.data === null
+        trimAsciiWhitespace(editor.draft.baseRef) || debouncedQuery || branches.data === null
           ? editor.draft.baseRef
           : scheduledTaskWorktreeBaseRef("", branches.refs)
       }
       query={query}
       onQueryChange={setQuery}
-      loading={
-        query.trim() !== debouncedQuery.trim() || (branches.isPending && branches.data === null)
-      }
+      loading={sanitizedQuery !== debouncedQuery || (branches.isPending && branches.data === null)}
       error={project ? branches.error : gt`This project is no longer available.`}
       refreshing={branches.isFetchingNextPage}
       hasMore={branches.data?.nextCursor != null}

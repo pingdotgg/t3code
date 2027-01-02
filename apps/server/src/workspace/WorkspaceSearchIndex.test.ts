@@ -68,6 +68,7 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     expect(yield* paths("!other/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("*.js hel+o")).toEqual(["other/app.js"]);
     expect(yield* paths("Api/uSERS")).toEqual(["src/api.ts"]);
+    expect(yield* paths("api/[a-z]+")).toEqual(["src/api.ts"]);
     expect(yield* paths("src/ api/users")).toEqual(["src/api.ts"]);
     expect(yield* paths("/api/")).toEqual(["src/api.ts"]);
     expect(yield* paths("tail;$")).toEqual(["other/crlf.txt"]);
@@ -866,6 +867,10 @@ it.live(
         path.join(cwd, "fields.ts"),
         `${"user.identity, user.name字段\n".repeat(110)}userXid, user.id, user.name\n`,
       );
+      yield* fileSystem.writeFileString(
+        path.join(cwd, "query.sql"),
+        `${"WHERE thread_id = 1\n".repeat(110)}WHERE thread.id = 1\n`,
+      );
       yield* fileSystem.writeFileString(path.join(cwd, "dashes.ts"), "xa-a-a\n");
       yield* fileSystem.writeFileString(path.join(cwd, "out/dense.ts"), "igncap\n".repeat(150));
       yield* fileSystem.writeFileString(path.join(cwd, "other.ts"), "overcap\nexactcap\nigncap\n");
@@ -911,6 +916,11 @@ it.live(
           truncated: false,
         });
 
+        expect(yield* search("WHERE thread", { wholeWord: true })).toMatchObject({
+          matches: [{ lineNumber: 111, matchRanges: [{ start: 0, end: 12 }] }],
+          truncated: false,
+        });
+
         expect(yield* search("a-a", { wholeWord: true })).toMatchObject({
           matches: [{ path: "dashes.ts", matchRanges: [{ start: 3, end: 6 }] }],
         });
@@ -931,6 +941,11 @@ it.live(
       });
       yield* runChecks();
       expect(grep).toHaveBeenCalled();
+      // Only the index applies file filters.
+      expect(yield* search("WHERE thread *.sql", { wholeWord: true })).toMatchObject({
+        matches: [{ lineNumber: 111, matchRanges: [{ start: 0, end: 12 }] }],
+        truncated: false,
+      });
       expect(yield* search("user.name", { wholeWord: true })).toMatchObject({
         matches: [{ lineNumber: 111, matchRanges: [{ start: 18, end: 27 }] }],
         truncated: false,
