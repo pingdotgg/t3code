@@ -1,3 +1,4 @@
+import { reviewTurnDiffSource } from "@t3tools/client-runtime/review-diff-source";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
@@ -230,6 +231,10 @@ export function useReviewSections(input: {
     () => (activeTurnDiffData == null ? null : reviewTurnDiffText(activeTurnDiffData)),
     [activeTurnDiffData],
   );
+  const turnSource =
+    canReadFiles && activeTurnDiffData != null
+      ? reviewTurnDiffSource(activeTurnDiffData)
+      : undefined;
 
   const reviewSections = cachedSections.map((section): ReviewSectionItem => {
     if (section.kind === "turn") {
@@ -238,6 +243,7 @@ export function useReviewSections(input: {
             ...section,
             diff: activeTurnDiffText ?? section.diff,
             isLoading: activeTurnDiff.isPending,
+            ...(turnSource ? { turnSource } : {}),
           }
         : section;
     }

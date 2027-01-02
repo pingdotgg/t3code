@@ -4,6 +4,13 @@ import {
   withFileDiffFold,
 } from "@t3tools/client-runtime/pull-request-diff-fold";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  createDiffHighlightCache,
+  createReviewDiffHighlightFiles,
+  reviewDiffContentsSource,
+  reviewTurnDiffSource,
+} from "@t3tools/client-runtime/review-diff-source";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import {
   resolveThreadGitCheckout,
@@ -113,6 +120,13 @@ function useGitPreview(
         );
   return { atom, result: useOptionalAtomValue(atom) };
 }
+
+const fetchDiffFileContents = (
+  request: Parameters<typeof reviewEnvironment.diffFileContents.run>[1],
+) =>
+  runAtomCommand(appAtomRegistry, reviewEnvironment.diffFileContents, request, {
+    reportFailure: false,
+  });
 
 export interface ThreadReviewInspectorProps {
   readonly environmentId: EnvironmentId;
@@ -303,10 +317,49 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         .map(inlineReviewComment),
     [pending, section?.id],
   );
-  const data = useMemo(
-    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, comments, locale, resolve: m }),
-    [parsed, comments, locale, m],
+  const [highlightCache] = useState(() => createDiffHighlightCache());
+  const turnSource = useMemo(
+    () =>
+      section?.kind === "turn" && turnDiff !== null && access.canReadFiles
+        ? reviewTurnDiffSource(turnDiff)
+        : undefined,
+    [section?.kind, turnDiff, access.canReadFiles],
   );
+  const data = useMemo(() => {
+    const base = getCachedNativeReviewDiffData({
+      parsedDiff: parsed,
+      comments,
+      locale,
+      resolve: m,
+    });
+    const contentsSource = reviewDiffContentsSource({
+      environmentId,
+      sectionId,
+      cwd: gitCwd,
+      turnSource,
+      gitSource: source,
+    });
+    if (contentsSource === null) return base;
+    const files = createReviewDiffHighlightFiles(
+      contentsSource,
+      parsed,
+      base.files,
+      fetchDiffFileContents,
+      highlightCache,
+    );
+    return { ...base, files };
+  }, [
+    parsed,
+    comments,
+    locale,
+    m,
+    environmentId,
+    sectionId,
+    gitCwd,
+    turnSource,
+    source,
+    highlightCache,
+  ]);
 
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);

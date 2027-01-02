@@ -1,3 +1,5 @@
+import type { DiffSourceTrace } from "@t3tools/client-runtime/review-diff-source";
+
 // Opt in at bundle time for bounded Release diagnostics; never log source or RPC payloads.
 const MAX_TRACE_EVENTS = 1_000;
 let eventCount = 0;
@@ -68,3 +70,8 @@ export function traceDiffHighlight(
   console.warn("[diff-highlight-trace] " + line);
   if (eventCount === MAX_TRACE_EVENTS) primitiveIds.clear();
 }
+
+export const diffHighlightTrace: DiffSourceTrace = {
+  id: diffHighlightTraceId,
+  event: traceDiffHighlight,
+};
