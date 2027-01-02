@@ -577,7 +577,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           // Finalizers run in reverse order: reap detached work after terminating Pi.
           const scopeUnit = scopedLaunch.unit;
           const stopper = createScopeStopper(agentScope, scopeUnit);
-          yield* Effect.addFinalizer(() => stopper.stop());
+          let afterExit: PiRpcConnection["afterExit"] = (effect) => effect;
+          // Stopping the scope signals Pi again, and a second SIGTERM ends Pi before it has finished.
+          yield* Effect.addFinalizer(() => afterExit(stopper.stop()));
           const connection = yield* makePiRpcConnection({
             command: scopedLaunch.command,
             args: scopedLaunch.args,
@@ -588,6 +590,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 ? trackAgentProcess(agentScope, connectionScope, pid, "pi", input.threadId)
                 : agentScope.hold(scopeUnit, pid),
           });
+          afterExit = connection.afterExit;
           // Finalizers run in reverse order: this precedes the connection's own kill.
           yield* Effect.addFinalizer(() => Effect.sync(stopper.beginTeardown));
           // Its tools carry T3CODE_THREAD_ID, so port discovery must scan while Pi runs.
