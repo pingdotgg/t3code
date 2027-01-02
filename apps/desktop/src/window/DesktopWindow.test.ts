@@ -13,6 +13,13 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Electron from "electron";
 import { vi } from "vite-plus/test";
 
+const trayHost = vi.hoisted(() => ({ available: true }));
+const clipboardNative = vi.hoisted(() => ({
+  fetch: vi.fn(),
+  createFromBuffer: vi.fn(),
+  write: vi.fn(),
+  image: { isEmpty: vi.fn(() => false), toPNG: vi.fn(() => Buffer.from("png")) },
+}));
 vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
   session: {
@@ -30,9 +37,14 @@ vi.mock("electron", async (importOriginal) => ({
     ]),
     getDisplayMatching: vi.fn(() => ({ workAreaSize: { width: 1024, height: 1040 } })),
   },
+  net: { fetch: clipboardNative.fetch },
+  nativeImage: { createFromBuffer: clipboardNative.createFromBuffer },
+  clipboard: { write: clipboardNative.write },
+  ClipboardItem: vi.fn(function (this: { data: unknown }, data: unknown) {
+    this.data = data;
+  }),
 }));
 
-const trayHost = vi.hoisted(() => ({ available: true }));
 vi.mock("./LinuxTrayHost.ts", async () => {
   const { sync } = await import("effect/Effect");
   return { linuxTrayHostAvailable: sync(() => trayHost.available) };
@@ -1521,6 +1533,132 @@ describe("DesktopWindow", () => {
           Effect.provide(layer),
           Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),
         );
+      }),
+  );
+
+  it.effect(
+    "does not overwrite text copied from the context menu while a child-frame image copy is pending",
+    () =>
+      Effect.gen(function* () {
+        const sourcePng = Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAFklEQVR4nGP4TyFgGDVg1IBRA4aLAQBdePwur/3haQAAAABJRU5ErkJggg==",
+          "base64",
+        );
+        for (const scenario of [
+          {
+            label: "Copy Link",
+            linkURL: "https://example.com/",
+            expected: "https://example.com/",
+          },
+          {
+            label: "Copy Email Address",
+            linkURL: "mailto:hello@example.com",
+            expected: "hello@example.com",
+          },
+        ]) {
+          const slowResponse = Promise.withResolvers<Response>();
+          const decoded = Promise.withResolvers<void>();
+          const copiedTexts: string[] = [];
+          let lastMenuTemplate: ReadonlyArray<Electron.MenuItemConstructorOptions> = [];
+          const textCopied = Promise.withResolvers<void>();
+          clipboardNative.fetch.mockReset().mockReturnValueOnce(slowResponse.promise);
+          clipboardNative.image.isEmpty.mockReset().mockReturnValue(false);
+          clipboardNative.image.toPNG.mockReset().mockImplementation(() => {
+            decoded.resolve();
+            return Buffer.from("png");
+          });
+          clipboardNative.createFromBuffer.mockReset().mockReturnValue(clipboardNative.image);
+          clipboardNative.write.mockReset().mockResolvedValue(undefined);
+
+          const mainWindow = makeFakeBrowserWindow();
+          const layer = layerTest({
+            window: mainWindow.window,
+            createCount: yield* Ref.make(0),
+            mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+            onCopyText: (text) =>
+              Effect.sync(() => {
+                copiedTexts.push(text);
+                textCopied.resolve();
+              }),
+            onPopupTemplate: (input) =>
+              Effect.sync(() => {
+                lastMenuTemplate = input.template;
+              }),
+          });
+
+          yield* Effect.gen(function* () {
+            const desktopWindow = yield* DesktopWindow.DesktopWindow;
+            yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+            const onContextMenu = mainWindow.webContentsListeners.get("context-menu");
+            if (!onContextMenu) {
+              return yield* Effect.die("context-menu listener was not registered");
+            }
+            const editFlags = {
+              canCut: false,
+              canCopy: false,
+              canPaste: false,
+              canSelectAll: false,
+            };
+            const childFrame = { isDestroyed: () => false };
+
+            onContextMenu(
+              { preventDefault: vi.fn() },
+              {
+                mediaType: "image",
+                linkURL: "",
+                srcURL: "http://127.0.0.1/slow.png",
+                x: 10,
+                y: 20,
+                frame: childFrame,
+                editFlags,
+                menuSourceType: "mouse",
+              },
+            );
+            const copyImageItem = lastMenuTemplate.find((item) => item.label === "Copy Image");
+            if (!copyImageItem?.click) {
+              return yield* Effect.die("Copy Image menu item was not created");
+            }
+            copyImageItem.click(
+              {} as Electron.MenuItem,
+              mainWindow.window,
+              {} as Electron.KeyboardEvent,
+            );
+
+            onContextMenu(
+              { preventDefault: vi.fn() },
+              {
+                mediaType: "none",
+                linkURL: scenario.linkURL,
+                srcURL: "",
+                x: 30,
+                y: 40,
+                frame: childFrame,
+                editFlags,
+                menuSourceType: "mouse",
+              },
+            );
+            const copyTextItem = lastMenuTemplate.find((item) => item.label === scenario.label);
+            if (!copyTextItem?.click) {
+              return yield* Effect.die(`${scenario.label} menu item was not created`);
+            }
+            copyTextItem.click(
+              {} as Electron.MenuItem,
+              mainWindow.window,
+              {} as Electron.KeyboardEvent,
+            );
+            yield* Effect.promise(() => textCopied.promise);
+            assert.deepEqual(copiedTexts, [scenario.expected]);
+
+            slowResponse.resolve(new Response(Uint8Array.from(sourcePng)));
+            yield* Effect.promise(() => decoded.promise);
+            yield* Effect.callback<void>((resume) => {
+              setImmediate(() => resume(Effect.void));
+            });
+
+            assert.equal(clipboardNative.write.mock.calls.length, 0);
+          }).pipe(Effect.provide(layer));
+        }
       }),
   );
 });
