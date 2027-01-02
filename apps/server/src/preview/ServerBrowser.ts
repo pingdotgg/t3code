@@ -3185,10 +3185,17 @@ const make = Effect.gen(function* () {
           "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
         reason: "tabRequired",
       });
-    const tab =
+    const remembered =
       request.tabId === undefined
-        ? latestThreadTab(request.threadId, request.agentSessionId)
+        ? undefined
         : await findAgentTab(request.threadId, request.tabId, deadlineMs);
+    // Only reads move on from a closed remembered tab: an action was meant for that page.
+    const mayFallBack =
+      request.tabId === undefined ||
+      (!request.tabIdExplicit && READ_OPERATIONS.has(request.operation));
+    const tab =
+      remembered ??
+      (mayFallBack ? latestThreadTab(request.threadId, request.agentSessionId) : undefined);
     if (!tab) {
       throw new ServerBrowserPage.ServerBrowserOperationError({
         tag: "PreviewAutomationTabNotFoundError",
@@ -3203,6 +3210,18 @@ const make = Effect.gen(function* () {
       });
     return tab;
   };
+
+  /**
+   * The broker remembers a returned tabId, so after a fallback the next action stays on the tab just read.
+   * A tab the agent cannot act on is not returned: remembering it would make the next preview_open fail.
+   */
+  const replacedTab = (request: PreviewAutomationRequest, tab: ServerTab) =>
+    request.tabId === undefined ||
+    request.tabIdExplicit ||
+    request.tabId === tab.tabId ||
+    !tab.control.agentCanActNow(request.agentSessionId!)
+      ? undefined
+      : { tabId: tab.tabId };
 
   const markUsed = (request: PreviewAutomationRequest) => {
     const now = Date.now();
@@ -3274,7 +3293,7 @@ const make = Effect.gen(function* () {
             reason: "tabRequired",
           });
 
-        const found =
+        const remembered =
           reuse && request.tabId !== undefined
             ? await findAgentTab(
                 request.threadId,
@@ -3286,6 +3305,23 @@ const make = Effect.gen(function* () {
                 ensureTabUnlessStalled,
               )
             : undefined;
+        const remaining =
+          reuse &&
+          !request.tabIdExplicit &&
+          open.profileId === undefined &&
+          // Still open: it crashed, or it is not this agent's to reuse.
+          !(
+            request.tabId !== undefined &&
+            (await runPromise(readServerSession(request.threadId, request.tabId)))
+          )
+            ? latestThreadTab(request.threadId, request.agentSessionId)
+            : undefined;
+        // A remaining tab that a person drives or a dialog blocks would fail this open.
+        const found =
+          remembered ??
+          (remaining?.control.agentCanActNow(request.agentSessionId) && !remaining.dialog
+            ? remaining
+            : undefined);
         if (reuse && request.tabIdExplicit && !found) {
           const { sessions } = await runPromise(
             manager.list({ threadId: ThreadId.make(request.threadId) }),
@@ -3684,7 +3720,8 @@ const make = Effect.gen(function* () {
           };
         }
         const loadError = loadErrorOf(tab);
-        return loadError ? { ...complete, url: loadError.url, loadError } : complete;
+        const read = { ...complete, ...replacedTab(request, tab) };
+        return loadError ? { ...read, url: loadError.url, loadError } : read;
       }
       case "click":
         await recordAction(tab, "click", () =>
@@ -3727,7 +3764,8 @@ const make = Effect.gen(function* () {
           timeoutMs,
         );
       case "waitFor":
-        return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
+        await ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
+        return replacedTab(request, tab);
       case "recordingStart": {
         const recording = await startRecording(tab, signal);
         return { tabId: tab.tabId, recording: true, startedAt: recording.startedAt };
