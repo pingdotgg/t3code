@@ -265,7 +265,12 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       }
 
     private fun place() {
-      rows.removeAll { (row, _) -> row.parent !== list }
+      rows.removeAll { (row, _) ->
+        // The list reuses the view for another row, and nothing else clears its translation.
+        val left = row.parent !== list
+        if (left) row.translationY = 0f
+        left
+      }
       if (!landed && rows.any { (row, top) -> row.top != top }) {
         landed = true
         list.removeCallbacks(giveUp)
@@ -290,19 +295,19 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       slide = null
       if (gapClose === this) gapClose = null
       if (restore) {
-        // Back down to where the rows were, then nothing is left to track.
-        val tracked = ArrayList(rows)
-        ValueAnimator.ofFloat(progress, 0f).apply {
+        // Back to where the list has the rows by now: it may have scrolled since the swipe.
+        val offsets = rows.map { (row, _) -> row to row.translationY }
+        ValueAnimator.ofFloat(1f, 0f).apply {
           duration = GAP_CLOSE_MS
           interpolator = STANDARD_EASING
           addUpdateListener { anim ->
-            val p = anim.animatedValue as Float
-            for ((row, top) in tracked) if (row.parent === list) row.translationY = top - height * p - row.top
+            val remaining = anim.animatedValue as Float
+            for ((row, offset) in offsets) row.translationY = offset * remaining
           }
           start()
         }
       } else {
-        for ((row, _) in rows) if (row.parent === list) row.translationY = 0f
+        for ((row, _) in rows) row.translationY = 0f
       }
       rows.clear()
     }
@@ -407,6 +412,8 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     gapClose = null
     springAnim?.cancel()
     flyAnim?.cancel()
+    // A row scrolled away mid-swipe can come back without a new resetKey.
+    if (!gone) setOffset(0f)
     iconAnim?.cancel()
   }
 
