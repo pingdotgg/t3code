@@ -8364,12 +8364,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND json_extract(child.payload_json, '$.lineage.parentThreadId') IS NOT NULL
                   AND json_extract(child.payload_json, '$.forkedFrom.type') = 'node'
                   ELSE 0 END
-                  -- A follow-up can still need a result after the original transfer.
+                  -- A follow-up can still need a result after the original transfer, and the
+                  -- original after the transfer of a follow-up that was queued behind it.
                   AND (EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs AS requested
                       INDEXED BY orchestration_v2_projection_runs_delegated_task_idx
                     JOIN orchestration_v2_projection_subagents AS task
-                      ON task.subagent_id = json_extract(requested.payload_json, '$.delegatedTaskId')
+                      ON task.subagent_id IN (
+                        json_extract(requested.payload_json, '$.delegatedTaskId'),
+                        json_extract(child.payload_json, '$.forkedFrom.nodeId')
+                      )
                     WHERE requested.thread_id = child.thread_id
                       AND json_valid(requested.payload_json)
                       AND json_extract(requested.payload_json, '$.delegatedTaskId') IS NOT NULL
@@ -8392,10 +8396,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                            AND NOT (status = 'queued' AND CASE WHEN json_valid(payload_json)
                              THEN json_extract(payload_json, '$.queueHeld') IS 1
                              ELSE 0 END)
-                           -- A follow-up queued behind the original task is not its work.
-                           AND CASE WHEN json_valid(payload_json)
-                             THEN json_extract(payload_json, '$.delegatedTaskId') IS NULL
-                             ELSE 1 END
                          ORDER BY ordinal DESC LIMIT 1
                     ) IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
                   ))

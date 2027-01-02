@@ -2312,12 +2312,33 @@ it.effect("a queued message steered into the first job does not wake the parent 
       ],
     });
     yield* orchestrator.recoverDelegatedTasks;
+    const tasks = orchestrator.getThreadProjection(parentThreadId).pipe(
+      Effect.map(({ subagents }) => ({
+        steered: subagents.find((task) => task.id === queued.delegatedTaskId),
+        original: subagents.find((task) => task.id !== queued.delegatedTaskId),
+      })),
+    );
 
-    const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
-    const steered = subagents.find((task) => task.id === queued.delegatedTaskId);
+    const { steered, original } = yield* tasks;
     assert.equal(steered?.status, "cancelled");
     assert.equal(steered?.completionDelivery?.state, "disposed");
-    assert.isNull(subagents.find((task) => task.id !== queued.delegatedTaskId)?.result);
+    assert.isNull(original?.result);
+
+    // A restart right after the first job ends still finds it, though the steered task settled first.
+    yield* eventSink.write({
+      events: [
+        {
+          ...common,
+          id: EventId.make("first-job-finished"),
+          type: "run.updated",
+          runId: first.id,
+          payload: { ...first, status: "completed", startedAt: now, completedAt: now },
+        },
+      ],
+    });
+    yield* orchestrator.recoverDelegatedTasks;
+    assert.equal((yield* tasks).original?.status, "completed");
+    assert.equal((yield* tasks).original?.completionDelivery?.state, "claimed");
   }).pipe(
     Effect.provide(
       ProviderReplayHarness.layerWithRegistry(

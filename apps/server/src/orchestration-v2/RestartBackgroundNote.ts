@@ -515,19 +515,19 @@ export function parentJoinedFollowup(
   );
 }
 
-/** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
-export function delegatedTaskRuns(
-  projection: {
-    readonly runs: ReadonlyArray<OrchestrationV2Run>;
-    readonly messages: ReadonlyArray<
-      Pick<OrchestrationV2ConversationMessage, "runId" | "delegatedCompletion">
-    >;
-  },
-  taskId: NodeId,
-): ReadonlyArray<OrchestrationV2Run> {
-  const owned = new Set(
-    projection.runs.filter((run) => run.delegatedTaskId === taskId).map((run) => run.id),
-  );
+interface TaskRunRecords {
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly messages: ReadonlyArray<
+    Pick<OrchestrationV2ConversationMessage, "runId" | "delegatedCompletion">
+  >;
+}
+
+/** Adds the untagged wakes for subagents the tagged runs started. */
+function withUntaggedWakes(
+  projection: TaskRunRecords,
+  tagged: ReadonlyArray<OrchestrationV2Run>,
+): ReadonlySet<string | null> {
+  const owned = new Set(tagged.map((run) => run.id));
   const untagged = new Set(
     projection.runs.filter((run) => run.delegatedTaskId === undefined).map((run) => run.id),
   );
@@ -546,6 +546,18 @@ export function delegatedTaskRuns(
       grew = true;
     }
   }
+  return owned;
+}
+
+/** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
+export function delegatedTaskRuns(
+  projection: TaskRunRecords,
+  taskId: NodeId,
+): ReadonlyArray<OrchestrationV2Run> {
+  const owned = withUntaggedWakes(
+    projection,
+    projection.runs.filter((run) => run.delegatedTaskId === taskId),
+  );
   return projection.runs.filter((run) => owned.has(run.id));
 }
 
@@ -554,13 +566,11 @@ export function delegatedTaskRuns(
  * task waits on and reports while follow-ups queued behind it have tasks of their own.
  */
 export function originalTaskWork<
-  T extends Parameters<typeof delegatedTaskRuns>[0] & Parameters<typeof delegatedTaskAwaitsWork>[1],
+  T extends TaskRunRecords & Parameters<typeof delegatedTaskAwaitsWork>[1],
 >(child: T) {
-  const followupRunIds = new Set<string | null>(
-    [...new Set(child.runs.flatMap((run) => run.delegatedTaskId ?? []))].flatMap((taskId) =>
-      delegatedTaskRuns(child, taskId).map((run) => run.id),
-    ),
-  );
+  const tagged = child.runs.filter((run) => run.delegatedTaskId !== undefined);
+  if (tagged.length === 0) return child;
+  const followupRunIds = withUntaggedWakes(child, tagged);
   return {
     ...child,
     runs: child.runs.filter((run) => !followupRunIds.has(run.id)),

@@ -874,7 +874,8 @@ function delegatedTaskWork(
   limitedRunIds: ReadonlySet<RunId>,
 ) {
   const childRun = delegatedTaskRun(child, task);
-  const progress = delegatedTaskProgress(task.result === null ? originalTaskWork(child) : child, {
+  const originalOpen = task.result === null && childRun?.delegatedTaskId === undefined;
+  const progress = delegatedTaskProgress(originalOpen ? originalTaskWork(child) : child, {
     unsettled: task.result === null && task.cancelledRunId === undefined,
     limitedRunIds,
   });
