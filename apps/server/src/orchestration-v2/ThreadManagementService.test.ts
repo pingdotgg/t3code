@@ -890,7 +890,7 @@ it.effect.each([
         threadId: child.id,
         projectId: child.projectId,
         timeoutMs: 45_000,
-        giveUp: threads.awaitUserSteer(caller.id),
+        giveUp: threads.awaitUserSteer(caller.id, child.id),
       })
       .pipe(
         Effect.zipWith(
@@ -947,9 +947,12 @@ it.effect("a wait after one the same unread steer ended holds", () =>
       threadId: child.id,
       projectId: child.projectId,
       timeoutMs: 45_000,
-      giveUp: threads.awaitUserSteer(caller.id),
+      giveUp: threads.awaitUserSteer(caller.id, child.id),
     });
     expect((yield* wait).timedOut).toBe(true);
+    // The agent may have asked for these before it could read the message.
+    yield* threads.awaitUserSteer(caller.id, "thread:another-child");
+    yield* threads.awaitUserSteer(caller.id, null);
     const again = yield* wait.pipe(Effect.forkChild);
     yield* TestClock.adjust(44_000);
     expect(again.pollUnsafe()).toBeUndefined();

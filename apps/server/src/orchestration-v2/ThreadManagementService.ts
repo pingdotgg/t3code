@@ -550,11 +550,12 @@ export interface ThreadManagementServiceShape {
   readonly hasUnreadSteer: Orchestrator.OrchestratorV2["Service"]["hasUnreadSteer"];
   readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
   /**
-   * Ends once a person steers the thread's turn, or at once if an unread steer has not ended a
-   * watch yet. A tool that only waits races this, as the agent reads the message after the tool
-   * returns.
+   * Ends once a person steers the thread's turn, or at once while their last steer is unread. A
+   * tool that only waits races this, as the agent reads the message after the tool returns.
+   * An unread steer ends only one wait on the same `waitedOn` (a thread or task), or every one
+   * with `null`.
    */
-  readonly awaitUserSteer: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly awaitUserSteer: (threadId: ThreadId, waitedOn: string | null) => Effect.Effect<void>;
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
@@ -2122,13 +2123,14 @@ const make = Effect.gen(function* () {
   });
 
   // A script that calls a wait again gets the answer itself, so its agent still has not read the
-  // steer. Each steer ends waits once, or the script would spin. Values are when that happened.
-  const steersThatEndedWaits = new Map<MessageId, number>();
+  // steer. It must not end the same wait again, or the script would spin. Values are when it did.
+  const endedWaits = new Map<string, number>();
+  const endedWaitKey = (messageId: MessageId, waitedOn: string) => `${messageId}\n${waitedOn}`;
 
   const awaitUserSteer: ThreadManagementServiceShape["awaitUserSteer"] = Effect.fn(
     "ThreadManagementService.awaitUserSteer",
   )(
-    function* (threadId) {
+    function* (threadId, waitedOn) {
       // Taken before the read, so a steer sent in between still arrives below.
       const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
       const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
@@ -2150,19 +2152,19 @@ const make = Effect.gen(function* () {
       });
       const known = turnItems.filter(isUserSteer);
       const now = yield* Clock.currentTimeMillis;
-      const endedBy: Array<MessageId> = [];
-      for (const { messageId, startedAt } of known) {
-        // A CLI that never reports reading a steer would otherwise end every wait at once.
-        if (
+      // A CLI that never reports reading a steer would otherwise end every wait at once.
+      const recent = known.filter(
+        ({ messageId, startedAt }) =>
           startedAt !== null &&
           now - DateTime.toEpochMillis(startedAt) < UNREAD_STEER_ENDS_WAITS_MS &&
-          !steersThatEndedWaits.has(messageId) &&
-          (yield* orchestrator.hasUnreadSteer(threadId, messageId))
-        ) {
-          endedBy.push(messageId);
-        }
+          (waitedOn === null || !endedWaits.has(endedWaitKey(messageId, waitedOn))),
+      );
+      let unread = false;
+      for (const { messageId } of recent) {
+        unread ||= yield* orchestrator.hasUnreadSteer(threadId, messageId);
       }
-      if (endedBy.length === 0) {
+      const endedBy = recent.map(({ messageId }) => messageId);
+      if (!unread) {
         const knownIds = new Set(known.map((item) => item.id));
         const steered = yield* orchestrator
           .streamStoredEventsFrom({ threadId, afterSequence, eventType: "turn-item.updated" })
@@ -2188,12 +2190,18 @@ const make = Effect.gen(function* () {
       yield* orchestrator
         .awaitActiveSteerDelivery(threadId)
         .pipe(Effect.timeoutOption(STEER_DELIVERY_WAIT_MS));
+      if (waitedOn === null) return;
       // Recorded last, so waits running side by side all end.
       const endedAt = yield* Clock.currentTimeMillis;
-      for (const [messageId, at] of steersThatEndedWaits) {
-        if (endedAt - at >= UNREAD_STEER_ENDS_WAITS_MS) steersThatEndedWaits.delete(messageId);
+      for (const [key, at] of endedWaits) {
+        // Oldest first, so the rest are newer.
+        if (endedAt - at < UNREAD_STEER_ENDS_WAITS_MS) break;
+        endedWaits.delete(key);
       }
-      for (const messageId of endedBy) steersThatEndedWaits.set(messageId, endedAt);
+      for (const messageId of endedBy) {
+        const key = endedWaitKey(messageId, waitedOn);
+        if (!endedWaits.has(key)) endedWaits.set(key, endedAt);
+      }
     },
     // Without the watch, a wait still ends on its own.
     Effect.catchCause((cause) =>
