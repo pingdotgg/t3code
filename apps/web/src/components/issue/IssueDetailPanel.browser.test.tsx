@@ -329,6 +329,51 @@ describe("IssueDetailPanel", () => {
     ]);
   });
 
+  it("keeps an unsaved title and description when the panel is left, until they are cancelled", async () => {
+    setComments([]);
+    const registry = AtomRegistry.make();
+    const panel = (
+      <RegistryContext value={registry}>
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
+      </RegistryContext>
+    );
+    const title = page.getByRole("textbox", { name: "Issue title" });
+    const body = page.getByRole("textbox", { name: "Description" });
+    {
+      await using _screen = await render(panel);
+      await page.getByRole("button", { name: "Edit title" }).click();
+      await title.fill("Half a title");
+      await page.getByRole("button", { name: "Edit description" }).click();
+      await body.fill("A long rewrite");
+    }
+    {
+      await using _other = await render(
+        <RegistryContext value={registry}>
+          <IssueDetailPanel
+            environmentId={"env-1" as never}
+            reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-12" }}
+          />
+        </RegistryContext>,
+      );
+      expect(title.query()).toBeNull();
+      expect(body.query()).toBeNull();
+    }
+    {
+      await using _screen = await render(panel);
+      await expect.element(title).toHaveValue("Half a title");
+      await expect.element(body).toHaveValue("A long rewrite");
+      expect(document.activeElement).toBe(document.body);
+      await userEvent.click(page.getByRole("button", { name: "Cancel" }).first());
+      await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+      await userEvent.click(page.getByRole("button", { name: "Edit description" }));
+      await expect.element(body).toHaveValue("");
+    }
+    await using _screen = await render(panel);
+    await expect.element(page.getByRole("button", { name: "Edit title" })).toBeInTheDocument();
+    expect(title.query()).toBeNull();
+    expect(body.query()).toBeNull();
+  });
+
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
     state.comment.mockClear();
     state.comment.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("Try again")));

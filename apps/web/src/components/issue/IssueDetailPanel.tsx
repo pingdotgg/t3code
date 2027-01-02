@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
-import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
+import { createIssueCommentPager, issueEditAtom } from "@t3tools/client-runtime/state/issues";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
   issueAssigneeSelection,
@@ -500,8 +500,15 @@ export function IssueDetailPanel({
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
   const openLink = useOpenLink(threadRef);
-  const [editing, setEditing] = useState({ title: false, body: false });
-  const [titleDraft, setTitleDraft] = useState("");
+  // Typed text outlives this panel, which unmounts when the reader switches tabs.
+  const editAtom = issueEditAtom(environmentId, reference);
+  const typedTitle = useAtomValue(editAtom, (edit) => edit.title);
+  const typedBody = useAtomValue(editAtom, (edit) => edit.body !== undefined);
+  const [opened, setOpened] = useState({ title: false, body: false });
+  const editing = {
+    title: opened.title || typedTitle !== undefined,
+    body: opened.body || typedBody,
+  };
   const [saving, setSaving] = useState({ title: false, body: false });
   const [changingState, setChangingState] = useState(false);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
@@ -556,6 +563,12 @@ export function IssueDetailPanel({
     }
     return <IssueDetailGhost seed={listEntry} openLink={openLink} />;
   }
+
+  const titleDraft = typedTitle ?? detail.title;
+  const keepTyped = (field: "title" | "body", text: string) => {
+    registry.set(editAtom, { [field]: text === detail[field] ? undefined : text });
+    setOpened((current) => (current[field] ? current : { ...current, [field]: true }));
+  };
 
   const markdownContext = {
     extensions: { mediaPage: { provider: detail.tracker, url: detail.url } },
@@ -623,7 +636,10 @@ export function IssueDetailPanel({
   };
 
   const cancelEditing = (target: "title" | "body") => {
-    flushSync(() => setEditing((current) => ({ ...current, [target]: false })));
+    flushSync(() => {
+      setOpened((current) => ({ ...current, [target]: false }));
+      registry.set(editAtom, { [target]: undefined });
+    });
     if (target === "title") {
       editTitleButtonRef.current?.focus({ preventScroll: true });
       return;
@@ -633,6 +649,7 @@ export function IssueDetailPanel({
 
   const save = async (field: "title" | "body", value: string) => {
     setSaving((current) => ({ ...current, [field]: true }));
+    const saved = registry.get(editAtom)[field];
     const result = await update({ environmentId, input: { ...reference, [field]: value } });
     setSaving((current) => ({ ...current, [field]: false }));
     if (result._tag === "Failure") {
@@ -647,6 +664,8 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
+    // The panel was left and reopened while saving, and has newer text.
+    if (registry.get(editAtom)[field] !== saved) return;
     // The disabled input drops focus to body while saving; don't steal it if the user moved on.
     const active = document.activeElement;
     if (
@@ -655,7 +674,8 @@ export function IssueDetailPanel({
     ) {
       cancelEditing("title");
     } else {
-      setEditing((current) => ({ ...current, [field]: false }));
+      setOpened((current) => ({ ...current, [field]: false }));
+      registry.set(editAtom, { [field]: undefined });
     }
   };
 
@@ -812,12 +832,13 @@ export function IssueDetailPanel({
               }}
             >
               <Input
-                autoFocus
+                // One put back as it was left must not take the focus.
+                autoFocus={opened.title}
                 aria-label={gt`Issue title`}
                 dir={textDirection(titleDraft) ?? "auto"}
                 value={titleDraft}
                 disabled={saving.title}
-                onChange={(event) => setTitleDraft(event.target.value)}
+                onChange={(event) => keepTyped("title", event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key !== "Escape") return;
                   event.stopPropagation();
@@ -851,10 +872,7 @@ export function IssueDetailPanel({
                 <PullRequestEditButton
                   ref={editTitleButtonRef}
                   aria-label={gt`Edit title`}
-                  onClick={() => {
-                    setTitleDraft(detail.title);
-                    setEditing((current) => ({ ...current, title: true }));
-                  }}
+                  onClick={() => setOpened((current) => ({ ...current, title: true }))}
                 />
               ) : null}
             </PullRequestDetailTitleRow>
@@ -894,7 +912,7 @@ export function IssueDetailPanel({
               <PullRequestEditButton
                 ref={editDescriptionButtonRef}
                 aria-label={gt`Edit description`}
-                onClick={() => setEditing((current) => ({ ...current, body: true }))}
+                onClick={() => setOpened((current) => ({ ...current, body: true }))}
               />
             ) : null
           }
@@ -911,6 +929,8 @@ export function IssueDetailPanel({
                   completionScope={null}
                   saving={saving.body}
                   allowEmpty
+                  readUnsaved={() => registry.get(editAtom).body}
+                  onDraftChange={(next) => keepTyped("body", next)}
                   onSave={(next) => void save("body", next)}
                   onCancel={() => cancelEditing("body")}
                 />

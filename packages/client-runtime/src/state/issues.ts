@@ -112,6 +112,37 @@ export function clearIssueCommentDraftsEnvironment(
   const drafts = registry.get(commentDrafts);
   const remaining = new Map([...drafts].filter(([key]) => !key.startsWith(prefix)));
   if (remaining.size !== drafts.size) registry.set(commentDrafts, remaining);
+  const edits = registry.get(issueEdits);
+  registry.set(issueEdits, new Map([...edits].filter(([key]) => !key.startsWith(prefix))));
+}
+
+/** Typed but unsaved text; a field is absent while it matches the tracker's. */
+type IssueEdit = { readonly title?: string | undefined; readonly body?: string | undefined };
+
+const noIssueEdit: IssueEdit = {};
+const issueEdits = Atom.make(new Map<string, IssueEdit>()).pipe(Atom.keepAlive);
+const issueEditFamily = Atom.family((key: string) =>
+  Atom.writable(
+    (get) => get(issueEdits).get(key) ?? noIssueEdit,
+    (context, change: IssueEdit) => {
+      const edits = new Map(context.get(issueEdits));
+      const next = { ...edits.get(key), ...change };
+      if (next.title === undefined && next.body === undefined) edits.delete(key);
+      else edits.set(key, next);
+      context.set(issueEdits, edits);
+    },
+  ),
+);
+
+/**
+ * Outlives the issue's view, like its comment draft. Writing merges the given fields. Keyed by
+ * reference, since Linear's URL changes with the title while a description is still being typed.
+ */
+export function issueEditAtom(environmentId: EnvironmentId, issue: IssueRef) {
+  return issueEditFamily(
+    commentDraftEnvironmentPrefix(environmentId) +
+      JSON.stringify([issue.projectId, issue.tracker, issue.host, issue.scope, issue.key]),
+  );
 }
 
 type IssueCommentDraftAtom = ReturnType<typeof issueCommentDraftAtom>;

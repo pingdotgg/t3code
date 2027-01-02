@@ -27,6 +27,7 @@ export function PullRequestMarkdownEditor({
   label,
   saving,
   allowEmpty = false,
+  readUnsaved,
   className,
   onSave,
   onCancel,
@@ -41,6 +42,8 @@ export function PullRequestMarkdownEditor({
   readonly label: string;
   readonly saving: boolean;
   readonly allowEmpty?: boolean;
+  /** Text left here when the view went away. It comes back as it was, without taking the focus. */
+  readonly readUnsaved?: () => string | undefined;
   readonly className?: string | undefined;
   readonly onSave: (next: string) => void;
   readonly onCancel: () => void;
@@ -48,7 +51,8 @@ export function PullRequestMarkdownEditor({
 }) {
   const gt = useGT();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const [draft, setDraft] = useState(value);
+  const [draft, setDraft] = useState(() => readUnsaved?.() ?? value);
+  const [autoFocus] = useState(() => readUnsaved?.() === undefined);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);
   const [seed, setSeed] = useState(value);
@@ -123,7 +127,7 @@ export function PullRequestMarkdownEditor({
       <div hidden={preview}>
         <PullRequestMarkdownTextarea
           ref={textarea}
-          autoFocus
+          autoFocus={autoFocus}
           disabled={saving}
           completionScope={completionScope}
           value={draft}
