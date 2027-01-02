@@ -11,6 +11,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { insertLocalizedDigits } from "~/lib/localizedDigits";
 import {
   Select,
   SelectGroup,
@@ -265,6 +266,7 @@ export function BrowserDeviceToolbar({
           max={PREVIEW_VIEWPORT_MAX_DIMENSION}
           value={presentedSize.width}
           disabled={pending}
+          onBeforeInput={insertLocalizedDigits}
           onChange={(event) => updateCustomDimension("width", event.target.value)}
           aria-label={gt`Viewport width`}
           aria-invalid={!customValid}
@@ -281,6 +283,7 @@ export function BrowserDeviceToolbar({
           max={PREVIEW_VIEWPORT_MAX_DIMENSION}
           value={presentedSize.height}
           disabled={pending}
+          onBeforeInput={insertLocalizedDigits}
           onChange={(event) => updateCustomDimension("height", event.target.value)}
           aria-label={gt`Viewport height`}
           aria-invalid={!customValid}

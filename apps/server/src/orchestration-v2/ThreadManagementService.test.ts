@@ -890,7 +890,7 @@ it.effect.each([
         threadId: child.id,
         projectId: child.projectId,
         timeoutMs: 45_000,
-        giveUp: threads.awaitUserSteer(caller.id),
+        giveUp: threads.awaitUserSteer(caller.id, child.id),
       })
       .pipe(
         Effect.zipWith(
@@ -918,6 +918,44 @@ it.effect.each([
       if (scenario.gaveUpAt === 45_000) yield* TestClock.adjust(44_000);
     }
     expect(yield* Fiber.join(waiter)).toEqual({ timedOut: true, after: scenario.gaveUpAt });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+// A script gets the wait's answer, not the agent, so the message is still unread when it waits again.
+it.effect("a wait after one the same unread steer ended holds", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const caller = makeThread(ThreadId.make("thread:steered-script"), now);
+    const child = makeThread(ThreadId.make("thread:waited-on-by-script"), now);
+    const run = makeRun(caller.id, RunId.make("caller-run"), now, { status: "running" });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("caller", caller),
+        threadCreatedEvent("child", child),
+        runEvent("caller-run", "run.created", run),
+        runEvent(
+          "child-run",
+          "run.created",
+          makeRun(child.id, RunId.make("child-run"), now, { status: "running" }),
+        ),
+        turnItemUpdatedEvent("user-steer", makeUserSteer(caller.id, run.id, now)),
+      ],
+    });
+    const wait = threads.waitForThread({
+      threadId: child.id,
+      projectId: child.projectId,
+      timeoutMs: 45_000,
+      giveUp: threads.awaitUserSteer(caller.id, child.id),
+    });
+    expect((yield* wait).timedOut).toBe(true);
+    // The agent may have asked for these before it could read the message.
+    yield* threads.awaitUserSteer(caller.id, "thread:another-child");
+    yield* threads.awaitUserSteer(caller.id, null);
+    const again = yield* wait.pipe(Effect.forkChild);
+    yield* TestClock.adjust(44_000);
+    expect(again.pollUnsafe()).toBeUndefined();
   }).pipe(Effect.provide(makeLayer())),
 );
 
